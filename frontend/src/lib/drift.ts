@@ -4,7 +4,16 @@
  * by mistake, and writing a recorded failure so it reads at a glance.
  */
 
-import type { ServerErrorEntry, ServerErrorFrame, ServerErrorStatus } from './api';
+import type {
+  OperatorActivityStats,
+  OperatorCompanyStats,
+  OperatorEhfStats,
+  OperatorInvoiceStats,
+  OperatorTierStats,
+  ServerErrorEntry,
+  ServerErrorFrame,
+  ServerErrorStatus,
+} from './api';
 
 export const OPERATOR_KEY_PREFIX = 'myntos_op_';
 
@@ -129,4 +138,89 @@ export function journalCommand(entry: Pick<ServerErrorEntry, 'last_seen_at'>): s
   const since = utcMinute(last - 60_000);
   const until = utcMinute(last + 120_000);
   return `journalctl -u myntos-backend --since "${since} UTC" --until "${until} UTC"`;
+}
+
+// --- Deployment statistics ----------------------------------------------------------
+
+export function formatCount(value: number): string {
+  return value.toLocaleString('nb-NO');
+}
+
+export function sharePercent(part: number, total: number): number {
+  if (total <= 0 || part <= 0) return 0;
+  return Math.round((part / total) * 100);
+}
+
+function noun(count: number, singular: string, plural: string): string {
+  return `${formatCount(count)} ${count === 1 ? singular : plural}`;
+}
+
+export function companiesNote(stats: OperatorCompanyStats): string {
+  const parts = [
+    `${formatCount(stats.verified)} bekreftet`,
+    `${formatCount(stats.with_books)} med føringer`,
+    noun(stats.users, 'bruker', 'brukere'),
+  ];
+  if (stats.closed > 0) parts.push(`${formatCount(stats.closed)} stengt`);
+  return parts.join(' · ');
+}
+
+export function invoicesNote(stats: OperatorInvoiceStats): string {
+  return [
+    `${formatCount(stats.issued_last_30_days)} siste 30 dager`,
+    noun(stats.credit_notes, 'kreditnota', 'kreditnotaer'),
+    `${formatCount(stats.drafts)} utkast`,
+  ].join(' · ');
+}
+
+export function ehfSentNote(stats: OperatorEhfStats): string {
+  const parts = [
+    `${formatCount(stats.delivered)} levert`,
+    `${formatCount(stats.sent_last_30_days)} siste 30 dager`,
+  ];
+  if (stats.pending > 0) parts.push(`${formatCount(stats.pending)} venter`);
+  if (stats.failed > 0) parts.push(`${formatCount(stats.failed)} feilet`);
+  return parts.join(' · ');
+}
+
+export function ehfReceivedNote(stats: OperatorEhfStats): string {
+  return [
+    `${noun(stats.companies_sending, 'selskap', 'selskaper')} sender`,
+    `${formatCount(stats.companies_receiving)} mottar i ELMA`,
+  ].join(' · ');
+}
+
+export function paidTiersSummary(
+  tiers: readonly OperatorTierStats[],
+  totalCompanies: number,
+): string {
+  const paid = tiers.reduce((sum, tier) => (tier.code === 'free' ? sum : sum + tier.companies), 0);
+  if (paid === 0) return 'Ingen betalte';
+  const word = paid === 1 ? 'betalt' : 'betalte';
+  return `${formatCount(paid)} ${word} (${sharePercent(paid, totalCompanies)} %)`;
+}
+
+export function tierCountLabel(tier: OperatorTierStats, totalCompanies: number): string {
+  if (totalCompanies <= 0) return formatCount(tier.companies);
+  return `${formatCount(tier.companies)} (${sharePercent(tier.companies, totalCompanies)} %)`;
+}
+
+export function cancelingLabel(count: number): string | null {
+  return count > 0 ? `${formatCount(count)} sagt opp` : null;
+}
+
+export interface ActivityFact {
+  label: string;
+  value: string;
+}
+
+export function activityRows(stats: OperatorActivityStats): ActivityFact[] {
+  return [
+    { label: 'Førte bilag', value: formatCount(stats.vouchers) },
+    { label: 'Arkiverte vedlegg', value: formatCount(stats.bilag) },
+    { label: 'Mva-meldinger levert', value: formatCount(stats.mva_filings) },
+    { label: 'Skattemeldinger levert', value: formatCount(stats.skattemelding_filings) },
+    { label: 'Aksjonærregisteroppgaver', value: formatCount(stats.aksjonaer_filings) },
+    { label: 'Årsregnskap levert', value: formatCount(stats.aarsregnskap_filings) },
+  ];
 }

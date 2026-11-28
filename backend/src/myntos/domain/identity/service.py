@@ -57,11 +57,14 @@ from myntos.domain.identity.models import (
     OrganizationInvitation,
     OrganizationMembership,
     OrganizationRole,
+    TotpLoginChallenge,
     User,
     UserEmailToken,
     UserGovernmentIdentity,
     UserIdentity,
+    UserRecoveryCode,
     UserSession,
+    UserTotp,
 )
 
 # The ledger's *models* only, never its service: access to a set of books is an
@@ -160,6 +163,12 @@ async def _become_bankid_only(db: AsyncSession, user: User, *, keep: UserIdentit
     await db.execute(
         delete(UserIdentity).where(UserIdentity.user_id == user.id, UserIdentity.id != keep.id)
     )
+    # Two-factor authentication belongs to password accounts only: a BankID
+    # account signs in with BankID alone, so TOTP secrets, recovery codes and
+    # pending login challenges go with the password.
+    await db.execute(delete(TotpLoginChallenge).where(TotpLoginChallenge.user_id == user.id))
+    await db.execute(delete(UserRecoveryCode).where(UserRecoveryCode.user_id == user.id))
+    await db.execute(delete(UserTotp).where(UserTotp.user_id == user.id))
     await db.execute(
         update(UserEmailToken)
         .where(
@@ -415,9 +424,22 @@ async def authenticate_with_password(db: AsyncSession, *, email: str, password: 
     if user.password_hash is not None and needs_rehash(user.password_hash):
         user.password_hash = await hashed(password)
 
-    user.failed_login_attempts = 0
-    user.locked_until = None
-    user.last_login_at = now
+    # When confirmed TOTP is active, step 1 alone does not complete sign-in:
+    # keep failed_login_attempts and last_login_at until step 2 passes so
+    # repeated password logins with a stolen password cannot reset the lockout
+    # counter between TOTP guessing challenges.
+    totp_active = (
+        await db.scalar(
+            select(UserTotp.id).where(
+                UserTotp.user_id == user.id, UserTotp.confirmed_at.is_not(None)
+            )
+        )
+        is not None
+    )
+    if not totp_active:
+        user.failed_login_attempts = 0
+        user.locked_until = None
+        user.last_login_at = now
     return user
 
 
@@ -460,6 +482,8 @@ async def change_password(db: AsyncSession, user: User, *, current: str, new: st
         raise InvalidCredentialsError("feil nåværende passord")
     user.failed_login_attempts = 0
     user.password_hash = await hashed(new)
+    # Any open TOTP login challenge was minted under the old password.
+    await db.execute(delete(TotpLoginChallenge).where(TotpLoginChallenge.user_id == user.id))
 
 
 @dataclass(frozen=True)
@@ -586,6 +610,11 @@ async def sign_in_with_provider(
             user.email_verified_at = now
             user.password_hash = None
             await db.execute(delete(UserIdentity).where(UserIdentity.user_id == user.id))
+            await db.execute(
+                delete(TotpLoginChallenge).where(TotpLoginChallenge.user_id == user.id)
+            )
+            await db.execute(delete(UserRecoveryCode).where(UserRecoveryCode.user_id == user.id))
+            await db.execute(delete(UserTotp).where(UserTotp.user_id == user.id))
             reclaimed = True
 
     db.add(

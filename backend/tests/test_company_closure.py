@@ -521,6 +521,44 @@ def test_the_purge_deletes_the_books_and_their_files_the_day_after(
         json={"paid_on": min(DUE, today_in_norway()).isoformat(), "amount": paid["gross_total"]},
     )
     assert payment.status_code == 201, payment.text
+    # A paid supplier invoice with an attached bilag exercises the matching
+    # RESTRICT cycle on account 2400 (supplier_invoice.transaction_pk <->
+    # gl_transaction_line.settles_supplier_invoice_pk).
+    supplier = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/parties",
+        json={"party_type": "leverandor", "name": "Leverandør AS"},
+    )
+    assert supplier.status_code == 201, supplier.text
+    ap_inv = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/leverandorfakturaer",
+        json={
+            "party_id": supplier.json()["id"],
+            "invoice_number": "LEV-9001",
+            "invoice_date": f"{THIS_YEAR}-01-05",
+            "due_date": f"{THIS_YEAR}-01-19",
+            "lines": [{"type_code": "varekjop", "gross_amount": "500.00"}],
+        },
+    )
+    assert ap_inv.status_code == 201, ap_inv.text
+    ap_id = ap_inv.json()["id"]
+    ap_doc = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/leverandorfakturaer/{ap_id}/dokument",
+        files={"file": ("leverandor.pdf", PDF_BYTES, "application/pdf")},
+    )
+    assert ap_doc.status_code == 201, ap_doc.text
+    ap_pay = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/leverandorfakturaer/{ap_id}/betalinger",
+        json={"paid_on": min(DUE, today_in_norway()).isoformat(), "amount": "500.00"},
+    )
+    assert ap_pay.status_code == 201, ap_pay.text
     entry = record(client, company["id"], type_code="varekjop", gross_amount="100.00").json()
     assert (
         upload(client, company["id"], entry["id"], PDF_BYTES, "kvittering.pdf").status_code == 201
@@ -538,7 +576,14 @@ def test_the_purge_deletes_the_books_and_their_files_the_day_after(
     # The day after, everything goes: the rows and the stored files.
     assert purge(database_url, storage_root, KEPT_UNTIL + timedelta(days=1)) == [company["id"]]
     assert scalar(database, "SELECT count(*) FROM company WHERE id = :c", c=company["id"]) == 0
-    for table in ("gl_transaction", "sales_document", "party", "bilag_attachment", "account"):
+    for table in (
+        "gl_transaction",
+        "sales_document",
+        "supplier_invoice",
+        "party",
+        "bilag_attachment",
+        "account",
+    ):
         # The table names are the literals above, never input.
         assert scalar(database, f"SELECT count(*) FROM {table}") == 0  # noqa: S608
     assert [path for path in storage_root.rglob("*") if path.is_file()] == []

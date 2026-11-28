@@ -208,7 +208,11 @@ class KiBillingInvoice(Base):
     __tablename__ = "ki_billing_invoice"
     __table_args__ = (
         UniqueConstraint(
-            "company_id", "period_start", "period_end", name="uq_ki_billing_invoice_period"
+            "company_id",
+            "period_start",
+            "period_end",
+            "plan",
+            name="uq_ki_billing_invoice_period_plan",
         ),
         Index("ix_ki_billing_invoice_company_id", "company_id"),
     )

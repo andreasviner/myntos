@@ -62,6 +62,7 @@ import enum
 from datetime import datetime
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     CheckConstraint,
     DateTime,
@@ -312,6 +313,9 @@ class User(Base):
     )
     sessions: Mapped[list[UserSession]] = relationship(
         back_populates="user", cascade="all, delete-orphan"
+    )
+    totp: Mapped[UserTotp | None] = relationship(
+        back_populates="user", cascade="all, delete-orphan", uselist=False
     )
 
     @property
@@ -1156,11 +1160,9 @@ class OAuthLoginAttempt(Base):
     memory. Rows are single-use: ``consumed_at`` is stamped before the code is
     exchanged, which is what makes a replayed callback URL useless.
 
-    Nothing prunes this table yet. Rows are tiny and expire in minutes, so it is
-    a housekeeping job rather than a correctness one — an expired row can never
-    authenticate anyone — but it does need writing before the table is years
-    old. The same applies to revoked :class:`UserSession` rows, which are kept
-    deliberately for their audit value.
+    Expired rows are pruned daily by :mod:`myntos.domain.identity.pruning`
+    (hooked into ``myntos.main._purge_daily``). Revoked :class:`UserSession`
+    rows stay deliberately for their audit value until the account is deleted.
     """
 
     __tablename__ = "oauth_login_attempt"
@@ -1254,10 +1256,10 @@ class GovernmentLoginAttempt(Base):
     for why it is encrypted rather than stored plainly, and why a missing key
     disables the feature instead of downgrading it.
 
-    Nothing prunes this table yet, the same housekeeping debt
-    :class:`OAuthLoginAttempt` records. Here it matters more: an expired row is
-    harmless, but rows should not accumulate government identifiers for years,
-    so pruning is a privacy job as much as a tidiness one.
+    Expired rows (past ``expires_at`` and either without a live unspent
+    ``token_expires_at`` or already spent) are pruned daily by
+    :mod:`myntos.domain.identity.pruning`, so government identifiers and sealed
+    tokens do not accumulate past use.
     """
 
     __tablename__ = "government_login_attempt"
@@ -1296,3 +1298,87 @@ class GovernmentLoginAttempt(Base):
     # Stamped when the token has been used for a submission, so a second one
     # cannot ride on the same authorization.
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class UserTotp(Base):
+    """Time-based one-time password (RFC 6238) enrollment for a password account.
+
+    Only password accounts may hold a row here: BankID accounts sign in with
+    BankID alone (docs/integrations/bankid.md), and Google/Microsoft-only
+    accounts without a password rely on their provider's 2FA. Switching an
+    account to BankID or deleting the account removes this row explicitly (not
+    only via CASCADE, because a GDPR tombstone keeps the ``app_user`` row).
+
+    ``confirmed_at`` stays NULL until the person proves their authenticator app
+    is generating valid codes, so abandoning setup halfway never locks anyone
+    out. ``last_used_step`` records the highest 30-second time step accepted so
+    a captured 6-digit code cannot be replayed inside its validity window.
+    """
+
+    __tablename__ = "user_totp"
+    __table_args__ = (UniqueConstraint("user_id", name="uq_user_totp_user_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("app_user.id", ondelete="CASCADE"))
+    # Fernet ciphertext under TOTP_ENCRYPTION_KEY. Never stored in plaintext.
+    secret_encrypted: Mapped[bytes] = mapped_column(LargeBinary)
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_used_step: Mapped[int | None] = mapped_column(BigInteger)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+    user: Mapped[User] = relationship(back_populates="totp")
+
+    @property
+    def is_confirmed(self) -> bool:
+        return self.confirmed_at is not None
+
+
+class UserRecoveryCode(Base):
+    """A single-use backup code for a TOTP-protected account.
+
+    Eight codes are issued when TOTP is confirmed (or when regenerated), shown
+    once, and stored here only as SHA-256 digests. Redeeming uses a conditional
+    ``UPDATE ... WHERE consumed_at IS NULL`` so concurrent requests cannot spend
+    the same code twice.
+    """
+
+    __tablename__ = "user_recovery_code"
+    __table_args__ = (
+        UniqueConstraint("user_id", "code_hash", name="uq_user_recovery_code_user_code"),
+        Index("ix_user_recovery_code_user_id", "user_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("app_user.id", ondelete="CASCADE"))
+    code_hash: Mapped[str] = mapped_column(String(TOKEN_HASH_LENGTH))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class TotpLoginChallenge(Base):
+    """Short-lived second-factor login challenge created after a valid password.
+
+    ``POST /api/v1/auth/login`` never issues a session cookie for an account
+    with confirmed TOTP. Instead it stores this row and returns an opaque
+    256-bit challenge token (stored only as its SHA-256 digest here), valid for
+    five minutes and capped at five failed guesses. Completing
+    ``POST /api/v1/auth/login/totp`` consumes this row atomically and issues
+    the real session.
+    """
+
+    __tablename__ = "totp_login_challenge"
+    __table_args__ = (
+        UniqueConstraint("token_hash", name="uq_totp_login_challenge_token_hash"),
+        CheckConstraint("expires_at > created_at", name="expires_after_creation"),
+        Index("ix_totp_login_challenge_user_id", "user_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("app_user.id", ondelete="CASCADE"))
+    token_hash: Mapped[str] = mapped_column(String(TOKEN_HASH_LENGTH))
+    # Preserves the caller's ``issue_bearer_token`` choice from step 1.
+    issue_bearer_token: Mapped[bool] = mapped_column(Boolean, default=False)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

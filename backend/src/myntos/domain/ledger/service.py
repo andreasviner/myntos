@@ -62,11 +62,16 @@ from myntos.domain.ledger.chart import (
     MANUAL_JOURNAL_ID,
     OPENING_JOURNAL_ID,
     OUTPUT_VAT_ACCOUNT,
+    PAYABLES_ACCOUNT,
+    PURCHASE_JOURNAL_DESCRIPTION,
+    PURCHASE_JOURNAL_ID,
+    PURCHASE_JOURNAL_TYPE,
     RECEIVABLES_ACCOUNT,
     SETTLEMENT_JOURNAL_ID,
     SETTLEMENT_VOUCHER_TYPE,
     STANDARD_ACCOUNTS,
     STANDARD_TAX_CODES,
+    SUPPLIER_PAYMENT_VOUCHER_TYPE,
     TAX_CODES_BY_CODE,
     VAT_SETTLEMENT_ACCOUNT,
     WITHDRAWAL_JOURNAL_ID,
@@ -1007,6 +1012,25 @@ async def _cash_journal(db: AsyncSession, company: Company) -> Journal:
     return journal
 
 
+async def purchase_journal(db: AsyncSession, company: Company) -> Journal:
+    """The company's purchase journal (KJOP) for supplier invoices, created on demand."""
+    journal = await db.scalar(
+        select(Journal).where(
+            Journal.company_id == company.id, Journal.journal_id == PURCHASE_JOURNAL_ID
+        )
+    )
+    if journal is None:
+        journal = Journal(
+            company_id=company.id,
+            journal_id=PURCHASE_JOURNAL_ID,
+            description=PURCHASE_JOURNAL_DESCRIPTION,
+            journal_type=PURCHASE_JOURNAL_TYPE,
+        )
+        db.add(journal)
+        await db.flush()
+    return journal
+
+
 async def _accounts_by_number(db: AsyncSession, company: Company) -> dict[str, Account]:
     accounts = await db.scalars(select(Account).where(Account.company_id == company.id))
     return {account.account_number: account for account in accounts}
@@ -1522,7 +1546,89 @@ async def record_invoice_payment(
     return transaction
 
 
-# --- Composite entries ------------------------------------------------------------
+async def record_supplier_invoice_payment(
+    db: AsyncSession,
+    *,
+    company: Company,
+    supplier_invoice_pk: int,
+    party_pk: int,
+    occurred_on: date,
+    amount: Decimal,
+    description: str,
+    payment_method: PaymentMethod = PaymentMethod.BANK,
+    is_credit_note: bool = False,
+    created_by_user_id: int | None = None,
+) -> Transaction:
+    """Post a payment of an unpaid supplier invoice (D 2400 / K 1920), or refund of a credit note.
+
+    No VAT lines: input VAT was already booked when the supplier invoice was
+    registered onto 2400. The 2400 line carries the supplier party and
+    ``settles_supplier_invoice_pk`` so open payables are always derived cleanly
+    from the ledger. Posted in the cash journal so it counts in cash-out totals
+    and reconciles against bank statement lines.
+    """
+    gross = _check_gross(amount)
+    financial_year = await ensure_financial_year(db, company, occurred_on.year, on=occurred_on)
+    journal = await _cash_journal(db, company)
+    accounts = await _accounts_by_number(db, company)
+    for number in (payment_method.account_number, PAYABLES_ACCOUNT):
+        if number not in accounts:
+            raise ChartIncompleteError(f"kontoplanen mangler konto {number}")
+    party = await parties.get_party(db, company=company, party_pk=party_pk)
+    text = description.strip()
+    transaction = Transaction(
+        journal_id=journal.id,
+        transaction_id=await _next_voucher_number(db, journal.id, financial_year.year),
+        financial_year=financial_year.year,
+        period=occurred_on.month,
+        transaction_date=occurred_on,
+        gl_posting_date=occurred_on,
+        description=text,
+        voucher_type=SUPPLIER_PAYMENT_VOUCHER_TYPE,
+        created_by_user_id=created_by_user_id,
+    )
+    if is_credit_note:
+        # Supplier refunded money against a credit note: money into bank, 2400 credited.
+        lines = [
+            TransactionLine(
+                account=accounts[payment_method.account_number],
+                description=text,
+                debit=gross,
+                credit=ZERO,
+            ),
+            TransactionLine(
+                account=accounts[PAYABLES_ACCOUNT],
+                party=party,
+                description=text,
+                debit=ZERO,
+                credit=gross,
+                settles_supplier_invoice_pk=supplier_invoice_pk,
+            ),
+        ]
+    else:
+        # Payment of a supplier invoice: 2400 debited, bank or cash credited.
+        lines = [
+            TransactionLine(
+                account=accounts[PAYABLES_ACCOUNT],
+                party=party,
+                description=text,
+                debit=gross,
+                credit=ZERO,
+                settles_supplier_invoice_pk=supplier_invoice_pk,
+            ),
+            TransactionLine(
+                account=accounts[payment_method.account_number],
+                description=text,
+                debit=ZERO,
+                credit=gross,
+            ),
+        ]
+    transaction.lines = _numbered(lines)
+    posting.post(transaction)
+    db.add(transaction)
+    await db.flush()
+    return transaction
+
 
 #: The voucher type (SAF-T TransactionType) of a composite entry. Not a category:
 #: the categories are on its lines (``TransactionLine.entry_type``).
@@ -1724,6 +1830,11 @@ async def reverse_cash_flow(
             "en innbetaling på en faktura rettes ikke i registeret: reverser den, og "
             "registrer den riktige innbetalingen på fakturaen"
         )
+    if replacing and original.voucher_type == SUPPLIER_PAYMENT_VOUCHER_TYPE:
+        raise CannotReverseHereError(
+            "en betaling av en leverandørfaktura rettes ikke i registeret: reverser den, og "
+            "registrer den riktige betalingen på leverandørfakturaen"
+        )
     # The opening balance and the year-end closing have corrections of their
     # own (myntos.domain.arsoppgjor): replacing an opening balance reverses and
     # reposts in one step, and a closing is undone only by reopening the year,
@@ -1764,6 +1875,10 @@ async def reverse_cash_flow(
     if journal_code == DEPRECIATION_JOURNAL_ID:
         raise CannotReverseHereError(
             "avskrivningene rettes og reverseres under Anlegg, ikke fra registeret"
+        )
+    if journal_code == PURCHASE_JOURNAL_ID:
+        raise CannotReverseHereError(
+            "leverandørfakturaer reverseres under Leverandørfakturaer, ikke fra registeret"
         )
     already = await db.scalar(
         select(Transaction.id).where(Transaction.reverses_transaction_pk == original.id)
@@ -2078,7 +2193,13 @@ async def list_cash_flows(
     query = _voucher_query().where(
         Journal.company_id == company.id,
         Journal.journal_id.not_in(
-            (OPENING_JOURNAL_ID, IMPORT_JOURNAL_ID, MANUAL_JOURNAL_ID, DEPRECIATION_JOURNAL_ID)
+            (
+                OPENING_JOURNAL_ID,
+                IMPORT_JOURNAL_ID,
+                MANUAL_JOURNAL_ID,
+                DEPRECIATION_JOURNAL_ID,
+                PURCHASE_JOURNAL_ID,
+            )
         ),
     )
     if financial_year is not None:

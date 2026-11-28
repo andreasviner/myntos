@@ -175,6 +175,24 @@ DEPRECIATION_VOUCHER_TYPE = "avskrivning"
 INVOICE_PAYMENT_VOUCHER_TYPE = "innbetaling_faktura"
 INVOICE_PAYMENT_VOUCHER_LABEL = "Innbetaling på faktura"
 
+# Unpaid supplier invoices and supplier credit notes (myntos.domain.leverandor):
+# booked onto 2400 Leverandørgjeld when received, in their own journal so the
+# purchase bilagsnummer series stays separate from cash payments and sales
+# invoices. "kjop" is four characters, well inside SAF-T's nine-character limit.
+PURCHASE_JOURNAL_ID = "KJOP"
+PURCHASE_JOURNAL_DESCRIPTION = "Leverandørfakturaer"
+PURCHASE_JOURNAL_TYPE = "kjop"
+SUPPLIER_INVOICE_VOUCHER_TYPE = "leverandorfaktura"
+SUPPLIER_CREDIT_NOTE_VOUCHER_TYPE = "leverandorkreditnota"
+
+# Paying an open supplier invoice (or receiving a refund on a supplier credit
+# note): 2400 debited, bank or cash credited, the 2400 line naming the supplier
+# invoice (TransactionLine.settles_supplier_invoice_pk). Posted in the cash
+# journal beside every other payment so it counts in the year's «ut» and can be
+# matched to a bank line.
+SUPPLIER_PAYMENT_VOUCHER_TYPE = "betaling_leverandor"
+SUPPLIER_PAYMENT_VOUCHER_LABEL = "Betaling av leverandørfaktura"
+
 # VAT code meaning "no VAT treatment" — the default for wages, interest,
 # insurance and everything else outside the VAT system. Excluded from the
 # MVA-melding by NON_REPORTABLE_STANDARD_TAX_CODES.

@@ -35,6 +35,7 @@ lifecycle.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Literal
 
@@ -105,21 +106,58 @@ def _client() -> httpx.AsyncClient:
     return httpx.AsyncClient(timeout=_HTTP_TIMEOUT)
 
 
+_PID_RE = re.compile(r"(?<=/)\d{11}(?=/|$)|\b\d{11}\b")
+_ERROR_CODE_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+_XML_CODE_RE = re.compile(
+    r"<(?:[A-Za-z0-9_-]+:)?kode>\s*([A-Za-z0-9._-]{1,64})\s*</", re.IGNORECASE
+)
+
+
+def _redact_path(path: str) -> str:
+    """Mask any 11-digit fødselsnummer/D-nummer in a Skatteetaten API path."""
+    return _PID_RE.sub("<redacted-id>", path)
+
+
+def _extract_error_code(response: httpx.Response) -> str | None:
+    """Extract a short, safe error code without quoting raw taxpayer response bodies."""
+    try:
+        body = response.json()
+    except ValueError:
+        body = None
+    if isinstance(body, dict):
+        for key in ("kode", "code", "errorCode", "status"):
+            val = body.get(key)
+            if isinstance(val, str) and _ERROR_CODE_RE.fullmatch(val.strip()):
+                return val.strip()
+    match = _XML_CODE_RE.search(response.text[:2048])
+    if match is not None:
+        return match.group(1)
+    return None
+
+
 class SkatteetatenError(Exception):
     """Skatteetaten refused a request, or answered unusably.
 
     ``status_code`` is the HTTP status when Skatteetaten answered at all, so a
     caller can tell "no melding for this taxpayer yet" (403) from a fault
     without reading the message. ``refusal`` is the ``status`` a JSON refusal
-    named (the klargjør calls answer 400 with one).
+    named (the klargjør calls answer 400 with one). ``error_code`` is a short
+    structured error code if Skatteetaten returned one. Messages never carry
+    11-digit taxpayer identifiers or raw error bodies.
     """
 
     def __init__(
-        self, message: str, *, status_code: int | None = None, refusal: str | None = None
+        self,
+        message: str,
+        *,
+        status_code: int | None = None,
+        refusal: str | None = None,
+        error_code: str | None = None,
     ) -> None:
         super().__init__(message)
         self.status_code = status_code
         self.refusal = refusal
+        self.error_code = error_code
 
 
 class SkatteetatenNotConfiguredError(SkatteetatenError):
@@ -257,10 +295,10 @@ class SkattemeldingClient:
         try:
             answer = response.json()
         except ValueError as error:
-            raise SkatteetatenError(f"POST {path}: the answer is not JSON") from error
+            raise SkatteetatenError(f"POST {_redact_path(path)}: the answer is not JSON") from error
         status = answer.get("status") if isinstance(answer, dict) else None
         if not isinstance(status, str):
-            raise SkatteetatenError(f"POST {path}: the answer has no status")
+            raise SkatteetatenError(f"POST {_redact_path(path)}: the answer has no status")
         return status
 
     async def validate(
@@ -466,10 +504,14 @@ class SkattemeldingClient:
                     body = None
                 if isinstance(body, dict) and isinstance(body.get("status"), str):
                     refusal = body["status"]
+            error_code = _extract_error_code(response)
+            safe_path = _redact_path(path)
+            suffix = f" ({error_code})" if error_code else ""
             raise SkatteetatenError(
-                f"{method} {path} failed ({response.status_code}): {response.text[:400]}",
+                f"{method} {safe_path} failed ({response.status_code}){suffix}",
                 status_code=response.status_code,
                 refusal=refusal,
+                error_code=error_code,
             )
         return response
 

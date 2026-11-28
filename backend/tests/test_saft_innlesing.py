@@ -14,16 +14,15 @@ by the time the upload's answer is in hand.
 
 from __future__ import annotations
 
-import asyncio
 import gzip
 import os
 import time
 import zipfile
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable, Coroutine
 from datetime import date, timedelta
 from decimal import Decimal
 from io import BytesIO
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from fastapi.testclient import TestClient
@@ -43,6 +42,20 @@ from tests.test_saft_import import ACCOUNTS, ORGNR, saft_file
 from tests.test_saft_voucher_import import EXTRA_ACCOUNTS, _opening, year_file
 
 EARLIER = LAST_YEAR - 1
+
+
+def _on_loop[T](client: TestClient, func: Callable[[], Coroutine[Any, Any, T]]) -> T:
+    """Run an async helper on ``client``'s own event loop.
+
+    The test client's ``AsyncEngine`` pool and ``aiosqlite`` connections are
+    bound to ``client.portal``'s event loop. Calling ``asyncio.run(...)`` on the
+    same ``session_factory`` spins up a second loop, returns pooled connections
+    attached to a soon-closed loop, and deadlocks SQLite / lifespan shutdown
+    about one run in ten.
+    """
+    portal = client.portal
+    assert portal is not None, "helper needs TestClient inside its with-block"
+    return cast("T", portal.call(func))
 
 
 def _line(record_id: str, account: str, amount: str, on: str, *, tax: str | None = None) -> str:
@@ -507,7 +520,12 @@ def _store(client: TestClient) -> LocalWorkingStore:
 def _kept(client: TestClient) -> list[bytes]:
     """Every working copy in the store: a SAF-T file decompressed, an export as it came."""
     store = _store(client)
-    stored = [asyncio.run(store.load(item.key)) for item in asyncio.run(store.listing())]
+
+    async def load_all() -> list[bytes]:
+        items = await store.listing()
+        return [await store.load(item.key) for item in items]
+
+    stored = _on_loop(client, load_all)
     return [gzip.decompress(item) if item[:2] == b"\x1f\x8b" else item for item in stored]
 
 
@@ -750,7 +768,7 @@ def test_a_restart_after_the_books_keeps_the_documents_and_posts_nothing(
             await db.commit()
         await jobs.resume(sessions, storage, _store(client))
 
-    asyncio.run(stopped_after_the_books())
+    _on_loop(client, stopped_after_the_books)
     done = _get(client, company["id"], uploaded["id"])
     assert done["status"] == "posted", done
     assert done["result"]["archives"][0]["kept"] == 5
@@ -841,8 +859,9 @@ def test_the_one_file_routes_tell_the_years_of_a_complete_export_apart(
 def _age(client: TestClient, import_id: int, days: int) -> None:
     """Make an import and its stored files ``days`` old."""
     sessions = client.app.dependency_overrides[get_import_sessions]()  # type: ignore[attr-defined]
+    store = _store(client)
 
-    async def backdate() -> None:
+    async def backdate() -> list[Any]:
         async with sessions() as db:
             await db.execute(
                 update(SaftImport)
@@ -850,16 +869,18 @@ def _age(client: TestClient, import_id: int, days: int) -> None:
                 .values(created_at=utc_now() - timedelta(days=days))
             )
             await db.commit()
+        return await store.listing()
 
-    asyncio.run(backdate())
+    items = _on_loop(client, backdate)
     then = time.time() - days * 86400
-    for item in asyncio.run(_store(client).listing()):
-        os.utime(_store(client)._path(item.key), (then, then))
+    for item in items:
+        os.utime(store._path(item.key), (then, then))
 
 
 def _sweep(client: TestClient) -> int:
     sessions = client.app.dependency_overrides[get_import_sessions]()  # type: ignore[attr-defined]
-    return asyncio.run(jobs.sweep(sessions, _store(client)))
+    store = _store(client)
+    return _on_loop(client, lambda: jobs.sweep(sessions, store))
 
 
 def test_the_files_go_fourteen_days_after_the_upload(client: TestClient) -> None:
@@ -889,13 +910,13 @@ def test_a_file_no_import_names_is_deleted_once_it_is_an_hour_old(client: TestCl
 
         return (await store.save(piece())).key
 
-    key = asyncio.run(orphan())
+    key = _on_loop(client, orphan)
     # Younger than an hour, it may be an upload whose row is not committed yet.
     assert _sweep(client) == 0
     then = time.time() - 2 * 3600
     os.utime(store._path(key), (then, then))
     assert _sweep(client) == 1
-    assert asyncio.run(store.listing()) == []
+    assert _on_loop(client, store.listing) == []
 
 
 def test_throwing_an_import_away_deletes_its_files(client: TestClient) -> None:

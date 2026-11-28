@@ -40,11 +40,19 @@ from cryptography.hazmat.primitives.serialization import (
     PrivateFormat,
 )
 
-from myntos.auth.signing_keys import SigningKeyError, load_signing_key, public_jwk
+from myntos.auth.signing_keys import (
+    DIGDIR_KEY_MAX_AGE_DAYS,
+    DIGDIR_KEY_WARN_BEFORE_DAYS,
+    KeyAgeState,
+    SigningKeyError,
+    check_key_file_age,
+    load_signing_key,
+    public_jwk,
+)
 from myntos.core.config import Settings, get_settings
 
 # Digdir's floor is 2048. 4096 costs a few milliseconds per token request, once
-# per token, and the key lives for a year — there is nothing to save here.
+# per token, and the key lives for a year - there is nothing to save here.
 _KEY_SIZE = 4096
 
 # ``bankid`` is not a Digdir client, but its key is read the same way and
@@ -52,6 +60,7 @@ _KEY_SIZE = 4096
 # (Idura's: the application's OpenID Connect settings, "Client JWKS"), so it is
 # shown here rather than by a second tool that would say the same thing.
 _CLIENTS = ("maskinporten", "idporten", "bankid")
+_DIGDIR_CLIENTS = ("maskinporten", "idporten")
 
 
 def _key_path(settings: Settings, client: str) -> tuple[Path | None, str | None]:
@@ -171,6 +180,69 @@ def _generate(out: Path) -> int:
     return 0
 
 
+def _has_inline_key(settings: Settings, client: str) -> bool:
+    if client == "maskinporten":
+        return settings.maskinporten_key_material is not None
+    if client == "bankid":
+        return settings.bankid_key_material is not None
+    return settings.idporten_key_material is not None
+
+
+def _check_age(
+    client: str | None,
+    *,
+    warn_days: int = DIGDIR_KEY_WARN_BEFORE_DAYS,
+    max_age_days: int = DIGDIR_KEY_MAX_AGE_DAYS,
+) -> int:
+    """Check file age of configured Digdir signing keys against the 1-year limit.
+
+    Exits 0 when every checked key is within budget (or unconfigured), and 1
+    when any key is within ``warn_days`` of expiry, expired, or unreadable on
+    disk, so the command can be run directly from a timer or health check.
+    """
+    settings = get_settings()
+    targets = (client,) if client is not None else _DIGDIR_CLIENTS
+    exit_code = 0
+    for target in targets:
+        path, _ = _key_path(settings, target)
+        if path is None:
+            if _has_inline_key(settings, target):
+                print(f"{target}: inline JWK env var configured (no file mtime to check)")
+            else:
+                print(f"{target}: not configured")
+            continue
+        try:
+            status = check_key_file_age(
+                path,
+                client=target,
+                max_age_days=max_age_days,
+                warn_before_days=warn_days,
+            )
+        except SigningKeyError as error:
+            print(f"{target}: ERROR ({error})", file=sys.stderr)
+            exit_code = 1
+            continue
+        modified = status.modified_at.strftime("%Y-%m-%d")
+        if status.state is KeyAgeState.EXPIRED:
+            print(
+                f"{target}: EXPIRED - {status.path} (mtime {modified}, {status.age_days} days old, "
+                f"limit {max_age_days} days) - rotate now"
+            )
+            exit_code = 1
+        elif status.state is KeyAgeState.EXPIRING_SOON:
+            print(
+                f"{target}: WARN - {status.path} (mtime {modified}, {status.age_days} days old, "
+                f"{status.days_remaining} days left) - schedule rotation"
+            )
+            exit_code = 1
+        else:
+            print(
+                f"{target}: OK - {status.path} (mtime {modified}, {status.age_days} days old, "
+                f"{status.days_remaining} days left)"
+            )
+    return exit_code
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m myntos.auth.digdir_key",
@@ -184,9 +256,23 @@ def main(argv: list[str] | None = None) -> int:
     generate = commands.add_parser("generate", help="generate a new client key pair")
     generate.add_argument("--out", type=Path, required=True, help="where to write the PEM")
 
+    check = commands.add_parser(
+        "check-age",
+        help="check whether configured Maskinporten/ID-porten key files are nearing 1-year expiry",
+    )
+    check.add_argument("client", nargs="?", default=None, choices=_CLIENTS)
+    check.add_argument(
+        "--warn-days",
+        type=int,
+        default=DIGDIR_KEY_WARN_BEFORE_DAYS,
+        help="warn when fewer than this many days remain before 365 days (default: 30)",
+    )
+
     args = parser.parse_args(argv)
     if args.command == "generate":
         return _generate(args.out)
+    if args.command == "check-age":
+        return _check_age(args.client, warn_days=args.warn_days)
     return _show(args.client)
 
 

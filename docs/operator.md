@@ -1,18 +1,18 @@
 # The operator's page and the error log
 
 What Myntos keeps that belongs to no company, in one place for whoever runs
-the deployment: every stranger's feedback in their own words
-([feedback.md](feedback.md)), and what failed on the server. The page is
-`/drift/`, behind `/api/v1/drift/*`; the failures are the table
+the deployment: aggregate deployment statistics, every stranger's feedback in
+their own words ([feedback.md](feedback.md)), and what failed on the server.
+The page is `/drift/`, behind `/api/v1/drift/*`; the failures are the table
 `server_error`, filled by a logging handler. Built 2026-10-28 (migration
 `9c4f2e7a1b35`), the day a customer wrote that he got «Noe gikk galt hos oss»
 importing from Fiken, and the only way to find out what had happened was to
 ssh in and grep the journal, which names the client's address next to every
 traceback.
 
-Read this before touching `domain/server_errors/`, `auth/operator.py`,
-`api/v1/operator.py`, `pages/drift.astro`, `lib/drift.ts`, **any log call at
-ERROR** (what it logs ends up here, minus its values), or the
+Read this before touching `domain/server_errors/`, `domain/operator/`,
+`auth/operator.py`, `api/v1/operator.py`, `pages/drift.astro`, `lib/drift.ts`,
+**any log call at ERROR** (what it logs ends up here, minus its values), or the
 personvernerklæring's bullet on server errors.
 
 ## Setting it up
@@ -57,12 +57,39 @@ role, and not anything a person or a company has:
   the sender, publishing reaches the public list and deleting is for good, so
   all three stay in the shell (`python -m myntos.domain.feedback.triage`).
   A route that does any of them must not go under `/drift`.
-- **Never for agents.** All four routes are in `_NOT_FOR_AGENTS`
+- **Never for agents.** All five routes are in `_NOT_FOR_AGENTS`
   (tests/test_agent_surface.py) and the page in `_PAGES_WITHOUT_HELP`. An agent
   in the operator's terminal can use the triage command like the operator.
 - The key stays in the tab's `sessionStorage` until the tab closes or «Lås» is
   pressed, never `localStorage`. Everything a stranger wrote is put on the page
   with `textContent`.
+
+## Deployment statistics: counts only, never a company
+
+`GET /api/v1/drift/statistikk` (`domain/operator/stats.py`) answers the
+operator's overview questions across the deployment:
+
+- **Companies and users:** open companies (`closed_at IS NULL`), how many are
+  Altinn-confirmed, how many have posted vouchers, closed companies held for
+  five-year statutory retention, and active user accounts (excluding deleted
+  tombstones).
+- **KI tiers:** every open company grouped across `free` («Gratis») and the
+  active KI plans (`start`, `pluss`, `pro`, plus any retired code still active),
+  summing to `companies.active`. An active monthly `KiSubscription` outranks a
+  running legacy `KiPeriod` (reusing `domain/ki/service.py`), and subscriptions
+  set to end at period end are counted under `canceling`.
+- **Invoices and EHF:** issued invoices, credit notes, drafts and 30-day
+  issuance; outbound Peppol EHF transmissions (`sent = delivered + pending`,
+  plus `failed` and 30-day count), received EHF documents, and open companies
+  registered for Peppol sending and ELMA receiving.
+- **Bookkeeping and filings:** posted vouchers, archived bilag files, and filed
+  MVA, skattemelding, aksjonærregister (RF-1086) and årsregnskap (RR-0002)
+  submissions.
+
+It returns aggregate counts and nothing else — no company name, organisation
+number, user email or monetary amount — so it stays inside the same boundary as
+the error log below and discloses no company's books even if the operator key
+leaks.
 
 ## The error log: the code, never the data
 

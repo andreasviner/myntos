@@ -46,6 +46,7 @@ from myntos.api.deps import (
     key_post,
     key_write,
 )
+from myntos.api.files import file_response
 from myntos.api.v1.saft_import import (
     AccountDifferenceResponse,
     ImportSourceResponse,
@@ -713,8 +714,10 @@ async def download_imported_document(
     if document is None:
         raise jobs.ImportedDocumentNotFoundError("finner ikke dokumentet")
     content = await storage.load(document.storage_key)
-    return Response(
-        content=content,
+    return file_response(
+        content,
         media_type=document.content_type,
-        headers={"Content-Disposition": f'attachment; filename="{document.filename}"'},
+        filename=document.filename,
+        disposition="attachment",
+        fallback="dokument",
     )

@@ -16,7 +16,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
 <BaseLayout
   title="About Myntos: free Norwegian bookkeeping software"
-  description="Free Norwegian bookkeeping software that will stay free: receipts, invoices with EHF, the VAT return, a limited company's tax return and the SAF-T export."
+  description="Free Norwegian bookkeeping software that will stay free: receipts, EHF invoices, VAT return, AS and ENK tax returns, RF-1086, annual accounts and SAF-T."
   lang="en"
 >
   {/* A wrapper, not a second <main>: the layout's is the page's landmark, and
@@ -26,10 +26,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
     <p class="lead">
       Myntos is a free, web-based <strong>bookkeeping application for Norwegian companies</strong>.
-      It records incoming and outgoing payments with their supporting documents, issues invoices,
-      calculates value-added tax, and produces the reports Norwegian law requires: the VAT return,
-      the tax return of a limited company, and the SAF-T Financial export for the Norwegian Tax
-      Administration (Skatteetaten).
+      It records incoming and outgoing payments with their supporting documents, issues and receives
+      e-invoices, calculates value-added tax, and produces the reports Norwegian law requires: the
+      VAT return, tax returns for both limited companies (AS) and sole proprietorships (ENK), the
+      shareholder register return (RF-1086), annual accounts (årsregnskap, RR-0002), and the SAF-T
+      Financial export.
     </p>
 
     <h2>What you can do with it</h2>
@@ -45,17 +46,21 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       </li>
       <li>
         <strong>Issue and receive e-invoices</strong> checked against the Norwegian bookkeeping
-        regulations, each with its EHF file, sending to business customers and receiving supplier
-        invoices directly over Peppol.
+        regulations, each with its EHF file, sending to business customers over Peppol, recording
+        customer payments against invoices (in full or in part, manually or from bank statements
+        via KID), and receiving supplier invoices via Peppol or a company <code>@myntos.no</code>
+        address.
       </li>
       <li>
-        <strong>Prepare the VAT return</strong> for each period, checked by Skatteetaten before it
-        is filed, and <strong>file a limited company's tax return</strong> (skattemelding with
-        næringsspesifikasjon) through Altinn, signed in with ID-porten.
+        <strong>Prepare and file statutory reports:</strong> the VAT return for each period, tax
+        returns (skattemelding with næringsspesifikasjon) for both limited companies (AS) and sole
+        proprietorships (ENK) through Altinn with ID-porten, plus the shareholder register
+        (aksjeeierbok), shareholder register return (RF-1086), and annual accounts (årsregnskap,
+        RR-0002) for limited companies.
       </li>
       <li>
-        <strong>Reconcile the bank</strong> by importing account statements (camt.053), and close
-        the year.
+        <strong>Reconcile the bank</strong> by importing account statements (camt.053), track income
+        and costs over time with Analyse, maintain a fixed-asset register, and close the year.
       </li>
       <li>
         <strong>Work as a team.</strong> Access is granted per company: colleagues and accountants
@@ -69,9 +74,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       </li>
     </ul>
     <p>
-      Not built yet: payroll and the a-melding, the annual accounts to the Register of Company
-      Accounts, and the shareholder register return. The full list
-      is at the end of <a href="/funksjoner/#ikke-enna" lang="nb">Funksjoner</a>.
+      Not built yet: payroll and the a-melding, and a direct bank connection (bank statements are
+      uploaded as camt.053 files). The full list is at the end of
+      <a href="/funksjoner/#ikke-enna" lang="nb">Funksjoner</a>.
     </p>
 
     <h2>Who it is for</h2>

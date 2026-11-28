@@ -57,7 +57,7 @@ from myntos.domain.ki.models import (
 from myntos.domain.ledger import parties as party_service
 from myntos.domain.ledger.models import Company, Party, PartyType
 from myntos.domain.peppol import service as peppol_service
-from myntos.domain.peppol.errors import PeppolError
+from myntos.domain.peppol.errors import CompanyNotConfirmedError, PeppolError
 from myntos.domain.peppol.models import TransmissionStatus
 from myntos.integrations import ademico, peppol_smp
 from myntos.storage.base import DocumentStorage
@@ -107,13 +107,22 @@ async def _find_or_create_customer(db: AsyncSession, *, seller: Company, buyer: 
             )
         )
     if existing is not None:
-        # Keep buyer name and address up to date before snapshotting onto the invoice.
-        existing.name = buyer.name.strip()
-        existing.address_line = buyer.address_line
-        existing.postal_code = buyer.postal_code
-        existing.city = buyer.city
-        existing.country = buyer.country
-        await db.flush()
+        # Never let an unverified company mutate a seller's Party row, and
+        # never overwrite existing seller customer records with buyer edits or
+        # blank values; only fill missing fields when the buyer is verified.
+        if buyer.is_verified:
+            buyer_name = buyer.name.strip()
+            if buyer_name and not existing.name.strip():
+                existing.name = buyer_name
+            if buyer.address_line and not existing.address_line:
+                existing.address_line = buyer.address_line
+            if buyer.postal_code and not existing.postal_code:
+                existing.postal_code = buyer.postal_code
+            if buyer.city and not existing.city:
+                existing.city = buyer.city
+            if buyer.country and not existing.country:
+                existing.country = buyer.country
+            await db.flush()
         return existing
 
     return await party_service.create_party(
@@ -149,49 +158,28 @@ def _dato(value: date) -> str:
     return value.strftime("%d.%m.%Y")
 
 
-async def issue_subscription_invoice(
+async def _create_and_deliver_invoice(
     db: AsyncSession,
     storage: DocumentStorage,
     mailer: Mailer,
     *,
+    seller: Company,
     buyer: Company,
     subscription: KiSubscription,
-    now: datetime | None = None,
-) -> KiBillingInvoice | None:
-    """Issue and deliver one monthly section 5-1 invoice for ``subscription``.
-
-    Idempotent for ``(buyer.id, period_start, period_end)``: returns the
-    existing invoice row if this billing cycle was already invoiced.
-    Returns ``None`` when the subscribing company is the seller company itself
-    (a company never invoices itself in Norwegian accounting).
-    """
-    moment = as_utc(now or utc_now())
-    seller = await load_seller_company(db)
-    if seller.id == buyer.id:
-        return None
-
-    period_start = as_utc(subscription.current_period_start).astimezone(_OSLO).date()
-    period_end = as_utc(subscription.current_period_end).astimezone(_OSLO).date()
-
-    existing: KiBillingInvoice | None = await db.scalar(
-        select(KiBillingInvoice).where(
-            KiBillingInvoice.company_id == buyer.id,
-            KiBillingInvoice.period_start == period_start,
-            KiBillingInvoice.period_end == period_end,
-        )
-    )
-    if existing is not None:
-        return existing
-
-    plan = ki_plans.by_code(subscription.plan)
-    plan_name = plan.name if plan is not None else subscription.plan
-    quota_note = f" ({plan.quota_label})" if plan is not None else ""
+    period_start: date,
+    period_end: date,
+    unit_price_excl_vat: Decimal,
+    order_reference: str,
+    line_description: str,
+    invoice_note: str,
+    plan_name: str,
+    moment: datetime,
+) -> KiBillingInvoice:
     issue_date = moment.astimezone(_OSLO).date()
     due_date = issue_date + timedelta(days=_DUE_DAYS)
     tax_code = "3" if seller.vat_registered else "0"
 
     customer = await _find_or_create_customer(db, seller=seller, buyer=buyer)
-    period_text = f"{_dato(period_start)} til {_dato(period_end)}"
     draft = await faktura_service.create_draft(
         db,
         company=seller,
@@ -200,14 +188,14 @@ async def issue_subscription_invoice(
         delivery_date=issue_date,
         delivery_place="Digital tjeneste",
         due_date=due_date,
-        order_reference=f"KI-{subscription.plan.upper()}-{period_start.isoformat()}",
-        note=f"Månedlig abonnement på Myntos {plan_name}{quota_note} for perioden {period_text}.",
+        order_reference=order_reference,
+        note=invoice_note,
         lines=[
             LineInput(
-                description=f"Myntos {plan_name} ({period_text})",
+                description=line_description,
                 quantity=Decimal("1"),
                 unit_code="MON",
-                unit_price=subscription.price_excl_vat,
+                unit_price=unit_price_excl_vat,
                 tax_code=tax_code,
             )
         ],
@@ -259,6 +247,144 @@ async def issue_subscription_invoice(
     )
     await db.flush()
     return record
+
+
+async def issue_subscription_invoice(
+    db: AsyncSession,
+    storage: DocumentStorage,
+    mailer: Mailer,
+    *,
+    buyer: Company,
+    subscription: KiSubscription,
+    now: datetime | None = None,
+) -> KiBillingInvoice | None:
+    """Issue and deliver one monthly section 5-1 invoice for ``subscription``.
+
+    Idempotent for ``(buyer.id, period_start, period_end, plan)``: returns the
+    existing invoice row if this billing cycle and tier was already invoiced.
+    Returns ``None`` when the subscribing company is the seller company itself
+    (a company never invoices itself in Norwegian accounting).
+    """
+    moment = as_utc(now or utc_now())
+    seller = await load_seller_company(db)
+    if seller.id == buyer.id:
+        return None
+    if not buyer.is_verified:
+        raise CompanyNotConfirmedError(
+            "Bekreft selskapet med Altinn før det kan faktureres for KI-abonnement."
+        )
+
+    period_start = as_utc(subscription.current_period_start).astimezone(_OSLO).date()
+    period_end = as_utc(subscription.current_period_end).astimezone(_OSLO).date()
+
+    existing: KiBillingInvoice | None = await db.scalar(
+        select(KiBillingInvoice).where(
+            KiBillingInvoice.company_id == buyer.id,
+            KiBillingInvoice.period_start == period_start,
+            KiBillingInvoice.period_end == period_end,
+            KiBillingInvoice.plan == subscription.plan,
+        )
+    )
+    if existing is not None:
+        return existing
+
+    plan = ki_plans.by_code(subscription.plan)
+    plan_name = plan.name if plan is not None else subscription.plan
+    quota_note = f" ({plan.quota_label})" if plan is not None else ""
+    period_text = f"{_dato(period_start)} til {_dato(period_end)}"
+    return await _create_and_deliver_invoice(
+        db,
+        storage,
+        mailer,
+        seller=seller,
+        buyer=buyer,
+        subscription=subscription,
+        period_start=period_start,
+        period_end=period_end,
+        unit_price_excl_vat=subscription.price_excl_vat,
+        order_reference=f"KI-{subscription.plan.upper()}-{period_start.isoformat()}",
+        line_description=f"Myntos {plan_name} ({period_text})",
+        invoice_note=(
+            f"Månedlig abonnement på Myntos {plan_name}{quota_note} for perioden {period_text}."
+        ),
+        plan_name=plan_name,
+        moment=moment,
+    )
+
+
+async def issue_upgrade_invoice(
+    db: AsyncSession,
+    storage: DocumentStorage,
+    mailer: Mailer,
+    *,
+    buyer: Company,
+    subscription: KiSubscription,
+    now: datetime | None = None,
+) -> KiBillingInvoice | None:
+    """Issue a section 5-1 difference invoice when upgrading mid-period.
+
+    Bills the difference between the new plan's monthly price (excl. VAT) and
+    the total amount already invoiced for this company during the running
+    ``(period_start, period_end)``. Returns ``None`` when the buyer has already
+    been billed at least the target plan's price in the current period (for
+    example after downgrading and switching back up) or when the buyer is the
+    seller company itself.
+    """
+    moment = as_utc(now or utc_now())
+    seller = await load_seller_company(db)
+    if seller.id == buyer.id:
+        return None
+    if not buyer.is_verified:
+        raise CompanyNotConfirmedError(
+            "Bekreft selskapet med Altinn før det kan faktureres for KI-abonnement."
+        )
+
+    period_start = as_utc(subscription.current_period_start).astimezone(_OSLO).date()
+    period_end = as_utc(subscription.current_period_end).astimezone(_OSLO).date()
+
+    existing_rows = list(
+        await db.scalars(
+            select(KiBillingInvoice).where(
+                KiBillingInvoice.company_id == buyer.id,
+                KiBillingInvoice.period_start == period_start,
+                KiBillingInvoice.period_end == period_end,
+            )
+        )
+    )
+    if any(row.plan == subscription.plan for row in existing_rows):
+        return None
+
+    already_billed = sum(
+        (Decimal(str(row.amount_excl_vat)) for row in existing_rows),
+        Decimal("0.00"),
+    )
+    delta = (subscription.price_excl_vat - already_billed).quantize(Decimal("0.01"))
+    if delta <= Decimal("0.00"):
+        return None
+
+    plan = ki_plans.by_code(subscription.plan)
+    plan_name = plan.name if plan is not None else subscription.plan
+    quota_note = f" ({plan.quota_label})" if plan is not None else ""
+    period_text = f"{_dato(period_start)} til {_dato(period_end)}"
+    return await _create_and_deliver_invoice(
+        db,
+        storage,
+        mailer,
+        seller=seller,
+        buyer=buyer,
+        subscription=subscription,
+        period_start=period_start,
+        period_end=period_end,
+        unit_price_excl_vat=delta,
+        order_reference=f"KI-OPPGR-{subscription.plan.upper()}-{period_start.isoformat()}",
+        line_description=f"Oppgradering til Myntos {plan_name} ({period_text})",
+        invoice_note=(
+            f"Mellomlegg ved oppgradering til Myntos {plan_name}{quota_note} "
+            f"for perioden {period_text}."
+        ),
+        plan_name=plan_name,
+        moment=moment,
+    )
 
 
 async def _deliver_invoice(
@@ -427,6 +553,7 @@ async def process_due_subscriptions(
             if (
                 buyer is None
                 or buyer.closed_at is not None
+                or not buyer.is_verified
                 or not buyer.ki_enabled
                 or sub.cancel_at_period_end
                 or sub.status == KiSubscriptionStatus.CANCELING.value

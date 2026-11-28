@@ -39,6 +39,7 @@ from myntos.api.deps import (
     CurrentUser,
     DbSession,
 )
+from myntos.api.files import file_response
 from myntos.api.v1.skatt import has_usable_login
 from myntos.auth import approval_targets, approvals
 from myntos.core.clock import as_utc, utc_now
@@ -405,21 +406,13 @@ async def get_approval_file(
     # was a page of the key's own script running in the person's session. What
     # is not a document we take goes out as a download.
     sniffed = sniff_content_type(item.content)
-    return Response(
-        content=item.content,
+    return file_response(
+        item.content,
         media_type=sniffed or "application/octet-stream",
-        headers={
-            "Content-Disposition": (
-                f"{'inline' if sniffed else 'attachment'}; "
-                f'filename="{_safe_filename(item.filename)}"'
-            ),
-            "X-Content-Type-Options": "nosniff",
-        },
+        filename=item.filename,
+        disposition="inline" if sniffed else "attachment",
+        fallback="vedlegg",
     )
-
-
-def _safe_filename(name: str) -> str:
-    return "".join(char if char.isalnum() or char in "._- " else "_" for char in name)[:120]
 
 
 # --- An agent's end ---------------------------------------------------------------
@@ -490,9 +483,14 @@ async def add_attachment(
         raise AttachmentsNotAcceptedError(
             "denne forespørselen lager ikke et bilag som dokumenter kan legges ved"
         )
-    content = await file.read()
-    content_type = bilag_service.validate_document(content)
     stored = sum(item.size for item in approval.files) + len(approval.body or b"")
+    remaining = get_settings().agent_approval_max_bytes - stored
+    content = await approvals.read_upload_bounded(
+        file,
+        remaining=remaining,
+        message="forespørselen kan ikke bære flere filer",
+    )
+    content_type = bilag_service.validate_document(content)
     if stored + len(content) > get_settings().agent_approval_max_bytes:
         raise ApprovalTooLargeError("forespørselen kan ikke bære flere filer")
     approval.files.append(
@@ -578,6 +576,7 @@ async def request_filing(
         )
     )
     if waiting is None:
+        await approvals.enforce_pending_limits(db, company_id=company.id, key_id=caller.key.key.id)
         now = utc_now()
         waiting = AgentApproval(
             company_id=company.id,
@@ -726,7 +725,11 @@ async def approve(
             "dette sendes til Skatteetaten med din egen ID-porten-innlogging. Logg inn med "
             "ID-porten, og godkjenn så igjen."
         )
-    claimed = approvals.Claimed.of(approval, _attachments_route(request, approval))
+    claimed = approvals.Claimed.of(
+        approval,
+        _attachments_route(request, approval),
+        route_template=approvals.route_template_for(app, approval.method, approval.path),
+    )
 
     # Claimed and committed before it runs, so a second press, or a second tab,
     # finds it running and runs nothing. The run is its own request with its

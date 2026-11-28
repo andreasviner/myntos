@@ -88,9 +88,10 @@ async def resolve_session(db: AsyncSession, token: str) -> UserSession | None:
         hours=settings.session_idle_timeout_hours
     )
     if idle_deadline <= now:
-        # Retire it explicitly. Leaving it merely "stale" would let the session
-        # come back to life the moment the timeout is reconfigured upwards.
+        # Retire it explicitly and commit immediately so the caller's 401
+        # response rollback does not undo retirement of the idle session.
         session.revoked_at = now
+        await db.commit()
         return None
 
     if now - as_utc(session.last_seen_at) > timedelta(minutes=1):

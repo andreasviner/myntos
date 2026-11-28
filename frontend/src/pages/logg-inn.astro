@@ -19,23 +19,52 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         BankID fra <a href="/konto/">Din konto</a>.
       </p>
 
-      <ProviderButtons labelTemplate="Logg inn med %s" />
+      <div id="login-step">
+        <ProviderButtons labelTemplate="Logg inn med %s" />
 
-      <form id="login-form" novalidate>
+        <form id="login-form" novalidate>
+          <label class="field">
+            <span>E-postadresse</span>
+            <input type="email" name="email" autocomplete="username" required />
+          </label>
+          <label class="field">
+            <span>Passord</span>
+            <input type="password" name="password" autocomplete="current-password" required />
+          </label>
+          <button class="btn btn-primary btn-block" type="submit" id="submit">Logg inn</button>
+        </form>
+        {/* Skjult til /auth/providers sier at installasjonen sender e-post.
+            Uten e-post finnes det ingen lenke å sende, og en lenke hit som bare
+            kan ende i «vi sender ikke e-post» er verre enn ingen. */}
+        <p class="forgot" id="forgot" hidden><a href="/glemt-passord/">Glemt passordet?</a></p>
+      </div>
+
+      {/* Steg 2 for passordkontoer med tofaktorautentisering. Ingen økt-cookie
+          er utstedt før koden (eller en engangs gjenopprettingskode) er godkjent. */}
+      <form id="totp-form" novalidate hidden>
+        <p class="totp-intro">
+          Skriv inn engangskoden fra autentiseringsappen din, eller en av gjenopprettingskodene.
+        </p>
         <label class="field">
-          <span>E-postadresse</span>
-          <input type="email" name="email" autocomplete="username" required />
+          <span>Engangskode eller gjenopprettingskode</span>
+          <input
+            type="text"
+            name="code"
+            id="totp-code"
+            inputmode="text"
+            autocomplete="one-time-code"
+            autocapitalize="characters"
+            spellcheck="false"
+            required
+          />
         </label>
-        <label class="field">
-          <span>Passord</span>
-          <input type="password" name="password" autocomplete="current-password" required />
-        </label>
-        <button class="btn btn-primary btn-block" type="submit" id="submit">Logg inn</button>
+        <button class="btn btn-primary btn-block" type="submit" id="totp-submit">
+          Bekreft kode
+        </button>
+        <button class="btn btn-ghost btn-block totp-back" type="button" id="totp-back">
+          Tilbake til innlogging
+        </button>
       </form>
-      {/* Skjult til /auth/providers sier at installasjonen sender e-post.
-          Uten e-post finnes det ingen lenke å sende, og en lenke hit som bare
-          kan ende i «vi sender ikke e-post» er verre enn ingen. */}
-      <p class="forgot" id="forgot" hidden><a href="/glemt-passord/">Glemt passordet?</a></p>
     </div>
 
     <p class="switch">
@@ -63,10 +92,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     margin-top: 1.25rem;
     font-size: 0.95rem;
   }
+  .totp-intro {
+    margin: 0 0 1rem;
+    font-size: 0.95rem;
+    color: var(--muted);
+  }
+  .totp-back {
+    margin-top: 0.6rem;
+  }
 </style>
 
 <script>
-  import { ApiError, getProviders, login } from '../lib/api';
+  import { ApiError, completeTotpLogin, getProviders, isTotpChallenge, login } from '../lib/api';
   import { el, setStatus, show } from '../lib/dom';
   // The backend never reflects a provider's own error text, since it would be
   // attacker-influenced content rendered in our page, so the callback sends a
@@ -81,8 +118,24 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const params = new URLSearchParams(window.location.search);
   const next = safeNext(params.get('neste'));
   const status = el<HTMLParagraphElement>('#status');
+  const loginStep = el<HTMLDivElement>('#login-step');
   const form = el<HTMLFormElement>('#login-form');
   const submit = el<HTMLButtonElement>('#submit');
+  const totpForm = el<HTMLFormElement>('#totp-form');
+  const totpCode = el<HTMLInputElement>('#totp-code');
+  const totpSubmit = el<HTMLButtonElement>('#totp-submit');
+  const totpBack = el<HTMLButtonElement>('#totp-back');
+
+  // Holdes bare i minnet mellom steg 1 og steg 2.
+  let challengeToken: string | null = null;
+
+  function showPasswordStep(): void {
+    challengeToken = null;
+    totpForm.reset();
+    show(totpForm, false);
+    show(loginStep, true);
+    submit.disabled = false;
+  }
 
   const callbackError = params.get('error');
   if (callbackError !== null) {
@@ -111,7 +164,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     submit.disabled = true;
     setStatus(status, '');
     void login(email, password)
-      .then(() => {
+      .then((result) => {
+        if (isTotpChallenge(result)) {
+          challengeToken = result.challenge_token;
+          const passwordField = form.querySelector<HTMLInputElement>('input[name="password"]');
+          if (passwordField !== null) passwordField.value = '';
+          show(loginStep, false);
+          show(totpForm, true);
+          totpSubmit.disabled = false;
+          totpCode.focus();
+          return;
+        }
         rememberAuth('inn');
         window.location.href = next;
       })
@@ -120,6 +183,45 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           error instanceof ApiError ? error.message : 'Innloggingen feilet. Prøv en gang til.';
         setStatus(status, message);
         submit.disabled = false;
+      });
+  });
+
+  totpBack.addEventListener('click', () => {
+    setStatus(status, '');
+    showPasswordStep();
+  });
+
+  totpForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const code = totpCode.value.trim();
+    if (challengeToken === null) {
+      showPasswordStep();
+      return;
+    }
+    if (code === '') {
+      setStatus(status, 'Skriv inn engangskoden eller en gjenopprettingskode.');
+      return;
+    }
+
+    totpSubmit.disabled = true;
+    setStatus(status, '');
+    void completeTotpLogin(challengeToken, code)
+      .then(() => {
+        challengeToken = null;
+        rememberAuth('inn');
+        window.location.href = next;
+      })
+      .catch((error: unknown) => {
+        const message =
+          error instanceof ApiError ? error.message : 'Vi fikk ikke bekreftet koden. Prøv igjen.';
+        setStatus(status, message);
+        if (error instanceof ApiError && error.code === 'invalid_totp_challenge') {
+          showPasswordStep();
+          return;
+        }
+        totpSubmit.disabled = false;
+        totpCode.select();
+        totpCode.focus();
       });
   });
 </script>

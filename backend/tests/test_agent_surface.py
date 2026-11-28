@@ -145,6 +145,10 @@ _OPERATOR = (
     "failures, which belong to no company. Opened by the operator key alone, never by a "
     "session or a company's key (docs/operator.md)."
 )
+_SHAREHOLDER_XML = (
+    "Returns unmasked shareholder national IDs (fødselsnummer) in RF-1086-U XML; "
+    "restricted to human users with ledger:write and never open to agent keys (docs/gdpr.md)."
+)
 
 # Routes no key may ever call, so no skill teaches them, each with its reason.
 # Every route is here or declares a key scope (myntos.api.deps.KEY_READ and its
@@ -158,12 +162,18 @@ _NOT_FOR_AGENTS: dict[str, str] = {
     "POST /api/v1/account/sessions/revoke-others": _ACCOUNT,
     "DELETE /api/v1/account/sessions/{session_id}": _ACCOUNT,
     "POST /api/v1/account/switch-to-email": _ACCOUNT,
+    "GET /api/v1/account/totp": _ACCOUNT,
+    "POST /api/v1/account/totp/confirm": _ACCOUNT,
+    "POST /api/v1/account/totp/disable": _ACCOUNT,
+    "POST /api/v1/account/totp/recovery-codes": _ACCOUNT,
+    "POST /api/v1/account/totp/setup": _ACCOUNT,
     "POST /api/v1/auth/bankid/link": _SIGN_IN,
     "POST /api/v1/auth/email/verification": _SIGN_IN,
     "POST /api/v1/auth/email/verify": _SIGN_IN,
     "POST /api/v1/auth/invitations/accept": _SIGN_IN,
     "POST /api/v1/auth/invitations/lookup": _SIGN_IN,
     "POST /api/v1/auth/login": _SIGN_IN,
+    "POST /api/v1/auth/login/totp": _SIGN_IN,
     "POST /api/v1/auth/logout": _SIGN_IN,
     "GET /api/v1/auth/me": _SIGN_IN,
     "POST /api/v1/auth/password": _SIGN_IN,
@@ -211,6 +221,10 @@ _NOT_FOR_AGENTS: dict[str, str] = {
     "POST /api/v1/companies/{company_id}/bekreft": _GOVERNMENT,
     "POST /api/v1/companies/{company_id}/altinn/systembruker": _GOVERNMENT,
     "POST /api/v1/companies/{company_id}/altinn/systembruker/oppdater": _GOVERNMENT,
+    "GET /api/v1/companies/{company_id}/aksjonaer/xml": _SHAREHOLDER_XML,
+    "GET /api/v1/companies/{company_id}/aksjonaer/innsendinger/{aksjonaer_filing_id}/dokument": (
+        _SHAREHOLDER_XML
+    ),
     "POST /api/v1/companies/{company_id}/peppol": _PEPPOL_REGISTRATION,
     "PUT /api/v1/companies/{company_id}/peppol/mottak": _PEPPOL_REGISTRATION,
     "PUT /api/v1/companies/{company_id}/mottak/epost-innstillinger": _EMAIL_INBOX_SECURITY,
@@ -227,6 +241,7 @@ _NOT_FOR_AGENTS: dict[str, str] = {
     "GET /api/v1/skatt/status": _GOVERNMENT,
     "GET /api/v1/drift/feil": _OPERATOR,
     "PUT /api/v1/drift/feil/{number}/status": _OPERATOR,
+    "GET /api/v1/drift/statistikk": _OPERATOR,
     "GET /api/v1/drift/tilbakemeldinger": _OPERATOR,
     "PUT /api/v1/drift/tilbakemeldinger/{number}/status": _OPERATOR,
 }

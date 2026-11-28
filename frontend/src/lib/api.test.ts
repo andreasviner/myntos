@@ -376,3 +376,16 @@ describe('JSON request headers on Peppol and Mottatt mutations', () => {
     expect(JSON.parse(String(init2.body))).toEqual({ type_code: 'datakostnad' });
   });
 });
+
+describe('repatriation export and section 7-5 download URLs', () => {
+  it('builds company-scoped paths for the complete ZIP and section 7-5 letter', async () => {
+    const { api } = await load(storedCompany(12));
+    expect(api.fullExportUrl(12).endsWith('/api/v1/companies/12/eksport/komplett')).toBe(true);
+    expect(api.section75Url(12).endsWith('/api/v1/companies/12/eksport/paragraf-7-5?format=pdf')).toBe(
+      true,
+    );
+    expect(
+      api.section75Url(12, 'txt').endsWith('/api/v1/companies/12/eksport/paragraf-7-5?format=txt'),
+    ).toBe(true);
+  });
+});

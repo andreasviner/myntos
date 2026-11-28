@@ -177,6 +177,8 @@ from myntos.domain.identity.errors import (
     InvalidIntegrationKeyError,
     InvalidInvitationError,
     InvalidProviderSignupError,
+    InvalidTotpChallengeError,
+    InvalidTotpCodeError,
     InvitationEmailMismatchError,
     InvitationNotFoundError,
     LastOwnerError,
@@ -194,6 +196,12 @@ from myntos.domain.identity.errors import (
     ReauthenticationRequiredError,
     ReopenBlockedError,
     SessionNotFoundError,
+    TooManyPendingApprovalsError,
+    TotpAlreadyEnabledError,
+    TotpConfirmationFailedError,
+    TotpNotAvailableError,
+    TotpNotEnabledError,
+    TotpNotPendingError,
     UnverifiedProviderEmailError,
     WeakPasswordError,
 )
@@ -239,6 +247,7 @@ from myntos.domain.ledger.errors import (
     InvalidCompositeEntryError,
     InvalidGroupingError,
     InvalidOrgnrError,
+    InvalidReportPeriodError,
     LedgerError,
     NotAuthorizedForPartyError,
     PartyNotFoundError,
@@ -251,6 +260,15 @@ from myntos.domain.ledger.errors import (
     VoucherNotFoundError,
 )
 from myntos.domain.ledger.posting import TaxRateNotFoundError
+from myntos.domain.leverandor.errors import (
+    InvalidSupplierInvoiceError,
+    LeverandorError,
+    NotASupplierError,
+    SupplierInvoiceAlreadyReversedError,
+    SupplierInvoiceHasPaymentsError,
+    SupplierInvoiceNotFoundError,
+    SupplierInvoiceNotPayableError,
+)
 from myntos.domain.manuelt_bilag.errors import InvalidManualVoucherError
 from myntos.domain.mottak.errors import (
     InboundEmailRateLimitedError,
@@ -336,6 +354,7 @@ HandledError = (
     IdentityError
     | LedgerError
     | FakturaError
+    | LeverandorError
     | PeppolError
     | MottakError
     | BrregError
@@ -399,6 +418,19 @@ _STATUS_BY_ERROR: dict[type[Exception], int] = {
     # 503: the request is fine and so is the account; this deployment simply
     # has no way to deliver a link.
     EmailDeliveryUnavailableError: status.HTTP_503_SERVICE_UNAVAILABLE,
+    # --- Two-factor authentication (TOTP) ---
+    # 503 when TOTP_ENCRYPTION_KEY is missing or invalid: fail closed rather
+    # than storing secrets in plaintext or bypassing 2FA.
+    TotpNotAvailableError: status.HTTP_503_SERVICE_UNAVAILABLE,
+    # 409 for state conflicts on the caller's own account.
+    TotpAlreadyEnabledError: status.HTTP_409_CONFLICT,
+    TotpNotEnabledError: status.HTTP_409_CONFLICT,
+    TotpNotPendingError: status.HTTP_409_CONFLICT,
+    # 422 while signed in on /konto/ (never 401, which looks like a dead session).
+    TotpConfirmationFailedError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    # 401 during step-2 login verification.
+    InvalidTotpCodeError: status.HTTP_401_UNAUTHORIZED,
+    InvalidTotpChallengeError: status.HTTP_401_UNAUTHORIZED,
     # --- Keys for agents and integrations ---
     # 401 only for the two an agent fixes by itself: refresh an expired access
     # token, exchange a connection key it sent too early. Everything else is a
@@ -478,6 +510,7 @@ _STATUS_BY_ERROR: dict[type[Exception], int] = {
     ApprovalChangedError: status.HTTP_409_CONFLICT,
     NotYourAgentError: status.HTTP_403_FORBIDDEN,
     ApprovalTooLargeError: status.HTTP_413_CONTENT_TOO_LARGE,
+    TooManyPendingApprovalsError: status.HTTP_429_TOO_MANY_REQUESTS,
     AttachmentsNotAcceptedError: status.HTTP_409_CONFLICT,
     FilingIsDoneOnThePageError: status.HTTP_409_CONFLICT,
     IdPortenLoginRequiredError: status.HTTP_409_CONFLICT,
@@ -518,6 +551,7 @@ _STATUS_BY_ERROR: dict[type[Exception], int] = {
     ClosedFinancialYearError: status.HTTP_409_CONFLICT,
     AlreadyReversedError: status.HTTP_409_CONFLICT,
     InvalidOrgnrError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    InvalidReportPeriodError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     InvalidBankAccountError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     InvalidAmountError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     UnknownCashFlowTypeError: status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -604,6 +638,13 @@ _STATUS_BY_ERROR: dict[type[Exception], int] = {
     NotACustomerError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     UnsupportedCurrencyError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     UnsupportedSalesTaxCodeError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    # --- Leverandørfakturaer (leverandørreskontro) ---
+    SupplierInvoiceNotFoundError: status.HTTP_404_NOT_FOUND,
+    NotASupplierError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    InvalidSupplierInvoiceError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    SupplierInvoiceNotPayableError: status.HTTP_409_CONFLICT,
+    SupplierInvoiceAlreadyReversedError: status.HTTP_409_CONFLICT,
+    SupplierInvoiceHasPaymentsError: status.HTTP_409_CONFLICT,
     # --- MVA-melding ---
     # 404 like every other sub-resource: another company's filing does not exist.
     FilingNotFoundError: status.HTTP_404_NOT_FOUND,

@@ -63,6 +63,7 @@ from myntos.api.deps import (
     key_send,
     key_write,
 )
+from myntos.api.files import file_response
 from myntos.api.v1.systembruker import is_systemuser_available
 from myntos.auth.maskinporten.client import MaskinportenError, get_token_provider
 from myntos.core.clock import utc_now
@@ -937,7 +938,7 @@ async def delete_share_event(
 # --- XML preview / download -------------------------------------------------------
 
 
-@router.get("/companies/{company_id}/aksjonaer/xml", openapi_extra=KEY_READ)
+@router.get("/companies/{company_id}/aksjonaer/xml")
 async def preview_aksjonaer_xml(
     context: CurrentCompany,
     user: CurrentUser,
@@ -954,10 +955,13 @@ async def preview_aksjonaer_xml(
     ``skjema=underskjema&aksjonaer_id={id}`` to inspect a single shareholder's
     Underskjema. Read-only; files nothing.
 
+    Closed to agent keys and read-only viewers because RF-1086-U underskjema XML
+    contains unmasked 11-digit shareholder national IDs (fødselsnummer).
+
     Refusals: 404 ``share_class_not_found`` or ``shareholder_not_found``; 422
-    ``invalid_aksjonaer_data``. Needs ``ledger:read``; a key needs ``read``.
+    ``invalid_aksjonaer_data``. Needs ``ledger:write``.
     """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
     company = context.company
     classes = await service.list_share_classes(db, company)
     shareholders = await service.list_shareholders(db, company)
@@ -993,10 +997,12 @@ async def preview_aksjonaer_xml(
         xml_text = xmlwriter.build_underskjema(target, holder_state, company)
         filename = f"RF-1086-U-{company.orgnr}-{aar}-{klasse}-{aksjonaer_id}.xml"
 
-    return Response(
-        content=xml_text.encode("utf-8"),
+    return file_response(
+        xml_text.encode("utf-8"),
         media_type="application/xml",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        filename=filename,
+        disposition="attachment",
+        fallback="RF-1086.xml",
     )
 
 
@@ -1341,10 +1347,7 @@ async def get_aksjonaer_filing(
     return _filing_response(filing)
 
 
-@router.get(
-    "/companies/{company_id}/aksjonaer/innsendinger/{aksjonaer_filing_id}/dokument",
-    openapi_extra=KEY_READ,
-)
+@router.get("/companies/{company_id}/aksjonaer/innsendinger/{aksjonaer_filing_id}/dokument")
 async def get_aksjonaer_filing_document(
     aksjonaer_filing_id: int,
     context: CurrentCompany,
@@ -1357,27 +1360,35 @@ async def get_aksjonaer_filing_document(
     ``type`` is ``hovedskjema`` or any ``document_type`` listed on the filing's
     ``documents`` (such as ``underskjema_{shareholder_id}``).
 
+    Closed to agent keys and read-only viewers because archived RF-1086-U
+    underskjema XMLs contain unmasked 11-digit shareholder national IDs
+    (fødselsnummer).
+
     Refusals: 404 ``aksjonaer_filing_not_found`` or
-    ``aksjonaer_document_not_found``. Needs ``ledger:read``; a key needs ``read``.
+    ``aksjonaer_document_not_found``. Needs ``ledger:write``.
     """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
     filing = await service.get_filing(db, context.company, aksjonaer_filing_id)
     stored = next((d for d in filing.documents if d.document_type == document_type), None)
     if stored is not None:
-        return Response(
-            content=await storage.load(stored.storage_key),
+        return file_response(
+            await storage.load(stored.storage_key),
             media_type=stored.content_type,
-            headers={"Content-Disposition": f'attachment; filename="{stored.filename}"'},
+            filename=stored.filename,
+            disposition="attachment",
+            fallback="RF-1086.xml",
         )
     if document_type == "hovedskjema":
         filename = (
             f"RF-1086-hovedskjema-{context.company.orgnr}-{filing.year}"
             f"-{filing.share_class_code}-{filing.id}.xml"
         )
-        return Response(
-            content=filing.hovedskjema_xml.encode("utf-8"),
+        return file_response(
+            filing.hovedskjema_xml.encode("utf-8"),
             media_type="application/xml",
-            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+            filename=filename,
+            disposition="attachment",
+            fallback="RF-1086.xml",
         )
     # Trigger domain 404 when neither archived nor built-in hovedskjema.
     await service.get_filing_document(

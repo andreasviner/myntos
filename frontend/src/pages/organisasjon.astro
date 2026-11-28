@@ -1943,6 +1943,7 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
   import { currentCompany, loadCompanies, mountChromeCompanyMenu } from '../lib/company';
   import { clearStatus, el, setStatus, show } from '../lib/dom';
   import { isoDate, kontonummer, kroner, orgnummer } from '../lib/format';
+  import { safeExternalHttpsUrl } from '../lib/links';
   import { confirmOwnership } from '../lib/ownership';
   import { receivingSentence, standingSentence } from '../lib/peppol';
   import { canInCompany, loadSession, redirectToLogin, setActiveCompany } from '../lib/session';
@@ -4350,8 +4351,9 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
       answer.system_user.status === 'new';
     const canCreate = may && answer.available && !answer.approved && !hasPending;
     const confirmLink = el<HTMLAnchorElement>('#altinn-godkjenn');
-    if (hasPending && answer.system_user?.confirm_url) {
-      confirmLink.href = answer.system_user.confirm_url;
+    const safeConfirmUrl = hasPending ? safeExternalHttpsUrl(answer.system_user?.confirm_url) : null;
+    if (safeConfirmUrl !== null) {
+      confirmLink.href = safeConfirmUrl;
       show(confirmLink, true);
     } else {
       confirmLink.href = '#';

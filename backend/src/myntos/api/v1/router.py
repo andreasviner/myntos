@@ -27,6 +27,7 @@ from myntos.api.v1 import (
     kontoplan,
     landbruk,
     landbruk_arsoppgjor,
+    leverandorfaktura,
     manuelt_bilag,
     members,
     mottak,
@@ -58,6 +59,7 @@ api_router.include_router(members.router)
 api_router.include_router(parties.router)
 api_router.include_router(cashflow.router)
 api_router.include_router(faktura.router)
+api_router.include_router(leverandorfaktura.router)
 api_router.include_router(peppol.router)
 api_router.include_router(mottak.router)
 api_router.include_router(ki.router)

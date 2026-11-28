@@ -32,3 +32,21 @@ export function forgetFragment(): void {
     // already read, and the page works either way.
   }
 }
+
+/**
+ * Validate that an external link from the API uses ``https:`` with a host and
+ * no embedded credentials, returning the normalised URL or ``null``.
+ */
+export function safeExternalHttpsUrl(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' || !parsed.hostname) return null;
+    if (parsed.username !== '' || parsed.password !== '') return null;
+    return parsed.href;
+  } catch {
+    return null;
+  }
+}

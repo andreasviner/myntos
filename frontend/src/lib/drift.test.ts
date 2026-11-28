@@ -1,14 +1,24 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  activityRows,
+  cancelingLabel,
+  companiesNote,
+  ehfReceivedNote,
+  ehfSentNote,
   forgetKey,
+  formatCount,
   frameLine,
+  invoicesNote,
   journalCommand,
   keepKey,
   keyProblem,
   ownFrame,
+  paidTiersSummary,
+  sharePercent,
   shortType,
   storedKey,
+  tierCountLabel,
   timesLabel,
 } from './drift';
 
@@ -102,5 +112,110 @@ describe('a recorded failure', () => {
     expect(journalCommand({ last_seen_at: '2026-10-28T19:47:30+00:00' })).toBe(
       'journalctl -u myntos-backend --since "2026-10-28 19:46 UTC" --until "2026-10-28 19:49 UTC"',
     );
+  });
+});
+
+describe('deployment statistics formatting', () => {
+  it('computes rounded percentage shares safely when empty', () => {
+    expect(sharePercent(0, 0)).toBe(0);
+    expect(sharePercent(1, 4)).toBe(25);
+    expect(sharePercent(2, 3)).toBe(67);
+    expect(formatCount(0)).toBe('0');
+  });
+
+  it('summarises companies and omits closed count when zero', () => {
+    expect(
+      companiesNote({ active: 5, verified: 2, with_books: 3, closed: 0, users: 1 }),
+    ).toBe('2 bekreftet · 3 med føringer · 1 bruker');
+    expect(
+      companiesNote({ active: 5, verified: 2, with_books: 3, closed: 2, users: 6 }),
+    ).toBe('2 bekreftet · 3 med føringer · 6 brukere · 2 stengt');
+  });
+
+  it('summarises invoices with singular and plural kreditnota', () => {
+    expect(
+      invoicesNote({ issued: 10, credit_notes: 1, drafts: 2, issued_last_30_days: 4 }),
+    ).toBe('4 siste 30 dager · 1 kreditnota · 2 utkast');
+    expect(
+      invoicesNote({ issued: 10, credit_notes: 3, drafts: 0, issued_last_30_days: 0 }),
+    ).toBe('0 siste 30 dager · 3 kreditnotaer · 0 utkast');
+  });
+
+  it('summarises EHF sent and received, surfacing pending and failed only when non-zero', () => {
+    expect(
+      ehfSentNote({
+        sent: 10,
+        delivered: 10,
+        pending: 0,
+        failed: 0,
+        sent_last_30_days: 3,
+        received: 2,
+        companies_sending: 1,
+        companies_receiving: 1,
+      }),
+    ).toBe('10 levert · 3 siste 30 dager');
+    expect(
+      ehfSentNote({
+        sent: 12,
+        delivered: 10,
+        pending: 2,
+        failed: 1,
+        sent_last_30_days: 5,
+        received: 2,
+        companies_sending: 4,
+        companies_receiving: 2,
+      }),
+    ).toBe('10 levert · 5 siste 30 dager · 2 venter · 1 feilet');
+    expect(
+      ehfReceivedNote({
+        sent: 0,
+        delivered: 0,
+        pending: 0,
+        failed: 0,
+        sent_last_30_days: 0,
+        received: 2,
+        companies_sending: 1,
+        companies_receiving: 0,
+      }),
+    ).toBe('1 selskap sender · 0 mottar i ELMA');
+  });
+
+  it('summarises paid tiers and canceling badges', () => {
+    const tiers = [
+      { code: 'free', name: 'Gratis', companies: 8, canceling: 0 },
+      { code: 'start', name: 'KI Start', companies: 1, canceling: 0 },
+      { code: 'pro', name: 'KI Pro', companies: 1, canceling: 1 },
+    ];
+    expect(paidTiersSummary(tiers, 10)).toBe('2 betalte (20 %)');
+    expect(
+      paidTiersSummary(
+        [
+          { code: 'free', name: 'Gratis', companies: 4, canceling: 0 },
+          { code: 'start', name: 'KI Start', companies: 1, canceling: 0 },
+        ],
+        5,
+      ),
+    ).toBe('1 betalt (20 %)');
+    expect(paidTiersSummary([{ code: 'free', name: 'Gratis', companies: 4, canceling: 0 }], 4)).toBe(
+      'Ingen betalte',
+    );
+    expect(tierCountLabel(tiers[0]!, 10)).toBe('8 (80 %)');
+    expect(tierCountLabel(tiers[0]!, 0)).toBe('8');
+    expect(cancelingLabel(0)).toBeNull();
+    expect(cancelingLabel(2)).toBe('2 sagt opp');
+  });
+
+  it('builds the six bookkeeping and filing rows', () => {
+    const rows = activityRows({
+      vouchers: 12,
+      bilag: 8,
+      mva_filings: 2,
+      skattemelding_filings: 1,
+      aksjonaer_filings: 1,
+      aarsregnskap_filings: 0,
+    });
+    expect(rows).toHaveLength(6);
+    expect(rows[0]).toEqual({ label: 'Førte bilag', value: '12' });
+    expect(rows[5]).toEqual({ label: 'Årsregnskap levert', value: '0' });
   });
 });

@@ -16,7 +16,13 @@
  * gammel den er. Bygget fra docs/FEATURES.md, «Price points», og prissidene.
  */
 
-/** ISO-dato for når prisene sist ble kontrollert mot programmenes egne prissider. */
+/**
+ * ISO-dato for når konkurrentenes priser sist ble kontrollert mot programmenes
+ * egne prissider. Myntos-kolonnen og gap-listene ble oppdatert 2026-11-28 etter
+ * at innbetaling mot faktura, aksjonærregisteroppgave (RF-1086), årsregnskap
+ * (RR-0002) og ENK-skattemelding ble bygget; konkurrentenes priser er uendret
+ * fra datoen under.
+ */
 export const SJEKKET = '2026-10-22';
 
 export interface Kilde {
@@ -61,7 +67,7 @@ export interface Sammenligning {
 
 /** Det som skiller Myntos fra alle programmene her, samlet på ett sted. */
 export const myntosFelles: string[] = [
-  'Regnskapet er gratis for alltid, også skattemeldingen for aksjeselskap og alt som kommer senere',
+  'Regnskapet er gratis for alltid, også skattemelding (AS og ENK), aksjonærregisteroppgave, årsregnskap og alt som kommer senere',
   'Offentlig kildekode: du kan lese hvordan tallene blir til, og drifte Myntos selv',
   'KI-en som leser bilagene, er med uten tillegg, kjører i EØS, lagrer ingenting og kan slås av for hele selskapet',
   'Hele API-et uten tillegg i prisen, også for ChatGPT, Claude eller en modell du kjører selv',
@@ -94,11 +100,11 @@ export const sammenligninger: Sammenligning[] = [
       { hva: 'Prøveperiode', myntos: 'Trengs ikke', dem: '30 dager gratis' },
       { hva: 'Brukere', myntos: 'Så mange du vil, 0 kr', dem: 'Så mange du vil, 0 kr' },
       {
-        hva: 'Skattemelding for aksjeselskap',
-        myntos: '0 kr',
+        hva: 'Skattemelding og årsoppgjør for aksjeselskap',
+        myntos: '0 kr, med årsregnskap og aksjonærregisteroppgave',
         dem: '1 590 kr/år, med årsregnskap og aksjonærregisteroppgave',
       },
-      { hva: 'Skattemelding for enkeltpersonforetak', myntos: 'Ikke i Myntos ennå', dem: '1 290 kr/år' },
+      { hva: 'Skattemelding for enkeltpersonforetak', myntos: '0 kr', dem: '1 290 kr/år' },
       { hva: 'Bank', myntos: 'Kontoutskrift som fil (camt.053), 0 kr', dem: 'Bankkobling, 69 kr/mnd' },
       { hva: 'KID på fakturaen', myntos: '0 kr', dem: '69 kr/mnd' },
       { hva: 'EHF (sende og motta)', myntos: 'Over Peppol, 0 kr', dem: 'Inkludert' },
@@ -108,28 +114,24 @@ export const sammenligninger: Sammenligning[] = [
     regnestykke: {
       dem: 'Et aksjeselskap uten ansatte som leverer skattemeldingen fra Fiken, betaler 4 218 kr i året (219 kr × 12 + 1 590 kr), og 5 046 kr med bankkobling. Alle Fikens priser er uten mva.',
       myntos:
-        'I Myntos koster det samme 0 kr. Men Fikens pakke for aksjeselskap leverer også årsregnskapet og aksjonærregisteroppgaven, og det gjør ikke Myntos ennå.',
+        'I Myntos koster det samme 0 kr, inkludert skattemelding for AS og ENK, aksjonærregisteroppgaven (RF-1086) og årsregnskapet (RR-0002) til Regnskapsregisteret.',
     },
     demForan: [
       'Lønn og a-melding',
-      'Årsregnskapet til Regnskapsregisteret, og aksjonærregisteroppgaven, som siden juni 2026 bare kan sendes fra et regnskapsprogram',
-      'Skattemelding med næringsspesifikasjon for enkeltpersonforetak',
       'Bankkobling som henter transaksjonene selv',
-      'Å registrere at en kunde har betalt fakturaen',
       'Prosjektregnskap, timeføring og reiseregning',
     ],
     myntosAnnerledes: [],
     velgMyntos: [
-      'du driver et aksjeselskap uten ansatte, eller kjører lønnen i et annet program',
-      'du vil levere skattemeldingen for aksjeselskapet uten å betale for det',
+      'du driver et aksjeselskap eller enkeltpersonforetak uten ansatte, eller kjører lønnen i et annet program',
+      'du vil levere skattemelding (AS eller ENK), aksjonærregisteroppgave og årsregnskap uten å betale for det',
       'du vil kunne lese koden som fører regnskapet ditt, eller drifte det selv',
       'du vil bruke din egen KI-assistent i regnskapet uten et tillegg i prisen',
     ],
     velgDem: [
       'du har ansatte eller tar ut lønn',
-      'du vil levere årsregnskapet og aksjonærregisteroppgaven fra samme program som regnskapet',
-      'du har enkeltpersonforetak og vil levere næringsspesifikasjonen fra programmet',
       'du vil at banken skal være koblet til programmet',
+      'du trenger prosjektregnskap, timeføring eller reiseregning',
     ],
     flytteguide: '/kom-i-gang/fiken/',
     kilder: [{ tekst: 'Fiken: priser', href: 'https://fiken.no/priser' }],
@@ -155,13 +157,13 @@ export const sammenligninger: Sammenligning[] = [
         dem: '500 i året inkludert, deretter fra 210 kr/mnd',
       },
       {
-        hva: 'Skattemelding for aksjeselskap',
-        myntos: '0 kr',
+        hva: 'Skattemelding og årsoppgjør for aksjeselskap',
+        myntos: '0 kr, med årsregnskap og aksjonærregisteroppgave',
         dem: 'Årsoppgjøret, 990 kr/år, med årsregnskap og aksjonærregisteroppgave',
       },
       {
         hva: 'Skattemelding for enkeltpersonforetak',
-        myntos: 'Ikke i Myntos ennå',
+        myntos: '0 kr',
         dem: 'Med i årsoppgjøret, 990 kr/år',
       },
       {
@@ -185,26 +187,22 @@ export const sammenligninger: Sammenligning[] = [
     regnestykke: {
       dem: 'Et aksjeselskap uten ansatte på Basis, med årsoppgjøret, betaler 3 378 kr i året (199 kr × 12 + 990 kr), og 3 966 kr med bankintegrasjon, før transaksjonspriser og bilag utover 500. Alle Tripletex sine priser er uten mva.',
       myntos:
-        'I Myntos koster det samme 0 kr. Men årsoppgjøret i Tripletex leverer også årsregnskapet og aksjonærregisteroppgaven, og det gjør ikke Myntos ennå.',
+        'I Myntos koster det samme 0 kr, inkludert skattemelding for AS og ENK, aksjonærregisteroppgaven (RF-1086) og årsregnskapet (RR-0002) til Regnskapsregisteret.',
     },
     demForan: [
       'Lønn, a-melding og reiseregning',
-      'Årsregnskapet til Regnskapsregisteret, og aksjonærregisteroppgaven, som siden juni 2026 bare kan sendes fra et regnskapsprogram',
-      'Skattemelding med næringsspesifikasjon for enkeltpersonforetak',
       'Bankintegrasjon, med betaling av regninger fra programmet',
-      'Å registrere at en kunde har betalt fakturaen',
       'Prosjekt, timeregistrering, lager og attestering',
     ],
     myntosAnnerledes: ['Ingen grense for antall bilag, og ingen pris per transaksjon'],
     velgMyntos: [
-      'du driver et aksjeselskap uten ansatte, eller kjører lønnen i et annet program',
-      'du vil levere skattemeldingen for aksjeselskapet uten å betale for årsoppgjøret',
+      'du driver et aksjeselskap eller enkeltpersonforetak uten ansatte, eller kjører lønnen i et annet program',
+      'du vil levere skattemelding (AS eller ENK), aksjonærregisteroppgave og årsregnskap uten å betale for årsoppgjøret',
       'du vil slippe å følge med på bilagsgrenser og transaksjonspriser',
       'du vil kunne lese koden som fører regnskapet ditt, eller drifte det selv',
     ],
     velgDem: [
       'du har ansatte eller tar ut lønn',
-      'du vil levere årsregnskapet og aksjonærregisteroppgaven fra samme program som regnskapet',
       'du fører prosjekter, timer eller lager',
       'du vil betale regningene rett fra regnskapsprogrammet',
     ],

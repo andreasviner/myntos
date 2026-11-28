@@ -34,7 +34,13 @@ function toHex(buffer: ArrayBuffer): string {
   return out;
 }
 
-async function signPayload(secret: string, timestamp: string, rawBytes: Uint8Array): Promise<string> {
+async function signPayload(
+  secret: string,
+  timestamp: string,
+  envelopeTo: string,
+  envelopeFrom: string,
+  rawBytes: Uint8Array,
+): Promise<string> {
   const encoder = new TextEncoder();
   const key = await crypto.subtle.importKey(
     "raw",
@@ -43,7 +49,9 @@ async function signPayload(secret: string, timestamp: string, rawBytes: Uint8Arr
     false,
     ["sign"],
   );
-  const prefix = encoder.encode(`${timestamp}.`);
+  const canonTo = envelopeTo.trim().toLowerCase();
+  const canonFrom = envelopeFrom.trim().toLowerCase();
+  const prefix = encoder.encode(`${timestamp}\n${canonTo}\n${canonFrom}\n`);
   const combined = new Uint8Array(prefix.length + rawBytes.length);
   combined.set(prefix, 0);
   combined.set(rawBytes, prefix.length);
@@ -71,7 +79,15 @@ export default {
     }
 
     const timestamp = String(Math.floor(Date.now() / 1000));
-    const signature = await signPayload(env.INBOUND_EMAIL_WEBHOOK_SECRET, timestamp, rawBytes);
+    const envelopeFrom = (message.from || "").replace(/[\r\n]/g, "").trim();
+    const envelopeTo = (message.to || "").replace(/[\r\n]/g, "").trim();
+    const signature = await signPayload(
+      env.INBOUND_EMAIL_WEBHOOK_SECRET,
+      timestamp,
+      envelopeTo,
+      envelopeFrom,
+      rawBytes,
+    );
 
     const response = await fetch(env.WEBHOOK_URL, {
       method: "POST",
@@ -79,8 +95,8 @@ export default {
         "Content-Type": "message/rfc822",
         "X-Myntos-Timestamp": timestamp,
         "X-Myntos-Signature": signature,
-        "X-Myntos-Envelope-From": message.from || "",
-        "X-Myntos-Envelope-To": message.to || "",
+        "X-Myntos-Envelope-From": envelopeFrom,
+        "X-Myntos-Envelope-To": envelopeTo,
       },
       body: rawBytes,
     });
@@ -91,17 +107,9 @@ export default {
     }
 
     if (response.ok) {
-      let body: { status?: string; reason?: string } | null = null;
-      try {
-        body = (await response.json()) as { status?: string; reason?: string };
-      } catch {
-        body = null;
-      }
-      if (body?.status === "rejected") {
-        // Explicit rejection when a company disabled email intake or restricted
-        // senders to approved addresses only.
-        message.setReject("Recipient inbox is not accepting messages from this sender.");
-      }
+      // Handle accepted, ignored, and policy-rejected deliveries uniformly at
+      // SMTP level so bounces cannot be used as an oracle to enumerate active
+      // company addresses, inbox switches, or strict allowlist policies.
       return;
     }
 

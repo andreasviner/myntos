@@ -15,6 +15,8 @@ checked claim and not an assumption.
 from __future__ import annotations
 
 import json
+import logging
+import os
 from collections.abc import Iterator
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -31,7 +33,7 @@ from cryptography.hazmat.primitives.serialization import (
     PrivateFormat,
 )
 
-from myntos.auth import digdir_check, idporten
+from myntos.auth import digdir_check, digdir_key, idporten
 from myntos.auth.idporten import testid
 from myntos.auth.idporten.client import (
     GovernmentLogin,
@@ -47,11 +49,14 @@ from myntos.auth.maskinporten.client import (
     NotConfiguredTokenProvider,
 )
 from myntos.auth.signing_keys import (
+    KeyAgeState,
     SigningKey,
     SigningKeyError,
+    check_key_file_age,
     load_signing_key,
     public_jwk,
     thumbprint,
+    warn_expiring_digdir_keys,
 )
 from myntos.core.config import Settings
 from myntos.integrations.skatteetaten.mva import MvaError, MvaValidation
@@ -938,3 +943,78 @@ async def test_a_validation_host_that_refuses_is_a_failure_naming_the_host(
     )
     assert report.failed
     assert "host: https://x" in capsys.readouterr().out
+
+
+# --- Key rotation age warnings and CLI check-age -------------------------------------
+
+
+def _write_key_aged(path: Path, *, age_days: int, now: datetime) -> Path:
+    path.write_text("placeholder", encoding="utf-8")
+    ts = (now - timedelta(days=age_days)).timestamp()
+    os.utime(path, (ts, ts))
+    return path
+
+
+def test_check_key_file_age_classifies_ok_expiring_soon_and_expired(tmp_path: Path) -> None:
+    now = datetime(2026, 11, 28, 12, 0, tzinfo=UTC)
+    fresh = _write_key_aged(tmp_path / "fresh.pem", age_days=10, now=now)
+    warning = _write_key_aged(tmp_path / "warn.pem", age_days=340, now=now)
+    expired = _write_key_aged(tmp_path / "old.pem", age_days=370, now=now)
+
+    ok_status = check_key_file_age(fresh, client="maskinporten", now=now)
+    assert ok_status.state is KeyAgeState.OK
+    assert ok_status.age_days == 10
+    assert ok_status.days_remaining == 355
+
+    warn_status = check_key_file_age(warning, client="maskinporten", now=now)
+    assert warn_status.state is KeyAgeState.EXPIRING_SOON
+    assert warn_status.days_remaining == 25
+
+    exp_status = check_key_file_age(expired, client="idporten", now=now)
+    assert exp_status.state is KeyAgeState.EXPIRED
+    assert exp_status.days_remaining == -5
+
+
+def test_warn_expiring_digdir_keys_logs_warnings_only_when_due(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    now = datetime(2026, 11, 28, 12, 0, tzinfo=UTC)
+    fresh = _write_key_aged(tmp_path / "mp.pem", age_days=100, now=now)
+    expiring = _write_key_aged(tmp_path / "idp.pem", age_days=350, now=now)
+
+    settings = _settings(maskinporten_jwk_path=fresh, idporten_jwk_path=expiring)
+    with caplog.at_level(logging.WARNING, logger="myntos.auth.signing_keys"):
+        checked = warn_expiring_digdir_keys(settings, now=now)
+
+    assert [item.client for item in checked] == ["maskinporten", "idporten"]
+    messages = [record.getMessage() for record in caplog.records]
+    assert len(messages) == 1
+    assert "idporten" in messages[0]
+    assert "15 days left" in messages[0]
+
+
+def test_digdir_key_check_age_cli_exit_codes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    now = datetime.now(UTC)
+    fresh = _write_key_aged(tmp_path / "fresh.pem", age_days=5, now=now)
+    old = _write_key_aged(tmp_path / "old.pem", age_days=350, now=now)
+
+    monkeypatch.setattr(
+        digdir_key,
+        "get_settings",
+        lambda: _settings(maskinporten_jwk_path=fresh, idporten_jwk_path=None),
+    )
+    assert digdir_key.main(["check-age"]) == 0
+    out_ok = capsys.readouterr().out
+    assert "maskinporten: OK" in out_ok
+    assert "idporten: not configured" in out_ok
+
+    monkeypatch.setattr(
+        digdir_key,
+        "get_settings",
+        lambda: _settings(maskinporten_jwk_path=fresh, idporten_jwk_path=old),
+    )
+    assert digdir_key.main(["check-age"]) == 1
+    out_warn = capsys.readouterr().out
+    assert "idporten: WARN" in out_warn

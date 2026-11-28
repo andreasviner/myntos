@@ -29,12 +29,14 @@ from myntos.api.deps import (
     key_post,
     key_write,
 )
+from myntos.api.files import file_response
 from myntos.domain.bank import matching
 from myntos.domain.bank import service as bank_service
 from myntos.domain.bank.models import BankStatement, BankStatementLine
 from myntos.domain.faktura.payments import PaymentState
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.ledger.cashflow import CASH_FLOW_TYPES, CashFlowDirection
+from myntos.domain.leverandor.service import SupplierPaymentState
 
 router = APIRouter(tags=["bank"])
 
@@ -93,6 +95,20 @@ class InvoiceHintResponse(BaseModel):
     payment_state: PaymentState
 
 
+class SupplierInvoiceSuggestionResponse(BaseModel):
+    supplier_invoice_id: int
+    invoice_number: str
+    supplier_name: str
+    due_date: date
+    gross_amount: Decimal
+    outstanding: Decimal
+    payment_reference: str | None
+    payment_state: SupplierPaymentState
+    score: int
+    confidence: Literal["sterk", "mulig"]
+    reasons: list[str]
+
+
 class LineResponse(BaseModel):
     id: int
     company_id: int
@@ -118,6 +134,7 @@ class LineResponse(BaseModel):
     voucher_reversed: bool
     suggestions: list[SuggestionResponse]
     invoice: InvoiceHintResponse | None
+    supplier_invoice_suggestions: list[SupplierInvoiceSuggestionResponse] = []
 
 
 class ConfirmMatchRequest(BaseModel):
@@ -175,12 +192,32 @@ def _suggestion_response(suggestion: matching.Suggestion) -> SuggestionResponse:
     )
 
 
+def _supplier_suggestion_response(
+    suggestion: matching.SupplierInvoiceSuggestion,
+) -> SupplierInvoiceSuggestionResponse:
+    c = suggestion.candidate
+    return SupplierInvoiceSuggestionResponse(
+        supplier_invoice_id=c.supplier_invoice_id,
+        invoice_number=c.invoice_number,
+        supplier_name=c.supplier_name,
+        due_date=c.due_date,
+        gross_amount=c.gross_amount,
+        outstanding=c.outstanding,
+        payment_reference=c.payment_reference,
+        payment_state=SupplierPaymentState(c.payment_state),
+        score=suggestion.score,
+        confidence="sterk" if suggestion.strong else "mulig",
+        reasons=list(suggestion.reasons),
+    )
+
+
 def _line_response(
     line: BankStatementLine,
     *,
     suggestions: list[matching.Suggestion] | None = None,
     reversed_vouchers: set[int] | None = None,
     invoices: dict[str, bank_service.InvoiceHint] | None = None,
+    supplier_suggestions: list[matching.SupplierInvoiceSuggestion] | None = None,
 ) -> LineResponse:
     hint = (invoices or {}).get(line.kid) if line.kid else None
     return LineResponse(
@@ -216,6 +253,9 @@ def _line_response(
             if hint is not None
             else None
         ),
+        supplier_invoice_suggestions=[
+            _supplier_suggestion_response(s) for s in supplier_suggestions or []
+        ],
     )
 
 
@@ -304,10 +344,12 @@ async def download_statement(
         db, company=context.company, statement_pk=statement_id
     )
     content = await storage.load(statement.file.storage_key)
-    return Response(
-        content=content,
+    return file_response(
+        content,
         media_type=statement.file.content_type,
-        headers={"Content-Disposition": f'attachment; filename="{statement.file.filename}"'},
+        filename=statement.file.filename,
+        disposition="attachment",
+        fallback="kontoutskrift.xml",
     )
 
 
@@ -334,12 +376,16 @@ async def list_lines(
     invoices = await bank_service.invoices_by_kid(
         db, company=context.company, kids=[line.kid for line in lines if line.kid]
     )
+    supplier_suggestions = await bank_service.suggest_supplier_invoices(
+        db, company=context.company, lines=lines
+    )
     return [
         _line_response(
             line,
             suggestions=suggestions.get(line.id),
             reversed_vouchers=reversed_,
             invoices=invoices,
+            supplier_suggestions=supplier_suggestions.get(line.id),
         )
         for line in lines
     ]
@@ -377,7 +423,14 @@ async def remove_match(line_id: int, context: CurrentCompany, db: DbSession) -> 
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     line = await bank_service.remove_match(db, company=context.company, line_pk=line_id)
     suggestions = await bank_service.suggest(db, company=context.company, lines=[line])
-    return _line_response(line, suggestions=suggestions.get(line.id))
+    supplier_suggestions = await bank_service.suggest_supplier_invoices(
+        db, company=context.company, lines=[line]
+    )
+    return _line_response(
+        line,
+        suggestions=suggestions.get(line.id),
+        supplier_suggestions=supplier_suggestions.get(line.id),
+    )
 
 
 @router.post(
@@ -460,3 +513,48 @@ async def settle_invoice_from_line(
         db, company=context.company, kids=[line.kid] if line.kid else []
     )
     return _line_response(line, invoices=invoices)
+
+
+@router.post(
+    "/companies/{company_id}/bank/linjer/{line_id}/leverandorfaktura/{supplier_invoice_id}",
+    status_code=status.HTTP_201_CREATED,
+    openapi_extra=key_post("føre en banklinje som betaling av en leverandørfaktura"),
+)
+async def settle_supplier_invoice_from_line(
+    line_id: int,
+    supplier_invoice_id: int,
+    context: CurrentCompany,
+    db: DbSession,
+    user: CurrentUser,
+) -> LineResponse:
+    """Register an outgoing bank line as payment of an open supplier invoice.
+
+    Posts the same double entry as
+    ``POST /api/v1/companies/{company_id}/leverandorfakturaer/{supplier_invoice_id}/betalinger``
+    (debit 2400 with supplier party and ``settles_supplier_invoice_pk``, credit
+    1920 Bank; reversed for an incoming refund of a supplier credit note),
+    using the bank line's booking date and amount, and links the line to the
+    posted payment voucher as ``opprettet``. No body.
+
+    Unmatched outgoing lines in ``GET …/bank/linjer`` include ranked matches in
+    ``supplier_invoice_suggestions`` (by KID, amount, invoice number and
+    supplier name). Any open supplier invoice of this company may be settled
+    from an outgoing line even when KID is missing.
+
+    Refuses a line already reconciled (409 ``bank_line_already_matched``),
+    wrong direction (422 ``bank_match_mismatch``), a reversed or already paid
+    supplier invoice (409 ``supplier_invoice_not_payable``), overpayment (422
+    ``payment_exceeds_outstanding``), a closed financial year (409
+    ``closed_financial_year``), and ids outside this company (404
+    ``bank_line_not_found``, ``supplier_invoice_not_found``). Needs
+    ``ledger:write``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    line, _, _ = await bank_service.settle_supplier_invoice_from_line(
+        db,
+        company=context.company,
+        line_pk=line_id,
+        supplier_invoice_pk=supplier_invoice_id,
+        created_by_user_id=user.id,
+    )
+    return _line_response(line)

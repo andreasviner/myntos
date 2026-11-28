@@ -14,7 +14,6 @@ read, and archived, by the time the answer is in hand.
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 from decimal import Decimal
 from io import BytesIO
@@ -444,7 +443,8 @@ def test_what_is_not_a_pdf_is_refused_before_it_is_kept(
     assert response.status_code == 422, response.text
     assert response.json()["code"] == code
     working = client.app.dependency_overrides[get_working_files]()  # type: ignore[attr-defined]
-    assert asyncio.run(working.listing()) == []
+    assert client.portal is not None
+    assert client.portal.call(working.listing) == []
 
 
 def test_an_empty_file_is_refused_before_it_is_kept(client: TestClient) -> None:

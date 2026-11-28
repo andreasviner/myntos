@@ -1,5 +1,5 @@
 /**
- * The accounts year by year (`/regnskap/`), and where the books stop.
+ * The accounts year by year and statutory reports (`/regnskap/`), and where the books stop.
  *
  * Both are here rather than in the pages because the mistakes they guard
  * against are quiet ones. A row pivoted from one year's lines alone drops an
@@ -13,6 +13,27 @@
 import type { ReportLine, ReportYear, Summary } from './api';
 
 export type Statement = 'resultat' | 'balanse';
+
+export type ReportTab =
+  | 'resultat-balanse'
+  | 'saldobalanse'
+  | 'hovedbok'
+  | 'reskontro'
+  | 'mva';
+
+const VALID_TABS: ReadonlySet<string> = new Set<ReportTab>([
+  'resultat-balanse',
+  'saldobalanse',
+  'hovedbok',
+  'reskontro',
+  'mva',
+]);
+
+/** Resolve a URL query tab parameter to a known report tab, defaulting to Resultat og balanse. */
+export function parseReportTab(raw: string | null | undefined): ReportTab {
+  if (raw && VALID_TABS.has(raw)) return raw as ReportTab;
+  return 'resultat-balanse';
+}
 
 /** One account across the years, with an amount for each year that has it. */
 export interface AccountRow {
@@ -72,6 +93,73 @@ export function yearNote(year: ReportYear, formatDate: (iso: string) => string):
   if (year.closed) return 'avsluttet';
   if (year.last_entry < year.end_date) return `ført til ${formatDate(year.last_entry)}`;
   return 'ikke avsluttet';
+}
+
+/** Default date range for period reports: the latest financial year with vouchers, or latest year. */
+export function defaultDateRange(
+  years: ReportYear[],
+  fallbackYear: number,
+): { fra: string; til: string } {
+  const chosen = years.find((y) => y.voucher_count > 0) ?? years[0];
+  if (chosen !== undefined) {
+    return { fra: chosen.start_date, til: chosen.end_date };
+  }
+  return { fra: `${fallbackYear}-01-01`, til: `${fallbackYear}-12-31` };
+}
+
+/** Exact string check for zero decimal amounts, avoiding float parsing. */
+export function isZeroAmount(amount: string | null | undefined): boolean {
+  if (amount === undefined || amount === null || amount === '') return true;
+  return /^-?0+(?:\.0+)?$/.test(amount.trim());
+}
+
+/** Bokmål display label for a ledger account type. */
+export function accountTypeLabel(type: string): string {
+  switch (type) {
+    case 'eiendel':
+      return 'Eiendel';
+    case 'gjeld':
+      return 'Gjeld';
+    case 'egenkapital':
+      return 'Egenkapital';
+    case 'inntekt':
+      return 'Inntekt';
+    case 'kostnad':
+      return 'Kostnad';
+    default:
+      return type;
+  }
+}
+
+/** Bokmål display label for an MVA specification row direction. */
+export function vatSideLabel(side: string): string {
+  switch (side) {
+    case 'utgaaende':
+      return 'Utgående mva';
+    case 'inngaaende':
+      return 'Inngående mva (fradrag)';
+    case 'ikke_rapporterbar':
+      return 'Ikke rapporterbar';
+    default:
+      return side;
+  }
+}
+
+/**
+ * Format a fractional VAT rate string (`"0.250000"`, `"0.111100"`) as Norwegian percent
+ * (`"25 %"`, `"11,11 %"`), using exact string/integer arithmetic without float drift.
+ */
+export function formatVatRate(rate: string): string {
+  const cleaned = rate.trim();
+  const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec(cleaned);
+  if (match === null) return `${cleaned} %`;
+  const sign = match[1] ?? '';
+  const whole = match[2] ?? '0';
+  const frac = (match[3] ?? '').padEnd(6, '0');
+  // Multiply by 100 by shifting the decimal point two places right.
+  const intPart = (whole + frac.slice(0, 2)).replace(/^0+(?=\d)/, '');
+  const decPart = frac.slice(2).replace(/0+$/, '');
+  return decPart === '' ? `${sign}${intPart} %` : `${sign}${intPart},${decPart} %`;
 }
 
 /** Where the books stop, when they stop far enough back that the overview must say so. */

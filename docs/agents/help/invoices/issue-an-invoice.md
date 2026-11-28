@@ -30,7 +30,7 @@ businesses. Anyone else gets the PDF, which the person downloads and sends.
   but not the form.
 - For business customers: e-invoicing (EHF) set up once for the company. If it
   is not active yet, «Faktura» prompts you to set it up before the first
-  business invoice — one click («Aktiver e-faktura (EHF)») once the company is
+  business invoice: one click («Aktiver e-faktura (EHF)») once the company is
   confirmed with ID-porten. Private customers are exempt and can be billed
   without EHF via «Skriv faktura uten e-faktura».
 - A kontonummer on the company. Without one, the page says so at the top and

@@ -71,11 +71,14 @@ from myntos.domain.identity.models import (
     OrganizationInvitation,
     OrganizationMembership,
     OrganizationRole,
+    TotpLoginChallenge,
     User,
     UserEmailToken,
     UserGovernmentIdentity,
     UserIdentity,
+    UserRecoveryCode,
     UserSession,
+    UserTotp,
 )
 from myntos.domain.identity.service import _unique_slug, normalise_email
 
@@ -92,6 +95,7 @@ from myntos.domain.ledger.models import (
     PartyOpeningBalance,
     Transaction,
 )
+from myntos.domain.leverandor.models import SupplierInvoice
 from myntos.domain.mottak.models import IncomingMailDocument
 from myntos.domain.mva.models import MvaFiling, MvaFilingElsewhere
 from myntos.domain.peppol.models import PeppolIncomingDocument
@@ -166,6 +170,7 @@ async def has_books(db: AsyncSession, company_id: int) -> bool:
         exists().where(Journal.company_id == company_id, Transaction.journal_id == Journal.id),
         exists().where(Attachment.company_id == company_id),
         exists().where(SalesDocument.company_id == company_id),
+        exists().where(SupplierInvoice.company_id == company_id),
         exists().where(MvaFiling.company_id == company_id),
         exists().where(SkattemeldingFiling.company_id == company_id),
         exists().where(Party.company_id == company_id),
@@ -193,15 +198,18 @@ async def has_books(db: AsyncSession, company_id: int) -> bool:
     return False
 
 
-async def _is_named_by_records(db: AsyncSession, user_id: int) -> bool:
+async def is_named_by_records(db: AsyncSession, user_id: int) -> bool:
     """Whether anything the books keep still points at this account.
 
     Across every company, not only the ones the person is on today: somebody
     removed from a client's books last year still entered the vouchers they
-    entered, and those still need their name.
+    entered, and those still need their name. Shared with
+    :mod:`myntos.domain.identity.pruning` so tombstone expiry asks the exact
+    same question erasure does.
     """
     checks = (
         exists().where(Transaction.created_by_user_id == user_id),
+        exists().where(SupplierInvoice.created_by_user_id == user_id),
         exists().where(Attachment.uploaded_by_user_id == user_id),
         exists().where(
             or_(MvaFiling.created_by_user_id == user_id, MvaFiling.submitted_by_user_id == user_id)
@@ -251,6 +259,10 @@ async def _is_named_by_records(db: AsyncSession, user_id: int) -> bool:
         if await db.scalar(select(check)):
             return True
     return False
+
+
+# Kept under the original private name so callers and tests that import it keep working.
+_is_named_by_records = is_named_by_records
 
 
 async def plan_erasure(db: AsyncSession, user: User) -> ErasurePlan:
@@ -405,6 +417,11 @@ async def erase_account(db: AsyncSession, user: User) -> ErasurePlan:
         # foreign key cascades, but a tombstone keeps the user row, so without
         # this the old address would outlive the account in the token table.
         (UserEmailToken, UserEmailToken.user_id),
+        # Two-factor secrets, recovery codes and in-flight login challenges are
+        # purely credentials of the person and must be gone on tombstones too.
+        (TotpLoginChallenge, TotpLoginChallenge.user_id),
+        (UserRecoveryCode, UserRecoveryCode.user_id),
+        (UserTotp, UserTotp.user_id),
         # Every provider alike, BankID included: the row is the person's way
         # in, and for BankID it is also the broker's pseudonym for them.
         (UserIdentity, UserIdentity.user_id),

@@ -21,12 +21,12 @@ a notice instead of a link, and why leaving BankID goes through a mailed link
 
 import logging
 from datetime import datetime, timedelta
-from typing import Annotated
+from typing import Annotated, Any, Literal, cast
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response, status
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, EmailStr, Field
-from sqlalchemy import select
+from sqlalchemy import CursorResult, select, update
 
 from myntos.api.deps import (
     CurrentSession,
@@ -57,7 +57,7 @@ from myntos.auth.tokens import generate_token
 from myntos.core.clock import as_utc, utc_now
 from myntos.core.config import get_settings
 from myntos.core.mail import Delivery, Mail, Mailer
-from myntos.domain.identity import email_tokens, provider_signup, service
+from myntos.domain.identity import email_tokens, provider_signup, service, totp_service
 from myntos.domain.identity.access import permissions_for
 from myntos.domain.identity.account_mail import (
     bankid_sign_in_mail,
@@ -102,6 +102,8 @@ class UserResponse(BaseModel):
     # whether to offer "change password" or "set a password".
     has_password: bool
     providers: list[IdentityProvider]
+    # Whether confirmed TOTP two-factor authentication is active on this account.
+    totp_enabled: bool = False
 
 
 class MembershipResponse(BaseModel):
@@ -153,6 +155,29 @@ class LoginRequest(BaseModel):
     email: EmailStr
     password: str
     issue_bearer_token: bool = False
+
+
+class TotpChallengeResponse(BaseModel):
+    """Returned by ``POST /auth/login`` when the account requires a TOTP code.
+
+    No session cookie is issued yet. The caller submits ``challenge_token`` and
+    a 6-digit authenticator code (or single-use recovery code) to
+    ``POST /api/v1/auth/login/totp`` before ``expires_at``.
+    """
+
+    totp_required: Literal[True] = True
+    challenge_token: str
+    expires_at: datetime
+
+
+class TotpLoginRequest(BaseModel):
+    """Step 2 of password login for accounts with two-factor authentication."""
+
+    challenge_token: str = Field(min_length=1, max_length=256)
+    # 6-digit authenticator code or one of the 10-character recovery codes.
+    code: str = Field(min_length=1, max_length=64)
+    # Optional override; defaults to whatever ``POST /auth/login`` requested.
+    issue_bearer_token: bool | None = None
 
 
 class ChangePasswordRequest(BaseModel):
@@ -227,7 +252,9 @@ class MailSentResponse(BaseModel):
     sent: bool
 
 
-def _user_response(user: User, providers: list[IdentityProvider]) -> UserResponse:
+def _user_response(
+    user: User, providers: list[IdentityProvider], *, totp_enabled: bool
+) -> UserResponse:
     return UserResponse(
         id=user.id,
         email=user.email,
@@ -235,6 +262,7 @@ def _user_response(user: User, providers: list[IdentityProvider]) -> UserRespons
         email_verified=user.email_verified,
         has_password=user.has_password,
         providers=providers,
+        totp_enabled=totp_enabled,
     )
 
 
@@ -256,8 +284,9 @@ async def _session_response(
     providers = list(
         await db.scalars(select(UserIdentity.provider).where(UserIdentity.user_id == user.id))
     )
+    totp_enabled = await totp_service.has_confirmed_totp(db, user.id)
     return SessionResponse(
-        user=_user_response(user, providers),
+        user=_user_response(user, providers, totp_enabled=totp_enabled),
         memberships=[_membership_response(membership) for membership in memberships],
         session_token=session_token,
     )
@@ -359,7 +388,7 @@ async def register(
 @router.post("/login")
 async def login(
     payload: LoginRequest, request: Request, response: Response, db: DbSession
-) -> SessionResponse:
+) -> SessionResponse | TotpChallengeResponse:
     """Sign a person in with their e-mail address and password («Logg inn»).
 
     A person's way into the web app, and only a person's: it opens a session
@@ -370,12 +399,20 @@ async def login(
     route declares no key scope and reads no ``Authorization`` header at all:
     a key is never exchanged for a session (docs/agents-and-api.md rule 3).
 
-    The session comes back as the ``myntos_session`` cookie, httpOnly, so no
-    script on the page can read it. ``issue_bearer_token: true`` also returns
-    the token in the body as ``session_token``, for a script or a test that
-    sends ``Authorization: Bearer …`` instead; a browser should never ask for
-    it, for the same reason. The rest of the body is what
-    ``GET /api/v1/auth/me`` answers.
+    For accounts **without** two-factor authentication, the session comes back
+    at once as the ``myntos_session`` cookie, httpOnly, so no script on the
+    page can read it. ``issue_bearer_token: true`` also returns the token in
+    the body as ``session_token``, for a script or a test that sends
+    ``Authorization: Bearer ...`` instead; a browser should never ask for it,
+    for the same reason. The rest of the body is what ``GET /api/v1/auth/me``
+    answers.
+
+    For accounts **with confirmed TOTP two-factor authentication**, no session
+    cookie is issued yet. Instead this route returns
+    ``{"totp_required": true, "challenge_token": "...", "expires_at": "..."}``.
+    Complete sign-in within five minutes by sending ``challenge_token`` and a
+    6-digit authenticator code (or single-use recovery code) to
+    ``POST /api/v1/auth/login/totp``.
 
     Refusals, and what to do about each:
 
@@ -384,10 +421,10 @@ async def login(
       Microsoft or BankID). One answer for all three, so the route cannot be
       used to find out who has an account. Check the address, or reset the
       password with «Glemt passordet?» on /logg-inn/.
-    - 429 ``account_locked``: too many wrong passwords in a row (ten, for
-      fifteen minutes, by default). The right password is refused too until
-      the lock runs out, because the lock is on the account and not on the
-      guess; a password reset lifts it at once.
+    - 429 ``account_locked``: too many wrong passwords or 2FA codes in a row
+      (ten, for fifteen minutes, by default). The right password is refused too
+      until the lock runs out, because the lock is on the account and not on
+      the guess; a password reset lifts it at once.
     - 403 ``account_disabled``: the account is deactivated.
     - 409 ``bankid_account``: the account signs in with BankID and nothing
       else, so even the right password is not a way in. Sign in with BankID
@@ -396,7 +433,58 @@ async def login(
     user = await service.authenticate_with_password(
         db, email=payload.email, password=payload.password
     )
+    if await totp_service.has_confirmed_totp(db, user.id):
+        challenge = await totp_service.issue_login_challenge(
+            db, user, issue_bearer_token=payload.issue_bearer_token
+        )
+        return TotpChallengeResponse(
+            totp_required=True,
+            challenge_token=challenge.token,
+            expires_at=challenge.expires_at,
+        )
     return await _sign_in(db, request, response, user, want_token=payload.issue_bearer_token)
+
+
+@router.post("/login/totp")
+async def login_totp(
+    payload: TotpLoginRequest, request: Request, response: Response, db: DbSession
+) -> SessionResponse:
+    """Finish password sign-in with a 6-digit TOTP code or recovery code («Bekreft kode»).
+
+    Called after ``POST /api/v1/auth/login`` answered ``totp_required: true``.
+    Accepts either a current 6-digit RFC 6238 authenticator code (allowing one
+    30-second step of clock skew on either side, and rejecting any code from
+    the same or an earlier step already accepted) or one of the account's
+    unused single-use recovery codes.
+
+    On success, consumes the challenge and issues the real ``myntos_session``
+    cookie (and ``session_token`` if requested). Not callable by agent keys.
+
+    Refusals, and what to do about each:
+
+    - 401 ``invalid_totp_code``: the code did not match, was already used in
+      this 30-second window (replay protection), or the recovery code was
+      already spent. Each failure counts toward both the 5-attempt challenge
+      cap and the account's login lockout.
+    - 401 ``invalid_totp_challenge``: the challenge token is unknown, expired
+      (5-minute lifetime), already used, or exhausted after 5 failed attempts.
+      Sign in again from ``POST /api/v1/auth/login``.
+    - 429 ``account_locked``: too many failed login or 2FA attempts; wait for
+      the lockout window to pass.
+    - 403 ``account_disabled``: the account is deactivated.
+    - 409 ``bankid_account``: the account switched to BankID since step 1.
+    - 503 ``totp_not_available``: ``TOTP_ENCRYPTION_KEY`` is missing or could
+      not decrypt the stored secret; fails closed rather than bypassing 2FA.
+    """
+    verified = await totp_service.verify_login_challenge(
+        db, challenge_token=payload.challenge_token, code=payload.code
+    )
+    want_token = (
+        verified.issue_bearer_token
+        if payload.issue_bearer_token is None
+        else payload.issue_bearer_token
+    )
+    return await _sign_in(db, request, response, verified.user, want_token=want_token)
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
@@ -563,7 +651,10 @@ async def reset_password(payload: ResetPasswordRequest, db: DbSession) -> None:
     reset is what somebody does when they think another person has their
     password, and leaving that person's session alive would make it theatre.
     No session is issued either; the person signs in with the new password,
-    which is also the proof that they typed what they meant to.
+    which is also the proof that they typed what they meant to. Two-factor
+    authentication (TOTP and recovery codes) stays active after a password
+    reset so a compromised email inbox cannot bypass 2FA; only pending login
+    challenges from the old password are discarded.
 
     A link for an account that signs in with BankID is refused with 409
     ``bankid_account``, however it came to exist.
@@ -940,8 +1031,20 @@ async def provider_callback(
     if attempt is None or attempt.consumed_at is not None or as_utc(attempt.expires_at) <= now:
         return _failed("innlogging_utlopt", page)
 
-    # Stamped before the exchange, not after: a replayed callback URL must fail
-    # even if the first exchange is still in flight or crashed halfway.
+    # Atomically claim the attempt before the exchange so concurrent callbacks
+    # with the same state cannot both pass the single-use check.
+    claimed = await db.execute(
+        update(OAuthLoginAttempt)
+        .where(
+            OAuthLoginAttempt.id == attempt.id,
+            OAuthLoginAttempt.consumed_at.is_(None),
+            OAuthLoginAttempt.expires_at > now,
+        )
+        .values(consumed_at=now)
+        .execution_options(synchronize_session=False)
+    )
+    if (cast(CursorResult[Any], claimed).rowcount or 0) != 1:
+        return _failed("innlogging_utlopt", page)
     attempt.consumed_at = now
     await db.flush()
 

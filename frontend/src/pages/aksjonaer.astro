@@ -802,13 +802,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         const tdAct = document.createElement('td');
         const wrap = document.createElement('span');
         wrap.className = 'table-actions';
-        const xmlLink = document.createElement('a');
-        xmlLink.className = 'btn btn-ghost btn-small';
-        xmlLink.href = aksjonaerXmlUrl(company.id, data.year, sc.code, 'hovedskjema');
-        xmlLink.textContent = 'XML';
-        wrap.append(xmlLink);
 
         if (writable) {
+          const xmlLink = document.createElement('a');
+          xmlLink.className = 'btn btn-ghost btn-small';
+          xmlLink.href = aksjonaerXmlUrl(company.id, data.year, sc.code, 'hovedskjema');
+          xmlLink.textContent = 'XML';
+          wrap.append(xmlLink);
+
           const delBtn = document.createElement('button');
           delBtn.type = 'button';
           delBtn.className = 'btn btn-ghost btn-small';
@@ -938,7 +939,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         const tdAct = document.createElement('td');
         const wrap = document.createElement('span');
         wrap.className = 'table-actions';
-        if (st) {
+        if (writable && st) {
           const xmlLink = document.createElement('a');
           xmlLink.className = 'btn btn-ghost btn-small';
           xmlLink.href = aksjonaerXmlUrl(
@@ -1300,22 +1301,24 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           li.append(err);
         }
 
-        const docsWrap = document.createElement('div');
-        docsWrap.className = 'filing-docs';
-        if (f.documents.length > 0) {
-          for (const doc of f.documents) {
+        if (mayWrite()) {
+          const docsWrap = document.createElement('div');
+          docsWrap.className = 'filing-docs';
+          if (f.documents.length > 0) {
+            for (const doc of f.documents) {
+              const a = document.createElement('a');
+              a.href = aksjonaerDocumentUrl(company.id, f.id, doc.document_type);
+              a.textContent = doc.filename;
+              docsWrap.append(a);
+            }
+          } else {
             const a = document.createElement('a');
-            a.href = aksjonaerDocumentUrl(company.id, f.id, doc.document_type);
-            a.textContent = doc.filename;
+            a.href = aksjonaerDocumentUrl(company.id, f.id, 'hovedskjema');
+            a.textContent = 'Hovedskjema (XML)';
             docsWrap.append(a);
           }
-        } else {
-          const a = document.createElement('a');
-          a.href = aksjonaerDocumentUrl(company.id, f.id, 'hovedskjema');
-          a.textContent = 'Hovedskjema (XML)';
-          docsWrap.append(a);
+          li.append(docsWrap);
         }
-        li.append(docsWrap);
         return li;
       }),
     );

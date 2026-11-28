@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import ipaddress
 import json
 import logging
 import re
@@ -537,6 +538,7 @@ class SmpStub:
 @pytest.fixture
 def stand_in() -> Iterator[AdemicoStandIn]:
     stub = AdemicoStandIn()
+    peppol_sync.reset_sync_throttle()
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv("ADEMICO_USER", USER)
         patch.setenv("ADEMICO_PASSWORD", PASSWORD)
@@ -547,7 +549,10 @@ def stand_in() -> Iterator[AdemicoStandIn]:
             lambda timeout=None: httpx.AsyncClient(transport=httpx.MockTransport(stub.handle)),
         )
         get_settings.cache_clear()
-        yield stub
+        try:
+            yield stub
+        finally:
+            peppol_sync.reset_sync_throttle()
     get_settings.cache_clear()
 
 
@@ -565,6 +570,12 @@ def webhook(stand_in: AdemicoStandIn) -> Iterator[AdemicoStandIn]:
 def smp(monkeypatch: pytest.MonkeyPatch) -> SmpStub:
     stub = SmpStub()
     monkeypatch.setattr(peppol_smp, "_resolve_smp_url", stub.resolve)
+
+    async def _public_ips(hostname: str, port: int) -> list[ipaddress.IPv4Address]:
+        del hostname, port
+        return [ipaddress.IPv4Address("93.184.216.34")]
+
+    monkeypatch.setattr(peppol_smp, "_resolve_host_ips", _public_ips)
     monkeypatch.setattr(
         peppol_smp,
         "_client",
@@ -764,6 +775,82 @@ async def test_a_send_with_no_answer_is_uncertain_not_unavailable(
         await ademico.send(xml="<Invoice/>", filename="f.xml")
     with pytest.raises(ademico.AdemicoUnavailableError):
         await ademico.find_legal_entity(ORGNR)
+
+
+async def test_transient_connect_timeout_on_get_retries_once_without_error_and_post_never_retries(
+    monkeypatch: pytest.MonkeyPatch,
+    stand_in: AdemicoStandIn,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setattr(ademico, "_GET_RETRY_DELAY", 0.0)
+    get_attempts = 0
+
+    def flaky_get(request: httpx.Request) -> httpx.Response:
+        nonlocal get_attempts
+        get_attempts += 1
+        if get_attempts == 1:
+            raise httpx.ConnectTimeout("transient handshake timeout", request=request)
+        return stand_in.handle(request)
+
+    monkeypatch.setattr(
+        ademico,
+        "_client",
+        lambda timeout=None: httpx.AsyncClient(transport=httpx.MockTransport(flaky_get)),
+    )
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger="myntos.integrations.ademico"):
+        items, total = await ademico.list_notifications()
+    assert (items, total) == ([], 0)
+    assert get_attempts == 2
+    assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
+
+    # POST /ubl-submissions must NEVER retry even on ConnectTimeout.
+    post_attempts = 0
+
+    def fail_post(request: httpx.Request) -> httpx.Response:
+        nonlocal post_attempts
+        post_attempts += 1
+        raise httpx.ConnectTimeout("connect timed out", request=request)
+
+    monkeypatch.setattr(
+        ademico,
+        "_client",
+        lambda timeout=None: httpx.AsyncClient(transport=httpx.MockTransport(fail_post)),
+    )
+    with pytest.raises(ademico.AdemicoUnavailableError) as err:
+        await ademico.send(xml="<Invoice/>", filename="f.xml")
+    assert post_attempts == 1
+    assert err.value.logged is True
+
+
+def test_sweep_failure_logs_only_one_error_not_a_duplicate(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    stand_in: AdemicoStandIn,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """One persistent Ademico ConnectTimeout during a sweep logs a single ERROR, not two."""
+    monkeypatch.setattr(ademico, "_GET_RETRY_DELAY", 0.0)
+
+    def always_timeout(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectTimeout("down", request=request)
+
+    monkeypatch.setattr(
+        ademico,
+        "_client",
+        lambda timeout=None: httpx.AsyncClient(transport=httpx.MockTransport(always_timeout)),
+    )
+    sessions = client.app.dependency_overrides[get_import_sessions]()  # type: ignore[attr-defined]
+    portal = client.portal
+    assert portal is not None
+
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="myntos.integrations"):
+        portal.call(peppol_sync.sweep_and_report, sessions)
+
+    errors = [r for r in caplog.records if r.levelno >= logging.ERROR]
+    assert len(errors) == 1
+    assert errors[0].name == "myntos.integrations.ademico"
 
 
 async def test_a_blank_credential_is_unconfigured(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1357,6 +1444,7 @@ def test_the_sweep_is_idempotent_when_consume_fails_after_commit(
     assert first.json() == {"received": 1, "deliveries_updated": 0}
     assert len(stand_in.notifications) == 1  # delete failed once
 
+    peppol_sync.reset_sync_throttle()
     second = write(client, "POST", f"/api/v1/companies/{company['id']}/peppol/synkroniser")
     assert second.status_code == 200
     assert second.json() == {"received": 0, "deliveries_updated": 0}
@@ -1568,6 +1656,7 @@ def test_the_sweep_finds_what_no_push_brought(
     listed = next(q for q in asked_for_documents(webhook) if "startDateTime" in q)
     assert listed["direction"] == "RECEIVING"
     assert listed["startDateTime"].endswith("Z")
+    peppol_sync.reset_sync_throttle()
     again = write(client, "POST", f"/api/v1/companies/{company['id']}/peppol/synkroniser")
     assert again.json() == {"received": 0, "deliveries_updated": 0}
 
@@ -1844,8 +1933,15 @@ def test_agent_key_permissions_and_approval_on_incoming_ehf(
     stand_in.queue_received(receiver_orgnr=ORGNR, raw_xml=build_incoming_ubl(invoice_number="AG-1"))
 
     read_header = agent_header(client, company["id"], scopes=("read",))
-    synced = client.post(
+    denied_sync = client.post(
         f"/api/v1/companies/{company['id']}/peppol/synkroniser", headers=read_header
+    )
+    assert denied_sync.status_code == 403
+    assert denied_sync.json()["code"] == "missing_scope"
+
+    write_header = agent_header(client, company["id"], scopes=("read", "write"))
+    synced = client.post(
+        f"/api/v1/companies/{company['id']}/peppol/synkroniser", headers=write_header
     )
     assert synced.status_code == 200
     incoming_id = client.get(

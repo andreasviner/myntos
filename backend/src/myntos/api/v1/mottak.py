@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-import re
 import time
 from datetime import date, datetime
 from decimal import Decimal
@@ -37,10 +36,13 @@ from myntos.api.deps import (
     key_post,
     key_write,
 )
+from myntos.api.files import file_response
 from myntos.core.config import get_settings
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.ledger.service import PaymentMethod
+from myntos.domain.leverandor import service as leverandor_service
 from myntos.domain.mottak import address as address_rules
+from myntos.domain.mottak import parser as email_parser
 from myntos.domain.mottak import service as mottak_service
 from myntos.domain.mottak.errors import (
     InboxNotAvailableError,
@@ -58,7 +60,7 @@ from myntos.domain.mottak.service import SenderTrust
 router = APIRouter(tags=["mottak"])
 
 _WEBHOOK_MAX_SKEW_SECONDS = 300
-_SAFE_DOWNLOAD_NAME = re.compile(r"[^A-Za-z0-9æøåÆØÅ._-]+")
+_HEX_CHARS = frozenset("0123456789abcdefABCDEF")
 
 
 class InboundEmailWebhookResponse(BaseModel):
@@ -111,6 +113,7 @@ class IncomingMailSummaryResponse(BaseModel):
     byte_size: int
     status: MailDocumentStatus
     voucher_id: int | None
+    supplier_invoice_id: int | None = None
     received_at: datetime
     booked_at: datetime | None
     dismissed_at: datetime | None
@@ -140,6 +143,14 @@ class BookIncomingMailRequest(BaseModel):
     party_id: int | None = None
     account_number: str | None = Field(default=None, max_length=32)
     dimension_value_ids: list[int] = Field(default_factory=list, max_length=9)
+    # Book onto 2400 Leverandørgjeld as an unpaid supplier invoice instead of a
+    # paid cash-flow entry against 1920/1900. Requires party_id and invoice_number.
+    as_supplier_invoice: bool = False
+    invoice_number: str | None = Field(default=None, max_length=128)
+    due_date: date | None = None
+    payment_reference: str | None = Field(default=None, max_length=64)
+    supplier_bank_account: str | None = Field(default=None, max_length=32)
+    is_credit_note: bool = False
 
 
 def _settings_response(
@@ -164,6 +175,7 @@ def _mail_summary(
     *,
     member_emails: frozenset[str],
     allowed_senders: list[str],
+    supplier_invoice_by_voucher: dict[int, int] | None = None,
 ) -> IncomingMailSummaryResponse:
     assessment = mottak_service.evaluate_sender_trust(
         sender_email=doc.sender_email,
@@ -193,6 +205,11 @@ def _mail_summary(
         byte_size=doc.byte_size,
         status=doc.status,
         voucher_id=doc.voucher_id,
+        supplier_invoice_id=(
+            (supplier_invoice_by_voucher or {}).get(doc.voucher_id)
+            if doc.voucher_id is not None
+            else None
+        ),
         received_at=doc.received_at,
         booked_at=doc.booked_at,
         dismissed_at=doc.dismissed_at,
@@ -204,8 +221,14 @@ def _mail_detail(
     *,
     member_emails: frozenset[str],
     allowed_senders: list[str],
+    supplier_invoice_by_voucher: dict[int, int] | None = None,
 ) -> IncomingMailDetailResponse:
-    summary = _mail_summary(doc, member_emails=member_emails, allowed_senders=allowed_senders)
+    summary = _mail_summary(
+        doc,
+        member_emails=member_emails,
+        allowed_senders=allowed_senders,
+        supplier_invoice_by_voucher=supplier_invoice_by_voucher,
+    )
     return IncomingMailDetailResponse(
         **summary.model_dump(),
         message_id=doc.message_id,
@@ -215,13 +238,12 @@ def _mail_detail(
     )
 
 
-def _verify_webhook_signature(
+def _parse_webhook_auth_headers(
     *,
-    secret: str,
     timestamp_header: str | None,
     signature_header: str | None,
-    raw_body: bytes,
-) -> None:
+) -> tuple[int, str]:
+    """Validate timestamp skew and signature format BEFORE reading the request body."""
     if not timestamp_header or not signature_header:
         raise InvalidWebhookSignatureError("manglende signatur eller tidsstempel")
     try:
@@ -232,16 +254,58 @@ def _verify_webhook_signature(
         raise InvalidWebhookSignatureError("webhook-tidsstempelet er utløpt")
 
     prefix, sep, digest_hex = signature_header.strip().partition("=")
-    if prefix.lower() != "sha256" or not sep or len(digest_hex) != 64:
+    if (
+        prefix.lower() != "sha256"
+        or not sep
+        or len(digest_hex) != 64
+        or any(ch not in _HEX_CHARS for ch in digest_hex)
+    ):
         raise InvalidWebhookSignatureError("ugyldig signaturformat")
+    return sent_at, digest_hex.lower()
 
+
+def _verify_webhook_signature(
+    *,
+    secret: str,
+    sent_at: int,
+    digest_hex: str,
+    envelope_to: str,
+    envelope_from: str,
+    raw_body: bytes,
+) -> None:
+    if "\r" in envelope_to or "\n" in envelope_to or "\r" in envelope_from or "\n" in envelope_from:
+        raise InvalidWebhookSignatureError("ugyldige konvolutt-headere")
+    signing_prefix = f"{sent_at}\n{envelope_to.strip().lower()}\n{envelope_from.strip().lower()}\n"
     expected = hmac.new(
         secret.encode("utf-8"),
-        f"{sent_at}.".encode("ascii") + raw_body,
+        signing_prefix.encode("utf-8") + raw_body,
         hashlib.sha256,
     ).hexdigest()
-    if not hmac.compare_digest(expected, digest_hex.lower()):
+    if not hmac.compare_digest(expected, digest_hex):
         raise InvalidWebhookSignatureError("ugyldig webhook-signatur")
+
+
+async def _read_bounded_body(request: Request, *, max_bytes: int) -> bytes:
+    """Read the request body up to ``max_bytes``, checking Content-Length first."""
+    content_length = request.headers.get("content-length")
+    if content_length is not None:
+        try:
+            declared = int(content_length.strip())
+        except ValueError as error:
+            raise InvalidInboundEmailError("ugyldig Content-Length-header") from error
+        if declared < 0 or declared > max_bytes:
+            raise InvalidInboundEmailError("e-posten overskrider maksgrensen på 26 MB")
+
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        if not chunk:
+            continue
+        total += len(chunk)
+        if total > max_bytes:
+            raise InvalidInboundEmailError("e-posten overskrider maksgrensen på 26 MB")
+        chunks.append(chunk)
+    return b"".join(chunks)
 
 
 @router.post("/webhooks/inbound-email")
@@ -251,13 +315,13 @@ async def inbound_email_webhook(
     """Ingest a raw RFC 5322 email forwarded by the Cloudflare Email Worker.
 
     Authenticated with HMAC-SHA256 (``X-Myntos-Timestamp`` + ``X-Myntos-Signature``)
-    over ``<timestamp>.<raw_body>`` using ``INBOUND_EMAIL_WEBHOOK_SECRET``. Not
-    callable by user sessions or agent keys. Fails closed with 503
-    ``inbox_not_available`` when inbound email intake is not configured, 401
-    ``invalid_webhook_signature`` on bad or expired signatures, 422
-    ``invalid_inbound_email`` when envelope headers or body are malformed, and
-    429 ``inbound_email_rate_limited`` if the recipient company exceeded its
-    hourly limit.
+    over ``<timestamp>\\n<envelope_to>\\n<envelope_from>\\n<raw_body>`` using
+    ``INBOUND_EMAIL_WEBHOOK_SECRET``. Not callable by user sessions or agent
+    keys. Fails closed with 503 ``inbox_not_available`` when inbound email
+    intake is not configured, 401 ``invalid_webhook_signature`` on bad or
+    expired signatures, 422 ``invalid_inbound_email`` when envelope headers or
+    body are malformed or oversized, and 429 ``inbound_email_rate_limited`` if
+    the recipient company exceeded its hourly limit.
     """
     settings = get_settings()
     if not settings.inbound_email_configured or settings.inbound_email_webhook_secret is None:
@@ -265,16 +329,22 @@ async def inbound_email_webhook(
             "e-postmottak er ikke konfigurert i denne installasjonen av Myntos"
         )
 
-    raw_body = await request.body()
-    _verify_webhook_signature(
-        secret=settings.inbound_email_webhook_secret.get_secret_value().strip(),
+    sent_at, digest_hex = _parse_webhook_auth_headers(
         timestamp_header=request.headers.get("X-Myntos-Timestamp"),
         signature_header=request.headers.get("X-Myntos-Signature"),
-        raw_body=raw_body,
     )
+    raw_body = await _read_bounded_body(request, max_bytes=email_parser.MAX_RAW_EMAIL_BYTES)
 
     envelope_to = (request.headers.get("X-Myntos-Envelope-To") or "").strip()
     envelope_from = (request.headers.get("X-Myntos-Envelope-From") or "").strip()
+    _verify_webhook_signature(
+        secret=settings.inbound_email_webhook_secret.get_secret_value().strip(),
+        sent_at=sent_at,
+        digest_hex=digest_hex,
+        envelope_to=envelope_to,
+        envelope_from=envelope_from,
+        raw_body=raw_body,
+    )
     if not envelope_to:
         raise InvalidInboundEmailError("manglende mottakeradresse (X-Myntos-Envelope-To)")
 
@@ -363,7 +433,20 @@ async def list_incoming_mail(
     items = await mottak_service.list_mail_documents(
         db, company=context.company, status=status_filter, limit=limit, offset=offset
     )
-    return [_mail_summary(doc, member_emails=members, allowed_senders=allowed) for doc in items]
+    ap_links = await leverandor_service.supplier_invoice_ids_by_voucher(
+        db,
+        company=context.company,
+        voucher_pks=[doc.voucher_id for doc in items if doc.voucher_id is not None],
+    )
+    return [
+        _mail_summary(
+            doc,
+            member_emails=members,
+            allowed_senders=allowed,
+            supplier_invoice_by_voucher=ap_links,
+        )
+        for doc in items
+    ]
 
 
 @router.get("/companies/{company_id}/mottak/epost/{mail_id}", openapi_extra=KEY_READ)
@@ -382,7 +465,17 @@ async def get_incoming_mail(
     inbox = await mottak_service.ensure_inbox_address(db, company=context.company)
     allowed = mottak_service.parse_allowed_senders(inbox.allowed_senders_json)
     members = await mottak_service.verified_member_emails(db, company_id=context.company.id)
-    return _mail_detail(doc, member_emails=members, allowed_senders=allowed)
+    ap_links = await leverandor_service.supplier_invoice_ids_by_voucher(
+        db,
+        company=context.company,
+        voucher_pks=[doc.voucher_id] if doc.voucher_id is not None else [],
+    )
+    return _mail_detail(
+        doc,
+        member_emails=members,
+        allowed_senders=allowed,
+        supplier_invoice_by_voucher=ap_links,
+    )
 
 
 @router.get("/companies/{company_id}/mottak/epost/{mail_id}/fil", openapi_extra=KEY_READ)
@@ -391,21 +484,20 @@ async def download_incoming_mail_file(
 ) -> Response:
     """Download the validated PDF or image attachment from a received email invoice.
 
-    Served inline with ``X-Content-Type-Options: nosniff`` and the magic-byte
-    verified MIME type (PDF, PNG, JPEG, WebP, GIF, or HEIC). Returns 404
+    Served as an attachment with ``X-Content-Type-Options: nosniff``, a
+    sandboxed ``Content-Security-Policy``, and the magic-byte verified MIME
+    type (PDF, PNG, JPEG, WebP, GIF, or HEIC). Returns 404
     ``mail_document_not_found`` when the id does not belong to this company.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
     doc = await mottak_service.get_mail_document(db, company=context.company, mail_id=mail_id)
     raw = await storage.load(doc.storage_key)
-    safe_name = _SAFE_DOWNLOAD_NAME.sub("-", doc.filename).strip("-")[:120] or f"vedlegg-{doc.id}"
-    return Response(
-        content=raw,
+    return file_response(
+        raw,
         media_type=doc.content_type,
-        headers={
-            "Content-Disposition": f'inline; filename="{safe_name}"',
-            "X-Content-Type-Options": "nosniff",
-        },
+        filename=doc.filename,
+        disposition="attachment",
+        fallback=f"vedlegg-{doc.id}",
     )
 
 
@@ -424,14 +516,18 @@ async def book_incoming_mail(
 ) -> IncomingMailDetailResponse:
     """Book a received email invoice attachment into the ledger as a posted voucher.
 
-    Posts an immutable double-entry voucher (same rules as ``POST …/cashflow``),
-    files the received PDF or image into the append-only bilag archive attached
-    to that voucher, and marks the email item ``bokfort`` with its ``voucher_id``.
+    Posts an immutable double-entry voucher: either already paid against
+    1920/1900 (default, same rules as ``POST …/cashflow``), or when
+    ``as_supplier_invoice=true`` as an unpaid supplier invoice (or credit note)
+    onto 2400 Leverandørgjeld in journal ``KJOP`` (requiring ``party_id`` and
+    ``invoice_number``). Files the received PDF or image into the append-only
+    bilag archive attached to that voucher, and marks the email item ``bokfort``
+    with its ``voucher_id`` (and ``supplier_invoice_id`` when booked onto 2400).
 
     Irreversible once posted (needs ``post`` scope for keys; may answer 202
     ``approval_pending``). Refuses 409 ``mail_document_already_booked``, 409
-    ``mail_document_dismissed``, 404 ``mail_document_not_found``, or any
-    ledger/VAT refusal from booking.
+    ``mail_document_dismissed``, 404 ``mail_document_not_found``, 422
+    ``mail_document_invalid``, or any ledger/VAT refusal from booking.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     doc, _ = await mottak_service.book_mail_document(
@@ -448,13 +544,29 @@ async def book_incoming_mail(
         party_id=payload.party_id,
         account_number=payload.account_number,
         dimension_value_ids=payload.dimension_value_ids,
+        as_supplier_invoice=payload.as_supplier_invoice,
+        invoice_number=payload.invoice_number,
+        due_date=payload.due_date,
+        payment_reference=payload.payment_reference,
+        supplier_bank_account=payload.supplier_bank_account,
+        is_credit_note=payload.is_credit_note,
         created_by_user_id=user.id,
         created_via_agent_key_id=context.agent_key.id if context.agent_key is not None else None,
     )
     inbox = await mottak_service.ensure_inbox_address(db, company=context.company)
     allowed = mottak_service.parse_allowed_senders(inbox.allowed_senders_json)
     members = await mottak_service.verified_member_emails(db, company_id=context.company.id)
-    return _mail_detail(doc, member_emails=members, allowed_senders=allowed)
+    ap_links = await leverandor_service.supplier_invoice_ids_by_voucher(
+        db,
+        company=context.company,
+        voucher_pks=[doc.voucher_id] if doc.voucher_id is not None else [],
+    )
+    return _mail_detail(
+        doc,
+        member_emails=members,
+        allowed_senders=allowed,
+        supplier_invoice_by_voucher=ap_links,
+    )
 
 
 @router.post(

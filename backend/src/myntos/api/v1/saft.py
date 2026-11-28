@@ -20,18 +20,20 @@ nothing else.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Query, Response, status
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
 from myntos import __version__
-from myntos.api.deps import KEY_READ, CurrentCompany, CurrentUser, DbSession
+from myntos.api.deps import KEY_READ, CurrentCompany, CurrentUser, DbSession, Storage
+from myntos.api.files import FILE_SECURITY_HEADERS, content_disposition, file_response
 from myntos.core.clock import utc_now
 from myntos.domain.identity.access import Permission, require_permission
-from myntos.saft import export, service
+from myntos.saft import export, repatriation, service
 from myntos.saft.check import Finding, Severity
 from myntos.saft.errors import UnsupportedSaftVersionError
 
@@ -194,8 +196,134 @@ async def download_year(
         )
     content = export.build_xml(snapshot.audit, version)
     name = export.filename(context.company.orgnr, created_at)
-    return Response(
-        content=content,
+    return file_response(
+        content,
         media_type="application/xml",
-        headers={"Content-Disposition": f'attachment; filename="{name}"'},
+        filename=name,
+        disposition="attachment",
+        fallback="SAF-T.xml",
+    )
+
+
+_ExportFormat = Annotated[Literal["pdf", "txt"], Query(alias="format")]
+_STREAM_CHUNK_BYTES = 256 * 1024
+
+
+@router.get(
+    "/companies/{company_id}/eksport/komplett",
+    response_model=None,
+    openapi_extra=KEY_READ,
+)
+async def download_complete_export(
+    context: CurrentCompany,
+    user: CurrentUser,
+    db: DbSession,
+    storage: Storage,
+) -> Response:
+    """Download a complete repatriation ZIP of the company's entire accounting archive.
+
+    Norwegian bookkeeping law (bokføringsloven § 13 and bokføringsforskriften
+    § 7-5) requires a company to keep all primary accounting material for five
+    years and be able to produce or repatriate it on demand, even when leaving
+    an accounting program. SAF-T Financial alone carries the general ledger and
+    balances, never the receipts or PDFs behind the vouchers.
+
+    This endpoint builds and streams a single ZIP archive named
+    ``myntos-eksport-<orgnr>-<yyyymmdd>.zip`` containing:
+
+    - ``README.txt``: Norwegian manifest with company details, export timestamp,
+      folder counts, and a SHA-256 checksum for every file in the archive.
+    - ``saft/``: SAF-T Financial XML (v1.30 up to 2026, v1.40 from 2027) for
+      every financial year with posted entries. If a year has blocking SAF-T
+      errors (or predates 2025), a ``.txt`` note explaining why is included
+      instead of failing the entire export.
+    - ``bilag/``: every archived voucher attachment (receipts, invoices,
+      photos) plus any manual voucher explanations (§ 5-12).
+    - ``fakturaer/``: rendered PDF and frozen EHF XML for every issued sales
+      invoice and credit note.
+    - ``bank/``: every archived bank statement file (camt.053).
+    - ``innleveringer/``: archived MVA, skattemelding, RF-1086, and årsregnskap
+      filing XMLs and receipts.
+    - ``importerte-dokumenter/``: archived documents kept from a previous
+      program's export (such as Fiken's complete export).
+    - ``mottatt/``: received incoming EHF XMLs and emailed bilag attachments.
+
+    Strictly scoped to ``company_id``; another company's files can never enter
+    the ZIP. Contains personal data (names, addresses, receipts) and should be
+    handled accordingly. Needs ``ledger:read`` only (any role, including
+    ``Leser``), and ``read`` scope for agent keys.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_READ)
+    built = await repatriation.build_complete_export(
+        db,
+        storage,
+        company=context.company,
+        exported_by=user,
+        exported_at=utc_now(),
+    )
+
+    def _chunks() -> Iterator[bytes]:
+        try:
+            while chunk := built.spool.read(_STREAM_CHUNK_BYTES):
+                yield chunk
+        finally:
+            built.spool.close()
+
+    headers = dict(FILE_SECURITY_HEADERS)
+    headers["Content-Disposition"] = content_disposition(
+        "attachment", built.filename, fallback="myntos-eksport.zip"
+    )
+    return StreamingResponse(
+        _chunks(),
+        media_type="application/zip",
+        headers=headers,
+    )
+
+
+@router.get(
+    "/companies/{company_id}/eksport/paragraf-7-5",
+    response_model=None,
+    openapi_extra=KEY_READ,
+)
+async def download_section_7_5_letter(
+    context: CurrentCompany,
+    fmt: _ExportFormat = "pdf",
+) -> Response:
+    """Download a ready-to-send bokføringsforskriften § 7-5 EEA storage notification letter.
+
+    Since 2025-01-27, bokføringsforskriften § 7-5 allows Norwegian companies to
+    store electronic accounting material inside the EEA without applying for
+    dispensation, provided the company notifies Skatteetaten (skattekontoret)
+    in writing about what is stored abroad, where it is stored, and how control
+    authorities get readable and printable access from Norway.
+
+    Returns a pre-filled Norwegian bokmål letter addressed to Skatteetaten for
+    this company (name, orgnr, address, Myntos's EEA infrastructure: PostgreSQL
+    in EU/EEA, Cloudflare R2 with ``jurisdiction=eu``, API in Norway, and access
+    via SAF-T and full ZIP export), leaving placeholders only for date and
+    signature.
+
+    Query parameter ``format`` selects ``pdf`` (default, printable A4 PDF) or
+    ``txt`` (plain UTF-8 text). Nothing is sent to Skatteetaten by Myntos; the
+    company signs and submits the letter itself. Needs ``ledger:read`` only
+    (any role) and ``read`` scope for agent keys.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_READ)
+    name = repatriation.section_7_5_filename(context.company.orgnr, fmt)
+    if fmt == "txt":
+        body = repatriation.render_section_7_5_text(context.company).encode("utf-8")
+        return file_response(
+            body,
+            media_type="text/plain; charset=utf-8",
+            filename=name,
+            disposition="attachment",
+            fallback="paragraf-7-5.txt",
+        )
+    pdf_bytes = repatriation.render_section_7_5_pdf(context.company)
+    return file_response(
+        pdf_bytes,
+        media_type="application/pdf",
+        filename=name,
+        disposition="attachment",
+        fallback="paragraf-7-5.pdf",
     )

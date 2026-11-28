@@ -35,6 +35,7 @@ from urllib.parse import quote, urlparse
 import httpx
 
 from myntos.core.config import get_settings
+from myntos.core.urls import safe_https_url
 
 logger = logging.getLogger(__name__)
 
@@ -142,6 +143,12 @@ def _parse(data: object) -> MolliePayment:
     links = data.get("_links")
     checkout = links.get("checkout") if isinstance(links, dict) else None
     href = checkout.get("href") if isinstance(checkout, dict) else None
+    checkout_url: str | None = None
+    if isinstance(href, str) and href.strip():
+        checkout_url = safe_https_url(href)
+        if checkout_url is None:
+            logger.error("Mollie returned a non-HTTPS checkout URL")
+            raise MollieError("uventet betalingslenke fra Mollie")
     metadata = data.get("metadata")
     return MolliePayment(
         id=payment_id,
@@ -149,7 +156,7 @@ def _parse(data: object) -> MolliePayment:
         status=str(data.get("status") or ""),
         amount=_amount(amount.get("value")),
         currency=str(amount.get("currency") or "").upper(),
-        checkout_url=str(href) if isinstance(href, str) and href else None,
+        checkout_url=checkout_url,
         metadata=metadata if isinstance(metadata, dict) else {},
     )
 

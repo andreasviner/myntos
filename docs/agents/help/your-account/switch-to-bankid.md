@@ -8,7 +8,8 @@ pages: /konto/
 
 An existing account can start signing in with BankID, but it is a switch,
 not an addition. **Once BankID is linked, the account signs in with BankID and
-nothing else**: the password is deleted, Google and Microsoft sign-in are
+nothing else**: the password is deleted, any TOTP two-factor authentication and
+recovery codes are deleted, Google and Microsoft sign-in are
 removed, every other device is signed out, and any key the person made for an
 AI agent stops. That is BankID's rule for services like Myntos (a BankID
 login may not be used to set up or restore another way in). The person can

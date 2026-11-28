@@ -1,9 +1,9 @@
 ---
 name: myntos-saft
-description: Check and download the SAF-T Financial file (the standard Norwegian XML export of a company's whole ledger for one financial year) from Myntos. Use when Skatteetaten has asked the company for SAF-T, when an auditor (revisor) wants it, when the books are moving to another accounting program, or when the person asks what is wrong with their SAF-T file.
+description: Check and download the SAF-T Financial XML for a financial year, download a complete repatriation ZIP of the company's entire accounting archive (SAF-T, bilag, issued invoices, bank statements, filings, imported documents), or generate the bokføringsforskriften § 7-5 EEA storage notification letter to Skatteetaten. Use when Skatteetaten asks for SAF-T, when an auditor wants the books, when leaving Myntos or archiving five-year records, or when notifying Skatteetaten about EEA storage.
 ---
 
-# SAF-T: the standard export of the books
+# SAF-T, complete export, and § 7-5 notification letter
 
 SAF-T Financial is an XML file, in a format set by Skatteetaten (the Norwegian
 Tax Administration), that holds a company's entire general ledger for one
@@ -11,31 +11,48 @@ financial year: the chart of accounts with opening and closing balances,
 customers and suppliers, VAT codes, and every voucher line. Every Norwegian
 accounting program can produce it and most can read it.
 
+Beside single-year SAF-T, this area provides two more read-only downloads:
+
+- **Complete export (ZIP)**: every year's SAF-T XML together with all archived
+  bilag (receipts and PDFs), issued sales invoices (PDF and frozen EHF XML),
+  bank statements, statutory filings and receipts (MVA, skattemelding, RF-1086,
+  årsregnskap), incoming EHF/e-mailed bilag, imported documents from a previous
+  program, and a `README.txt` manifest with SHA-256 checksums.
+- **§ 7-5 notification letter**: a ready-to-send bokmål letter to Skatteetaten
+  (skattekontoret) under bokføringsforskriften § 7-5 notifying them that
+  electronic accounting material is kept in the EEA, readable and printable from
+  Norway, with placeholders only for date and signature.
+
 What you must get right:
 
-- **It is not filed on a schedule.** Nobody sends SAF-T every year. A company
-  produces it when Skatteetaten asks for it, usually at a tax audit
-  (bokettersyn), and **the person uploads it themselves** in Altinn, on form
-  RF-1363. Myntos does not send it anywhere, so neither can you.
-- **A file that is wrong in ways the schema cannot see is worse than none.**
+- **Nothing here is sent to Skatteetaten automatically.** SAF-T is uploaded by
+  the person in Altinn on form RF-1363 when asked (usually at a bokettersyn),
+  and the § 7-5 letter is signed and sent by the company itself.
+- **A SAF-T file that is wrong in ways the schema cannot see is worse than none.**
   Altinn only checks the XML schema. Myntos checks what an auditor will check
   (every account, customer, supplier and VAT code a line points to exists,
   every voucher balances, the opening balance sums to zero, every account has
-  its reporting code) and **will not make the file** while any of that fails.
-- **It holds personal data.** Names and addresses of customers and suppliers,
-  and the name of the person who made the file. Hand it only to whoever asked
-  for it, and never paste its contents into the conversation.
+  its reporting code) and **will not make the single-year XML** while any of
+  that fails. In the complete export ZIP, a year with blocking errors is written
+  as a `saft/<year>/feil.txt` note explaining why instead of failing the rest of
+  the download.
+- **Exports hold personal data.** Names and addresses of customers and suppliers,
+  receipts, bank statements, and the name of the person who exported. Hand them
+  only to whoever asked for them, and never paste their contents into the
+  conversation.
 
-Both calls only read. They need `read` and no approval, and any role, «Leser»
-included: the person most likely to need the file is an auditor with read
-access.
+All four calls only read. They need `read` and no approval, and any role,
+«Leser» included: the person most likely to need these files is an auditor or
+owner with read access.
 
 ## When the person says
 
 - «Skatteetaten ber om SAF-T-filen for 2025»
 - «Lag SAF-T for i fjor»
 - «Revisor vil ha SAF-T»
-- «Vi skal bytte regnskapsprogram, hvordan får vi med oss regnskapet?»
+- «Vi skal bytte regnskapsprogram, hvordan får vi med oss alt (regnskap og bilag)?»
+- «Last ned komplett eksport av hele regnskapet»
+- «Lag melding til Skatteetaten etter bokføringsforskriften § 7-5 om lagring i EØS»
 - «Hvorfor kan jeg ikke laste ned SAF-T?»
 
 ## Before you start
@@ -76,6 +93,37 @@ one financial year.
    - For another accounting program: import it there. The file carries the
      ledger and the balances, not the PDFs of the receipts and invoices
      (bilag), which are kept in Myntos.
+
+### Complete export (all SAF-T years + all bilag and documents in one ZIP)
+
+- `GET /api/v1/companies/{company_id}/eksport/komplett`: returns
+  `application/zip` named `myntos-eksport-<orgnr>-<yyyymmdd>.zip`. Save the
+  bytes unchanged and hand the ZIP to the person. Contains:
+  - `README.txt` (bokmål manifest with company info, folder counts, and SHA-256
+    checksums for every file)
+  - `saft/` (SAF-T Financial XML per year with posted entries, or a `.txt` note
+    explaining blocking errors / pre-2025 years instead of failing the export)
+  - `bilag/` (archived voucher attachments named with voucher number and id,
+    plus `begrunnelser.txt` for manual voucher explanations)
+  - `fakturaer/` (rendered PDF and frozen EHF XML for every issued invoice and
+    credit note)
+  - `bank/` (archived camt.053 bank statement files)
+  - `innleveringer/` (archived MVA, skattemelding, RF-1086, and årsregnskap XMLs
+    and receipts)
+  - `importerte-dokumenter/` (documents kept from a previous program's export)
+  - `mottatt/` (received incoming EHF XMLs and e-mailed bilag attachments)
+
+### Bokføringsforskriften § 7-5 EEA storage notification letter
+
+- `GET /api/v1/companies/{company_id}/eksport/paragraf-7-5`: returns a pre-filled
+  bokmål notification letter to Skatteetaten (skattekontoret) stating that
+  electronic accounting material for this company is stored in the EEA
+  (PostgreSQL in EU/EEA, Cloudflare R2 with `jurisdiction=eu`, API hosted in
+  Norway) and is readable and printable in Norway via SAF-T and complete export.
+  - Query parameter `format`: `pdf` (default, printable A4 PDF,
+    `application/pdf`) or `txt` (plain UTF-8 text, `text/plain`).
+  - Placeholders are left only for place/date and signature. Remind the person
+    to sign and submit the letter to Skatteetaten themselves.
 
 ### Which version
 
@@ -123,7 +171,10 @@ person. Read only what the task needs from the file.
 
 ## What you cannot do here
 
-Upload the file to Altinn or send it to Skatteetaten. No key files anything to
-a public authority; the person does it themselves, logged in to Altinn. Help
-them find form RF-1363, and point them at
-[Send SAF-T to Skatteetaten](https://myntos.no/llms/help/saf-t/send-saf-t-to-skatteetaten.md).
+Upload the SAF-T file to Altinn or send the § 7-5 letter to Skatteetaten. No
+key sends anything on its own to a public authority; the person does it
+themselves. Point them at
+[Send SAF-T to Skatteetaten](https://myntos.no/llms/help/saf-t/send-saf-t-to-skatteetaten.md),
+[Download a complete export (ZIP)](https://myntos.no/llms/help/saf-t/download-complete-export.md),
+or
+[Notify Skatteetaten about EEA storage (§ 7-5)](https://myntos.no/llms/help/saf-t/notify-skatteetaten-eea-storage.md).

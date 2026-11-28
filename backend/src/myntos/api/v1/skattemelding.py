@@ -45,6 +45,7 @@ Proven end to end in TT02 on 2026-10-22 (docs/integrations/skatteetaten.md).
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -63,9 +64,11 @@ from myntos.api.deps import (
     Storage,
     key_send,
 )
+from myntos.api.files import file_response
 from myntos.api.v1.skatt import government_login_for
 from myntos.core.clock import utc_now
 from myntos.core.config import get_settings
+from myntos.core.urls import safe_https_url
 from myntos.domain.arsoppgjor.findings import Finding, Severity
 from myntos.domain.identity import service as identity_service
 from myntos.domain.identity.access import Permission, require_permission
@@ -325,18 +328,25 @@ def _finding(finding: Finding) -> FindingResponse:
     )
 
 
+_PID_RE = re.compile(r"\b\d{11}\b")
+
+
+def _redact_text(text: str) -> str:
+    return _PID_RE.sub("<redacted-id>", text)
+
+
 def _viewer_url(instance_id: str | None) -> str | None:
     if instance_id is None:
         return None
     app_url = get_settings().altinn_skattemelding_app_url or ""
     host = _VIEWER["test" if "tt02" in app_url else "prod"]
-    return f"{host}?appId={_APP_ID}&instansId={instance_id}"
+    return safe_https_url(f"{host}?appId={_APP_ID}&instansId={instance_id}")
 
 
-def _portal_url(year: int) -> str:
+def _portal_url(year: int) -> str | None:
     app_url = get_settings().altinn_skattemelding_app_url or ""
     host = _PORTAL["test" if "tt02" in app_url else "prod"]
-    return f"{host}/{year}"
+    return safe_https_url(f"{host}/{year}")
 
 
 def _personinntekt_response(pi: personlig.Personinntekt | None) -> PersoninntektResponse | None:
@@ -853,7 +863,13 @@ async def validate_year(
             )
             fetched = envelope.parse_fetch(fetched_raw)
         except (skattemelding_integration.SkatteetatenError, envelope.EnvelopeError) as error:
-            logger.error("skattemelding fetch failed for company %s: %s", company.id, error)
+            logger.error(
+                "skattemelding fetch failed for company %s (%s, status=%s, code=%s)",
+                company.id,
+                type(error).__name__,
+                getattr(error, "status_code", None),
+                getattr(error, "error_code", None),
+            )
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
                 detail="Skatteetaten svarte ikke med skattemeldingen for året. Prøv igjen om litt.",
@@ -903,7 +919,13 @@ async def validate_year(
             )
             result = envelope.parse_validation(answer.content)
         except (skattemelding_integration.SkatteetatenError, envelope.EnvelopeError) as error:
-            logger.error("skattemelding validation failed for company %s: %s", company.id, error)
+            logger.error(
+                "skattemelding validation failed for company %s (%s, status=%s, code=%s)",
+                company.id,
+                type(error).__name__,
+                getattr(error, "status_code", None),
+                getattr(error, "error_code", None),
+            )
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
                 detail="Skatteetatens kontroll av skattemeldingen svarte ikke. Prøv igjen om litt.",
@@ -959,7 +981,13 @@ async def validate_year(
     except (skattemelding_integration.SkatteetatenError, envelope.EnvelopeError) as error:
         # At ERROR, as every failure on the way to Skatteetaten in this file,
         # so the operator's page and mail have it (docs/operator.md).
-        logger.error("skattemelding fetch failed for company %s: %s", company.id, error)
+        logger.error(
+            "skattemelding fetch failed for company %s (%s, status=%s, code=%s)",
+            company.id,
+            type(error).__name__,
+            getattr(error, "status_code", None),
+            getattr(error, "error_code", None),
+        )
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail="Skatteetaten svarte ikke med skattemeldingen for året. Prøv igjen om litt.",
@@ -1007,7 +1035,13 @@ async def validate_year(
         )
         result = envelope.parse_validation(answer.content)
     except (skattemelding_integration.SkatteetatenError, envelope.EnvelopeError) as error:
-        logger.error("skattemelding validation failed for company %s: %s", company.id, error)
+        logger.error(
+            "skattemelding validation failed for company %s (%s, status=%s, code=%s)",
+            company.id,
+            type(error).__name__,
+            getattr(error, "status_code", None),
+            getattr(error, "error_code", None),
+        )
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail="Skatteetatens kontroll av skattemeldingen svarte ikke. Prøv igjen om litt.",
@@ -1217,8 +1251,9 @@ async def submit_filing(
                 skal_bekreftes_av_revisor=filing.has_auditor,
             )
     except AltinnInstanceError as error:
-        logger.error("skattemelding instance failed for company %s: %s", company.id, error)
-        return _failed(filing, f"opprettelse av instans: {error}")
+        safe_err = _redact_text(str(error))
+        logger.error("skattemelding instance failed for company %s: %s", company.id, safe_err)
+        return _failed(filing, f"opprettelse av instans: {safe_err}")
     filing.altinn_instance_id = instance.ref.path
     try:
         await client.upload_envelope(
@@ -1231,8 +1266,9 @@ async def submit_filing(
         else:
             await client.submit(instance.ref, id_porten_altinn_token=altinn_token)
     except AltinnInstanceError as error:
-        logger.error("skattemelding submission failed for company %s: %s", company.id, error)
-        return _failed(filing, str(error))
+        safe_err = _redact_text(str(error))
+        logger.error("skattemelding submission failed for company %s: %s", company.id, safe_err)
+        return _failed(filing, safe_err)
 
     filing.status = (
         SkattemeldingStatus.HOS_REVISOR if filing.has_auditor else SkattemeldingStatus.SENDT
@@ -1394,16 +1430,20 @@ async def filed_document(
     content = own.get(data_type)
     if content is not None:
         filename = f"{data_type}-{base}.xml"
-        return Response(
-            content=content,
+        return file_response(
+            content,
             media_type="application/xml",
-            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+            filename=filename,
+            disposition="attachment",
+            fallback="skattemelding.xml",
         )
     stored = next((d for d in filing.documents if d.data_type == data_type), None)
     if stored is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="finner ikke dokumentet")
-    return Response(
-        content=await storage.load(stored.storage_key),
+    return file_response(
+        await storage.load(stored.storage_key),
         media_type=stored.content_type,
-        headers={"Content-Disposition": f'attachment; filename="{stored.filename}"'},
+        filename=stored.filename,
+        disposition="attachment",
+        fallback="skattemelding.xml",
     )

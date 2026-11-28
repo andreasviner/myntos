@@ -24,6 +24,7 @@ from pydantic import BaseModel, Field
 from myntos.api.deps import KEY_READ, CurrentCompany, CurrentUser, DbSession
 from myntos.auth.maskinporten.client import MaskinportenError, get_token_provider
 from myntos.core.config import Settings, get_settings
+from myntos.core.urls import safe_https_url
 from myntos.domain.altinn import service as systemuser_service
 from myntos.domain.altinn.errors import (
     InvalidSystemUserResourceError,
@@ -33,6 +34,7 @@ from myntos.domain.altinn.errors import (
 )
 from myntos.domain.altinn.models import CompanySystemUser
 from myntos.domain.identity.access import Permission, require_permission
+from myntos.domain.peppol.errors import CompanyNotConfirmedError
 from myntos.integrations.altinn import systemregister, systemuser
 
 router = APIRouter(tags=["altinn"])
@@ -110,7 +112,7 @@ def _to_item(row: CompanySystemUser) -> SystemUserItemResponse:
         approved=row.is_approved,
         resources=list(row.resources),
         access_packages=list(row.access_packages),
-        confirm_url=row.confirm_url,
+        confirm_url=safe_https_url(row.confirm_url),
         requested_at=row.requested_at,
         checked_at=row.checked_at,
         approved_at=row.approved_at,
@@ -195,6 +197,10 @@ async def create_system_user_request(
         raise SystemUserNotAvailableError(
             "Altinn-systembruker er ikke satt opp i denne installasjonen"
         )
+    if not context.company.is_verified:
+        raise CompanyNotConfirmedError(
+            "Bekreft selskapet med Altinn før du oppretter en Altinn-systembruker."
+        )
 
     allowed = set(systemregister.SYSTEM_RESOURCES)
     requested_resources = tuple(body.resources) if body and body.resources else DEFAULT_RESOURCES
@@ -262,6 +268,10 @@ async def refresh_system_user_status(
     if not is_systemuser_available(settings):
         raise SystemUserNotAvailableError(
             "Altinn-systembruker er ikke satt opp i denne installasjonen"
+        )
+    if not context.company.is_verified:
+        raise CompanyNotConfirmedError(
+            "Bekreft selskapet med Altinn før du oppretter en Altinn-systembruker."
         )
 
     row = await systemuser_service.latest_for_company(db, context.company)

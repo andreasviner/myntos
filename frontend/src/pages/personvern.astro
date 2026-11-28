@@ -29,9 +29,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
  * underleverandørtabellen, 3d2 og avsnitt 8 om lesing av bilag og «Dyp
  * KI-analyse» på «Analyse» (WP5b/WP6, 27. november 2026), skrevet ut fra
  * backend/src/myntos/domain/analyse/ og docs/analyse.md; ordlyden må gjennomgås
- * av eieren før publisering.
+ * av eieren før publisering. Det samme gjelder oppdateringen av avsnitt 5 om
+ * lokal lagring (`myntos.ki-niva` og `myntos.analyse.<company_id>`, 28. november
+ * 2026), skrevet ut fra frontend/src/lib/kiinput.ts og frontend/src/lib/analyse.ts;
+ * ordlyden må gjennomgås av eieren før publisering.
  */
-const oppdatert = '27. november 2026';
+const oppdatert = '28. november 2026';
 
 const grunnlag = [
   {
@@ -657,12 +660,19 @@ const underleverandorer = [
     opplysninger om deg. Ingen kapsler brukes til markedsføring eller måling. Derfor er det heller
     ingen samtykkebanner å klikke bort her.
   </p>
+  {/* 28. november 2026: Oppdatert avsnitt 5 til også å dokumentere lokal lagring
+      av valgt KI-nivå (`myntos.ki-niva`) og husket periode og sammenligningsvalg på
+      «Analyse» (`myntos.analyse.<company_id>`). Ordlyden må gjennomgås av eieren før
+      publisering. */}
   <p>
-    I tillegg lagrer nettleseren din fire små verdier lokalt (<code>localStorage</code>): valgt
+    I tillegg lagrer nettleseren din noen små verdier lokalt (<code>localStorage</code>): valgt
     lys/mørk visning, et hint om at du er innlogget, navnet ditt og antall selskaper på kontoen,
-    og hvilket selskap du sist jobbet i. De tre siste er kopier av det som allerede sto på
-    skjermen, og finnes bare for at riktig meny og riktig selskapsnavn skal vises før siden er
-    ferdig lastet. De sendes aldri til oss, og du kan tømme dem ved å slette nettleserdata.
+    hvilket selskap du sist jobbet i, valgt KI-nivå (<code>myntos.ki-niva</code>), og valgt
+    periode og sammenligningsvalg på «Analyse» per selskap
+    (<code>myntos.analyse.&lt;company_id&gt;</code>). Hintet, navnet og selskapsvalget er kopier av
+    det som allerede sto på skjermen, og finnes bare for at riktig meny og riktig selskapsnavn skal
+    vises før siden er ferdig lastet; de øvrige husker bare visningsvalgene dine i denne
+    nettleseren. Verdiene sendes aldri til oss, og du kan tømme dem ved å slette nettleserdata.
   </p>
 
   <h2>6. Hvem har tilgang</h2>
@@ -872,6 +882,15 @@ const underleverandorer = [
     border-bottom: 2px solid var(--accent);
     transform: rotate(-45deg);
   }
+  /* «Personvernerklæring» er ett langt ord og stakk 2 px utenfor på 360 px
+     bredde med standard h1-størrelse (2.1rem). Litt mindre nedre grense holder
+     ordet på en linje ned til 360 px uten sidelengs rulling, og bryter det pent
+     på enda smalere skjermer. */
+  h1 {
+    font-size: clamp(1.8rem, 1.2rem + 2.8vw, 3.4rem);
+    overflow-wrap: break-word;
+    hyphens: auto;
+  }
   h3 {
     margin-top: 1.6rem;
   }
@@ -882,5 +901,6 @@ const underleverandorer = [
     border: 1px solid var(--border);
     border-radius: 5px;
     padding: 0.05rem 0.3rem;
+    overflow-wrap: anywhere;
   }
 </style>

@@ -44,19 +44,27 @@ original received EHF XML unchanged under bokføringsloven § 13.
    orgnr, dates, KID, bank account number, invoice lines, VAT breakdown, and
    links to «Last ned PDF» and «Last ned EHF (XML)».
 4. Under «Bokfør som bilag», check and fill in:
+   - «Hvordan skal den bokføres?»: choose «Ubetalt leverandørfaktura (konto
+     2400)» (default for EHF, so the bill appears under «Leverandørfakturaer»
+     with its due date and KID pre-filled) or «Allerede betalt (bank eller
+     kontant)» if the bill was already paid
    - «Hva gjaldt fakturaen?» (the cost/purchase category, or a refund category
      for a credit note)
-   - «Dato» (pre-filled with the invoice date; change to the payment date if
-     needed)
-   - «Beløp i NOK (inkl. mva)» (pre-filled for NOK invoices; for foreign
-     currency invoices, type the NOK amount paid)
-   - «Mva-kode» (pre-selected from the EHF's VAT rate)
-   - «Betalt via» («Bank (1920)» or «Kontant (1900)»)
-   - «Beskrivelse» and whether to tick «Knytt til leverandør automatisk (opprett
-     hvis den ikke finnes)»
-5. Press «Bokfør bilag». The voucher is posted (irreversible; correct mistakes
-   by reversing the voucher) and the PDF is filed in the bilag archive
-   automatically.
+   - «Fakturadato» (or «Betalingsdato» if already paid) and «Beløp i NOK (inkl.
+     mva)» (pre-filled for NOK invoices; for foreign currency invoices, type
+     the NOK amount)
+   - When booking onto account 2400: check «Forfallsdato» and «KID /
+     betalingsreferanse» (both pre-filled from the EHF)
+   - «Mva-kode» (pre-selected from the EHF's VAT rate) and, if already paid,
+     «Betalt via» («Bank (1920)» or «Kontant (1900)»)
+   - «Beskrivelse» (and when booking as already paid, whether to tick «Knytt
+     til leverandør automatisk (opprett hvis den ikke finnes)»; when booking
+     onto 2400 the supplier is linked or created automatically)
+5. Press «Bokfør som ubetalt leverandørfaktura» (or «Bokfør bilag» if already
+   paid). The voucher is posted (irreversible; correct mistakes by reversing)
+   and the PDF is filed in the bilag archive automatically. When booked onto
+   account 2400, click «Se under Leverandørfakturaer» to track its due date and
+   record payment later.
 
 To clear an invoice that was already booked from a PDF or sent in error, press
 «Avvis». Nothing is deleted; switch to «Avvist» and press «Åpne på nytt» if you
@@ -77,7 +85,7 @@ ever need to book it later.
   with an automatic backup check every 15 minutes. If a supplier invoice has not
   appeared yet, verify that receiving is turned on under «Innstillinger for
   selskapet» → «E-faktura» and check again shortly.
-- Booking a received EHF posts a voucher in the books — it does **not** pay the
+- Booking a received EHF posts a voucher in the books; it does **not** pay the
   supplier. Pay the bill in your online bank using the KID and kontonummer
   shown on the invoice.
 - If the supplier embedded a PDF inside the EHF file, «Last ned PDF» and the

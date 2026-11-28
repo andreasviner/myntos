@@ -62,8 +62,8 @@ const features = [
   },
   {
     href: '/funksjoner/#skattemelding',
-    title: 'Skattemelding for AS',
-    text: 'Næringsspesifikasjonen og skattemeldingen bygges fra regnskapet, kontrolleres av Skatteetaten og sendes gjennom Altinn.',
+    title: 'Skattemelding for AS og ENK',
+    text: 'Næringsspesifikasjonen og skattemeldingen bygges fra regnskapet, kontrolleres av Skatteetaten og sendes gjennom Altinn. For AS følger også aksjeeierbok (RF-1086) og årsregnskap.',
   },
   {
     href: '/funksjoner/#bank',
@@ -125,7 +125,7 @@ const questions = [
   },
   {
     q: 'Passer Myntos for et aksjeselskap?',
-    a: 'Ja, det er først og fremst laget for små aksjeselskaper. Du fører bilag, sender faktura med EHF, avslutter året, fører aksjeeierbok og leverer mva-melding, aksjonærregisteroppgave, skattemelding og årsregnskap til Regnskapsregisteret for AS gratis, rett fra regnskapet. Myntos kjører ikke lønn ennå. Et enkeltpersonforetak kan også føre regnskapet her, men næringsspesifikasjonen for enkeltpersonforetak lages ikke i Myntos ennå.',
+    a: 'Ja, det er laget for små aksjeselskaper og enkeltpersonforetak. Du fører bilag, sender og mottar faktura med EHF, avslutter året, og leverer mva-melding og skattemelding med næringsspesifikasjon for både AS og ENK gratis, rett fra regnskapet. For AS fører du også aksjeeierbok og leverer aksjonærregisteroppgave (RF-1086) og årsregnskap til Regnskapsregisteret. Myntos kjører ikke lønn ennå.',
     href: '/funksjoner/',
     link: 'Se alle funksjonene',
   },
@@ -137,7 +137,7 @@ const questions = [
   },
   {
     q: 'Kan jeg levere skattemelding for AS gratis i Myntos?',
-    a: 'Ja. Myntos bygger skattemeldingen og næringsspesifikasjonen for aksjeselskapet fra et avsluttet regnskapsår, Skatteetaten kontrollerer dem, og du sender dem gjennom Altinn etter å ha logget inn med ID-porten. Innsendingen koster ingenting, som resten av programmet. Aksjonærregisteroppgaven (RF-1086) og årsregnskapet til Regnskapsregisteret (RR-0002) sendes også rett fra Myntos.',
+    a: 'Ja, for både aksjeselskap (AS) og enkeltpersonforetak (ENK). Myntos bygger skattemeldingen og næringsspesifikasjonen fra et avsluttet regnskapsår, Skatteetaten kontrollerer dem, og du sender dem gjennom Altinn etter å ha logget inn med ID-porten. Innsendingen koster ingenting, som resten av programmet. For AS sendes også aksjonærregisteroppgaven (RF-1086) og årsregnskapet til Regnskapsregisteret (RR-0002) rett fra Myntos.',
     href: '/funksjoner/#skattemelding',
     link: 'Mer om skattemeldingen',
   },
@@ -161,7 +161,7 @@ const questions = [
   },
   {
     q: 'Bruker Myntos KI på regnskapet mitt?',
-    a: 'Bare når du laster opp et bilag eller ber om forslag til fakturalinjer. Da leses det av Løynd, en norsk KI-tjeneste som kjører i EØS, ikke lagrer noe og ikke trener modeller på det. Beløpene leser Myntos selv, ingenting føres før du har bekreftet det, og KI kan slås av for hele selskapet.',
+    a: 'Bare når selskapet har KI på, for eksempel når du laster opp et bilag, ber om forslag til fakturalinjer, åpner «Analyse» eller spør i KI-chat. Da går det til Løynd, en norsk KI-tjeneste som kjører i EØS, ikke lagrer noe og ikke trener modeller på det. Beløpene på bilag leser Myntos selv, ingenting føres før du har bekreftet det, og KI kan slås helt av for hele selskapet.',
     href: '/ki/about/',
     link: 'Slik brukes KI i Myntos',
   },
@@ -195,9 +195,9 @@ const questions = [
           siden: uten det står det «regnskapsprogrammed». */}
       <h1>Myntos: gratis norsk regnskapsprogram <br /><span class="grad">med offentlig kildekode</span></h1>
       <p class="lead">
-        Før bilag, lag fakturaer med EHF, få mva-meldingen klar og send skattemeldingen for
-        aksjeselskapet, i ett program bygget på norske regler. Myntos koster 0 kr, og det skal det
-        alltid gjøre.
+        Før bilag, lag fakturaer med EHF, få mva-meldingen klar og send skattemeldingen for AS og
+        ENK, i ett program bygget på norske regler. Myntos koster 0 kr, og det skal det alltid
+        gjøre.
       </p>
       <div class="hero-actions">
         <a class="btn btn-primary btn-large" href="/registrer/">Kom i gang gratis</a>
@@ -611,6 +611,8 @@ const questions = [
         <a href="/frister/">Frister</a>.
         Leverandørfakturaer mottatt som EHF over Peppol eller på selskapets @myntos.no-adresse finner du under
         <a href="/innkommende/">Mottatt</a>.
+        Ubetalte leverandørfakturaer, forfallsdatoer og leverandørgjeld (konto 2400) følger du opp under
+        <a href="/leverandorfaktura/">Leverandørfakturaer</a>.
         {/* Analysen står også i toppen, men lenkes her fordi den svarer på det
             tallene over ikke gjør: hvordan året går måned for måned, og mot
             året før. Og den regner etter regnskapet, ikke banken, så den som

@@ -56,18 +56,25 @@ allocates a unique local-part under `INBOUND_EMAIL_DOMAIN` (default
    Cloudflare Email Worker (`infra/cloudflare/email-worker/`).
 3. The Worker checks total raw message size (≤ 25 MB), reads `message.from`,
    `message.to` and the raw RFC 5322 MIME bytes, computes an HMAC-SHA256 over
-   `"<timestamp>." + raw_body` using `INBOUND_EMAIL_WEBHOOK_SECRET`, and POSTs
-   to `POST /api/v1/webhooks/inbound-email` with headers:
+   `"<timestamp>\n<envelope_to>\n<envelope_from>\n" + raw_body` (with
+   canonicalised lowercase stripped envelope addresses) using
+   `INBOUND_EMAIL_WEBHOOK_SECRET`, and POSTs to
+   `POST /api/v1/webhooks/inbound-email` with headers:
    - `X-Myntos-Timestamp`: Unix seconds
    - `X-Myntos-Signature`: `sha256=<lowercase hex HMAC-SHA256>`
    - `X-Myntos-Envelope-From`: SMTP `MAIL FROM`
    - `X-Myntos-Envelope-To`: SMTP `RCPT TO`
+   To avoid an SMTP bounce oracle that distinguishes unknown recipients from
+   disabled or strict-policy inboxes, the Worker handles accepted, ignored,
+   and policy-rejected webhook responses uniformly without bouncing.
 4. The backend fails closed (503) if `INBOUND_EMAIL_WEBHOOK_SECRET` is unset,
-   rejects invalid or stale (> 5 min) signatures with 401 (`hmac.compare_digest`),
-   resolves the recipient local-part against active `company_inbox_address` rows,
-   enforces a per-company hourly rate limit (`INBOUND_EMAIL_MAX_PER_HOUR`,
-   default 60), parses the MIME safely with Python stdlib `email`, and stores
-   each valid attachment.
+   validates timestamp skew (≤ 5 min), signature format, and body size cap
+   before reading the request stream, verifies the HMAC over timestamp,
+   envelope headers, and body (`hmac.compare_digest`), resolves the recipient
+   local-part against active `company_inbox_address` rows, enforces a
+   per-company hourly rate limit (`INBOUND_EMAIL_MAX_PER_HOUR`, default 60),
+   parses the MIME safely with bounded part/size limits via Python stdlib
+   `email`, and stores each valid attachment.
 
 ### EEA / privacy note
 
@@ -87,26 +94,32 @@ points), email can be sent by anyone on the internet. Myntos therefore adds
 explicit sender visibility and policy controls on mail invoices:
 
 1. **Sender identity and authentication on every mail item:**
-   - Displays `From:` name and address, SMTP `envelope_from` (highlighted if
-     different from `From:`), `Reply-To:` (highlighted if different from
-     `From:` — a classic BEC invoice-fraud indicator), and `SPF`/`DKIM`/`DMARC`
-     results parsed from `Authentication-Results`.
-   - Classifies every mail item into a live trust level:
-     - **`egen_bruker` («Egen bruker»):** sender matches a verified email of a
-       current member of this company, with no authentication failure.
+   - Displays `From:` name and address (messages with multiple `From` headers
+     or multiple `From` addresses are rejected), SMTP `envelope_from`
+     (highlighted if different from `From:`), `Reply-To:` (highlighted if
+     different from `From:`, a classic BEC invoice-fraud indicator), and
+     `SPF`/`DKIM`/`DMARC` results parsed strictly from the single outermost
+     `Authentication-Results` header.
+   - Classifies every mail item into a live trust level (fail-closed: missing,
+     `none`, or `neutral` authentication never receives a green badge):
+     - **`egen_bruker` («Egen bruker»):** sender matches a verified email of an
+       active member of this company AND passed positive authentication
+       (`dmarc=pass`, or domain-aligned `spf=pass`/`dkim=pass`).
      - **`godkjent` («Godkjent avsender»):** sender matches an address
        (`faktura@leverandor.no`) or domain (`@leverandor.no`) on the company's
-       allowlist, with no authentication failure.
+       allowlist AND passed positive authentication.
      - **`ukjent` («Ukjent avsender»):** external sender not on the allowlist.
-     - **`advarsel` («Sikkerhetsvarsel»):** SPF, DKIM or DMARC failed, or
+     - **`advarsel` («Sikkerhetsvarsel»):** SPF, DKIM or DMARC failed, a
+       member/allowlisted sender lacks positive SPF/DMARC verification, or
        `From:` / `envelope_from` / `Reply-To:` disagree.
 2. **Per-company sender policy (`sender_policy`, admin-only):**
    - `alle_med_varsel` (default): accepts mail from anyone, tags trusted vs
      unknown senders clearly, shows warnings on unverified/mismatched mail,
      and offers a one-click **«Godkjenn avsender»** button for admins.
-   - `kun_godkjente`: strict allowlist mode — only accepts emails from the
-     company's verified members and explicit allowlist; anything else is
-     rejected at ingest before any file is stored.
+   - `kun_godkjente`: strict allowlist mode. Only accepts emails from the
+     company's active verified members and explicit allowlist that also pass
+     positive domain-aligned authentication; anything else is rejected at
+     ingest before any file is stored.
 3. **Attachment & content safety:**
    - Only attachments whose **magic bytes** pass
      `myntos.domain.bilag.service.validate_document` (PDF, PNG, JPEG, WebP,

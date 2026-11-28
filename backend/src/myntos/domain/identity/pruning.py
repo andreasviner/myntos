@@ -1,0 +1,163 @@
+"""Background GDPR pruning for short-lived login state and expired user tombstones.
+
+Five kinds of rows accumulate without an expiry path of their own unless swept
+on a schedule (docs/gdpr.md):
+
+1. **Expired ``OAuthLoginAttempt`` rows.** Single-use OIDC state/nonce/PKCE
+   rows that live for minutes. Once ``expires_at`` has passed they can never be
+   redeemed, and keeping them serves no audit purpose.
+2. **Expired ``GovernmentLoginAttempt`` rows.** ID-porten authorization attempts
+   carry a fødselsnummer (``pid``) and a Fernet-sealed access token. A completed
+   attempt whose token is still usable (``token_expires_at > now`` and
+   ``used_at IS NULL``) is left untouched even if the shorter callback window
+   ``expires_at`` has passed; once both windows are over (or the token is spent
+   and the callback window has ended) the row is deleted so government
+   identifiers do not linger in the database.
+3. **Expired ``PendingProviderSignup`` rows.** Holds a person's name and BankID
+   broker pseudonym for thirty minutes while they type an email address.
+   :mod:`myntos.domain.identity.provider_signup` sweeps expired rows whenever
+   another signup starts, which on a quiet installation can leave the last
+   abandoned signup sitting past its deadline.
+4. **Expired ``TotpLoginChallenge`` rows.** Short-lived (5-minute) second-factor
+   challenges created after password login. Once ``expires_at`` has passed they
+   can never be redeemed and serve no audit purpose.
+5. **Expired erased-user tombstones.** When an account is deleted under GDPR
+   art. 17 while retained bookkeeping records still name the person, the
+   ``app_user`` row stays as a tombstone (``deleted_at IS NOT NULL``) with only
+   the id and ``full_name``. Once the books naming them are purged past their
+   five-year retention, :func:`~myntos.domain.identity.erasure.is_named_by_records`
+   answers false and the tombstone row can finally be deleted too.
+
+Like the rest of the identity domain this module does not commit: callers
+(``myntos.main._purge_daily`` and tests) own the transaction.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+
+from sqlalchemy import delete, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from myntos.core.clock import utc_now
+from myntos.domain.identity import erasure
+from myntos.domain.identity.models import (
+    GovernmentLoginAttempt,
+    OAuthLoginAttempt,
+    PendingProviderSignup,
+    TotpLoginChallenge,
+    User,
+)
+
+
+@dataclass(frozen=True)
+class PruneResult:
+    """Counts of expired identity records removed in one pruning pass."""
+
+    oauth_attempts: int = 0
+    government_attempts: int = 0
+    pending_signups: int = 0
+    totp_challenges: int = 0
+    tombstones: int = 0
+
+    @property
+    def total(self) -> int:
+        return (
+            self.oauth_attempts
+            + self.government_attempts
+            + self.pending_signups
+            + self.totp_challenges
+            + self.tombstones
+        )
+
+
+def _rowcount(result: object) -> int:
+    return int(getattr(result, "rowcount", 0) or 0)
+
+
+async def prune_oauth_login_attempts(db: AsyncSession, *, now: datetime | None = None) -> int:
+    """Delete ``OAuthLoginAttempt`` rows whose callback window has expired."""
+    cutoff = now or utc_now()
+    result = await db.execute(
+        delete(OAuthLoginAttempt).where(OAuthLoginAttempt.expires_at <= cutoff)
+    )
+    return _rowcount(result)
+
+
+async def prune_government_login_attempts(db: AsyncSession, *, now: datetime | None = None) -> int:
+    """Delete ``GovernmentLoginAttempt`` rows that can no longer be completed or used.
+
+    An ID-porten callback may have stored a sealed access token whose
+    ``token_expires_at`` outlives the shorter callback ``expires_at`` window.
+    Rows with an unspent, still-valid sealed token are preserved so pruning
+    cannot invalidate an in-progress tax or VAT submission.
+    """
+    cutoff = now or utc_now()
+    result = await db.execute(
+        delete(GovernmentLoginAttempt).where(
+            GovernmentLoginAttempt.expires_at <= cutoff,
+            or_(
+                GovernmentLoginAttempt.token_expires_at.is_(None),
+                GovernmentLoginAttempt.token_expires_at <= cutoff,
+                GovernmentLoginAttempt.used_at.is_not(None),
+            ),
+        )
+    )
+    return _rowcount(result)
+
+
+async def prune_pending_provider_signups(db: AsyncSession, *, now: datetime | None = None) -> int:
+    """Delete ``PendingProviderSignup`` rows past their deadline.
+
+    Closes the quiet-installation gap where an abandoned BankID signup would
+    otherwise wait until the next BankID signup triggered the on-write sweep.
+    """
+    cutoff = now or utc_now()
+    result = await db.execute(
+        delete(PendingProviderSignup).where(PendingProviderSignup.expires_at <= cutoff)
+    )
+    return _rowcount(result)
+
+
+async def prune_totp_login_challenges(db: AsyncSession, *, now: datetime | None = None) -> int:
+    """Delete ``TotpLoginChallenge`` rows whose five-minute login window has expired."""
+    cutoff = now or utc_now()
+    result = await db.execute(
+        delete(TotpLoginChallenge).where(TotpLoginChallenge.expires_at <= cutoff)
+    )
+    return _rowcount(result)
+
+
+async def prune_expired_tombstones(db: AsyncSession) -> int:
+    """Delete erased-user tombstones no longer referenced by any retained record.
+
+    Uses :func:`myntos.domain.identity.erasure.is_named_by_records` -- the exact
+    same check erasure uses to decide whether a tombstone was required in the
+    first place -- so a tombstone is never removed while a voucher, bilag,
+    filing, bank import, grouping choice, or data-sharing choice still names it.
+    """
+    tombstone_ids = list(await db.scalars(select(User.id).where(User.deleted_at.is_not(None))))
+    removed = 0
+    for user_id in tombstone_ids:
+        if await erasure.is_named_by_records(db, user_id):
+            continue
+        # Defense in depth: re-assert deleted_at IS NOT NULL on the DELETE itself
+        # so an active user row can never be deleted even under a bug or race.
+        result = await db.execute(
+            delete(User).where(User.id == user_id, User.deleted_at.is_not(None))
+        )
+        removed += _rowcount(result)
+    return removed
+
+
+async def prune_expired(db: AsyncSession, *, now: datetime | None = None) -> PruneResult:
+    """Run all GDPR identity pruning rules in one pass. Caller commits."""
+    cutoff = now or utc_now()
+    return PruneResult(
+        oauth_attempts=await prune_oauth_login_attempts(db, now=cutoff),
+        government_attempts=await prune_government_login_attempts(db, now=cutoff),
+        pending_signups=await prune_pending_provider_signups(db, now=cutoff),
+        totp_challenges=await prune_totp_login_challenges(db, now=cutoff),
+        tombstones=await prune_expired_tombstones(db),
+    )

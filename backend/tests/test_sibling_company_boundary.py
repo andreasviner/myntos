@@ -935,6 +935,41 @@ def _an_aarsregnskap_filing(client: TestClient, company_id: int) -> tuple[int, C
     return filing_id, readable
 
 
+def _a_supplier_invoice(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """An unpaid supplier invoice belonging to the sibling company."""
+    supplier = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/parties",
+        json={"party_type": "leverandor", "name": "Hemmelig Leverandør AS"},
+    )
+    assert supplier.status_code == 201, supplier.text
+    party_id = int(supplier.json()["id"])
+
+    created = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/leverandorfakturaer",
+        json={
+            "party_id": party_id,
+            "invoice_number": f"LEV-{company_id}-1",
+            "invoice_date": f"{THIS_YEAR}-03-10",
+            "due_date": f"{THIS_YEAR}-03-24",
+            "lines": [{"type_code": "varekjop", "gross_amount": "1250.00"}],
+        },
+    )
+    assert created.status_code == 201, created.text
+    supplier_invoice_id = int(created.json()["id"])
+
+    def readable() -> None:
+        owner = client.get(
+            f"/api/v1/companies/{company_id}/leverandorfakturaer/{supplier_invoice_id}"
+        )
+        assert owner.status_code == 200, owner.text
+
+    return supplier_invoice_id, readable
+
+
 FACTORIES: dict[str, Callable[[TestClient, int], tuple[int | str, Callable[[], None]]]] = {
     "document_id": _a_document,
     "voucher_id": _a_voucher,
@@ -995,6 +1030,8 @@ FACTORIES: dict[str, Callable[[TestClient, int], tuple[int | str, Callable[[], N
     "aksjonaer_filing_id": _an_aksjonaer_filing,
     # Årsregnskap (RR-0002) filings belonging to the other client.
     "aarsregnskap_filing_id": _an_aarsregnskap_filing,
+    # An unpaid supplier invoice (leverandørfaktura) belonging to the other client.
+    "supplier_invoice_id": _a_supplier_invoice,
 }
 
 # Two kinds of filing are both ``{filing_id}``: the MVA-melding's and the
@@ -1192,6 +1229,15 @@ REQUESTS: dict[tuple[str, str], dict[str, Any]] = {
     # never pay an invoice: both ids are looked up before either is judged,
     # so the sibling's invoice is still the 404.
     ("POST", f"{_COMPANIES}/bank/linjer/{{line_id}}/faktura/{{document_id}}"): {},
+    ("POST", f"{_COMPANIES}/bank/linjer/{{line_id}}/leverandorfaktura/{{supplier_invoice_id}}"): {},
+    ("GET", f"{_COMPANIES}/leverandorfakturaer/{{supplier_invoice_id}}"): {},
+    ("POST", f"{_COMPANIES}/leverandorfakturaer/{{supplier_invoice_id}}/dokument"): {
+        "files": {"file": ("faktura.pdf", PDF_BYTES, "application/pdf")}
+    },
+    ("POST", f"{_COMPANIES}/leverandorfakturaer/{{supplier_invoice_id}}/betalinger"): {
+        "json": {"paid_on": f"{THIS_YEAR}-01-02", "amount": "100.00"}
+    },
+    ("POST", f"{_COMPANIES}/leverandorfakturaer/{{supplier_invoice_id}}/reversering"): {},
     ("PATCH", f"{_COMPANIES}/kontoplan/{{account_id}}"): {"json": {"description": "Rettet"}},
     ("DELETE", f"{_COMPANIES}/kontoplan/{{account_id}}"): {},
     # A pair that is in the published list, for a year both companies have, so

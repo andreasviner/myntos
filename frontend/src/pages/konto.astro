@@ -103,6 +103,166 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     </form>
   </section>
 
+  {/* Tofaktorautentisering (TOTP + gjenopprettingskoder) gjelder bare kontoer
+      med passord. BankID-kontoer logger inn med BankID alene, og kontoer som
+      bare bruker Google eller Microsoft bruker tofaktorautentisering der.
+      QR-koden tegnes lokalt i nettleseren som SVG slik at hemmeligheten aldri
+      sendes til noen ekstern tjeneste. */}
+  <section class="card" id="tofaktor" aria-labelledby="tofaktor-tittel">
+    <h2 class="card-title" id="tofaktor-tittel">Tofaktorautentisering (2FA)</h2>
+    <p class="status" id="totp-status" hidden></p>
+    <p class="empty" id="totp-laster">Henter …</p>
+
+    <p class="card-hint" id="totp-bankid" hidden>
+      Kontoen logger inn med BankID, som allerede krever tofaktorinnlogging. Tofaktorautentisering
+      med engangskode gjelder bare kontoer med passord.
+    </p>
+
+    <p class="card-hint" id="totp-uten-passord" hidden>
+      Tofaktorautentisering i Myntos gjelder kontoer med passord. Når du logger inn med Google
+      eller Microsoft, bruker du tofaktorautentisering hos dem.
+    </p>
+
+    <p class="card-hint" id="totp-utilgjengelig" hidden>
+      Tofaktorautentisering er ikke slått på i denne installasjonen.
+    </p>
+
+    <div id="totp-av" hidden>
+      <p class="card-hint">
+        Beskytt innlogging med e-post og passord med en sekssifret engangskode fra en
+        autentiseringsapp (for eksempel Google Authenticator, 1Password, Bitwarden eller Apple
+        Passord).
+      </p>
+      <button type="button" class="btn btn-primary btn-small" id="totp-start">
+        Sett opp tofaktorautentisering
+      </button>
+    </div>
+
+    {/* Steg 1: bekreft passordet før ny hemmelighet lages. */}
+    <form class="bytte" id="totp-setup-passord" novalidate hidden>
+      <label class="field">
+        <span>Passordet ditt</span>
+        <input type="password" name="totp-setup-password" autocomplete="current-password" />
+        <span class="field-hint">
+          For å vise at det er du som slår på tofaktorautentisering.
+        </span>
+      </label>
+      <div class="handlinger">
+        <button type="submit" class="btn btn-primary" id="totp-setup-next" disabled>
+          Fortsett
+        </button>
+        <button type="button" class="btn btn-ghost" id="totp-setup-cancel">Avbryt</button>
+      </div>
+    </form>
+
+    {/* Steg 2: skann QR-koden lokalt og bekreft med første sekssifrede kode. */}
+    <form class="bytte" id="totp-confirm-form" novalidate hidden>
+      <p class="card-hint">
+        Skann QR-koden med autentiseringsappen din, eller legg inn nøkkelen manuelt. Skriv deretter
+        inn den sekssifrede koden appen viser.
+      </p>
+      <div class="totp-qr-oppsett">
+        <div class="totp-qr" id="totp-qr"></div>
+        <div class="totp-hemmelighet">
+          <span class="field-hint">Manuell nøkkel (Base32)</span>
+          <code class="totp-nokkel" id="totp-secret-text"></code>
+          <button type="button" class="btn btn-ghost btn-small" id="totp-copy-secret">
+            Kopier nøkkel
+          </button>
+        </div>
+      </div>
+      <label class="field">
+        <span>Engangskode fra appen</span>
+        <input
+          type="text"
+          name="totp-code"
+          id="totp-confirm-code"
+          inputmode="numeric"
+          autocomplete="one-time-code"
+          spellcheck="false"
+        />
+      </label>
+      <div class="handlinger">
+        <button type="submit" class="btn btn-primary" id="totp-confirm-submit" disabled>
+          Bekreft og slå på
+        </button>
+        <button type="button" class="btn btn-ghost" id="totp-confirm-cancel">Avbryt</button>
+      </div>
+    </form>
+
+    {/* Engangsvisning av gjenopprettingskodene etter aktivering eller fornying. */}
+    <div class="bytte" id="totp-recovery-box" hidden>
+      <p class="advarsel">
+        <strong>Lagre disse åtte gjenopprettingskodene nå.</strong> De vises bare denne gangen.
+        Hver kode kan brukes en gang hvis du mister tilgangen til autentiseringsappen.
+      </p>
+      <ul class="totp-koder" id="totp-recovery-list"></ul>
+      <div class="handlinger">
+        <button type="button" class="btn btn-ghost btn-small" id="totp-copy-codes">
+          Kopier kodene
+        </button>
+        <button type="button" class="btn btn-ghost btn-small" id="totp-download-codes">
+          Last ned som tekstfil
+        </button>
+        <button type="button" class="btn btn-primary btn-small" id="totp-dismiss-codes">
+          Jeg har lagret kodene
+        </button>
+      </div>
+    </div>
+
+    <div id="totp-pa" hidden>
+      <p class="metode" id="totp-pa-oppsummering"></p>
+      <p class="card-hint">
+        Ved tilbakestilling av passord forblir tofaktorautentisering på, slik at en kompromittert
+        e-postadresse ikke kan slå av beskyttelsen.
+      </p>
+      <div class="handlinger" id="totp-pa-handlinger">
+        <button type="button" class="btn btn-ghost btn-small" id="totp-regen-start">
+          Lag nye gjenopprettingskoder
+        </button>
+        <button type="button" class="btn btn-ghost btn-small" id="totp-disable-start">
+          Slå av tofaktorautentisering
+        </button>
+      </div>
+
+      <form class="bytte" id="totp-regen-form" novalidate hidden>
+        <p class="advarsel">
+          <strong>De gamle gjenopprettingskodene slutter å virke</strong> så snart du lager nye.
+        </p>
+        <label class="field">
+          <span>Passordet ditt</span>
+          <input type="password" name="totp-regen-password" autocomplete="current-password" />
+        </label>
+        <div class="handlinger">
+          <button type="submit" class="btn btn-primary" id="totp-regen-submit" disabled>
+            Lag nye koder
+          </button>
+          <button type="button" class="btn btn-ghost" id="totp-regen-cancel">Avbryt</button>
+        </div>
+      </form>
+
+      <form class="bytte" id="totp-disable-form" novalidate hidden>
+        <p class="advarsel">
+          Når du slår av tofaktorautentisering, slettes hemmeligheten og alle gjenopprettingskoder.
+        </p>
+        <label class="field">
+          <span>Passordet ditt</span>
+          <input type="password" name="totp-disable-password" autocomplete="current-password" />
+        </label>
+        <label class="avkrysning">
+          <input type="checkbox" id="totp-disable-forstar" />
+          <span>Jeg forstår at kontoen bare vil være beskyttet med passord etterpå.</span>
+        </label>
+        <div class="handlinger">
+          <button type="submit" class="btn btn-fare" id="totp-disable-submit" disabled>
+            Slå av 2FA
+          </button>
+          <button type="button" class="btn btn-ghost" id="totp-disable-cancel">Avbryt</button>
+        </div>
+      </form>
+    </div>
+  </section>
+
   <section class="card" id="innlogginger" aria-labelledby="innlogginger-tittel">
     <h2 class="card-title" id="innlogginger-tittel">Innloggingene dine</h2>
     <p class="card-hint" id="innlogginger-hint">
@@ -142,6 +302,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         <h3>Dette slettes</h3>
         <ul>
           <li>E-postadressen og passordet ditt</li>
+          <li>Tofaktorautentisering og gjenopprettingskoder</li>
           <li>Innlogging med Google, Microsoft eller BankID</li>
           <li>Koblingen til ID-porten, med fødselsnummeret</li>
           <li>Alle innloggingene dine, med IP-adresse og nettleser</li>
@@ -344,23 +505,86 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   .leverandorer {
     margin: 0.75rem 0;
   }
+  .totp-qr-oppsett {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 1.25rem;
+    margin: 1rem 0;
+  }
+  .totp-qr {
+    width: 11rem;
+    height: 11rem;
+    overflow: hidden;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    flex-shrink: 0;
+  }
+  .totp-qr :global(svg) {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+  .totp-hemmelighet {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.5rem;
+    min-width: 13rem;
+    flex: 1;
+  }
+  .totp-nokkel {
+    display: block;
+    font-family: var(--font-numeric);
+    font-size: 0.95rem;
+    letter-spacing: 0.06em;
+    word-break: break-all;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    padding: 0.5rem 0.7rem;
+  }
+  .totp-koder {
+    list-style: none;
+    margin: 0.75rem 0 1rem;
+    padding: 0;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr));
+    gap: 0.5rem;
+  }
+  .totp-koder :global(li) {
+    font-family: var(--font-numeric);
+    font-size: 0.95rem;
+    text-align: center;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    padding: 0.45rem 0.6rem;
+    letter-spacing: 0.05em;
+  }
 </style>
 
 <script>
   import {
     ApiError,
+    confirmTotpSetup,
+    disableTotp,
     endAccountSession,
     endOtherAccountSessions,
     eraseAccount,
     getErasurePlan,
     getProviders,
+    getTotpStatus,
     listAccountIdentities,
     listAccountSessions,
     listClosedCompanies,
     providerStartUrl,
+    regenerateTotpRecoveryCodes,
     reopenCompany,
     requestSwitchToEmail,
     startBankidLink,
+    startTotpSetup,
     unlinkAccountIdentity,
     type AccountIdentity,
     type AccountSession,
@@ -368,12 +592,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type ErasurePlan,
     type ProviderSummary,
     type Session,
+    type TotpStatus,
   } from '../lib/api';
   import { dayInWords } from '../lib/closure';
   import { loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
   import { orgnummer } from '../lib/format';
   import { CALLBACK_ERRORS } from '../lib/providers';
+  import { renderQrSvg } from '../lib/qrcode';
   import {
     forgetChrome,
     loadSession,
@@ -664,6 +890,312 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       });
   });
 
+  // --- Tofaktorautentisering (2FA) --------------------------------------------------
+
+  const totpStatusEl = el<HTMLParagraphElement>('#totp-status');
+  const totpLoading = el<HTMLParagraphElement>('#totp-laster');
+  const totpOff = el<HTMLDivElement>('#totp-av');
+  const totpOn = el<HTMLDivElement>('#totp-pa');
+  const totpStartBtn = el<HTMLButtonElement>('#totp-start');
+  const totpSetupPassForm = el<HTMLFormElement>('#totp-setup-passord');
+  const totpSetupPassInput = el<HTMLInputElement>('input[name="totp-setup-password"]');
+  const totpSetupNextBtn = el<HTMLButtonElement>('#totp-setup-next');
+  const totpConfirmForm = el<HTMLFormElement>('#totp-confirm-form');
+  const totpConfirmCode = el<HTMLInputElement>('#totp-confirm-code');
+  const totpConfirmSubmit = el<HTMLButtonElement>('#totp-confirm-submit');
+  const totpQrBox = el<HTMLDivElement>('#totp-qr');
+  const totpSecretText = el<HTMLElement>('#totp-secret-text');
+  const totpRecoveryBox = el<HTMLDivElement>('#totp-recovery-box');
+  const totpRecoveryList = el<HTMLUListElement>('#totp-recovery-list');
+  const totpRegenStart = el<HTMLButtonElement>('#totp-regen-start');
+  const totpRegenForm = el<HTMLFormElement>('#totp-regen-form');
+  const totpRegenPass = el<HTMLInputElement>('input[name="totp-regen-password"]');
+  const totpRegenSubmit = el<HTMLButtonElement>('#totp-regen-submit');
+  const totpDisableStart = el<HTMLButtonElement>('#totp-disable-start');
+  const totpDisableForm = el<HTMLFormElement>('#totp-disable-form');
+  const totpDisablePass = el<HTMLInputElement>('input[name="totp-disable-password"]');
+  const totpDisableUnderstood = el<HTMLInputElement>('#totp-disable-forstar');
+  const totpDisableSubmit = el<HTMLButtonElement>('#totp-disable-submit');
+
+  let currentTotpSecret = '';
+  let shownRecoveryCodes: string[] = [];
+
+  function formatSecret(secret: string): string {
+    return secret.replace(/(.{4})/g, '$1 ').trim();
+  }
+
+  function clearTotpSetupState(): void {
+    currentTotpSecret = '';
+    totpQrBox.replaceChildren();
+    totpSecretText.textContent = '';
+    totpSetupPassForm.reset();
+    totpConfirmForm.reset();
+    show(totpSetupPassForm, false);
+    show(totpConfirmForm, false);
+  }
+
+  function renderRecoveryCodes(codes: string[]): void {
+    shownRecoveryCodes = [...codes];
+    totpRecoveryList.replaceChildren(
+      ...codes.map((code) => {
+        const li = document.createElement('li');
+        li.textContent = code;
+        return li;
+      }),
+    );
+    show(totpRecoveryBox, codes.length > 0);
+  }
+
+  function clearRecoveryCodes(): void {
+    shownRecoveryCodes = [];
+    totpRecoveryList.replaceChildren();
+    show(totpRecoveryBox, false);
+  }
+
+  function renderTotp(state: TotpStatus): void {
+    const bankid = isBankidAccount(session.user);
+    show(el('#totp-bankid'), bankid);
+    show(el('#totp-uten-passord'), !bankid && !session.user.has_password);
+    show(el('#totp-utilgjengelig'), !bankid && session.user.has_password && !state.available && !state.enabled);
+
+    const passwordAccount = !bankid && session.user.has_password;
+    show(totpOff, passwordAccount && state.available && !state.enabled);
+    show(totpOn, passwordAccount && state.enabled);
+
+    if (state.enabled) {
+      const since =
+        state.confirmed_at !== null ? ` (siden ${DATE.format(new Date(state.confirmed_at))})` : '';
+      const remaining = state.recovery_codes_remaining;
+      const codeWord = remaining === 1 ? 'ubrukt gjenopprettingskode' : 'ubrukte gjenopprettingskoder';
+      el('#totp-pa-oppsummering').textContent =
+        `Tofaktorautentisering er slått på${since}. Du har ${remaining} ${codeWord} igjen.`;
+      show(el('#totp-pa-handlinger'), totpRegenForm.hidden && totpDisableForm.hidden);
+    }
+  }
+
+  async function refreshTotp(): Promise<void> {
+    try {
+      const state = await getTotpStatus();
+      renderTotp(state);
+    } catch (error: unknown) {
+      setStatus(totpStatusEl, message(error, 'Vi fikk ikke hentet status for tofaktorautentisering.'));
+    } finally {
+      totpLoading.hidden = true;
+    }
+  }
+
+  totpStartBtn.addEventListener('click', () => {
+    clearStatusOf(totpStatusEl);
+    clearTotpSetupState();
+    clearRecoveryCodes();
+    show(totpOff, false);
+    show(totpSetupPassForm, true);
+    totpSetupNextBtn.disabled = true;
+    totpSetupPassInput.focus();
+  });
+
+  totpSetupPassInput.addEventListener('input', () => {
+    totpSetupNextBtn.disabled = totpSetupPassInput.value === '';
+  });
+
+  el('#totp-setup-cancel').addEventListener('click', () => {
+    clearTotpSetupState();
+    clearStatusOf(totpStatusEl);
+    show(totpOff, true);
+  });
+
+  totpSetupPassForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (totpSetupNextBtn.disabled) return;
+    totpSetupNextBtn.disabled = true;
+    clearStatusOf(totpStatusEl);
+    void startTotpSetup(totpSetupPassInput.value)
+      .then((setup) => {
+        totpSetupPassForm.reset();
+        currentTotpSecret = setup.secret;
+        totpSecretText.textContent = formatSecret(setup.secret);
+        totpQrBox.replaceChildren(renderQrSvg(setup.otpauth_uri));
+        show(totpSetupPassForm, false);
+        show(totpConfirmForm, true);
+        totpConfirmSubmit.disabled = true;
+        totpConfirmCode.focus();
+      })
+      .catch((error: unknown) => {
+        setStatus(totpStatusEl, message(error, 'Vi fikk ikke startet oppsettet.'));
+        totpSetupNextBtn.disabled = totpSetupPassInput.value === '';
+      });
+  });
+
+  el('#totp-copy-secret').addEventListener('click', () => {
+    if (currentTotpSecret === '') return;
+    void navigator.clipboard
+      .writeText(currentTotpSecret)
+      .then(() => {
+        setStatus(totpStatusEl, 'Nøkkelen er kopiert til utklippstavlen.', 'ok');
+      })
+      .catch(() => {
+        setStatus(totpStatusEl, 'Kunne ikke kopiere automatisk. Merk og kopier nøkkelen manuelt.');
+      });
+  });
+
+  totpConfirmCode.addEventListener('input', () => {
+    totpConfirmSubmit.disabled = totpConfirmCode.value.trim() === '';
+  });
+
+  el('#totp-confirm-cancel').addEventListener('click', () => {
+    clearTotpSetupState();
+    clearStatusOf(totpStatusEl);
+    show(totpOff, true);
+  });
+
+  totpConfirmForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (totpConfirmSubmit.disabled) return;
+    totpConfirmSubmit.disabled = true;
+    clearStatusOf(totpStatusEl);
+    void confirmTotpSetup(totpConfirmCode.value.trim())
+      .then(async ({ recovery_codes: codes }) => {
+        clearTotpSetupState();
+        renderRecoveryCodes(codes);
+        await refreshTotp();
+        setStatus(
+          totpStatusEl,
+          'Tofaktorautentisering er slått på. Husk å lagre gjenopprettingskodene under.',
+          'ok',
+        );
+      })
+      .catch((error: unknown) => {
+        setStatus(totpStatusEl, message(error, 'Vi fikk ikke bekreftet engangskoden.'));
+        totpConfirmSubmit.disabled = totpConfirmCode.value.trim() === '';
+        totpConfirmCode.select();
+        totpConfirmCode.focus();
+      });
+  });
+
+  el('#totp-copy-codes').addEventListener('click', () => {
+    if (shownRecoveryCodes.length === 0) return;
+    void navigator.clipboard
+      .writeText(shownRecoveryCodes.join('\n'))
+      .then(() => {
+        setStatus(totpStatusEl, 'Gjenopprettingskodene er kopiert til utklippstavlen.', 'ok');
+      })
+      .catch(() => {
+        setStatus(totpStatusEl, 'Kunne ikke kopiere automatisk. Merk eller last ned kodene.');
+      });
+  });
+
+  el('#totp-download-codes').addEventListener('click', () => {
+    if (shownRecoveryCodes.length === 0) return;
+    const text =
+      `Gjenopprettingskoder for Myntos (${session.user.email})\n` +
+      'Hver kode kan brukes en gang hvis du mister tilgangen til autentiseringsappen.\n\n' +
+      `${shownRecoveryCodes.join('\n')}\n`;
+    const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'myntos-gjenopprettingskoder.txt';
+    document.body.append(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  });
+
+  el('#totp-dismiss-codes').addEventListener('click', () => {
+    clearRecoveryCodes();
+    clearStatusOf(totpStatusEl);
+  });
+
+  totpRegenStart.addEventListener('click', () => {
+    clearStatusOf(totpStatusEl);
+    clearRecoveryCodes();
+    totpRegenForm.reset();
+    totpRegenSubmit.disabled = true;
+    show(el('#totp-pa-handlinger'), false);
+    show(totpDisableForm, false);
+    show(totpRegenForm, true);
+    totpRegenPass.focus();
+  });
+
+  totpRegenPass.addEventListener('input', () => {
+    totpRegenSubmit.disabled = totpRegenPass.value === '';
+  });
+
+  el('#totp-regen-cancel').addEventListener('click', () => {
+    totpRegenForm.reset();
+    clearStatusOf(totpStatusEl);
+    show(totpRegenForm, false);
+    show(el('#totp-pa-handlinger'), true);
+  });
+
+  totpRegenForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (totpRegenSubmit.disabled) return;
+    totpRegenSubmit.disabled = true;
+    clearStatusOf(totpStatusEl);
+    void regenerateTotpRecoveryCodes(totpRegenPass.value)
+      .then(async ({ recovery_codes: codes }) => {
+        totpRegenForm.reset();
+        show(totpRegenForm, false);
+        show(el('#totp-pa-handlinger'), true);
+        renderRecoveryCodes(codes);
+        await refreshTotp();
+        setStatus(
+          totpStatusEl,
+          'Nye gjenopprettingskoder er laget. De gamle virker ikke lenger.',
+          'ok',
+        );
+      })
+      .catch((error: unknown) => {
+        setStatus(totpStatusEl, message(error, 'Vi fikk ikke laget nye gjenopprettingskoder.'));
+        totpRegenSubmit.disabled = totpRegenPass.value === '';
+      });
+  });
+
+  function updateDisableTotp(): void {
+    totpDisableSubmit.disabled = !totpDisableUnderstood.checked || totpDisablePass.value === '';
+  }
+
+  totpDisableStart.addEventListener('click', () => {
+    clearStatusOf(totpStatusEl);
+    clearRecoveryCodes();
+    totpDisableForm.reset();
+    updateDisableTotp();
+    show(el('#totp-pa-handlinger'), false);
+    show(totpRegenForm, false);
+    show(totpDisableForm, true);
+    totpDisablePass.focus();
+  });
+
+  totpDisablePass.addEventListener('input', updateDisableTotp);
+  totpDisableUnderstood.addEventListener('change', updateDisableTotp);
+
+  el('#totp-disable-cancel').addEventListener('click', () => {
+    totpDisableForm.reset();
+    clearStatusOf(totpStatusEl);
+    show(totpDisableForm, false);
+    show(el('#totp-pa-handlinger'), true);
+  });
+
+  totpDisableForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (totpDisableSubmit.disabled) return;
+    totpDisableSubmit.disabled = true;
+    clearStatusOf(totpStatusEl);
+    void disableTotp(totpDisablePass.value)
+      .then(async () => {
+        totpDisableForm.reset();
+        show(totpDisableForm, false);
+        clearRecoveryCodes();
+        await refreshTotp();
+        setStatus(totpStatusEl, 'Tofaktorautentisering er slått av.', 'ok');
+      })
+      .catch((error: unknown) => {
+        setStatus(totpStatusEl, message(error, 'Vi fikk ikke slått av tofaktorautentisering.'));
+        updateDisableTotp();
+      });
+  });
+
   // --- Innloggingene ---------------------------------------------------------------
 
   function sessionRow(row: AccountSession): HTMLLIElement {
@@ -928,7 +1460,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     setAuthState('ut');
     clearActiveCompany();
     forgetChrome();
-    for (const id of ['#innlogginger', '#slettede', '#slett', '#page-status']) show(el(id), false);
+    for (const id of [
+      '#innloggingsmater',
+      '#tofaktor',
+      '#innlogginger',
+      '#slettede',
+      '#slett',
+      '#page-status',
+    ])
+      show(el(id), false);
     show(el('#slettet'), true);
   }
 
@@ -964,6 +1504,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       );
     }
     void refreshWays();
+    void refreshTotp();
     void refreshSessions();
     void refreshPlan();
     void refreshClosed();

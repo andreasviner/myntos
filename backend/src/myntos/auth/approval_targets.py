@@ -45,6 +45,8 @@ from myntos.domain.ledger.kontoplan import get_account
 from myntos.domain.ledger.models import Company, PartyType
 from myntos.domain.ledger.parties import get_party
 from myntos.domain.ledger.service import get_voucher
+from myntos.domain.leverandor import service as leverandor_service
+from myntos.domain.leverandor.errors import LeverandorError
 from myntos.domain.mottak import service as mottak_service
 from myntos.domain.mottak.errors import MottakError
 from myntos.domain.mva import service as mva_service
@@ -225,9 +227,21 @@ async def _aarsregnskap_filing(db: AsyncSession, company: Company, path: str, pk
     return f"Årsregnskapet for {filing.year}"
 
 
+async def _supplier_invoice(db: AsyncSession, company: Company, path: str, pk: int) -> str:
+    invoice = await leverandor_service.get_supplier_invoice(
+        db, company=company, supplier_invoice_id=pk
+    )
+    kind = "Leverandørkreditnota" if invoice.is_credit_note else "Leverandørfaktura"
+    return (
+        f"{kind} nr. {invoice.invoice_number} fra {invoice.party.name}, "
+        f"{_kroner(invoice.gross_amount)} {invoice.currency}"
+    )
+
+
 _DESCRIBE: dict[str, Describe] = {
     "voucher_id": _voucher,
     "document_id": _document,
+    "supplier_invoice_id": _supplier_invoice,
     "filing_id": _filing,
     "asset_id": _asset,
     "account_id": _account,
@@ -258,6 +272,7 @@ _NAMED: dict[str, str] = {
 _GONE: dict[str, str] = {
     "voucher_id": "Bilaget",
     "document_id": "Fakturaen",
+    "supplier_invoice_id": "Leverandørfakturaen",
     "filing_id": "Meldingen",
     "asset_id": "Driftsmidlet",
     "account_id": "Kontoen",
@@ -315,6 +330,14 @@ async def describe(
             continue
         try:
             lines.append(await describe_one(db, company, path, pk))
-        except (LedgerError, AksjonaerError, FakturaError, PeppolError, MottakError, KiError):
+        except (
+            LedgerError,
+            AksjonaerError,
+            FakturaError,
+            LeverandorError,
+            PeppolError,
+            MottakError,
+            KiError,
+        ):
             lines.append(f"{_GONE[name]} finnes ikke i regnskapet")
     return lines

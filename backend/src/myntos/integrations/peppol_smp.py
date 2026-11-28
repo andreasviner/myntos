@@ -27,9 +27,12 @@ returning ``False``, because the review step treats an unavailable lookup as
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
+import ipaddress
 import logging
+import socket
 import xml.etree.ElementTree as ET
 from urllib.parse import quote, unquote, urlparse
 from xml.parsers import expat
@@ -58,6 +61,10 @@ CREDIT_NOTE_DOCTYPE = (
 
 _HTTP_TIMEOUT = httpx.Timeout(10.0, connect=4.0)
 _DNS_TIMEOUT = 5.0
+MAX_SMP_XML_BYTES = 1024 * 1024  # 1 MiB cap for external SMP ServiceGroup XML.
+_ALLOWED_SMP_PORTS = frozenset({80, 443})
+
+_IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
 
 
 class SmpLookupError(Exception):
@@ -104,6 +111,82 @@ def bdxl_hostname(orgnr: str, *, sml_zone: str | None = None) -> str:
     return f"{digest.lower()}.{META_SCHEME}.{zone}"
 
 
+def _parse_smp_port(parsed_url: object, *, scheme: str, port: int | None) -> int | None:
+    del parsed_url
+    effective = port if port is not None else (443 if scheme == "https" else 80)
+    return effective if effective in _ALLOWED_SMP_PORTS else None
+
+
+def _is_global_ip(ip: _IPAddress) -> bool:
+    """Return True only for globally routable unicast IP addresses."""
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return bool(
+        ip.is_global
+        and not ip.is_private
+        and not ip.is_loopback
+        and not ip.is_link_local
+        and not ip.is_multicast
+        and not ip.is_reserved
+        and not ip.is_unspecified
+    )
+
+
+async def _resolve_host_ips(hostname: str, port: int) -> list[_IPAddress]:
+    """Resolve ``hostname`` to IP addresses. Kept as a helper so tests can stub DNS."""
+    loop = asyncio.get_running_loop()
+    infos = await asyncio.wait_for(
+        loop.getaddrinfo(hostname, port, type=socket.SOCK_STREAM),
+        timeout=_DNS_TIMEOUT,
+    )
+    ips: list[_IPAddress] = []
+    for _, _, _, _, sockaddr in infos:
+        host = sockaddr[0]
+        if isinstance(host, str):
+            ips.append(ipaddress.ip_address(host))
+    return ips
+
+
+async def _validate_smp_target(url: str) -> None:
+    """Reject non-HTTP(S), non-standard ports, credentials, and non-global SMP IPs."""
+    try:
+        parsed = urlparse(url)
+        scheme = parsed.scheme.lower()
+        port = _parse_smp_port(parsed, scheme=scheme, port=parsed.port)
+    except ValueError as error:
+        raise SmpLookupError("ugyldig SMP-adresse") from error
+
+    hostname = (parsed.hostname or "").strip().rstrip(".")
+    if (
+        scheme not in ("http", "https")
+        or not hostname
+        or parsed.username is not None
+        or parsed.password is not None
+        or port is None
+    ):
+        raise SmpLookupError("ugyldig SMP-adresse")
+
+    try:
+        literal_ip = ipaddress.ip_address(hostname)
+    except ValueError:
+        literal_ip = None
+
+    if literal_ip is not None:
+        if not _is_global_ip(literal_ip):
+            raise SmpLookupError("SMP-adressen peker til et ikke-offentlig nettverk")
+        return
+
+    try:
+        resolved = await _resolve_host_ips(hostname, port)
+    except (OSError, TimeoutError, ValueError) as error:
+        logger.error("Peppol SMP host DNS lookup failed: %s", type(error).__name__)
+        raise SmpLookupError("fikk ikke slått opp mottakerens SMP") from error
+
+    if not resolved or any(not _is_global_ip(ip) for ip in resolved):
+        logger.warning("Refused non-global Peppol SMP target host")
+        raise SmpLookupError("SMP-adressen peker til et ikke-offentlig nettverk")
+
+
 def _extract_smp_url(service: str, regexp: str) -> str | None:
     """Read the SMP URL from a ``Meta:SMP`` NAPTR record's regexp field.
 
@@ -117,8 +200,19 @@ def _extract_smp_url(service: str, regexp: str) -> str | None:
     if len(parts) < 3:
         return None
     candidate = parts[2].strip()
-    parsed = urlparse(candidate)
-    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+    try:
+        parsed = urlparse(candidate)
+        scheme = parsed.scheme.lower()
+        port = _parse_smp_port(parsed, scheme=scheme, port=parsed.port)
+    except ValueError:
+        return None
+    if (
+        scheme not in ("http", "https")
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+        or port is None
+    ):
         return None
     return candidate.rstrip("/")
 
@@ -190,18 +284,44 @@ async def can_receive(orgnr: str, *, credit_note: bool) -> bool:
         return False
     participant = quote(f"{NORWEGIAN_SCHEME}:{orgnr}", safe="")
     url = f"{smp_base}/{META_SCHEME}::{participant}"
+    await _validate_smp_target(url)
+    chunks: list[bytes] = []
+    total_bytes = 0
     try:
-        async with _client() as client:
-            response = await client.get(url, headers={"Accept": "application/xml, text/xml"})
+        async with (
+            _client() as client,
+            client.stream(
+                "GET",
+                url,
+                headers={"Accept": "application/xml, text/xml"},
+                follow_redirects=False,
+            ) as response,
+        ):
+            if response.status_code == httpx.codes.NOT_FOUND:
+                return False
+            if response.status_code != httpx.codes.OK:
+                logger.error("Peppol SMP answered with %d", response.status_code)
+                raise SmpLookupError("uventet svar fra mottakerens SMP")
+
+            content_length = response.headers.get("content-length")
+            if content_length is not None:
+                try:
+                    declared = int(content_length.strip())
+                except ValueError as error:
+                    raise SmpLookupError("ugyldig Content-Length fra SMP") from error
+                if declared > MAX_SMP_XML_BYTES:
+                    raise SmpLookupError("svaret fra mottakerens SMP er for stort")
+
+            async for chunk in response.aiter_bytes():
+                if not chunk:
+                    continue
+                total_bytes += len(chunk)
+                if total_bytes > MAX_SMP_XML_BYTES:
+                    raise SmpLookupError("svaret fra mottakerens SMP er for stort")
+                chunks.append(chunk)
     except httpx.HTTPError as error:
         logger.error("Peppol SMP lookup failed: %s", type(error).__name__, exc_info=error)
         raise SmpLookupError("fikk ikke svar fra mottakerens SMP") from error
 
-    if response.status_code == httpx.codes.NOT_FOUND:
-        return False
-    if response.is_error:
-        logger.error("Peppol SMP answered with %d", response.status_code)
-        raise SmpLookupError("uventet svar fra mottakerens SMP")
-
     doctype = CREDIT_NOTE_DOCTYPE if credit_note else INVOICE_DOCTYPE
-    return _supports_doctype(response.content, doctype)
+    return _supports_doctype(b"".join(chunks), doctype)

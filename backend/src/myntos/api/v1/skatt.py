@@ -46,11 +46,12 @@ from __future__ import annotations
 
 import logging
 from datetime import timedelta
+from typing import Any, cast
 
 from fastapi import APIRouter, HTTPException, Request, status
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import CursorResult, select, update
 
 from myntos.api.deps import CurrentUser, DbSession, OptionalUser, bind_flow, started_here
 from myntos.auth.idporten.client import (
@@ -501,8 +502,20 @@ async def idporten_callback(
     if attempt is None or attempt.consumed_at is not None or as_utc(attempt.expires_at) <= now:
         return _failed("innlogging_utlopt", redirect_to=came_from)
 
-    # Stamped before the exchange: a replayed callback must fail even if the
-    # first exchange is still in flight.
+    # Atomically claim the attempt before the exchange so concurrent callbacks
+    # with the same state cannot both pass the single-use check.
+    claimed = await db.execute(
+        update(GovernmentLoginAttempt)
+        .where(
+            GovernmentLoginAttempt.id == attempt.id,
+            GovernmentLoginAttempt.consumed_at.is_(None),
+            GovernmentLoginAttempt.expires_at > now,
+        )
+        .values(consumed_at=now)
+        .execution_options(synchronize_session=False)
+    )
+    if (cast(CursorResult[Any], claimed).rowcount or 0) != 1:
+        return _failed("innlogging_utlopt", redirect_to=came_from)
     attempt.consumed_at = now
     await db.flush()
 

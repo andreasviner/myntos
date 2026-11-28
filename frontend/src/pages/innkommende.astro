@@ -4,7 +4,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 ---
 
 {/*
-  Mottatt — samlet innboks for e-faktura (EHF over Peppol) og bilag mottatt
+  Mottatt: samlet innboks for e-faktura (EHF over Peppol) og bilag mottatt
   på selskapets egen @myntos.no-adresse.
 
   Viser alltid kilden (EHF eller E-post) med tydelig bryter for å filtrere på
@@ -24,6 +24,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       <p class="muted orgnr" id="orgnr"></p>
     </div>
     <div class="head-actions">
+      <a class="btn btn-ghost" href="/leverandorfaktura/">Leverandørfakturaer</a>
       <a class="btn btn-ghost" href="/organisasjon/#efaktura">E-fakturainnstillinger</a>
     </div>
   </header>
@@ -52,7 +53,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           <div>
             <p class="eyebrow">E-postfaktura</p>
             <div class="address-row">
-              <code class="inbox-address" id="mail-address">—</code>
+              <code class="inbox-address" id="mail-address">–</code>
               <button type="button" class="btn btn-ghost btn-small" id="copy-address-btn">
                 Kopier
               </button>
@@ -88,14 +89,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             <label class="radio-row">
               <input type="radio" name="sender-policy" value="alle_med_varsel" />
               <span>
-                <strong>Alle, med avsendervarsel</strong> — alle kan sende, men ukjente eller
+                <strong>Alle, med avsendervarsel</strong>: alle kan sende, men ukjente eller
                 mistenkelige avsendere merkes tydelig før bokføring.
               </span>
             </label>
             <label class="radio-row">
               <input type="radio" name="sender-policy" value="kun_godkjente" />
               <span>
-                <strong>Kun godkjente avsendere</strong> — avviser automatisk e-post fra alle andre
+                <strong>Kun godkjente avsendere</strong>: avviser automatisk e-post fra alle andre
                 enn selskapets egne brukere og listen under.
               </span>
             </label>
@@ -238,7 +239,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
         <div id="detail-booked-box" class="booked-box" hidden>
           <p id="detail-booked-text"></p>
-          <a class="btn btn-ghost btn-small" href="/bilag/">Se i bilagsoversikten</a>
+          <div class="form-actions">
+            <a class="btn btn-ghost btn-small" id="detail-ap-link" href="/leverandorfaktura/" hidden>
+              Se under Leverandørfakturaer
+            </a>
+            <a class="btn btn-ghost btn-small" href="/bilag/">Se i bilagsoversikten</a>
+          </div>
         </div>
 
         <div id="detail-reopen-box" hidden>
@@ -253,6 +259,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           <h3>Bokfør som bilag</h3>
           <p class="card-hint" id="book-currency-hint" hidden></p>
 
+          <label class="field" for="book-mode">
+            <span>Hvordan skal den bokføres?</span>
+            <select id="book-mode">
+              <option value="supplier_invoice">Ubetalt leverandørfaktura (konto 2400)</option>
+              <option value="paid">Allerede betalt (bank eller kontant)</option>
+            </select>
+          </label>
+
           <label class="field" for="book-type">
             <span>Hva gjaldt fakturaen?</span>
             <select id="book-type" required></select>
@@ -260,7 +274,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
           <div class="form-row">
             <label class="field" for="book-date">
-              <span>Dato</span>
+              <span id="book-date-label">Fakturadato</span>
               <input type="date" id="book-date" required />
             </label>
             <label class="field" for="book-amount">
@@ -269,12 +283,23 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             </label>
           </div>
 
+          <div class="form-row" id="book-ap-row">
+            <label class="field" for="book-due-date">
+              <span>Forfallsdato</span>
+              <input type="date" id="book-due-date" />
+            </label>
+            <label class="field" for="book-kid">
+              <span>KID / betalingsreferanse</span>
+              <input type="text" id="book-kid" maxlength="64" />
+            </label>
+          </div>
+
           <div class="form-row">
             <label class="field" for="book-tax">
               <span>Mva-kode</span>
               <select id="book-tax"></select>
             </label>
-            <label class="field" for="book-method">
+            <label class="field" for="book-method" id="book-method-wrap" hidden>
               <span>Betalt via</span>
               <select id="book-method">
                 <option value="bank">Bank (1920)</option>
@@ -288,7 +313,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             <input type="text" id="book-desc" maxlength="255" required />
           </label>
 
-          <label class="checkbox-row" for="book-supplier">
+          <label class="checkbox-row" for="book-supplier" id="book-supplier-wrap">
             <input type="checkbox" id="book-supplier" checked />
             <span>Knytt til leverandør automatisk (opprett hvis den ikke finnes)</span>
           </label>
@@ -296,7 +321,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           <p class="status" id="detail-status" role="status" hidden></p>
 
           <div class="form-actions">
-            <button type="submit" class="btn btn-primary" id="book-submit">Bokfør bilag</button>
+            <button type="submit" class="btn btn-primary" id="book-submit">
+              Bokfør som ubetalt leverandørfaktura
+            </button>
             <button type="button" class="btn btn-ghost" id="dismiss-btn">Avvis</button>
           </div>
         </form>
@@ -354,7 +381,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
         <div id="mail-booked-box" class="booked-box" hidden>
           <p id="mail-booked-text"></p>
-          <a class="btn btn-ghost btn-small" href="/bilag/">Se i bilagsoversikten</a>
+          <div class="form-actions">
+            <a class="btn btn-ghost btn-small" id="mail-ap-link" href="/leverandorfaktura/" hidden>
+              Se under Leverandørfakturaer
+            </a>
+            <a class="btn btn-ghost btn-small" href="/bilag/">Se i bilagsoversikten</a>
+          </div>
         </div>
 
         <div id="mail-reopen-box" hidden>
@@ -377,6 +409,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           </div>
           <p class="card-hint" id="mail-ki-hint" hidden></p>
 
+          <label class="field" for="mail-book-mode">
+            <span>Hvordan skal den bokføres?</span>
+            <select id="mail-book-mode">
+              <option value="paid">Allerede betalt (bank eller kontant)</option>
+              <option value="supplier_invoice">Ubetalt leverandørfaktura (konto 2400)</option>
+            </select>
+          </label>
+
           <label class="field" for="mail-book-type">
             <span>Hva gjaldt fakturaen?</span>
             <select id="mail-book-type" required></select>
@@ -384,7 +424,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
           <div class="form-row">
             <label class="field" for="mail-book-date">
-              <span>Dato</span>
+              <span id="mail-book-date-label">Dato</span>
               <input type="date" id="mail-book-date" required />
             </label>
             <label class="field" for="mail-book-amount">
@@ -393,12 +433,35 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             </label>
           </div>
 
+          <div id="mail-ap-fields" hidden>
+            <div class="form-row">
+              <label class="field" for="mail-book-invoice-number">
+                <span>Fakturanummer</span>
+                <input type="text" id="mail-book-invoice-number" maxlength="128" />
+              </label>
+              <label class="field" for="mail-book-due-date">
+                <span>Forfallsdato</span>
+                <input type="date" id="mail-book-due-date" />
+              </label>
+            </div>
+            <div class="form-row">
+              <label class="field" for="mail-book-kid">
+                <span>KID / betalingsreferanse (valgfritt)</span>
+                <input type="text" id="mail-book-kid" maxlength="64" />
+              </label>
+              <label class="field" for="mail-book-bank-account">
+                <span>Leverandørens kontonummer (valgfritt)</span>
+                <input type="text" id="mail-book-bank-account" maxlength="32" inputmode="numeric" />
+              </label>
+            </div>
+          </div>
+
           <div class="form-row">
             <label class="field" for="mail-book-tax">
               <span>Mva-kode</span>
               <select id="mail-book-tax"></select>
             </label>
-            <label class="field" for="mail-book-method">
+            <label class="field" for="mail-book-method" id="mail-book-method-wrap">
               <span>Betalt via</span>
               <select id="mail-book-method">
                 <option value="bank">Bank (1920)</option>
@@ -408,7 +471,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           </div>
 
           <label class="field" for="mail-book-party">
-            <span>Leverandør (valgfritt)</span>
+            <span id="mail-book-party-label">Leverandør (valgfritt)</span>
             <select id="mail-book-party"></select>
           </label>
 
@@ -1272,6 +1335,26 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     }
   }
 
+  function syncEhfBookingMode(): void {
+    const asAp = el<HTMLSelectElement>('#book-mode').value === 'supplier_invoice';
+    show(el('#book-ap-row'), asAp);
+    show(el('#book-method-wrap'), !asAp);
+    show(el('#book-supplier-wrap'), !asAp);
+    el('#book-date-label').textContent = asAp ? 'Fakturadato' : 'Betalingsdato';
+    el('#book-submit').textContent = asAp ? 'Bokfør som ubetalt leverandørfaktura' : 'Bokfør bilag';
+  }
+
+  function syncMailBookingMode(): void {
+    const asAp = el<HTMLSelectElement>('#mail-book-mode').value === 'supplier_invoice';
+    show(el('#mail-ap-fields'), asAp);
+    show(el('#mail-book-method-wrap'), !asAp);
+    el('#mail-book-date-label').textContent = asAp ? 'Fakturadato' : 'Dato';
+    el('#mail-book-party-label').textContent = asAp ? 'Leverandør' : 'Leverandør (valgfritt)';
+    el('#mail-book-submit').textContent = asAp
+      ? 'Bokfør som ubetalt leverandørfaktura'
+      : 'Bokfør bilag';
+  }
+
   function drawEhfDetail(doc: IncomingEhfDetail): void {
     revokePreview();
     selectedEhf = doc;
@@ -1304,8 +1387,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       wrap.append(dt, dd);
       meta.append(wrap);
     };
-    addMeta('Fakturadato', doc.issue_date ? isoDate(doc.issue_date) : '—');
-    addMeta('Forfallsdato', doc.due_date ? isoDate(doc.due_date) : '—');
+    addMeta('Fakturadato', doc.issue_date ? isoDate(doc.issue_date) : '–');
+    addMeta('Forfallsdato', doc.due_date ? isoDate(doc.due_date) : '–');
     addMeta('Sum eks. mva', formatMoney(doc.net_amount, doc.currency));
     addMeta('Mva', formatMoney(doc.vat_amount, doc.currency));
     addMeta('Å betale', formatMoney(doc.gross_amount, doc.currency));
@@ -1325,7 +1408,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       q.textContent = `${line.quantity} ${line.unit_code}`;
       const v = document.createElement('td');
       v.className = 'num';
-      v.textContent = line.vat_percent !== null ? `${line.vat_percent} %` : '—';
+      v.textContent = line.vat_percent !== null ? `${line.vat_percent} %` : '–';
       const a = document.createElement('td');
       a.className = 'num';
       a.textContent = formatMoney(line.net_amount, doc.currency);
@@ -1339,20 +1422,31 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
     const mayWrite = canInCompany(company, 'ledger:write');
     show(el('#detail-booked-box'), doc.status === 'bokfort');
+    show(el('#detail-ap-link'), doc.status === 'bokfort' && doc.supplier_invoice_id !== null);
     if (doc.status === 'bokfort') {
-      el('#detail-booked-text').textContent = doc.booked_at
+      const baseText = doc.booked_at
         ? `Bokført ${isoDate(doc.booked_at.slice(0, 10))}.`
         : 'Bokført i regnskapet.';
+      el('#detail-booked-text').textContent =
+        doc.supplier_invoice_id !== null
+          ? `${baseText} Ført som leverandørfaktura på konto 2400.`
+          : baseText;
     }
     show(el('#detail-reopen-box'), doc.status === 'avvist' && mayWrite);
     show(el('#book-form'), doc.status === 'ny' && mayWrite);
 
     if (doc.status === 'ny' && mayWrite && catalogue !== null) {
+      const ehfMode = el<HTMLSelectElement>('#book-mode');
+      ehfMode.value = 'supplier_invoice';
+      syncEhfBookingMode();
       populateTypeSelect(ehfTypeSelect, doc.document_type);
       fillTaxSelect(ehfTaxSelect, catalogue.tax_codes);
       syncTaxSelect(ehfTypeSelect, ehfTaxSelect);
       ehfTaxSelect.value = doc.suggested_tax_code;
-      el<HTMLInputElement>('#book-date').value = doc.issue_date ?? todayIso();
+      const issueIso = doc.issue_date ?? todayIso();
+      el<HTMLInputElement>('#book-date').value = issueIso;
+      el<HTMLInputElement>('#book-due-date').value = doc.due_date ?? issueIso;
+      el<HTMLInputElement>('#book-kid').value = doc.payment_reference ?? '';
       const amountInput = el<HTMLInputElement>('#book-amount');
       const currencyHint = el('#book-currency-hint');
       if (doc.currency === 'NOK') {
@@ -1483,20 +1577,32 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
     const mayWrite = canInCompany(company, 'ledger:write');
     show(el('#mail-booked-box'), doc.status === 'bokfort');
+    show(el('#mail-ap-link'), doc.status === 'bokfort' && doc.supplier_invoice_id !== null);
     if (doc.status === 'bokfort') {
-      el('#mail-booked-text').textContent = doc.booked_at
+      const baseText = doc.booked_at
         ? `Bokført ${isoDate(doc.booked_at.slice(0, 10))}.`
         : 'Bokført i regnskapet.';
+      el('#mail-booked-text').textContent =
+        doc.supplier_invoice_id !== null
+          ? `${baseText} Ført som leverandørfaktura på konto 2400.`
+          : baseText;
     }
     show(el('#mail-reopen-box'), doc.status === 'avvist' && mayWrite);
     show(el('#mail-book-form'), doc.status === 'ny' && mayWrite);
 
     if (doc.status === 'ny' && mayWrite && catalogue !== null) {
+      el<HTMLSelectElement>('#mail-book-mode').value = 'paid';
+      syncMailBookingMode();
       populateTypeSelect(mailTypeSelect, 'faktura');
       fillTaxSelect(mailTaxSelect, catalogue.tax_codes);
       syncTaxSelect(mailTypeSelect, mailTaxSelect);
       populateSupplierSelect();
-      el<HTMLInputElement>('#mail-book-date').value = doc.received_at.slice(0, 10) || todayIso();
+      const dateIso = doc.received_at.slice(0, 10) || todayIso();
+      el<HTMLInputElement>('#mail-book-date').value = dateIso;
+      el<HTMLInputElement>('#mail-book-due-date').value = dateIso;
+      el<HTMLInputElement>('#mail-book-invoice-number').value = '';
+      el<HTMLInputElement>('#mail-book-kid').value = '';
+      el<HTMLInputElement>('#mail-book-bank-account').value = '';
       el<HTMLInputElement>('#mail-book-amount').value = '';
       el<HTMLInputElement>('#mail-book-desc').value = (doc.subject || doc.filename).slice(0, 255);
       show(el('#mail-ki-btn'), company.ki_enabled);
@@ -1686,6 +1792,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
     ehfTypeSelect.addEventListener('change', () => syncTaxSelect(ehfTypeSelect, ehfTaxSelect));
     mailTypeSelect.addEventListener('change', () => syncTaxSelect(mailTypeSelect, mailTaxSelect));
+    el<HTMLSelectElement>('#book-mode').addEventListener('change', syncEhfBookingMode);
+    el<HTMLSelectElement>('#mail-book-mode').addEventListener('change', syncMailBookingMode);
 
     // --- EHF actions ---
     const bookForm = el<HTMLFormElement>('#book-form');
@@ -1696,6 +1804,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       bookSubmit.disabled = true;
       clearStatus(detailStatus);
       const rawAmount = el<HTMLInputElement>('#book-amount').value.trim().replace(',', '.');
+      const asSupplierInvoice = el<HTMLSelectElement>('#book-mode').value === 'supplier_invoice';
       void bookIncomingEhf(activeCompany().id, selectedEhf.id, {
         type_code: ehfTypeSelect.value,
         occurred_on: el<HTMLInputElement>('#book-date').value || null,
@@ -1703,11 +1812,22 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         tax_code: ehfTaxSelect.value || null,
         payment_method: el<HTMLSelectElement>('#book-method').value as 'bank' | 'kontant',
         description: el<HTMLInputElement>('#book-desc').value.trim() || null,
-        create_supplier: el<HTMLInputElement>('#book-supplier').checked,
+        create_supplier: asSupplierInvoice ? true : el<HTMLInputElement>('#book-supplier').checked,
+        as_supplier_invoice: asSupplierInvoice,
+        due_date: asSupplierInvoice ? el<HTMLInputElement>('#book-due-date').value || null : null,
+        payment_reference: asSupplierInvoice
+          ? el<HTMLInputElement>('#book-kid').value.trim() || null
+          : null,
       })
         .then(async (updated) => {
           drawEhfDetail(updated);
-          setStatus(detailStatus, 'E-fakturaen er bokført og lagt i bilagsarkivet.', 'ok');
+          setStatus(
+            detailStatus,
+            asSupplierInvoice
+              ? 'E-fakturaen er bokført som ubetalt leverandørfaktura på konto 2400.'
+              : 'E-fakturaen er bokført og lagt i bilagsarkivet.',
+            'ok',
+          );
           await refreshList();
         })
         .catch((error: unknown) => {
@@ -1823,6 +1943,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         if (suggestion.party_id !== null) {
           mailPartySelect.value = String(suggestion.party_id);
         }
+        if (suggestion.invoice_number) {
+          el<HTMLInputElement>('#mail-book-invoice-number').value = suggestion.invoice_number;
+        }
         hint.textContent =
           suggestion.warnings.length > 0
             ? suggestion.warnings.join(' ')
@@ -1847,13 +1970,22 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       if (selectedMail === null) return;
       const rawAmount = el<HTMLInputElement>('#mail-book-amount').value.trim().replace(',', '.');
       const occurredOn = el<HTMLInputElement>('#mail-book-date').value;
+      const asSupplierInvoice = el<HTMLSelectElement>('#mail-book-mode').value === 'supplier_invoice';
       if (!occurredOn || !rawAmount) {
         setStatus(mailDetailStatus, 'Oppgi både dato og beløp før du bokfører.');
         return;
       }
+      const rawParty = mailPartySelect.value;
+      const invoiceNumber = el<HTMLInputElement>('#mail-book-invoice-number').value.trim();
+      if (asSupplierInvoice && (!rawParty || !invoiceNumber)) {
+        setStatus(
+          mailDetailStatus,
+          'Velg leverandør og oppgi fakturanummer for å bokføre som ubetalt leverandørfaktura.',
+        );
+        return;
+      }
       mailBookSubmit.disabled = true;
       clearStatus(mailDetailStatus);
-      const rawParty = mailPartySelect.value;
       void bookIncomingMail(activeCompany().id, selectedMail.id, {
         type_code: mailTypeSelect.value,
         occurred_on: occurredOn,
@@ -1862,10 +1994,27 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         payment_method: el<HTMLSelectElement>('#mail-book-method').value as 'bank' | 'kontant',
         party_id: rawParty ? Number(rawParty) : null,
         description: el<HTMLInputElement>('#mail-book-desc').value.trim() || null,
+        as_supplier_invoice: asSupplierInvoice,
+        invoice_number: asSupplierInvoice ? invoiceNumber : null,
+        due_date: asSupplierInvoice
+          ? el<HTMLInputElement>('#mail-book-due-date').value || occurredOn
+          : null,
+        payment_reference: asSupplierInvoice
+          ? el<HTMLInputElement>('#mail-book-kid').value.trim() || null
+          : null,
+        supplier_bank_account: asSupplierInvoice
+          ? el<HTMLInputElement>('#mail-book-bank-account').value.trim() || null
+          : null,
       })
         .then(async (updated) => {
           drawMailDetail(updated);
-          setStatus(mailDetailStatus, 'E-postfakturaen er bokført og lagt i bilagsarkivet.', 'ok');
+          setStatus(
+            mailDetailStatus,
+            asSupplierInvoice
+              ? 'E-postfakturaen er bokført som ubetalt leverandørfaktura på konto 2400.'
+              : 'E-postfakturaen er bokført og lagt i bilagsarkivet.',
+            'ok',
+          );
           await refreshList();
         })
         .catch((error: unknown) => {

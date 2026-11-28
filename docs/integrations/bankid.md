@@ -91,6 +91,7 @@ linked on the day BankID sign-in was built, before the rule existed.
 | Link Google or Microsoft from `/konto/` | Refused at `/auth/{provider}/start` (`?error=bankid_account`, no trip to the provider), and again in `link_provider` for a link started before the account became a BankID account |
 | Google or Microsoft login whose **verified** address is this account's | Refused, `?error=email_belongs_to_bankid_account` on `/logg-inn/` or `/registrer/`. The older rule that attaches a provider-verified address to its account stops here. An **unverified** address gets `unverified_provider_email` first, so somebody who has not shown the address is theirs learns no more than that rule already says |
 | Remove BankID (`DELETE /account/identities/bankid`) | 409 `bankid_account`, always. `removable` is false on the row. The way out is the switch to e-mail |
+| Two-factor authentication (`POST /account/totp/setup`, `confirm`, `recovery-codes`, `disable`) | 409 `bankid_account`. BankID is the account's sole login and already provides strong two-factor authentication |
 
 ### The two switches
 
@@ -101,8 +102,9 @@ virke.» and needs a ticked box. Then `POST /auth/bankid/link`, which asks for
 the password (or, on an account without one, a login in the last ten minutes:
 the same proof as deleting the account, `service.confirm_identity`) and answers
 with the BankID URL. When the callback completes the link, in one transaction:
-`password_hash` is cleared, every other `user_identity` row is deleted, unspent
-reset and switch links are retired, every other session is revoked (the one
+`password_hash` is cleared, every other `user_identity` row is deleted, any
+`user_totp`, `user_recovery_code` and `totp_login_challenge` rows are deleted,
+unspent reset and switch links are retired, every other session is revoked (the one
 the person is in is kept), and the account's address is mailed that sign-in
 changed. A BankID already linked to another account is refused as before
 (`identity_already_linked`).

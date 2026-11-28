@@ -71,6 +71,7 @@ a key back to the person.
    | `voucher_reversed` | The matched voucher has been reversed since, so the line is no longer explained by anything that stands |
    | `suggestions` | For an unmatched line, up to three posted vouchers that could be its booking, best first |
    | `invoice` | The line's KID belongs to an invoice the company issued: a customer paying it. `document_id`, `document_number`, `buyer_name`, and `outstanding` and `payment_state` as the invoice stands now (`ubetalt`, `delvis_betalt`, `betalt`, `kreditert`) |
+   | `supplier_invoice_suggestions` | For an unmatched outgoing line, up to three open supplier invoices that match by KID, outstanding amount, invoice number or supplier name (`supplier_invoice_id`, `invoice_number`, `supplier_name`, `due_date`, `outstanding`, `confidence`, `reasons`) |
 
 2. `GET /api/v1/companies/{company_id}/bank/kontoutskrifter`: the statements
    imported so far, latest period first, with the account, the period
@@ -232,6 +233,30 @@ Undo it as any voucher posted from a line:
 (myntos-kontantstrom). The invoice is unpaid by that amount again, and the
 line is unmatched.
 
+### Register a line as payment of a supplier invoice
+
+When an outgoing line pays an unpaid supplier invoice registered on account
+2400 (or an incoming line refunds a supplier credit note), settle the supplier
+invoice directly from the bank line instead of posting a new purchase voucher,
+which would double-count the cost and VAT.
+
+1. Check `supplier_invoice_suggestions` on the unmatched outgoing line, or list
+   open bills with `GET /api/v1/companies/{company_id}/leverandorfakturaer?status=ubetalt`
+   ([myntos-leverandorfaktura](https://myntos.no/llms/skills/myntos-leverandorfaktura.md)).
+2. Check that the line's `amount` does not exceed `outstanding` on the bill.
+   Show the person the bank line (date, amount, recipient) and the supplier
+   invoice (number, supplier, remaining balance) and wait for a yes. **This is
+   final.**
+3. `POST /api/v1/companies/{company_id}/bank/linjer/{line_id}/leverandorfaktura/{supplier_invoice_id}`,
+   no body. Posts debit 2400 (carrying the supplier and link to the supplier
+   invoice) / credit 1920 Bank using the bank line's `booking_date` and
+   `amount`, and links the line as `opprettet`. Needs `post`; may answer 202
+   `approval_pending` (myntos-godkjenning).
+4. To undo it, reverse the payment voucher with
+   `POST /api/v1/companies/{company_id}/cashflow/{voucher_id}/reversal` and
+   remove the match on the line; the supplier invoice becomes open again
+   automatically.
+
 ### Get the original file
 
 `GET /api/v1/companies/{company_id}/bank/kontoutskrifter/{statement_id}/fil`
@@ -255,7 +280,9 @@ and is fit to show the person, and `code`, which is what to branch on.
 | 404 `bank_statement_not_found`, `bank_line_not_found` | No such statement or line in this company | List again and use ids from these books |
 | 409 `bank_line_already_matched` | The line already has a voucher | Read the line again; remove the match first if it is the wrong one |
 | 404 `invoice_not_found` | No such invoice in these books | List the invoices and use an `id` from there |
+| 404 `supplier_invoice_not_found` | No such supplier invoice in these books | List `…/leverandorfakturaer?status=ubetalt` and use an `id` from this company |
 | 409 `not_payable` | The invoice is a draft, a kreditnota, or credited | Nothing is owed on it; ask the person which invoice the money is for |
+| 409 `supplier_invoice_not_payable` | The supplier invoice is already paid in full or reversed | Show its status; do not settle it again |
 | 422 `payment_exceeds_outstanding` | The line is for more than is left on the invoice; `detail` says how much | Do not force it. The line covers more than this invoice: register each invoice's share on the invoice (myntos-faktura) and leave the line, or ask the person |
 | 409 `voucher_already_matched` | The voucher already explains another line | List `avstemt` lines to find which, and ask the person which line it belongs to |
 | 422 `bank_match_mismatch` | The voucher cannot be this line's booking (another amount or direction, not through the bank, reversed), the category goes the other way than the money, or an outgoing line was offered as an invoice's payment | Choose another voucher, or a category with the line's `direction` |

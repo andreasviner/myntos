@@ -104,12 +104,16 @@ EEA/UK/CH with written notification to skattekontoret; outside that,
 individual dispensation. § 7-4: bookkeeping performed abroad must be
 transferred to Norway within one month after the annual accounts are adopted,
 at latest 7 months after year-end. Export/print access must survive
-subscription termination, and the SAF-T file plus a full bilag export are how
-that is met (the SAF-T file is built; the bilag export is not yet, ROADMAP
-phase 3). Self-hosting is not the answer either, although the licence allows
-it since 2026-10-22 (Elastic License 2.0): somebody leaving the service should
-not have to run a server to keep their records readable, so the data has to
-leave with them.
+subscription termination, and both halves are built (`myntos.saft.repatriation`,
+`/saft/` and `/slett-selskap/`): the complete repatriation ZIP
+(`GET /companies/{id}/eksport/komplett`: all SAF-T XMLs, bilag archive, issued
+invoices PDF + frozen EHF XML, bank statements, statutory filings, incoming
+EHF/e-mail bilag, imported documents, and `README.txt` with SHA-256 checksums)
+and the ready-to-send § 7-5 notification letter
+(`GET /companies/{id}/eksport/paragraf-7-5?format=pdf|txt`). Self-hosting is
+not the answer either, although the licence allows it since 2026-10-22 (Elastic
+License 2.0): somebody leaving the service should not have to run a server to
+keep their records readable, so the data has to leave with them.
 
 ## What Myntos does (built 2026-10-09)
 

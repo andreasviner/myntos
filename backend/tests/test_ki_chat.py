@@ -3,16 +3,18 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from myntos.api.v1.saft_innlesing import get_import_sessions
 from myntos.core.config import get_settings
 from myntos.domain.ki.models import KiChatMessage, KiWeeklyUsage
+from myntos.domain.ledger.models import Company
 from myntos.integrations import loynd
 from tests.conftest import register, write
 from tests.test_cashflow_api import create_company
@@ -152,6 +154,19 @@ def test_chat_streaming_emits_sse_frames_and_counts_weekly_quota(
     buyer = create_company(
         client, seller["organization_id"], orgnr="923609016", name="Chat Kunde AS"
     )
+    sessions = client.app.dependency_overrides[get_import_sessions]()  # type: ignore[attr-defined]
+
+    async def verify_buyer() -> None:
+        async with sessions() as db:
+            await db.execute(
+                update(Company)
+                .where(Company.id == buyer["id"])
+                .values(verified_at=datetime.now(UTC))
+            )
+            await db.commit()
+
+    assert client.portal is not None
+    client.portal.call(verify_buyer)
 
     monkeypatch.setenv("KI_BILLING_COMPANY_ID", str(seller["id"]))
     monkeypatch.setattr(loynd, "_key", lambda: "loynd_sk_test")

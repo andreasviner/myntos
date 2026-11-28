@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Sequence
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -12,11 +12,14 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 from lxml import etree
+from sqlalchemy import update
 
 from myntos.api.v1 import aksjonaer as aksjonaer_api
 from myntos.api.v1 import systembruker as systembruker_api
+from myntos.api.v1.saft_innlesing import get_import_sessions
 from myntos.core.config import get_settings
 from myntos.domain.identity import closure
+from myntos.domain.ledger.models import Company
 from myntos.integrations.altinn import systemregister, systemuser
 from myntos.integrations.skatteetaten import aksjonaer as ske_aksjonaer
 from tests.conftest import agent_header, join_company, register, write
@@ -77,8 +80,29 @@ def _configure_altinn_and_ske(monkeypatch: pytest.MonkeyPatch) -> StubTokenProvi
     return provider
 
 
+def _verify_company(client: TestClient, company_id: int) -> None:
+    sessions = client.app.dependency_overrides[get_import_sessions]()  # type: ignore[attr-defined]
+
+    async def mark() -> None:
+        async with sessions() as db:
+            await db.execute(
+                update(Company)
+                .where(Company.id == company_id)
+                .values(verified_at=datetime.now(UTC))
+            )
+            await db.commit()
+
+    assert client.portal is not None
+    client.portal.call(mark)
+
+
 def _as_company(
-    client: TestClient, *, orgnr: str = ORGNR, form: str = "AS", name: str = "Fjord Tech AS"
+    client: TestClient,
+    *,
+    orgnr: str = ORGNR,
+    form: str = "AS",
+    name: str = "Fjord Tech AS",
+    verified: bool = True,
 ) -> dict[str, Any]:
     session = register(client)
     res = write(
@@ -100,6 +124,8 @@ def _as_company(
     )
     assert res.status_code == 201, res.text
     body: dict[str, Any] = res.json()
+    if verified:
+        _verify_company(client, body["id"])
     return body
 
 

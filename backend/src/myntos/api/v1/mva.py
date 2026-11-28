@@ -63,6 +63,7 @@ from myntos.api.deps import (
     key_send,
     key_write,
 )
+from myntos.api.files import file_response
 from myntos.api.v1.skatt import government_login_for
 from myntos.core.clock import utc_now
 from myntos.domain.identity import service as identity_service
@@ -1119,10 +1120,12 @@ async def period(
 
 
 def _xml_download(content: bytes, filename: str) -> Response:
-    return Response(
-        content=content,
+    return file_response(
+        content,
         media_type="application/xml",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        filename=filename,
+        disposition="attachment",
+        fallback="mva-melding.xml",
     )
 
 
@@ -1772,8 +1775,10 @@ async def filed_document(
     if document is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="finner ikke dokumentet")
     content = await storage.load(document.storage_key)
-    return Response(
-        content=content,
+    return file_response(
+        content,
         media_type=document.content_type,
-        headers={"Content-Disposition": f'attachment; filename="{document.filename}"'},
+        filename=document.filename,
+        disposition="attachment",
+        fallback="mva-dokument",
     )

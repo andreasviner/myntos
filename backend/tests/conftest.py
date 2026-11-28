@@ -32,6 +32,7 @@ import pytest
 import sqlalchemy as sa
 from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.pool import NullPool
 
 from myntos.aarsregnskap import models as aarsregnskap_models  # noqa: F401  (registers tables)
 from myntos.aksjonaer import models as aksjonaer_models  # noqa: F401  (registers tables)
@@ -62,6 +63,7 @@ from myntos.domain.feedback import models as feedback_models  # noqa: F401  (reg
 from myntos.domain.identity import models as identity_models  # noqa: F401  (registers tables)
 from myntos.domain.ki import models as ki_models  # noqa: F401  (registers tables)
 from myntos.domain.ledger import models as ledger_models  # noqa: F401  (registers tables)
+from myntos.domain.leverandor import models as leverandor_models  # noqa: F401  (registers tables)
 from myntos.domain.mottak import models as mottak_models  # noqa: F401  (registers tables)
 from myntos.domain.mva import models as mva_models  # noqa: F401  (registers tables)
 from myntos.domain.peppol import models as peppol_models  # noqa: F401  (registers tables)
@@ -135,6 +137,7 @@ def test_settings() -> Iterator[None]:
         "IDPORTEN_REDIRECT_URI",
         "IDPORTEN_SCOPES",
         "GOVERNMENT_TOKEN_KEY",
+        "TOTP_ENCRYPTION_KEY",
         "MASKINPORTEN_CLIENT_ID",
         "MASKINPORTEN_JWK_PATH",
         "MASKINPORTEN_JWK",
@@ -336,7 +339,11 @@ def database_url(tmp_path: Path) -> str:
 
 @pytest.fixture
 def client(database_url: str, tmp_path: Path, outbox: RecordingMailer) -> Iterator[TestClient]:
-    engine = create_async_engine(database_url)
+    # NullPool closes every aiosqlite connection (and joins its worker thread)
+    # on the same event loop when each session closes, instead of keeping idle
+    # connections in a queue pool that fail with MissingGreenlet during sync
+    # engine teardown or deadlock across event loops.
+    engine = create_async_engine(database_url, poolclass=NullPool)
 
     # SQLite ignores foreign keys unless asked, and half of what the identity
     # schema relies on is ON DELETE behaviour.

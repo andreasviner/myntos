@@ -22,11 +22,12 @@ is its code.
 | Personal data of the account: **deleted** | The books' record: **kept** |
 | --- | --- |
 | Email address, password hash, lockout counters, confirmation, reset and switch-to-e-mail links, and the record of each "you sign in with BankID" mail (`user_email_token`) | Posted vouchers (`gl_transaction`), with `created_by_user_id` |
+| Encrypted TOTP two-factor secret (`user_totp`), hashed single-use recovery codes (`user_recovery_code`), and pending second-factor login challenges (`totp_login_challenge`) | |
 | Linked Google / Microsoft / BankID identities (`user_identity`), and unfinished links to one (`oauth_login_attempt.user_id`) | The bilag archive (`bilag_attachment`), with `uploaded_by_user_id` |
 | The ID-porten link and its fødselsnummer (`user_government_identity`) | MVA, skattemelding, RF-1086, and årsregnskap filings (`mva_filing`, `skattemelding_filing`, `aksjonaer_filing`, `aarsregnskap_filing`) and annual accounts drafts (`aarsregnskap_draft`), with who prepared, checked, signed, and submitted them, and who recorded a term as filed from another program or took that back (`mva_filing_elsewhere.withdrawn_by_user_id`). A deleted company's stored answers, receipts, and archived XMLs/PDFs (`skattemelding_filing_document`, `mva_filing_document`, `aksjonaer_filing_document`, `aarsregnskap_filing_document`) go with its books at the purge |
-| | Aksjeeierbok (`share_class`, `shareholder`, `share_opening_holding`, `share_event`, `share_event_line`, legal basis aksjeloven § 4-5 and skatteforvaltningsloven § 7-7 / personopplysningsloven § 12 for personal shareholders' fødselsnummer, masked in JSON and never logged) and Altinn 3 systembruker records (`company_system_user`, `requested_by_user_id` SET NULL). `share_event.created_by_user_id` and `aksjonaer_filing.submitted_by_user_id` are actor columns that trigger a tombstone when a user deletes their account; all tables cascade from `company` at retention purge |
+| | Aksjeeierbok (`share_class`, `shareholder`, `share_opening_holding`, `share_event`, `share_event_line`, legal basis aksjeloven § 4-5 and skatteforvaltningsloven § 7-7 / personopplysningsloven § 12 for personal shareholders' fødselsnummer, masked in JSON, never logged, and raw RF-1086 XML downloads restricted to human users with `ledger:write` and closed to agent keys) and Altinn 3 systembruker records (`company_system_user`, `requested_by_user_id` SET NULL). `share_event.created_by_user_id` and `aksjonaer_filing.submitted_by_user_id` are actor columns that trigger a tombstone when a user deletes their account; all tables cascade from `company` at retention purge |
 | Government login attempts, which carry a pid and a sealed token | Who confirmed a company's ownership in Altinn (`company.verified_by_user_id`) |
-| Every session, with its IP address and user agent | Salgsdokumenter, parties, opening balances |
+| Every session, with its IP address and user agent | Salgsdokumenter, supplier invoices (`supplier_invoice`, with `created_by_user_id`), parties, opening balances |
 | | Imported bank statements and who imported them (`bank_statement_file.uploaded_by_user_id`), and who confirmed a bank match (`bank_statement_line.matched_by_user_id`) |
 | | Who closed or reopened a financial year (`financial_year_event.user_id`) |
 | | The written reason beside a manual voucher or its reversal (`voucher_explanation`), which has no actor column: the voucher's own author is its author, so it names nobody the voucher does not |
@@ -259,8 +260,11 @@ thumbnails, bank statements, MVA receipts, the documents kept from an old
 program's export: `DocumentStorage.delete`, which nothing else calls), then the rows, referrers first, because a few links
 inside the books are RESTRICT on purpose and PostgreSQL checks those at once.
 A customer's payment and the invoice it paid point at each other through RESTRICT
-links (the invoice at its voucher, the payment's 1500 line at the invoice), so
-the payment's link is cleared first and then the rows go in order.
+links (the invoice at its voucher, the payment's 1500 line at the invoice), and
+a supplier invoice and its payment mirror the same RESTRICT pair on account 2400
+(`supplier_invoice.transaction_pk` and `gl_transaction_line.settles_supplier_invoice_pk`),
+so both settlement links are cleared first, then `sales_document` and
+`supplier_invoice` are deleted, and then the vouchers and parties go in order.
 One commit per company. Files before rows, because a failure halfway then
 leaves rows pointing at missing files in books past retention, which is
 harmless, rather than files nothing names, which nothing would ever delete. An
@@ -319,8 +323,9 @@ BankID cannot be undone and keep the strict rule, where an account with a
 password always types it. The backend still takes a password on that route,
 for API clients that have one.
 
-The same proof (`service.confirm_identity`) guards deleting a company, and
-the switch to BankID, which
+The same proof (`service.confirm_identity`) guards deleting a company, setting
+up, disabling or regenerating recovery codes for two-factor authentication
+(TOTP), and the switch to BankID, which
 deletes the password and every other way in and so is, for the owner, almost
 as final: a hijacked session that could do it would keep the account.
 
@@ -380,17 +385,19 @@ sends is read and dropped, or not read at all:
 
 A **held signup** (`pending_provider_signup`: the `sub`, the name, a token
 digest) exists only between the BankID login and the typed address. It is
-deleted when the account is created, and any expired one (after thirty
-minutes) is deleted whenever another is written or redeemed. A person who
-abandons signup therefore leaves their name behind until the next BankID
-signup comes along, which on a quiet installation can be a while; see Gaps. It
-is not tied to an account, so erasure has nothing to do with it.
+deleted when the account is created, any expired one (after thirty minutes) is
+deleted whenever another is written or redeemed, and the daily pruning job
+(`domain/identity/pruning.py`, hooked into `myntos.main._purge_daily`) sweeps
+expired holds even on a quiet installation. It is not tied to an account, so
+erasure has nothing to do with it.
 
 **An account that signs in with BankID signs in with nothing else**, because
 BankID's terms forbid using it to set up or restore a sign-in of our own
 ([integrations/bankid.md](integrations/bankid.md#bankid-is-the-only-way-into-a-bankid-account)).
 For stored data that means less, not more: switching an account to BankID
-deletes its password hash and every other `user_identity` row, and switching
+deletes its password hash, every other `user_identity` row, and any TOTP
+secret, recovery codes and login challenges (`user_totp`, `user_recovery_code`,
+`totp_login_challenge`), and switching
 back deletes the BankID row and the broker's pseudonym with it. Nothing new is
 kept for either. The links are `user_email_token` rows like the reset link,
 and so is the record that a reset request for a BankID account was answered
@@ -403,26 +410,34 @@ The broker, Idura, is a processor and keeps what its own agreement says;
 Myntos sends it nothing on erasure, because nothing was sent to it in the first
 place beyond the login itself.
 
+## Daily pruning
+
+`myntos.main._purge_daily` runs `domain/identity/pruning.prune_expired` right
+after `closure.purge_expired`:
+
+- Expired `OAuthLoginAttempt` rows (`expires_at <= now`) are deleted.
+- Expired `GovernmentLoginAttempt` rows are deleted once both `expires_at <= now`
+  and any stored ID-porten access token is either expired
+  (`token_expires_at <= now`), absent, or already spent (`used_at IS NOT NULL`),
+  so government identifiers (`pid`) and sealed tokens do not linger past use.
+- Expired `PendingProviderSignup` rows (`expires_at <= now`) are deleted even
+  when no new BankID signup arrives on a quiet installation.
+- Expired `TotpLoginChallenge` rows (`expires_at <= now`) are deleted once
+  their 5-minute second-factor login window has passed.
+- Erased-user tombstones (`app_user` rows with `deleted_at IS NOT NULL`) are
+  re-checked with `erasure.is_named_by_records`: any tombstone no longer
+  referenced by a retained voucher, bilag, filing, bank statement, grouping
+  choice, or data-sharing choice across any company is deleted on the same day
+  the last company keeping it is purged.
+
 ## Gaps
 
-- **The tombstone never expires.** Once the last voucher, bilag or filing that
-  names a person is past its retention period, the name could go too. The
-  daily purge of deleted companies (above) is the job that could do it, and
-  does not yet; nor does it prune `OAuthLoginAttempt` and
-  `GovernmentLoginAttempt`.
 - **Open books are never purged.** Retention is enforced only for companies an
   owner deleted. Books somebody simply stopped using keep every year, however
   old, because nothing asks the company whether a year past its five may go.
-- **No download of all bilag at once.** Deleting a company sends the owner to
-  SAF-T, which carries no bilag; they reach those by opening the company again
-  (FEATURES.md #44, full export).
 - **The purge has only run against SQLite and local storage.** R2's DELETE is
   signed like its PUT and GET, but no object has been deleted from the real
   bucket yet. The first purge is due in 2032 at the earliest.
-- **An abandoned BankID signup waits for the next one.** Expired holds are
-  swept by the application, not by a schedule, so the last one on a quiet
-  installation keeps a name and a broker pseudonym past its thirty minutes. The
-  same pruning job would close it.
 - **Bilag contents are not searched.** An uploaded receipt may well carry the
   person's name. It is the company's primary documentation and stays, by the
   same exemption, but nothing here tells the person that in more than a

@@ -9,24 +9,51 @@ leaked key can change a status and nothing else.
 from __future__ import annotations
 
 from collections.abc import Iterator
+from datetime import date, timedelta
+from decimal import Decimal
 from typing import Any
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from myntos.aarsregnskap.models import AarsregnskapFiling, AarsregnskapFilingStatus
+from myntos.aksjonaer.models import AksjonaerFiling, AksjonaerFilingStatus
 from myntos.auth.operator import new_key
+from myntos.core.clock import utc_now
 from myntos.core.config import Settings, get_settings
+from myntos.domain.faktura.models import DocumentType, InvoiceStatus, SalesDocument
+from myntos.domain.identity.models import User
+from myntos.domain.ki.models import (
+    KiPeriod,
+    KiPeriodStatus,
+    KiSubscription,
+    KiSubscriptionStatus,
+)
+from myntos.domain.ledger.models import Company, Journal, Transaction
+from myntos.domain.mva.models import FilingStatus as MvaFilingStatus
+from myntos.domain.mva.models import MvaFiling
+from myntos.domain.peppol.models import (
+    IncomingDocumentType,
+    PeppolIncomingDocument,
+    PeppolRegistration,
+    PeppolTransmission,
+    TransmissionStatus,
+)
+from myntos.skattemelding.models import SkattemeldingFiling, SkattemeldingStatus
 from tests.conftest import (
     TEST_ORIGIN,
     agent_header,
     register,
     write,
 )
-from tests.test_server_errors import NAME, _store_pending
+from tests.test_server_errors import NAME, _in_database, _store_pending
 
 FEEDBACK = "/api/v1/drift/tilbakemeldinger"
 ERRORS = "/api/v1/drift/feil"
+STATS = "/api/v1/drift/statistikk"
 
 
 @pytest.fixture
@@ -54,7 +81,7 @@ def _send_feedback(client: TestClient, text: str) -> str:
 
 
 def test_the_page_does_not_exist_until_a_key_is_set(client: TestClient) -> None:
-    for url in (FEEDBACK, ERRORS):
+    for url in (FEEDBACK, ERRORS, STATS):
         refused = client.get(url, headers=_as("myntos_op_anything"))
 
         assert refused.status_code == 404, url
@@ -76,6 +103,7 @@ def test_a_signed_in_person_is_not_the_operator(client: TestClient, operator_key
 
     assert client.get(FEEDBACK).status_code == 401
     assert client.get(ERRORS).status_code == 401
+    assert client.get(STATS).status_code == 401
 
 
 def test_an_agent_key_is_not_the_operator(client: TestClient, operator_key: str) -> None:
@@ -140,6 +168,7 @@ def test_a_leaked_key_can_change_a_status_and_nothing_else(client: TestClient) -
         ("PUT", FEEDBACK + "/{number}/status"),
         ("GET", ERRORS),
         ("PUT", ERRORS + "/{number}/status"),
+        ("GET", STATS),
     }
 
 
@@ -237,3 +266,523 @@ def test_an_unknown_failure_number_is_a_404(client: TestClient, operator_key: st
 
     assert missing.status_code == 404
     assert missing.json()["code"] == "server_error_not_found"
+
+
+# --- Deployment statistics -------------------------------------------------------------
+
+
+def _make_company(client: TestClient, org_id: int, orgnr: str, name: str) -> int:
+    created = write(
+        client,
+        "POST",
+        "/api/v1/companies",
+        json={
+            "organization_id": org_id,
+            "orgnr": orgnr,
+            "name": name,
+            "first_financial_year": 2026,
+            "vat_registered": True,
+            "bank_account": "15062033158",
+        },
+    )
+    assert created.status_code == 201, created.text
+    company_id: int = created.json()["id"]
+    return company_id
+
+
+def test_operator_stats_on_empty_deployment(client: TestClient, operator_key: str) -> None:
+    response = client.get(STATS, headers=_as(operator_key))
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["companies"] == {
+        "active": 0,
+        "verified": 0,
+        "with_books": 0,
+        "closed": 0,
+        "users": 0,
+    }
+    assert body["tiers"] == [
+        {"code": "free", "name": "Gratis", "companies": 0, "canceling": 0},
+        {"code": "start", "name": "KI Start", "companies": 0, "canceling": 0},
+        {"code": "pluss", "name": "KI Pluss", "companies": 0, "canceling": 0},
+        {"code": "pro", "name": "KI Pro", "companies": 0, "canceling": 0},
+    ]
+    assert body["invoices"] == {
+        "issued": 0,
+        "credit_notes": 0,
+        "drafts": 0,
+        "issued_last_30_days": 0,
+    }
+    assert body["ehf"] == {
+        "sent": 0,
+        "delivered": 0,
+        "pending": 0,
+        "failed": 0,
+        "sent_last_30_days": 0,
+        "received": 0,
+        "companies_sending": 0,
+        "companies_receiving": 0,
+    }
+    assert body["activity"] == {
+        "vouchers": 0,
+        "bilag": 0,
+        "mva_filings": 0,
+        "skattemelding_filings": 0,
+        "aksjonaer_filings": 0,
+        "aarsregnskap_filings": 0,
+    }
+
+
+def test_operator_stats_counts_companies_tiers_invoices_ehf_and_activity(
+    client: TestClient, database_url: str, operator_key: str
+) -> None:
+    session = register(client, "drift-test@example.no", full_name="Drift Tester")
+    org_id: int = session["memberships"][0]["organization_id"]
+
+    alfa = _make_company(client, org_id, "910000004", "Alfa Drift AS")
+    beta = _make_company(client, org_id, "910000012", "Beta Drift AS")
+    gamma = _make_company(client, org_id, "915933149", "Gamma Drift AS")
+    delta = _make_company(client, org_id, "910000020", "Delta Drift AS")
+    closed_co = _make_company(client, org_id, "910000047", "Lukket Drift AS")
+
+    now = utc_now()
+    old = now - timedelta(days=45)
+
+    async def seed(db: AsyncSession) -> None:
+        # Confirm Alfa, close Lukket Drift AS, and add one deleted tombstone user.
+        alfa_row = await db.scalar(select(Company).where(Company.id == alfa))
+        closed_row = await db.scalar(select(Company).where(Company.id == closed_co))
+        assert alfa_row is not None and closed_row is not None
+        alfa_row.verified_at = now
+        closed_row.verified_at = now
+        closed_row.closed_at = now
+        closed_row.retain_until = date(2031, 12, 31)
+
+        db.add(
+            User(
+                email="tombstone@example.no",
+                full_name="Slettet Bruker",
+                is_active=False,
+                deleted_at=now,
+            )
+        )
+
+        # Subscriptions and legacy periods:
+        # - Alfa: active KI Start subscription
+        # - Beta: canceling KI Pro subscription + overlapping legacy KI Pluss period
+        #   (subscription must win so Beta is counted once, under KI Pro)
+        # - Gamma: no subscription, running legacy KI Pluss period
+        # - Delta: expired KI Start subscription -> falls back to Gratis
+        # - Lukket Drift AS: closed -> ignored by active tier counts
+        db.add_all(
+            [
+                KiSubscription(
+                    company_id=alfa,
+                    plan="start",
+                    status=KiSubscriptionStatus.ACTIVE.value,
+                    weekly_value_nok=Decimal("9.00"),
+                    price_excl_vat=Decimal("49.00"),
+                    vat_amount=Decimal("12.25"),
+                    price_incl_vat=Decimal("61.25"),
+                    started_at=now - timedelta(days=5),
+                    current_period_start=now - timedelta(days=5),
+                    current_period_end=now + timedelta(days=25),
+                    cancel_at_period_end=False,
+                ),
+                KiSubscription(
+                    company_id=beta,
+                    plan="pro",
+                    status=KiSubscriptionStatus.CANCELING.value,
+                    weekly_value_nok=Decimal("75.00"),
+                    price_excl_vat=Decimal("399.00"),
+                    vat_amount=Decimal("99.75"),
+                    price_incl_vat=Decimal("498.75"),
+                    started_at=now - timedelta(days=10),
+                    current_period_start=now - timedelta(days=10),
+                    current_period_end=now + timedelta(days=20),
+                    cancel_at_period_end=True,
+                    canceled_at=now - timedelta(days=1),
+                ),
+                KiPeriod(
+                    company_id=beta,
+                    plan="pluss",
+                    status=KiPeriodStatus.PAID.value,
+                    reference="ref-beta-legacy",
+                    mollie_mode="live",
+                    amount=Decimal("186.25"),
+                    vat_amount=Decimal("37.25"),
+                    value_allowance_nok=Decimal("112.00"),
+                    starts_at=now - timedelta(days=3),
+                    ends_at=now + timedelta(days=27),
+                    paid_at=now - timedelta(days=3),
+                ),
+                KiPeriod(
+                    company_id=gamma,
+                    plan="pluss",
+                    status=KiPeriodStatus.PAID.value,
+                    reference="ref-gamma-legacy",
+                    mollie_mode="live",
+                    amount=Decimal("186.25"),
+                    vat_amount=Decimal("37.25"),
+                    value_allowance_nok=Decimal("112.00"),
+                    starts_at=now - timedelta(days=2),
+                    ends_at=now + timedelta(days=28),
+                    paid_at=now - timedelta(days=2),
+                ),
+                KiSubscription(
+                    company_id=delta,
+                    plan="start",
+                    status=KiSubscriptionStatus.ACTIVE.value,
+                    weekly_value_nok=Decimal("9.00"),
+                    price_excl_vat=Decimal("49.00"),
+                    vat_amount=Decimal("12.25"),
+                    price_incl_vat=Decimal("61.25"),
+                    started_at=now - timedelta(days=40),
+                    current_period_start=now - timedelta(days=40),
+                    current_period_end=now - timedelta(days=10),
+                    cancel_at_period_end=False,
+                ),
+                KiSubscription(
+                    company_id=closed_co,
+                    plan="pro",
+                    status=KiSubscriptionStatus.ACTIVE.value,
+                    weekly_value_nok=Decimal("75.00"),
+                    price_excl_vat=Decimal("399.00"),
+                    vat_amount=Decimal("99.75"),
+                    price_incl_vat=Decimal("498.75"),
+                    started_at=now - timedelta(days=5),
+                    current_period_start=now - timedelta(days=5),
+                    current_period_end=now + timedelta(days=25),
+                    cancel_at_period_end=False,
+                ),
+            ]
+        )
+
+        # Posted vouchers for Alfa and Beta (so with_books == 2), plus one unposted draft.
+        alfa_journal = Journal(
+            company_id=alfa, journal_id="SALG", description="Salg", journal_type="salg"
+        )
+        beta_journal = Journal(
+            company_id=beta, journal_id="SALG", description="Salg", journal_type="salg"
+        )
+        db.add_all([alfa_journal, beta_journal])
+        await db.flush()
+        db.add_all(
+            [
+                Transaction(
+                    journal_id=alfa_journal.id,
+                    transaction_id="1",
+                    financial_year=2026,
+                    period=11,
+                    transaction_date=date(2026, 11, 1),
+                    gl_posting_date=date(2026, 11, 1),
+                    description="Salg",
+                    posted_at=now,
+                ),
+                Transaction(
+                    journal_id=beta_journal.id,
+                    transaction_id="1",
+                    financial_year=2026,
+                    period=10,
+                    transaction_date=date(2026, 10, 1),
+                    gl_posting_date=date(2026, 10, 1),
+                    description="Eldre salg",
+                    posted_at=old,
+                ),
+                Transaction(
+                    journal_id=beta_journal.id,
+                    transaction_id="2",
+                    financial_year=2026,
+                    period=11,
+                    transaction_date=date(2026, 11, 2),
+                    gl_posting_date=date(2026, 11, 2),
+                    description="Utkast",
+                    posted_at=None,
+                ),
+            ]
+        )
+
+        # Sales documents: 2 issued invoices (1 recent, 1 older), 1 credit note, 1 draft.
+        recent_inv = SalesDocument(
+            company_id=alfa,
+            document_type=DocumentType.FAKTURA,
+            status=InvoiceStatus.UTSTEDT,
+            document_number="1",
+            buyer_name="Kunde En AS",
+            seller_name="Alfa Drift AS",
+            seller_orgnr="910000004",
+            issued_at=now - timedelta(days=2),
+        )
+        old_inv = SalesDocument(
+            company_id=beta,
+            document_type=DocumentType.FAKTURA,
+            status=InvoiceStatus.UTSTEDT,
+            document_number="1",
+            buyer_name="Kunde To AS",
+            seller_name="Beta Drift AS",
+            seller_orgnr="910000012",
+            issued_at=old,
+        )
+        credit_note = SalesDocument(
+            company_id=alfa,
+            document_type=DocumentType.KREDITNOTA,
+            status=InvoiceStatus.UTSTEDT,
+            document_number="2",
+            buyer_name="Kunde En AS",
+            seller_name="Alfa Drift AS",
+            seller_orgnr="910000004",
+            issued_at=now - timedelta(days=1),
+        )
+        draft_inv = SalesDocument(
+            company_id=alfa,
+            document_type=DocumentType.FAKTURA,
+            status=InvoiceStatus.UTKAST,
+            document_number=None,
+            buyer_name="Kunde Tre AS",
+            seller_name="Alfa Drift AS",
+            seller_orgnr="910000004",
+            issued_at=None,
+        )
+        db.add_all([recent_inv, old_inv, credit_note, draft_inv])
+        await db.flush()
+
+        # Peppol registrations (Alfa sends + receives; closed company ignored).
+        db.add_all(
+            [
+                PeppolRegistration(
+                    company_id=alfa,
+                    remote_company_id="1001",
+                    orgnr="910000004",
+                    verified_at=now,
+                    receiving_enabled=True,
+                    receiving_enabled_at=now,
+                ),
+                PeppolRegistration(
+                    company_id=closed_co,
+                    remote_company_id="1002",
+                    orgnr="910000047",
+                    verified_at=now,
+                    receiving_enabled=True,
+                    receiving_enabled_at=now,
+                ),
+            ]
+        )
+
+        # Outbound EHF: 2 delivered (1 recent, 1 old), 1 pending (recent), 1 failed.
+        db.add_all(
+            [
+                PeppolTransmission(
+                    company_id=alfa,
+                    document_pk=recent_inv.id,
+                    remote_document_id="tx-failed-1",
+                    recipient="0192:999888777",
+                    status=TransmissionStatus.FAILED,
+                    sent_at=now - timedelta(days=2),
+                ),
+                PeppolTransmission(
+                    company_id=alfa,
+                    document_pk=recent_inv.id,
+                    remote_document_id="tx-delivered-1",
+                    recipient="0192:999888777",
+                    status=TransmissionStatus.DELIVERED,
+                    sent_at=now - timedelta(days=2),
+                ),
+                PeppolTransmission(
+                    company_id=alfa,
+                    document_pk=credit_note.id,
+                    remote_document_id="tx-pending-1",
+                    recipient="0192:999888777",
+                    status=TransmissionStatus.PENDING,
+                    sent_at=now - timedelta(days=1),
+                ),
+                PeppolTransmission(
+                    company_id=beta,
+                    document_pk=old_inv.id,
+                    remote_document_id="tx-delivered-old",
+                    recipient="0192:999888777",
+                    status=TransmissionStatus.DELIVERED,
+                    sent_at=old,
+                ),
+            ]
+        )
+
+        # Incoming EHF: 1 received document.
+        db.add(
+            PeppolIncomingDocument(
+                company_id=alfa,
+                transmission_id="in-1",
+                document_type=IncomingDocumentType.FAKTURA,
+                invoice_number="SUP-1",
+                net_amount=Decimal("100.00"),
+                vat_amount=Decimal("25.00"),
+                gross_amount=Decimal("125.00"),
+                seller_name="Leverandør AS",
+                seller_peppol_id="0192:999888777",
+                ehf_xml="<Invoice/>",
+                ehf_sha256="a" * 64,
+                received_at=now,
+            )
+        )
+
+        # Filings: one filed and one unfiled of each type, so only filed rows count.
+        db.add_all(
+            [
+                MvaFiling(
+                    company_id=alfa,
+                    year=2026,
+                    period_type="toMaaneder",
+                    period_index=1,
+                    category="alminnelig",
+                    status=MvaFilingStatus.MOTTATT.value,
+                    reference="mva-1",
+                    melding_xml="<mva/>",
+                    content_hash="1" * 64,
+                    fastsatt_merverdiavgift=Decimal("0.00"),
+                    lines=[],
+                    validation_status="gyldig",
+                    validation_xml="<ok/>",
+                ),
+                MvaFiling(
+                    company_id=alfa,
+                    year=2026,
+                    period_type="toMaaneder",
+                    period_index=2,
+                    category="alminnelig",
+                    status=MvaFilingStatus.VALIDERT.value,
+                    reference="mva-2",
+                    melding_xml="<mva/>",
+                    content_hash="2" * 64,
+                    fastsatt_merverdiavgift=Decimal("0.00"),
+                    lines=[],
+                    validation_status="gyldig",
+                    validation_xml="<ok/>",
+                ),
+                SkattemeldingFiling(
+                    company_id=alfa,
+                    year=2025,
+                    status=SkattemeldingStatus.SENDT.value,
+                    melding_id="SKI:1",
+                    partsnummer=1234567890,
+                    request_xml="<skatt/>",
+                    content_hash="3" * 64,
+                    answers={},
+                    has_auditor=False,
+                    aarsresultat=Decimal("0.00"),
+                    skattemessig_resultat=Decimal("0.00"),
+                    findings=[],
+                    validation_status="gyldig",
+                    validation_xml="<ok/>",
+                ),
+                SkattemeldingFiling(
+                    company_id=beta,
+                    year=2025,
+                    status=SkattemeldingStatus.VALIDERT.value,
+                    melding_id="SKI:2",
+                    partsnummer=1234567891,
+                    request_xml="<skatt/>",
+                    content_hash="4" * 64,
+                    answers={},
+                    has_auditor=False,
+                    aarsresultat=Decimal("0.00"),
+                    skattemessig_resultat=Decimal("0.00"),
+                    findings=[],
+                    validation_status="gyldig",
+                    validation_xml="<ok/>",
+                ),
+                AksjonaerFiling(
+                    company_id=alfa,
+                    share_class_code="01",
+                    year=2025,
+                    status=AksjonaerFilingStatus.BEKREFTET.value,
+                    hovedskjema_xml="<rf1086/>",
+                    content_hash="5" * 64,
+                    idempotency_key="idem-1",
+                    hovedskjema_id="rf-1",
+                    findings=[],
+                ),
+                AksjonaerFiling(
+                    company_id=beta,
+                    share_class_code="01",
+                    year=2025,
+                    status=AksjonaerFilingStatus.SENDT.value,
+                    hovedskjema_xml="<rf1086/>",
+                    content_hash="6" * 64,
+                    idempotency_key="idem-2",
+                    hovedskjema_id="rf-2",
+                    findings=[],
+                ),
+                AarsregnskapFiling(
+                    company_id=alfa,
+                    year=2025,
+                    status=AarsregnskapFilingStatus.SIGNERT.value,
+                    auth_method="id_porten",
+                    content_hash="7" * 64,
+                    aarsresultat=Decimal("0.00"),
+                    sum_eiendeler=Decimal("0.00"),
+                    sum_egenkapital=Decimal("0.00"),
+                    hovedskjema_xml="<rr0002/>",
+                    underskjema_xml="<noter/>",
+                ),
+                AarsregnskapFiling(
+                    company_id=beta,
+                    year=2025,
+                    status=AarsregnskapFilingStatus.KLARGJORT.value,
+                    auth_method="id_porten",
+                    content_hash="8" * 64,
+                    aarsresultat=Decimal("0.00"),
+                    sum_eiendeler=Decimal("0.00"),
+                    sum_egenkapital=Decimal("0.00"),
+                    hovedskjema_xml="<rr0002/>",
+                    underskjema_xml="<noter/>",
+                ),
+            ]
+        )
+
+    _in_database(database_url, seed)
+
+    response = client.get(STATS, headers=_as(operator_key))
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["companies"] == {
+        "active": 4,
+        "verified": 1,
+        "with_books": 2,
+        "closed": 1,
+        "users": 1,
+    }
+    assert body["tiers"] == [
+        {"code": "free", "name": "Gratis", "companies": 1, "canceling": 0},
+        {"code": "start", "name": "KI Start", "companies": 1, "canceling": 0},
+        {"code": "pluss", "name": "KI Pluss", "companies": 1, "canceling": 0},
+        {"code": "pro", "name": "KI Pro", "companies": 1, "canceling": 1},
+    ]
+    assert sum(t["companies"] for t in body["tiers"]) == body["companies"]["active"]
+    assert body["invoices"] == {
+        "issued": 2,
+        "credit_notes": 1,
+        "drafts": 1,
+        "issued_last_30_days": 1,
+    }
+    assert body["ehf"] == {
+        "sent": 3,
+        "delivered": 2,
+        "pending": 1,
+        "failed": 1,
+        "sent_last_30_days": 2,
+        "received": 1,
+        "companies_sending": 1,
+        "companies_receiving": 1,
+    }
+    assert body["activity"] == {
+        "vouchers": 2,
+        "bilag": 0,
+        "mva_filings": 1,
+        "skattemelding_filings": 1,
+        "aksjonaer_filings": 1,
+        "aarsregnskap_filings": 1,
+    }
+    # Deployment counts only: no company name, orgnr or user email may appear.
+    for secret in ("Alfa Drift AS", "Beta Drift AS", "910000004", "drift-test@example.no"):
+        assert secret not in response.text

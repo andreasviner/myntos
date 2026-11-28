@@ -32,6 +32,7 @@ from myntos.api.v1.router import api_router
 from myntos.api.v1.saft_innlesing import get_import_sessions
 from myntos.auth.approvals import ApprovalHeld
 from myntos.auth.operator import OperatorError
+from myntos.auth.signing_keys import warn_expiring_digdir_keys
 from myntos.core.config import get_settings
 from myntos.core.security import BodySizeLimitMiddleware, security_headers_middleware
 from myntos.db.session import get_engine
@@ -39,11 +40,12 @@ from myntos.domain.analyse import jobs as analyse_jobs
 from myntos.domain.faktura.errors import FakturaError
 from myntos.domain.feedback import service as feedback_service
 from myntos.domain.feedback.errors import FeedbackError
-from myntos.domain.identity import closure
+from myntos.domain.identity import closure, pruning
 from myntos.domain.identity.errors import IdentityError
 from myntos.domain.ki import invoicing as ki_invoicing
 from myntos.domain.ki.errors import KiError
 from myntos.domain.ledger.errors import LedgerError
+from myntos.domain.leverandor.errors import LeverandorError
 from myntos.domain.mottak import parser as mottak_parser
 from myntos.domain.mottak.errors import MottakError
 from myntos.domain.peppol.errors import PeppolError
@@ -133,11 +135,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     sessions = app.dependency_overrides.get(get_import_sessions, get_import_sessions)
     storage = app.dependency_overrides.get(get_document_storage, get_document_storage)
     working = app.dependency_overrides.get(get_working_files, get_working_files)
-    jobs.resume_in_background(sessions, storage, working)
+    saft_resuming = jobs.resume_in_background(sessions, storage, working)
     # And KI reading a company's books, with the model through its dependency
     # too, so a test's fake Løynd answers a resumed run (docs/analyse.md «Runs»).
     analysis = app.dependency_overrides.get(get_analysis_ki, get_analysis_ki)
-    analyse_jobs.resume_in_background(sessions, analysis)
+    analyse_resuming = analyse_jobs.resume_in_background(sessions, analysis)
     loop = asyncio.get_running_loop()
     purging = loop.create_task(_purge_daily(sessions, storage, working))
     # The error log's counts are written every few seconds and once more on
@@ -152,10 +154,19 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # Monthly KI subscriptions renew and issue their section 5-1 invoices here.
     ki_billing = loop.create_task(ki_invoicing.sweep_regularly(sessions, storage, mailer))
     yield
-    purging.cancel()
-    recording.cancel()
-    peppol_sweeping.cancel()
-    ki_billing.cancel()
+    background_tasks = (
+        saft_resuming,
+        analyse_resuming,
+        purging,
+        recording,
+        peppol_sweeping,
+        ki_billing,
+    )
+    for task in background_tasks:
+        task.cancel()
+    # Let every cancelled task finish its unwind before the event loop closes,
+    # otherwise startup tasks mid-query can outlive TestClient teardown.
+    await asyncio.gather(*background_tasks, return_exceptions=True)
     await recorder.store_pending(sessions(), mailer)
 
 
@@ -191,6 +202,24 @@ async def _purge_daily(
                     await closure.purge_expired(db, storage())
         except Exception:  # a failed run is retried tomorrow, and must not end the loop
             logger.exception("Could not purge companies past their retention")
+        # Run identity pruning right after company purge so tombstones that were
+        # only kept alive by a just-purged company disappear on the same day.
+        try:
+            async with sessions()() as db:
+                pruned = await pruning.prune_expired(db)
+                if pruned.total:
+                    logger.info(
+                        "Pruned expired identity rows: oauth=%d government=%d "
+                        "pending_signup=%d totp_challenge=%d tombstones=%d",
+                        pruned.oauth_attempts,
+                        pruned.government_attempts,
+                        pruned.pending_signups,
+                        pruned.totp_challenges,
+                        pruned.tombstones,
+                    )
+                await db.commit()
+        except Exception:  # as above: tomorrow again, and the loop goes on
+            logger.exception("Could not prune expired identity rows")
         try:
             async with sessions()() as db:
                 days = get_settings().feedback_retention_days
@@ -248,6 +277,9 @@ def create_app() -> FastAPI:
     recorder.install()
     if settings.operator_key_sha256 is not None and settings.operator_key_digest is None:
         logger.warning("OPERATOR_KEY_SHA256 is not a SHA-256 digest; the operator's page is off")
+    # Digdir registered keys expire after at most one year; warn on startup when
+    # a configured Maskinporten or ID-porten key file is within 30 days of that.
+    warn_expiring_digdir_keys(settings)
 
     app = FastAPI(
         title="Myntos API",
@@ -312,6 +344,7 @@ def create_app() -> FastAPI:
     app.add_exception_handler(IdentityError, domain_error_handler)
     app.add_exception_handler(LedgerError, domain_error_handler)
     app.add_exception_handler(FakturaError, domain_error_handler)
+    app.add_exception_handler(LeverandorError, domain_error_handler)
     app.add_exception_handler(PeppolError, domain_error_handler)
     app.add_exception_handler(MottakError, domain_error_handler)
     app.add_exception_handler(BrregError, domain_error_handler)

@@ -36,17 +36,23 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     {/* 1. Selskapets egen kopi. Før alt annet, fordi det er det eneste som
         ikke kan gjøres etterpå uten å åpne regnskapet igjen. */}
     <section class="card" id="saft" aria-labelledby="saft-tittel" hidden>
-      <h2 class="card-title" id="saft-tittel">1. Last ned SAF-T-filene først</h2>
+      <h2 class="card-title" id="saft-tittel">1. Last ned regnskapet først</h2>
       <p>
-        Selskapet må selv kunne legge fram regnskapet i fem år etter hvert regnskapsår, også når
-        virksomheten er avviklet. SAF-T-filen er selskapets egen kopi av alle føringene, i formatet
-        Skatteetaten ber om ved bokettersyn. Last ned én fil for hvert år:
+        Selskapet må selv kunne legge fram regnskapet og bilagene i fem år etter hvert regnskapsår,
+        også når virksomheten er avviklet. Last ned hele regnskapet som en samlet ZIP-fil med alle
+        SAF-T-filer, bilag, utstedte fakturaer, kontoutskrifter og arkiverte innleveringer:
+      </p>
+      <div class="komplett-rad">
+        <a class="btn btn-primary" id="last-ned-komplett" href="#">Last ned alt (ZIP)</a>
+      </div>
+      <p class="card-hint">
+        Vil du heller kontrollere og laste ned SAF-T-filen for hvert år enkeltvis, kan du åpne hvert
+        regnskapsår her:
       </p>
       <ul class="aar" id="aar-liste"></ul>
       <p class="card-hint">
-        SAF-T-filen har ikke med selve bilagene, altså kvitteringene og fakturaene som PDF eller
-        bilde. De blir liggende låst i Myntos sammen med resten av regnskapet til det slettes, og du
-        kommer til dem ved å åpne selskapet igjen.
+        Alt blir uansett liggende låst i Myntos til oppbevaringstiden er ute, og du kan åpne
+        selskapet igjen frem til da.
       </p>
     </section>
 
@@ -106,7 +112,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         <div id="bekreftelse" hidden>
           <label class="avkrysning" id="lastet-ned-felt" hidden>
             <input type="checkbox" id="lastet-ned" />
-            <span>Jeg har lastet ned SAF-T-filene selskapet trenger.</span>
+            <span>Jeg har lastet ned eksporten eller SAF-T-filene selskapet trenger.</span>
           </label>
 
           {/* Navnet sier hvilket selskap man mener, og det spør vi alle om.
@@ -170,6 +176,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   #steg .card + .card {
     margin-top: 1rem;
   }
+  .komplett-rad {
+    margin: 0.75rem 0 1rem;
+  }
   /* Radene lages av skriptet, så regelen må gå gjennom :global(). Se
      docs/frontend-conventions.md, «A page's <style> never reaches what its
      script builds». */
@@ -232,6 +241,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   import {
     ApiError,
     closeCompany,
+    fullExportUrl,
     getClosurePlan,
     type ClosurePlan,
     type Company,
@@ -264,7 +274,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     }
   }
 
-  /** Én rad per år med føringer, med lenke til SAF-T-siden for det året. */
+  /** En rad per år med føringer, med lenke til SAF-T-siden for det året. */
   function yearRow(year: number): HTMLLIElement {
     const item = document.createElement('li');
     const label = document.createElement('span');
@@ -326,6 +336,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const kept = current.outcome === 'kept';
     const saft = asksForSaft(current);
     show(el('#saft'), saft);
+    el<HTMLAnchorElement>('#last-ned-komplett').href = fullExportUrl(company.id);
     el('#aar-liste').replaceChildren(...current.years.map(yearRow));
     // Nummereringen følger med: uten SAF-T-steget er «Dette skjer» ikke steg 2.
     show(el('#skjer-nr'), saft);
@@ -336,14 +347,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const members = el('#skjer-medlemmer');
     members.textContent = countSentence(
       current.members_leaving,
-      'Én annen person mister tilgangen med en gang. Eiere kan bare åpne selskapet igjen.',
+      'En annen person mister tilgangen med en gang. Eiere kan bare åpne selskapet igjen.',
       '{n} andre mister tilgangen med en gang. Eiere kan bare åpne selskapet igjen.',
     );
     show(members, current.members_leaving > 0);
     const keys = el('#skjer-nokler');
     keys.textContent = countSentence(
       current.live_keys,
-      'Én nøkkel for en KI-agent eller et program slutter å virke for godt.',
+      'En nøkkel for en KI-agent eller et program slutter å virke for godt.',
       '{n} nøkler for KI-agenter og programmer slutter å virke for godt.',
     );
     show(keys, current.live_keys > 0);

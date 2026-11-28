@@ -185,3 +185,110 @@ def rank(line: LineFacts, candidates: list[Candidate], *, limit: int = 3) -> lis
         )
     )
     return scored[:limit]
+
+
+@dataclass(frozen=True)
+class SupplierInvoiceCandidate:
+    """An open supplier invoice that an outgoing bank line might be paying."""
+
+    supplier_invoice_id: int
+    invoice_number: str
+    supplier_name: str
+    invoice_date: date
+    due_date: date
+    gross_amount: Decimal
+    outstanding: Decimal
+    payment_reference: str | None
+    payment_state: str
+
+
+@dataclass(frozen=True)
+class SupplierInvoiceSuggestion:
+    candidate: SupplierInvoiceCandidate
+    score: int
+    reasons: tuple[str, ...]
+
+    @property
+    def strong(self) -> bool:
+        return self.score >= STRONG
+
+
+def _norm_ref(value: str | None) -> str:
+    if not value:
+        return ""
+    return re.sub(r"\s+", "", value).strip().lower()
+
+
+def score_supplier_invoice(
+    line: LineFacts, candidate: SupplierInvoiceCandidate
+) -> SupplierInvoiceSuggestion | None:
+    """Score one open supplier invoice against one outgoing bank line.
+
+    Refuses incoming lines and amounts higher than what remains open on the
+    bill, matching the settlement rules in :mod:`myntos.domain.leverandor.service`.
+    """
+    if line.direction is not CashFlowDirection.UT:
+        return None
+    if line.amount > candidate.outstanding:
+        return None
+
+    points = 0
+    reasons: list[str] = []
+
+    line_kid = _norm_ref(line.kid)
+    cand_ref = _norm_ref(candidate.payment_reference)
+    kid_matched = bool(line_kid and cand_ref and line_kid == cand_ref)
+    if kid_matched:
+        points += 70
+        reasons.append("KID-en stemmer med leverandørfakturaen")
+
+    exact_amount = line.amount == candidate.outstanding
+    if exact_amount:
+        points += 40
+        reasons.append("Samme beløp som utestående på leverandørfakturaen")
+
+    inv_no = candidate.invoice_number.strip().lower()
+    bank_text = " ".join(part for part in (line.remittance, line.additional_info) if part).lower()
+    inv_no_matched = bool(len(inv_no) >= 3 and inv_no in bank_text)
+    if inv_no_matched:
+        points += 30
+        reasons.append("Fakturanummeret står i bankteksten")
+
+    supplier_words = words(candidate.supplier_name)
+    bank_words = (
+        words(line.counterparty_name) | words(line.remittance) | words(line.additional_info)
+    )
+    name_matched = bool(supplier_words and (supplier_words & bank_words))
+    if name_matched:
+        points += 30
+        reasons.append("Leverandørnavnet stemmer med banklinjen")
+
+    if not (kid_matched or exact_amount or (name_matched and inv_no_matched)):
+        return None
+
+    days_from_due = abs((line.booking_date - candidate.due_date).days)
+    if days_from_due <= 14:
+        points += 10
+        reasons.append("Betalt nær forfallsdato")
+
+    return SupplierInvoiceSuggestion(
+        candidate=candidate, score=min(points, 100), reasons=tuple(reasons)
+    )
+
+
+def rank_supplier_invoices(
+    line: LineFacts,
+    candidates: list[SupplierInvoiceCandidate],
+    *,
+    limit: int = 3,
+) -> list[SupplierInvoiceSuggestion]:
+    """The best few open supplier invoices for an outgoing bank line, best first."""
+    scored = [s for s in (score_supplier_invoice(line, c) for c in candidates) if s is not None]
+    scored.sort(
+        key=lambda s: (
+            -s.score,
+            abs((line.booking_date - s.candidate.due_date).days),
+            s.candidate.supplier_invoice_id,
+        )
+    )
+    return scored[:limit]

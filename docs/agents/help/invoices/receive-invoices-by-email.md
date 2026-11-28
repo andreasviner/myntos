@@ -49,16 +49,24 @@ restrict the inbox to approved senders only.
    box first:
    - **Egen bruker** (green): sent from a verified member of your company.
    - **Godkjent avsender** (green): matches your company's approved-sender list.
-   - **Ukjent avsender** (amber): sender is not recognised yet — verify the
+   - **Ukjent avsender** (amber): sender is not recognised yet; verify the
      invoice and bank account number before paying.
    - **Sikkerhetsvarsel** (red): SPF, DKIM or DMARC failed, or the technical
      sender / Reply-To domain disagrees with `From`.
-6. Under **Bokfør som bilag**, optionally choose «Gratis», «Medium» or «Smart»
-   at **KI-nivå** (when KI is enabled for the company; «Medium» and «Smart»
-   require an active KI plan with weekly quota left) and press **Les vedlegg med KI**
-   to pre-fill date, amount, category and VAT code, check every field, and press
-   **Bokfør bilag**. The voucher is posted (irreversible) and the PDF/image is
-   filed in the bilag archive.
+6. Under **Bokfør som bilag**, choose **Hvordan skal den bokføres?**:
+   - **Allerede betalt (bank eller kontant)** to post straight against bank
+     (1920) or cash (1900), or
+   - **Ubetalt leverandørfaktura (konto 2400)** to register it in
+     «Leverandørfakturaer» (requires choosing a **Leverandør** and entering
+     **Fakturanummer**, plus optional **Forfallsdato**, **KID /
+     betalingsreferanse (valgfritt)** and **Leverandørens kontonummer
+     (valgfritt)**).
+   Optionally choose «Gratis», «Medium» or «Smart» at **KI-nivå** (when KI is
+   enabled for the company; «Medium» and «Smart» require an active KI plan with
+   weekly quota left) and press **Les vedlegg med KI** to pre-fill date,
+   amount, invoice number, category and VAT code, check every field, and press
+   **Bokfør bilag** (or **Bokfør som ubetalt leverandørfaktura**). The voucher
+   is posted (irreversible) and the PDF/image is filed in the bilag archive.
 
 To clear spam, duplicates or non-invoices without deleting the audit record,
 press **Avvis**. You can bring it back later under **Avvist** → **Åpne på nytt**.

@@ -31,7 +31,7 @@ from myntos.auth.sessions import (
 )
 from myntos.core.clock import as_utc
 from myntos.core.config import get_settings
-from myntos.domain.identity import email_tokens, erasure, service
+from myntos.domain.identity import email_tokens, erasure, service, totp_service
 from myntos.domain.identity.account_mail import switch_to_email_mail
 from myntos.domain.identity.errors import EmailDeliveryUnavailableError
 from myntos.domain.identity.models import IdentityProvider
@@ -102,6 +102,46 @@ class EraseRequest(BaseModel):
     # validated against the password policy: an old password set under a
     # different policy must still be accepted as proof.
     password: str | None = Field(default=None, max_length=1024)
+
+
+class TotpStatusResponse(BaseModel):
+    """Whether TOTP two-factor authentication is available and enabled on this account."""
+
+    available: bool
+    enabled: bool
+    pending: bool
+    confirmed_at: datetime | None
+    recovery_codes_remaining: int
+    can_enable: bool
+
+
+class TotpPasswordRequest(BaseModel):
+    """Current password required before starting, disabling, or regenerating 2FA codes."""
+
+    password: str | None = Field(default=None, max_length=1024)
+
+
+class TotpSetupResponse(BaseModel):
+    """Freshly minted TOTP seed and provisioning URI, returned once during setup."""
+
+    secret: str
+    otpauth_uri: str
+    issuer: str
+    account_name: str
+    digits: int
+    period: int
+
+
+class TotpConfirmRequest(BaseModel):
+    """First 6-digit code from the authenticator app to activate TOTP."""
+
+    code: str = Field(min_length=1, max_length=32)
+
+
+class TotpRecoveryCodesResponse(BaseModel):
+    """Eight single-use recovery codes, shown once and stored only as SHA-256 hashes."""
+
+    recovery_codes: list[str]
 
 
 @router.get("/sessions")
@@ -257,3 +297,130 @@ async def erase(
     )
     await erasure.erase_account(db, user)
     clear_session_cookie(response)
+
+
+# --- Two-factor authentication (TOTP + recovery codes) --------------------------
+
+
+@router.get("/totp")
+async def totp_status(user: CurrentUser, db: DbSession) -> TotpStatusResponse:
+    """Report the caller's two-factor authentication (tofaktorautentisering, 2FA) status.
+
+    Returns whether this deployment has ``TOTP_ENCRYPTION_KEY`` configured
+    (``available``), whether TOTP is active (``enabled``) or waiting for a
+    confirmation code (``pending``), when it was enabled, how many unused
+    single-use recovery codes remain, and whether the account may enable it
+    (password accounts only, never BankID accounts). Closed to agent keys.
+    """
+    current = await totp_service.get_status(db, user)
+    return TotpStatusResponse(
+        available=current.available,
+        enabled=current.enabled,
+        pending=current.pending,
+        confirmed_at=current.confirmed_at,
+        recovery_codes_remaining=current.recovery_codes_remaining,
+        can_enable=current.can_enable,
+    )
+
+
+@router.post("/totp/setup")
+async def totp_setup(
+    payload: TotpPasswordRequest,
+    user: CurrentUser,
+    session: CurrentSession,
+    db: DbSession,
+) -> TotpSetupResponse:
+    """Start setting up TOTP two-factor authentication («Sett opp tofaktorautentisering»).
+
+    Requires confirming the account's current password. Stores an encrypted
+    unconfirmed TOTP secret and returns the Base32 secret and standard
+    ``otpauth://totp/Myntos:...`` URI once so the page can render a local SVG
+    QR code. Login does not ask for a 2FA code until ``POST /account/totp/confirm``
+    verifies a valid 6-digit code from the authenticator app. Closed to agent keys.
+
+    Refusals:
+
+    - 409 ``bankid_account``: BankID accounts sign in with BankID alone.
+    - 409 ``no_password_set``: accounts without a password use their provider's 2FA.
+    - 409 ``totp_already_enabled``: disable existing 2FA before setting up a new one.
+    - 403 ``reauthentication_required`` / ``reauthentication_failed``: password missing or wrong.
+    - 429 ``account_locked``: too many wrong password or 2FA attempts.
+    - 503 ``totp_not_available``: ``TOTP_ENCRYPTION_KEY`` is not configured.
+    """
+    setup = await totp_service.begin_setup(db, user, password=payload.password, session=session)
+    return TotpSetupResponse(
+        secret=setup.secret,
+        otpauth_uri=setup.otpauth_uri,
+        issuer=setup.issuer,
+        account_name=setup.account_name,
+        digits=setup.digits,
+        period=setup.period,
+    )
+
+
+@router.post("/totp/confirm")
+async def totp_confirm(
+    payload: TotpConfirmRequest, user: CurrentUser, db: DbSession
+) -> TotpRecoveryCodesResponse:
+    """Confirm TOTP setup with a 6-digit code and issue 8 one-time recovery codes.
+
+    Verifies the first 6-digit code from the user's authenticator app against
+    the pending secret from ``POST /account/totp/setup``, marks 2FA active,
+    records the used time step against replay, and returns 8 single-use
+    recovery codes once (stored only as SHA-256 hashes). Closed to agent keys.
+
+    Refusals:
+
+    - 409 ``bankid_account``, ``no_password_set``, ``totp_not_pending`` or
+      ``totp_already_enabled``.
+    - 422 ``totp_confirmation_failed``: the 6-digit code did not match; counts toward lockout.
+    - 429 ``account_locked``: account temporarily locked after too many wrong attempts.
+    - 503 ``totp_not_available``: ``TOTP_ENCRYPTION_KEY`` is missing or invalid.
+    """
+    codes = await totp_service.confirm_setup(db, user, code=payload.code)
+    return TotpRecoveryCodesResponse(recovery_codes=codes)
+
+
+@router.post("/totp/recovery-codes")
+async def totp_regenerate_recovery_codes(
+    payload: TotpPasswordRequest,
+    user: CurrentUser,
+    session: CurrentSession,
+    db: DbSession,
+) -> TotpRecoveryCodesResponse:
+    """Generate 8 new single-use recovery codes, invalidating all previous ones.
+
+    Requires confirming the current password. Returns the new codes once; only
+    their SHA-256 digests are stored. Closed to agent keys.
+
+    Refusals:
+
+    - 409 ``bankid_account`` / ``no_password_set`` / ``totp_not_enabled``.
+    - 403 ``reauthentication_required`` / ``reauthentication_failed``: password missing or wrong.
+    - 429 ``account_locked``: account temporarily locked after too many wrong attempts.
+    """
+    codes = await totp_service.regenerate_recovery_codes(
+        db, user, password=payload.password, session=session
+    )
+    return TotpRecoveryCodesResponse(recovery_codes=codes)
+
+
+@router.post("/totp/disable", status_code=status.HTTP_204_NO_CONTENT)
+async def totp_disable(
+    payload: TotpPasswordRequest,
+    user: CurrentUser,
+    session: CurrentSession,
+    db: DbSession,
+) -> None:
+    """Turn off two-factor authentication and delete all TOTP secrets and recovery codes.
+
+    Requires confirming the current password. POST with a JSON body rather than
+    DELETE because the password travels in the body. Closed to agent keys.
+
+    Refusals:
+
+    - 409 ``bankid_account`` / ``totp_not_enabled``.
+    - 403 ``reauthentication_required`` / ``reauthentication_failed``: password missing or wrong.
+    - 429 ``account_locked``: account temporarily locked after too many wrong attempts.
+    """
+    await totp_service.disable_totp(db, user, password=payload.password, session=session)

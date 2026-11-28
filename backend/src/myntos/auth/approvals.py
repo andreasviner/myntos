@@ -40,7 +40,7 @@ from fastapi import params as fastapi_params
 from fastapi.dependencies.utils import request_body_to_args, request_params_to_args
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
-from sqlalchemy import or_, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from starlette.datastructures import UploadFile
@@ -48,7 +48,11 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from myntos.core.clock import as_utc, utc_now
 from myntos.core.config import get_settings
-from myntos.domain.identity.errors import ApprovalNotFoundError, ApprovalTooLargeError
+from myntos.domain.identity.errors import (
+    ApprovalNotFoundError,
+    ApprovalTooLargeError,
+    TooManyPendingApprovalsError,
+)
 from myntos.domain.identity.models import (
     AgentApproval,
     AgentApprovalFile,
@@ -78,12 +82,87 @@ _NOTE_LENGTH = 500
 _RESULT_LENGTH = 64 * 1024
 
 
+# Read chunk size for bounded UploadFile streaming.
+_UPLOAD_CHUNK_BYTES = 64 * 1024
+
+
 @dataclass(frozen=True)
 class Replay:
-    """The approval a replayed request runs for, and the key it runs as."""
+    """The approval a replayed request runs for, and the exact target it may hit."""
 
     approval_id: int
     key_id: int
+    company_id: int
+    method: str
+    path: str
+    route_template: str | None = None
+    scope: str | None = None
+
+
+async def read_upload_bounded(
+    upload: UploadFile,
+    *,
+    remaining: int,
+    message: str = (
+        "forespørselen er for stor til å vente på godkjenning. Del den opp, for eksempel "
+        "ett bilag om gangen."
+    ),
+) -> bytes:
+    """Read an uploaded file incrementally, stopping as soon as ``remaining`` is exceeded."""
+    if remaining < 0:
+        raise ApprovalTooLargeError(message)
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = await upload.read(_UPLOAD_CHUNK_BYTES)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > remaining:
+            raise ApprovalTooLargeError(message)
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+async def enforce_pending_limits(db: AsyncSession, *, company_id: int, key_id: int) -> None:
+    """Refuse new pending approvals when the key or company is already at capacity."""
+    settings = get_settings()
+    now = utc_now()
+    if settings.agent_approval_max_pending_per_key > 0:
+        per_key = int(
+            await db.scalar(
+                select(func.count(AgentApproval.id)).where(
+                    AgentApproval.key_id == key_id,
+                    AgentApproval.status == AgentApprovalStatus.PENDING,
+                    AgentApproval.expires_at > now,
+                )
+            )
+            or 0
+        )
+        if per_key >= settings.agent_approval_max_pending_per_key:
+            raise TooManyPendingApprovalsError(
+                "denne nøkkelen har for mange forespørsler som venter på godkjenning. "
+                "Vent til noen er behandlet eller trekk tilbake gamle forespørsler."
+            )
+    if settings.agent_approval_max_pending_per_company > 0:
+        per_company = int(
+            await db.scalar(
+                select(func.count(AgentApproval.id))
+                .join(AgentKey, AgentKey.id == AgentApproval.key_id)
+                .where(
+                    AgentApproval.company_id == company_id,
+                    AgentApproval.status == AgentApprovalStatus.PENDING,
+                    AgentApproval.expires_at > now,
+                    AgentKey.revoked_at.is_(None),
+                )
+            )
+            or 0
+        )
+        if per_company >= settings.agent_approval_max_pending_per_company:
+            raise TooManyPendingApprovalsError(
+                "selskapet har for mange forespørsler som venter på godkjenning. "
+                "Behandle eller avvis ventende forespørsler før nye opprettes."
+            )
 
 
 class ApprovalHeld(Exception):  # noqa: N818 - not an error: the request is stored and waiting
@@ -175,21 +254,43 @@ async def hold(
     Committed before the answer, because the request's own transaction rolls
     back with the exception that ends it.
     """
+    settings = get_settings()
+    too_large_msg = (
+        "forespørselen er for stor til å vente på godkjenning. Del den opp, for eksempel "
+        "ett bilag om gangen."
+    )
+    content_length = request.headers.get("content-length")
+    if content_length is not None:
+        try:
+            declared = int(content_length.strip())
+        except ValueError:
+            declared = 0
+        if declared > settings.agent_approval_max_bytes:
+            raise ApprovalTooLargeError(too_large_msg)
+
     route = request.scope.get("route")
     if isinstance(route, APIRoute):
         await _refuse_what_would_be_refused(request, route)
 
-    settings = get_settings()
+    await enforce_pending_limits(db, company_id=key.company_id, key_id=key.id)
+
     content_type = request.headers.get("content-type")
     body: bytes | None = None
     form: str | None = None
     files: list[AgentApprovalFile] = []
+    used_bytes = 0
     if content_type and content_type.lower().startswith("multipart/form-data"):
         fields: dict[str, list[str]] = {}
         for name, value in (await request.form()).multi_items():
             if isinstance(value, UploadFile):
-                content = await value.read()
                 await value.seek(0)
+                content = await read_upload_bounded(
+                    value,
+                    remaining=settings.agent_approval_max_bytes - used_bytes,
+                    message=too_large_msg,
+                )
+                await value.seek(0)
+                used_bytes += len(content)
                 files.append(
                     AgentApprovalFile(
                         field=name[:64],
@@ -203,15 +304,20 @@ async def hold(
             else:
                 fields.setdefault(name, []).append(value)
         form = json.dumps(fields, ensure_ascii=False)
+        used_bytes += len(form.encode())
     else:
-        body = await request.body() or None
+        chunks: list[bytes] = []
+        async for chunk in request.stream():
+            if not chunk:
+                continue
+            used_bytes += len(chunk)
+            if used_bytes > settings.agent_approval_max_bytes:
+                raise ApprovalTooLargeError(too_large_msg)
+            chunks.append(chunk)
+        body = b"".join(chunks) or None
 
-    size = len(body or b"") + len((form or "").encode()) + sum(item.size for item in files)
-    if size > settings.agent_approval_max_bytes:
-        raise ApprovalTooLargeError(
-            "forespørselen er for stor til å vente på godkjenning. Del den opp, for eksempel "
-            "ett bilag om gangen."
-        )
+    if used_bytes > settings.agent_approval_max_bytes:
+        raise ApprovalTooLargeError(too_large_msg)
 
     now = utc_now()
     approval = AgentApproval(
@@ -258,16 +364,8 @@ def status_of(approval: AgentApproval, *, now: datetime) -> str:
     return approval.status.value
 
 
-def operation_for(app: ASGIApp, method: str, path: str) -> dict[str, Any] | None:
-    """The OpenAPI operation a stored request goes to, with everything it declares.
-
-    Read from the published document rather than the router: FastAPI keeps
-    included routers nested and lazily resolved, and the document is the
-    public, flat statement of what each route is, extensions included. The
-    template with the fewest parameters wins, so a literal segment
-    (``…/innsending``) is preferred to a parameter (``…/{approval_id}``) as the
-    router prefers it.
-    """
+def _match_operation(app: ASGIApp, method: str, path: str) -> tuple[str, dict[str, Any]] | None:
+    """Return ``(route_template, openapi_operation)`` for ``(method, path)``, or ``None``."""
     openapi = getattr(app, "openapi", None)
     if openapi is None:
         return None
@@ -278,8 +376,28 @@ def operation_for(app: ASGIApp, method: str, path: str) -> dict[str, Any] | None
         if re.fullmatch(pattern, path):
             operation: dict[str, Any] | None = paths[template].get(method.lower())
             if operation is not None:
-                return operation
+                return template, operation
     return None
+
+
+def route_template_for(app: ASGIApp, method: str, path: str) -> str | None:
+    """The OpenAPI route template a stored request matches, or ``None``."""
+    matched = _match_operation(app, method, path)
+    return matched[0] if matched is not None else None
+
+
+def operation_for(app: ASGIApp, method: str, path: str) -> dict[str, Any] | None:
+    """The OpenAPI operation a stored request goes to, with everything it declares.
+
+    Read from the published document rather than the router: FastAPI keeps
+    included routers nested and lazily resolved, and the document is the
+    public, flat statement of what each route is, extensions included. The
+    template with the fewest parameters wins, so a literal segment
+    (``…/innsending``) is preferred to a parameter (``…/{approval_id}``) as the
+    router prefers it.
+    """
+    matched = _match_operation(app, method, path)
+    return matched[1] if matched is not None else None
 
 
 async def list_approvals(
@@ -516,9 +634,23 @@ class Claimed:
     attachments_route: str | None
 
     @classmethod
-    def of(cls, approval: AgentApproval, attachments_route: str | None) -> Claimed:
+    def of(
+        cls,
+        approval: AgentApproval,
+        attachments_route: str | None,
+        *,
+        route_template: str | None = None,
+    ) -> Claimed:
         return cls(
-            replay=Replay(approval_id=approval.id, key_id=approval.key_id),
+            replay=Replay(
+                approval_id=approval.id,
+                key_id=approval.key_id,
+                company_id=approval.company_id,
+                method=approval.method.upper(),
+                path=approval.path,
+                route_template=route_template,
+                scope=approval.scope or None,
+            ),
             company_id=approval.company_id,
             method=approval.method,
             path=approval.path,
@@ -575,10 +707,24 @@ async def run(app: ASGIApp, claimed: Claimed) -> Outcome:
     target = parsed.get("id") if isinstance(parsed, dict) else None
     if answer.ok and claimed.attachments and claimed.attachments_route and target is not None:
         path = claimed.attachments_route.format(company_id=claimed.company_id, id=target)
+        attach_match = _match_operation(app, "POST", path)
+        attach_template = attach_match[0] if attach_match is not None else None
+        raw_attach_scope = (
+            attach_match[1].get("x-myntos-key-scope") if attach_match is not None else None
+        )
+        attach_replay = Replay(
+            approval_id=claimed.replay.approval_id,
+            key_id=claimed.replay.key_id,
+            company_id=claimed.company_id,
+            method="POST",
+            path=path,
+            route_template=attach_template,
+            scope=raw_attach_scope if isinstance(raw_attach_scope, str) else None,
+        )
         for filename, content, content_type in claimed.attachments:
             sent = await _send(
                 app,
-                claimed.replay,
+                attach_replay,
                 method="POST",
                 path=path,
                 fields={"filename": [filename]},

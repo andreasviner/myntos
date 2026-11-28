@@ -55,6 +55,8 @@ from myntos.domain.ledger.cashflow import CashFlowDirection
 from myntos.domain.ledger.chart import BANK_ACCOUNT
 from myntos.domain.ledger.models import Company, Journal, Transaction, TransactionLine
 from myntos.domain.ledger.service import PaymentMethod
+from myntos.domain.leverandor import service as leverandor_service
+from myntos.domain.leverandor.models import SupplierInvoice
 from myntos.storage.base import DocumentStorage
 
 XML_CONTENT_TYPE = "application/xml"
@@ -528,6 +530,37 @@ async def suggest(
     return {line.id: matching.rank(facts(line), candidates) for line in open_lines}
 
 
+async def suggest_supplier_invoices(
+    db: AsyncSession, *, company: Company, lines: Sequence[BankStatementLine]
+) -> dict[int, list[matching.SupplierInvoiceSuggestion]]:
+    """Ranked open supplier invoices for each unmatched outgoing bank line."""
+    outgoing = [
+        line
+        for line in lines
+        if line.transaction_pk is None and line.direction is CashFlowDirection.UT
+    ]
+    if not outgoing:
+        return {}
+    open_bills = await leverandor_service.open_supplier_invoices(db, company=company)
+    if not open_bills:
+        return {}
+    candidates = [
+        matching.SupplierInvoiceCandidate(
+            supplier_invoice_id=inv.id,
+            invoice_number=inv.invoice_number,
+            supplier_name=inv.party.name,
+            invoice_date=inv.invoice_date,
+            due_date=inv.due_date,
+            gross_amount=inv.gross_amount,
+            outstanding=st.outstanding,
+            payment_reference=inv.payment_reference,
+            payment_state=st.payment_state.value,
+        )
+        for inv, st in open_bills
+    ]
+    return {line.id: matching.rank_supplier_invoices(facts(line), candidates) for line in outgoing}
+
+
 # --- Reconciling -------------------------------------------------------------------
 
 
@@ -720,3 +753,43 @@ async def settle_invoice_from_line(
     )
     await _link(db, line, transaction, kind=MATCH_CREATED, user_id=created_by_user_id)
     return line, document, transaction
+
+
+async def settle_supplier_invoice_from_line(
+    db: AsyncSession,
+    *,
+    company: Company,
+    line_pk: int,
+    supplier_invoice_pk: int,
+    created_by_user_id: int | None,
+) -> tuple[BankStatementLine, SupplierInvoice, Transaction]:
+    """Register a bank line as payment of an open supplier invoice or refund of a credit note."""
+    line = await get_line(db, company=company, line_pk=line_pk)
+    # Look up both ids inside company before checking state or direction, so a
+    # sibling company's id always answers 404.
+    invoice = await leverandor_service.get_supplier_invoice(
+        db, company=company, supplier_invoice_id=supplier_invoice_pk
+    )
+    if line.transaction_pk is not None:
+        raise BankLineAlreadyMatchedError("banklinjen er allerede avstemt")
+    expected_direction = CashFlowDirection.INN if invoice.is_credit_note else CashFlowDirection.UT
+    if line.direction is not expected_direction:
+        if invoice.is_credit_note:
+            raise BankMatchMismatchError(
+                "banklinjen er en utbetaling, mens en tilbakebetaling av leverandørkreditnota "
+                "gir penger inn"
+            )
+        raise BankMatchMismatchError(
+            "banklinjen er en innbetaling, og betaling av en leverandørfaktura gir penger ut"
+        )
+    invoice, transaction, _ = await leverandor_service.register_payment(
+        db,
+        company=company,
+        supplier_invoice_id=supplier_invoice_pk,
+        paid_on=line.booking_date,
+        amount=line.amount,
+        payment_method=PaymentMethod.BANK,
+        created_by_user_id=created_by_user_id,
+    )
+    await _link(db, line, transaction, kind=MATCH_CREATED, user_id=created_by_user_id)
+    return line, invoice, transaction

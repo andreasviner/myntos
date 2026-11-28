@@ -37,6 +37,7 @@ Find the page in the table and follow the path.
 | Every deadline of the coming year («Frister») | «Oversikt» → «Alle frister →» under «Neste frister», or «Frister» in the note at the bottom | `https://myntos.no/frister/` |
 | SAF-T, the file Skatteetaten can ask for | «Oversikt» → «SAF-T» in the note at the bottom | `https://myntos.no/saft/` |
 | Bank reconciliation | «Oversikt» → «Bankavstemming» in the note at the bottom | `https://myntos.no/bank/` |
+| Supplier invoices and unpaid bills («Leverandørfakturaer») | «Oversikt» → «Leverandørfakturaer» in the note at the bottom, or from «Mottatt» and «Bankavstemming» | `https://myntos.no/leverandorfaktura/` |
 | The result and balance sheet for every year («Regnskap») | «Oversikt» → «Regnskapet år for år» at the top right, or in the note at the bottom | `https://myntos.no/regnskap/` |
 | Every voucher in the books, and an account's movements («Bilag») | «Oversikt» → «Se alle bilag →» under «Siste bevegelser» | `https://myntos.no/bilag/` |
 | The books from another program's SAF-T files | «Oversikt» → «Hent regnskapet» on the card shown while the books are empty, or «Hent regnskapet fra et annet program» in the note at the bottom | `https://myntos.no/tidligere-program/` |

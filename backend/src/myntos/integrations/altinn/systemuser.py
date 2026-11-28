@@ -40,6 +40,7 @@ from typing import Any
 import httpx
 
 from myntos.core.config import Settings, get_settings
+from myntos.core.urls import safe_https_url
 
 # Creating a request needs write; reading one back needs read. Unlike the system
 # register, where both are the write scope.
@@ -88,13 +89,19 @@ class SystemUserRequest:
 
 
 def _request_from(payload: dict[str, Any]) -> SystemUserRequest:
+    raw_confirm = payload.get("confirmUrl")
+    confirm_url: str | None = None
+    if raw_confirm is not None and str(raw_confirm).strip():
+        confirm_url = safe_https_url(str(raw_confirm))
+        if confirm_url is None:
+            raise SystemUserError("Altinn returned a non-HTTPS confirmUrl")
     return SystemUserRequest(
         id=str(payload.get("id", "")),
         status=str(payload.get("status", "")),
         customer_orgnr=str(payload.get("partyOrgNo", "")),
         system_id=str(payload.get("systemId", "")),
         external_ref=str(payload.get("externalRef", "")),
-        confirm_url=payload.get("confirmUrl"),
+        confirm_url=confirm_url,
     )
 
 

@@ -39,6 +39,7 @@ from myntos.domain.data_sharing import models as data_sharing_models  # noqa: F4
 from myntos.domain.identity import models as identity_models  # noqa: F401
 from myntos.domain.ki import models as ki_models  # noqa: F401
 from myntos.domain.ledger import models  # noqa: F401
+from myntos.domain.leverandor import models as leverandor_models  # noqa: F401
 from myntos.domain.mva import models as mva_models  # noqa: F401
 from myntos.domain.server_errors import models as server_error_models  # noqa: F401
 

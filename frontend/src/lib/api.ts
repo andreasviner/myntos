@@ -206,11 +206,25 @@ export interface User {
   email_verified: boolean;
   has_password: boolean;
   providers: string[];
+  totp_enabled?: boolean;
 }
 
 export interface Session {
   user: User;
   memberships: Membership[];
+}
+
+/** Returned by POST /auth/login when the account requires a second factor. */
+export interface TotpChallenge {
+  totp_required: true;
+  challenge_token: string;
+  expires_at: string;
+}
+
+export type LoginResult = Session | TotpChallenge;
+
+export function isTotpChallenge(result: LoginResult): result is TotpChallenge {
+  return 'totp_required' in result && result.totp_required === true;
 }
 
 export interface ProviderSummary {
@@ -252,8 +266,14 @@ export const getProviders = (): Promise<Providers> => {
   return providersPromise;
 };
 
-export const login = (email: string, password: string): Promise<Session> =>
-  json<Session>('/api/v1/auth/login', 'POST', { email, password });
+export const login = (email: string, password: string): Promise<LoginResult> =>
+  json<LoginResult>('/api/v1/auth/login', 'POST', { email, password });
+
+export const completeTotpLogin = (challengeToken: string, code: string): Promise<Session> =>
+  json<Session>('/api/v1/auth/login/totp', 'POST', {
+    challenge_token: challengeToken,
+    code,
+  });
 
 export const registerAccount = (payload: {
   email: string;
@@ -517,6 +537,45 @@ export const getErasurePlan = (): Promise<ErasurePlan> =>
 /** Delete the account. `password` is required when the account has one. */
 export const eraseAccount = (password: string | null): Promise<void> =>
   json<void>('/api/v1/account/erasure', 'POST', { password });
+
+// --- Two-factor authentication (TOTP + recovery codes) --------------------------
+
+export interface TotpStatus {
+  available: boolean;
+  enabled: boolean;
+  pending: boolean;
+  confirmed_at: string | null;
+  recovery_codes_remaining: number;
+  can_enable: boolean;
+}
+
+export interface TotpSetup {
+  secret: string;
+  otpauth_uri: string;
+  issuer: string;
+  account_name: string;
+  digits: number;
+  period: number;
+}
+
+export interface TotpRecoveryCodes {
+  recovery_codes: string[];
+}
+
+export const getTotpStatus = (): Promise<TotpStatus> =>
+  request<TotpStatus>('/api/v1/account/totp');
+
+export const startTotpSetup = (password: string): Promise<TotpSetup> =>
+  json<TotpSetup>('/api/v1/account/totp/setup', 'POST', { password });
+
+export const confirmTotpSetup = (code: string): Promise<TotpRecoveryCodes> =>
+  json<TotpRecoveryCodes>('/api/v1/account/totp/confirm', 'POST', { code });
+
+export const regenerateTotpRecoveryCodes = (password: string): Promise<TotpRecoveryCodes> =>
+  json<TotpRecoveryCodes>('/api/v1/account/totp/recovery-codes', 'POST', { password });
+
+export const disableTotp = (password: string): Promise<void> =>
+  json<void>('/api/v1/account/totp/disable', 'POST', { password });
 
 // --- Deleting a company ----------------------------------------------------------
 //
@@ -1784,10 +1843,185 @@ export interface ReportYear {
   balanse: ReportLine[];
 }
 
+export interface ReportPeriod {
+  start_date: string;
+  end_date: string;
+  voucher_count: number;
+  last_entry: string | null;
+  resultat: ReportLine[];
+  balanse: ReportLine[];
+}
+
 export interface Accounts {
   company_id: number;
   /** Newest first. */
   years: ReportYear[];
+  /** Populated when a custom date range (`fra`, `til`) was requested. */
+  period: ReportPeriod | null;
+}
+
+export interface TrialBalanceRow {
+  account_number: string;
+  description: string;
+  account_type: 'eiendel' | 'gjeld' | 'egenkapital' | 'inntekt' | 'kostnad';
+  opening_balance: string;
+  period_debit: string;
+  period_credit: string;
+  period_net: string;
+  closing_balance: string;
+  is_derived: boolean;
+}
+
+export interface TrialBalanceTotals {
+  opening_debit: string;
+  opening_credit: string;
+  period_debit: string;
+  period_credit: string;
+  period_net: string;
+  closing_debit: string;
+  closing_credit: string;
+  balanced: boolean;
+}
+
+export interface TrialBalance {
+  company_id: number;
+  start_date: string;
+  end_date: string;
+  rows: TrialBalanceRow[];
+  totals: TrialBalanceTotals;
+  undisposed_prior_result: string;
+}
+
+export interface GeneralLedgerLine {
+  transaction_date: string;
+  voucher_id: number;
+  voucher_no: string;
+  journal: string;
+  description: string;
+  party_name: string | null;
+  tax_code: string | null;
+  debit: string;
+  credit: string;
+  running_balance: string;
+}
+
+export interface GeneralLedgerAccount {
+  account_number: string;
+  description: string;
+  account_type: 'eiendel' | 'gjeld' | 'egenkapital' | 'inntekt' | 'kostnad';
+  opening_balance: string;
+  period_debit: string;
+  period_credit: string;
+  closing_balance: string;
+  lines: GeneralLedgerLine[];
+}
+
+export interface GeneralLedger {
+  company_id: number;
+  start_date: string;
+  end_date: string;
+  account_filter: string | null;
+  accounts: GeneralLedgerAccount[];
+  total_debit: string;
+  total_credit: string;
+  line_count: number;
+}
+
+export interface AgingBreakdown {
+  ikke_forfalt: string;
+  dager_1_30: string;
+  dager_31_60: string;
+  dager_61_90: string;
+  over_90: string;
+}
+
+export interface OpenItem {
+  reference: string;
+  document_date: string;
+  due_date: string;
+  days_overdue: number;
+  amount: string;
+  description: string;
+}
+
+export interface SubledgerParty {
+  party_id: number;
+  party_number: string;
+  name: string;
+  orgnr: string | null;
+  balance_account: string;
+  opening_balance: string;
+  period_debit: string;
+  period_credit: string;
+  closing_balance: string;
+  aging: AgingBreakdown;
+  open_items: OpenItem[];
+}
+
+export interface SubledgerTotals {
+  opening_balance: string;
+  period_debit: string;
+  period_credit: string;
+  closing_balance: string;
+  aging: AgingBreakdown;
+}
+
+export interface SubledgerReport {
+  company_id: number;
+  party_type: 'kunde' | 'leverandor';
+  as_of: string;
+  period_start: string;
+  control_accounts: string[];
+  parties: SubledgerParty[];
+  totals: SubledgerTotals;
+  control_account_balance: string;
+  unallocated_balance: string;
+  reconciles: boolean;
+}
+
+export interface VatSummaryRow {
+  standard_tax_code: string;
+  tax_code: string;
+  description: string;
+  side: 'utgaaende' | 'inngaaende' | 'ikke_rapporterbar';
+  is_reportable: boolean;
+  rate: string;
+  vat_specification: string | null;
+  basis: string | null;
+  vat_amount: string;
+  line_count: number;
+}
+
+export interface VatLineDetail {
+  gl_posting_date: string;
+  transaction_date: string;
+  voucher_id: number;
+  voucher_no: string;
+  journal: string;
+  account_number: string;
+  account_description: string;
+  description: string;
+  party_name: string | null;
+  tax_code: string;
+  standard_tax_code: string;
+  is_reportable: boolean;
+  vat_specification: string | null;
+  rate: string;
+  basis: string;
+  output_vat: string;
+  input_vat: string;
+  net_vat: string;
+}
+
+export interface VatReport {
+  company_id: number;
+  start_date: string;
+  end_date: string;
+  summary: VatSummaryRow[];
+  lines: VatLineDetail[];
+  total_output_vat: string;
+  total_input_vat: string;
+  net_vat: string;
 }
 
 /** Where a proposed category came from. See /ki. */
@@ -2146,9 +2380,135 @@ export const getSummary = (companyId: number, financialYear?: number): Promise<S
       (financialYear === undefined ? '' : `?financial_year=${financialYear}`),
   );
 
-/** Resultat og balanse for every financial year, newest first. */
-export const getAccounts = (companyId: number): Promise<Accounts> =>
-  request<Accounts>(`/api/v1/companies/${companyId}/regnskap`);
+const queryString = (entries: Record<string, string | boolean | undefined>): string => {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(entries)) {
+    if (value === undefined || value === '') continue;
+    params.set(key, typeof value === 'boolean' ? String(value) : value);
+  }
+  const qs = params.toString();
+  return qs === '' ? '' : `?${qs}`;
+};
+
+/** Resultat og balanse for every financial year, optionally plus a custom period. */
+export const getAccounts = (
+  companyId: number,
+  range?: { fra?: string; til?: string },
+): Promise<Accounts> =>
+  request<Accounts>(
+    `/api/v1/companies/${companyId}/regnskap${queryString({ fra: range?.fra, til: range?.til })}`,
+  );
+
+/** Download URL for Resultatregnskap og balanse (PDF or Excel CSV). */
+export const accountsExportUrl = (
+  companyId: number,
+  format: 'pdf' | 'csv',
+  range?: { fra?: string; til?: string },
+): string =>
+  `${API_BASE_URL}/api/v1/companies/${companyId}/regnskap/${format}${queryString({
+    fra: range?.fra,
+    til: range?.til,
+  })}`;
+
+/** Saldobalanse (trial balance) for a date range. */
+export const getTrialBalance = (
+  companyId: number,
+  params?: { fra?: string; til?: string; inkluderNull?: boolean },
+): Promise<TrialBalance> =>
+  request<TrialBalance>(
+    `/api/v1/companies/${companyId}/regnskap/saldobalanse${queryString({
+      fra: params?.fra,
+      til: params?.til,
+      inkluder_null: params?.inkluderNull ? true : undefined,
+    })}`,
+  );
+
+/** Download URL for Saldobalanse (PDF or Excel CSV). */
+export const trialBalanceExportUrl = (
+  companyId: number,
+  format: 'pdf' | 'csv',
+  params?: { fra?: string; til?: string; inkluderNull?: boolean },
+): string =>
+  `${API_BASE_URL}/api/v1/companies/${companyId}/regnskap/saldobalanse/${format}${queryString({
+    fra: params?.fra,
+    til: params?.til,
+    inkluder_null: params?.inkluderNull ? true : undefined,
+  })}`;
+
+/** Hovedbok (general ledger specification) for a date range, optionally filtered to one account. */
+export const getGeneralLedger = (
+  companyId: number,
+  params?: { fra?: string; til?: string; konto?: string },
+): Promise<GeneralLedger> =>
+  request<GeneralLedger>(
+    `/api/v1/companies/${companyId}/regnskap/hovedbok${queryString({
+      fra: params?.fra,
+      til: params?.til,
+      konto: params?.konto,
+    })}`,
+  );
+
+/** Download URL for Hovedbok (PDF or Excel CSV). */
+export const generalLedgerExportUrl = (
+  companyId: number,
+  format: 'pdf' | 'csv',
+  params?: { fra?: string; til?: string; konto?: string },
+): string =>
+  `${API_BASE_URL}/api/v1/companies/${companyId}/regnskap/hovedbok/${format}${queryString({
+    fra: params?.fra,
+    til: params?.til,
+    konto: params?.konto,
+  })}`;
+
+/** Kunde- eller leverandørspesifikasjon (open items & aging reconciled to 1500/2400). */
+export const getSubledger = (
+  companyId: number,
+  params?: { type?: 'kunde' | 'leverandor'; per?: string; fra?: string; inkluderNull?: boolean },
+): Promise<SubledgerReport> =>
+  request<SubledgerReport>(
+    `/api/v1/companies/${companyId}/regnskap/reskontro${queryString({
+      type: params?.type,
+      per: params?.per,
+      fra: params?.fra,
+      inkluder_null: params?.inkluderNull ? true : undefined,
+    })}`,
+  );
+
+/** Download URL for Kunde- eller leverandørspesifikasjon (PDF or Excel CSV). */
+export const subledgerExportUrl = (
+  companyId: number,
+  format: 'pdf' | 'csv',
+  params?: { type?: 'kunde' | 'leverandor'; per?: string; fra?: string; inkluderNull?: boolean },
+): string =>
+  `${API_BASE_URL}/api/v1/companies/${companyId}/regnskap/reskontro/${format}${queryString({
+    type: params?.type,
+    per: params?.per,
+    fra: params?.fra,
+    inkluder_null: params?.inkluderNull ? true : undefined,
+  })}`;
+
+/** MVA-spesifikasjon (VAT report by SAF-T code with underlying voucher lines). */
+export const getVatReport = (
+  companyId: number,
+  params?: { fra?: string; til?: string },
+): Promise<VatReport> =>
+  request<VatReport>(
+    `/api/v1/companies/${companyId}/regnskap/mva-spesifikasjon${queryString({
+      fra: params?.fra,
+      til: params?.til,
+    })}`,
+  );
+
+/** Download URL for MVA-spesifikasjon (PDF or Excel CSV). */
+export const vatReportExportUrl = (
+  companyId: number,
+  format: 'pdf' | 'csv',
+  params?: { fra?: string; til?: string },
+): string =>
+  `${API_BASE_URL}/api/v1/companies/${companyId}/regnskap/mva-spesifikasjon/${format}${queryString({
+    fra: params?.fra,
+    til: params?.til,
+  })}`;
 
 export const recordCashFlow = (
   companyId: number,
@@ -2800,6 +3160,7 @@ export interface IncomingEhfSummary {
   seller_bank_account: string | null;
   status: IncomingEhfStatus;
   voucher_id: number | null;
+  supplier_invoice_id: number | null;
   has_embedded_pdf: boolean;
   received_at: string;
   booked_at: string | null;
@@ -2828,6 +3189,10 @@ export interface BookIncomingEhfPayload {
   create_supplier?: boolean;
   account_number?: string | null;
   dimension_value_ids?: number[];
+  as_supplier_invoice?: boolean;
+  due_date?: string | null;
+  payment_reference?: string | null;
+  supplier_bank_account?: string | null;
 }
 
 export const listIncomingEhf = (
@@ -2914,6 +3279,7 @@ export interface IncomingMailSummary {
   byte_size: number;
   status: MailDocumentStatus;
   voucher_id: number | null;
+  supplier_invoice_id: number | null;
   received_at: string;
   booked_at: string | null;
   dismissed_at: string | null;
@@ -2936,6 +3302,12 @@ export interface BookIncomingMailPayload {
   party_id?: number | null;
   account_number?: string | null;
   dimension_value_ids?: number[];
+  as_supplier_invoice?: boolean;
+  invoice_number?: string | null;
+  due_date?: string | null;
+  payment_reference?: string | null;
+  supplier_bank_account?: string | null;
+  is_credit_note?: boolean;
 }
 
 export const getInboundEmailSettings = (companyId: number): Promise<InboundEmailSettings> =>
@@ -3741,6 +4113,20 @@ export const checkSaft = (
 export const saftFileUrl = (companyId: number, year: number, version: SaftVersion | null = null): string =>
   `${API_BASE_URL}/api/v1/companies/${companyId}/saft/fil?${saftQuery(year, version)}`;
 
+/**
+ * Complete repatriation ZIP (SAF-T for all years, bilag, issued invoices, bank
+ * statements, statutory filings, imported documents, and a SHA-256 README).
+ */
+export const fullExportUrl = (companyId: number): string =>
+  `${API_BASE_URL}/api/v1/companies/${companyId}/eksport/komplett`;
+
+/**
+ * Ready-to-send bokføringsforskriften § 7-5 EEA storage notification letter
+ * addressed to Skatteetaten, as printable PDF or plain text.
+ */
+export const section75Url = (companyId: number, format: 'pdf' | 'txt' = 'pdf'): string =>
+  `${API_BASE_URL}/api/v1/companies/${companyId}/eksport/paragraf-7-5?format=${format}`;
+
 // --- Bank -----------------------------------------------------------------------
 //
 // camt.053 import and reconciliation. Matching only ever links a bank line to a
@@ -3816,6 +4202,22 @@ export interface BankLine {
     outstanding: string;
     payment_state: PaymentState;
   } | null;
+  /** Ranked open supplier invoices matching an outgoing bank line (KID, amount, name). */
+  supplier_invoice_suggestions: BankSupplierInvoiceSuggestion[];
+}
+
+export interface BankSupplierInvoiceSuggestion {
+  supplier_invoice_id: number;
+  invoice_number: string;
+  supplier_name: string;
+  due_date: string;
+  gross_amount: string;
+  outstanding: string;
+  payment_reference: string | null;
+  payment_state: SupplierPaymentState;
+  score: number;
+  confidence: 'sterk' | 'mulig';
+  reasons: string[];
 }
 
 export type BankLineFilter = 'alle' | 'uavstemt' | 'avstemt';
@@ -3872,6 +4274,175 @@ export const settleInvoiceFromBankLine = (
   request<BankLine>(`/api/v1/companies/${companyId}/bank/linjer/${lineId}/faktura/${documentId}`, {
     method: 'POST',
   });
+
+/**
+ * Register an outgoing bank line as payment of an open supplier invoice (or an
+ * incoming bank line as refund of a supplier credit note), and reconcile it.
+ */
+export const settleSupplierInvoiceFromBankLine = (
+  companyId: number,
+  lineId: number,
+  supplierInvoiceId: number,
+): Promise<BankLine> =>
+  request<BankLine>(
+    `/api/v1/companies/${companyId}/bank/linjer/${lineId}/leverandorfaktura/${supplierInvoiceId}`,
+    { method: 'POST' },
+  );
+
+// --- Supplier invoices and accounts payable (leverandørreskontro) -------------------
+
+export type SupplierPaymentState = 'ubetalt' | 'delvis_betalt' | 'betalt' | 'forfalt' | 'reversert';
+export type SupplierInvoiceFilter = SupplierPaymentState | 'alle';
+
+export interface SupplierInvoiceLine {
+  type_code: string | null;
+  type_label: string | null;
+  gross_amount: string;
+  net_amount: string;
+  vat_amount: string;
+  account_number: string;
+  account_description: string;
+  tax_code: string | null;
+  description: string;
+  dimension_value_ids: number[];
+}
+
+export interface SupplierPayment {
+  voucher_id: number;
+  voucher_no: string;
+  paid_on: string;
+  amount: string;
+  payment_account: string;
+}
+
+export interface SupplierAttachment {
+  id: number;
+  filename: string;
+  content_type: string;
+  byte_size: number;
+  sha256: string;
+}
+
+export interface SupplierInvoice {
+  id: number;
+  company_id: number;
+  party_id: number;
+  supplier_name: string;
+  supplier_orgnr: string | null;
+  invoice_number: string;
+  invoice_date: string;
+  due_date: string;
+  payment_reference: string | null;
+  supplier_bank_account: string | null;
+  currency: string;
+  gross_amount: string;
+  is_credit_note: boolean;
+  description: string;
+  voucher_id: number;
+  voucher_no: string;
+  created_by_id: number | null;
+  created_by_name: string | null;
+  created_at: string;
+  updated_at: string;
+  paid_amount: string;
+  outstanding: string;
+  payment_state: SupplierPaymentState;
+  overdue: boolean;
+  reversed_by_voucher_id: number | null;
+  payments: SupplierPayment[];
+  lines: SupplierInvoiceLine[];
+  attachments: SupplierAttachment[];
+}
+
+export interface SupplierInvoiceList {
+  company_id: number;
+  unpaid_total: string;
+  unpaid_count: number;
+  overdue_total: string;
+  overdue_count: number;
+  items: SupplierInvoice[];
+}
+
+export interface SupplierInvoiceLinePayload {
+  type_code: string;
+  gross_amount: string;
+  tax_code?: string | null;
+  account_number?: string | null;
+  description?: string | null;
+  dimension_value_ids?: number[];
+}
+
+export interface CreateSupplierInvoicePayload {
+  party_id: number;
+  invoice_number: string;
+  invoice_date: string;
+  due_date: string;
+  payment_reference?: string | null;
+  supplier_bank_account?: string | null;
+  currency?: string;
+  is_credit_note?: boolean;
+  description?: string | null;
+  lines: SupplierInvoiceLinePayload[];
+}
+
+export const listSupplierInvoices = (
+  companyId: number,
+  filter: SupplierInvoiceFilter = 'alle',
+  partyId?: number | null,
+): Promise<SupplierInvoiceList> => {
+  const params = new URLSearchParams({ status: filter });
+  if (partyId != null) params.set('party_id', String(partyId));
+  return request<SupplierInvoiceList>(
+    `/api/v1/companies/${companyId}/leverandorfakturaer?${params.toString()}`,
+  );
+};
+
+export const getSupplierInvoice = (
+  companyId: number,
+  supplierInvoiceId: number,
+): Promise<SupplierInvoice> =>
+  request<SupplierInvoice>(
+    `/api/v1/companies/${companyId}/leverandorfakturaer/${supplierInvoiceId}`,
+  );
+
+export const createSupplierInvoice = (
+  companyId: number,
+  payload: CreateSupplierInvoicePayload,
+): Promise<SupplierInvoice> =>
+  json<SupplierInvoice>(`/api/v1/companies/${companyId}/leverandorfakturaer`, 'POST', payload);
+
+export const attachSupplierInvoiceDocument = (
+  companyId: number,
+  supplierInvoiceId: number,
+  file: File,
+): Promise<SupplierAttachment> => {
+  const form = new FormData();
+  form.append('file', file);
+  return request<SupplierAttachment>(
+    `/api/v1/companies/${companyId}/leverandorfakturaer/${supplierInvoiceId}/dokument`,
+    { method: 'POST', body: form },
+  );
+};
+
+export const registerSupplierPayment = (
+  companyId: number,
+  supplierInvoiceId: number,
+  payload: { paid_on: string; amount: string; payment_method: 'bank' | 'kontant' },
+): Promise<SupplierInvoice> =>
+  json<SupplierInvoice>(
+    `/api/v1/companies/${companyId}/leverandorfakturaer/${supplierInvoiceId}/betalinger`,
+    'POST',
+    payload,
+  );
+
+export const reverseSupplierInvoice = (
+  companyId: number,
+  supplierInvoiceId: number,
+): Promise<SupplierInvoice> =>
+  request<SupplierInvoice>(
+    `/api/v1/companies/${companyId}/leverandorfakturaer/${supplierInvoiceId}/reversering`,
+    { method: 'POST' },
+  );
 
 // --- Inngående balanse og årsavslutning --------------------------------------------
 //
@@ -5615,6 +6186,58 @@ export interface ServerErrorEntry {
   frames: ServerErrorFrame[];
 }
 
+export interface OperatorCompanyStats {
+  active: number;
+  verified: number;
+  with_books: number;
+  closed: number;
+  users: number;
+}
+
+export interface OperatorTierStats {
+  code: string;
+  name: string;
+  companies: number;
+  canceling: number;
+}
+
+export interface OperatorInvoiceStats {
+  issued: number;
+  credit_notes: number;
+  drafts: number;
+  issued_last_30_days: number;
+}
+
+export interface OperatorEhfStats {
+  sent: number;
+  delivered: number;
+  pending: number;
+  failed: number;
+  sent_last_30_days: number;
+  received: number;
+  companies_sending: number;
+  companies_receiving: number;
+}
+
+export interface OperatorActivityStats {
+  vouchers: number;
+  bilag: number;
+  mva_filings: number;
+  skattemelding_filings: number;
+  aksjonaer_filings: number;
+  aarsregnskap_filings: number;
+}
+
+/** Aggregate usage counts across the deployment. Names no company and no person. */
+export interface OperatorStats {
+  generated_at: string;
+  companies: OperatorCompanyStats;
+  tiers: OperatorTierStats[];
+  invoices: OperatorInvoiceStats;
+  ehf: OperatorEhfStats;
+  activity: OperatorActivityStats;
+}
+
 const DRIFT = '/api/v1/drift';
 
 function asOperator(key: string, init: RequestInit = {}): RequestInit {
@@ -5635,6 +6258,9 @@ function operatorJson<T>(key: string, path: string, method: string, payload: unk
     }),
   );
 }
+
+export const getOperatorStats = (key: string): Promise<OperatorStats> =>
+  request<OperatorStats>(`${DRIFT}/statistikk`, asOperator(key));
 
 export const listOperatorFeedback = (
   key: string,

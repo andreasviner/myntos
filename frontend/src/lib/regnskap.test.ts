@@ -1,5 +1,5 @@
 /**
- * The accounts pivoted into rows, and the overview's "where do the books stop".
+ * The accounts pivoted into rows, statutory report helpers, and "where do the books stop".
  *
  * See regnskap.ts for why these are asserted at all: both fail without a sound.
  */
@@ -7,7 +7,17 @@
 import { describe, expect, it } from 'vitest';
 
 import type { ReportLine, ReportYear, Summary } from './api';
-import { booksBehind, rowsOf, yearNote } from './regnskap';
+import {
+  accountTypeLabel,
+  booksBehind,
+  defaultDateRange,
+  formatVatRate,
+  isZeroAmount,
+  parseReportTab,
+  rowsOf,
+  vatSideLabel,
+  yearNote,
+} from './regnskap';
 
 function line(key: string, amount: string, accounts: [string, string][] = []): ReportLine {
   return {
@@ -77,6 +87,55 @@ describe('yearNote', () => {
     expect(yearNote(year(2024, [], { closed: true }), format)).toBe('avsluttet');
     expect(yearNote(year(2026, [], { last_entry: '2026-10-14' }), format)).toBe('ført til 2026-10-14');
     expect(yearNote(year(2025, []), format)).toBe('ikke avsluttet');
+  });
+});
+
+describe('statutory report helpers', () => {
+  it('parses known report tabs and falls back to resultat-balanse', () => {
+    expect(parseReportTab('saldobalanse')).toBe('saldobalanse');
+    expect(parseReportTab('hovedbok')).toBe('hovedbok');
+    expect(parseReportTab('reskontro')).toBe('reskontro');
+    expect(parseReportTab('mva')).toBe('mva');
+    expect(parseReportTab('ukjent')).toBe('resultat-balanse');
+    expect(parseReportTab(null)).toBe('resultat-balanse');
+  });
+
+  it('picks the latest year with vouchers for defaultDateRange', () => {
+    expect(
+      defaultDateRange(
+        [
+          year(2026, [], { voucher_count: 0, last_entry: null }),
+          year(2025, [], { voucher_count: 14 }),
+        ],
+        2026,
+      ),
+    ).toEqual({ fra: '2025-01-01', til: '2025-12-31' });
+    expect(defaultDateRange([], 2026)).toEqual({ fra: '2026-01-01', til: '2026-12-31' });
+  });
+
+  it('checks zero decimal strings without float conversion', () => {
+    expect(isZeroAmount('0')).toBe(true);
+    expect(isZeroAmount('0.00')).toBe(true);
+    expect(isZeroAmount('-0.00')).toBe(true);
+    expect(isZeroAmount('0.01')).toBe(false);
+    expect(isZeroAmount('-1250.50')).toBe(false);
+    expect(isZeroAmount(null)).toBe(true);
+  });
+
+  it('formats fractional VAT rates into Norwegian percentages without float drift', () => {
+    expect(formatVatRate('0.250000')).toBe('25 %');
+    expect(formatVatRate('0.150000')).toBe('15 %');
+    expect(formatVatRate('0.120000')).toBe('12 %');
+    expect(formatVatRate('0.111100')).toBe('11,11 %');
+    expect(formatVatRate('0.000000')).toBe('0 %');
+  });
+
+  it('maps account types and VAT sides to Norwegian labels', () => {
+    expect(accountTypeLabel('eiendel')).toBe('Eiendel');
+    expect(accountTypeLabel('egenkapital')).toBe('Egenkapital');
+    expect(vatSideLabel('utgaaende')).toBe('Utgående mva');
+    expect(vatSideLabel('inngaaende')).toBe('Inngående mva (fradrag)');
+    expect(vatSideLabel('ikke_rapporterbar')).toBe('Ikke rapporterbar');
   });
 });
 

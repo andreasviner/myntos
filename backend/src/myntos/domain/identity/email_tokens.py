@@ -61,6 +61,7 @@ from myntos.domain.identity.errors import (
 from myntos.domain.identity.models import (
     EmailTokenPurpose,
     IdentityProvider,
+    TotpLoginChallenge,
     User,
     UserEmailToken,
     UserIdentity,
@@ -286,6 +287,12 @@ async def reset_password(db: AsyncSession, *, token: str, new_password: str) -> 
         user.email_verified_at = utc_now()
     user.failed_login_attempts = 0
     user.locked_until = None
+    # Two-factor authentication (user_totp and user_recovery_code) is
+    # deliberately kept intact on a password reset: silently turning off 2FA
+    # from a mailed reset link would let a compromised email inbox bypass the
+    # second factor. Only in-flight login challenges minted under the old
+    # password are cleared.
+    await db.execute(delete(TotpLoginChallenge).where(TotpLoginChallenge.user_id == user.id))
     await _retire_live_links(db, user.id, EmailTokenPurpose.RESET_PASSWORD)
     return user
 

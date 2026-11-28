@@ -75,6 +75,7 @@ from myntos.domain.identity.models import (
 from myntos.domain.ki.models import KiSubscription, KiSubscriptionStatus
 from myntos.domain.ledger.errors import CompanyNotFoundError
 from myntos.domain.ledger.models import Company, Journal, Party, Transaction, TransactionLine
+from myntos.domain.leverandor.models import SupplierInvoice
 from myntos.domain.mottak.models import CompanyInboxAddress, IncomingMailDocument
 from myntos.domain.mva.models import MvaFiling, MvaFilingDocument
 from myntos.domain.peppol.models import PeppolRegistration
@@ -508,6 +509,20 @@ async def _delete_books(db: AsyncSession, company_id: int) -> None:
         delete(SalesDocument).where(documents, SalesDocument.credits_document_pk.is_not(None))
     )
     await db.execute(delete(SalesDocument).where(documents))
+    # Supplier invoice payments name the supplier invoice on their 2400 line,
+    # and the supplier invoice names its purchase voucher (RESTRICT both ways).
+    # Clear the payment link, delete supplier invoices, then delete vouchers.
+    supplier_invoices = SupplierInvoice.company_id == company_id
+    await db.execute(
+        update(TransactionLine)
+        .where(
+            TransactionLine.settles_supplier_invoice_pk.in_(
+                select(SupplierInvoice.id).where(supplier_invoices)
+            )
+        )
+        .values(settles_supplier_invoice_pk=None)
+    )
+    await db.execute(delete(SupplierInvoice).where(supplier_invoices))
     # Lines, their dimensions and attachments cascade from the voucher.
     await db.execute(
         delete(Transaction).where(

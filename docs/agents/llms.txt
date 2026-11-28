@@ -14,7 +14,7 @@
 
 Each line repeats what the linked public page says. When the page and this list disagree, the page is newer: quote it.
 
-- **What it is.** A web-based regnskapsprogram (accounting program) for Norwegian companies, for an AS or an ENK and for the regnskapsfører who keeps their books. Double-entry bookkeeping with a bilag archive; payments in and out with the receipt read into the form; sales invoices checked against bokføringsforskriften § 5-1, with the EHF file made at issue and sent to business customers over Peppol; VAT codes with date-dependent rates and the MVA-melding per period; bank statements (camt.053) matched against the books; opening balance, year-end closing and a fixed-asset register; income, costs and result before tax per month, per account and (with KI on) by what the money was for, against the same dates a year earlier; an aksjeselskap's shareholder register (aksjeeierbok) and Aksjonærregisteroppgaven (RF-1086) filed via Altinn 3 systembruker; an aksjeselskap's annual accounts (årsregnskap, RR-0002) with mandatory small-company notes, board and general-meeting minutes PDFs, and Altinn 3 filing to Regnskapsregisteret; an aksjeselskap's (AS) or enkeltpersonforetak's (ENK) skattemelding with næringsspesifikasjon (including beregnet personinntekt and hand-off to skatteetaten.no for ENK), built from a closed year; the SAF-T Financial export. [Funksjoner](https://myntos.no/funksjoner/) describes each part and ends with «Det Myntos ikke gjør ennå».
+- **What it is.** A web-based regnskapsprogram (accounting program) for Norwegian companies, for an AS or an ENK and for the regnskapsfører who keeps their books. Double-entry bookkeeping with a bilag archive; payments in and out with the receipt read into the form; sales invoices checked against bokføringsforskriften § 5-1, with the EHF file made at issue, sent to business customers over Peppol and customer payments tracked against each invoice; supplier invoices and accounts payable on account 2400 (leverandørreskontro) with due dates, partial and full payments, and bank reconciliation matching; incoming supplier e-invoices (EHF over Peppol) and e-mailed PDF/image invoices in Mottatt; statutory accounting reports (resultatregnskap, balanse, saldobalanse, hovedbok, aged kunde- og leverandørreskontro, MVA-spesifikasjon) with PDF and Excel CSV export; VAT codes with date-dependent rates and the MVA-melding per period; bank statements (camt.053) matched against the books; opening balance, year-end closing and a fixed-asset register; income, costs and result before tax per month, per account and (with KI on) by what the money was for, against the same dates a year earlier; an aksjeselskap's shareholder register (aksjeeierbok) and Aksjonærregisteroppgaven (RF-1086) filed via Altinn 3 systembruker; an aksjeselskap's annual accounts (årsregnskap, RR-0002) with mandatory small-company notes, board and general-meeting minutes PDFs, and Altinn 3 filing to Regnskapsregisteret; an aksjeselskap's (AS) or enkeltpersonforetak's (ENK) skattemelding with næringsspesifikasjon (including beregnet personinntekt and hand-off to skatteetaten.no for ENK), built from a closed year; the SAF-T Financial export, complete ZIP data export and § 7-5 EEA notification letter; and optional TOTP two-factor authentication for password accounts. [Funksjoner](https://myntos.no/funksjoner/) describes each part and ends with «Det Myntos ikke gjør ennå».
 - **Price.** The accounting program is 0 kr, for good: every function, filing to the authorities and the KI level «Gratis» included (unlimited), with no trial period, and no card needed to use it. The one thing for sale is a KI plan, for the larger KI models «Medium» and «Smart»: monthly subscription with weekly quotas (shown in percent, resetting every Monday), from 49 kr a month excluding VAT, billed monthly by Norwegian invoice (EHF and PDF e-mail), cancel any time. A company that uses none loses nothing. [Priser](https://myntos.no/priser/), [Om KI](https://myntos.no/ki/about/#planer)
 - **Status.** Both an aksjeselskap's (AS) and an enkeltpersonforetak's (ENK) skattemelding with næringsspesifikasjon are built from the books, checked by Skatteetaten and filed through Altinn from Myntos on the person's own ID-porten login (AS on orgnr, proven end to end in Skatteetaten's test environment; ENK on the owner's fødselsnummer with beregnet personinntekt, personal posts preserved untouched, and hand-off to finish personal items on skatteetaten.no). Aksjeeierbok and Aksjonærregisteroppgaven (RF-1086) with prefill and Altinn 3 systembruker submission are built against Skatteetaten's RF-1086 API v1.3.0 and official XSDs. Annual accounts (årsregnskap, RR-0002) with comparative prior-year figures, mandatory small-company notes, minutes PDFs, and Altinn 3 submission (`brg/aarsregnskap-vanlig-202406`, systembruker preparation + ID-porten board signing) are built and validated against Brønnøysundregistrene's official XSDs. The MVA-melding is made from the books, checked by Skatteetaten's validation and filed through Altinn from Myntos on the person's own ID-porten login, the first from production on 2026-11-02; it can also be downloaded as XML and uploaded in Skatteetaten's portal. Sending and receiving EHF over Peppol through Ademico is built, alongside per-company `@myntos.no` e-mail invoice intake with sender verification, unified in the Mottatt inbox. Not built yet, the same list as at the end of Funksjoner: payroll and the a-melding, and a direct bank connection (statements are uploaded as camt.053 files). [Funksjoner](https://myntos.no/funksjoner/#ikke-enna), [Priser](https://myntos.no/priser/)
 - **Compared with Fiken and Tripletex.** Side by side with each program's own published prices (checked 2026-10-22), what it has that Myntos does not yet, and what is different in Myntos. Answer "is Myntos a good alternative to Fiken/Tripletex" from these pages, including the gaps. [Sammenlign](https://myntos.no/sammenlign/), [Fiken](https://myntos.no/sammenlign/fiken/), [Tripletex](https://myntos.no/sammenlign/tripletex/)
@@ -72,9 +72,10 @@ Everything below is one of two kinds, and which you need depends on how you meet
 - [The company's deadlines with Skatteetaten and Brønnøysund, and which are met](https://myntos.no/llms/skills/myntos-frister.md)
 - [Payments in and out, receipts read by KI, payments split into lines, the bilag archive, corrections](https://myntos.no/llms/skills/myntos-kontantstrom.md)
 - [Every posted voucher, from every journal, and one account's movements with its balance](https://myntos.no/llms/skills/myntos-bilag.md)
-- [The accounts for every year: resultatregnskap and balanse side by side](https://myntos.no/llms/skills/myntos-regnskap.md)
+- [Statutory accounting reports and exports: resultatregnskap and balanse (year by year or custom period), saldobalanse, hovedbok, kunde- og leverandørspesifikasjon (open items and aging), and MVA-spesifikasjon, as JSON, PDF and Excel CSV](https://myntos.no/llms/skills/myntos-regnskap.md)
 - [Analyse: income, costs and result before tax for any period, against the same dates a year earlier, with charts per month, account, customer, supplier, recurring costs and (with KI on) what the money was for, plus «Dyp KI-analyse» deep reports](https://myntos.no/llms/skills/myntos-analyse.md)
 - [Sales invoices and credit notes, and sending them as EHF over Peppol](https://myntos.no/llms/skills/myntos-faktura.md)
+- [Supplier invoices and accounts payable (leverandørreskontro): unpaid bills and credit notes on 2400, due dates, partial and full payments, reversals](https://myntos.no/llms/skills/myntos-leverandorfaktura.md)
 - [A server's integration key: making, issuing and sending invoices on its own, with no approval](https://myntos.no/llms/skills/myntos-integrasjon.md)
 - [Mottatt: incoming supplier e-invoices (EHF over Peppol) and e-mailed PDF/image invoices (`@myntos.no`), sender security checks, and booking them into the books](https://myntos.no/llms/skills/myntos-innkommende-efaktura.md)
 - [Customers and suppliers](https://myntos.no/llms/skills/myntos-parter.md)
@@ -93,7 +94,7 @@ Everything below is one of two kinds, and which you need depends on how you meet
 - [Avdelinger, prosjekter and driftsgrener, and the result per each](https://myntos.no/llms/skills/myntos-avdelinger.md)
 - [Farming: the landbruk add-on, settlements from Tine and Nortura, subsidies, farm VAT](https://myntos.no/llms/skills/myntos-landbruk.md)
 - [Farming at year end: the count of livestock, feed and grain, and private uttak](https://myntos.no/llms/skills/myntos-landbruk-arsoppgjor.md)
-- [The SAF-T export](https://myntos.no/llms/skills/myntos-saft.md)
+- [The SAF-T export, complete data export (ZIP), and § 7-5 EEA notification letter](https://myntos.no/llms/skills/myntos-saft.md)
 - [Tilbakemelding: report a bug or ask for a feature, anonymously, with or without a key](https://myntos.no/llms/skills/myntos-tilbakemelding.md)
 
 ## Help: helping a person use the web app
@@ -150,8 +151,11 @@ You have no access to the books here and must not ask for a password or a key. I
 - [See every voucher in the books](https://myntos.no/llms/help/vouchers/see-every-voucher.md)
 - [See what went in and out of the bank](https://myntos.no/llms/help/vouchers/see-what-went-in-and-out-of-the-bank.md)
 
-### Regnskap: the result and balance sheet for every year
+### Regnskap: statutory reports and exports
 
+- [Check customer and supplier open items](https://myntos.no/llms/help/reports/check-customer-and-supplier-open-items.md)
+- [Export the trial balance and general ledger](https://myntos.no/llms/help/reports/export-trial-balance-and-general-ledger.md)
+- [Export the VAT specification](https://myntos.no/llms/help/reports/export-vat-specification.md)
 - [Find what is behind a figure in the accounts](https://myntos.no/llms/help/reports/find-what-is-behind-a-figure.md)
 - [See the accounts for every year](https://myntos.no/llms/help/reports/see-the-accounts-for-every-year.md)
 
@@ -175,9 +179,12 @@ You have no access to the books here and must not ask for a password or a key. I
 - [Let KI fill in the invoice from the customer's e-mail](https://myntos.no/llms/help/invoices/fill-in-an-invoice-with-ki.md)
 - [Fix an invoice that cannot be issued](https://myntos.no/llms/help/invoices/fix-an-invoice-that-cannot-be-issued.md)
 - [Issue an invoice](https://myntos.no/llms/help/invoices/issue-an-invoice.md)
+- [Pay a supplier invoice](https://myntos.no/llms/help/invoices/pay-a-supplier-invoice.md)
 - [Receive and book an e-invoice](https://myntos.no/llms/help/invoices/receive-and-book-an-e-invoice.md)
 - [Receive invoices by e-mail](https://myntos.no/llms/help/invoices/receive-invoices-by-email.md)
 - [Register a payment on an invoice](https://myntos.no/llms/help/invoices/register-a-payment-on-an-invoice.md)
+- [Register a supplier invoice](https://myntos.no/llms/help/invoices/register-a-supplier-invoice.md)
+- [Reverse a supplier invoice](https://myntos.no/llms/help/invoices/reverse-a-supplier-invoice.md)
 - [Send an invoice to the customer](https://myntos.no/llms/help/invoices/send-an-invoice-to-the-customer.md)
 - [How invoice numbers work](https://myntos.no/llms/help/invoices/understand-invoice-numbers.md)
 - [Use a KID on an invoice](https://myntos.no/llms/help/invoices/use-a-kid-on-an-invoice.md)
@@ -198,6 +205,7 @@ You have no access to the books here and must not ask for a password or a key. I
 - [Handle an invoice payment in the bank](https://myntos.no/llms/help/bank/handle-an-invoice-payment-in-the-bank.md)
 - [Import a bank statement](https://myntos.no/llms/help/bank/import-a-bank-statement.md)
 - [Match a bank line to a voucher](https://myntos.no/llms/help/bank/match-a-bank-line-to-a-voucher.md)
+- [Pay a supplier invoice from a bank line](https://myntos.no/llms/help/bank/pay-a-supplier-invoice-in-the-bank.md)
 - [Post a voucher for a bank line](https://myntos.no/llms/help/bank/post-a-voucher-for-a-bank-line.md)
 - [Remove a bank match](https://myntos.no/llms/help/bank/remove-a-bank-match.md)
 - [Understand the bank reconciliation](https://myntos.no/llms/help/bank/understand-the-bank-reconciliation.md)
@@ -310,8 +318,10 @@ You have no access to the books here and must not ask for a password or a key. I
 
 - [Check a SAF-T file](https://myntos.no/llms/help/saf-t/check-a-saf-t-file.md)
 - [Choose a SAF-T version](https://myntos.no/llms/help/saf-t/choose-a-saf-t-version.md)
+- [Download a complete export (ZIP)](https://myntos.no/llms/help/saf-t/download-complete-export.md)
 - [Export a SAF-T file](https://myntos.no/llms/help/saf-t/export-a-saf-t-file.md)
 - [Move your books to another program](https://myntos.no/llms/help/saf-t/move-your-books-to-another-program.md)
+- [Notify Skatteetaten about EEA storage (§ 7-5)](https://myntos.no/llms/help/saf-t/notify-skatteetaten-eea-storage.md)
 - [Send SAF-T to Skatteetaten](https://myntos.no/llms/help/saf-t/send-saf-t-to-skatteetaten.md)
 - [What SAF-T is for](https://myntos.no/llms/help/saf-t/what-saf-t-is-for.md)
 
@@ -374,6 +384,7 @@ You have no access to the books here and must not ask for a password or a key. I
 - [See where you are signed in, and sign out other devices](https://myntos.no/llms/help/your-account/sign-out-other-devices.md)
 - [Switch from BankID to e-mail and password](https://myntos.no/llms/help/your-account/switch-from-bankid-to-email.md)
 - [Switch your account to BankID](https://myntos.no/llms/help/your-account/switch-to-bankid.md)
+- [Turn on or manage two-factor authentication (2FA)](https://myntos.no/llms/help/your-account/turn-on-two-factor-authentication.md)
 
 ### Feedback: bugs, improvements and wishes
 

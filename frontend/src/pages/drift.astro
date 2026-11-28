@@ -2,7 +2,8 @@
 import BaseLayout from '../layouts/BaseLayout.astro';
 ---
 
-{/* Drift: det Myntos har som ikke hører til noe selskap. Tilbakemeldingene,
+{/* Drift: det Myntos har som ikke hører til noe selskap. Samlet statistikk for
+    installasjonen (uten selskapsnavn, orgnr eller personer), tilbakemeldingene
     med avsenderens egen tekst, og feilene på serveren. Se docs/operator.md.
 
     Ingen innlogging åpner siden, og ingen nøkkel for et selskap heller: bare
@@ -22,12 +23,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
 <BaseLayout
   title="Drift | Myntos"
-  description="Tilbakemeldinger og feil på serveren, for den som drifter Myntos."
+  description="Statistikk, tilbakemeldinger og feil på serveren, for den som drifter Myntos."
   width="wide"
 >
   <div class="head">
     <p class="pill">Drift</p>
-    <h1>Tilbakemeldinger og feil</h1>
+    <h1>Statistikk, feil og tilbakemeldinger</h1>
     <p class="lead">
       For den som drifter Myntos. Siden åpnes med driftsnøkkelen, ikke med en vanlig innlogging.
     </p>
@@ -62,6 +63,56 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       <button class="btn btn-ghost btn-small" type="button" id="reload">Oppdater</button>
       <button class="btn btn-ghost btn-small" type="button" id="lock-again">Lås</button>
     </div>
+
+    <section class="block block-first" aria-labelledby="stats-title">
+      <div class="block-head">
+        <h2 id="stats-title">Statistikk <span class="tally" id="stats-when"></span></h2>
+      </div>
+      <p class="card-hint">
+        Samlede tall for hele installasjonen. Ingen selskapsnavn, organisasjonsnumre eller personer.
+      </p>
+      <p class="status" id="stats-status" hidden></p>
+
+      <div id="stats-body" hidden>
+        <div class="grid stats">
+          <div class="card stat">
+            <p class="stat-label">Selskaper</p>
+            <p class="stat-value" id="stat-companies"></p>
+            <p class="stat-note" id="stat-companies-note"></p>
+          </div>
+          <div class="card stat">
+            <p class="stat-label">Fakturaer utstedt</p>
+            <p class="stat-value" id="stat-invoices"></p>
+            <p class="stat-note" id="stat-invoices-note"></p>
+          </div>
+          <div class="card stat">
+            <p class="stat-label">EHF sendt</p>
+            <p class="stat-value" id="stat-ehf-sent"></p>
+            <p class="stat-note" id="stat-ehf-sent-note"></p>
+          </div>
+          <div class="card stat">
+            <p class="stat-label">EHF mottatt</p>
+            <p class="stat-value" id="stat-ehf-received"></p>
+            <p class="stat-note" id="stat-ehf-received-note"></p>
+          </div>
+        </div>
+
+        <div class="stats-detail">
+          <div class="card detail-card">
+            <div class="detail-head">
+              <h3 class="card-title">KI-planer</h3>
+              <span class="tally" id="stat-paid-summary"></span>
+            </div>
+            <ul class="tiers" id="stat-tiers"></ul>
+          </div>
+
+          <div class="card detail-card">
+            <h3 class="card-title">Regnskap og innleveringer</h3>
+            <dl class="facts" id="stat-activity"></dl>
+          </div>
+        </div>
+      </div>
+    </section>
 
     <section class="block" aria-labelledby="errors-title">
       <div class="block-head">
@@ -130,6 +181,119 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     margin-top: 1.5rem;
     padding-top: 1.25rem;
     border-top: 1px solid var(--border);
+  }
+  .block-first {
+    margin-top: 1rem;
+  }
+  /* `.card + .card` i BaseLayout gir toppmarg, som i et rutenett skyver alle
+     kort unntatt det første ned. */
+  .stats {
+    margin-top: 1rem;
+  }
+  .stats > .card,
+  .stats-detail > .card {
+    margin-top: 0;
+  }
+  .stats-detail {
+    margin-top: 1rem;
+    display: grid;
+    gap: 1rem;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  @media (max-width: 720px) {
+    .stats-detail {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  .detail-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.4rem 0.8rem;
+  }
+  .detail-head .card-title {
+    margin: 0;
+  }
+  /* Bygges av skriptet: forankret i listene som står i markeringen. */
+  .tiers {
+    list-style: none;
+    padding: 0;
+    margin: 0.85rem 0 0;
+    display: grid;
+    gap: 0.7rem;
+  }
+  .tiers :global(.tier-top) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.35rem 0.75rem;
+    font-size: 0.92rem;
+  }
+  .tiers :global(.tier-name-wrap) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.4rem;
+  }
+  .tiers :global(.tier-name) {
+    font-weight: 600;
+  }
+  .tiers :global(.tier-canceling) {
+    font-size: 0.76rem;
+    font-weight: 600;
+    padding: 0.1rem 0.45rem;
+    border-radius: var(--radius-pill);
+    background: var(--gold-soft);
+    color: var(--gold);
+  }
+  .tiers :global(.tier-count) {
+    font-variant-numeric: tabular-nums;
+    color: var(--muted);
+    font-size: 0.88rem;
+  }
+  .tiers :global(.tier-track) {
+    margin-top: 0.3rem;
+    height: 0.42rem;
+    border-radius: var(--radius-pill);
+    background: var(--surface-2);
+    overflow: hidden;
+  }
+  .tiers :global(.tier-fill) {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    background: var(--accent);
+  }
+  .tiers :global(.tier-fill[data-tier='free']) {
+    background: var(--border-strong);
+  }
+  .facts {
+    margin: 0.85rem 0 0;
+    display: grid;
+    gap: 0.5rem;
+  }
+  .facts :global(.fact-row) {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 1rem;
+    padding-bottom: 0.45rem;
+    border-bottom: 1px solid var(--border);
+    font-size: 0.92rem;
+  }
+  .facts :global(.fact-row:last-child) {
+    padding-bottom: 0;
+    border-bottom: none;
+  }
+  .facts :global(dt) {
+    color: var(--muted);
+  }
+  .facts :global(dd) {
+    margin: 0;
+    font-weight: 650;
+    font-variant-numeric: tabular-nums;
   }
   .block-head {
     display: flex;
@@ -245,11 +409,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 <script>
   import {
     ApiError,
+    getOperatorStats,
     listOperatorFeedback,
     listServerErrors,
     setOperatorFeedbackStatus,
     setServerErrorStatus,
     type OperatorFeedback,
+    type OperatorStats,
+    type OperatorTierStats,
     type ServerErrorEntry,
     type ServerErrorStatus,
   } from '../lib/api';
@@ -258,15 +425,25 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     ERROR_STATUS_LABELS,
     KEY_PROBLEMS,
     SOURCE_LABELS,
+    activityRows,
+    cancelingLabel,
+    companiesNote,
+    ehfReceivedNote,
+    ehfSentNote,
     forgetKey,
+    formatCount,
     frameLine,
+    invoicesNote,
     journalCommand,
     keepKey,
     keyProblem,
     moment,
     ownFrame,
+    paidTiersSummary,
+    sharePercent,
     shortType,
     storedKey,
+    tierCountLabel,
     timesLabel,
   } from '../lib/drift';
   import { KIND_LABELS, STATUS_LABELS, type FeedbackStatus } from '../lib/feedback';
@@ -278,6 +455,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const openButton = el<HTMLButtonElement>('#open');
   const board = el('#board');
 
+  const statsBody = el('#stats-body');
+  const statsStatus = el<HTMLParagraphElement>('#stats-status');
+  const tiersList = el<HTMLUListElement>('#stat-tiers');
+  const activityList = el<HTMLDListElement>('#stat-activity');
   const errorsFilter = el<HTMLSelectElement>('#errors-filter');
   const errorsList = el<HTMLUListElement>('#errors');
   const errorsStatus = el<HTMLParagraphElement>('#errors-status');
@@ -309,6 +490,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   function locked(message = ''): void {
     key = null;
     forgetKey();
+    show(statsBody, false);
     show(board, false);
     show(lock, true);
     setStatus(lockStatus, message);
@@ -373,8 +555,66 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   function loadAll(): void {
+    loadStats();
     loadErrors();
     loadFeedback();
+  }
+
+  // --- Statistikk -------------------------------------------------------------------------
+
+  function tierRow(tier: OperatorTierStats, totalCompanies: number): HTMLLIElement {
+    const row = document.createElement('li');
+    const top = node('div', 'tier-top');
+    const nameWrap = node('span', 'tier-name-wrap');
+    nameWrap.append(node('span', 'tier-name', tier.name));
+    const canceling = cancelingLabel(tier.canceling);
+    if (canceling !== null) {
+      nameWrap.append(node('span', 'tier-canceling', canceling));
+    }
+    top.append(nameWrap, node('span', 'tier-count', tierCountLabel(tier, totalCompanies)));
+
+    const track = node('div', 'tier-track');
+    const fill = node('span', 'tier-fill');
+    fill.dataset.tier = tier.code;
+    fill.style.width = `${sharePercent(tier.companies, totalCompanies)}%`;
+    track.append(fill);
+
+    row.append(top, track);
+    return row;
+  }
+
+  function renderStats(stats: OperatorStats): void {
+    el('#stats-when').textContent = `Per ${moment(stats.generated_at)}`;
+    el('#stat-companies').textContent = formatCount(stats.companies.active);
+    el('#stat-companies-note').textContent = companiesNote(stats.companies);
+    el('#stat-invoices').textContent = formatCount(stats.invoices.issued);
+    el('#stat-invoices-note').textContent = invoicesNote(stats.invoices);
+    el('#stat-ehf-sent').textContent = formatCount(stats.ehf.sent);
+    el('#stat-ehf-sent-note').textContent = ehfSentNote(stats.ehf);
+    el('#stat-ehf-received').textContent = formatCount(stats.ehf.received);
+    el('#stat-ehf-received-note').textContent = ehfReceivedNote(stats.ehf);
+
+    el('#stat-paid-summary').textContent = paidTiersSummary(stats.tiers, stats.companies.active);
+    tiersList.replaceChildren(...stats.tiers.map((tier) => tierRow(tier, stats.companies.active)));
+
+    activityList.replaceChildren(
+      ...activityRows(stats.activity).map((fact) => {
+        const pair = node('div', 'fact-row');
+        pair.append(node('dt', '', fact.label), node('dd', '', fact.value));
+        return pair;
+      }),
+    );
+    show(statsBody, true);
+  }
+
+  function loadStats(): void {
+    if (key === null) return;
+    void getOperatorStats(key)
+      .then((stats) => {
+        setStatus(statsStatus, '');
+        renderStats(stats);
+      })
+      .catch((error: unknown) => failed(statsStatus, error, 'Fikk ikke hentet statistikken.'));
   }
 
   // --- Feil på serveren -----------------------------------------------------------------

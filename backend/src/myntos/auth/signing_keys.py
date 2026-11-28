@@ -32,19 +32,26 @@ contain the private exponent even by accident.
 from __future__ import annotations
 
 import base64
+import enum
 import hashlib
 import json
+import logging
 import uuid
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import jwt
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPrivateKey
 from cryptography.hazmat.primitives.serialization import load_pem_private_key
 
 from myntos.core.clock import utc_now
+
+if TYPE_CHECKING:
+    from myntos.core.config import Settings
+
+logger = logging.getLogger(__name__)
 
 # RS256 across the board. Maskinporten accepts RS256/384/512 and ID-porten the
 # same; one algorithm keeps the registration and the code from disagreeing, and
@@ -57,6 +64,12 @@ _MINIMUM_KEY_SIZE = 2048
 
 # See client_assertion.
 _ASSERTION_LIFETIME = timedelta(seconds=60)
+
+# Digdir expires registered Maskinporten and ID-porten JWKs after at most one
+# year. Warning 30 days ahead turns rotation into a planned task instead of a
+# silent production outage on the anniversary.
+DIGDIR_KEY_MAX_AGE_DAYS = 365
+DIGDIR_KEY_WARN_BEFORE_DAYS = 30
 
 
 class SigningKeyError(Exception):
@@ -250,3 +263,115 @@ def thumbprint(jwk: dict[str, str]) -> str:
 
 def _b64url(raw: bytes) -> str:
     return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+
+class KeyAgeState(enum.StrEnum):
+    """How close a Digdir signing key file is to the one-year registration limit."""
+
+    OK = "ok"
+    EXPIRING_SOON = "expiring_soon"
+    EXPIRED = "expired"
+
+
+@dataclass(frozen=True)
+class KeyAgeStatus:
+    """Age check for one file-backed Digdir signing key."""
+
+    client: str
+    path: Path
+    modified_at: datetime
+    age_days: int
+    days_remaining: int
+    state: KeyAgeState
+
+
+def check_key_file_age(
+    path: Path,
+    *,
+    client: str,
+    now: datetime | None = None,
+    max_age_days: int = DIGDIR_KEY_MAX_AGE_DAYS,
+    warn_before_days: int = DIGDIR_KEY_WARN_BEFORE_DAYS,
+) -> KeyAgeStatus:
+    """Check how old ``path`` is against Digdir's one-year registered key limit.
+
+    Uses the file's mtime as a conservative proxy for registration date: keys
+    generated with ``digdir_key generate`` are registered shortly after
+    creation, so mtime cannot understate age unless a key was copied without
+    preserving timestamps. Never reads the key material itself.
+    """
+    try:
+        mtime = path.stat().st_mtime
+    except OSError as error:
+        raise SigningKeyError(f"could not stat the client key at {path}: {error}") from error
+    modified_at = datetime.fromtimestamp(mtime, tz=UTC)
+    current = now or utc_now()
+    age_days = max(0, int((current - modified_at).total_seconds() // 86400))
+    days_remaining = max_age_days - age_days
+    if age_days >= max_age_days:
+        state = KeyAgeState.EXPIRED
+    elif age_days >= max_age_days - warn_before_days:
+        state = KeyAgeState.EXPIRING_SOON
+    else:
+        state = KeyAgeState.OK
+    return KeyAgeStatus(
+        client=client,
+        path=path,
+        modified_at=modified_at,
+        age_days=age_days,
+        days_remaining=days_remaining,
+        state=state,
+    )
+
+
+def warn_expiring_digdir_keys(
+    settings: Settings,
+    *,
+    now: datetime | None = None,
+    max_age_days: int = DIGDIR_KEY_MAX_AGE_DAYS,
+    warn_before_days: int = DIGDIR_KEY_WARN_BEFORE_DAYS,
+) -> list[KeyAgeStatus]:
+    """Log startup warnings for configured Digdir key files nearing one year old.
+
+    Only inspects Maskinporten and ID-porten (the two Digdir clients whose
+    registered keys expire after at most 365 days). Unconfigured or inline-env
+    keys are skipped silently, and a missing file logs a warning without
+    blocking startup.
+    """
+    checked: list[KeyAgeStatus] = []
+    for client, path in (
+        ("maskinporten", settings.maskinporten_key_file),
+        ("idporten", settings.idporten_key_file),
+    ):
+        if path is None:
+            continue
+        try:
+            status = check_key_file_age(
+                path,
+                client=client,
+                now=now,
+                max_age_days=max_age_days,
+                warn_before_days=warn_before_days,
+            )
+        except SigningKeyError:
+            logger.warning("Configured Digdir signing key file for %s could not be read", client)
+            continue
+        checked.append(status)
+        if status.state is KeyAgeState.EXPIRED:
+            logger.warning(
+                "Digdir signing key for %s is %d days old (limit %d days); "
+                "rotate in Samarbeidsportalen now (see docs/integrations/maskinporten.md)",
+                client,
+                status.age_days,
+                max_age_days,
+            )
+        elif status.state is KeyAgeState.EXPIRING_SOON:
+            logger.warning(
+                "Digdir signing key for %s is %d days old (%d days left before Digdir's "
+                "%d-day expiry); schedule rotation (see docs/integrations/maskinporten.md)",
+                client,
+                status.age_days,
+                status.days_remaining,
+                max_age_days,
+            )
+    return checked

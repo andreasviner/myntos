@@ -28,6 +28,7 @@ from myntos.domain.feedback import models as _feedback_models  # noqa: F401
 from myntos.domain.identity import models as _identity_models  # noqa: F401
 from myntos.domain.ki import models as _ki_models  # noqa: F401
 from myntos.domain.ledger import models as _ledger_models  # noqa: F401
+from myntos.domain.leverandor import models as _leverandor_models  # noqa: F401
 from myntos.domain.mottak import models as _mottak_models  # noqa: F401
 from myntos.domain.mva import models as _mva_models  # noqa: F401
 from myntos.domain.peppol import models as _peppol_models  # noqa: F401

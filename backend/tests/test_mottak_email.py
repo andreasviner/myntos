@@ -76,12 +76,18 @@ def inbound_configured() -> Iterator[None]:
 
 
 def _sign(
-    raw_body: bytes, *, secret: str = WEBHOOK_SECRET, timestamp: int | None = None
+    raw_body: bytes,
+    *,
+    envelope_to: str = "test@myntos.no",
+    envelope_from: str = "faktura@leverandor.no",
+    secret: str = WEBHOOK_SECRET,
+    timestamp: int | None = None,
 ) -> dict[str, str]:
     ts = int(time.time()) if timestamp is None else timestamp
+    signed_prefix = f"{ts}\n{envelope_to.strip().lower()}\n{envelope_from.strip().lower()}\n"
     digest = hmac.new(
         secret.encode("utf-8"),
-        f"{ts}.".encode("ascii") + raw_body,
+        signed_prefix.encode("utf-8") + raw_body,
         hashlib.sha256,
     ).hexdigest()
     return {
@@ -156,7 +162,13 @@ def _post_webhook(
         "Content-Type": "message/rfc822",
         "X-Myntos-Envelope-From": envelope_from,
         "X-Myntos-Envelope-To": envelope_to,
-        **_sign(raw_email, secret=secret, timestamp=timestamp),
+        **_sign(
+            raw_email,
+            envelope_to=envelope_to,
+            envelope_from=envelope_from,
+            secret=secret,
+            timestamp=timestamp,
+        ),
         **(extra_headers or {}),
     }
     return client.post("/api/v1/webhooks/inbound-email", content=raw_email, headers=headers)

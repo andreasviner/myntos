@@ -1,0 +1,1159 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+---
+
+{/*
+  Leverandørreskontro: ubetalte leverandørfakturaer og leverandørkreditnotaer
+  ført på konto 2400 (Leverandørgjeld). Betalingsstatus lagres ikke som et eget
+  felt, men leses alltid rett av posteringene på konto 2400 og reverseringer.
+*/}
+<BaseLayout
+  title="Leverandørfakturaer | Myntos"
+  description="Registrer ubetalte leverandørfakturaer og kreditnotaer på konto 2400, følg forfallsdatoer og registrer betalinger."
+  width="wide"
+>
+  <header class="page-head">
+    <div>
+      <p class="eyebrow">Leverandørreskontro</p>
+      <h1>Leverandørfakturaer</h1>
+      <p class="muted orgnr" id="orgnr"></p>
+    </div>
+    <div class="head-actions">
+      <a class="btn btn-ghost" href="/innkommende/">Mottatt</a>
+      <a class="btn btn-ghost" href="/bank/">Bankavstemming</a>
+      <a class="btn btn-ghost" href="/parter/">Leverandører</a>
+    </div>
+  </header>
+
+  <p class="lead">
+    Bokfør mottatte leverandørfakturaer og kreditnotaer mot konto 2400 (Leverandørgjeld), så
+    kostnad og inngående mva lander i riktig periode mens bankkontoen venter til pengene faktisk
+    går ut. Betaling kan registreres rett her eller fra en utbetalingslinje under
+    <a href="/bank/">Bankavstemming</a>.
+  </p>
+
+  <p class="status" id="page-status" role="status" hidden></p>
+  <div class="empty" id="loading">Henter leverandørfakturaer …</div>
+
+  <div id="content" hidden>
+    <div class="summary-grid">
+      <article class="card summary-card">
+        <p class="summary-label">Ubetalt leverandørgjeld</p>
+        <p class="summary-value num" id="summary-unpaid-total">0,00 kr</p>
+        <p class="muted summary-sub" id="summary-unpaid-count">0 åpne fakturaer</p>
+      </article>
+      <article class="card summary-card">
+        <p class="summary-label">Forfalt til betaling</p>
+        <p class="summary-value num overdue-val" id="summary-overdue-total">0,00 kr</p>
+        <p class="muted summary-sub" id="summary-overdue-count">0 forfalte fakturaer</p>
+      </article>
+    </div>
+
+    <div class="card readonly-note" id="readonly" hidden>
+      <h2 class="card-title">Du har lesetilgang</h2>
+      <p class="card-hint">
+        Rollen din lar deg se leverandørfakturaene og åpne bilag, men ikke registrere nye fakturaer
+        eller betalinger.
+      </p>
+    </div>
+
+    <section class="card form-card" id="form-card" hidden>
+      <div class="form-head">
+        <h2 class="card-title" id="form-title">Registrer leverandørfaktura</h2>
+        <label class="check">
+          <input type="checkbox" id="is-credit-note" />
+          <span>Dette er en leverandørkreditnota</span>
+        </label>
+      </div>
+      <p class="card-hint" id="credit-note-hint" hidden>
+        En leverandørkreditnota reduserer kostnad og inngående mva og debiterer konto 2400
+        (Leverandørgjeld).
+      </p>
+
+      <p class="status" id="form-status" role="status" hidden></p>
+
+      <form id="supplier-invoice-form" novalidate>
+        <div class="form-grid">
+          <div class="field supplier-field">
+            <label for="party-select">Leverandør</label>
+            <div class="supplier-row">
+              <select id="party-select" required></select>
+              <button type="button" class="btn btn-ghost btn-small" id="new-supplier-toggle">
+                Ny leverandør
+              </button>
+            </div>
+            <span class="field-hint" id="no-suppliers-hint" hidden>
+              Ingen leverandører er registrert ennå. Bruk «Ny leverandør» over eller legg til under
+              <a href="/parter/">Parter</a>.
+            </span>
+          </div>
+
+          <label class="field" for="invoice-number">
+            <span>Fakturanummer</span>
+            <input type="text" id="invoice-number" maxlength="128" required />
+          </label>
+
+          <label class="field" for="invoice-date">
+            <span>Fakturadato</span>
+            <input type="date" id="invoice-date" required />
+          </label>
+
+          <label class="field" for="due-date">
+            <span>Forfallsdato</span>
+            <input type="date" id="due-date" required />
+          </label>
+
+          <label class="field" for="payment-reference">
+            <span>KID / betalingsreferanse (valgfritt)</span>
+            <input type="text" id="payment-reference" maxlength="64" autocomplete="off" />
+          </label>
+
+          <label class="field" for="supplier-bank-account">
+            <span>Leverandørens kontonummer (valgfritt)</span>
+            <input
+              type="text"
+              id="supplier-bank-account"
+              maxlength="32"
+              inputmode="numeric"
+              placeholder="1506.20.33158"
+              autocomplete="off"
+            />
+          </label>
+        </div>
+
+        {/* Hurtigoppretting av leverandør uten å forlate registreringsskjemaet. */}
+        <div class="quick-supplier" id="new-supplier-panel" hidden>
+          <p class="quick-title">Opprett leverandør</p>
+          <div class="form-grid">
+            <label class="field" for="quick-supplier-name">
+              <span>Leverandørnavn</span>
+              <input type="text" id="quick-supplier-name" maxlength="255" />
+            </label>
+            <label class="field" for="quick-supplier-orgnr">
+              <span>Organisasjonsnummer (valgfritt)</span>
+              <input
+                type="text"
+                id="quick-supplier-orgnr"
+                maxlength="11"
+                inputmode="numeric"
+                placeholder="9 siffer"
+              />
+            </label>
+          </div>
+          <p class="status" id="quick-supplier-status" role="status" hidden></p>
+          <div class="form-actions">
+            <button type="button" class="btn btn-primary btn-small" id="quick-supplier-save">
+              Lagre leverandør
+            </button>
+            <button type="button" class="btn btn-ghost btn-small" id="quick-supplier-cancel">
+              Avbryt
+            </button>
+          </div>
+        </div>
+
+        <label class="field" for="invoice-description">
+          <span>Beskrivelse (valgfritt)</span>
+          <input
+            type="text"
+            id="invoice-description"
+            maxlength="255"
+            placeholder="Fylles automatisk fra fakturanummer og leverandør hvis den står tom"
+          />
+        </label>
+
+        <div class="lines-section">
+          <div class="lines-header">
+            <h3>Kostnadslinjer</h3>
+            <button type="button" class="btn btn-ghost btn-small" id="add-line-btn">
+              Legg til linje
+            </button>
+          </div>
+          <div id="invoice-lines"></div>
+          <p class="field-hint">
+            Oppgi brutto beløp i NOK (inkl. mva) på hver linje. Myntos beregner netto og inngående
+            mva ut fra mva-koden på fakturadatoen.
+          </p>
+        </div>
+
+        <label class="field" for="bilag-files">
+          <span>Vedlegg / bilag (valgfritt, PDF eller bilde)</span>
+          <input type="file" id="bilag-files" multiple accept=".pdf,image/*" />
+        </label>
+
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary" id="submit-invoice-btn">
+            Registrer leverandørfaktura
+          </button>
+        </div>
+      </form>
+    </section>
+
+    <section class="card list-card">
+      <div class="list-toolbar">
+        <div class="filter-tabs" role="tablist" aria-label="Filtrer leverandørfakturaer etter status">
+          <button type="button" class="btn btn-small btn-primary" data-status-tab="ubetalt">
+            Ubetalte
+          </button>
+          <button type="button" class="btn btn-small btn-ghost" data-status-tab="forfalt">
+            Forfalte
+          </button>
+          <button type="button" class="btn btn-small btn-ghost" data-status-tab="betalt">
+            Betalte
+          </button>
+          <button type="button" class="btn btn-small btn-ghost" data-status-tab="alle">Alle</button>
+        </div>
+        <label class="supplier-filter">
+          <span class="muted">Leverandør</span>
+          <select id="supplier-filter"></select>
+        </label>
+      </div>
+
+      <p class="status" id="list-status" role="status" hidden></p>
+      <div id="invoice-list"></div>
+      <p class="empty" id="invoice-empty" hidden>Ingen leverandørfakturaer å vise i denne visningen.</p>
+    </section>
+  </div>
+</BaseLayout>
+
+<style>
+  .page-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 0.75rem;
+    margin-bottom: 1rem;
+  }
+  .page-head h1 {
+    margin: 0;
+    font-size: clamp(1.6rem, 1.2rem + 1.6vw, 2.2rem);
+  }
+  .orgnr {
+    margin: 0.2rem 0 0;
+  }
+  .head-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+  .summary-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+    gap: 1rem;
+    margin-bottom: 1.25rem;
+  }
+  .summary-card {
+    margin: 0;
+  }
+  .summary-label {
+    margin: 0;
+    font-size: 0.85rem;
+    color: var(--muted);
+  }
+  .summary-value {
+    margin: 0.3rem 0 0.15rem;
+    font-size: 1.6rem;
+    font-weight: 700;
+  }
+  .overdue-val {
+    color: var(--negative);
+  }
+  .summary-sub {
+    margin: 0;
+    font-size: 0.88rem;
+  }
+  .card + .card,
+  .card + section {
+    margin-top: 1.25rem;
+  }
+  .form-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.75rem;
+    margin-bottom: 0.75rem;
+  }
+  .form-head .card-title {
+    margin: 0;
+  }
+  .check {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    font-size: 0.92rem;
+    cursor: pointer;
+  }
+  .form-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+    gap: 0.75rem 1rem;
+    margin-bottom: 0.75rem;
+  }
+  .supplier-field {
+    grid-column: span 2;
+  }
+  @media (max-width: 720px) {
+    .supplier-field {
+      grid-column: span 1;
+    }
+  }
+  .supplier-row {
+    display: flex;
+    gap: 0.5rem;
+    align-items: stretch;
+  }
+  .supplier-row select {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .quick-supplier {
+    margin: 0.75rem 0 1rem;
+    padding: 0.85rem 1rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--bg);
+  }
+  .quick-title {
+    margin: 0 0 0.6rem;
+    font-weight: 600;
+  }
+  .lines-section {
+    margin: 1rem 0;
+    padding-top: 0.85rem;
+    border-top: 1px solid var(--border);
+  }
+  .lines-header {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem;
+    margin-bottom: 0.65rem;
+  }
+  .lines-header h3 {
+    margin: 0;
+    font-size: 1rem;
+  }
+  #invoice-lines :global(.line-row) {
+    display: grid;
+    grid-template-columns: minmax(11rem, 1.4fr) minmax(8rem, 0.9fr) minmax(7rem, 0.7fr) minmax(10rem, 1.2fr) auto;
+    gap: 0.5rem;
+    align-items: end;
+    margin-bottom: 0.6rem;
+  }
+  @media (max-width: 860px) {
+    #invoice-lines :global(.line-row) {
+      grid-template-columns: 1fr 1fr;
+    }
+  }
+  .form-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+    margin-top: 0.9rem;
+  }
+  .list-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.75rem;
+    margin-bottom: 1rem;
+  }
+  .filter-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+  }
+  .supplier-filter {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .num {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Dynamisk opprettede fakturakort i listen */
+  #invoice-list :global(.inv-card) {
+    border-top: 1px solid var(--border);
+    padding: 1rem 0;
+  }
+  #invoice-list :global(.inv-card:first-child) {
+    border-top: 0;
+    padding-top: 0.25rem;
+  }
+  #invoice-list :global(.inv-top) {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0.75rem 1.25rem;
+    align-items: flex-start;
+  }
+  #invoice-list :global(.inv-title-row) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem;
+  }
+  #invoice-list :global(.inv-title) {
+    font-size: 1.04rem;
+    font-weight: 600;
+  }
+  #invoice-list :global(.inv-meta) {
+    margin: 0.25rem 0 0;
+    font-size: 0.88rem;
+    color: var(--muted);
+  }
+  #invoice-list :global(.inv-amounts) {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+  #invoice-list :global(.inv-outstanding) {
+    font-size: 1.05rem;
+    font-weight: 700;
+  }
+  #invoice-list :global(.inv-sub-amount) {
+    font-size: 0.85rem;
+    color: var(--muted);
+  }
+  #invoice-list :global(.badge) {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.14rem 0.5rem;
+    border-radius: 999px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    border: 1px solid var(--border);
+  }
+  #invoice-list :global(.badge[data-tone='ok']) {
+    color: var(--positive);
+    border-color: var(--positive);
+    background: var(--accent-soft);
+  }
+  #invoice-list :global(.badge[data-tone='warn']) {
+    color: var(--gold, #9a6700);
+    border-color: var(--gold, #b58900);
+    background: var(--gold-soft);
+  }
+  #invoice-list :global(.badge[data-tone='danger']) {
+    color: var(--negative);
+    border-color: var(--negative);
+    background: rgba(196, 45, 45, 0.08);
+  }
+  #invoice-list :global(.badge[data-tone='muted']) {
+    color: var(--muted);
+  }
+  #invoice-list :global(.inv-details) {
+    margin-top: 0.65rem;
+    font-size: 0.88rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+  }
+  #invoice-list :global(.inv-lines-list),
+  #invoice-list :global(.inv-payments-list),
+  #invoice-list :global(.inv-files-list) {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem 1rem;
+  }
+  #invoice-list :global(.inv-actions) {
+    margin-top: 0.7rem;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    align-items: center;
+  }
+  #invoice-list :global(.pay-form) {
+    margin-top: 0.75rem;
+    padding: 0.8rem 0.95rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--bg);
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+    gap: 0.65rem;
+    align-items: end;
+    max-width: 44rem;
+  }
+  #invoice-list :global(.pay-form .status) {
+    grid-column: 1 / -1;
+    margin: 0;
+  }
+  #invoice-list :global(.attach-label) {
+    display: inline-flex;
+    align-items: center;
+    cursor: pointer;
+  }
+  #invoice-list :global(.attach-input) {
+    display: none;
+  }
+</style>
+
+<script>
+  import {
+    ApiError,
+    attachSupplierInvoiceDocument,
+    createParty,
+    createSupplierInvoice,
+    documentUrl,
+    getCompanyCatalogue,
+    listParties,
+    listSupplierInvoices,
+    registerSupplierPayment,
+    reverseSupplierInvoice,
+    type Company,
+    type CompanyCatalogue,
+    type Party,
+    type SupplierInvoice,
+    type SupplierInvoiceFilter,
+    type SupplierInvoiceLinePayload,
+  } from '../lib/api';
+  import { currentCompany, loadCompanies } from '../lib/company';
+  import { clearStatus, el, setStatus, show } from '../lib/dom';
+  import { fileSize, isoDate, kontonummer, kroner, orgnummer, todayIso } from '../lib/format';
+  import {
+    canPaySupplierInvoice,
+    canReverseSupplierInvoice,
+    purchaseCategories,
+    supplierStateLabel,
+    supplierStateTone,
+  } from '../lib/leverandorfaktura';
+  import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
+  import { fillTaxSelect, narrowTaxSelect } from '../lib/taxcodes';
+
+  const pageStatus = el<HTMLParagraphElement>('#page-status');
+  const formStatus = el<HTMLParagraphElement>('#form-status');
+  const listStatus = el<HTMLParagraphElement>('#list-status');
+  const partySelect = el<HTMLSelectElement>('#party-select');
+  const supplierFilter = el<HTMLSelectElement>('#supplier-filter');
+  const linesContainer = el<HTMLDivElement>('#invoice-lines');
+  const creditNoteCheck = el<HTMLInputElement>('#is-credit-note');
+
+  let selskap: Company;
+  let catalogue: CompanyCatalogue | null = null;
+  let suppliers: Party[] = [];
+  let activeFilter: SupplierInvoiceFilter = 'ubetalt';
+
+  const mayWrite = (): boolean => canInCompany(selskap, 'ledger:write');
+
+  function node<K extends keyof HTMLElementTagNameMap>(
+    tag: K,
+    text?: string,
+    className?: string,
+  ): HTMLElementTagNameMap[K] {
+    const created = document.createElement(tag);
+    if (text !== undefined) created.textContent = text;
+    if (className !== undefined) created.className = className;
+    return created;
+  }
+
+  function populateSupplierSelects(selectedId?: number): void {
+    const previousForm = selectedId !== undefined ? String(selectedId) : partySelect.value;
+    const previousFilter = supplierFilter.value;
+
+    partySelect.replaceChildren();
+    const prompt = node('option', suppliers.length > 0 ? 'Velg leverandør' : 'Ingen leverandører ennå');
+    prompt.value = '';
+    partySelect.append(prompt);
+
+    supplierFilter.replaceChildren();
+    const allOpt = node('option', 'Alle leverandører');
+    allOpt.value = '';
+    supplierFilter.append(allOpt);
+
+    for (const party of suppliers) {
+      const label = party.orgnr ? `${party.name} (${orgnummer(party.orgnr)})` : party.name;
+      const optForm = node('option', label);
+      optForm.value = String(party.id);
+      partySelect.append(optForm);
+
+      const optFilter = node('option', label);
+      optFilter.value = String(party.id);
+      supplierFilter.append(optFilter);
+    }
+
+    if (previousForm && suppliers.some((p) => String(p.id) === previousForm)) {
+      partySelect.value = previousForm;
+    }
+    if (previousFilter && suppliers.some((p) => String(p.id) === previousFilter)) {
+      supplierFilter.value = previousFilter;
+    }
+    show(el('#no-suppliers-hint'), suppliers.length === 0);
+  }
+
+  function populateLineTypeSelect(select: HTMLSelectElement): void {
+    const prev = select.value;
+    select.replaceChildren();
+    if (catalogue === null) return;
+    const options = purchaseCategories(catalogue.types, creditNoteCheck.checked);
+    for (const entry of options) {
+      const opt = node('option', `${entry.label} (${entry.account_number})`);
+      opt.value = entry.code;
+      select.append(opt);
+    }
+    if (prev && options.some((o) => o.code === prev)) {
+      select.value = prev;
+    }
+  }
+
+  function syncLineTax(typeSelect: HTMLSelectElement, taxSelect: HTMLSelectElement): void {
+    if (catalogue === null) return;
+    const chosen = catalogue.types.find((t) => t.code === typeSelect.value) ?? null;
+    narrowTaxSelect(taxSelect, chosen ? chosen.books_as : 'ut');
+    if (chosen !== null && !taxSelect.dataset.userPicked) {
+      taxSelect.value = chosen.default_tax_code;
+    }
+  }
+
+  function refreshRemoveButtons(): void {
+    const rows = linesContainer.querySelectorAll<HTMLElement>('.line-row');
+    const multiple = rows.length > 1;
+    for (const row of rows) {
+      const btn = row.querySelector<HTMLButtonElement>('.remove-line-btn');
+      if (btn !== null) show(btn, multiple);
+    }
+  }
+
+  function addLineRow(): void {
+    const row = node('div', undefined, 'line-row');
+
+    const typeField = node('label', undefined, 'field');
+    const typeSelect = node('select');
+    typeSelect.className = 'line-type';
+    typeSelect.required = true;
+    populateLineTypeSelect(typeSelect);
+    typeField.append(node('span', 'Kostnadskategori'), typeSelect);
+
+    const taxField = node('label', undefined, 'field');
+    const taxSelect = node('select');
+    taxSelect.className = 'line-tax';
+    if (catalogue !== null) fillTaxSelect(taxSelect, catalogue.tax_codes);
+    syncLineTax(typeSelect, taxSelect);
+    taxSelect.addEventListener('change', () => {
+      taxSelect.dataset.userPicked = '1';
+    });
+    typeSelect.addEventListener('change', () => {
+      delete taxSelect.dataset.userPicked;
+      syncLineTax(typeSelect, taxSelect);
+    });
+    taxField.append(node('span', 'Mva-kode'), taxSelect);
+
+    const amountField = node('label', undefined, 'field');
+    const amountInput = node('input');
+    amountInput.type = 'text';
+    amountInput.inputMode = 'decimal';
+    amountInput.className = 'line-amount';
+    amountInput.placeholder = '0,00';
+    amountInput.required = true;
+    amountField.append(node('span', 'Beløp (inkl. mva)'), amountInput);
+
+    const descField = node('label', undefined, 'field');
+    const descInput = node('input');
+    descInput.type = 'text';
+    descInput.maxLength = 255;
+    descInput.className = 'line-desc';
+    descInput.placeholder = 'Valgfri linjetekst';
+    descField.append(node('span', 'Linjetekst'), descInput);
+
+    const removeBtn = node('button', 'Fjern', 'btn btn-ghost btn-small remove-line-btn');
+    removeBtn.type = 'button';
+    removeBtn.addEventListener('click', () => {
+      row.remove();
+      refreshRemoveButtons();
+    });
+
+    row.append(typeField, taxField, amountField, descField, removeBtn);
+    linesContainer.append(row);
+    refreshRemoveButtons();
+  }
+
+  function resetForm(): void {
+    el<HTMLFormElement>('#supplier-invoice-form').reset();
+    creditNoteCheck.checked = false;
+    updateCreditNoteMode();
+    const today = todayIso();
+    el<HTMLInputElement>('#invoice-date').value = today;
+    el<HTMLInputElement>('#due-date').value = today;
+    linesContainer.replaceChildren();
+    addLineRow();
+  }
+
+  function updateCreditNoteMode(): void {
+    const isCredit = creditNoteCheck.checked;
+    el('#form-title').textContent = isCredit
+      ? 'Registrer leverandørkreditnota'
+      : 'Registrer leverandørfaktura';
+    el('#submit-invoice-btn').textContent = isCredit
+      ? 'Registrer kreditnota'
+      : 'Registrer leverandørfaktura';
+    show(el('#credit-note-hint'), isCredit);
+    for (const select of linesContainer.querySelectorAll<HTMLSelectElement>('.line-type')) {
+      populateLineTypeSelect(select);
+      const row = select.closest('.line-row');
+      const taxSelect = row?.querySelector<HTMLSelectElement>('.line-tax') ?? null;
+      if (taxSelect !== null) syncLineTax(select, taxSelect);
+    }
+  }
+
+  function renderInvoiceCard(invoice: SupplierInvoice): HTMLElement {
+    const card = node('article', undefined, 'inv-card');
+
+    const top = node('div', undefined, 'inv-top');
+    const left = node('div');
+    const titleRow = node('div', undefined, 'inv-title-row');
+    const title = node('span', `${invoice.supplier_name} · nr. ${invoice.invoice_number}`, 'inv-title');
+    const stateBadge = node('span', supplierStateLabel(invoice.payment_state), 'badge');
+    stateBadge.dataset.tone = supplierStateTone(invoice.payment_state);
+    titleRow.append(title, stateBadge);
+    if (invoice.is_credit_note) {
+      const cnBadge = node('span', 'Kreditnota', 'badge');
+      cnBadge.dataset.tone = 'muted';
+      titleRow.append(cnBadge);
+    }
+
+    const metaParts = [
+      `Fakturadato ${isoDate(invoice.invoice_date)}`,
+      `Forfall ${isoDate(invoice.due_date)}`,
+      `Bilag ${invoice.voucher_no}`,
+    ];
+    if (invoice.payment_reference) metaParts.push(`KID ${invoice.payment_reference}`);
+    if (invoice.supplier_bank_account) {
+      metaParts.push(`Konto ${kontonummer(invoice.supplier_bank_account)}`);
+    }
+    left.append(titleRow, node('p', metaParts.join(' · '), 'inv-meta'));
+
+    const right = node('div', undefined, 'inv-amounts');
+    const signPrefix = invoice.is_credit_note ? '−' : '';
+    const mainAmount =
+      invoice.payment_state === 'reversert'
+        ? kroner('0.00')
+        : `${signPrefix}${kroner(invoice.outstanding)}`;
+    const mainLabel =
+      invoice.payment_state === 'betalt'
+        ? `Betalt ${signPrefix}${kroner(invoice.gross_amount)}`
+        : invoice.payment_state === 'reversert'
+          ? 'Reversert'
+          : `Gjenstår ${mainAmount}`;
+    right.append(
+      node('div', mainLabel, 'inv-outstanding'),
+      node(
+        'div',
+        `Fakturabeløp ${signPrefix}${kroner(invoice.gross_amount)}` +
+          (invoice.paid_amount !== '0.00' ? ` · Betalt ${kroner(invoice.paid_amount)}` : ''),
+        'inv-sub-amount',
+      ),
+    );
+    top.append(left, right);
+    card.append(top);
+
+    const details = node('div', undefined, 'inv-details');
+    if (invoice.lines.length > 0) {
+      const linesList = node('ul', undefined, 'inv-lines-list');
+      for (const line of invoice.lines) {
+        const label = line.type_label ?? line.account_description;
+        const vatPart = line.tax_code ? ` (mva-kode ${line.tax_code})` : '';
+        linesList.append(
+          node(
+            'li',
+            `${label} ${line.account_number}: ${kroner(line.gross_amount)}${vatPart}`,
+            'muted',
+          ),
+        );
+      }
+      details.append(linesList);
+    }
+
+    if (invoice.payments.length > 0) {
+      const payList = node('ul', undefined, 'inv-payments-list');
+      for (const pay of invoice.payments) {
+        payList.append(
+          node(
+            'li',
+            `${invoice.is_credit_note ? 'Tilbakebetalt' : 'Betalt'} ${isoDate(pay.paid_on)}: ` +
+              `${kroner(pay.amount)} (bilag ${pay.voucher_no}, konto ${pay.payment_account})`,
+          ),
+        );
+      }
+      details.append(payList);
+    }
+
+    if (invoice.attachments.length > 0) {
+      const filesList = node('ul', undefined, 'inv-files-list');
+      for (const att of invoice.attachments) {
+        const li = node('li');
+        const link = node('a', `${att.filename} (${fileSize(att.byte_size)})`);
+        link.href = documentUrl(selskap.id, att.id);
+        link.target = '_blank';
+        link.rel = 'noopener';
+        li.append(link);
+        filesList.append(li);
+      }
+      details.append(filesList);
+    }
+    card.append(details);
+
+    if (mayWrite()) {
+      const actions = node('div', undefined, 'inv-actions');
+      let payForm: HTMLFormElement | null = null;
+
+      if (canPaySupplierInvoice(invoice)) {
+        const payToggle = node(
+          'button',
+          invoice.is_credit_note ? 'Registrer tilbakebetaling' : 'Registrer betaling',
+          'btn btn-primary btn-small',
+        );
+        payToggle.type = 'button';
+
+        payForm = node('form', undefined, 'pay-form');
+        payForm.noValidate = true;
+        payForm.hidden = true;
+
+        const dateField = node('label', undefined, 'field');
+        const dateInput = node('input');
+        dateInput.type = 'date';
+        dateInput.value = todayIso();
+        dateInput.required = true;
+        dateField.append(node('span', 'Betalingsdato'), dateInput);
+
+        const amountField = node('label', undefined, 'field');
+        const amountInput = node('input');
+        amountInput.type = 'text';
+        amountInput.inputMode = 'decimal';
+        amountInput.value = invoice.outstanding.replace('.', ',');
+        amountInput.required = true;
+        amountField.append(node('span', 'Beløp (NOK)'), amountInput);
+
+        const methodField = node('label', undefined, 'field');
+        const methodSelect = node('select');
+        const bankOpt = node('option', 'Bank (1920)');
+        bankOpt.value = 'bank';
+        const cashOpt = node('option', 'Kontant (1900)');
+        cashOpt.value = 'kontant';
+        methodSelect.append(bankOpt, cashOpt);
+        methodField.append(node('span', 'Betalt via'), methodSelect);
+
+        const paySubmit = node('button', 'Bokfør betaling', 'btn btn-primary btn-small');
+        paySubmit.type = 'submit';
+        const payStatus = node('p', undefined, 'status');
+        payStatus.hidden = true;
+
+        payForm.append(dateField, amountField, methodField, paySubmit, payStatus);
+
+        payToggle.addEventListener('click', () => {
+          if (payForm !== null) payForm.hidden = !payForm.hidden;
+        });
+
+        payForm.addEventListener('submit', (event) => {
+          event.preventDefault();
+          const cleaned = amountInput.value.trim().replace(/\s+/g, '').replace(',', '.');
+          if (!dateInput.value || !cleaned) {
+            setStatus(payStatus, 'Oppgi både betalingsdato og beløp.');
+            return;
+          }
+          paySubmit.disabled = true;
+          clearStatus(payStatus);
+          void registerSupplierPayment(selskap.id, invoice.id, {
+            paid_on: dateInput.value,
+            amount: cleaned,
+            payment_method: methodSelect.value as 'bank' | 'kontant',
+          })
+            .then(async () => {
+              await refreshList();
+            })
+            .catch((error: unknown) => {
+              paySubmit.disabled = false;
+              setStatus(
+                payStatus,
+                error instanceof ApiError ? error.message : 'Vi fikk ikke registrert betalingen.',
+              );
+            });
+        });
+
+        actions.append(payToggle);
+      }
+
+      const attachLabel = node('label', undefined, 'btn btn-ghost btn-small attach-label');
+      attachLabel.append('Legg ved bilag');
+      const attachInput = node('input', undefined, 'attach-input');
+      attachInput.type = 'file';
+      attachInput.accept = '.pdf,image/*';
+      attachInput.addEventListener('change', () => {
+        const file = attachInput.files?.[0];
+        if (!file) return;
+        clearStatus(listStatus);
+        void attachSupplierInvoiceDocument(selskap.id, invoice.id, file)
+          .then(async () => {
+            setStatus(listStatus, `La ved ${file.name} på leverandørfaktura ${invoice.invoice_number}.`, 'ok');
+            await refreshList();
+          })
+          .catch((error: unknown) => {
+            setStatus(
+              listStatus,
+              error instanceof ApiError ? error.message : 'Vi fikk ikke lagt ved filen.',
+            );
+          });
+      });
+      attachLabel.append(attachInput);
+      actions.append(attachLabel);
+
+      if (canReverseSupplierInvoice(invoice)) {
+        const revBtn = node('button', 'Reverser', 'btn btn-ghost btn-small');
+        revBtn.type = 'button';
+        revBtn.addEventListener('click', () => {
+          const ok = window.confirm(
+            `Reversere leverandørfaktura nr. ${invoice.invoice_number} fra ${invoice.supplier_name}?\n\n` +
+              'Det føres et motbilag i samme periode, og opprinnelig bilag blir liggende i regnskapet.',
+          );
+          if (!ok) return;
+          revBtn.disabled = true;
+          clearStatus(listStatus);
+          void reverseSupplierInvoice(selskap.id, invoice.id)
+            .then(async () => {
+              setStatus(listStatus, `Leverandørfaktura nr. ${invoice.invoice_number} er reversert.`, 'ok');
+              await refreshList();
+            })
+            .catch((error: unknown) => {
+              revBtn.disabled = false;
+              setStatus(
+                listStatus,
+                error instanceof ApiError ? error.message : 'Vi fikk ikke reversert leverandørfakturaen.',
+              );
+            });
+        });
+        actions.append(revBtn);
+      }
+
+      card.append(actions);
+      if (payForm !== null) card.append(payForm);
+    }
+
+    return card;
+  }
+
+  function updateTabButtons(): void {
+    for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-status-tab]')) {
+      const active = btn.dataset.statusTab === activeFilter;
+      btn.classList.toggle('btn-primary', active);
+      btn.classList.toggle('btn-ghost', !active);
+    }
+  }
+
+  async function refreshList(): Promise<void> {
+    const selectedParty = supplierFilter.value ? Number(supplierFilter.value) : null;
+    try {
+      const data = await listSupplierInvoices(selskap.id, activeFilter, selectedParty);
+      el('#summary-unpaid-total').textContent = kroner(data.unpaid_total);
+      el('#summary-unpaid-count').textContent =
+        `${data.unpaid_count} ${data.unpaid_count === 1 ? 'åpen faktura' : 'åpne fakturaer'}`;
+      el('#summary-overdue-total').textContent = kroner(data.overdue_total);
+      el('#summary-overdue-count').textContent =
+        `${data.overdue_count} ${data.overdue_count === 1 ? 'forfalt faktura' : 'forfalte fakturaer'}`;
+
+      const host = el('#invoice-list');
+      host.replaceChildren(...data.items.map(renderInvoiceCard));
+      show(el('#invoice-empty'), data.items.length === 0);
+    } catch (error: unknown) {
+      setStatus(
+        listStatus,
+        error instanceof ApiError ? error.message : 'Vi fikk ikke hentet leverandørfakturaene.',
+      );
+    }
+  }
+
+  function wireControls(): void {
+    creditNoteCheck.addEventListener('change', updateCreditNoteMode);
+    el<HTMLButtonElement>('#add-line-btn').addEventListener('click', addLineRow);
+
+    const quickPanel = el('#new-supplier-panel');
+    const quickStatus = el<HTMLParagraphElement>('#quick-supplier-status');
+    el<HTMLButtonElement>('#new-supplier-toggle').addEventListener('click', () => {
+      show(quickPanel, quickPanel.hidden);
+      clearStatus(quickStatus);
+    });
+    el<HTMLButtonElement>('#quick-supplier-cancel').addEventListener('click', () => {
+      show(quickPanel, false);
+      clearStatus(quickStatus);
+    });
+    el<HTMLButtonElement>('#quick-supplier-save').addEventListener('click', () => {
+      const name = el<HTMLInputElement>('#quick-supplier-name').value.trim();
+      const orgnrRaw = el<HTMLInputElement>('#quick-supplier-orgnr').value.replace(/\s+/g, '');
+      if (!name) {
+        setStatus(quickStatus, 'Skriv inn navnet på leverandøren.');
+        return;
+      }
+      const saveBtn = el<HTMLButtonElement>('#quick-supplier-save');
+      saveBtn.disabled = true;
+      clearStatus(quickStatus);
+      void createParty(selskap.id, {
+        party_type: 'leverandor',
+        name,
+        orgnr: orgnrRaw || null,
+      })
+        .then((created) => {
+          suppliers = [...suppliers, created].sort((a, b) => a.name.localeCompare(b.name, 'nb'));
+          populateSupplierSelects(created.id);
+          el<HTMLInputElement>('#quick-supplier-name').value = '';
+          el<HTMLInputElement>('#quick-supplier-orgnr').value = '';
+          show(quickPanel, false);
+        })
+        .catch((error: unknown) => {
+          setStatus(
+            quickStatus,
+            error instanceof ApiError ? error.message : 'Vi fikk ikke opprettet leverandøren.',
+          );
+        })
+        .finally(() => {
+          saveBtn.disabled = false;
+        });
+    });
+
+    const form = el<HTMLFormElement>('#supplier-invoice-form');
+    const submitBtn = el<HTMLButtonElement>('#submit-invoice-btn');
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      clearStatus(formStatus);
+
+      const partyRaw = partySelect.value;
+      const invoiceNumber = el<HTMLInputElement>('#invoice-number').value.trim();
+      const invoiceDate = el<HTMLInputElement>('#invoice-date').value;
+      const dueDate = el<HTMLInputElement>('#due-date').value;
+      if (!partyRaw) {
+        setStatus(formStatus, 'Velg en leverandør før du registrerer fakturaen.');
+        return;
+      }
+      if (!invoiceNumber || !invoiceDate || !dueDate) {
+        setStatus(formStatus, 'Fyll ut fakturanummer, fakturadato og forfallsdato.');
+        return;
+      }
+
+      const linePayloads: SupplierInvoiceLinePayload[] = [];
+      for (const row of linesContainer.querySelectorAll<HTMLElement>('.line-row')) {
+        const typeCode = row.querySelector<HTMLSelectElement>('.line-type')?.value ?? '';
+        const taxCode = row.querySelector<HTMLSelectElement>('.line-tax')?.value || null;
+        const rawAmount =
+          row.querySelector<HTMLInputElement>('.line-amount')?.value.trim().replace(/\s+/g, '').replace(',', '.') ?? '';
+        const lineDesc = row.querySelector<HTMLInputElement>('.line-desc')?.value.trim() || null;
+        if (!typeCode || !rawAmount) {
+          setStatus(formStatus, 'Hver linje må ha både kostnadskategori og beløp.');
+          return;
+        }
+        linePayloads.push({
+          type_code: typeCode,
+          gross_amount: rawAmount,
+          tax_code: taxCode,
+          description: lineDesc,
+        });
+      }
+      if (linePayloads.length === 0) {
+        setStatus(formStatus, 'Legg til minst en kostnadslinje.');
+        return;
+      }
+
+      submitBtn.disabled = true;
+      const files = Array.from(el<HTMLInputElement>('#bilag-files').files ?? []);
+
+      void createSupplierInvoice(selskap.id, {
+        party_id: Number(partyRaw),
+        invoice_number: invoiceNumber,
+        invoice_date: invoiceDate,
+        due_date: dueDate,
+        payment_reference: el<HTMLInputElement>('#payment-reference').value.trim() || null,
+        supplier_bank_account: el<HTMLInputElement>('#supplier-bank-account').value.trim() || null,
+        is_credit_note: creditNoteCheck.checked,
+        description: el<HTMLInputElement>('#invoice-description').value.trim() || null,
+        lines: linePayloads,
+      })
+        .then(async (created) => {
+          for (const file of files) {
+            await attachSupplierInvoiceDocument(selskap.id, created.id, file);
+          }
+          resetForm();
+          setStatus(
+            formStatus,
+            `Registrerte ${created.is_credit_note ? 'leverandørkreditnota' : 'leverandørfaktura'} nr. ${created.invoice_number} (bilag ${created.voucher_no}).`,
+            'ok',
+          );
+          await refreshList();
+        })
+        .catch((error: unknown) => {
+          setStatus(
+            formStatus,
+            error instanceof ApiError
+              ? error.message
+              : 'Vi fikk ikke registrert leverandørfakturaen.',
+          );
+        })
+        .finally(() => {
+          submitBtn.disabled = false;
+        });
+    });
+
+    for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-status-tab]')) {
+      btn.addEventListener('click', () => {
+        activeFilter = (btn.dataset.statusTab as SupplierInvoiceFilter) || 'ubetalt';
+        updateTabButtons();
+        clearStatus(listStatus);
+        void refreshList();
+      });
+    }
+
+    supplierFilter.addEventListener('change', () => {
+      clearStatus(listStatus);
+      void refreshList();
+    });
+  }
+
+  async function init(): Promise<void> {
+    const session = await loadSession();
+    if (session === null) {
+      redirectToLogin();
+      return;
+    }
+    try {
+      const companies = await loadCompanies();
+      if (companies.length === 0) {
+        window.location.href = '/nytt-selskap/';
+        return;
+      }
+      const current = currentCompany(companies);
+      if (current === undefined) return;
+      selskap = current;
+      el('#orgnr').textContent = `${selskap.name} · Org.nr. ${orgnummer(selskap.orgnr)}`;
+
+      const [cat, allParties] = await Promise.all([
+        getCompanyCatalogue(selskap.id),
+        listParties(selskap.id),
+      ]);
+      catalogue = cat;
+      suppliers = allParties
+        .filter((p) => p.party_type === 'leverandor')
+        .sort((a, b) => a.name.localeCompare(b.name, 'nb'));
+
+      populateSupplierSelects();
+      show(el('#readonly'), !mayWrite());
+      show(el('#form-card'), mayWrite());
+      if (mayWrite()) {
+        resetForm();
+      }
+      wireControls();
+      updateTabButtons();
+      await refreshList();
+      show(el('#content'), true);
+    } catch (error: unknown) {
+      setStatus(
+        pageStatus,
+        error instanceof ApiError ? error.message : 'Vi fikk ikke lastet siden.',
+      );
+    } finally {
+      show(el('#loading'), false);
+    }
+  }
+
+  void init();
+</script>

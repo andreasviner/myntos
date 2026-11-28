@@ -11,11 +11,14 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 from lxml import etree
+from sqlalchemy import update
 
 from myntos.api.v1 import aarsregnskap as aarsregnskap_api
 from myntos.api.v1 import systembruker as systembruker_api
+from myntos.api.v1.saft_innlesing import get_import_sessions
 from myntos.core.clock import utc_now
 from myntos.core.config import get_settings
+from myntos.domain.ledger.models import Company
 from myntos.integrations.altinn import instances as altinn_instances
 from myntos.integrations.altinn import systemuser
 from myntos.integrations.altinn import tokens as altinn_tokens
@@ -51,6 +54,20 @@ class _StubMaskinporten:
         return "mp-token-stub"
 
 
+def _verify_company(client: TestClient, company_id: int) -> None:
+    sessions = client.app.dependency_overrides[get_import_sessions]()  # type: ignore[attr-defined]
+
+    async def mark() -> None:
+        async with sessions() as db:
+            await db.execute(
+                update(Company).where(Company.id == company_id).values(verified_at=utc_now())
+            )
+            await db.commit()
+
+    assert client.portal is not None
+    client.portal.call(mark)
+
+
 def _create_closed_as(client: TestClient, year: int = 2025) -> dict[str, Any]:
     """Create an AS, book an opening balance + income/cost in ``year``, and close ``year``."""
     reg = register(client)
@@ -71,6 +88,7 @@ def _create_closed_as(client: TestClient, year: int = 2025) -> dict[str, Any]:
     assert made.status_code == 201, made.text
     company: dict[str, Any] = made.json()
     cid = company["id"]
+    _verify_company(client, cid)
 
     # Opening balance: 30 000 bank / 30 000 share capital
     ib = write(

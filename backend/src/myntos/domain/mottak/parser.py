@@ -20,27 +20,33 @@ import hashlib
 import re
 from dataclasses import dataclass
 from email.message import Message
-from email.utils import parseaddr
+from email.utils import getaddresses, parseaddr
 
 from myntos.domain.bilag import service as bilag_service
 from myntos.domain.bilag.errors import DocumentTooLargeError, UnsupportedDocumentError
+from myntos.domain.mottak import address as address_rules
 from myntos.domain.mottak.errors import InvalidInboundEmailError
 
 # Cloudflare Email Routing caps raw messages at 25 MiB; give 1 MiB framing room.
 MAX_RAW_EMAIL_BYTES = 26 * 1024 * 1024
 MAX_ATTACHMENTS_PER_EMAIL = 10
+MAX_MIME_PARTS = 100
+MAX_TOTAL_ATTACHMENT_BYTES = 30 * 1024 * 1024
 MAX_BODY_EXCERPT_CHARS = 1000
 _INLINE_TRACKING_PIXEL_MAX_BYTES = 4096
 
 _WHITESPACE_RUN = re.compile(r"[ \t\r\n]+")
-_AUTH_TOKEN = re.compile(
-    r"\b(spf|dkim|dmarc)\s*=\s*(pass|fail|softfail|neutral|none|permerror|temperror|bestguesspass)\b",
+_RESINFO_RE = re.compile(
+    r"^\s*(spf|dkim|dmarc)(?:/\d+)?\s*=\s*"
+    r"(pass|fail|softfail|neutral|none|permerror|temperror|policy|bestguesspass)"
+    r"(?:\b(.*))?$",
+    re.IGNORECASE | re.DOTALL,
+)
+_DKIM_HEADER_D_RE = re.compile(
+    r'(?:^|\s)header\.d\s*=\s*"?([A-Za-z0-9._@-]+)"?',
     re.IGNORECASE,
 )
-_RECEIVED_SPF = re.compile(
-    r"^\s*(pass|fail|softfail|neutral|none|permerror|temperror)\b",
-    re.IGNORECASE,
-)
+_FAIL_RESULTS = frozenset({"fail", "softfail"})
 _SAFE_FILENAME = re.compile(r"[^A-Za-z0-9æøåÆØÅ._ -]+")
 _EXT_BY_TYPE: dict[str, str] = {
     "application/pdf": "pdf",
@@ -75,6 +81,8 @@ class ParsedEmail:
     dmarc_result: str | None
     attachments: tuple[ParsedAttachment, ...]
     skipped_attachments: int
+    dkim_aligned: bool = False
+    has_header_from: bool = True
 
 
 def _clean_single_line(value: str | None, *, limit: int) -> str:
@@ -92,34 +100,160 @@ def _extract_address(header_value: str | None) -> tuple[str | None, str]:
     return name, addr
 
 
-def _parse_auth_results(msg: Message) -> tuple[str | None, str | None, str | None]:
-    """Read SPF/DKIM/DMARC from the top-most Authentication-Results headers."""
+def _extract_single_from_header(msg: Message) -> tuple[str | None, str, bool]:
+    """Extract a single ``From`` address, rejecting multiple headers or addresses."""
+    raw_headers = msg.get_all("From", ())
+    if not raw_headers:
+        return None, "", False
+    if len(raw_headers) > 1:
+        raise InvalidInboundEmailError("e-posten har flere From-headere")
+    parsed_addrs = getaddresses([str(h) for h in raw_headers])
+    if len(parsed_addrs) != 1:
+        raise InvalidInboundEmailError("e-posten må ha nøyaktig én avsenderadresse i From-headeren")
+    raw_name, raw_addr = parsed_addrs[0]
+    addr = raw_addr.strip().lower()[:320]
+    if not addr or "@" not in addr:
+        raise InvalidInboundEmailError("ugyldig avsenderadresse i From-headeren")
+    name = _clean_single_line(raw_name, limit=255) or None
+    return name, addr, True
+
+
+def _strip_rfc5322_comments(text: str) -> str:
+    """Remove RFC 5322 ``(...)`` comments (supporting nesting) outside quoted strings."""
+    out: list[str] = []
+    depth = 0
+    in_quotes = False
+    escaped = False
+    for ch in text:
+        if escaped:
+            if depth == 0:
+                out.append(ch)
+            escaped = False
+            continue
+        if ch == "\\":
+            escaped = True
+            if depth == 0:
+                out.append(ch)
+            continue
+        if in_quotes:
+            if ch == '"':
+                in_quotes = False
+            if depth == 0:
+                out.append(ch)
+            continue
+        if ch == '"' and depth == 0:
+            in_quotes = True
+            out.append(ch)
+            continue
+        if ch == "(":
+            depth += 1
+            if depth == 1:
+                out.append(" ")
+            continue
+        if ch == ")" and depth > 0:
+            depth -= 1
+            continue
+        if depth == 0:
+            out.append(ch)
+    return "".join(out)
+
+
+def _split_unquoted_semicolons(text: str) -> list[str]:
+    """Split ``text`` on ``;`` outside double-quoted strings."""
+    segments: list[str] = []
+    buf: list[str] = []
+    in_quotes = False
+    escaped = False
+    for ch in text:
+        if escaped:
+            buf.append(ch)
+            escaped = False
+            continue
+        if ch == "\\":
+            buf.append(ch)
+            escaped = True
+            continue
+        if ch == '"':
+            in_quotes = not in_quotes
+            buf.append(ch)
+            continue
+        if ch == ";" and not in_quotes:
+            segments.append("".join(buf))
+            buf = []
+            continue
+        buf.append(ch)
+    segments.append("".join(buf))
+    return segments
+
+
+def _parse_auth_results(
+    msg: Message, *, from_domain: str | None = None
+) -> tuple[str | None, str | None, str | None, bool]:
+    """Parse SPF/DKIM/DMARC strictly from the single outermost ``Authentication-Results`` header.
+
+    Never reads inner ``Authentication-Results`` headers or ``Received-SPF``
+    (which an attacker can prepend before the message reaches Cloudflare),
+    strips RFC 5322 comments, skips the ``authserv-id`` token, and matches only
+    structured ``; method=result`` entries per RFC 8601.
+    """
+    headers = msg.get_all("Authentication-Results", ())
+    if not headers:
+        return None, None, None, False
+
+    outermost = _strip_rfc5322_comments(str(headers[0]))
+    segments = _split_unquoted_semicolons(outermost)
+    if len(segments) < 2:
+        return None, None, None, False
+
     found: dict[str, str] = {}
-    for header in msg.get_all("Authentication-Results", ()):
-        text = str(header)
-        for match in _AUTH_TOKEN.finditer(text):
-            mechanism = match.group(1).lower()
-            result = match.group(2).lower()
-            if result == "bestguesspass":
-                result = "pass"
-            # First (outermost MTA) result wins; inner spoofed headers are ignored.
-            found.setdefault(mechanism, result)
-        if len(found) == 3:
-            break
+    dkim_aligned = False
+    target_domain = (from_domain or "").strip().lower().rstrip(".")
 
-    if "spf" not in found:
-        for header in msg.get_all("Received-SPF", ()):
-            spf_match = _RECEIVED_SPF.match(str(header))
-            if spf_match is not None:
-                found["spf"] = spf_match.group(1).lower()
-                break
+    # Index 0 is authserv-id; resinfo entries begin at index 1.
+    for segment in segments[1:]:
+        match = _RESINFO_RE.match(segment)
+        if match is None:
+            continue
+        mechanism = match.group(1).lower()
+        result = match.group(2).lower()
+        propspec = match.group(3) or ""
+        if result == "bestguesspass":
+            result = "pass"
 
-    return found.get("spf"), found.get("dkim"), found.get("dmarc")
+        # Fail-closed when multiple entries appear for the same mechanism.
+        existing = found.get(mechanism)
+        if existing is None or (result in _FAIL_RESULTS and existing not in _FAIL_RESULTS):
+            found[mechanism] = result
+
+        if mechanism == "dkim" and result == "pass" and target_domain:
+            d_match = _DKIM_HEADER_D_RE.search(propspec)
+            if d_match is not None:
+                signing_domain = d_match.group(1).strip().lstrip("@").rstrip(".").lower()
+                if signing_domain == target_domain:
+                    dkim_aligned = True
+
+    if found.get("dkim") in _FAIL_RESULTS:
+        dkim_aligned = False
+
+    return found.get("spf"), found.get("dkim"), found.get("dmarc"), dkim_aligned
 
 
-def _extract_body_excerpt(msg: Message) -> str | None:
+def _bounded_parts(msg: Message) -> list[Message]:
+    """Walk MIME parts up to ``MAX_MIME_PARTS``, rejecting malformed/deep trees."""
+    parts: list[Message] = []
+    try:
+        for part in msg.walk():
+            parts.append(part)
+            if len(parts) > MAX_MIME_PARTS:
+                raise InvalidInboundEmailError("e-posten inneholder for mange MIME-deler")
+    except RecursionError as error:
+        raise InvalidInboundEmailError("e-posten har for dyp MIME-struktur") from error
+    return parts
+
+
+def _extract_body_excerpt(parts: list[Message]) -> str | None:
     """Return up to 1000 chars of the first plain-text body part, never HTML."""
-    for part in msg.walk():
+    for part in parts:
         if part.is_multipart():
             continue
         if part.get_content_type().lower() != "text/plain":
@@ -160,9 +294,10 @@ class _CandidatePart:
     is_inline_cid: bool
 
 
-def _collect_candidate_parts(msg: Message) -> list[_CandidatePart]:
+def _collect_candidate_parts(parts: list[Message]) -> list[_CandidatePart]:
     candidates: list[_CandidatePart] = []
-    for part in msg.walk():
+    total_decoded_bytes = 0
+    for part in parts:
         if part.is_multipart():
             continue
         ctype = part.get_content_type().lower()
@@ -174,6 +309,11 @@ def _collect_candidate_parts(msg: Message) -> list[_CandidatePart]:
         payload = part.get_payload(decode=True)
         if not isinstance(payload, bytes) or not payload:
             continue
+        total_decoded_bytes += len(payload)
+        if total_decoded_bytes > MAX_TOTAL_ATTACHMENT_BYTES:
+            raise InvalidInboundEmailError(
+                "vedleggene i e-posten overskrider maks samlet størrelse"
+            )
         is_inline_cid = disposition != "attachment" and bool(part.get("Content-ID"))
         candidates.append(
             _CandidatePart(
@@ -204,10 +344,13 @@ def parse_inbound_email(raw_mime: bytes, *, envelope_from: str) -> ParsedEmail:
     if len(raw_mime) > MAX_RAW_EMAIL_BYTES:
         raise InvalidInboundEmailError("e-posten overskrider maksgrensen på 26 MB")
 
-    msg = email.message_from_bytes(raw_mime, policy=email.policy.default)
+    try:
+        msg = email.message_from_bytes(raw_mime, policy=email.policy.default)
+    except RecursionError as error:
+        raise InvalidInboundEmailError("e-posten har for dyp MIME-struktur") from error
 
     _, env_addr = _extract_address(envelope_from)
-    sender_name, header_from = _extract_address(msg.get("From"))
+    sender_name, header_from, has_header_from = _extract_single_from_header(msg)
     sender_email = header_from or env_addr
     if not sender_email:
         raise InvalidInboundEmailError("e-posten mangler avsenderadresse")
@@ -223,12 +366,14 @@ def parse_inbound_email(raw_mime: bytes, *, envelope_from: str) -> ParsedEmail:
         message_id = f"<sha256:{digest}@myntos.local>"
 
     subject = _clean_single_line(msg.get("Subject"), limit=500)
-    body_excerpt = _extract_body_excerpt(msg)
-    spf, dkim, dmarc = _parse_auth_results(msg)
+    parts = _bounded_parts(msg)
+    body_excerpt = _extract_body_excerpt(parts)
+    from_domain = address_rules.email_domain(sender_email)
+    spf, dkim, dmarc, dkim_aligned = _parse_auth_results(msg, from_domain=from_domain)
 
     attachments: list[ParsedAttachment] = []
     skipped = 0
-    for candidate in _collect_candidate_parts(msg):
+    for candidate in _collect_candidate_parts(parts):
         if len(attachments) >= MAX_ATTACHMENTS_PER_EMAIL:
             skipped += 1
             continue
@@ -263,4 +408,6 @@ def parse_inbound_email(raw_mime: bytes, *, envelope_from: str) -> ParsedEmail:
         dmarc_result=dmarc,
         attachments=tuple(attachments),
         skipped_attachments=skipped,
+        dkim_aligned=dkim_aligned,
+        has_header_from=has_header_from,
     )

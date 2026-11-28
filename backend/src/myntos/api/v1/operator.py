@@ -1,9 +1,11 @@
-"""The operator's page, ``/drift/``: every stranger's feedback, and the server's failures.
+"""The operator's page, ``/drift/``: deployment statistics, every stranger's feedback,
+and the server's failures.
 
-Four routes, all behind the operator key (:func:`myntos.api.deps.require_operator`)
+Five routes, all behind the operator key (:func:`myntos.api.deps.require_operator`)
 and none reachable with a person's session or an agent's key. What they show
-belongs to no company: the words strangers sent through the feedback box, and
-what failed on the server, recorded without anybody's data
+belongs to no company: aggregate usage counts across the deployment (naming no
+company, person or amount), the words strangers sent through the feedback box,
+and what failed on the server, recorded without anybody's data
 (:mod:`myntos.domain.server_errors`). See docs/operator.md.
 
 What they may change is chosen for a key that has leaked. The status of a
@@ -27,6 +29,7 @@ from myntos.api.deps import DbSession, require_operator
 from myntos.core.clock import as_utc
 from myntos.domain.feedback import service as feedback
 from myntos.domain.feedback.models import Feedback, FeedbackKind, FeedbackSource, FeedbackStatus
+from myntos.domain.operator import stats as operator_stats
 from myntos.domain.server_errors import service as server_errors
 from myntos.domain.server_errors.models import ServerError
 from myntos.domain.server_errors.service import ServerErrorStatus
@@ -93,6 +96,90 @@ class ServerErrorView(BaseModel):
 
 class ServerErrorStatusChange(BaseModel):
     status: ServerErrorStatus
+
+
+class OperatorCompanyStats(BaseModel):
+    active: int = Field(description="Open companies (not closed/deleted).")
+    verified: int = Field(description="Open companies whose ownership is confirmed via Altinn.")
+    with_books: int = Field(
+        description="Open companies that have at least one posted voucher in their ledger."
+    )
+    closed: int = Field(
+        description="Closed companies kept locked for five-year statutory retention."
+    )
+    users: int = Field(description="Active user accounts (not deleted tombstones).")
+
+
+class OperatorTierStats(BaseModel):
+    code: str = Field(
+        description="Tier code: `free`, or a KI plan code (`start`, `pluss`, `pro`, or retired)."
+    )
+    name: str = Field(description="Display name in Norwegian: «Gratis», «KI Start», etc.")
+    companies: int = Field(description="Open companies currently on this tier.")
+    canceling: int = Field(
+        description="Of those companies, how many have a monthly subscription ending at period end."
+    )
+
+
+class OperatorInvoiceStats(BaseModel):
+    issued: int = Field(description="Total issued sales invoices (faktura, status utstedt).")
+    credit_notes: int = Field(description="Total issued credit notes (kreditnota, status utstedt).")
+    drafts: int = Field(description="Unissued invoice and credit note drafts currently saved.")
+    issued_last_30_days: int = Field(description="Sales invoices issued in the last 30 days.")
+
+
+class OperatorEhfStats(BaseModel):
+    sent: int = Field(
+        description="Outbound EHF transmissions accepted by Peppol (delivered + pending)."
+    )
+    delivered: int = Field(
+        description="Outbound EHF transmissions acknowledged as delivered by the recipient AP."
+    )
+    pending: int = Field(
+        description="Outbound EHF transmissions queued at Ademico and awaiting delivery."
+    )
+    failed: int = Field(description="Failed outbound EHF transmission attempts.")
+    sent_last_30_days: int = Field(
+        description="Outbound EHF transmissions (delivered + pending) sent in the last 30 days."
+    )
+    received: int = Field(description="Incoming EHF documents received over Peppol.")
+    companies_sending: int = Field(
+        description="Open companies registered and verified to send EHF over Peppol."
+    )
+    companies_receiving: int = Field(
+        description="Open companies published in ELMA/Peppol to receive supplier EHF."
+    )
+
+
+class OperatorActivityStats(BaseModel):
+    vouchers: int = Field(description="Total posted ledger vouchers across the deployment.")
+    bilag: int = Field(description="Total archived bilag files across the deployment.")
+    mva_filings: int = Field(description="MVA-meldinger filed from Myntos (sendt or mottatt).")
+    skattemelding_filings: int = Field(
+        description="Skattemeldinger filed from Myntos (sendt, hos_revisor or mottatt)."
+    )
+    aksjonaer_filings: int = Field(
+        description="Aksjonærregisteroppgaver (RF-1086) confirmed from Myntos."
+    )
+    aarsregnskap_filings: int = Field(
+        description="Årsregnskap (RR-0002) signed or received from Myntos."
+    )
+
+
+class OperatorStatsView(BaseModel):
+    """Aggregate usage counts across the deployment. Names no company and no person."""
+
+    generated_at: datetime
+    companies: OperatorCompanyStats
+    tiers: list[OperatorTierStats] = Field(
+        description=(
+            "Open companies grouped by current KI tier. Sums to `companies.active`: an active "
+            "monthly subscription outranks a legacy running one-off period."
+        )
+    )
+    invoices: OperatorInvoiceStats
+    ehf: OperatorEhfStats
+    activity: OperatorActivityStats
 
 
 def _feedback_view(item: Feedback) -> OperatorFeedback:
@@ -204,3 +291,64 @@ async def set_server_error_status(
     row = await server_errors.get(db, number)
     server_errors.set_status(row, body.status)
     return _error_view(row)
+
+
+@router.get("/statistikk")
+async def get_operator_stats(db: DbSession) -> OperatorStatsView:
+    """Aggregate deployment statistics: companies, KI tiers, invoices, EHF and filings.
+
+    Operator key only (``Authorization: Bearer myntos_op_…``); no session or
+    agent key opens it. Returns deployment-wide counts only — never a company
+    name, organisation number, person or monetary amount.
+
+    Open companies (``closed_at IS NULL``) are grouped across ``free``
+    («Gratis») and every active KI plan (monthly subscriptions outrank legacy
+    one-off months), so the tier counts always sum to ``companies.active``.
+
+    Refusals: 404 ``operator_page_off`` when this deployment has no operator
+    key; 401 ``not_the_operator`` for a missing or wrong one.
+    """
+    summary = await operator_stats.collect_stats(db)
+    return OperatorStatsView(
+        generated_at=as_utc(summary.generated_at),
+        companies=OperatorCompanyStats(
+            active=summary.companies.active,
+            verified=summary.companies.verified,
+            with_books=summary.companies.with_books,
+            closed=summary.companies.closed,
+            users=summary.companies.users,
+        ),
+        tiers=[
+            OperatorTierStats(
+                code=tier.code,
+                name=tier.name,
+                companies=tier.companies,
+                canceling=tier.canceling,
+            )
+            for tier in summary.tiers
+        ],
+        invoices=OperatorInvoiceStats(
+            issued=summary.invoices.issued,
+            credit_notes=summary.invoices.credit_notes,
+            drafts=summary.invoices.drafts,
+            issued_last_30_days=summary.invoices.issued_last_30_days,
+        ),
+        ehf=OperatorEhfStats(
+            sent=summary.ehf.sent,
+            delivered=summary.ehf.delivered,
+            pending=summary.ehf.pending,
+            failed=summary.ehf.failed,
+            sent_last_30_days=summary.ehf.sent_last_30_days,
+            received=summary.ehf.received,
+            companies_sending=summary.ehf.companies_sending,
+            companies_receiving=summary.ehf.companies_receiving,
+        ),
+        activity=OperatorActivityStats(
+            vouchers=summary.activity.vouchers,
+            bilag=summary.activity.bilag,
+            mva_filings=summary.activity.mva_filings,
+            skattemelding_filings=summary.activity.skattemelding_filings,
+            aksjonaer_filings=summary.activity.aksjonaer_filings,
+            aarsregnskap_filings=summary.activity.aarsregnskap_filings,
+        ),
+    )

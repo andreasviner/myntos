@@ -115,7 +115,7 @@ const structuredData = {
         `Myntos is free bookkeeping software for Norwegian companies, and will stay free, with public source code. Its AI, run by Løynd inside the EEA, reads receipts and drafts invoices for every company at no cost; optional monthly AI plans from ${(KI_PLANS[0]?.priceExclVat ?? '0').replace(/\.00$/, '')} NOK excluding VAT add larger models. It records payments with their receipts, issues invoices and sends and receives EHF e-invoices over Peppol, calculates value-added tax and makes the VAT return for each period, files tax returns (skattemelding with næringsspesifikasjon) for both aksjeselskap (AS) and enkeltpersonforetak (ENK), shareholder register returns (RF-1086), and annual accounts (årsregnskap, RR-0002) through Altinn, reconciles bank statements and exports SAF-T Financial. Not built yet: payroll and the a-melding, and a direct bank connection.`,
       featureList: [
         'Double-entry bookkeeping with a receipt archive',
-        'Sales invoices checked against bokføringsforskriften § 5-1, with the EHF file made at issue',
+        'Sales invoices checked against bokføringsforskriften § 5-1, with EHF sending and receiving over Peppol and customer payment tracking',
         'VAT codes with date-dependent rates and the MVA-melding per period',
         'Tax return (skattemelding with næringsspesifikasjon) for aksjeselskap (AS) and enkeltpersonforetak (ENK), checked by Skatteetaten and filed through Altinn',
         'Shareholder register (aksjeeierbok) and RF-1086 return filed via Altinn 3 systembruker',
@@ -280,7 +280,11 @@ const gettingStarted = [
     <meta name="twitter:title" content={title} />
     <meta name="twitter:description" content={description} />
     <meta name="twitter:image" content={OG_IMAGE.url} />
-    <script type="application/ld+json" is:inline set:html={JSON.stringify(structuredData)} />
+    <script
+      type="application/ld+json"
+      is:inline
+      set:html={JSON.stringify(structuredData).replace(/</g, '\\u003c')}
+    />
     {/*
       The SVG is what modern browsers use, and it carries its own
       prefers-color-scheme query, so the mark inverts with the browser chrome

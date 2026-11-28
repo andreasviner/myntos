@@ -11,6 +11,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.core.clock import utc_now
@@ -19,6 +20,8 @@ from myntos.domain.identity.models import CompanyMembership, User
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.models import Company, Transaction
 from myntos.domain.ledger.service import PaymentMethod
+from myntos.domain.leverandor import service as leverandor_service
+from myntos.domain.leverandor.service import SupplierInvoiceLineInput
 from myntos.domain.mottak import address as address_rules
 from myntos.domain.mottak import parser as email_parser
 from myntos.domain.mottak.allocation import ensure_inbox_address as ensure_inbox_address
@@ -27,6 +30,7 @@ from myntos.domain.mottak.errors import (
     InvalidAllowedSenderError,
     MailDocumentAlreadyBookedError,
     MailDocumentDismissedError,
+    MailDocumentInvalidError,
     MailDocumentNotFoundError,
 )
 from myntos.domain.mottak.models import (
@@ -119,11 +123,41 @@ async def verified_member_emails(db: AsyncSession, *, company_id: int) -> frozen
         .join(CompanyMembership, CompanyMembership.user_id == User.id)
         .where(
             CompanyMembership.company_id == company_id,
+            User.is_active.is_(True),
             User.email.is_not(None),
             User.email_verified_at.is_not(None),
         )
     )
     return frozenset(str(addr).strip().lower() for addr in rows if addr)
+
+
+def has_positive_sender_auth(
+    *,
+    sender_email: str,
+    envelope_from: str,
+    spf_result: str | None,
+    dkim_result: str | None,
+    dmarc_result: str | None,
+    dkim_aligned: bool = False,
+) -> bool:
+    """Whether the message carries positive, domain-aligned sender authentication.
+
+    Fail-closed: missing, ``none``, or ``neutral`` results never count as passed.
+    Requires either ``dmarc=pass`` (with no SPF/DKIM failure), or when DMARC is
+    absent/``none``, domain alignment between ``From`` and SMTP ``MAIL FROM``
+    combined with ``spf=pass`` (or domain-aligned ``dkim=pass``).
+    """
+    if dmarc_result == "fail" or spf_result in ("fail", "softfail") or dkim_result == "fail":
+        return False
+    if dmarc_result == "pass":
+        return True
+    if dmarc_result not in (None, "none"):
+        return False
+    from_domain = address_rules.email_domain(sender_email.strip().lower())
+    env_domain = address_rules.email_domain(envelope_from.strip().lower())
+    if not (from_domain and env_domain and from_domain == env_domain):
+        return False
+    return spf_result == "pass" or (dkim_result == "pass" and dkim_aligned)
 
 
 def evaluate_sender_trust(
@@ -136,6 +170,7 @@ def evaluate_sender_trust(
     dmarc_result: str | None,
     member_emails: frozenset[str],
     allowed_senders: Sequence[str],
+    dkim_aligned: bool = False,
 ) -> SenderAssessment:
     """Classify sender trustworthiness and list concrete Norwegian security warnings."""
     normalised_from = sender_email.strip().lower()
@@ -148,17 +183,17 @@ def evaluate_sender_trust(
     if dmarc_result == "fail":
         auth_failed = True
         warnings.append(
-            "DMARC feilet — e-posten kan være sendt av noen som utgir seg for å være avsenderen"
+            "DMARC feilet: e-posten kan være sendt av noen som utgir seg for å være avsenderen"
         )
     if spf_result in ("fail", "softfail"):
         if spf_result == "fail":
             auth_failed = True
         warnings.append(
-            f"SPF-sjekk ga «{spf_result}» — avsenderserveren er ikke godkjent for avsenderdomenet"
+            f"SPF-sjekk ga «{spf_result}»: avsenderserveren er ikke godkjent for avsenderdomenet"
         )
     if dkim_result == "fail":
         auth_failed = True
-        warnings.append("DKIM-signatur feilet — innholdet eller avsenderen kan være endret")
+        warnings.append("DKIM-signatur feilet: innholdet eller avsenderen kan være endret")
 
     from_domain = address_rules.email_domain(normalised_from)
     env_domain = address_rules.email_domain(normalised_env)
@@ -177,18 +212,44 @@ def evaluate_sender_trust(
             f"Svaradresse (Reply-To: {normalised_reply}) går til et annet domene enn avsenderen"
         )
 
+    positive_auth = has_positive_sender_auth(
+        sender_email=normalised_from,
+        envelope_from=normalised_env,
+        spf_result=spf_result,
+        dkim_result=dkim_result,
+        dmarc_result=dmarc_result,
+        dkim_aligned=dkim_aligned,
+    )
+
     is_member = normalised_from in member_emails
     is_allowed = address_rules.sender_matches_allowlist(normalised_from, allowed_senders)
 
     if auth_failed or warnings:
         return SenderAssessment(trust=SenderTrust.ADVARSEL, warnings=tuple(warnings))
+    if not positive_auth:
+        missing_auth_warning = (
+            "Avsenderen kunne ikke bekreftes med SPF eller DMARC. "
+            "Kontroller faktura og kontonummer nøye før du betaler."
+        )
+        if is_member or is_allowed:
+            return SenderAssessment(
+                trust=SenderTrust.ADVARSEL,
+                warnings=(missing_auth_warning,),
+            )
+        return SenderAssessment(
+            trust=SenderTrust.UKJENT,
+            warnings=(
+                "Ukjent avsender: kontroller faktura og kontonummer nøye før du betaler",
+                missing_auth_warning,
+            ),
+        )
     if is_member:
         return SenderAssessment(trust=SenderTrust.EGEN_BRUKER, warnings=())
     if is_allowed:
         return SenderAssessment(trust=SenderTrust.GODKJENT, warnings=())
     return SenderAssessment(
         trust=SenderTrust.UKJENT,
-        warnings=("Ukjent avsender — kontroller faktura og kontonummer nøye før du betaler",),
+        warnings=("Ukjent avsender: kontroller faktura og kontonummer nøye før du betaler",),
     )
 
 
@@ -237,17 +298,22 @@ async def ingest_inbound_email(
 
     parsed = email_parser.parse_inbound_email(raw_mime, envelope_from=envelope_from)
 
-    # Strict allowlist policy: reject unknown or spoofed senders BEFORE writing
-    # anything to storage or database.
+    # Strict allowlist policy: reject unknown, unauthenticated, or misaligned
+    # senders BEFORE writing anything to storage or database.
     if inbox.sender_policy is SenderPolicy.KUN_GODKJENTE:
         members = await verified_member_emails(db, company_id=company.id)
         allowed = parse_allowed_senders(inbox.allowed_senders_json)
         sender = parsed.sender_email.lower()
         recognised = sender in members or address_rules.sender_matches_allowlist(sender, allowed)
-        auth_bad = parsed.dmarc_result == "fail" or (
-            parsed.spf_result == "fail" and parsed.dkim_result != "pass"
+        auth_ok = parsed.has_header_from and has_positive_sender_auth(
+            sender_email=parsed.sender_email,
+            envelope_from=parsed.envelope_from,
+            spf_result=parsed.spf_result,
+            dkim_result=parsed.dkim_result,
+            dmarc_result=parsed.dmarc_result,
+            dkim_aligned=parsed.dkim_aligned,
         )
-        if not recognised or auth_bad:
+        if not recognised or not auth_ok:
             logger.info(
                 "Rejected inbound email for company %s under strict sender policy",
                 company.id,
@@ -304,7 +370,14 @@ async def ingest_inbound_email(
             status=MailDocumentStatus.NY,
             received_at=now,
         )
-        db.add(doc)
+        try:
+            async with db.begin_nested():
+                db.add(doc)
+                await db.flush()
+        except IntegrityError:
+            # Concurrent duplicate delivery of (company_id, message_id, attachment_index):
+            # treat idempotently instead of failing with HTTP 500.
+            continue
         stored += 1
 
     await db.flush()
@@ -411,6 +484,12 @@ async def book_mail_document(
     party_id: int | None = None,
     account_number: str | None = None,
     dimension_value_ids: Sequence[int] = (),
+    as_supplier_invoice: bool = False,
+    invoice_number: str | None = None,
+    due_date: date | None = None,
+    payment_reference: str | None = None,
+    supplier_bank_account: str | None = None,
+    is_credit_note: bool = False,
     created_by_user_id: int | None = None,
     created_via_agent_key_id: int | None = None,
 ) -> tuple[IncomingMailDocument, Transaction]:
@@ -435,20 +514,57 @@ async def book_mail_document(
     fallback_text = doc.subject or doc.filename or doc.sender_email
     text = (description or fallback_text).strip()[:255]
 
-    voucher = await ledger_service.record_cash_flow(
-        db,
-        company=company,
-        type_code=type_code,
-        occurred_on=occurred_on,
-        gross_amount=gross_amount,
-        description=text,
-        tax_code=tax_code,
-        payment_method=payment_method,
-        party_pk=party_id,
-        created_by_user_id=created_by_user_id,
-        account_number=account_number,
-        dimension_value_ids=dimension_value_ids,
-    )
+    if as_supplier_invoice:
+        if party_id is None:
+            raise MailDocumentInvalidError(
+                "velg en leverandør for å bokføre som ubetalt leverandørfaktura"
+            )
+        cleaned_number = (invoice_number or "").strip()
+        if not cleaned_number:
+            raise MailDocumentInvalidError(
+                "oppgi fakturanummer for å bokføre som ubetalt leverandørfaktura"
+            )
+        resolved_due_date = due_date or occurred_on
+        supplier_invoice = await leverandor_service.register_supplier_invoice(
+            db,
+            company=company,
+            party_id=party_id,
+            invoice_number=cleaned_number,
+            invoice_date=occurred_on,
+            due_date=resolved_due_date,
+            lines=[
+                SupplierInvoiceLineInput(
+                    type_code=type_code,
+                    gross_amount=gross_amount,
+                    tax_code=tax_code,
+                    account_number=account_number,
+                    description=text,
+                    dimension_value_ids=tuple(dimension_value_ids),
+                )
+            ],
+            description=text,
+            payment_reference=payment_reference,
+            supplier_bank_account=supplier_bank_account,
+            currency="NOK",
+            is_credit_note=is_credit_note,
+            created_by_user_id=created_by_user_id,
+        )
+        voucher = supplier_invoice.transaction
+    else:
+        voucher = await ledger_service.record_cash_flow(
+            db,
+            company=company,
+            type_code=type_code,
+            occurred_on=occurred_on,
+            gross_amount=gross_amount,
+            description=text,
+            tax_code=tax_code,
+            payment_method=payment_method,
+            party_pk=party_id,
+            created_by_user_id=created_by_user_id,
+            account_number=account_number,
+            dimension_value_ids=dimension_value_ids,
+        )
     if created_via_agent_key_id is not None:
         voucher.created_via_agent_key_id = created_via_agent_key_id
 

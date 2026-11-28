@@ -50,12 +50,14 @@ from myntos.api.deps import (
     key_send,
     key_write,
 )
+from myntos.api.files import file_response
 from myntos.api.v1.saft_innlesing import get_import_sessions
 from myntos.core.config import get_settings
 from myntos.domain.faktura.models import DocumentType
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.identity.errors import NotForIntegrationKeysError
 from myntos.domain.ledger.service import PaymentMethod
+from myntos.domain.leverandor import service as leverandor_service
 from myntos.domain.peppol import incoming_pdf, ubl_reader
 from myntos.domain.peppol import service as peppol_service
 from myntos.domain.peppol.errors import (
@@ -171,6 +173,7 @@ class IncomingInvoiceSummaryResponse(BaseModel):
     seller_bank_account: str | None
     status: IncomingStatus
     voucher_id: int | None
+    supplier_invoice_id: int | None = None
     has_embedded_pdf: bool
     received_at: datetime
     booked_at: datetime | None
@@ -213,6 +216,13 @@ class BookIncomingRequest(BaseModel):
     create_supplier: bool = True
     account_number: str | None = Field(default=None, max_length=32)
     dimension_value_ids: list[int] = Field(default_factory=list, max_length=9)
+    # Book onto 2400 Leverandørgjeld as an unpaid supplier invoice instead of a
+    # paid cash-flow entry against 1920/1900. Due date, KID and bank account
+    # default to what the EHF carries.
+    as_supplier_invoice: bool = False
+    due_date: date | None = None
+    payment_reference: str | None = Field(default=None, max_length=64)
+    supplier_bank_account: str | None = Field(default=None, max_length=32)
 
 
 def transmission_response(transmission: PeppolTransmission) -> TransmissionResponse:
@@ -257,6 +267,7 @@ def _incoming_summary(
     *,
     vat_registered: bool,
     supplier_by_orgnr: dict[str, int],
+    supplier_invoice_by_voucher: dict[int, int] | None = None,
 ) -> IncomingInvoiceSummaryResponse:
     return IncomingInvoiceSummaryResponse(
         id=doc.id,
@@ -275,6 +286,11 @@ def _incoming_summary(
         seller_bank_account=doc.seller_bank_account,
         status=doc.status,
         voucher_id=doc.voucher_id,
+        supplier_invoice_id=(
+            (supplier_invoice_by_voucher or {}).get(doc.voucher_id)
+            if doc.voucher_id is not None
+            else None
+        ),
         has_embedded_pdf=doc.has_embedded_pdf,
         received_at=doc.received_at,
         booked_at=doc.booked_at,
@@ -291,9 +307,13 @@ def _incoming_detail(
     *,
     vat_registered: bool,
     supplier_by_orgnr: dict[str, int],
+    supplier_invoice_by_voucher: dict[int, int] | None = None,
 ) -> IncomingInvoiceDetailResponse:
     summary = _incoming_summary(
-        doc, vat_registered=vat_registered, supplier_by_orgnr=supplier_by_orgnr
+        doc,
+        vat_registered=vat_registered,
+        supplier_by_orgnr=supplier_by_orgnr,
+        supplier_invoice_by_voucher=supplier_invoice_by_voucher,
     )
     try:
         raw_lines = json.loads(doc.lines_json)
@@ -721,7 +741,10 @@ async def ademico_webhook(request: Request, sessions: SyncSessions) -> Response:
 # --- Incoming EHF invoices & credit notes -----------------------------------------
 
 
-@router.post("/companies/{company_id}/peppol/synkroniser", openapi_extra=KEY_READ)
+@router.post(
+    "/companies/{company_id}/peppol/synkroniser",
+    openapi_extra=key_write("synkronisere e-fakturaer fra Peppol"),
+)
 async def sync_peppol(context: CurrentCompany, sessions: SyncSessions) -> SyncResponse:
     """Check the access point now for delivery updates and incoming EHF invoices.
 
@@ -730,14 +753,16 @@ async def sync_peppol(context: CurrentCompany, sessions: SyncSessions) -> SyncRe
     rarely needed. Call it when a user or agent expects a supplier invoice that
     has not appeared, or wants to be sure the inbox is complete before booking.
     Stores nothing that was not already delivered to Ademico, and never posts
-    to the ledger. Answers with counts for this company only. 503
+    to the ledger. Serialized with a short cooldown between runs so repeated
+    calls do not hammer Ademico. Answers with counts for this company only.
+    Needs ``ledger:write`` (agent keys need ``write``). 503
     ``peppol_not_available`` when no access point is configured; 502
     ``access_point_unavailable`` when Ademico cannot be reached.
     """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
     _require_access_point()
     try:
-        summary = await peppol_sync.sync_once(sessions)
+        summary = await peppol_sync.sync_once(sessions, respect_cooldown=True)
     except ademico.AdemicoError as error:
         raise AccessPointUnavailableError(_UNAVAILABLE) from error
     return SyncResponse(
@@ -771,11 +796,17 @@ async def list_incoming_ehf(
         company=context.company,
         orgnrs=[doc.seller_orgnr for doc in items if doc.seller_orgnr],
     )
+    ap_links = await leverandor_service.supplier_invoice_ids_by_voucher(
+        db,
+        company=context.company,
+        voucher_pks=[doc.voucher_id for doc in items if doc.voucher_id is not None],
+    )
     return [
         _incoming_summary(
             doc,
             vat_registered=context.company.vat_registered,
             supplier_by_orgnr=suppliers,
+            supplier_invoice_by_voucher=ap_links,
         )
         for doc in items
     ]
@@ -799,10 +830,16 @@ async def get_incoming_ehf(
         company=context.company,
         orgnrs=[doc.seller_orgnr] if doc.seller_orgnr else [],
     )
+    ap_links = await leverandor_service.supplier_invoice_ids_by_voucher(
+        db,
+        company=context.company,
+        voucher_pks=[doc.voucher_id] if doc.voucher_id is not None else [],
+    )
     return _incoming_detail(
         doc,
         vat_registered=context.company.vat_registered,
         supplier_by_orgnr=suppliers,
+        supplier_invoice_by_voucher=ap_links,
     )
 
 
@@ -817,10 +854,12 @@ async def download_incoming_ehf_xml(
         "ehf-kreditnota" if doc.document_type is IncomingDocumentType.KREDITNOTA else "ehf-faktura"
     )
     stem = _SAFE_XML_FILENAME.sub("-", doc.invoice_number.strip()).strip("-")[:60] or str(doc.id)
-    return Response(
-        content=doc.ehf_xml.encode("utf-8"),
+    return file_response(
+        doc.ehf_xml.encode("utf-8"),
         media_type="application/xml; charset=utf-8",
-        headers={"Content-Disposition": f'attachment; filename="{kind}-{stem}.xml"'},
+        filename=f"{kind}-{stem}.xml",
+        disposition="attachment",
+        fallback=f"{kind}-{doc.id}.xml",
     )
 
 
@@ -837,10 +876,12 @@ async def download_incoming_ehf_pdf(
     require_permission(context.membership.role, Permission.LEDGER_READ)
     doc = await peppol_service.get_incoming(db, company=context.company, incoming_id=incoming_id)
     pdf_bytes, filename = incoming_pdf.pdf_for(doc)
-    return Response(
-        content=pdf_bytes,
+    return file_response(
+        pdf_bytes,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'inline; filename="{filename}"'},
+        filename=filename,
+        disposition="attachment",
+        fallback=f"ehf-{doc.id}.pdf",
     )
 
 
@@ -859,10 +900,15 @@ async def book_incoming_ehf(
 ) -> IncomingInvoiceDetailResponse:
     """Book a received EHF invoice or credit note into the ledger as a posted voucher.
 
-    Posts an immutable double-entry voucher (same rules as ``POST …/cashflow``),
-    automatically files the readable PDF (the supplier's embedded PDF or Myntos's
-    rendered summary) into the append-only bilag archive attached to that voucher,
-    and marks the incoming EHF ``bokfort`` with its ``voucher_id``.
+    Posts an immutable double-entry voucher: either already paid against
+    1920/1900 (default, same rules as ``POST …/cashflow``), or when
+    ``as_supplier_invoice=true`` as an unpaid supplier invoice (or credit note)
+    onto 2400 Leverandørgjeld in journal ``KJOP`` with due date, KID and
+    supplier bank account pre-filled from the EHF. Automatically files the
+    readable PDF (the supplier's embedded PDF or Myntos's rendered summary)
+    into the append-only bilag archive attached to that voucher, and marks the
+    incoming EHF ``bokfort`` with its ``voucher_id`` (and
+    ``supplier_invoice_id`` when booked onto 2400).
 
     Irreversible once posted (needs ``post`` scope for keys; may answer 202
     ``approval_pending``). For NOK invoices, ``gross_amount`` may be omitted to
@@ -888,6 +934,10 @@ async def book_incoming_ehf(
         create_supplier=payload.create_supplier,
         account_number=payload.account_number,
         dimension_value_ids=payload.dimension_value_ids,
+        as_supplier_invoice=payload.as_supplier_invoice,
+        due_date=payload.due_date,
+        payment_reference=payload.payment_reference,
+        supplier_bank_account=payload.supplier_bank_account,
         created_by_user_id=user.id,
         created_via_agent_key_id=context.agent_key.id if context.agent_key is not None else None,
     )
@@ -896,10 +946,16 @@ async def book_incoming_ehf(
         company=context.company,
         orgnrs=[doc.seller_orgnr] if doc.seller_orgnr else [],
     )
+    ap_links = await leverandor_service.supplier_invoice_ids_by_voucher(
+        db,
+        company=context.company,
+        voucher_pks=[doc.voucher_id] if doc.voucher_id is not None else [],
+    )
     return _incoming_detail(
         doc,
         vat_registered=context.company.vat_registered,
         supplier_by_orgnr=suppliers,
+        supplier_invoice_by_voucher=ap_links,
     )
 
 

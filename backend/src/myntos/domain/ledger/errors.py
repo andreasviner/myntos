@@ -219,3 +219,7 @@ class SegmentNotEnabledError(LedgerError):
     Refused rather than switching the add-on on, because one entry must not
     change what every colleague sees: see :mod:`myntos.domain.ledger.landbruk`.
     """
+
+
+class InvalidReportPeriodError(LedgerError):
+    """The requested report date range is malformed (for instance fra > til or half-specified)."""

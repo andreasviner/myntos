@@ -46,9 +46,11 @@ import argparse
 import asyncio
 import enum
 import logging
+import time
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from weakref import WeakKeyDictionary
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -473,22 +475,64 @@ async def _sweep_pending(sessions: async_sessionmaker[AsyncSession], tally: _Tal
             tally.deliveries[company_id] += 1
 
 
-async def sync_once(sessions: async_sessionmaker[AsyncSession]) -> SyncSummary:
-    """Drain the queue, then check Ademico's own lists for anything no push brought."""
+_SYNC_COOLDOWN_SECONDS = 30.0
+_sync_locks: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = WeakKeyDictionary()
+_last_sync_completed_at: float | None = None
+
+
+def _monotonic() -> float:
+    """Monotonic clock seam so tests can exercise sync cooldown deterministically."""
+    return time.monotonic()
+
+
+def _sync_lock() -> asyncio.Lock:
+    loop = asyncio.get_running_loop()
+    lock = _sync_locks.get(loop)
+    if lock is None:
+        lock = asyncio.Lock()
+        _sync_locks[loop] = lock
+    return lock
+
+
+def reset_sync_throttle() -> None:
+    """Clear the in-process Peppol sync cooldown (for tests)."""
+    global _last_sync_completed_at
+    _last_sync_completed_at = None
+
+
+async def sync_once(
+    sessions: async_sessionmaker[AsyncSession], *, respect_cooldown: bool = False
+) -> SyncSummary:
+    """Drain the queue, then check Ademico's own lists for anything no push brought.
+
+    Serialized by an in-process single-flight lock so concurrent callers do not
+    fan out duplicate sweeps to Ademico. When ``respect_cooldown`` is True (for
+    user/API-triggered syncs), calls within 30 seconds of a completed sync
+    return an empty :class:`SyncSummary` immediately.
+    """
+    global _last_sync_completed_at
     if not ademico.is_configured():
         return SyncSummary()
-    tally = _Tally()
-    await _drain_queue(sessions, tally)
-    await _sweep_received(sessions, tally)
-    await _sweep_pending(sessions, tally)
-    return SyncSummary(
-        received=sum(tally.received.values()),
-        deliveries_updated=sum(tally.deliveries.values()),
-        consumed=tally.consumed,
-        skipped=tally.skipped,
-        received_by_company=dict(tally.received),
-        deliveries_updated_by_company=dict(tally.deliveries),
-    )
+    async with _sync_lock():
+        if (
+            respect_cooldown
+            and _last_sync_completed_at is not None
+            and (_monotonic() - _last_sync_completed_at) < _SYNC_COOLDOWN_SECONDS
+        ):
+            return SyncSummary()
+        tally = _Tally()
+        await _drain_queue(sessions, tally)
+        await _sweep_received(sessions, tally)
+        await _sweep_pending(sessions, tally)
+        _last_sync_completed_at = _monotonic()
+        return SyncSummary(
+            received=sum(tally.received.values()),
+            deliveries_updated=sum(tally.deliveries.values()),
+            consumed=tally.consumed,
+            skipped=tally.skipped,
+            received_by_company=dict(tally.received),
+            deliveries_updated_by_company=dict(tally.deliveries),
+        )
 
 
 async def sweep_and_report(sessions: async_sessionmaker[AsyncSession]) -> None:
@@ -497,8 +541,14 @@ async def sweep_and_report(sessions: async_sessionmaker[AsyncSession]) -> None:
         return
     try:
         summary = await sync_once(sessions)
-    except ademico.AdemicoError:
-        logger.exception("Peppol sweep could not reach Ademico")
+    except ademico.AdemicoError as error:
+        if error.logged:
+            # The underlying Ademico transport/HTTP failure was already logged
+            # at ERROR inside ademico.py; keep sweep context at WARNING so one
+            # unreachable call never produces two duplicate rows on /drift/.
+            logger.warning("Peppol sweep stopped after Ademico error")
+        else:
+            logger.exception("Peppol sweep could not reach Ademico")
         return
     except Exception:
         logger.exception("Unexpected error during Peppol sweep")

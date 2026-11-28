@@ -44,6 +44,8 @@ from enum import StrEnum
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from myntos.domain.ledger.chart import OPENING_JOURNAL_ID
+from myntos.domain.ledger.errors import InvalidReportPeriodError
 from myntos.domain.ledger.models import (
     Account,
     AccountType,
@@ -182,6 +184,18 @@ class YearFigures:
     start_date: date
     end_date: date
     closed: bool
+    voucher_count: int
+    last_entry: date | None
+    result_lines: list[Line]
+    balance_lines: list[Line]
+
+
+@dataclass(frozen=True)
+class PeriodFigures:
+    """Resultatregnskap for [start_date, end_date] and balanse as of end_date."""
+
+    start_date: date
+    end_date: date
     voucher_count: int
     last_entry: date | None
     result_lines: list[Line]
@@ -416,3 +430,126 @@ async def every_year(db: AsyncSession, *, company: Company) -> list[YearFigures]
             )
         )
     return figures
+
+
+async def for_period(
+    db: AsyncSession,
+    *,
+    company: Company,
+    start_date: date,
+    end_date: date,
+) -> PeriodFigures:
+    """Resultatregnskap for ``[start_date, end_date]`` and balanse as of ``end_date``.
+
+    Result lines sum posted income and cost lines dated within the period
+    (excluding the ``IB`` opening journal, which holds balance-sheet carry-in
+    rather than period revenue or cost). Disposition accounts (88-89) are not
+    in ``_RESULT_LAYOUT`` so closing a year does not turn its profit transfer
+    into a cost.
+
+    Balance lines sum every posted line up to and including ``end_date``. Every
+    cumulative result and disposition account balance up to ``end_date`` that
+    has not been moved to equity by an ``AVS`` closing voucher is shown on
+    «Udisponert resultat» under equity, so ``Sum eiendeler`` always equals
+    ``Sum egenkapital og gjeld`` for any cutoff date.
+    """
+    if start_date > end_date:
+        raise InvalidReportPeriodError("fra-dato kan ikke være etter til-dato")
+
+    accounts = {
+        account.id: account
+        for account in await db.scalars(select(Account).where(Account.company_id == company.id))
+    }
+
+    period_movements: dict[int, Decimal] = {}
+    for account_id, debit, credit in await db.execute(
+        select(
+            TransactionLine.account_id,
+            func.coalesce(func.sum(TransactionLine.debit), 0),
+            func.coalesce(func.sum(TransactionLine.credit), 0),
+        )
+        .join(Transaction, Transaction.id == TransactionLine.transaction_pk)
+        .join(Journal, Journal.id == Transaction.journal_id)
+        .where(
+            Journal.company_id == company.id,
+            Transaction.posted_at.is_not(None),
+            Journal.journal_id != OPENING_JOURNAL_ID,
+            Transaction.transaction_date >= start_date,
+            Transaction.transaction_date <= end_date,
+        )
+        .group_by(TransactionLine.account_id)
+    ):
+        period_movements[account_id] = Decimal(str(debit)) - Decimal(str(credit))
+
+    cumulative_movements: dict[int, Decimal] = {}
+    for account_id, debit, credit in await db.execute(
+        select(
+            TransactionLine.account_id,
+            func.coalesce(func.sum(TransactionLine.debit), 0),
+            func.coalesce(func.sum(TransactionLine.credit), 0),
+        )
+        .join(Transaction, Transaction.id == TransactionLine.transaction_pk)
+        .join(Journal, Journal.id == Transaction.journal_id)
+        .where(
+            Journal.company_id == company.id,
+            Transaction.posted_at.is_not(None),
+            Transaction.transaction_date <= end_date,
+        )
+        .group_by(TransactionLine.account_id)
+    ):
+        cumulative_movements[account_id] = Decimal(str(debit)) - Decimal(str(credit))
+
+    count_raw, last_entry = (
+        await db.execute(
+            select(func.count(Transaction.id), func.max(Transaction.transaction_date))
+            .join(Journal, Journal.id == Transaction.journal_id)
+            .where(
+                Journal.company_id == company.id,
+                Transaction.posted_at.is_not(None),
+                Transaction.transaction_date >= start_date,
+                Transaction.transaction_date <= end_date,
+            )
+        )
+    ).one()
+
+    result_groups: dict[str, list[AccountFigure]] = defaultdict(list)
+    for account_id, net in period_movements.items():
+        if net == ZERO:
+            continue
+        account = accounts[account_id]
+        group = group_of(account.account_number, account.account_type)
+        if _is_result(group) and group.side is not Side.DISPOSITION:
+            result_groups[group.key].append(
+                AccountFigure(account.account_number, account.description, _signed(group, net))
+            )
+
+    balance_groups: dict[str, list[AccountFigure]] = defaultdict(list)
+    undisposed = ZERO
+    for account_id, net in cumulative_movements.items():
+        account = accounts[account_id]
+        group = group_of(account.account_number, account.account_type)
+        if _is_result(group):
+            undisposed -= net
+        elif net != ZERO:
+            balance_groups[group.key].append(
+                AccountFigure(account.account_number, account.description, _signed(group, net))
+            )
+
+    shown_result = set(result_groups)
+    shown_balance = set(balance_groups)
+    if undisposed != ZERO:
+        shown_balance.add(_UNDISPOSED.key)
+
+    return PeriodFigures(
+        start_date=start_date,
+        end_date=end_date,
+        voucher_count=int(count_raw or 0),
+        last_entry=last_entry,
+        result_lines=_lay_out(_RESULT_LAYOUT, result_groups, shown_result),
+        balance_lines=_lay_out(
+            _BALANCE_LAYOUT,
+            balance_groups,
+            shown_balance,
+            {_UNDISPOSED.key: undisposed},
+        ),
+    )

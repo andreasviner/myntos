@@ -1095,7 +1095,7 @@ def resume_in_background(
     factory: Callable[[], Sessions],
     storage: Callable[[], DocumentStorage],
     working: Callable[[], WorkingStore],
-) -> None:
+) -> asyncio.Task[None]:
     """Schedule :func:`resume` without holding up startup."""
 
     async def run() -> None:
@@ -1107,6 +1107,7 @@ def resume_in_background(
     task = asyncio.get_running_loop().create_task(run())
     _resumed.add(task)
     task.add_done_callback(_resumed.discard)
+    return task
 
 
 async def sweep(sessions: Sessions, working: WorkingStore) -> int:

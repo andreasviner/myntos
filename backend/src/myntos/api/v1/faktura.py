@@ -52,6 +52,7 @@ from myntos.api.deps import (
     key_post,
     key_write,
 )
+from myntos.api.files import file_response
 from myntos.api.v1.ki import ki_request
 from myntos.api.v1.peppol import TransmissionResponse, transmission_response
 from myntos.core.clock import utc_now
@@ -990,7 +991,6 @@ async def draft_faktura_lines(
             logger.error(
                 "Løynd did not answer invoice lines request (%s)",
                 type(error).__name__,
-                exc_info=error,
                 extra={ROUTE_ATTRIBUTE: "POST /api/v1/companies/{company_id}/faktura/linjeforslag"},
             )
         await ki.finish(db)
@@ -1280,12 +1280,12 @@ async def download_ehf(document_id: int, context: CurrentCompany, db: DbSession)
             "fakturaen er ikke utstedt ennå, så det finnes ingen elektronisk faktura"
         )
     kind = "kreditnota" if document.is_credit_note else "faktura"
-    return Response(
-        content=document.ehf_xml,
+    return file_response(
+        document.ehf_xml,
         media_type="application/xml",
-        headers={
-            "Content-Disposition": (f'attachment; filename="{kind}-{document.document_number}.xml"')
-        },
+        filename=f"{kind}-{document.document_number}.xml",
+        disposition="attachment",
+        fallback=f"{kind}.xml",
     )
 
 
@@ -1305,10 +1305,10 @@ async def download_pdf(document_id: int, context: CurrentCompany, db: DbSession)
     document = await faktura_service.get_document(
         db, company=context.company, document_pk=document_id
     )
-    return Response(
-        content=faktura_pdf.render(document),
+    return file_response(
+        faktura_pdf.render(document),
         media_type="application/pdf",
-        headers={
-            "Content-Disposition": f'attachment; filename="{faktura_pdf.filename_for(document)}"'
-        },
+        filename=faktura_pdf.filename_for(document),
+        disposition="attachment",
+        fallback="faktura.pdf",
     )

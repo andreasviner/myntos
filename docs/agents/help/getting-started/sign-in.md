@@ -28,6 +28,11 @@ says the password is wrong, and the answer is the right button, not a reset.
    Myntos offers are shown), and complete the login there.
 3. Or, under «eller med e-post», fill in «E-postadresse» and «Passord» and
    press «Logg inn».
+4. If two-factor authentication (2FA) is turned on for the account, a second
+   step opens asking for «Engangskode eller gjenopprettingskode». Type the
+   6-digit code from their authenticator app (or one of their unused single-use
+   recovery codes) and press «Bekreft kode». («Tilbake til innlogging» goes back
+   to step 3.)
 
 They come back to the page they were on their way to, or the front page.
 
@@ -36,7 +41,9 @@ They come back to the page they were on their way to, or the front page.
 | What they see | Why | What to do |
 | --- | --- | --- |
 | «feil e-postadresse eller passord» | The address has no account, the password is wrong, or the account has no password at all (made with Google, Microsoft or BankID). Myntos gives one answer for all three on purpose. | Try the provider buttons first. Otherwise use «Glemt passordet?» under the form: [Reset a forgotten password](https://myntos.no/llms/help/getting-started/reset-a-forgotten-password.md). |
-| «kontoen er midlertidig låst etter for mange forsøk» | Too many wrong passwords (ten) lock the account for 15 minutes. | Wait 15 minutes, or reset the password, which also lifts the lock. |
+| «kontoen er midlertidig låst etter for mange forsøk» | Too many wrong passwords or 2FA codes (ten) lock the account for 15 minutes. | Wait 15 minutes, or reset the password, which also lifts the lock. |
+| «feil engangskode eller gjenopprettingskode» | The 6-digit code was wrong or already used in this 30-second window, or the recovery code was already spent. | Wait for the next 6-digit code in the authenticator app (check that the phone's clock is automatic), or use an unused recovery code. |
+| «innloggingssteget er ugyldig eller utløpt. Logg inn på nytt med e-post og passord.» | The 5-minute 2FA window ran out, or five wrong codes were entered on the same challenge. | Enter e-mail and password again to start a fresh 2FA step. |
 | «Fyll inn både e-postadresse og passord.» | A field is empty. | Fill in both. |
 | An English message such as «value is not a valid email address: …» | The address is mistyped. The message comes from the server untranslated. | Correct the address. |
 | «Ingen Myntos-konto er koblet til denne BankID-en ennå. …», with links «Opprett en konto med BankID» and «Din konto» | BankID worked, but no Myntos account uses this BankID. Pressing a login button never creates a BankID account. | If they have an account, sign in with e-mail (or Google/Microsoft) and switch it to BankID: [Switch to BankID](https://myntos.no/llms/help/your-account/switch-to-bankid.md). Otherwise sign up: [Sign up with BankID](https://myntos.no/llms/help/getting-started/sign-up-with-bankid.md). |
@@ -72,3 +79,4 @@ They come back to the page they were on their way to, or the front page.
 
 - [Create a Myntos account](https://myntos.no/llms/help/getting-started/create-an-account.md)
 - [Reset a forgotten password](https://myntos.no/llms/help/getting-started/reset-a-forgotten-password.md)
+- [Turn on or manage two-factor authentication (2FA)](https://myntos.no/llms/help/your-account/turn-on-two-factor-authentication.md)

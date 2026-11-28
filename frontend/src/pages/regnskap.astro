@@ -4,12 +4,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
 <BaseLayout
   title="Regnskap | Myntos"
-  description="Resultatregnskap og balanse for hvert år i Myntos, side om side."
+  description="Resultatregnskap, balanse, saldobalanse, hovedbok, kunde- og leverandørspesifikasjon og mva-spesifikasjon med eksport til PDF og Excel (CSV)."
   width="wide"
 >
   <header class="page-head">
     <div>
-      <p class="eyebrow">Regnskap</p>
+      <p class="eyebrow">Regnskap og lovpålagte rapporter</p>
       {/* Selskapet er overskriften: tallene er ett regnskaps. */}
       <h1 data-session-company></h1>
       <p class="muted orgnr" id="orgnr"></p>
@@ -18,56 +18,419 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   </header>
 
   <p class="lead">
-    Resultatregnskapet og balansen for hvert år i Myntos, side om side, også årene som er hentet fra
-    et annet regnskapsprogram. Trykk på en linje for å se kontoene bak, og på et beløp for å se
-    bilagene.
+    Resultatregnskap og balanse, saldobalanse, hovedbok, kunde- og leverandørspesifikasjon og
+    mva-spesifikasjon (bokføringsloven § 5). Hver rapport kan lastes ned som PDF eller CSV for
+    Excel.
   </p>
 
-  <p class="status" id="page-status" hidden></p>
+  <p class="status" id="page-status" role="status" hidden></p>
   <div class="empty" id="loading">Henter …</div>
 
-  <div id="content" hidden>
-    <section class="card">
-      <h2 class="card-title">Resultatregnskap</h2>
-      <div class="table-scroll">
-        <table class="data report" id="result-table">
-          <thead></thead>
-          <tbody></tbody>
-        </table>
+  <div id="reports-shell" hidden>
+    {/* Faner for de fem lovpålagte rapportene. */}
+    <div class="report-tabs" role="tablist" aria-label="Regnskapsrapporter">
+      <button
+        type="button"
+        class="tab-btn"
+        role="tab"
+        id="tab-resultat-balanse"
+        aria-controls="panel-resultat-balanse"
+        aria-selected="true"
+        data-tab="resultat-balanse"
+      >
+        Resultat og balanse
+      </button>
+      <button
+        type="button"
+        class="tab-btn"
+        role="tab"
+        id="tab-saldobalanse"
+        aria-controls="panel-saldobalanse"
+        aria-selected="false"
+        data-tab="saldobalanse"
+      >
+        Saldobalanse
+      </button>
+      <button
+        type="button"
+        class="tab-btn"
+        role="tab"
+        id="tab-hovedbok"
+        aria-controls="panel-hovedbok"
+        aria-selected="false"
+        data-tab="hovedbok"
+      >
+        Hovedbok
+      </button>
+      <button
+        type="button"
+        class="tab-btn"
+        role="tab"
+        id="tab-reskontro"
+        aria-controls="panel-reskontro"
+        aria-selected="false"
+        data-tab="reskontro"
+      >
+        Kunde- og leverandørspesifikasjon
+      </button>
+      <button
+        type="button"
+        class="tab-btn"
+        role="tab"
+        id="tab-mva"
+        aria-controls="panel-mva"
+        aria-selected="false"
+        data-tab="mva"
+      >
+        MVA-spesifikasjon
+      </button>
+    </div>
+
+    {/* --- 1. Resultat og balanse -------------------------------------------- */}
+    <div
+      id="panel-resultat-balanse"
+      role="tabpanel"
+      aria-labelledby="tab-resultat-balanse"
+    >
+      <section class="card filter-card">
+        <div class="toolbar-top">
+          <div class="mode-switch" role="group" aria-label="Visningsmåte for resultat og balanse">
+            <button type="button" class="btn btn-small btn-primary" id="rb-mode-yearly">
+              År for år
+            </button>
+            <button type="button" class="btn btn-small btn-ghost" id="rb-mode-period">
+              Valgt periode
+            </button>
+          </div>
+          <div class="download-actions">
+            <a class="btn btn-ghost btn-small" id="rb-pdf" href="#">Last ned PDF</a>
+            <a class="btn btn-ghost btn-small" id="rb-csv" href="#">Last ned CSV</a>
+          </div>
+        </div>
+
+        <form class="filter-form" id="rb-period-form" hidden novalidate>
+          <div class="filter-row">
+            <label class="field" for="rb-fra">
+              <span>Fra dato</span>
+              <input type="date" id="rb-fra" required />
+            </label>
+            <label class="field" for="rb-til">
+              <span>Til dato</span>
+              <input type="date" id="rb-til" required />
+            </label>
+          </div>
+          <div class="actions">
+            <button type="submit" class="btn btn-primary btn-small" id="rb-submit">Vis</button>
+          </div>
+        </form>
+        <p class="status" id="rb-status" role="status" hidden></p>
+      </section>
+
+      <div id="rb-content" hidden>
+        <section class="card">
+          <h2 class="card-title" id="rb-result-title">Resultatregnskap</h2>
+          <p class="card-hint" id="rb-result-hint">
+            Trykk på en linje for å se kontoene bak, og på et beløp for å se bilagene.
+          </p>
+          <div class="table-scroll">
+            <table class="data report" id="result-table">
+              <thead></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="card">
+          <h2 class="card-title" id="rb-balance-title">Balanse</h2>
+          <p class="card-hint" id="rb-balance-hint">
+            Slik den står ved utgangen av hvert år, eller i dag for året som pågår.
+          </p>
+          <div class="table-scroll">
+            <table class="data report" id="balance-table">
+              <thead></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </section>
+
+        {/* Det tallene er og ikke er, der de står: et år som ikke er avsluttet har
+            verken skattekostnad eller disponering, og det må ikke leses som et
+            ferdig årsregnskap. */}
+        <p class="card-hint note">
+          Tallene er lest av det som er ført, uten mva, og er ikke et innsendt årsregnskap eller en
+          skattemelding. Før et år er avsluttet har det ingen skattekostnad, med mindre det gamle
+          programmet førte en, og resultatet står som «Udisponert resultat» under egenkapitalen.
+          Årene avsluttes under <a href="/arsavslutning/">Årsavslutning</a>, og for et aksjeselskap
+          leveres årsregnskapet til Regnskapsregisteret under <a href="/aarsregnskap/">Årsregnskap</a>.
+          Hvert bilag ser du under <a href="/bilag/">Bilag</a>.
+        </p>
       </div>
-    </section>
 
-    <section class="card">
-      <h2 class="card-title">Balanse</h2>
-      <p class="card-hint">Slik den står ved utgangen av hvert år, eller i dag for året som pågår.</p>
-      <div class="table-scroll">
-        <table class="data report" id="balance-table">
-          <thead></thead>
-          <tbody></tbody>
-        </table>
+      <div class="card" id="rb-empty" hidden>
+        <h2 class="card-title">Ingenting er ført ennå</h2>
+        <p class="card-hint">
+          Når det er ført bilag, står resultatet og balansen for hvert år her. Kommer du fra et
+          annet program, kan du <a href="/tidligere-program/">hente regnskapet derfra</a>, også for
+          tidligere år.
+        </p>
       </div>
-    </section>
+    </div>
 
-    {/* Det tallene er og ikke er, der de står: et år som ikke er avsluttet har
-        verken skattekostnad eller disponering, og det må ikke leses som et
-        ferdig årsregnskap. */}
-    <p class="card-hint note">
-      Tallene er lest av det som er ført, uten mva, og er ikke et innsendt årsregnskap eller en
-      skattemelding. Før et år er avsluttet har det ingen skattekostnad, med mindre det gamle
-      programmet førte en, og resultatet står som «Udisponert resultat» under egenkapitalen. Årene
-      avsluttes under <a href="/arsavslutning/">Årsavslutning</a>, og for et aksjeselskap leveres
-      årsregnskapet til Regnskapsregisteret under <a href="/aarsregnskap/">Årsregnskap</a>. Hvert
-      bilag ser du under <a href="/bilag/">Bilag</a>.
-    </p>
-  </div>
+    {/* --- 2. Saldobalanse --------------------------------------------------- */}
+    <div
+      id="panel-saldobalanse"
+      role="tabpanel"
+      aria-labelledby="tab-saldobalanse"
+      hidden
+    >
+      <section class="card filter-card">
+        <form class="filter-form" id="sb-form" novalidate>
+          <div class="filter-row">
+            <label class="field" for="sb-fra">
+              <span>Fra dato</span>
+              <input type="date" id="sb-fra" required />
+            </label>
+            <label class="field" for="sb-til">
+              <span>Til dato</span>
+              <input type="date" id="sb-til" required />
+            </label>
+          </div>
+          <label class="check">
+            <input type="checkbox" id="sb-include-zero" />
+            <span>Vis kontoer uten bevegelse</span>
+          </label>
+          <div class="toolbar-actions">
+            <button type="submit" class="btn btn-primary btn-small" id="sb-submit">Vis</button>
+            <div class="download-actions">
+              <a class="btn btn-ghost btn-small" id="sb-pdf" href="#">Last ned PDF</a>
+              <a class="btn btn-ghost btn-small" id="sb-csv" href="#">Last ned CSV</a>
+            </div>
+          </div>
+        </form>
+        <p class="status" id="sb-status" role="status" hidden></p>
+      </section>
 
-  <div class="card" id="empty" hidden>
-    <h2 class="card-title">Ingenting er ført ennå</h2>
-    <p class="card-hint">
-      Når det er ført bilag, står resultatet og balansen for hvert år her. Kommer du fra et annet
-      program, kan du <a href="/tidligere-program/">hente regnskapet derfra</a>, også for tidligere
-      år.
-    </p>
+      <section class="card" id="sb-result" hidden>
+        <div class="summary-strip" id="sb-summary"></div>
+        <p class="card-hint" id="sb-undisposed-note" hidden></p>
+        <div class="table-scroll">
+          <table class="data report" id="saldobalanse-table">
+            <thead>
+              <tr>
+                <th>Konto</th>
+                <th>Kontonavn</th>
+                <th>Type</th>
+                <th class="num">IB</th>
+                <th class="num">Debet</th>
+                <th class="num">Kredit</th>
+                <th class="num">Endring</th>
+                <th class="num">UB</th>
+              </tr>
+            </thead>
+            <tbody id="sb-body"></tbody>
+          </table>
+        </div>
+        <p class="empty" id="sb-empty" hidden>Ingen saldoer eller bevegelser i valgt periode.</p>
+      </section>
+    </div>
+
+    {/* --- 3. Hovedbok ------------------------------------------------------- */}
+    <div
+      id="panel-hovedbok"
+      role="tabpanel"
+      aria-labelledby="tab-hovedbok"
+      hidden
+    >
+      <section class="card filter-card">
+        <form class="filter-form" id="hb-form" novalidate>
+          <div class="filter-row">
+            <label class="field" for="hb-fra">
+              <span>Fra dato</span>
+              <input type="date" id="hb-fra" required />
+            </label>
+            <label class="field" for="hb-til">
+              <span>Til dato</span>
+              <input type="date" id="hb-til" required />
+            </label>
+            <label class="field" for="hb-konto">
+              <span>Konto</span>
+              <input
+                type="text"
+                id="hb-konto"
+                inputmode="numeric"
+                placeholder="Alle, eller f.eks. 1920"
+              />
+            </label>
+          </div>
+          <div class="toolbar-actions">
+            <div class="actions-inline">
+              <button type="submit" class="btn btn-primary btn-small" id="hb-submit">Vis</button>
+              <button type="button" class="btn btn-ghost btn-small" id="hb-clear">Nullstill</button>
+            </div>
+            <div class="download-actions">
+              <a class="btn btn-ghost btn-small" id="hb-pdf" href="#">Last ned PDF</a>
+              <a class="btn btn-ghost btn-small" id="hb-csv" href="#">Last ned CSV</a>
+            </div>
+          </div>
+        </form>
+        <p class="status" id="hb-status" role="status" hidden></p>
+      </section>
+
+      <section class="card" id="hb-result" hidden>
+        <div class="summary-strip" id="hb-summary"></div>
+        <div id="hovedbok-list"></div>
+        <p class="empty" id="hb-empty" hidden>Ingen kontobevegelser i valgt periode.</p>
+      </section>
+    </div>
+
+    {/* --- 4. Kunde- og leverandørspesifikasjon (Reskontro) ------------------ */}
+    <div
+      id="panel-reskontro"
+      role="tabpanel"
+      aria-labelledby="tab-reskontro"
+      hidden
+    >
+      <section class="card filter-card">
+        <form class="filter-form" id="res-form" novalidate>
+          <div class="filter-row">
+            <label class="field" for="res-type">
+              <span>Type</span>
+              <select id="res-type">
+                <option value="kunde">Kunder (1500)</option>
+                <option value="leverandor">Leverandører (2400)</option>
+              </select>
+            </label>
+            <label class="field" for="res-per">
+              <span>Per dato</span>
+              <input type="date" id="res-per" required />
+            </label>
+            <label class="field" for="res-fra">
+              <span>Fra dato</span>
+              <input type="date" id="res-fra" />
+            </label>
+          </div>
+          <label class="check">
+            <input type="checkbox" id="res-include-zero" />
+            <span>Vis parter med null i saldo</span>
+          </label>
+          <div class="toolbar-actions">
+            <button type="submit" class="btn btn-primary btn-small" id="res-submit">Vis</button>
+            <div class="download-actions">
+              <a class="btn btn-ghost btn-small" id="res-pdf" href="#">Last ned PDF</a>
+              <a class="btn btn-ghost btn-small" id="res-csv" href="#">Last ned CSV</a>
+            </div>
+          </div>
+        </form>
+        <p class="status" id="res-status" role="status" hidden></p>
+      </section>
+
+      <section class="card" id="res-result" hidden>
+        <div class="summary-strip" id="res-summary"></div>
+        <p class="reconcile-note" id="res-reconcile" hidden></p>
+        <div class="table-scroll">
+          <table class="data report" id="reskontro-table">
+            <thead>
+              <tr>
+                <th>Part</th>
+                <th class="num">IB</th>
+                <th class="num">Debet</th>
+                <th class="num">Kredit</th>
+                <th class="num">Saldo</th>
+                <th class="num">Ikke forfalt</th>
+                <th class="num">1-30 d</th>
+                <th class="num">31-60 d</th>
+                <th class="num">61-90 d</th>
+                <th class="num">Over 90 d</th>
+              </tr>
+            </thead>
+            <tbody id="res-body"></tbody>
+          </table>
+        </div>
+        <p class="empty" id="res-empty" hidden>Ingen parter med åpne poster eller bevegelser.</p>
+      </section>
+    </div>
+
+    {/* --- 5. MVA-spesifikasjon ---------------------------------------------- */}
+    <div
+      id="panel-mva"
+      role="tabpanel"
+      aria-labelledby="tab-mva"
+      hidden
+    >
+      <section class="card filter-card">
+        <form class="filter-form" id="mva-form" novalidate>
+          <div class="filter-row">
+            <label class="field" for="mva-fra">
+              <span>Fra dato</span>
+              <input type="date" id="mva-fra" required />
+            </label>
+            <label class="field" for="mva-til">
+              <span>Til dato</span>
+              <input type="date" id="mva-til" required />
+            </label>
+          </div>
+          <div class="toolbar-actions">
+            <button type="submit" class="btn btn-primary btn-small" id="mva-submit">Vis</button>
+            <div class="download-actions">
+              <a class="btn btn-ghost btn-small" id="mva-pdf" href="#">Last ned PDF</a>
+              <a class="btn btn-ghost btn-small" id="mva-csv" href="#">Last ned CSV</a>
+            </div>
+          </div>
+        </form>
+        <p class="status" id="mva-status" role="status" hidden></p>
+      </section>
+
+      <div id="mva-result" hidden>
+        <section class="card">
+          <div class="summary-strip" id="mva-summary-strip"></div>
+          <h2 class="card-title">Sammendrag per SAF-T mva-kode</h2>
+          <div class="table-scroll">
+            <table class="data report" id="mva-summary-table">
+              <thead>
+                <tr>
+                  <th>Kode</th>
+                  <th>Beskrivelse</th>
+                  <th>Retning</th>
+                  <th class="num">Sats</th>
+                  <th class="num">Grunnlag</th>
+                  <th class="num">Mva-beløp</th>
+                  <th class="num">Linjer</th>
+                </tr>
+              </thead>
+              <tbody id="mva-summary-body"></tbody>
+            </table>
+          </div>
+          <p class="empty" id="mva-empty" hidden>Ingen mva-kodede posteringer i valgt periode.</p>
+        </section>
+
+        <section class="card" id="mva-lines-card" hidden>
+          <h2 class="card-title">Underliggende bilagslinjer</h2>
+          <p class="card-hint">
+            Sortert etter posteringsdato. Tallene er bokført mva i øre; selve mva-meldingen under
+            <a href="/mva/">MVA</a> runder hver kode til hele kroner ved innsending.
+          </p>
+          <div class="table-scroll">
+            <table class="data report" id="mva-lines-table">
+              <thead>
+                <tr>
+                  <th>Postert</th>
+                  <th>Bilag</th>
+                  <th>Konto</th>
+                  <th>Beskrivelse</th>
+                  <th>Motpart</th>
+                  <th>Kode</th>
+                  <th class="num">Sats</th>
+                  <th class="num">Grunnlag</th>
+                  <th class="num">Utg. mva</th>
+                  <th class="num">Inng. mva</th>
+                </tr>
+              </thead>
+              <tbody id="mva-lines-body"></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    </div>
   </div>
 </BaseLayout>
 
@@ -95,13 +458,147 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     color: var(--muted);
     margin: 0 0 0.4rem;
   }
-  #content > .card + .card {
+  .report-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    margin-bottom: 1rem;
+    padding-bottom: 0.65rem;
+    border-bottom: 1px solid var(--border);
+  }
+  .tab-btn {
+    padding: 0.5rem 0.9rem;
+    border-radius: var(--radius-small);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--muted);
+    font: inherit;
+    font-size: 0.9rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+  }
+  .tab-btn:hover {
+    color: var(--fg-strong);
+    border-color: var(--border-strong);
+  }
+  .tab-btn[aria-selected='true'] {
+    background: var(--accent-soft);
+    border-color: var(--accent-line);
+    color: var(--accent);
+  }
+  .filter-card {
+    margin-bottom: 1rem;
+  }
+  .toolbar-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+  }
+  .mode-switch,
+  .download-actions,
+  .actions-inline {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    align-items: center;
+  }
+  .filter-form {
+    margin-top: 0.75rem;
+  }
+  #panel-saldobalanse .filter-form,
+  #panel-hovedbok .filter-form,
+  #panel-reskontro .filter-form,
+  #panel-mva .filter-form {
+    margin-top: 0;
+  }
+  .filter-row {
+    display: grid;
+    gap: 0 0.9rem;
+    grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+    align-items: end;
+  }
+  .filter-row .field {
+    margin-bottom: 0.45rem;
+  }
+  .check {
+    display: flex;
+    gap: 0.5rem;
+    align-items: center;
+    margin: 0.35rem 0 0.55rem;
+    width: fit-content;
+    cursor: pointer;
+    font-size: 0.9rem;
+  }
+  .toolbar-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.65rem;
+    margin-top: 0.45rem;
+  }
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 0.45rem;
+  }
+  #rb-content > .card + .card,
+  #mva-result > .card + .card {
     margin-top: 1rem;
   }
   .note {
     margin-top: 1rem;
   }
-  /* Det skriptet bygger får ikke sidens stempel, så reglene ankres i tabellene. */
+  .summary-strip {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+    gap: 0.65rem;
+    margin-bottom: 1rem;
+  }
+  /* Genererte elementer får ikke sidens stempel, så reglene ankres i faste beholdere. */
+  .summary-strip :global(.stat-box) {
+    background: var(--bg-tint);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    padding: 0.6rem 0.8rem;
+  }
+  .summary-strip :global(.stat-label) {
+    display: block;
+    font-size: 0.78rem;
+    color: var(--muted);
+    margin-bottom: 0.15rem;
+  }
+  .summary-strip :global(.stat-val) {
+    display: block;
+    font-size: 1rem;
+    font-weight: 700;
+    color: var(--fg-strong);
+    font-variant-numeric: tabular-nums;
+  }
+  .summary-strip :global(.stat-val[data-tone='positive']) {
+    color: var(--positive);
+  }
+  .summary-strip :global(.stat-val[data-tone='danger']) {
+    color: var(--danger);
+  }
+  .reconcile-note {
+    padding: 0.6rem 0.85rem;
+    border-radius: var(--radius-small);
+    border: 1px solid var(--accent-line);
+    background: var(--accent-soft);
+    color: var(--fg);
+    font-size: 0.88rem;
+    margin: 0 0 1rem;
+  }
+  .reconcile-note[data-mismatch='true'] {
+    border-color: var(--danger-line);
+    background: var(--danger-bg);
+    color: var(--danger);
+  }
   .report :global(th.year) {
     text-align: right;
     white-space: nowrap;
@@ -114,18 +611,23 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     text-transform: none;
     letter-spacing: 0;
   }
-  .report :global(tr[data-kind='sum'] td) {
+  .report :global(tr[data-kind='sum'] td),
+  .report :global(tr.sum-row td) {
     font-weight: 700;
   }
-  .report :global(tr[data-kind='sum'][data-total='true'] td) {
+  .report :global(tr[data-kind='sum'][data-total='true'] td),
+  .report :global(tr.sum-row td) {
     border-top: 2px solid var(--border);
   }
-  .report :global(tr[data-account] td) {
-    font-size: 0.9rem;
+  .report :global(tr[data-account] td),
+  .report :global(tr.open-item-row td) {
+    font-size: 0.88rem;
     color: var(--muted);
+    background: var(--bg-tint);
   }
-  .report :global(tr[data-account] td:first-child) {
-    padding-left: 2.2rem;
+  .report :global(tr[data-account] td:first-child),
+  .report :global(tr.open-item-row td:first-child) {
+    padding-left: 2rem;
   }
   .report :global(td[data-empty='true']) {
     color: var(--faint);
@@ -155,23 +657,165 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   .report :global(.no-toggle) {
     padding-left: 1.2rem;
   }
-  .report :global(td.num a) {
+  .report :global(td.num a),
+  .report :global(.link-btn) {
     color: inherit;
     text-decoration: none;
+    background: none;
+    border: 0;
+    padding: 0;
+    font: inherit;
+    cursor: pointer;
   }
-  .report :global(td.num a:hover) {
+  .report :global(td.num a:hover),
+  .report :global(.link-btn:hover) {
     color: var(--accent);
     text-decoration: underline;
+  }
+  .report :global(.mono) {
+    font-family: var(--font-numeric);
+    font-size: 0.86rem;
+    white-space: nowrap;
+  }
+  .report :global(.party-meta) {
+    display: block;
+    font-size: 0.78rem;
+    color: var(--muted);
+  }
+  .report :global(.badge-muted) {
+    display: inline-block;
+    padding: 0.05rem 0.45rem;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--border);
+    font-size: 0.76rem;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  #hovedbok-list :global(details.gl-account) {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    margin-bottom: 0.65rem;
+    background: var(--surface);
+  }
+  #hovedbok-list :global(details.gl-account > summary) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
+    padding: 0.65rem 0.85rem;
+    cursor: pointer;
+    font-weight: 650;
+    color: var(--fg-strong);
+    list-style: none;
+  }
+  #hovedbok-list :global(details.gl-account > summary::-webkit-details-marker) {
+    display: none;
+  }
+  #hovedbok-list :global(.gl-title) {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+  }
+  #hovedbok-list :global(.gl-title::before) {
+    content: '▸';
+    display: inline-block;
+    color: var(--muted);
+    transition: transform 0.15s;
+  }
+  #hovedbok-list :global(details.gl-account[open] .gl-title::before) {
+    transform: rotate(90deg);
+  }
+  #hovedbok-list :global(.gl-meta) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem 1rem;
+    font-size: 0.84rem;
+    font-weight: 500;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  #hovedbok-list :global(.gl-body) {
+    border-top: 1px solid var(--border);
+    padding: 0.4rem 0.65rem 0.75rem;
+  }
+  #hovedbok-list :global(.gl-table) {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.86rem;
+  }
+  #hovedbok-list :global(.gl-table th),
+  #hovedbok-list :global(.gl-table td) {
+    padding: 0.35rem 0.5rem;
+    border-bottom: 1px solid var(--border);
+    text-align: left;
+  }
+  #hovedbok-list :global(.gl-table th.num),
+  #hovedbok-list :global(.gl-table td.num) {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  #hovedbok-list :global(.gl-table tr.gl-summary-row td) {
+    font-weight: 700;
+    background: var(--bg-tint);
+  }
+  #hovedbok-list :global(.mono) {
+    font-family: var(--font-numeric);
+    font-size: 0.82rem;
+    white-space: nowrap;
+  }
+  @media (max-width: 40rem) {
+    .toolbar-top,
+    .toolbar-actions {
+      align-items: stretch;
+    }
+    .tab-btn {
+      font-size: 0.84rem;
+      padding: 0.45rem 0.7rem;
+    }
   }
 </style>
 
 <script>
-  import { ApiError, getAccounts, type ReportYear } from '../lib/api';
+  import {
+    accountsExportUrl,
+    ApiError,
+    generalLedgerExportUrl,
+    getAccounts,
+    getGeneralLedger,
+    getSubledger,
+    getTrialBalance,
+    getVatReport,
+    subledgerExportUrl,
+    trialBalanceExportUrl,
+    vatReportExportUrl,
+    type Company,
+    type GeneralLedger,
+    type ReportLine,
+    type ReportPeriod,
+    type ReportYear,
+    type SubledgerReport,
+    type TrialBalance,
+    type VatReport,
+  } from '../lib/api';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
-  import { isoDate, kroner, orgnummer } from '../lib/format';
-  import { rowsOf, yearNote, type ReportRow, type Statement } from '../lib/regnskap';
-  import { loadSession, redirectToLogin } from '../lib/session';
+  import { isoDate, kroner, orgnummer, todayIso } from '../lib/format';
+  import {
+    accountTypeLabel,
+    defaultDateRange,
+    formatVatRate,
+    isZeroAmount,
+    parseReportTab,
+    rowsOf,
+    vatSideLabel,
+    yearNote,
+    type ReportRow,
+    type ReportTab,
+    type Statement,
+  } from '../lib/regnskap';
+  import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
 
   // Fire år får plass på en vanlig skjerm; flere blir en tabell man må rulle
   // sidelengs i for å se det man kom for, som er de siste årene.
@@ -183,17 +827,73 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const pageStatus = el<HTMLParagraphElement>('#page-status');
   const allYearsButton = el<HTMLButtonElement>('#all-years');
 
+  let activeCompany: Company | null = null;
   let years: ReportYear[] = [];
   let showAll = false;
+  let activeTab: ReportTab = 'resultat-balanse';
+  let rbMode: 'yearly' | 'period' = 'yearly';
+  let loadedPeriod: ReportPeriod | null = null;
+  const loadedTabs = new Set<ReportTab>();
+
+  function mayRead(): boolean {
+    return activeCompany !== null && canInCompany(activeCompany, 'ledger:read');
+  }
+
+  function makeStatBox(label: string, value: string, tone?: 'positive' | 'danger'): HTMLDivElement {
+    const box = document.createElement('div');
+    box.className = 'stat-box';
+    const lbl = document.createElement('span');
+    lbl.className = 'stat-label';
+    lbl.textContent = label;
+    const val = document.createElement('span');
+    val.className = 'stat-val';
+    if (tone !== undefined) val.dataset.tone = tone;
+    val.textContent = value;
+    box.append(lbl, val);
+    return box;
+  }
+
+  function moneyCell(amount: string | null | undefined, blankOnZero = false): HTMLTableCellElement {
+    const td = document.createElement('td');
+    td.className = 'num';
+    if (amount === undefined || amount === null) {
+      td.dataset.empty = 'true';
+      td.textContent = '-';
+      return td;
+    }
+    if (isZeroAmount(amount)) {
+      td.dataset.empty = 'true';
+      td.textContent = blankOnZero ? '' : kroner('0');
+      return td;
+    }
+    td.textContent = kroner(amount);
+    return td;
+  }
+
+  // --- Resultat og balanse ------------------------------------------------------
 
   function shownYears(): ReportYear[] {
     return showAll ? years : years.slice(0, SHOWN_YEARS);
   }
 
-  function amountCell(amount: string | undefined, year: number, account?: string): HTMLTableCellElement {
+  function updateRbDownloadLinks(): void {
+    if (activeCompany === null) return;
+    const range =
+      rbMode === 'period'
+        ? { fra: el<HTMLInputElement>('#rb-fra').value, til: el<HTMLInputElement>('#rb-til').value }
+        : undefined;
+    el<HTMLAnchorElement>('#rb-pdf').href = accountsExportUrl(activeCompany.id, 'pdf', range);
+    el<HTMLAnchorElement>('#rb-csv').href = accountsExportUrl(activeCompany.id, 'csv', range);
+  }
+
+  function amountCellForYear(
+    amount: string | undefined,
+    year: number,
+    account?: string,
+  ): HTMLTableCellElement {
     const td = document.createElement('td');
     td.className = 'num';
-    if (amount === undefined || Number(amount) === 0) {
+    if (amount === undefined || isZeroAmount(amount)) {
       td.dataset.empty = 'true';
       td.textContent = amount === undefined ? '' : kroner('0');
       return td;
@@ -202,8 +902,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       td.textContent = kroner(amount);
       return td;
     }
-    // Beløpet på en konto fører til kontoens bilag det året: der er svaret på
-    // «hva er dette?».
+    // Beløpet på en konto fører til kontoens bilag det året: der er svaret på «hva er dette?».
     const link = document.createElement('a');
     link.href = `/bilag/?aar=${year}&konto=${encodeURIComponent(account)}`;
     link.textContent = kroner(amount);
@@ -211,7 +910,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     return td;
   }
 
-  function drawHead(table: HTMLTableElement, shown: ReportYear[]): void {
+  function drawYearlyHead(table: HTMLTableElement, shown: ReportYear[]): void {
     const row = document.createElement('tr');
     const first = document.createElement('th');
     row.append(first);
@@ -228,7 +927,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     table.tHead?.replaceChildren(row);
   }
 
-  function drawRow(body: HTMLTableSectionElement, row: ReportRow, shown: ReportYear[]): void {
+  function drawYearlyRow(body: HTMLTableSectionElement, row: ReportRow, shown: ReportYear[]): void {
     const tr = document.createElement('tr');
     tr.dataset.kind = row.kind;
     tr.dataset.total = String(TOTALS.has(row.key));
@@ -250,7 +949,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       label.textContent = row.label;
       if (row.kind === 'gruppe') label.className = 'no-toggle';
     }
-    tr.append(label, ...shown.map((y) => amountCell(row.amounts.get(y.year), y.year)));
+    tr.append(label, ...shown.map((y) => amountCellForYear(row.amounts.get(y.year), y.year)));
     body.append(tr);
     for (const account of row.accounts) {
       const accountRow = document.createElement('tr');
@@ -260,34 +959,893 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       name.textContent = `${account.number} ${account.description}`;
       accountRow.append(
         name,
-        ...shown.map((y) => amountCell(account.amounts.get(y.year), y.year, account.number)),
+        ...shown.map((y) => amountCellForYear(account.amounts.get(y.year), y.year, account.number)),
       );
       accountRows.push(accountRow);
       body.append(accountRow);
     }
   }
 
-  function drawTable(selector: string, statement: Statement): void {
-    const table = el<HTMLTableElement>(selector);
-    const shown = shownYears();
-    drawHead(table, shown);
+  function drawPeriodStatement(
+    table: HTMLTableElement,
+    headingLabel: string,
+    lines: ReportLine[],
+    fra: string,
+    til: string,
+  ): void {
+    const headRow = document.createElement('tr');
+    const hLabel = document.createElement('th');
+    hLabel.textContent = 'Post';
+    const hAmt = document.createElement('th');
+    hAmt.className = 'year';
+    hAmt.textContent = headingLabel;
+    headRow.append(hLabel, hAmt);
+    table.tHead?.replaceChildren(headRow);
+
     const body = table.tBodies[0];
     if (body === undefined) return;
     body.replaceChildren();
-    for (const row of rowsOf(shown, statement)) drawRow(body, row, shown);
+
+    for (const line of lines) {
+      const tr = document.createElement('tr');
+      tr.dataset.kind = line.kind;
+      tr.dataset.total = String(TOTALS.has(line.key));
+      const labelTd = document.createElement('td');
+      const accountRows: HTMLTableRowElement[] = [];
+
+      if (line.accounts.length > 0) {
+        const toggle = document.createElement('button');
+        toggle.type = 'button';
+        toggle.className = 'toggle';
+        toggle.setAttribute('aria-expanded', 'false');
+        toggle.textContent = line.label;
+        toggle.addEventListener('click', () => {
+          const open = toggle.getAttribute('aria-expanded') !== 'true';
+          toggle.setAttribute('aria-expanded', String(open));
+          for (const accRow of accountRows) accRow.hidden = !open;
+        });
+        labelTd.append(toggle);
+      } else {
+        labelTd.textContent = line.label;
+        if (line.kind === 'gruppe') labelTd.className = 'no-toggle';
+      }
+
+      tr.append(labelTd, moneyCell(line.amount));
+      body.append(tr);
+
+      for (const acc of line.accounts) {
+        const accRow = document.createElement('tr');
+        accRow.dataset.account = acc.account_number;
+        accRow.hidden = true;
+        const nameTd = document.createElement('td');
+        nameTd.textContent = `${acc.account_number} ${acc.description}`;
+
+        const amtTd = document.createElement('td');
+        amtTd.className = 'num';
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'link-btn';
+        btn.textContent = kroner(acc.amount);
+        btn.addEventListener('click', () => {
+          openAccountInGeneralLedger(acc.account_number, fra, til);
+        });
+        amtTd.append(btn);
+        accRow.append(nameTd, amtTd);
+        accountRows.push(accRow);
+        body.append(accRow);
+      }
+    }
   }
 
-  function draw(): void {
-    drawTable('#result-table', 'resultat');
-    drawTable('#balance-table', 'balanse');
-    show(allYearsButton, years.length > SHOWN_YEARS);
-    allYearsButton.textContent = showAll ? `Vis de siste ${SHOWN_YEARS} årene` : `Vis alle ${years.length} årene`;
+  function drawYearlyTable(selector: string, statement: Statement): void {
+    const table = el<HTMLTableElement>(selector);
+    const shown = shownYears();
+    drawYearlyHead(table, shown);
+    const body = table.tBodies[0];
+    if (body === undefined) return;
+    body.replaceChildren();
+    for (const row of rowsOf(shown, statement)) drawYearlyRow(body, row, shown);
+  }
+
+  function drawResultatBalanse(): void {
+    const isYearly = rbMode === 'yearly';
+    el<HTMLButtonElement>('#rb-mode-yearly').className = isYearly
+      ? 'btn btn-small btn-primary'
+      : 'btn btn-small btn-ghost';
+    el<HTMLButtonElement>('#rb-mode-period').className = isYearly
+      ? 'btn btn-small btn-ghost'
+      : 'btn btn-small btn-primary';
+    show(el('#rb-period-form'), !isYearly);
+    updateRbDownloadLinks();
+
+    if (isYearly) {
+      const anything = years.some((y) => y.voucher_count > 0);
+      show(el('#rb-empty'), !anything);
+      show(el('#rb-content'), anything);
+      show(allYearsButton, activeTab === 'resultat-balanse' && anything && years.length > SHOWN_YEARS);
+      allYearsButton.textContent = showAll
+        ? `Vis de siste ${SHOWN_YEARS} årene`
+        : `Vis alle ${years.length} årene`;
+      if (anything) {
+        el('#rb-result-title').textContent = 'Resultatregnskap';
+        el('#rb-balance-title').textContent = 'Balanse';
+        el('#rb-balance-hint').textContent =
+          'Slik den står ved utgangen av hvert år, eller i dag for året som pågår.';
+        drawYearlyTable('#result-table', 'resultat');
+        drawYearlyTable('#balance-table', 'balanse');
+      }
+      return;
+    }
+
+    show(allYearsButton, false);
+    if (loadedPeriod === null) return;
+    show(el('#rb-empty'), false);
+    show(el('#rb-content'), true);
+    const rangeLabel = `${isoDate(loadedPeriod.start_date)} - ${isoDate(loadedPeriod.end_date)}`;
+    el('#rb-result-title').textContent = `Resultatregnskap (${rangeLabel})`;
+    el('#rb-balance-title').textContent = `Balanse per ${isoDate(loadedPeriod.end_date)}`;
+    el('#rb-balance-hint').textContent =
+      `Balanseposter bokført til og med ${isoDate(loadedPeriod.end_date)} (${loadedPeriod.voucher_count} bilag i valgt periode).`;
+    drawPeriodStatement(
+      el<HTMLTableElement>('#result-table'),
+      rangeLabel,
+      loadedPeriod.resultat,
+      loadedPeriod.start_date,
+      loadedPeriod.end_date,
+    );
+    drawPeriodStatement(
+      el<HTMLTableElement>('#balance-table'),
+      `Per ${isoDate(loadedPeriod.end_date)}`,
+      loadedPeriod.balanse,
+      loadedPeriod.start_date,
+      loadedPeriod.end_date,
+    );
+  }
+
+  async function loadPeriodReport(): Promise<void> {
+    if (activeCompany === null) return;
+    const fra = el<HTMLInputElement>('#rb-fra').value;
+    const til = el<HTMLInputElement>('#rb-til').value;
+    const statusNode = el<HTMLParagraphElement>('#rb-status');
+    const submitBtn = el<HTMLButtonElement>('#rb-submit');
+    setStatus(statusNode, '');
+    submitBtn.disabled = true;
+    try {
+      const data = await getAccounts(activeCompany.id, { fra, til });
+      years = data.years;
+      loadedPeriod = data.period;
+      drawResultatBalanse();
+    } catch (error: unknown) {
+      setStatus(
+        statusNode,
+        error instanceof ApiError ? error.message : 'Vi fikk ikke hentet perioderapporten.',
+      );
+    } finally {
+      submitBtn.disabled = false;
+    }
+  }
+
+  // --- Saldobalanse -------------------------------------------------------------
+
+  function updateSbLinks(): void {
+    if (activeCompany === null) return;
+    const params = {
+      fra: el<HTMLInputElement>('#sb-fra').value,
+      til: el<HTMLInputElement>('#sb-til').value,
+      inkluderNull: el<HTMLInputElement>('#sb-include-zero').checked,
+    };
+    el<HTMLAnchorElement>('#sb-pdf').href = trialBalanceExportUrl(activeCompany.id, 'pdf', params);
+    el<HTMLAnchorElement>('#sb-csv').href = trialBalanceExportUrl(activeCompany.id, 'csv', params);
+  }
+
+  function renderTrialBalance(data: TrialBalance): void {
+    const strip = el('#sb-summary');
+    strip.replaceChildren(
+      makeStatBox('Kontoer', String(data.rows.length)),
+      makeStatBox('Sum periode debet', kroner(data.totals.period_debit)),
+      makeStatBox('Sum periode kredit', kroner(data.totals.period_credit)),
+      makeStatBox(
+        'Balansekontroll',
+        data.totals.balanced ? 'Debet og kredit stemmer' : 'Avvik funnet',
+        data.totals.balanced ? 'positive' : 'danger',
+      ),
+    );
+
+    const undisposedNote = el<HTMLParagraphElement>('#sb-undisposed-note');
+    const hasUndisposed = !isZeroAmount(data.undisposed_prior_result);
+    show(undisposedNote, hasUndisposed);
+    if (hasUndisposed) {
+      undisposedNote.textContent =
+        'Tidligere regnskapsår er ikke avsluttet under Årsavslutning. ' +
+        'Udisponert resultat fra tidligere år vises på egen linje nederst slik at IB og UB balanserer.';
+    }
+
+    const body = el<HTMLTableSectionElement>('#sb-body');
+    body.replaceChildren();
+    show(el('#sb-empty'), data.rows.length === 0);
+    show(el('#saldobalanse-table'), data.rows.length > 0);
+
+    for (const row of data.rows) {
+      const tr = document.createElement('tr');
+      const tdNo = document.createElement('td');
+      tdNo.className = 'mono';
+      if (row.account_number !== '' && !row.is_derived) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'link-btn';
+        btn.textContent = row.account_number;
+        btn.addEventListener('click', () => {
+          openAccountInGeneralLedger(row.account_number, data.start_date, data.end_date);
+        });
+        tdNo.append(btn);
+      } else {
+        tdNo.textContent = '-';
+      }
+
+      const tdName = document.createElement('td');
+      tdName.textContent = row.description;
+      const tdType = document.createElement('td');
+      tdType.textContent = accountTypeLabel(row.account_type);
+
+      tr.append(
+        tdNo,
+        tdName,
+        tdType,
+        moneyCell(row.opening_balance),
+        moneyCell(row.period_debit, true),
+        moneyCell(row.period_credit, true),
+        moneyCell(row.period_net),
+        moneyCell(row.closing_balance),
+      );
+      body.append(tr);
+    }
+
+    if (data.rows.length > 0) {
+      const sumTr = document.createElement('tr');
+      sumTr.className = 'sum-row';
+      const tdSumLabel = document.createElement('td');
+      tdSumLabel.colSpan = 3;
+      tdSumLabel.textContent = 'Sum';
+      const tdIbCheck = document.createElement('td');
+      tdIbCheck.className = 'num';
+      tdIbCheck.textContent =
+        data.totals.opening_debit === data.totals.opening_credit ? kroner('0') : 'Avvik';
+      const tdUbCheck = document.createElement('td');
+      tdUbCheck.className = 'num';
+      tdUbCheck.textContent =
+        data.totals.closing_debit === data.totals.closing_credit ? kroner('0') : 'Avvik';
+      sumTr.append(
+        tdSumLabel,
+        tdIbCheck,
+        moneyCell(data.totals.period_debit),
+        moneyCell(data.totals.period_credit),
+        moneyCell(data.totals.period_net),
+        tdUbCheck,
+      );
+      body.append(sumTr);
+    }
+    show(el('#sb-result'), true);
+  }
+
+  async function loadTrialBalance(): Promise<void> {
+    if (activeCompany === null) return;
+    const statusNode = el<HTMLParagraphElement>('#sb-status');
+    const submitBtn = el<HTMLButtonElement>('#sb-submit');
+    setStatus(statusNode, '');
+    updateSbLinks();
+    submitBtn.disabled = true;
+    try {
+      const data = await getTrialBalance(activeCompany.id, {
+        fra: el<HTMLInputElement>('#sb-fra').value,
+        til: el<HTMLInputElement>('#sb-til').value,
+        inkluderNull: el<HTMLInputElement>('#sb-include-zero').checked,
+      });
+      renderTrialBalance(data);
+      loadedTabs.add('saldobalanse');
+    } catch (error: unknown) {
+      setStatus(
+        statusNode,
+        error instanceof ApiError ? error.message : 'Vi fikk ikke hentet saldobalansen.',
+      );
+    } finally {
+      submitBtn.disabled = false;
+    }
+  }
+
+  // --- Hovedbok -----------------------------------------------------------------
+
+  function updateHbLinks(): void {
+    if (activeCompany === null) return;
+    const params = {
+      fra: el<HTMLInputElement>('#hb-fra').value,
+      til: el<HTMLInputElement>('#hb-til').value,
+      konto: el<HTMLInputElement>('#hb-konto').value.trim() || undefined,
+    };
+    el<HTMLAnchorElement>('#hb-pdf').href = generalLedgerExportUrl(activeCompany.id, 'pdf', params);
+    el<HTMLAnchorElement>('#hb-csv').href = generalLedgerExportUrl(activeCompany.id, 'csv', params);
+  }
+
+  function renderGeneralLedger(data: GeneralLedger): void {
+    el('#hb-summary').replaceChildren(
+      makeStatBox('Kontoer', String(data.accounts.length)),
+      makeStatBox('Posteringer', String(data.line_count)),
+      makeStatBox('Sum debet', kroner(data.total_debit)),
+      makeStatBox('Sum kredit', kroner(data.total_credit)),
+    );
+
+    const list = el('#hovedbok-list');
+    list.replaceChildren();
+    show(el('#hb-empty'), data.accounts.length === 0);
+
+    const openAllByDefault = data.accounts.length <= 3;
+
+    for (const acc of data.accounts) {
+      const details = document.createElement('details');
+      details.className = 'gl-account';
+      details.open = openAllByDefault;
+
+      const summary = document.createElement('summary');
+      const title = document.createElement('span');
+      title.className = 'gl-title';
+      title.textContent = `${acc.account_number} ${acc.description}`;
+
+      const meta = document.createElement('span');
+      meta.className = 'gl-meta';
+      const ibSpan = document.createElement('span');
+      ibSpan.textContent = `IB: ${kroner(acc.opening_balance)}`;
+      const countSpan = document.createElement('span');
+      countSpan.textContent = `${acc.lines.length} linjer`;
+      const ubSpan = document.createElement('span');
+      ubSpan.textContent = `UB: ${kroner(acc.closing_balance)}`;
+      meta.append(ibSpan, countSpan, ubSpan);
+      summary.append(title, meta);
+
+      const bodyWrap = document.createElement('div');
+      bodyWrap.className = 'gl-body table-scroll';
+      const table = document.createElement('table');
+      table.className = 'gl-table';
+
+      const thead = document.createElement('thead');
+      const htr = document.createElement('tr');
+      for (const [label, isNum] of [
+        ['Dato', false],
+        ['Bilag', false],
+        ['Journal', false],
+        ['Beskrivelse', false],
+        ['Motpart', false],
+        ['Mva', false],
+        ['Debet', true],
+        ['Kredit', true],
+        ['Saldo', true],
+      ] as const) {
+        const th = document.createElement('th');
+        th.textContent = label;
+        if (isNum) th.className = 'num';
+        htr.append(th);
+      }
+      thead.append(htr);
+
+      const tbody = document.createElement('tbody');
+
+      // IB-rad
+      const ibTr = document.createElement('tr');
+      ibTr.className = 'gl-summary-row';
+      const ibDate = document.createElement('td');
+      ibDate.className = 'mono';
+      ibDate.textContent = isoDate(data.start_date);
+      const ibEmpty1 = document.createElement('td');
+      const ibJnl = document.createElement('td');
+      ibJnl.textContent = 'IB';
+      const ibDesc = document.createElement('td');
+      ibDesc.colSpan = 5;
+      ibDesc.textContent = 'Inngående saldo';
+      const ibBal = moneyCell(acc.opening_balance);
+      ibTr.append(ibDate, ibEmpty1, ibJnl, ibDesc, ibBal);
+      tbody.append(ibTr);
+
+      for (const ln of acc.lines) {
+        const tr = document.createElement('tr');
+        const tdDate = document.createElement('td');
+        tdDate.className = 'mono';
+        tdDate.textContent = isoDate(ln.transaction_date);
+        const tdNo = document.createElement('td');
+        tdNo.className = 'mono';
+        tdNo.textContent = ln.voucher_no;
+        const tdJnl = document.createElement('td');
+        tdJnl.textContent = ln.journal;
+        const tdDesc = document.createElement('td');
+        tdDesc.textContent = ln.description;
+        const tdParty = document.createElement('td');
+        tdParty.textContent = ln.party_name ?? '';
+        const tdVat = document.createElement('td');
+        tdVat.className = 'mono';
+        tdVat.textContent = ln.tax_code ?? '';
+        tr.append(
+          tdDate,
+          tdNo,
+          tdJnl,
+          tdDesc,
+          tdParty,
+          tdVat,
+          moneyCell(ln.debit, true),
+          moneyCell(ln.credit, true),
+          moneyCell(ln.running_balance),
+        );
+        tbody.append(tr);
+      }
+
+      // UB-rad
+      const ubTr = document.createElement('tr');
+      ubTr.className = 'gl-summary-row';
+      const ubDate = document.createElement('td');
+      ubDate.className = 'mono';
+      ubDate.textContent = isoDate(data.end_date);
+      const ubEmpty1 = document.createElement('td');
+      const ubJnl = document.createElement('td');
+      ubJnl.textContent = 'UB';
+      const ubDesc = document.createElement('td');
+      ubDesc.colSpan = 3;
+      ubDesc.textContent = 'Utgående saldo og periodesum';
+      ubTr.append(
+        ubDate,
+        ubEmpty1,
+        ubJnl,
+        ubDesc,
+        moneyCell(acc.period_debit),
+        moneyCell(acc.period_credit),
+        moneyCell(acc.closing_balance),
+      );
+      tbody.append(ubTr);
+
+      table.append(thead, tbody);
+      bodyWrap.append(table);
+      details.append(summary, bodyWrap);
+      list.append(details);
+    }
+
+    show(el('#hb-result'), true);
+  }
+
+  async function loadGeneralLedger(): Promise<void> {
+    if (activeCompany === null) return;
+    const statusNode = el<HTMLParagraphElement>('#hb-status');
+    const submitBtn = el<HTMLButtonElement>('#hb-submit');
+    setStatus(statusNode, '');
+    updateHbLinks();
+    submitBtn.disabled = true;
+    try {
+      const data = await getGeneralLedger(activeCompany.id, {
+        fra: el<HTMLInputElement>('#hb-fra').value,
+        til: el<HTMLInputElement>('#hb-til').value,
+        konto: el<HTMLInputElement>('#hb-konto').value.trim() || undefined,
+      });
+      renderGeneralLedger(data);
+      loadedTabs.add('hovedbok');
+    } catch (error: unknown) {
+      setStatus(
+        statusNode,
+        error instanceof ApiError ? error.message : 'Vi fikk ikke hentet hovedboken.',
+      );
+    } finally {
+      submitBtn.disabled = false;
+    }
+  }
+
+  function openAccountInGeneralLedger(accountNumber: string, fra: string, til: string): void {
+    el<HTMLInputElement>('#hb-fra').value = fra;
+    el<HTMLInputElement>('#hb-til').value = til;
+    el<HTMLInputElement>('#hb-konto').value = accountNumber;
+    switchTab('hovedbok', false);
+    void loadGeneralLedger();
+  }
+
+  // --- Kunde- og leverandørspesifikasjon (Reskontro) ----------------------------
+
+  function updateResLinks(): void {
+    if (activeCompany === null) return;
+    const partyType = el<HTMLSelectElement>('#res-type').value as 'kunde' | 'leverandor';
+    const params = {
+      type: partyType,
+      per: el<HTMLInputElement>('#res-per').value,
+      fra: el<HTMLInputElement>('#res-fra').value || undefined,
+      inkluderNull: el<HTMLInputElement>('#res-include-zero').checked,
+    };
+    el<HTMLAnchorElement>('#res-pdf').href = subledgerExportUrl(activeCompany.id, 'pdf', params);
+    el<HTMLAnchorElement>('#res-csv').href = subledgerExportUrl(activeCompany.id, 'csv', params);
+  }
+
+  function renderSubledger(data: SubledgerReport): void {
+    const accountsStr = data.control_accounts.join(', ') || (data.party_type === 'kunde' ? '1500' : '2400');
+    const sumLabel = data.party_type === 'kunde' ? 'Sum utestående kunder' : 'Sum ubetalt leverandører';
+    el('#res-summary').replaceChildren(
+      makeStatBox(sumLabel, kroner(data.totals.closing_balance)),
+      makeStatBox(`Hovedbok konto ${accountsStr}`, kroner(data.control_account_balance)),
+      makeStatBox('Ikke forfalt', kroner(data.totals.aging.ikke_forfalt)),
+      makeStatBox(
+        'Avstemming',
+        data.reconciles ? 'Avstemt mot hovedbok' : `Ufordelt: ${kroner(data.unallocated_balance)}`,
+        data.reconciles ? 'positive' : 'danger',
+      ),
+    );
+
+    const reconcileNote = el<HTMLParagraphElement>('#res-reconcile');
+    show(reconcileNote, true);
+    reconcileNote.dataset.mismatch = String(!data.reconciles);
+    reconcileNote.textContent = data.reconciles
+      ? `Sum per part (${kroner(data.totals.closing_balance)}) stemmer på øret med saldoen på konto ${accountsStr} per ${isoDate(data.as_of)}.`
+      : `Det står ${kroner(data.unallocated_balance)} på konto ${accountsStr} uten part, slik at sum parter (${kroner(data.totals.closing_balance)}) + ufordelt (${kroner(data.unallocated_balance)}) = saldo hovedbok (${kroner(data.control_account_balance)}).`;
+
+    const body = el<HTMLTableSectionElement>('#res-body');
+    body.replaceChildren();
+    show(el('#res-empty'), data.parties.length === 0);
+    show(el('#reskontro-table'), data.parties.length > 0);
+
+    for (const party of data.parties) {
+      const tr = document.createElement('tr');
+      const tdName = document.createElement('td');
+      const openRows: HTMLTableRowElement[] = [];
+
+      if (party.open_items.length > 0) {
+        const toggle = document.createElement('button');
+        toggle.type = 'button';
+        toggle.className = 'toggle';
+        toggle.setAttribute('aria-expanded', 'false');
+        toggle.textContent = party.name;
+        toggle.addEventListener('click', () => {
+          const open = toggle.getAttribute('aria-expanded') !== 'true';
+          toggle.setAttribute('aria-expanded', String(open));
+          for (const itemRow of openRows) itemRow.hidden = !open;
+        });
+        tdName.append(toggle);
+      } else {
+        const span = document.createElement('span');
+        span.className = 'no-toggle';
+        span.textContent = party.name;
+        tdName.append(span);
+      }
+      const meta = document.createElement('span');
+      meta.className = 'party-meta';
+      meta.textContent = party.orgnr
+        ? `${party.party_number} - Org.nr. ${orgnummer(party.orgnr)}`
+        : party.party_number;
+      tdName.append(meta);
+
+      tr.append(
+        tdName,
+        moneyCell(party.opening_balance),
+        moneyCell(party.period_debit, true),
+        moneyCell(party.period_credit, true),
+        moneyCell(party.closing_balance),
+        moneyCell(party.aging.ikke_forfalt, true),
+        moneyCell(party.aging.dager_1_30, true),
+        moneyCell(party.aging.dager_31_60, true),
+        moneyCell(party.aging.dager_61_90, true),
+        moneyCell(party.aging.over_90, true),
+      );
+      body.append(tr);
+
+      for (const item of party.open_items) {
+        const itemTr = document.createElement('tr');
+        itemTr.className = 'open-item-row';
+        itemTr.hidden = true;
+        const itemLabel = document.createElement('td');
+        itemLabel.colSpan = 4;
+        const overdueText =
+          item.days_overdue > 0
+            ? `${item.days_overdue} dager over forfall (${isoDate(item.due_date)})`
+            : `Forfall ${isoDate(item.due_date)}`;
+        itemLabel.textContent = `${item.reference} - ${item.description} (${overdueText})`;
+
+        const itemAmt = moneyCell(item.amount);
+        const itemPad = document.createElement('td');
+        itemPad.colSpan = 5;
+        itemTr.append(itemLabel, itemAmt, itemPad);
+        openRows.push(itemTr);
+        body.append(itemTr);
+      }
+    }
+
+    if (data.parties.length > 0) {
+      const sumTr = document.createElement('tr');
+      sumTr.className = 'sum-row';
+      const sumTd = document.createElement('td');
+      sumTd.textContent = 'Sum';
+      sumTr.append(
+        sumTd,
+        moneyCell(data.totals.opening_balance),
+        moneyCell(data.totals.period_debit),
+        moneyCell(data.totals.period_credit),
+        moneyCell(data.totals.closing_balance),
+        moneyCell(data.totals.aging.ikke_forfalt),
+        moneyCell(data.totals.aging.dager_1_30),
+        moneyCell(data.totals.aging.dager_31_60),
+        moneyCell(data.totals.aging.dager_61_90),
+        moneyCell(data.totals.aging.over_90),
+      );
+      body.append(sumTr);
+    }
+
+    show(el('#res-result'), true);
+  }
+
+  async function loadSubledger(): Promise<void> {
+    if (activeCompany === null) return;
+    const statusNode = el<HTMLParagraphElement>('#res-status');
+    const submitBtn = el<HTMLButtonElement>('#res-submit');
+    setStatus(statusNode, '');
+    updateResLinks();
+    submitBtn.disabled = true;
+    try {
+      const partyType = el<HTMLSelectElement>('#res-type').value as 'kunde' | 'leverandor';
+      const data = await getSubledger(activeCompany.id, {
+        type: partyType,
+        per: el<HTMLInputElement>('#res-per').value,
+        fra: el<HTMLInputElement>('#res-fra').value || undefined,
+        inkluderNull: el<HTMLInputElement>('#res-include-zero').checked,
+      });
+      renderSubledger(data);
+      loadedTabs.add('reskontro');
+    } catch (error: unknown) {
+      setStatus(
+        statusNode,
+        error instanceof ApiError
+          ? error.message
+          : 'Vi fikk ikke hentet kunde- og leverandørspesifikasjonen.',
+      );
+    } finally {
+      submitBtn.disabled = false;
+    }
+  }
+
+  // --- MVA-spesifikasjon --------------------------------------------------------
+
+  function updateMvaLinks(): void {
+    if (activeCompany === null) return;
+    const params = {
+      fra: el<HTMLInputElement>('#mva-fra').value,
+      til: el<HTMLInputElement>('#mva-til').value,
+    };
+    el<HTMLAnchorElement>('#mva-pdf').href = vatReportExportUrl(activeCompany.id, 'pdf', params);
+    el<HTMLAnchorElement>('#mva-csv').href = vatReportExportUrl(activeCompany.id, 'csv', params);
+  }
+
+  function renderVatReport(data: VatReport): void {
+    const netIsNegative = data.net_vat.startsWith('-');
+    const netLabel = netIsNegative ? 'Netto mva til gode' : 'Netto mva å betale';
+    el('#mva-summary-strip').replaceChildren(
+      makeStatBox('Sum utgående mva', kroner(data.total_output_vat)),
+      makeStatBox('Sum inngående mva (fradrag)', kroner(data.total_input_vat)),
+      makeStatBox(netLabel, kroner(data.net_vat)),
+      makeStatBox('Bilagslinjer', String(data.lines.length)),
+    );
+
+    const sumBody = el<HTMLTableSectionElement>('#mva-summary-body');
+    sumBody.replaceChildren();
+    show(el('#mva-empty'), data.summary.length === 0);
+    show(el('#mva-summary-table'), data.summary.length > 0);
+
+    for (const row of data.summary) {
+      const tr = document.createElement('tr');
+      const tdCode = document.createElement('td');
+      tdCode.className = 'mono';
+      tdCode.textContent = row.standard_tax_code;
+
+      const tdDesc = document.createElement('td');
+      tdDesc.textContent = row.vat_specification
+        ? `${row.description} (${row.vat_specification})`
+        : row.description;
+
+      const tdSide = document.createElement('td');
+      const badge = document.createElement('span');
+      badge.className = 'badge-muted';
+      badge.textContent = vatSideLabel(row.side);
+      tdSide.append(badge);
+
+      const tdRate = document.createElement('td');
+      tdRate.className = 'num';
+      tdRate.textContent = formatVatRate(row.rate);
+
+      const tdCount = document.createElement('td');
+      tdCount.className = 'num';
+      tdCount.textContent = String(row.line_count);
+
+      tr.append(
+        tdCode,
+        tdDesc,
+        tdSide,
+        tdRate,
+        moneyCell(row.basis),
+        moneyCell(row.vat_amount),
+        tdCount,
+      );
+      sumBody.append(tr);
+    }
+
+    if (data.summary.length > 0) {
+      const sumTr = document.createElement('tr');
+      sumTr.className = 'sum-row';
+      const labelTd = document.createElement('td');
+      labelTd.colSpan = 5;
+      labelTd.textContent = netLabel;
+      const countTd = document.createElement('td');
+      countTd.className = 'num';
+      countTd.textContent = String(data.lines.length);
+      sumTr.append(labelTd, moneyCell(data.net_vat), countTd);
+      sumBody.append(sumTr);
+    }
+
+    const linesBody = el<HTMLTableSectionElement>('#mva-lines-body');
+    linesBody.replaceChildren();
+    show(el('#mva-lines-card'), data.lines.length > 0);
+    for (const ln of data.lines) {
+      const tr = document.createElement('tr');
+      const tdDate = document.createElement('td');
+      tdDate.className = 'mono';
+      tdDate.textContent = isoDate(ln.gl_posting_date);
+      const tdNo = document.createElement('td');
+      tdNo.className = 'mono';
+      tdNo.textContent = ln.voucher_no;
+      const tdAcc = document.createElement('td');
+      tdAcc.className = 'mono';
+      tdAcc.textContent = ln.account_number;
+      const tdDesc = document.createElement('td');
+      tdDesc.textContent = ln.description;
+      const tdParty = document.createElement('td');
+      tdParty.textContent = ln.party_name ?? '';
+      const tdCode = document.createElement('td');
+      tdCode.className = 'mono';
+      tdCode.textContent = ln.standard_tax_code;
+      const tdRate = document.createElement('td');
+      tdRate.className = 'num';
+      tdRate.textContent = formatVatRate(ln.rate);
+
+      tr.append(
+        tdDate,
+        tdNo,
+        tdAcc,
+        tdDesc,
+        tdParty,
+        tdCode,
+        tdRate,
+        moneyCell(ln.basis),
+        moneyCell(ln.output_vat, true),
+        moneyCell(ln.input_vat, true),
+      );
+      linesBody.append(tr);
+    }
+
+    show(el('#mva-result'), true);
+  }
+
+  async function loadVatReport(): Promise<void> {
+    if (activeCompany === null) return;
+    const statusNode = el<HTMLParagraphElement>('#mva-status');
+    const submitBtn = el<HTMLButtonElement>('#mva-submit');
+    setStatus(statusNode, '');
+    updateMvaLinks();
+    submitBtn.disabled = true;
+    try {
+      const data = await getVatReport(activeCompany.id, {
+        fra: el<HTMLInputElement>('#mva-fra').value,
+        til: el<HTMLInputElement>('#mva-til').value,
+      });
+      renderVatReport(data);
+      loadedTabs.add('mva');
+    } catch (error: unknown) {
+      setStatus(
+        statusNode,
+        error instanceof ApiError ? error.message : 'Vi fikk ikke hentet mva-spesifikasjonen.',
+      );
+    } finally {
+      submitBtn.disabled = false;
+    }
+  }
+
+  // --- Fanebytte og hendelser ---------------------------------------------------
+
+  function switchTab(tab: ReportTab, triggerLoad = true): void {
+    activeTab = tab;
+    const tabs: ReportTab[] = ['resultat-balanse', 'saldobalanse', 'hovedbok', 'reskontro', 'mva'];
+    for (const candidate of tabs) {
+      const isActive = candidate === tab;
+      el<HTMLButtonElement>(`#tab-${candidate}`).setAttribute('aria-selected', String(isActive));
+      show(el(`#panel-${candidate}`), isActive);
+    }
+
+    // Oppdater nettadressen uten omlasting slik at fanen kan bokmerkes.
+    const url = new URL(window.location.href);
+    if (tab === 'resultat-balanse') url.searchParams.delete('rapport');
+    else url.searchParams.set('rapport', tab);
+    window.history.replaceState(null, '', url.toString());
+
+    show(
+      allYearsButton,
+      tab === 'resultat-balanse' &&
+        rbMode === 'yearly' &&
+        years.some((y) => y.voucher_count > 0) &&
+        years.length > SHOWN_YEARS,
+    );
+
+    if (!triggerLoad || loadedTabs.has(tab)) return;
+    if (tab === 'saldobalanse') void loadTrialBalance();
+    else if (tab === 'hovedbok') void loadGeneralLedger();
+    else if (tab === 'reskontro') void loadSubledger();
+    else if (tab === 'mva') void loadVatReport();
+  }
+
+  for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-tab]')) {
+    btn.addEventListener('click', () => {
+      switchTab(parseReportTab(btn.dataset.tab));
+    });
   }
 
   allYearsButton.addEventListener('click', () => {
     showAll = !showAll;
-    draw();
+    drawResultatBalanse();
   });
+
+  el<HTMLButtonElement>('#rb-mode-yearly').addEventListener('click', () => {
+    rbMode = 'yearly';
+    setStatus(el<HTMLParagraphElement>('#rb-status'), '');
+    drawResultatBalanse();
+  });
+
+  el<HTMLButtonElement>('#rb-mode-period').addEventListener('click', () => {
+    rbMode = 'period';
+    drawResultatBalanse();
+    void loadPeriodReport();
+  });
+
+  el<HTMLFormElement>('#rb-period-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    void loadPeriodReport();
+  });
+
+  el<HTMLFormElement>('#sb-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    void loadTrialBalance();
+  });
+
+  el<HTMLFormElement>('#hb-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    void loadGeneralLedger();
+  });
+
+  el<HTMLButtonElement>('#hb-clear').addEventListener('click', () => {
+    el<HTMLInputElement>('#hb-konto').value = '';
+    void loadGeneralLedger();
+  });
+
+  el<HTMLFormElement>('#res-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    void loadSubledger();
+  });
+
+  el<HTMLSelectElement>('#res-type').addEventListener('change', () => {
+    void loadSubledger();
+  });
+
+  el<HTMLFormElement>('#mva-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    void loadVatReport();
+  });
+
+  // Hold nedlastingslenker oppdatert idet datoer eller valg endres.
+  for (const id of ['#rb-fra', '#rb-til']) {
+    el(id).addEventListener('change', updateRbDownloadLinks);
+  }
+  for (const id of ['#sb-fra', '#sb-til', '#sb-include-zero']) {
+    el(id).addEventListener('change', updateSbLinks);
+  }
+  for (const id of ['#hb-fra', '#hb-til', '#hb-konto']) {
+    el(id).addEventListener('change', updateHbLinks);
+  }
+  for (const id of ['#res-type', '#res-per', '#res-fra', '#res-include-zero']) {
+    el(id).addEventListener('change', updateResLinks);
+  }
+  for (const id of ['#mva-fra', '#mva-til']) {
+    el(id).addEventListener('change', updateMvaLinks);
+  }
 
   void loadSession().then(async (session) => {
     if (session === null) {
@@ -302,12 +1860,44 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       }
       const company = currentCompany(companies);
       if (company === undefined) return;
+      activeCompany = company;
       el('#orgnr').textContent = `Org.nr. ${orgnummer(company.orgnr)}`;
-      years = (await getAccounts(company.id)).years;
-      const anything = years.some((y) => y.voucher_count > 0);
-      show(el('#empty'), !anything);
-      show(el('#content'), anything);
-      if (anything) draw();
+
+      if (!mayRead()) {
+        setStatus(pageStatus, 'Du har ikke tilgang til å lese regnskapet for dette selskapet.');
+        return;
+      }
+
+      const data = await getAccounts(company.id);
+      years = data.years;
+      const today = todayIso();
+      const range = defaultDateRange(years, Number(today.slice(0, 4)));
+
+      el<HTMLInputElement>('#rb-fra').value = range.fra;
+      el<HTMLInputElement>('#rb-til').value = range.til;
+      el<HTMLInputElement>('#sb-fra').value = range.fra;
+      el<HTMLInputElement>('#sb-til').value = range.til;
+      el<HTMLInputElement>('#hb-fra').value = range.fra;
+      el<HTMLInputElement>('#hb-til').value = range.til;
+      el<HTMLInputElement>('#res-per').value = today <= range.til ? today : range.til;
+      el<HTMLInputElement>('#res-fra').value = range.fra;
+      el<HTMLInputElement>('#mva-fra').value = range.fra;
+      el<HTMLInputElement>('#mva-til').value = range.til;
+
+      updateRbDownloadLinks();
+      updateSbLinks();
+      updateHbLinks();
+      updateResLinks();
+      updateMvaLinks();
+
+      show(el('#reports-shell'), true);
+      drawResultatBalanse();
+      loadedTabs.add('resultat-balanse');
+
+      const requestedTab = parseReportTab(new URLSearchParams(window.location.search).get('rapport'));
+      if (requestedTab !== 'resultat-balanse') {
+        switchTab(requestedTab);
+      }
     } catch (error: unknown) {
       setStatus(pageStatus, error instanceof ApiError ? error.message : 'Vi fikk ikke hentet regnskapet.');
     } finally {

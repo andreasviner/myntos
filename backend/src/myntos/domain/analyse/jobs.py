@@ -827,7 +827,6 @@ async def _tag_period(
                     work.run_id,
                     KI_UNAVAILABLE,
                     type(error).__name__,
-                    exc_info=error,
                 )
                 raise _Stop(RunStatus.FAILED, KI_UNAVAILABLE) from None
         logger.info(
@@ -848,7 +847,6 @@ async def _tag_period(
                     work.run_id,
                     KI_UNAVAILABLE,
                     type(stopped).__name__,
-                    exc_info=stopped,
                 )
                 raise _Stop(RunStatus.FAILED, KI_UNAVAILABLE) from None
             raise stopped
@@ -1173,7 +1171,9 @@ async def resume(sessions: Sessions, ki: Ki) -> None:
 RESUME_DELAY = 5.0
 
 
-def resume_in_background(factory: Callable[[], Sessions], ki: Callable[[], Ki]) -> None:
+def resume_in_background(
+    factory: Callable[[], Sessions], ki: Callable[[], Ki]
+) -> asyncio.Task[None]:
     """Schedule :func:`resume`, a moment after startup and without holding it up."""
 
     async def run() -> None:
@@ -1186,3 +1186,4 @@ def resume_in_background(factory: Callable[[], Sessions], ki: Callable[[], Ki]) 
     task = asyncio.get_running_loop().create_task(run())
     _tasks.add(task)
     task.add_done_callback(_tasks.discard)
+    return task

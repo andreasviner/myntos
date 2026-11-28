@@ -43,6 +43,7 @@ body may quote it.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -67,11 +68,16 @@ SUPPORTED_DOCUMENTS: tuple[str, ...] = (
 )
 
 # Ordinary calls are short: a lookup or status check that hangs costs the user
-# a page that will not load. Submitting an invoice validates the UBL/Schematron
-# synchronously before queueing it, and a timeout there leaves nobody knowing
-# whether Ademico accepted it.
-_HTTP_TIMEOUT = httpx.Timeout(15.0, connect=5.0)
-_SEND_TIMEOUT = httpx.Timeout(90.0, connect=5.0)
+# a page that will not load. A 10-second connect ceiling tolerates slow TLS
+# handshakes to Ademico's EU endpoint without timing out prematurely.
+# Submitting an invoice validates the UBL/Schematron synchronously before
+# queueing it, and a timeout there leaves nobody knowing whether Ademico
+# accepted it.
+_HTTP_TIMEOUT = httpx.Timeout(15.0, connect=10.0)
+_SEND_TIMEOUT = httpx.Timeout(90.0, connect=10.0)
+# Brief pause before retrying an idempotent GET that failed during TCP/TLS
+# connect (never retried for POST/PUT/DELETE or after a request was sent).
+_GET_RETRY_DELAY = 1.0
 
 # Ademico DocumentStatusEnumRO values that mean the document left Ademico over
 # AS4 and reached the receiving access point (or further along the buyer flow).
@@ -104,6 +110,10 @@ _MAX_PUSHED_NOTIFICATIONS = 100
 class AdemicoError(Exception):
     """Base class for every reason the access point did not do what was asked."""
 
+    def __init__(self, message: str = "", *, logged: bool = False) -> None:
+        super().__init__(message)
+        self.logged = logged
+
 
 class AdemicoNotConfiguredError(AdemicoError):
     """Missing credentials. The deployment neither sends nor receives EHF."""
@@ -124,8 +134,15 @@ class AdemicoRefusedError(AdemicoError):
     the caller can report what failed on a frozen EHF or registration.
     """
 
-    def __init__(self, message: str, problems: list[str], *, error_code: str | None = None) -> None:
-        super().__init__(message)
+    def __init__(
+        self,
+        message: str,
+        problems: list[str],
+        *,
+        error_code: str | None = None,
+        logged: bool = False,
+    ) -> None:
+        super().__init__(message, logged=logged)
         self.problems = problems
         self.error_code = error_code
 
@@ -343,37 +360,64 @@ async def _raw_request(
     query: dict[str, str | int] = dict(params or {})
     query["accessToken"] = token
     headers = {"Accept": accept}
-    try:
-        async with _client(timeout) as client:
-            response = await client.request(
-                method,
-                url,
-                json=json,
-                params=query,
-                files=files,
-                headers=headers,
-                auth=httpx.BasicAuth(user, password),
-            )
-    except httpx.TimeoutException as error:
-        if (
-            method == "POST"
-            and path.endswith("/ubl-submissions")
-            and not isinstance(error, httpx.ConnectTimeout)
-        ):
-            # The XML was on its way and no answer came: it may well have gone.
-            # At ERROR so the operator's page and mail catch it (docs/operator.md).
-            logger.error("Ademico did not answer a send in time")
-            raise SendTimedOutError("tilgangspunktet svarte ikke i tide") from error
-        logger.error("Ademico could not be reached: %s", type(error).__name__, exc_info=error)
-        raise AdemicoUnavailableError("fikk ikke kontakt med tilgangspunktet") from error
-    except httpx.HTTPError as error:
-        logger.error("Ademico could not be reached: %s", type(error).__name__, exc_info=error)
-        raise AdemicoUnavailableError("fikk ikke kontakt med tilgangspunktet") from error
+    max_attempts = 2 if method == "GET" else 1
+    transient_error: str | None = None
+    response: httpx.Response | None = None
+    for attempt in range(max_attempts):
+        try:
+            async with _client(timeout) as client:
+                response = await client.request(
+                    method,
+                    url,
+                    json=json,
+                    params=query,
+                    files=files,
+                    headers=headers,
+                    auth=httpx.BasicAuth(user, password),
+                )
+            if transient_error is not None:
+                logger.info(
+                    "Ademico GET %s recovered on retry after transient %s",
+                    path,
+                    transient_error,
+                )
+            break
+        except (httpx.ConnectTimeout, httpx.ConnectError) as error:
+            if attempt + 1 < max_attempts:
+                transient_error = type(error).__name__
+                if _GET_RETRY_DELAY > 0:
+                    await asyncio.sleep(_GET_RETRY_DELAY)
+                continue
+            logger.error("Ademico could not be reached: %s", type(error).__name__, exc_info=error)
+            raise AdemicoUnavailableError(
+                "fikk ikke kontakt med tilgangspunktet", logged=True
+            ) from error
+        except httpx.TimeoutException as error:
+            if method == "POST" and path.endswith("/ubl-submissions"):
+                # The XML was on its way and no answer came: it may well have gone.
+                # At ERROR so the operator's page and mail catch it (docs/operator.md).
+                logger.error("Ademico did not answer a send in time")
+                raise SendTimedOutError(
+                    "tilgangspunktet svarte ikke i tide", logged=True
+                ) from error
+            logger.error("Ademico could not be reached: %s", type(error).__name__, exc_info=error)
+            raise AdemicoUnavailableError(
+                "fikk ikke kontakt med tilgangspunktet", logged=True
+            ) from error
+        except httpx.HTTPError as error:
+            logger.error("Ademico could not be reached: %s", type(error).__name__, exc_info=error)
+            raise AdemicoUnavailableError(
+                "fikk ikke kontakt med tilgangspunktet", logged=True
+            ) from error
+    if response is None:
+        raise AdemicoUnavailableError("fikk ikke kontakt med tilgangspunktet", logged=True)
 
     if response.status_code == httpx.codes.UNAUTHORIZED:
         # Ours to fix, not the user's: wrong or revoked deployment credentials.
         logger.error("Ademico refused the deployment's credentials on %s %s", method, path)
-        raise AdemicoUnavailableError("tilgangspunktet godtok ikke nøkkelen til Myntos")
+        raise AdemicoUnavailableError(
+            "tilgangspunktet godtok ikke nøkkelen til Myntos", logged=True
+        )
     if response.status_code == httpx.codes.NOT_FOUND:
         raise AdemicoNotFoundError("tilgangspunktet kjenner ikke denne")
 
@@ -396,10 +440,10 @@ async def _raw_request(
                 len(problems),
             )
             raise AdemicoRefusedError(
-                "tilgangspunktet avviste forespørselen", problems, error_code=code
+                "tilgangspunktet avviste forespørselen", problems, error_code=code, logged=True
             )
         logger.error("Ademico answered %s %s with %d", method, path, response.status_code)
-        raise AdemicoUnavailableError("uventet svar fra tilgangspunktet")
+        raise AdemicoUnavailableError("uventet svar fra tilgangspunktet", logged=True)
     return response
 
 
@@ -421,10 +465,12 @@ async def _json_request(
         body: object = response.json()
     except ValueError as error:
         logger.error("Ademico returned unreadable JSON for %s %s", method, path, exc_info=error)
-        raise AdemicoUnavailableError("uventet svarformat fra tilgangspunktet") from error
+        raise AdemicoUnavailableError(
+            "uventet svarformat fra tilgangspunktet", logged=True
+        ) from error
     if not isinstance(body, dict):
         logger.error("Ademico returned unexpected JSON shape for %s %s", method, path)
-        raise AdemicoUnavailableError("uventet svarformat fra tilgangspunktet")
+        raise AdemicoUnavailableError("uventet svarformat fra tilgangspunktet", logged=True)
     return body
 
 

@@ -561,9 +561,61 @@ from a file rather than out of a terminal.
 thumbprint, but Samarbeidsportalen assigns a **UUID** of its own to a registered
 key (observed 2026-08-23: key `5c613c2f-…` on the test client), and the portal's
 value is what the JWT header must carry. Set `MASKINPORTEN_KID` from the Nøkler
-tab, not from the helper's output. Registered keys expire after **at most one year**:
-rotate by registering the new key alongside the old one, switching the `*_KID`
-variable, and only then removing the old key from the portal.
+tab, not from the helper's output.
+
+### Annual key rotation runbook
+
+Digdir expires registered Maskinporten and ID-porten JWKs after **at most one
+year**. An expired key silently fails every token request with `invalid_client`.
+
+**Monitoring & early warning:**
+
+- **At startup:** `myntos.main.create_app` calls
+  `myntos.auth.signing_keys.warn_expiring_digdir_keys`, which checks the file
+  modification time (`mtime`) of configured `MASKINPORTEN_JWK_PATH` and
+  `IDPORTEN_JWK_PATH` keys and logs a `WARNING` once a key is within **30 days**
+  of the 365-day limit (or past it).
+- **On demand / scheduled check:** run the CLI checker (exits `0` when all keys
+  are healthy, `1` when any key is within `--warn-days` of expiry, expired, or
+  unreadable):
+
+```bash
+cd backend
+uv run python -m myntos.auth.digdir_key check-age              # both Maskinporten and ID-porten
+uv run python -m myntos.auth.digdir_key check-age --warn-days 45
+```
+
+**Zero-downtime rotation checklist** (repeat for both `maskinporten` and
+`idporten`, and separately for test and production):
+
+1. **Generate a new 4096-bit key pair** beside the existing file (never
+   overwrite the live key):
+   ```bash
+   cd backend
+   uv run python -m myntos.auth.digdir_key generate --out ../secrets/maskinporten-2027.pem
+   ```
+   This writes the private key with mode `0600` and its public half to
+   `../secrets/maskinporten-2027.public.jwk.json`.
+2. **Register the new public JWK alongside the old one** in Samarbeidsportalen
+   (`sjolvbetjening.samarbeid.digdir.no` for prod, `….test.…` for test) under
+   the client's **Nøkler** tab. **Do not remove the old key yet**: Digdir allows
+   multiple active keys on a client during rollover.
+3. **Read the exact `kid` back from the Nøkler tab.** Samarbeidsportalen may
+   keep the thumbprint or assign a UUID; copy what the portal displays.
+4. **Switch the configuration** in `.env`: update `MASKINPORTEN_JWK_PATH` and
+   `MASKINPORTEN_KID` (or `IDPORTEN_JWK_PATH` and `IDPORTEN_KID`) to the new
+   file and portal `kid`.
+5. **Restart the backend and verify live auth** before touching the old key:
+   ```bash
+   cd backend
+   uv run python -m myntos.auth.digdir_key check-age
+   uv run python -m myntos.auth.digdir_check
+   ```
+   For ID-porten, also complete one sign-in on `/organisasjon/` or `/mva/` and
+   confirm the callback succeeds.
+6. **Remove the old key** from the client's **Nøkler** tab in
+   Samarbeidsportalen, and remove or securely archive the old private key file
+   on disk.
 
 ## Test vs prod
 

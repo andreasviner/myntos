@@ -39,12 +39,15 @@ from myntos.core.clock import utc_now
 from myntos.domain.bilag import service as bilag_service
 from myntos.domain.faktura.errors import InvoiceNotFoundError
 from myntos.domain.faktura.models import SalesDocument
+from myntos.domain.ledger import bankkonto
 from myntos.domain.ledger import parties as party_service
 from myntos.domain.ledger import service as ledger_service
-from myntos.domain.ledger.errors import InvalidOrgnrError
+from myntos.domain.ledger.errors import InvalidBankAccountError, InvalidOrgnrError
 from myntos.domain.ledger.models import Company, Party, PartyType, Transaction
 from myntos.domain.ledger.orgnr import validate_orgnr
 from myntos.domain.ledger.service import PaymentMethod
+from myntos.domain.leverandor import service as leverandor_service
+from myntos.domain.leverandor.service import SupplierInvoiceLineInput
 from myntos.domain.peppol import incoming_pdf, ubl_reader
 from myntos.domain.peppol.errors import (
     AlreadySentError,
@@ -635,6 +638,10 @@ async def book_incoming(
     create_supplier: bool = False,
     account_number: str | None = None,
     dimension_value_ids: Sequence[int] = (),
+    as_supplier_invoice: bool = False,
+    due_date: date | None = None,
+    payment_reference: str | None = None,
+    supplier_bank_account: str | None = None,
     created_by_user_id: int | None = None,
     created_via_agent_key_id: int | None = None,
 ) -> tuple[PeppolIncomingDocument, Transaction]:
@@ -644,6 +651,11 @@ async def book_incoming(
     the same supplier invoice twice. The PDF attached to the voucher is the
     supplier's embedded PDF when the EHF carried one, or Myntos's rendered A4
     summary otherwise; the original UBL XML remains frozen on this row.
+
+    When ``as_supplier_invoice`` is true, posts an unpaid supplier invoice (or
+    supplier credit note) onto account 2400 in journal ``KJOP`` instead of a
+    paid cash-flow voucher against 1920/1900, pre-filling due date, KID and
+    supplier bank account from the EHF unless overridden.
     """
     document = await db.scalar(
         select(PeppolIncomingDocument)
@@ -682,25 +694,70 @@ async def book_incoming(
     ]
 
     resolved_party_id = party_id
-    if resolved_party_id is None and create_supplier:
+    if resolved_party_id is None and (create_supplier or as_supplier_invoice):
         resolved_party_id = await _resolve_or_create_supplier(
             db, company=company, document=document
         )
 
-    voucher = await ledger_service.record_cash_flow(
-        db,
-        company=company,
-        type_code=type_code,
-        occurred_on=booking_date,
-        gross_amount=amount,
-        description=text,
-        tax_code=tax_code,
-        payment_method=payment_method,
-        party_pk=resolved_party_id,
-        created_by_user_id=created_by_user_id,
-        account_number=account_number,
-        dimension_value_ids=dimension_value_ids,
-    )
+    if as_supplier_invoice:
+        assert resolved_party_id is not None  # noqa: S101 - created above when missing
+        if due_date is not None:
+            resolved_due_date = due_date
+        elif document.due_date is not None and document.due_date >= booking_date:
+            resolved_due_date = document.due_date
+        else:
+            resolved_due_date = booking_date
+
+        resolved_kid = (
+            payment_reference if payment_reference is not None else document.payment_reference
+        )
+        resolved_bank: str | None = supplier_bank_account
+        if resolved_bank is None and document.seller_bank_account:
+            try:
+                resolved_bank = bankkonto.validate_bank_account(document.seller_bank_account)
+            except InvalidBankAccountError:
+                resolved_bank = None
+
+        supplier_invoice = await leverandor_service.register_supplier_invoice(
+            db,
+            company=company,
+            party_id=resolved_party_id,
+            invoice_number=document.invoice_number,
+            invoice_date=booking_date,
+            due_date=resolved_due_date,
+            lines=[
+                SupplierInvoiceLineInput(
+                    type_code=type_code,
+                    gross_amount=amount,
+                    tax_code=tax_code,
+                    account_number=account_number,
+                    description=text,
+                    dimension_value_ids=tuple(dimension_value_ids),
+                )
+            ],
+            description=text,
+            payment_reference=resolved_kid,
+            supplier_bank_account=resolved_bank,
+            currency="NOK",
+            is_credit_note=document.document_type is IncomingDocumentType.KREDITNOTA,
+            created_by_user_id=created_by_user_id,
+        )
+        voucher = supplier_invoice.transaction
+    else:
+        voucher = await ledger_service.record_cash_flow(
+            db,
+            company=company,
+            type_code=type_code,
+            occurred_on=booking_date,
+            gross_amount=amount,
+            description=text,
+            tax_code=tax_code,
+            payment_method=payment_method,
+            party_pk=resolved_party_id,
+            created_by_user_id=created_by_user_id,
+            account_number=account_number,
+            dimension_value_ids=dimension_value_ids,
+        )
     if created_via_agent_key_id is not None:
         voucher.created_via_agent_key_id = created_via_agent_key_id
 

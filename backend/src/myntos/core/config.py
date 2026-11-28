@@ -77,6 +77,20 @@ class Settings(BaseSettings):
     # than a sender (that belongs at the edge).
     account_mail_max_per_hour: int = 3
 
+    # --- Two-factor authentication (TOTP for password accounts) ---
+    # Fernet key (urlsafe base64, 32 bytes) used to encrypt TOTP secrets at rest
+    # in ``user_totp.secret_encrypted``. Unset, TOTP setup is unavailable (503)
+    # rather than storing secrets in plaintext: a database dump must never hand
+    # out live 2FA seeds. Generate one with:
+    #   python -c "from cryptography.fernet import Fernet; \
+    #              print(Fernet.generate_key().decode())"
+    totp_encryption_key: str = ""
+    # How long a step-2 login challenge lives after the password passed.
+    totp_challenge_lifetime_minutes: int = 5
+    # Wrong TOTP / recovery-code guesses allowed on one login challenge before
+    # the challenge is retired (wrong guesses also count toward account lockout).
+    totp_challenge_max_attempts: int = 5
+
     # --- Keys for agents and integrations (docs/agents-and-api.md) ---
     # What a person copies off the Tilgang page and pastes into a conversation
     # with their agent. It is good for one exchange and nothing else, and the
@@ -114,6 +128,10 @@ class Settings(BaseSettings):
     # 25 MB (MAX_ATTACHMENT_BYTES), and a request carrying more than one of
     # those should be several requests.
     agent_approval_max_bytes: int = 30 * 1024 * 1024
+    # Bounds on waiting approval requests so a noisy or compromised agent key
+    # cannot flood the approval queue or database storage.
+    agent_approval_max_pending_per_key: int = 50
+    agent_approval_max_pending_per_company: int = 100
 
     # --- Feedback from anybody (docs/feedback.md) ---
     # Everything that arrives in a rolling hour, from everybody together. The

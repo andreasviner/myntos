@@ -1058,6 +1058,19 @@ class TransactionLine(Base):
     settles_document_pk: Mapped[int | None] = mapped_column(
         ForeignKey("sales_document.id", ondelete="RESTRICT"), index=True
     )
+    # The supplier invoice this 2400 line settles, on a payment of a supplier
+    # invoice or refund of a supplier credit note (myntos.domain.leverandor).
+    # Explicit FK name keeps the identifier inside PostgreSQL's 63-byte limit.
+    # Copied by a reversal so undoing a payment reopens the bill automatically.
+    settles_supplier_invoice_pk: Mapped[int | None] = mapped_column(
+        ForeignKey(
+            "supplier_invoice.id",
+            ondelete="RESTRICT",
+            name="fk_gl_line_settles_supplier_invoice",
+        ),
+        nullable=True,
+        index=True,
+    )
 
     transaction: Mapped[Transaction] = relationship(back_populates="lines")
     account: Mapped[Account] = relationship()

@@ -44,8 +44,10 @@ from myntos.api.deps import (
     Storage,
     key_write,
 )
+from myntos.api.files import file_response
 from myntos.core.clock import as_utc
 from myntos.core.config import get_settings
+from myntos.core.urls import safe_https_url
 from myntos.domain.bilag import derived
 from myntos.domain.bilag import service as bilag_service
 from myntos.domain.bilag.models import READ_AS
@@ -73,6 +75,7 @@ from myntos.domain.ki.models import (
     KiSubscription,
     KiSubscriptionStatus,
 )
+from myntos.domain.peppol.errors import CompanyNotConfirmedError
 from myntos.integrations import loynd, mollie
 
 logger = logging.getLogger(__name__)
@@ -503,9 +506,13 @@ async def set_subscription(
         )
     if not context.company.ki_enabled:
         raise KiTurnedOffError("Slå på KI for selskapet før du velger en KI-plan.")
+    if not context.company.is_verified:
+        raise CompanyNotConfirmedError(
+            "Bekreft selskapet med Altinn før du aktiverer et månedlig KI-abonnement."
+        )
 
     billing_email = str(payload.billing_email) if payload.billing_email else user.email
-    sub, is_new_period = await ki_service.activate_subscription(
+    sub, change = await ki_service.activate_subscription(
         db,
         company_id=context.company.id,
         plan=plan,
@@ -514,8 +521,16 @@ async def set_subscription(
     )
 
     invoice_row: KiBillingInvoice | None = None
-    if is_new_period:
+    if change is ki_service.SubscriptionChange.NEW_PERIOD:
         invoice_row = await ki_invoicing.issue_subscription_invoice(
+            db,
+            storage,
+            mailer,
+            buyer=context.company,
+            subscription=sub,
+        )
+    elif change is ki_service.SubscriptionChange.UPGRADE:
+        invoice_row = await ki_invoicing.issue_upgrade_invoice(
             db,
             storage,
             mailer,
@@ -570,10 +585,12 @@ async def download_ki_invoice_pdf(
     pdf_bytes, filename = await ki_invoicing.get_invoice_pdf(
         db, company_id=context.company.id, invoice_id=invoice_id
     )
-    return Response(
-        content=pdf_bytes,
+    return file_response(
+        pdf_bytes,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'inline; filename="{filename}"'},
+        filename=filename,
+        disposition="attachment",
+        fallback="ki-faktura.pdf",
     )
 
 
@@ -628,11 +645,12 @@ async def start_purchase(
         raise KiPaymentProviderError(
             "Betalingen kunne ikke startes. Prøv igjen om litt."
         ) from error
-    if payment.checkout_url is None:
+    checkout_url = safe_https_url(payment.checkout_url)
+    if checkout_url is None:
         raise KiPaymentProviderError("Betalingen kunne ikke startes. Prøv igjen om litt.")
     period.mollie_payment_id = payment.id
     await db.flush()
-    return PurchaseResponse(reference=period.reference, checkout_url=payment.checkout_url)
+    return PurchaseResponse(reference=period.reference, checkout_url=checkout_url)
 
 
 async def _settle(db: DbSession, period: KiPeriod) -> KiPeriod:
@@ -653,6 +671,7 @@ async def _settle(db: DbSession, period: KiPeriod) -> KiPeriod:
 @router.get("/companies/{company_id}/ki/betaling/{reference}")
 async def purchase_status(reference: str, context: CurrentCompany, db: DbSession) -> PeriodResponse:
     """Where a Mollie purchase stands, asking Mollie first if it is still open."""
+    require_permission(context.membership.role, Permission.BILLING_MANAGE)
     period = await ki_service.by_reference(db, company_id=context.company.id, reference=reference)
     if period is None:
         raise KiPaymentNotFoundError("fant ikke kjøpet")

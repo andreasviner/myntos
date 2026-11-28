@@ -571,6 +571,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
   import { isoDate, kroner, orgnummer } from '../lib/format';
+  import { safeExternalHttpsUrl } from '../lib/links';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
   import {
     checkableFrom,
@@ -999,14 +1000,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   function renderHandoff(current: SkattemeldingYear): void {
     const latest = current.filings[0];
-    const active = latest !== undefined && needsPersonalHandoff(latest);
+    const safePortalUrl =
+      latest !== undefined ? safeExternalHttpsUrl(latest.skatteetaten_portal_url) : null;
+    const active = latest !== undefined && needsPersonalHandoff(latest) && safePortalUrl !== null;
     show(el('#enk-handoff'), active);
-    if (!active || latest === undefined || !latest.skatteetaten_portal_url) return;
+    if (!active || latest === undefined || safePortalUrl === null) return;
     el('#enk-handoff-text').textContent =
       `Næringsspesifikasjonen for ${latest.year} er sendt til din personlige skattemelding. ` +
       'Åpne skattemeldingen på skatteetaten.no for å se over lønn, bank, lån og private fradrag, ' +
       'og trykk «Lever» der for å fullføre innleveringen.';
-    el<HTMLAnchorElement>('#enk-handoff-link').href = latest.skatteetaten_portal_url;
+    el<HTMLAnchorElement>('#enk-handoff-link').href = safePortalUrl;
   }
 
   function renderHistory(current: SkattemeldingYear): void {
@@ -1071,18 +1074,20 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         a.className = 'btn-link';
         links.append(a);
       }
-      if (filing.viewer_url !== null) {
-        const viewer = link(filing.viewer_url, 'Åpne hos Skatteetaten');
+      const safeViewerUrl = safeExternalHttpsUrl(filing.viewer_url);
+      if (safeViewerUrl !== null) {
+        const viewer = link(safeViewerUrl, 'Åpne hos Skatteetaten');
         viewer.className = 'btn-link';
         viewer.target = '_blank';
-        viewer.rel = 'noopener';
+        viewer.rel = 'noopener noreferrer';
         links.append(viewer);
       }
-      if (needsPersonalHandoff(filing) && filing.skatteetaten_portal_url) {
-        const portal = link(filing.skatteetaten_portal_url, 'Fullfør på skatteetaten.no');
+      const safePortalUrl = safeExternalHttpsUrl(filing.skatteetaten_portal_url);
+      if (needsPersonalHandoff(filing) && safePortalUrl !== null) {
+        const portal = link(safePortalUrl, 'Fullfør på skatteetaten.no');
         portal.className = 'btn-link';
         portal.target = '_blank';
-        portal.rel = 'noopener';
+        portal.rel = 'noopener noreferrer';
         links.append(portal);
       }
       if (isFiled(filing.status) && filing.status !== 'mottatt' && mayWrite()) {

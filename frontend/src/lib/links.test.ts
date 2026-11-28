@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { tokenFromFragment } from './links';
+import { safeExternalHttpsUrl, tokenFromFragment } from './links';
 
 describe('tokenFromFragment', () => {
   it('reads the token from the fragment', () => {
@@ -24,5 +24,28 @@ describe('tokenFromFragment', () => {
 
   it('trims whitespace a mail client wrapped onto the link', () => {
     expect(tokenFromFragment('#token=abc%20')).toBe('abc');
+  });
+});
+
+describe('safeExternalHttpsUrl', () => {
+  it('accepts valid https URLs', () => {
+    expect(safeExternalHttpsUrl('https://altinn.no/accessmanagement/confirm?id=1')).toBe(
+      'https://altinn.no/accessmanagement/confirm?id=1',
+    );
+    expect(safeExternalHttpsUrl('  https://skatt.skatteetaten.no/web/skattemeldingen/2025  ')).toBe(
+      'https://skatt.skatteetaten.no/web/skattemeldingen/2025',
+    );
+  });
+
+  it('rejects javascript, data, http, relative, credentialed, and empty URLs', () => {
+    expect(safeExternalHttpsUrl('javascript:alert(1)')).toBeNull();
+    expect(safeExternalHttpsUrl('data:text/html,<script>alert(1)</script>')).toBeNull();
+    expect(safeExternalHttpsUrl('http://altinn.no/confirm')).toBeNull();
+    expect(safeExternalHttpsUrl('//evil.example/phish')).toBeNull();
+    expect(safeExternalHttpsUrl('/relative/path')).toBeNull();
+    expect(safeExternalHttpsUrl('https://user:pass@altinn.no/confirm')).toBeNull();
+    expect(safeExternalHttpsUrl('')).toBeNull();
+    expect(safeExternalHttpsUrl(null)).toBeNull();
+    expect(safeExternalHttpsUrl(undefined)).toBeNull();
   });
 });

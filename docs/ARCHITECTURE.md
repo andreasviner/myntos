@@ -291,6 +291,30 @@ to `Konto {id}`, and leaves a name somebody chose alone.
   compromised account" have to take effect immediately on a system holding
   accounting records. Non-browser clients can ask for the same token as a bearer
   token instead.
+- **Two-factor authentication (TOTP + recovery codes)** is available for
+  **password accounts** (`auth/totp.py`, `domain/identity/totp_service.py`,
+  tables `user_totp`, `user_recovery_code`, `totp_login_challenge`, migration
+  `f1d8c3a64b92`). Standard RFC 6238 (HMAC-SHA1, 6 digits, 30s period, ±1 step
+  clock skew) with monotonic `last_used_step` replay protection so a 6-digit
+  code cannot be accepted twice within its validity window. The shared secret
+  is encrypted at rest with Fernet under `TOTP_ENCRYPTION_KEY` (fail-closed:
+  unset makes 2FA unavailable rather than storing plaintext seeds), and the QR
+  code for `otpauth://totp/Myntos:<email>` is rendered locally in the browser as
+  inline SVG (`frontend/src/lib/qrcode.ts`) so no secret leaves the user's
+  device. Eight single-use recovery codes (SHA-256 hashed, shown once) are
+  issued on confirmation and can be regenerated or disabled only after
+  re-confirming the current password (`confirm_identity`). When confirmed TOTP
+  is active, `POST /auth/login` never issues a session cookie; it returns
+  `{"totp_required": true, "challenge_token": "..."}` (5-minute lifetime, 5
+  wrong attempts max, with failures also counted toward the account lockout and
+  step 1 deliberately not resetting `failed_login_attempts`), and
+  `POST /auth/login/totp` issues the real session. **BankID accounts** are
+  refused (`409 bankid_account`) because BankID is their sole way in, and
+  switching an account to BankID deletes its TOTP secret, recovery codes and
+  login challenges. **Passwordless Google/Microsoft accounts** rely on their
+  provider's 2FA. **Password reset** keeps TOTP and recovery codes intact so a
+  compromised inbox cannot bypass 2FA (only pending login challenges from the
+  old password are cleared). All TOTP routes are closed to agent keys.
 - **Keys for agents and integrations** are a third credential beside the
   session, and never a way into the account. A person makes one per company
   in the Tilgang section of `/organisasjon/`, once an owner or admin has
@@ -303,11 +327,11 @@ to `Konto {id}`, and leaves a name somebody chose alone.
   reasons are in [agents-and-api.md](agents-and-api.md).
 - **The operator key** is a fourth, and belongs to no person and no company:
   one per deployment, `myntos_op_` and 256 random bits, its SHA-256 digest in
-  `OPERATOR_KEY_SHA256`. It opens `/drift/` (every stranger's feedback, and
-  the server's failures) and nothing else, and no session or company key opens
-  that. Unset, the routes answer 404. A leaked one can set a status and no
-  more; replying, publishing and deleting feedback stay in the shell. See
-  [operator.md](operator.md).
+  `OPERATOR_KEY_SHA256`. It opens `/drift/` (aggregate deployment statistics,
+  every stranger's feedback, and the server's failures) and nothing else, and
+  no session or company key opens that. Unset, the routes answer 404. A leaked
+  one can set a status and no more; replying, publishing and deleting feedback
+  stay in the shell. See [operator.md](operator.md).
 - A person sees and ends their own sessions at `/konto/`
   (`GET /account/sessions`, one or all the others). The list shows a coarse
   "Firefox på Linux" derived from the stored user agent, never the raw string
@@ -594,7 +618,8 @@ the permission. The quotes, sources and open questions for Stø are in
   account does), never a GET: otherwise a hijacked session could swap the
   owner's password for its own BankID and, since a reset never reaches a BankID
   account, keep the account for good. The callback clears the password, deletes
-  every other identity, retires password links, revokes every other session and
+  every other identity, deletes any TOTP secret, recovery codes and login
+  challenges, retires password links, revokes every other session and
   mails the address.
 - **Leaving BankID goes through the inbox.** `POST /account/switch-to-email`
   mails a `switch_to_password` link to the account's own address and changes
@@ -1051,7 +1076,7 @@ everywhere is no easier to find than one present where you are.
 | `/manuelt-bilag/` | Manual vouchers for one year: accounts with debit and credit, a written reason, optional documents, the backend's review, then one voucher in the `MANUELT` journal; «Rett» (reversal plus replacement) and «Reverser» with a reason on each. Reached from the overview's note, `/arsavslutning/` and `/bilag/`. See [§ Where the books start](#where-the-books-start-and-where-each-year-ends) |
 | `/tidligere-program/` | «Hent regnskapet fra et annet program»: the old program's SAF-T files, one per year, uploaded once and read and posted on the server (see [§ Work done after the answer](#work-done-after-the-answer)); the review in tiles and folded lists; «Programmet du kommer fra», which adds what one program has (`lib/programs.ts`); with Tripletex chosen, «Vedlegg fra Tripletex», Tripletex's printout of the vouchers with attachments, each voucher's pages put on the voucher with its number ([integrations/saf-t.md](integrations/saf-t.md)); the parallel run's comparison. Reached from the overview (a card while the books are empty, and the note), `/inngaende-balanse/` and the move guides (with `?fra=` naming the guide's program) |
 | `/bilag/` | The bilagsjournal: every posted voucher of a year from every journal, newest first, with its lines and its documents in the bilag archive; narrowed to an account, its movements and balance (1920: the bank's ins and outs), or to the vouchers with a document («Bare bilag med dokument»). Reached from «Se alle bilag →» on the overview and from a finished import |
-| `/regnskap/` | Resultatregnskap and balanse for every year side by side, newest first, grouped by NS 4102 class, each line opening to its accounts and each amount to `/bilag/` (`domain/ledger/report.py`). Reached from «Regnskapet år for år» on the overview, which also says where the books stop once a VAT deadline has passed with nothing posted since (`positions_as_of` on the summary) |
+| `/regnskap/` | Statutory accounting reports (bokføringsloven § 5) in five tabs, each with pure-Python PDF and Norwegian Excel CSV exports: «Resultat og balanse» (every year side by side or custom date range `fra`/`til`, grouped by NS 4102 class, `domain/ledger/report.py`), «Saldobalanse» (trial balance with IB, period debit/credit, net change, UB), «Hovedbok» (general ledger specification per account), «Kunde- og leverandørspesifikasjon» (aged open items reconciled to 1500/2400), and «MVA-spesifikasjon» (SAF-T VAT code summary plus underlying posted lines) (`domain/ledger/statutory.py`, `report_pdf.py`, `report_csv.py`). Reached from «Regnskapet år for år» on the overview, which also says where the books stop once a VAT deadline has passed with nothing posted since (`positions_as_of` on the summary) |
 | `/analyse/` | Inntekter, kostnader and resultat før skatt for this year, the last twelve months or an earlier year, against the same dates a year earlier: three figures, two or three template sentences, columns per month and donuts per account, every number from the books and none from a model (`domain/analyse/`, `GET …/analyse`). The period and the comparison are remembered per company in the browser. In the top menu. See [analyse.md](analyse.md) |
 | `/arsavslutning/` | One financial year's result, tax (AS) and disposition, shown line by line before a confirmed close; reopening with a reason and the log of both. Reached from the overview's note |
 | `/skattemelding/` | An aksjeselskap's skattemelding and næringsspesifikasjon for a closed year: what stops it (each with a link to where it is fixed), the taxable result and the formue as Skatteetaten will compute them, every post with its accounts; the one question only the person can answer, Skatteetaten's check, a confirmation step before filing, the answer afterwards. Reached from the overview's note and from a closed year on `/arsavslutning/`. See [integrations/skatteetaten.md](integrations/skatteetaten.md#filing-from-myntos-built-2026-10-22) |
@@ -1069,7 +1094,7 @@ everywhere is no easier to find than one present where you are.
 | `/bekreft-epost/`, `/glemt-passord/`, `/nytt-passord/` | Address confirmation and password reset, from links in the fragment. The front page carries a notice (`components/VerifyEmailNotice.astro`) while the address is unconfirmed and the deployment sends mail. See [Credentials and sessions](#credentials-and-sessions) |
 | `/organisasjon/` | Everything about **one company**: its own details (the only place its bank accounts, VAT registration, Foretaksregisteret and the address are edited), its subscription, who may open it and who has been invited to it, the Altinn confirmation of who it belongs to, its registration for sending e-invoices over Peppol (owners and admins, only once confirmed: [integrations/peppol.md](integrations/peppol.md)), what it lets Myntos use to improve Myntos (`Company.data_sharing`, owners and admins, the top level in red: [data-sharing.md](data-sharing.md)), and everything Enhetsregisteret holds about it including the board and the revisor. The board list marks who can open the books and offers to invite whoever cannot: [register-access.md](register-access.md). No account is shown here: see [company-isolation.md](company-isolation.md#the-account-is-not-a-company) |
 | `/tilbakemelding/` | Bug reports, improvements and wishes from anybody, signed in or not, kept without a name: the form, the reference shown once, one item read back or withdrawn by its `#ref=`, and the list the operator chose to publish in its own words. Linked from the footer and from `/funksjoner/`. See [feedback.md](feedback.md) |
-| `/drift/` | The operator's page, opened by the deployment's operator key and by no session or company key: every feedback item with the sender's text and its status, and the server's recorded failures, kept without anybody's data, with the `journalctl` command for the details. Not linked from anywhere, noindex. See [operator.md](operator.md) |
+| `/drift/` | The operator's page, opened by the deployment's operator key and by no session or company key: aggregate deployment statistics (companies, KI tiers, invoices, EHF, bookkeeping and filings, without naming any company or person), every feedback item with the sender's text and its status, and the server's recorded failures, kept without anybody's data, with the `journalctl` command for the details. Not linked from anywhere, noindex. See [operator.md](operator.md) |
 | `/priser/`, `/bankpriser/`, `/funksjoner/`, `/about/`, `/kom-i-gang/` (and one guide per program under it), `/ansvar/`, `/personvern/`, `/vilkar/` | Marketing and legal pages, readable signed out: prices, a comparison of business banks, features, moving from another program, the disclaimer, the privacy policy and the terms. `/personvern/` and `/ki/about/` carry the public promise about KI ([§ KI](#ki-anywhere-in-the-product-one-provider-only)) |
 
 `/faktura/` is three cards and one of them at a time — the form, the review,

@@ -62,6 +62,7 @@ from myntos.api.deps import (
     key_send,
     key_write,
 )
+from myntos.api.files import file_response
 from myntos.api.v1.skatt import government_login_for, has_usable_login
 from myntos.api.v1.systembruker import is_systemuser_available
 from myntos.auth.idporten.client import is_configured as idporten_is_configured
@@ -69,6 +70,7 @@ from myntos.auth.idporten.vault import is_configured as vault_is_configured
 from myntos.auth.maskinporten.client import MaskinportenError
 from myntos.core.clock import utc_now
 from myntos.core.config import get_settings
+from myntos.core.urls import safe_https_url
 from myntos.domain.altinn import service as systemuser_service
 from myntos.domain.altinn.errors import SystemUserNotApprovedError
 from myntos.domain.arsoppgjor.findings import Finding
@@ -406,7 +408,7 @@ def _filing_resp(
         altinn_instance_id=filing.altinn_instance_id,
         hovedskjema_data_id=filing.hovedskjema_data_id,
         underskjema_data_id=filing.underskjema_data_id,
-        altinn_portal_url=filing.altinn_portal_url,
+        altinn_portal_url=safe_https_url(filing.altinn_portal_url),
         content_hash=filing.content_hash,
         stale=current_hash is not None and filing.content_hash != current_hash,
         aarsresultat=filing.aarsresultat,
@@ -726,10 +728,12 @@ async def preview_aarsregnskap_xml(
     else:
         xml_str = xmlwriter.render_underskjema(computed)
         filename = f"aarsregnskap-{year}-selskapsregnskap.xml"
-    return Response(
-        content=xml_str.encode("utf-8"),
+    return file_response(
+        xml_str.encode("utf-8"),
         media_type="application/xml",
-        headers={"Content-Disposition": f"attachment; filename={filename}"},
+        filename=filename,
+        disposition="attachment",
+        fallback="aarsregnskap.xml",
     )
 
 
@@ -768,10 +772,12 @@ async def download_aarsregnskap_pdf(
     else:
         content = aarsregnskap_pdf.render_aarsregnskap_pdf(context.company, computed)
         filename = f"aarsregnskap-{year}.pdf"
-    return Response(
-        content=content,
+    return file_response(
+        content,
         media_type="application/pdf",
-        headers={"Content-Disposition": f"attachment; filename={filename}"},
+        filename=filename,
+        disposition="attachment",
+        fallback="aarsregnskap.pdf",
     )
 
 
@@ -1420,8 +1426,10 @@ async def download_archived_document(
         db, context.company, aarsregnskap_filing_id, doc_type
     )
     content = await storage.load(doc.storage_key)
-    return Response(
-        content=content,
+    return file_response(
+        content,
         media_type=doc.content_type,
-        headers={"Content-Disposition": f"attachment; filename={doc.filename}"},
+        filename=doc.filename,
+        disposition="attachment",
+        fallback="aarsregnskap-dokument",
     )

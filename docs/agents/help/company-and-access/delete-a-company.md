@@ -55,10 +55,12 @@ that is the company's own copy of its accounts.
    paragraphs what deleting does; press the red «Slett selskapet …» button
    under them. It opens `https://myntos.no/slett-selskap/`, and nothing is
    deleted yet.
-3. **«1. Last ned SAF-T-filene først»** (shown when there are entries): one row
-   per financial year, «Regnskapsåret 2025» and so on. Press
-   «Last ned SAF-T for …» on each. It opens the SAF-T page for that year in a
-   new tab; press «Last ned SAF-T-filen» there and keep the file.
+3. **«1. Last ned regnskapet først»** (shown when there are entries): press
+   «Last ned alt (ZIP)» to download a complete ZIP archive with every year's
+   SAF-T file, all archived bilag (receipts and invoices), bank statements, and
+   archived filings together; or press «Last ned SAF-T for …» on each financial
+   year row («Regnskapsåret 2025» and so on) to check and download each SAF-T
+   XML individually on `/saft/`.
 4. **«Dette skjer»** lists what will happen: the company disappears for
    everyone, how many others lose their access, how many AI keys stop, the
    date the accounts are kept until, that the company can be opened again
@@ -70,8 +72,8 @@ that is the company's own copy of its accounts.
    det er deg.» and the button «Logg inn på nytt», with no form under it.
    Pressing it signs them out and sends them to the login page; after signing
    in the usual way they come back to this page with the form showing.
-6. Tick «Jeg har lastet ned SAF-T-filene selskapet trenger.» (only shown when
-   there are files to download).
+6. Tick «Jeg har lastet ned eksporten eller SAF-T-filene selskapet trenger.»
+   (only shown when there are files to download).
 7. Type the company's name in the field «Skriv … for å bekrefte», which shows
    the name to type. Upper and lower case do not matter.
 8. Press «Slett selskapet». («Avbryt» goes back without doing anything.)
@@ -95,11 +97,12 @@ that is the company's own copy of its accounts.
   on the company, and on whoever winds it up, not on Myntos. The SAF-T files
   are its copy. Myntos keeping the locked books is extra safety, not a
   replacement for that copy.
-- **SAF-T does not contain the bilag** (the receipts and invoices as PDF or
-  image). They stay in Myntos with the locked books. To fetch one later, open
-  the company again:
+- **«Last ned alt (ZIP)» includes the bilag** (receipts and invoices as PDF or
+  image) alongside every year's SAF-T file, bank statements, and filings:
+  [Download a complete export (ZIP)](https://myntos.no/llms/help/saf-t/download-complete-export.md).
+  Everything also stays in Myntos with the locked books until the purge date,
+  and an owner can open the company again until then:
   [Open a deleted company again](https://myntos.no/llms/help/your-account/open-a-deleted-company-again.md).
-  A download of all bilag at once is not available yet.
 - **Everybody but the owners loses access at once**, pending invitations are
   withdrawn, and every key for an AI agent or program stops for good.
   Opening the company again does not bring them back.

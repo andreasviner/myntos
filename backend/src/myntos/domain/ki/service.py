@@ -21,6 +21,7 @@ completes; the next request is the one that falls back to «Gratis».
 from __future__ import annotations
 
 import calendar
+import enum
 import secrets
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
@@ -189,12 +190,16 @@ class Resolution:
     notice: str | None = None
 
 
-def _is_running(period: KiPeriod, now: datetime) -> bool:
+def is_period_running(period: KiPeriod, now: datetime) -> bool:
+    """Whether a paid legacy one-off ``period`` grants paid levels at ``now``."""
     if period.status != KiPeriodStatus.PAID.value or period.starts_at is None:
         return False
     if period.ends_at is None:
         return False
     return as_utc(period.starts_at) <= now < as_utc(period.ends_at)
+
+
+_is_running = is_period_running
 
 
 def is_subscription_active(subscription: KiSubscription, now: datetime) -> bool:
@@ -444,6 +449,15 @@ def add_month(moment: datetime) -> datetime:
     return moment.replace(year=year, month=month, day=day)
 
 
+class SubscriptionChange(enum.StrEnum):
+    """What kind of billing transition ``activate_subscription`` performed."""
+
+    NEW_PERIOD = "new_period"
+    UPGRADE = "upgrade"
+    DOWNGRADE = "downgrade"
+    UNCHANGED = "unchanged"
+
+
 async def activate_subscription(
     db: AsyncSession,
     *,
@@ -452,20 +466,31 @@ async def activate_subscription(
     user_id: int | None,
     billing_email: str | None = None,
     now: datetime | None = None,
-) -> tuple[KiSubscription, bool]:
+) -> tuple[KiSubscription, SubscriptionChange]:
     """Start or change a company's monthly KI subscription.
 
-    Returns ``(subscription, new_billing_period)`` where ``new_billing_period``
-    is True when a fresh billing month just began and needs a monthly invoice,
-    and False when switching plans inside an already-invoiced month.
+    Returns ``(subscription, change)`` indicating whether a fresh billing month
+    began (``NEW_PERIOD``), the plan moved to a higher-priced tier mid-period
+    (``UPGRADE``, requiring an upgrade-difference invoice), moved to a cheaper
+    tier (``DOWNGRADE``), or kept the same tier (``UNCHANGED``).
     """
     moment = as_utc(now or utc_now())
     existing = await get_subscription(db, company_id)
 
     if existing is not None and is_subscription_active(existing, moment):
         # Switching or reactivating inside a running billing month: new weekly
-        # value allowance takes effect immediately, and the next renewal invoice
-        # bills the newly selected plan.
+        # value allowance takes effect immediately. Moving to a higher-priced
+        # plan triggers an immediate upgrade-difference invoice so higher quota
+        # is never granted for free; downgrades take effect without extra cost
+        # and apply on the next monthly renewal.
+        previous_price = existing.price_excl_vat
+        if plan.price_excl_vat > previous_price:
+            change = SubscriptionChange.UPGRADE
+        elif plan.price_excl_vat < previous_price:
+            change = SubscriptionChange.DOWNGRADE
+        else:
+            change = SubscriptionChange.UNCHANGED
+
         existing.plan = plan.code
         existing.status = KiSubscriptionStatus.ACTIVE.value
         existing.weekly_value_nok = plan.weekly_value_nok
@@ -480,7 +505,7 @@ async def activate_subscription(
         existing.activated_by_user_id = user_id
         existing.updated_at = moment
         await db.flush()
-        return existing, False
+        return existing, change
 
     period_end = add_month(moment)
     if existing is not None:
@@ -500,7 +525,7 @@ async def activate_subscription(
         existing.activated_by_user_id = user_id
         existing.updated_at = moment
         await db.flush()
-        return existing, True
+        return existing, SubscriptionChange.NEW_PERIOD
 
     created = KiSubscription(
         company_id=company_id,
@@ -522,7 +547,7 @@ async def activate_subscription(
     )
     db.add(created)
     await db.flush()
-    return created, True
+    return created, SubscriptionChange.NEW_PERIOD
 
 
 async def cancel_subscription(

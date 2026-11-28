@@ -511,6 +511,7 @@ def _mock_loynd_http(
     real = httpx.AsyncClient
 
     def client(**options: Any) -> httpx.AsyncClient:
+        options.pop("transport", None)
         return real(transport=httpx.MockTransport(handler), **options)
 
     monkeypatch.setattr(httpx, "AsyncClient", client)
@@ -540,7 +541,7 @@ def test_explicit_http_exception_5xx_is_recorded_and_4xx_stays_warning(
         )
     assert missing.status_code == 404
     assert RECORDER.take() == []
-    assert "http 404 on GET /api/v1/companies/{company_id}/_test_http_404" in caplog.text
+    assert "HTTP 404 refusal on GET /api/v1/companies/{company_id}/_test_http_404" in caplog.text
     assert "4711" not in caplog.text
     assert NAME not in caplog.text
 
@@ -548,7 +549,7 @@ def test_explicit_http_exception_5xx_is_recorded_and_4xx_stays_warning(
     assert failed.status_code == 502
     [kept] = RECORDER.take()
     assert kept.route == "GET /api/v1/companies/{company_id}/_test_http_502"
-    assert kept.template == "http %d error on %s"
+    assert kept.template == "HTTP %d error on %s"
     assert "4711" not in _kept(kept)
     assert NAME not in _kept(kept)
 
@@ -726,7 +727,7 @@ def test_graceful_fallback_route_still_logs_when_loynd_does_not_answer(
             json={"text": f"10 timer utvikling til {NAME}"},
         )
     assert reply.status_code == 200
-    assert any("Løynd" in n for n in reply.json()["notices"])
+    assert any("Løynd" in n for n in reply.json()["warnings"])
     recorded = RECORDER.take()
     assert len(recorded) == 1
     assert recorded[0].logger == "myntos.integrations.loynd"

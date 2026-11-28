@@ -30,6 +30,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from myntos.core.urls import safe_https_url
 from myntos.integrations.altinn.instances import (
     AltinnInstanceError,
     AppInstanceClient,
@@ -117,7 +118,11 @@ class InstanceStatusResult:
 
 def portal_url_for(app_url: str, ref: InstanceRef) -> str:
     """Direct Altinn 3 web UI link where a board member can review or sign the instance."""
-    return f"{app_url.rstrip('/')}/#/instance/{ref.path}"
+    candidate = f"{app_url.rstrip('/')}/#/instance/{ref.path}"
+    validated = safe_https_url(candidate)
+    if validated is None:
+        raise AarsregnskapClientError("Altinn app URL must use https://")
+    return validated
 
 
 def has_blocking_validation_errors(issues: list[dict[str, Any]]) -> bool:

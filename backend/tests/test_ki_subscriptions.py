@@ -21,7 +21,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from myntos.api.deps import get_document_storage, get_mailer
 from myntos.api.v1.saft_innlesing import get_import_sessions
@@ -29,6 +29,7 @@ from myntos.core.config import get_settings
 from myntos.domain.ki import invoicing as ki_invoicing
 from myntos.domain.ki import service as ki_service
 from myntos.domain.ki.models import KiSubscription, KiSubscriptionStatus
+from myntos.domain.ledger.models import Company
 from myntos.domain.peppol.models import PeppolRegistration
 from myntos.integrations import ademico, loynd, peppol_smp
 from myntos.integrations.loynd import Level
@@ -44,6 +45,22 @@ def loynd_wire(monkeypatch: pytest.MonkeyPatch) -> Wire:
 
 SELLER_ORGNR = "915933149"
 BUYER_ORGNR = "923609016"
+
+
+def _verify_company(client: TestClient, company_id: int) -> None:
+    sessions = client.app.dependency_overrides[get_import_sessions]()  # type: ignore[attr-defined]
+
+    async def mark() -> None:
+        async with sessions() as db:
+            await db.execute(
+                update(Company)
+                .where(Company.id == company_id)
+                .values(verified_at=datetime.now(UTC))
+            )
+            await db.commit()
+
+    assert client.portal is not None
+    client.portal.call(mark)
 
 
 @pytest.fixture
@@ -82,6 +99,7 @@ def billing_setup(
         orgnr=BUYER_ORGNR,
         name="Nordlys Verksted AS",
     )
+    _verify_company(client, buyer["id"])
 
     monkeypatch.setenv("KI_BILLING_COMPANY_ID", str(seller["id"]))
     monkeypatch.setattr(loynd, "_key", lambda: "loynd_sk_test")
@@ -259,20 +277,41 @@ def test_switching_plan_mid_month_updates_weekly_quota_without_double_invoicing(
     assert call.status_code == 200
     assert _ki(client, buyer["id"])["weekly"]["remaining_percent"] == 49
 
-    # Switching to Pro (75.00 NOK budget) raises remaining % at once with no second invoice.
+    # Upgrading to Pro (399 kr vs 49 kr) raises remaining % at once and bills the
+    # exact upgrade difference (350.00 kr excl. VAT) rather than giving free quota.
     switched = write(
         client, "PUT", f"/api/v1/companies/{buyer['id']}/ki/abonnement", json={"plan": "pro"}
     )
     assert switched.status_code == 200, switched.text
-    assert switched.json()["invoice"] is None
+    upgrade_invoice = switched.json()["invoice"]
+    assert upgrade_invoice is not None
+    assert upgrade_invoice["plan"] == "pro"
+    assert upgrade_invoice["amount_excl_vat"] == "350.00"
+    assert upgrade_invoice["vat_amount"] == "87.50"
+    assert upgrade_invoice["amount_incl_vat"] == "437.50"
     assert switched.json()["subscription"]["plan"] == "pro"
     assert switched.json()["subscription"]["quota_label"] == "8× ukekvote"  # noqa: RUF001
     # 70.40 / 75.00 = 93.866... % -> 94 % remaining.
     assert switched.json()["weekly"]["remaining_percent"] == 94
     assert switched.json()["weekly"]["used_percent"] == 6
 
+    # Downgrading back to Start bills nothing, and returning to Pro in the same
+    # already-paid billing month does not double-bill.
+    downgraded = write(
+        client, "PUT", f"/api/v1/companies/{buyer['id']}/ki/abonnement", json={"plan": "start"}
+    )
+    assert downgraded.status_code == 200, downgraded.text
+    assert downgraded.json()["invoice"] is None
+    assert downgraded.json()["subscription"]["plan"] == "start"
+
+    reupgraded = write(
+        client, "PUT", f"/api/v1/companies/{buyer['id']}/ki/abonnement", json={"plan": "pro"}
+    )
+    assert reupgraded.status_code == 200, reupgraded.text
+    assert reupgraded.json()["invoice"] is None
+
     invoices = client.get(f"/api/v1/companies/{buyer['id']}/ki/fakturaer").json()
-    assert len(invoices) == 1
+    assert len(invoices) == 2
 
 
 def test_weekly_value_limit_enforced_and_resets_on_monday(
@@ -341,6 +380,7 @@ def test_monthly_renewal_issues_second_invoice_and_canceled_subscription_ends_cl
     buyer2 = create_company(
         client, seller["organization_id"], orgnr="910000004", name="Avsluttes AS"
     )
+    _verify_company(client, buyer2["id"])
 
     # Buyer 1 stays active; Buyer 2 activates then cancels at period end.
     assert (

@@ -767,6 +767,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
   import { isoDate, orgnummer } from '../lib/format';
+  import { safeExternalHttpsUrl } from '../lib/links';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
 
   const pageStatus = el<HTMLParagraphElement>('#page-status');
@@ -991,10 +992,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         actions.append(signBtn);
       }
 
-      if (filing.altinn_portal_url) {
+      const safePortalUrl = safeExternalHttpsUrl(filing.altinn_portal_url);
+      if (safePortalUrl !== null) {
         const portalLink = document.createElement('a');
         portalLink.className = 'btn btn-ghost btn-small';
-        portalLink.href = filing.altinn_portal_url;
+        portalLink.href = safePortalUrl;
         portalLink.target = '_blank';
         portalLink.rel = 'noopener noreferrer';
         portalLink.textContent = 'Åpne i Altinn ↗';

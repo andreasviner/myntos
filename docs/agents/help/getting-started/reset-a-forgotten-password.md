@@ -64,6 +64,11 @@ and a session or key left alive would keep that someone in.
   [Invite an AI](https://myntos.no/llms/help/ai/invite-an-ai.md).
 - **A lockout ends** when the password is reset, and the address counts as
   confirmed.
+- **Two-factor authentication (2FA) stays on.** Resetting a password never
+  disables TOTP or clears recovery codes, so a compromised inbox cannot bypass
+  2FA. After choosing the new password, signing in still asks for a 6-digit code
+  or an unused recovery code:
+  [Turn on or manage two-factor authentication (2FA)](https://myntos.no/llms/help/your-account/turn-on-two-factor-authentication.md).
 - **Accounts made with Google or Microsoft** get a link too. Following it
   sets a first password, and the provider keeps working beside it.
 - **BankID accounts** get an e-mail saying the account signs in with BankID,

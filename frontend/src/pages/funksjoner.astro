@@ -29,10 +29,11 @@ const sections = [
     id: 'faktura',
     kicker: 'Salg',
     title: 'Faktura og e-faktura',
-    body: 'Fakturaen kontrolleres mot bokføringsforskriften § 5-1 før den utstedes, og får først da et nummer. Et utkast som slettes etterlater ingen luke i serien. Utstedelsen bokfører fordringen og utgående mva, fryser EHF-filen og legger en lesbar PDF i bilagsarkivet. Når selskapet er registrert for e-faktura, sendes EHF-en over Peppol i samme trykk som utsteder fakturaen, til hver kunde som kan ta imot den, adressert til kundens organisasjonsnummer. Selskapet kan også slå på mottak av leverandørfakturaer som EHF over Peppol og bokføre dem direkte med bilagsarkivering. En utstedt faktura kan bare rettes med kreditnota, slik § 5-2-7 krever.',
+    body: 'Fakturaen kontrolleres mot bokføringsforskriften § 5-1 før den utstedes, og får først da et nummer. Et utkast som slettes etterlater ingen luke i serien. Utstedelsen bokfører fordringen og utgående mva, fryser EHF-filen og legger en lesbar PDF i bilagsarkivet. Når selskapet er registrert for e-faktura, sendes EHF-en over Peppol i samme trykk som utsteder fakturaen, til hver kunde som kan ta imot den, adressert til kundens organisasjonsnummer. Innbetalinger fra kunder registreres mot fakturaen, helt eller delvis, for hånd eller rett fra bankavstemmingen på KID. Selskapet kan også slå på mottak av leverandørfakturaer som EHF over Peppol og ta imot bilag på egen @myntos.no-adresse under Mottatt, og registrere ubetalte leverandørfakturaer og kreditnotaer på konto 2400 med forfallsdato, leverandørreskontro og delbetaling fra bankavstemmingen. En utstedt faktura kan bare rettes med kreditnota, slik § 5-2-7 krever.',
     points: [
       'Kontrollen sier hvilken paragraf som mangler noe, ikke bare at noe mangler',
       'Kjøperen hentes fra Enhetsregisteret på organisasjonsnummeret, og KID tildeles ved utstedelse',
+      'Innbetalinger registreres mot fakturaen (helt eller delvis), for hånd eller fra bankavstemmingen på KID',
       'EHF/Peppol BIS Billing 3.0, formatet kravet fra 1. januar 2027 gjelder',
       'Avgiftspliktig, avgiftsfritt og unntatt salg summeres hver for seg (§ 5-1-5)',
     ],
@@ -84,7 +85,7 @@ const sections = [
     title: 'Inngående balanse, årsavslutning og anlegg',
     body: 'Begynner du midt i et selskaps liv, føres inngående balanse som ett bilag, skrevet inn eller lest fra en saldobalanse. Når året er over, avslutter Myntos det for et aksjeselskap eller et enkeltpersonforetak, med skatt og disponering, og låser det. Driftsmidler føres i et anleggsregister med saldoavskrivning etter skattereglene.',
     points: [
-      'Resultatregnskap og balanse for hvert år, også årene som er hentet fra et annet program',
+      'Resultatregnskap og balanse (år for år eller valgfri periode), saldobalanse, hovedbok, aldersfordelt kunde- og leverandørreskontro og mva-spesifikasjon med PDF- og Excel-eksport (CSV)',
       'Et avsluttet år åpnes bare igjen med en begrunnelse, som lagres',
       'Avskrivningssatsene er årets, og saldoen regnes ut fra det som er ført',
     ],
@@ -113,7 +114,7 @@ const sections = [
     body: 'SAF-T Financial er ikke en periodisk innlevering, men filen Skatteetaten ber om ved bokettersyn. Datamodellen i Myntos er formet etter den fra første linje, så eksporten er en projeksjon av regnskapet og ikke en oversettelse i etterkant. Filen lages bare når kontrollen ikke finner noe som ville stoppet den hos revisor.',
     points: [
       'Kontoplan med næringsspesifikasjon per regnskapsår, kontrollert mot Skatteetatens liste',
-      'Versjonsstyrt eksport: v1.30 og v1.40, valgt på regnskapsår',
+      'Versjonsstyrt eksport: v1.30 og v1.40, valgt på regnskapsår, samt komplett dataeksport (ZIP med SAF-T, bilag, fakturaer, innsendinger og regnskapsrapporter) og ferdig melding om oppbevaring i EØS (§ 7-5)',
       'Egen kryssreferansesjekk i tillegg til XSD-validering',
     ],
   },
@@ -136,6 +137,7 @@ const sections = [
     body: 'Tilgang gis per selskap. En kollega eller en regnskapsfører inviteres inn i ett regnskap med en rolle, og ser ingenting av de andre selskapene på kontoen. En regnskapsfører kan ha alle klientene sine på én konto og bytte mellom dem fra hvilken som helst side.',
     points: [
       'Roller: eier, administrator, medlem og leser',
+      'Tofaktorautentisering (TOTP med autentiseringsapp og gjenopprettingskoder) for passordkontoer, i tillegg til innlogging med Google, Microsoft eller BankID',
       'Invitasjoner er engangslenker, lagret hashet',
       'Et regnskap du ikke er invitert inn i, finnes ikke for deg',
     ],
@@ -206,12 +208,6 @@ const notYet = [
   {
     title: 'Lønn og a-melding',
     text: 'Myntos kjører ikke lønn. Betaler selskapet ut lønn, også til eieren, sendes a-meldingen fra et lønnsprogram.',
-  },
-  {
-    // Bankavstemmingen sier det samme på linjen: «Innbetaling på faktura føres
-    // ikke herfra ennå» (docs/integrations/bank.md).
-    title: 'Innbetaling mot faktura',
-    text: 'At en kunde har betalt fakturaen, kan ikke registreres mot den ennå, så kundefordringen står åpen i regnskapet.',
   },
   {
     title: 'Kobling direkte mot banken',

@@ -385,6 +385,7 @@ async def change_member_role(
     caller cannot open. No key may call it (403 ``not_for_agent_keys``):
     managing access is never a key's (docs/agents-and-api.md rule 5).
     """
+    require_permission(context.membership.role, Permission.MEMBER_MANAGE)
     target = await service.get_company_membership(
         db, company_id=context.company.id, user_id=user_id
     )
@@ -431,6 +432,8 @@ async def remove_member(
     Integration keys stop the same way, and their owner is mailed for each,
     because the server that held one only starts failing.
     """
+    if user_id != context.membership.user_id:
+        require_permission(context.membership.role, Permission.MEMBER_MANAGE)
     target = await service.get_company_membership(
         db, company_id=context.company.id, user_id=user_id
     )

@@ -51,6 +51,7 @@ from myntos.api.deps import (
     Storage,
     key_post,
 )
+from myntos.api.files import FILE_SECURITY_HEADERS, file_response
 from myntos.api.v1.ki import ki_request
 from myntos.core.clock import utc_now
 from myntos.domain.bilag import (
@@ -93,6 +94,8 @@ from myntos.domain.ledger.chart import (
     MANUAL_VOUCHER_LABEL,
     MANUAL_VOUCHER_TYPE,
     STANDARD_TAX_CODES,
+    SUPPLIER_PAYMENT_VOUCHER_LABEL,
+    SUPPLIER_PAYMENT_VOUCHER_TYPE,
 )
 from myntos.domain.ledger.models import Account, AccountType, Company, PartyType
 from myntos.domain.ledger.service import (
@@ -900,6 +903,8 @@ def _label_for(type_code: str | None) -> str | None:
         return MANUAL_VOUCHER_LABEL
     if type_code == INVOICE_PAYMENT_VOUCHER_TYPE:
         return INVOICE_PAYMENT_VOUCHER_LABEL
+    if type_code == SUPPLIER_PAYMENT_VOUCHER_TYPE:
+        return SUPPLIER_PAYMENT_VOUCHER_LABEL
     entry_type = CASH_FLOW_TYPES.get(type_code) if type_code is not None else None
     return entry_type.label if entry_type is not None else None
 
@@ -2670,10 +2675,12 @@ async def download_document(
         db, company=context.company, attachment_id=attachment_id
     )
     content = await storage.load(attachment.storage_key)
-    return Response(
-        content=content,
+    return file_response(
+        content,
         media_type=attachment.content_type,
-        headers={"Content-Disposition": f'attachment; filename="{attachment.filename}"'},
+        filename=attachment.filename,
+        disposition="attachment",
+        fallback="bilag",
     )
 
 
@@ -2704,5 +2711,8 @@ async def document_thumbnail(
     return Response(
         content=picture,
         media_type=derived.THUMBNAIL_CONTENT_TYPE,
-        headers={"Cache-Control": "private, max-age=86400"},
+        headers={
+            **FILE_SECURITY_HEADERS,
+            "Cache-Control": "private, max-age=86400",
+        },
     )

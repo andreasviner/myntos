@@ -66,6 +66,45 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       </p>
     </div>
   </section>
+
+  {/* Komplett eksport: alt selskapet må ta vare på etter bokføringsloven § 13
+      samlet i en ZIP-fil, ikke bare hovedboken i SAF-T. */}
+  <section class="card extra-card" id="komplett-eksport" aria-labelledby="komplett-tittel" hidden>
+    <h2 class="card-title" id="komplett-tittel">Komplett eksport</h2>
+    <p>
+      Last ned hele regnskapet som en samlet ZIP-fil: SAF-T-filer for alle år med føringer, alle
+      arkiverte bilag, utstedte fakturaer og kreditnotaer (PDF og EHF), importerte kontoutskrifter,
+      arkiverte innleveringer (mva-melding, skattemelding, RF-1086 og årsregnskap), mottatte
+      dokumenter og dokumenter fra tidligere regnskapsprogram. Arkivet inneholder en
+      <code>README.txt</code> med filoversikt og SHA-256-sjekksummer.
+    </p>
+    <div class="actions">
+      <a class="btn btn-primary" id="download-komplett" href="#">Last ned alt (ZIP)</a>
+    </div>
+    <p class="card-hint">
+      Inneholder personopplysninger om kunder, leverandører og bilag. Oppbevar filen trygt og del
+      den bare med dem som skal ha den.
+    </p>
+  </section>
+
+  {/* Melding etter bokføringsforskriften § 7-5: plikten til å gi skattekontoret
+      skriftlig melding om oppbevaring i EØS ligger på hvert selskap. */}
+  <section class="card extra-card" id="paragraf-7-5" aria-labelledby="paragraf-7-5-tittel" hidden>
+    <h2 class="card-title" id="paragraf-7-5-tittel">Melding til Skatteetaten (§ 7-5)</h2>
+    <p>
+      Bokføringsforskriften § 7-5 tillater oppbevaring av elektronisk regnskapsmateriale i EØS uten
+      søknad om dispensasjon, mot skriftlig melding til skattekontoret. Myntos fyller ut brevet for
+      dette selskapet med opplysninger om lagringen i EØS og hvordan materialet hentes ut i Norge.
+    </p>
+    <div class="actions action-row">
+      <a class="btn btn-ghost" id="download-7-5-pdf" href="#">Last ned brev (PDF)</a>
+      <a class="btn btn-ghost" id="download-7-5-txt" href="#">Last ned som tekst (.txt)</a>
+    </div>
+    <p class="card-hint">
+      Fyll inn sted, dato og signatur, og send brevet til Skatteetaten selv. Myntos sender det ikke
+      for deg.
+    </p>
+  </section>
 </BaseLayout>
 
 <style>
@@ -140,10 +179,27 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   .actions {
     margin-top: 1rem;
   }
+  .action-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+  }
+  .extra-card {
+    margin-top: 1rem;
+  }
 </style>
 
 <script>
-  import { ApiError, checkSaft, saftFileUrl, type Company, type SaftCheck, type SaftVersion } from '../lib/api';
+  import {
+    ApiError,
+    checkSaft,
+    fullExportUrl,
+    saftFileUrl,
+    section75Url,
+    type Company,
+    type SaftCheck,
+    type SaftVersion,
+  } from '../lib/api';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
   import { kroner, orgnummer } from '../lib/format';
@@ -152,6 +208,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const pageStatus = el<HTMLParagraphElement>('#page-status');
   const versionSelect = el<HTMLSelectElement>('#version');
   const download = el<HTMLAnchorElement>('#download');
+  const downloadKomplett = el<HTMLAnchorElement>('#download-komplett');
+  const download75Pdf = el<HTMLAnchorElement>('#download-7-5-pdf');
+  const download75Txt = el<HTMLAnchorElement>('#download-7-5-txt');
 
   let company: Company;
   // ?aar=2025 åpner på det året. /slett-selskap/ lenker hit for hvert år som
@@ -248,6 +307,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       if (current === undefined) return;
       company = current;
       el('#orgnr').textContent = `Org.nr. ${orgnummer(company.orgnr)}`;
+      // Komplett eksport og § 7-5-brevet gjelder hele selskapet uavhengig av
+      // hvilket år som er valgt over, og trenger bare lesetilgang.
+      const mayRead = canInCompany(company, 'ledger:read');
+      if (mayRead) {
+        downloadKomplett.href = fullExportUrl(company.id);
+        download75Pdf.href = section75Url(company.id, 'pdf');
+        download75Txt.href = section75Url(company.id, 'txt');
+      }
+      show(el('#komplett-eksport'), mayRead);
+      show(el('#paragraf-7-5'), mayRead);
       await refresh();
     } catch (error: unknown) {
       setStatus(pageStatus, error instanceof ApiError ? error.message : 'Vi fikk ikke hentet selskapet.');

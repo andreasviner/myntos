@@ -427,6 +427,10 @@ class ApprovalTooLargeError(ApprovalError):
     """The waiting request would carry more than a stored request may."""
 
 
+class TooManyPendingApprovalsError(ApprovalError):
+    """The key or company already has too many pending approval requests."""
+
+
 class AttachmentsNotAcceptedError(ApprovalError):
     """A file added to a waiting request whose route has nowhere to put it."""
 
@@ -445,3 +449,42 @@ class IdPortenLoginRequiredError(ApprovalError):
 
 class AlreadyFiledError(ApprovalError):
     """The period a key asks its person to file has been filed already."""
+
+
+# --- Two-factor authentication (TOTP + recovery codes) --------------------------
+
+
+class TotpError(IdentityError):
+    """Base class for TOTP two-factor authentication failures."""
+
+
+class TotpNotAvailableError(TotpError):
+    """``TOTP_ENCRYPTION_KEY`` is missing or invalid, so 2FA secrets cannot be sealed."""
+
+
+class TotpAlreadyEnabledError(TotpError):
+    """The account already has confirmed two-factor authentication."""
+
+
+class TotpNotEnabledError(TotpError):
+    """An action that requires active 2FA was called on an account without it."""
+
+
+class TotpNotPendingError(TotpError):
+    """Confirmation was called without an unconfirmed setup waiting for a code."""
+
+
+class TotpConfirmationFailedError(TotpError):
+    """The 6-digit code given during setup did not match the pending secret.
+
+    Mapped to 422 rather than 401: the caller is already signed in on /konto/,
+    and a 401 would look like an expired session.
+    """
+
+
+class InvalidTotpCodeError(TotpError):
+    """The 6-digit authenticator code or recovery code at login was wrong or replayed."""
+
+
+class InvalidTotpChallengeError(TotpError):
+    """The login challenge token is unknown, expired, consumed, or out of attempts."""

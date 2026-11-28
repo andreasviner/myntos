@@ -604,6 +604,7 @@ import BaseLayout from '../../layouts/BaseLayout.astro';
   import { currentCompany, loadCompanies } from '../../lib/company';
   import { el, setStatus, show } from '../../lib/dom';
   import { formatDay } from '../../lib/kiinput';
+  import { safeExternalHttpsUrl } from '../../lib/links';
   import {
     buyNote,
     deliveryLabel,
@@ -814,7 +815,12 @@ import BaseLayout from '../../layouts/BaseLayout.astro';
           } else {
             setStatus(planStatus, 'Sender deg til Mollie for å betale …', 'ok');
             const { checkout_url } = await startKiPurchase(company.id, plan);
-            window.location.assign(checkout_url);
+            const safeCheckoutUrl = safeExternalHttpsUrl(checkout_url);
+            if (safeCheckoutUrl === null) {
+              setStatus(planStatus, 'Ugyldig betalingslenke fra betalingstjenesten.');
+              return;
+            }
+            window.location.assign(safeCheckoutUrl);
             return;
           }
         } catch (error) {

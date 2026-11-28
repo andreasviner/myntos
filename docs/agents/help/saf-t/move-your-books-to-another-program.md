@@ -7,12 +7,10 @@ skill: myntos-saft
 
 # Move your books to another program
 
-The accounts belong to the company, and Myntos gives them back in the
-standard format every Norwegian accounting program knows: SAF-T. One file per
-financial year holds the chart of accounts with balances, customers and
-suppliers, VAT codes and every entry, so the new program can start from the
-right figures. The receipts and invoices themselves (bilag) are not in the
-file; they stay in Myntos's archive.
+The accounts belong to the company, and Myntos gives them back both as
+standard SAF-T XML files (one per financial year) and as a complete ZIP archive
+that includes all receipts, invoices, bank statements, and archived filings
+alongside every year's SAF-T file.
 
 ## They might ask
 
@@ -31,12 +29,16 @@ file; they stay in Myntos's archive.
 
 1. Open `https://myntos.no/saft/` (from «Oversikt», the link «SAF-T» in the
    note under «Største poster i år»).
-2. Pick a year with «‹» and «›», and press «Last ned SAF-T-filen». Repeat for
-   each year needed.
-3. If the button is missing, fix what the check reports first:
+2. For everything at once (all SAF-T years, bilag, issued invoices, bank
+   statements, and archived filings), scroll to «Komplett eksport» and press
+   «Last ned alt (ZIP)».
+3. Or, to download one SAF-T XML per year directly, pick a year with «‹» and
+   «›» and press «Last ned SAF-T-filen». Repeat for each year needed.
+4. If the download button for a year is missing, fix what the check reports
+   first:
    [Check a SAF-T file](https://myntos.no/llms/help/saf-t/check-a-saf-t-file.md).
-4. Import the files in the new program, using its own instructions for
-   importing SAF-T, or give them to the new accountant.
+5. Import the SAF-T files in the new program, using its own instructions for
+   importing SAF-T, or give the complete ZIP archive to the new accountant.
 
 ## If something stops them
 
@@ -49,9 +51,10 @@ file; they stay in Myntos's archive.
 
 - Closing the last full year on «Årsavslutning» before exporting gives the
   new program a clean starting point.
-- The bilag (PDFs and images of receipts and invoices) are not part of SAF-T.
-  Bokføringsloven requires them to be kept for five years; Myntos keeps them
-  in its archive, and a bulk export of them is not available yet.
+- SAF-T alone does not carry the bilag (PDFs and images of receipts and
+  invoices); «Last ned alt (ZIP)» includes all of them together with SHA-256
+  checksums:
+  [Download a complete export (ZIP)](https://myntos.no/llms/help/saf-t/download-complete-export.md).
 - The files contain personal data about customers and suppliers. Hand them
   only to the new program or accountant.
 - When the books are in the new program, an owner can delete the company from
@@ -61,6 +64,7 @@ file; they stay in Myntos's archive.
 
 ## Related
 
+- [Download a complete export (ZIP)](https://myntos.no/llms/help/saf-t/download-complete-export.md)
 - [Export a SAF-T file](https://myntos.no/llms/help/saf-t/export-a-saf-t-file.md)
 - [What SAF-T is for](https://myntos.no/llms/help/saf-t/what-saf-t-is-for.md)
 - [Delete a company](https://myntos.no/llms/help/company-and-access/delete-a-company.md)

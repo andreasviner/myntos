@@ -483,13 +483,33 @@ async def get_caller(request: Request, db: DbSession, post: OutgoingMail) -> Cal
     replay = request.scope.get(approvals.REPLAY_SCOPE)
     if isinstance(replay, approvals.Replay):
         # A request the key's person approved on /godkjenning/, sent again by
-        # myntos.auth.approvals.run. It runs as the key, past the scope it
-        # could only ask for, because the person has now said yes; every other
-        # check, the company wall and the route's own permission check
-        # against the person's role included, is made as for any key.
-        if key_scope_of(request.scope.get("route")) is None:
+        # myntos.auth.approvals.run. Bound to the exact approved method, path,
+        # matched route template, scope, and company as defense-in-depth; every
+        # company-wall and role permission check still runs as for any key.
+        route = request.scope.get("route")
+        needed = key_scope_of(route)
+        if needed is None:
             raise NotForAgentKeysError("dette kan ikke gjøres med en API-nøkkel")
+        if (
+            request.method.upper() != replay.method.upper()
+            or request.scope.get("path") != replay.path
+        ):
+            raise NotForAgentKeysError("godkjenningen gjelder ikke denne forespørselen")
+        if replay.route_template is not None:
+            matched_path = getattr(route, "path", None)
+            expected_paths = {replay.route_template}
+            if replay.route_template.startswith("/api/v1/"):
+                expected_paths.add(replay.route_template.removeprefix("/api/v1"))
+            if matched_path not in expected_paths:
+                raise NotForAgentKeysError("godkjenningen gjelder ikke dette endepunktet")
+        if replay.scope is not None and needed.value != replay.scope:
+            raise NotForAgentKeysError("godkjenningen gjelder ikke denne tilgangen")
         access = await agent_keys.resolve_key_for_replay(db, replay.key_id)
+        if access.key.company_id != replay.company_id:
+            raise NotForAgentKeysError("godkjenningen gjelder ikke dette selskapet")
+        path_company_id = request.path_params.get("company_id")
+        if path_company_id is not None and str(path_company_id) != str(replay.company_id):
+            raise CompanyNotFoundError("finner ikke selskapet")
         db.info[agent_keys.AGENT_KEY_INFO] = access.key.id
         return Caller(session=None, key=access)
 

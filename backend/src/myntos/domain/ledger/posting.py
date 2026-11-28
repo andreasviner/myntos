@@ -423,6 +423,9 @@ def _reverse_line(line: TransactionLine) -> TransactionLine:
         # does by netting: the reversal's debit on 1500 names the same invoice
         # as the payment's credit (myntos.domain.faktura.payments).
         settles_document_pk=line.settles_document_pk,
+        # Same for a supplier invoice payment: reversing the payment credits
+        # 2400 back onto the same supplier invoice so it becomes open again.
+        settles_supplier_invoice_pk=line.settles_supplier_invoice_pk,
     )
     # Copy the relationships too, and only when they are actually set: on a
     # transaction that has not been flushed the foreign key columns are still

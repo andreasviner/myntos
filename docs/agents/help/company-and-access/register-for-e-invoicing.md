@@ -34,7 +34,7 @@ e-faktura».
 - The company's business address, which Myntos has from Enhetsregisteret.
 - **If turning on receiving:** if the company already receives EHF in another
   accounting program (such as Fiken or Tripletex), switch off EHF receiving
-  there first — a Norwegian organisation number can only be registered to
+  there first, because a Norwegian organisation number can only be registered to
   receive through one Peppol access point at a time.
 
 ## Steps: enable sending
