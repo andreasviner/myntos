@@ -1131,6 +1131,12 @@ export interface AuthorizedParty {
   /** Altinn's own role codes: DAGL, REGN, LEDE. Not translated. */
   roles: string[];
   /**
+   * Altinn 3 access packages (tilgangspakker), e.g. merverdiavgift or
+   * skatt-naering. Replaces Altinn roles in access checks from 2026-12-01, so
+   * this may be populated even when `roles` is empty.
+   */
+  access_packages?: string[];
+  /**
    * True when another organization has already confirmed ownership of this
    * orgnr, so confirming it here asks «Er du sikker?» first.
    *

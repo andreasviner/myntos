@@ -497,13 +497,20 @@ async def _check_authorized_parties(altinn_token: str, report: Report) -> None:
     reportable = [party for party in flatten(parties) if party.is_usable and party.is_organization]
     if not reportable:
         # Answered, so the scope is there. An empty list is a fact about the
-        # person, not a fault: a synthetic person with no Altinn roles has none.
+        # person, not a fault: a synthetic person with no Altinn roles or
+        # access packages has none.
         report.ok("altinn authorized parties", "answered, but this person holds no companies")
         return
     first = reportable[0]
+    # Print both roles and Altinn 3 access packages (tilgangspakker) so live
+    # diagnostics show how authorization survives the 2026-12-01 role cutoff.
+    roles = ", ".join(first.authorized_roles) or "none"
+    packages = ", ".join(first.authorized_access_packages) or "none"
     report.ok(
         "altinn authorized parties",
-        f"{len(reportable)} companies, e.g. {first.name} ({first.orgnr})",
+        f"{len(reportable)} companies, e.g. {first.name} ({first.orgnr})\n"
+        f"roles: {roles}\n"
+        f"access packages: {packages}",
     )
 
 

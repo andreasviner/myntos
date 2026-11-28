@@ -50,7 +50,7 @@ from typing import Any, cast
 
 from fastapi import APIRouter, HTTPException, Request, status
 from fastapi.responses import RedirectResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import CursorResult, select, update
 
 from myntos.api.deps import CurrentUser, DbSession, OptionalUser, bind_flow, started_here
@@ -248,10 +248,14 @@ class AuthorizedPartyResponse(BaseModel):
       hierarchy placeholders Altinn includes so a tree can be drawn. Offering
       those would be offering a 403 dressed up as a choice.
 
-    ``roles`` is passed on as Altinn's own codes (``DAGL``, ``REGN``,
-    ``LEDE``…). Untranslated on purpose: they are what Altinn shows the same
-    person in its own interface, and a helpful paraphrase here would be a second
-    vocabulary for one fact.
+    ``roles`` is passed on as Altinn's own role codes (``DAGL``, ``REGN``,
+    ``LEDE``...), kept for backward compatibility alongside Altinn 3
+    ``access_packages`` (tilgangspakker). Untranslated on purpose: both are
+    what Altinn shows the same person in its own interface, and a helpful
+    paraphrase here would be a second vocabulary for one fact. From 2026-12-01
+    Altinn roles stop counting in access checks and tilgangspakker replace
+    them, so a party may carry ``access_packages`` with an empty ``roles``
+    list.
     """
 
     orgnr: str
@@ -260,16 +264,31 @@ class AuthorizedPartyResponse(BaseModel):
     # is created under it, so it travels with the choice rather than being
     # looked up again later.
     party_id: int
-    # "AS", "ENK", "BEDR"… the same code Enhetsregisteret uses, when Altinn
+    # "AS", "ENK", "BEDR"... the same code Enhetsregisteret uses, when Altinn
     # knows it. Shown next to the name because a main unit and its subunit
     # frequently share one.
     unit_type: str | None
     # The main unit this is a subunit of, when it is one. A regnskapsfører
     # engaged for one department of a group needs to see which.
     parent_orgnr: str | None
-    roles: list[str]
+    roles: list[str] = Field(
+        description=(
+            "Altinn role codes held for this party (for example DAGL, REGN, LEDE). "
+            "Kept untranslated for backward compatibility alongside Altinn 3 "
+            "access_packages (tilgangspakker)."
+        ),
+    )
+    access_packages: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Altinn 3 access packages (tilgangspakker) held for this party "
+            "(for example merverdiavgift, skatt-naering). Tilgangspakker replace "
+            "Altinn roles in access checks from 2026-12-01, so a party may have "
+            "access_packages even when roles is empty."
+        ),
+    )
     # True when another organization has already confirmed ownership of this
-    # orgnr — the "selskapet har allerede et regnskap registrert" case. Said
+    # orgnr: the "selskapet har allerede et regnskap registrert" case. Said
     # here, next to the choice, so the person is warned when they pick it
     # rather than when the confirmation asks afterwards. Which organization
     # holds the claim is never disclosed: the
@@ -287,6 +306,7 @@ def _authorized_party_response(
         unit_type=party.unit_type,
         parent_orgnr=parent_orgnr,
         roles=list(party.authorized_roles),
+        access_packages=list(party.authorized_access_packages),
         claimed=claimed,
     )
 
@@ -387,6 +407,11 @@ async def list_authorized_parties(
     user: CurrentUser, db: DbSession
 ) -> list[AuthorizedPartyResponse]:
     """The companies this person may report for, according to Altinn.
+
+    Each returned company carries both legacy Altinn ``roles`` and Altinn 3
+    ``access_packages`` (tilgangspakker). Tilgangspakker replace Altinn roles
+    in access checks from 2026-12-01, so a company may be authorized solely via
+    ``access_packages`` with an empty ``roles`` list.
 
     Requires the government login, and **does not spend it**: ``used_at`` stays
     empty. Reading who you are allowed to act for is not acting, and a person

@@ -28,6 +28,7 @@ from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 
 from myntos.api.v1 import skatt as skatt_endpoints
+from myntos.auth import digdir_check
 from myntos.auth.idporten.client import GovernmentLogin
 from myntos.core.clock import utc_now
 from myntos.core.config import get_settings
@@ -39,14 +40,18 @@ from myntos.integrations.altinn.authorized_parties import (
     flatten,
 )
 from myntos.integrations.altinn.tokens import AltinnAuthError, AltinnError
-from tests.conftest import register
+from tests.conftest import register, write
 
 KEY = Fernet.generate_key().decode()
 PID = "08866995401"  # Synthetic. Never a real fødselsnummer.
+# Mod-11 valid orgnr so the package-only party can be created and confirmed via
+# POST /api/v1/companies/{id}/bekreft end to end.
+PACKAGE_ONLY_ORGNR = "910000047"
 
-# One main unit with a subunit, one company reached through an Altinn 2 role,
-# one hierarchy placeholder the person has no rights on, one deleted company and
-# one person party. Between them they cover every filter the endpoint applies.
+# One main unit with a subunit, one hierarchy placeholder the person has no
+# rights on, one deleted company, one person party, and one package-only party
+# (no legacy roles, only Altinn 3 tilgangspakker as after 2026-12-01). Between
+# them they cover every filter and authorization shape the endpoint handles.
 ALTINN_PARTIES: list[dict[str, Any]] = [
     {
         "partyUuid": "00000000-0000-0000-0000-000000000001",
@@ -59,6 +64,7 @@ ALTINN_PARTIES: list[dict[str, Any]] = [
         "isDeleted": False,
         "onlyHierarchyElementWithNoAccess": False,
         "authorizedRoles": ["DAGL", "REGN"],
+        "authorizedAccessPackages": ["regnskapsforer-med-signeringsrettighet"],
         "authorizedResources": [],
         "subunits": [
             {
@@ -71,6 +77,7 @@ ALTINN_PARTIES: list[dict[str, Any]] = [
                 "isDeleted": False,
                 "onlyHierarchyElementWithNoAccess": False,
                 "authorizedRoles": ["REGN"],
+                "authorizedAccessPackages": ["merverdiavgift"],
                 "subunits": [],
             }
         ],
@@ -86,6 +93,7 @@ ALTINN_PARTIES: list[dict[str, Any]] = [
         "isDeleted": False,
         "onlyHierarchyElementWithNoAccess": True,
         "authorizedRoles": [],
+        "authorizedAccessPackages": [],
         "subunits": [
             {
                 "partyUuid": "00000000-0000-0000-0000-000000000004",
@@ -111,6 +119,7 @@ ALTINN_PARTIES: list[dict[str, Any]] = [
         "isDeleted": True,
         "onlyHierarchyElementWithNoAccess": False,
         "authorizedRoles": ["DAGL"],
+        "authorizedAccessPackages": ["merverdiavgift"],
         "subunits": [],
     },
     {
@@ -124,6 +133,24 @@ ALTINN_PARTIES: list[dict[str, Any]] = [
         "isDeleted": False,
         "onlyHierarchyElementWithNoAccess": False,
         "authorizedRoles": [],
+        "authorizedAccessPackages": [],
+        "subunits": [],
+    },
+    {
+        # Package-only access: after 2026-12-01 Altinn roles stop counting in
+        # access checks and tilgangspakker replace them.
+        "partyUuid": "00000000-0000-0000-0000-000000000007",
+        "name": "Pakkestyrt AS",
+        "organizationNumber": PACKAGE_ONLY_ORGNR,
+        "personId": "",
+        "partyId": 50001343,
+        "type": "Organization",
+        "unitType": "AS",
+        "isDeleted": False,
+        "onlyHierarchyElementWithNoAccess": False,
+        "authorizedRoles": [],
+        "authorizedAccessPackages": ["merverdiavgift", "skatt-naering"],
+        "authorizedResources": [],
         "subunits": [],
     },
 ]
@@ -150,39 +177,64 @@ async def test_the_tree_comes_back_with_its_subunits(monkeypatch: pytest.MonkeyP
         "999888777",
         "811074604",
         None,
+        PACKAGE_ONLY_ORGNR,
     ]
     main_unit = parties[0]
     assert main_unit.name == "Nordmann Consulting AS"
     assert main_unit.unit_type == "AS"
     assert main_unit.authorized_roles == ("DAGL", "REGN")
+    assert main_unit.authorized_access_packages == ("regnskapsforer-med-signeringsrettighet",)
     assert [sub.orgnr for sub in main_unit.subunits] == ["910041156"]
+    assert main_unit.subunits[0].authorized_access_packages == ("merverdiavgift",)
+
+    package_only = parties[4]
+    assert package_only.name == "Pakkestyrt AS"
+    assert package_only.authorized_roles == ()
+    assert package_only.authorized_access_packages == ("merverdiavgift", "skatt-naering")
+    assert package_only.is_usable is True
+    assert package_only.is_organization is True
 
 
-async def test_the_call_asks_for_altinn_2_as_well(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A large share of Norwegian roles still live there.
+async def test_the_call_asks_for_altinn_2_and_access_packages(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Both Altinn 2 roles and Altinn 3 access packages are requested by default.
 
     Asserted on the request rather than trusted to the default, because the
-    symptom of getting it wrong is not an error: it is a shorter list, and the
-    clients missing from it are the small old ones nobody would notice.
+    symptom of getting either param wrong is not an error: it is a shorter list
+    (or missing tilgangspakker ahead of the 2026-12-01 role cutoff).
     """
-    seen: dict[str, Any] = {}
+    seen: list[dict[str, Any]] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
-        seen["path"] = request.url.path
-        seen["includeAltinn2"] = request.url.params.get("includeAltinn2")
-        seen["authorization"] = request.headers.get("authorization")
+        seen.append(
+            {
+                "path": request.url.path,
+                "includeAltinn2": request.url.params.get("includeAltinn2"),
+                "includeAccessPackages": request.url.params.get("includeAccessPackages"),
+                "authorization": request.headers.get("authorization"),
+            }
+        )
         return httpx.Response(200, json=[])
 
     _transport(handler, monkeypatch)
     await fetch_authorized_parties("altinn-token")
+    await fetch_authorized_parties(
+        "altinn-token", include_altinn2=False, include_access_packages=False
+    )
 
-    assert seen["path"] == "/accessmanagement/api/v1/authorizedparties"
-    assert seen["includeAltinn2"] == "true"
-    assert seen["authorization"] == "Bearer altinn-token"
+    assert seen[0] == {
+        "path": "/accessmanagement/api/v1/authorizedparties",
+        "includeAltinn2": "true",
+        "includeAccessPackages": "true",
+        "authorization": "Bearer altinn-token",
+    }
+    assert seen[1]["includeAltinn2"] == "false"
+    assert seen[1]["includeAccessPackages"] == "false"
 
 
 async def test_the_newer_paged_envelope_is_read_too(monkeypatch: pytest.MonkeyPatch) -> None:
-    """``{"data": [...]}`` as well as a bare array.
+    """``{"data": [...]}`` as well as a bare array, preserving access packages.
 
     The ``enduser`` API that is replacing this one answers with the envelope.
     Reading both means that migration is a URL, not a parser.
@@ -193,6 +245,10 @@ async def test_the_newer_paged_envelope_is_read_too(monkeypatch: pytest.MonkeyPa
     )
     parties = await fetch_authorized_parties("altinn-token")
     assert parties[0].orgnr == "811074582"
+    assert parties[0].authorized_access_packages == ("regnskapsforer-med-signeringsrettighet",)
+    assert parties[4].orgnr == PACKAGE_ONLY_ORGNR
+    assert parties[4].authorized_roles == ()
+    assert parties[4].authorized_access_packages == ("merverdiavgift", "skatt-naering")
 
 
 async def test_an_answer_that_is_not_a_list_is_an_error_not_an_empty_list(
@@ -262,6 +318,7 @@ async def test_flatten_puts_a_main_unit_before_its_subunits(
         50001340,
         50001341,
         50001342,
+        50001343,
     ]
 
 
@@ -305,6 +362,7 @@ class StubAltinn:
         self.status = httpx.codes.OK
         self.altinn_token = _altinn_jwt()
         self.tokens: list[str | None] = []
+        self.params: list[dict[str, str]] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         authorization = request.headers.get("authorization")
@@ -312,6 +370,7 @@ class StubAltinn:
         if "/authentication/api/v1/exchange/" in request.url.path:
             return httpx.Response(200, text=f'"{self.altinn_token}"')
         if request.url.path == "/accessmanagement/api/v1/authorizedparties":
+            self.params.append(dict(request.url.params))
             if self.status != httpx.codes.OK:
                 return httpx.Response(self.status, text="")
             return httpx.Response(200, json=self.payload)
@@ -383,6 +442,7 @@ def test_the_companies_come_back_with_their_main_unit_named(
 
     response = client.get("/api/v1/skatt/altinn/authorized-parties")
     assert response.status_code == 200, response.text
+    assert altinn.params == [{"includeAltinn2": "true", "includeAccessPackages": "true"}]
     assert response.json() == [
         {
             "orgnr": "811074582",
@@ -391,6 +451,7 @@ def test_the_companies_come_back_with_their_main_unit_named(
             "unit_type": "AS",
             "parent_orgnr": None,
             "roles": ["DAGL", "REGN"],
+            "access_packages": ["regnskapsforer-med-signeringsrettighet"],
             "claimed": False,
         },
         {
@@ -400,6 +461,7 @@ def test_the_companies_come_back_with_their_main_unit_named(
             "unit_type": "BEDR",
             "parent_orgnr": "811074582",
             "roles": ["REGN"],
+            "access_packages": ["merverdiavgift"],
             "claimed": False,
         },
         {
@@ -412,12 +474,73 @@ def test_the_companies_come_back_with_their_main_unit_named(
             # recognisable in a list of forty.
             "parent_orgnr": "999888777",
             "roles": ["DAGL"],
+            "access_packages": [],
             # Nobody has confirmed any of these, which is the ordinary state.
             # The flag turns true only once another organization has claimed the
-            # orgnr — see test_confirmed_ownership.py.
+            # orgnr: see test_confirmed_ownership.py.
+            "claimed": False,
+        },
+        {
+            "orgnr": PACKAGE_ONLY_ORGNR,
+            "name": "Pakkestyrt AS",
+            "party_id": 50001343,
+            "unit_type": "AS",
+            "parent_orgnr": None,
+            "roles": [],
+            "access_packages": ["merverdiavgift", "skatt-naering"],
             "claimed": False,
         },
     ]
+
+
+def test_package_only_party_can_be_confirmed_via_bekreft(
+    client: TestClient, altinn: StubAltinn
+) -> None:
+    """Package-only access works end to end through company confirmation.
+
+    After 2026-12-01 Altinn roles stop counting in access checks and a person
+    may be authorized solely via tilgangspakker (empty authorizedRoles). That
+    must still confirm ownership via POST /api/v1/companies/{id}/bekreft.
+    """
+    session = register(client)
+    _sign_in_to_the_government(client)
+
+    created = write(
+        client,
+        "POST",
+        "/api/v1/companies",
+        json={
+            "organization_id": session["memberships"][0]["organization_id"],
+            "orgnr": PACKAGE_ONLY_ORGNR,
+            "name": "Pakkestyrt AS",
+            "first_financial_year": 2026,
+        },
+    )
+    assert created.status_code == 201, created.text
+    company_id = created.json()["id"]
+
+    confirmed = write(client, "POST", f"/api/v1/companies/{company_id}/bekreft")
+    assert confirmed.status_code == 200, confirmed.text
+    body = confirmed.json()
+    assert body["verified"] is True
+    assert body["verified_at"] is not None
+    assert altinn.params[-1]["includeAccessPackages"] == "true"
+
+
+async def test_digdir_check_reports_roles_and_access_packages(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Live diagnostics print both roles and tilgangspakker for the first party."""
+    package_only = [ALTINN_PARTIES[-1]]
+    _transport(lambda request: httpx.Response(200, json=package_only), monkeypatch)
+
+    report = digdir_check.Report()
+    await digdir_check._check_authorized_parties("altinn-token", report)
+
+    output = capsys.readouterr().out
+    assert "Pakkestyrt AS" in output
+    assert "roles: none" in output
+    assert "access packages: merverdiavgift, skatt-naering" in output
 
 
 def test_no_fodselsnummer_reaches_the_browser(client: TestClient, altinn: StubAltinn) -> None:

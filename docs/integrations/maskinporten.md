@@ -163,15 +163,15 @@ regnskapsfører to type once per client. One call, with an **exchanged Altinn
 token**:
 
 ```
-GET {altinn_platform}/accessmanagement/api/v1/authorizedparties?includeAltinn2=true
+GET {altinn_platform}/accessmanagement/api/v1/authorizedparties?includeAltinn2=true&includeAccessPackages=true
 Authorization: Bearer <Altinn token>
 ```
 
-It answers with the parties the token's holder may act for — the same list
-Altinn's own "Velg aktør" picker is built from — as a JSON array, main units
+It answers with the parties the token's holder may act for (the same list
+Altinn's own "Velg aktør" picker is built from) as a JSON array, main units
 carrying their subunits.
 
-Three things decide whether it works:
+Four things decide whether it works:
 
 - **The scope is `altinn:accessmanagement/authorizedparties`**, registered on
   the **ID-porten** client in Samarbeidsportalen and requested in
@@ -180,12 +180,18 @@ Three things decide whether it works:
   owners looking up somebody else's list, and is not what an end-user system
   asks for.
 - **It is a person's list.** The endpoint reads `userId` off the Altinn token,
-  and a Maskinporten-derived token has none — that is a **401**, and it reads
+  and a Maskinporten-derived token has none: that is a **401**, and it reads
   exactly like a bad token. So the ID-porten plane is the only one that answers
   here, which is also why the scope belongs on that client and not on the
   Maskinporten one.
 - **`includeAltinn2=true`.** Left out, roles that still live in Altinn 2 are
-  omitted and the list is quietly short — no error, just missing clients.
+  omitted and the list is quietly short: no error, just missing clients.
+- **`includeAccessPackages=true`.** Altinn roles stop counting in access checks
+  on **2026-12-01**, replaced by Altinn 3 access packages (`tilgangspakker`).
+  Sending `includeAccessPackages=true` asks Altinn to include
+  `authorizedAccessPackages` on each party so package-only access (with an
+  empty `authorizedRoles` list) works end to end through company setup and
+  ownership confirmation.
 
 Two fields in the answer are easy to skip and both matter. `isDeleted` marks a
 party that no longer exists, and `onlyHierarchyElementWithNoAccess` marks one

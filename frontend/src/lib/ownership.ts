@@ -11,8 +11,55 @@
  * forget to.
  */
 
-import { ALREADY_CLAIMED, ApiError, verifyCompany, type Company } from './api';
+import {
+  ALREADY_CLAIMED,
+  ApiError,
+  verifyCompany,
+  type AuthorizedParty,
+  type Company,
+} from './api';
 import { el } from './dom';
+
+const ACCESS_PACKAGE_URN_PREFIX = 'urn:altinn:accesspackage:';
+
+function normalizeAccessPackage(value: string): string {
+  const trimmed = value.trim();
+  if (trimmed.startsWith(ACCESS_PACKAGE_URN_PREFIX)) {
+    return trimmed.slice(ACCESS_PACKAGE_URN_PREFIX.length);
+  }
+  return trimmed;
+}
+
+/**
+ * Format Altinn's own authorization codes for a party row: legacy roles,
+ * Altinn 3 access packages (tilgangspakker), or both.
+ *
+ * From 2026-12-01 Altinn roles stop counting in access checks and
+ * tilgangspakker replace them, so a party may arrive with `access_packages`
+ * and an empty `roles` list. Deduplicates across both lists (including URN vs
+ * short-slug forms) so transition overlap never repeats the same code.
+ */
+export function formatPartyAccess(
+  party: Pick<AuthorizedParty, 'roles' | 'access_packages'>,
+): string {
+  const seen = new Set<string>();
+  const unique = (
+    items: readonly string[] | undefined,
+    normalize: (value: string) => string,
+  ): string[] => {
+    const out: string[] = [];
+    for (const raw of items ?? []) {
+      const value = normalize(raw);
+      if (value === '' || seen.has(value)) continue;
+      seen.add(value);
+      out.push(value);
+    }
+    return out;
+  };
+  const roles = unique(party.roles, (value) => value.trim());
+  const packages = unique(party.access_packages, normalizeAccessPackage);
+  return [roles.join(', '), packages.join(', ')].filter(Boolean).join(' · ');
+}
 
 /** Put the question to the person; true means «Ja». */
 export type AskAnyway = (name: string) => Promise<boolean>;

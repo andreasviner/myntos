@@ -5,7 +5,8 @@ its user to type in: *which companies do you have the right to report for?* The
 roles and delegations behind that answer live in Altinn's access management, and
 the list itself is one call::
 
-    GET {platform}/accessmanagement/api/v1/authorizedparties?includeAltinn2=true
+    GET {platform}/accessmanagement/api/v1/authorizedparties
+        ?includeAltinn2=true&includeAccessPackages=true
         Authorization: Bearer <an Altinn token>
 
 This is the same list Altinn's own "Velg aktør" picker is built from. A
@@ -31,10 +32,12 @@ code:
   scope produced, and the reason :func:`fetch_authorized_parties` spells the cause out
   in its error message.
 
-``includeAltinn2`` is sent as true. Altinn 2 is still where a large share of
-Norwegian businesses' roles actually sit, and a list that quietly omitted them
-would be missing precisely the older, smaller clients an accountant is most
-likely to be keeping books for.
+``includeAltinn2`` is sent as true for backwards compatibility with Altinn 2
+roles that still appear during the transition. ``includeAccessPackages`` is
+also sent as true so Altinn includes Altinn 3 access packages (tilgangspakker)
+on each party: Altinn roles stop counting in access checks on 2026-12-01, after
+which parties may be authorized solely via tilgangspakker with an empty
+``authorizedRoles`` list.
 
 Nothing here is stored. The list is a suggestion to whoever is filling in the
 setup form, exactly as :mod:`myntos.integrations.brreg` is: the person stays the
@@ -93,6 +96,11 @@ class AuthorizedParty:
     only to hold its subunits: the person has no rights on it at all. Altinn
     includes it so a tree can be drawn. Offering it as something to file for
     would be offering a 403.
+
+    ``authorized_access_packages`` holds Altinn 3 access packages
+    (tilgangspakker) granted for the party. From 2026-12-01 tilgangspakker
+    replace Altinn roles in access checks, so a party may carry access packages
+    even when ``authorized_roles`` is empty.
     """
 
     party_id: int
@@ -105,6 +113,7 @@ class AuthorizedParty:
     is_deleted: bool
     only_hierarchy_element_with_no_access: bool
     authorized_roles: tuple[str, ...] = ()
+    authorized_access_packages: tuple[str, ...] = ()
     authorized_resources: tuple[str, ...] = ()
     subunits: tuple[AuthorizedParty, ...] = ()
 
@@ -126,21 +135,37 @@ class AuthorizedParty:
 
 
 async def fetch_authorized_parties(
-    altinn_token: str, *, include_altinn2: bool = True
+    altinn_token: str,
+    *,
+    include_altinn2: bool = True,
+    include_access_packages: bool = True,
 ) -> list[AuthorizedParty]:
     """The parties the holder of ``altinn_token`` may act for.
 
-    The tree is returned as Altinn returns it — main units carrying their
-    subunits — because the hierarchy is information a chooser should be able to
+    The tree is returned as Altinn returns it: main units carrying their
+    subunits, because the hierarchy is information a chooser should be able to
     show. Use :func:`flatten` when a flat list is what is wanted.
+
+    Both ``include_altinn2`` and ``include_access_packages`` default to true.
+    Altinn roles stop counting in access checks on 2026-12-01 when Altinn 3
+    tilgangspakker replace them; requesting access packages explicitly ensures
+    package-only parties and their ``authorizedAccessPackages`` are returned
+    ahead of and after that cutoff while preserving Altinn 2 compatibility.
     """
     base = get_settings().altinn_platform_base_url.rstrip("/")
     url = f"{base}{_PATH}"
+    # Keep includeAltinn2 for backwards compatibility while explicitly asking
+    # Altinn for tilgangspakker ahead of the 2026-12-01 role cutoff, so parties
+    # authorized only via access packages are never omitted.
+    params = {
+        "includeAltinn2": "true" if include_altinn2 else "false",
+        "includeAccessPackages": "true" if include_access_packages else "false",
+    }
     async with _client() as http:
         try:
             response = await http.get(
                 url,
-                params={"includeAltinn2": "true" if include_altinn2 else "false"},
+                params=params,
                 headers={
                     "Authorization": f"Bearer {altinn_token}",
                     "Accept": "application/json",
@@ -207,6 +232,7 @@ def _party(entry: dict[str, Any]) -> AuthorizedParty:
         is_deleted=bool(entry.get("isDeleted")),
         only_hierarchy_element_with_no_access=bool(entry.get("onlyHierarchyElementWithNoAccess")),
         authorized_roles=_strings(entry.get("authorizedRoles")),
+        authorized_access_packages=_strings(entry.get("authorizedAccessPackages")),
         authorized_resources=_strings(entry.get("authorizedResources")),
         subunits=tuple(_party(sub) for sub in _entries_of(entry.get("subunits"))),
     )

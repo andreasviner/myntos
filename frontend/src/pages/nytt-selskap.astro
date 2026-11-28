@@ -562,7 +562,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   import { loadCompanies, mountChromeCompanyMenu } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
   import { orgnummer } from '../lib/format';
-  import { askClaimedAnyway, confirmOwnership } from '../lib/ownership';
+  import { askClaimedAnyway, confirmOwnership, formatPartyAccess } from '../lib/ownership';
   import { deletedYear, standing } from '../lib/register';
   // The backend never reflects ID-porten's own error text, since it would be
   // attacker-influenced content rendered in our page: the callback sends a fixed
@@ -798,13 +798,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
       text.append(name, meta);
 
-      // Altinn's own words for why this company is in the list. Last and quiet:
-      // it answers "why am I being offered this", which is a question people ask
-      // second, not first.
-      if (party.roles.length > 0) {
+      // Altinns egne koder for hvorfor selskapet tilbys: roller og/eller
+      // tilgangspakker (som erstatter roller fra 2026-12-01). Sist og rolig,
+      // fordi det svarer på hvorfor selskapet står på listen.
+      const accessLabel = formatPartyAccess(party);
+      if (accessLabel !== '') {
         const roles = document.createElement('span');
         roles.className = 'oppsett-part-roller';
-        roles.textContent = party.roles.join(', ');
+        roles.textContent = accessLabel;
         text.append(roles);
       }
       button.append(text);

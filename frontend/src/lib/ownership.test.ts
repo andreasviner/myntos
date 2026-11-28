@@ -120,3 +120,49 @@ describe('every other refusal', () => {
     expect(ask).not.toHaveBeenCalled();
   });
 });
+
+describe('formatPartyAccess', () => {
+  it('formats legacy roles when access_packages is empty or absent', async () => {
+    const { ownership } = await load();
+    expect(ownership.formatPartyAccess({ roles: ['DAGL', 'REGN'], access_packages: [] })).toBe(
+      'DAGL, REGN',
+    );
+    expect(ownership.formatPartyAccess({ roles: ['DAGL'] })).toBe('DAGL');
+  });
+
+  it('shows access_packages when roles is empty after 2026-12-01', async () => {
+    const { ownership } = await load();
+    expect(
+      ownership.formatPartyAccess({
+        roles: [],
+        access_packages: ['merverdiavgift', 'skatt-naering'],
+      }),
+    ).toBe('merverdiavgift, skatt-naering');
+  });
+
+  it('formats both roles and access packages without duplicates or URN prefixes', async () => {
+    const { ownership } = await load();
+    expect(
+      ownership.formatPartyAccess({
+        roles: ['DAGL', 'REGN', 'DAGL'],
+        access_packages: [
+          'urn:altinn:accesspackage:merverdiavgift',
+          'merverdiavgift',
+          'skatt-naering',
+        ],
+      }),
+    ).toBe('DAGL, REGN · merverdiavgift, skatt-naering');
+    expect(
+      ownership.formatPartyAccess({
+        roles: ['merverdiavgift'],
+        access_packages: ['merverdiavgift', 'skatt-naering'],
+      }),
+    ).toBe('merverdiavgift · skatt-naering');
+  });
+
+  it('returns an empty string when neither roles nor access packages are present', async () => {
+    const { ownership } = await load();
+    expect(ownership.formatPartyAccess({ roles: [], access_packages: [] })).toBe('');
+    expect(ownership.formatPartyAccess({ roles: ['  '], access_packages: [''] })).toBe('');
+  });
+});
