@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
@@ -48,12 +48,13 @@ from myntos.api.files import file_response
 from myntos.core.clock import as_utc
 from myntos.core.config import get_settings
 from myntos.core.urls import safe_https_url
+from myntos.domain.analyse.charts import Chart
 from myntos.domain.bilag import derived
 from myntos.domain.bilag import service as bilag_service
 from myntos.domain.bilag.models import READ_AS
 from myntos.domain.identity.access import Permission, has_permission, require_permission
 from myntos.domain.ki import chat as ki_chat
-from myntos.domain.ki import chat_context
+from myntos.domain.ki import chat_charts, chat_context
 from myntos.domain.ki import invoicing as ki_invoicing
 from myntos.domain.ki import plans as ki_plans
 from myntos.domain.ki import service as ki_service
@@ -83,6 +84,7 @@ logger = logging.getLogger(__name__)
 _CHAT_MAX_TOKENS = 1800
 _SSE_START = "start"
 _SSE_DELTA = "delta"
+_SSE_CHART = "diagram"
 _SSE_DONE = "ferdig"
 _SSE_ERROR = "feil"
 
@@ -767,6 +769,13 @@ class ChatMessageResponse(BaseModel):
     )
     requested_level: loynd.Level | None
     notices: list[str]
+    charts: list[Chart] = Field(
+        default_factory=list,
+        description=(
+            "Charts attached to an assistant reply, validated against the Analyse dataset registry "
+            "and hydrated live from the company's ledger."
+        ),
+    )
     created_at: datetime
 
 
@@ -802,7 +811,7 @@ class ChatTurnResponse(BaseModel):
     notices: list[str]
 
 
-def _message_response(msg: KiChatMessage) -> ChatMessageResponse:
+def _message_response(msg: KiChatMessage, *, charts: Sequence[Chart] = ()) -> ChatMessageResponse:
     return ChatMessageResponse(
         id=msg.id,
         role=msg.role,
@@ -810,6 +819,7 @@ def _message_response(msg: KiChatMessage) -> ChatMessageResponse:
         level=loynd.Level(msg.level) if msg.level else None,
         requested_level=loynd.Level(msg.requested_level) if msg.requested_level else None,
         notices=[str(item) for item in (msg.notices or [])],
+        charts=list(charts),
         created_at=as_utc(msg.created_at),
     )
 
@@ -884,17 +894,29 @@ async def get_chat_thread(
 ) -> ChatThreadDetailResponse:
     """Read one saved KI chat thread and every message in it.
 
-    404 ``ki_chat_thread_not_found`` if the thread does not belong to this company.
+    Charts stored on assistant messages are hydrated live from the company's
+    books via the Analyse dataset registry (while KI is off, datasets requiring
+    KI tags are omitted). 404 ``ki_chat_thread_not_found`` if the thread does
+    not belong to this company.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
     thread = await ki_chat.get_thread(db, company_id=context.company.id, thread_id=thread_id)
     messages = await ki_chat.list_messages(db, company_id=context.company.id, thread_id=thread.id)
+    rendered: list[ChatMessageResponse] = []
+    for msg in messages:
+        hydrated: list[Chart] = []
+        if msg.role == "assistant" and msg.charts:
+            pairs = await chat_charts.hydrate_charts(
+                db, context.company, msg.charts, id_prefix=f"chat-{msg.id}"
+            )
+            hydrated = [chart for _, chart in pairs]
+        rendered.append(_message_response(msg, charts=hydrated))
     return ChatThreadDetailResponse(
         id=thread.id,
         title=thread.title,
         created_at=as_utc(thread.created_at),
         updated_at=as_utc(thread.updated_at),
-        messages=[_message_response(msg) for msg in messages],
+        messages=rendered,
     )
 
 
@@ -959,7 +981,9 @@ async def send_chat_message(
     deadlines, and relevant vouchers, then answers at the requested KI level
     (falling back to ``free`` with a notice when the company has no active plan
     or has reached its weekly quota). Paid answers count against the company's
-    weekly quota.
+    weekly quota. When the assistant requests one or more charts from the
+    Analyse dataset registry, the backend validates each choice, computes the
+    figures live from the books, and returns them in ``assistant_message.charts``.
 
     Refuses 404 ``ki_chat_thread_not_found``, 409 ``ki_turned_off``, or 502
     ``ki_model_unavailable``.
@@ -977,6 +1001,14 @@ async def send_chat_message(
     except loynd.LoyndError as error:
         raise KiModelUnavailableError("KI svarte ikke akkurat nå. Prøv igjen om litt.") from error
 
+    clean_content, specs = chat_charts.extract_charts(
+        answer, today=chat_context.today_oslo(), ki_enabled=context.company.ki_enabled
+    )
+    hydrated_pairs = await chat_charts.hydrate_charts(
+        db, context.company, specs, id_prefix="chat-tmp"
+    )
+    stored_specs = [spec.model_dump(mode="json") for spec, _ in hydrated_pairs]
+
     user_msg = await ki_chat.add_user_message(
         db,
         thread=thread,
@@ -988,18 +1020,25 @@ async def send_chat_message(
     assistant_msg = await ki_chat.add_assistant_message(
         db,
         thread=thread,
-        content=answer,
+        content=clean_content,
         level=req.level.value,
         requested_level=payload.level.value,
         tokens_used=req.model.usage.total,
         cost_nok=req.cost_nok,
         notices=notices,
+        charts=stored_specs,
     )
+    final_charts = [
+        chart.model_copy(update={"id": f"chat-{assistant_msg.id}-{idx}-{spec.datasett}"})
+        for idx, (spec, chart) in enumerate(hydrated_pairs)
+    ]
     preview = " ".join(assistant_msg.content.split()).strip()[:120]
+    if not preview and stored_specs:
+        preview = chat_charts.preview_for_charts(stored_specs)
     return ChatTurnResponse(
         thread=_thread_summary(thread, message_count=len(prior) + 2, preview=preview),
         user_message=_message_response(user_msg),
-        assistant_message=_message_response(assistant_msg),
+        assistant_message=_message_response(assistant_msg, charts=final_charts),
         ki_level=req.level,
         notices=notices,
     )
@@ -1018,11 +1057,13 @@ async def stream_chat_message(
 ) -> StreamingResponse:
     """Ask a question about this company's books and stream the reply as SSE.
 
-    Same grounding, level resolution, and weekly quota counting as
-    ``POST …/ki/samtaler/{thread_id}/meldinger``, delivered as Server-Sent
-    Events: ``start`` (saved user message and resolved level), repeated
-    ``delta`` frames (``{"tekst": ...}``), and ``ferdig`` (saved turn, final
-    level, and notices), or ``feil`` if the model stops answering mid-stream.
+    Same grounding, level resolution, Analyse-backed charts, and weekly quota
+    counting as ``POST …/ki/samtaler/{thread_id}/meldinger``, delivered as
+    Server-Sent Events: ``start`` (saved user message and resolved level),
+    repeated ``delta`` frames (``{"tekst": ...}``), zero or more ``diagram``
+    frames (validated ``Chart`` objects computed live from the books), and
+    ``ferdig`` (saved turn with final ``assistant_message.charts``, final level,
+    and notices), or ``feil`` if the model stops answering mid-stream.
 
     Refusals (404 ``ki_chat_thread_not_found``, 409 ``ki_turned_off``, 502
     ``ki_model_unavailable``) happen before the stream opens.
@@ -1040,6 +1081,7 @@ async def stream_chat_message(
     await db.commit()
     prior_count = len(prior)
     prompt_text = payload.content.strip()
+    today = chat_context.today_oslo()
 
     async def frames() -> AsyncIterator[str]:
         yield _sse_frame(
@@ -1051,7 +1093,38 @@ async def stream_chat_message(
                 "ki_level": req.level.value,
             },
         )
-        chunks: list[str] = []
+        stream_filter = chat_charts.ChartStreamFilter()
+        text_chunks: list[str] = []
+        live_pairs: list[tuple[chat_charts.ChatChartRequest, Chart]] = []
+        seen_keys: set[tuple[object, ...]] = set()
+
+        async def handle_step(step: chat_charts.StreamStep) -> AsyncIterator[str]:
+            if step.text:
+                text_chunks.append(step.text)
+                yield _sse_frame(_SSE_DELTA, {"tekst": step.text})
+            for raw_block in step.diagram_blocks:
+                if len(live_pairs) >= chat_charts.MAX_CHARTS_PER_MESSAGE:
+                    continue
+                spec = chat_charts.parse_chart_request(
+                    raw_block, today=today, ki_enabled=context.company.ki_enabled
+                )
+                if spec is None:
+                    continue
+                key = spec.dedupe_key()
+                if key in seen_keys:
+                    continue
+                chart = await chat_charts.build_chart(
+                    db,
+                    context.company,
+                    spec,
+                    chart_id=f"chat-live-{len(live_pairs)}-{spec.datasett}",
+                )
+                if chart is None:
+                    continue
+                seen_keys.add(key)
+                live_pairs.append((spec, chart))
+                yield _sse_frame(_SSE_CHART, chart)
+
         try:
             async for piece in req.model.stream(
                 system=system_prompt,
@@ -1059,15 +1132,19 @@ async def stream_chat_message(
                 max_tokens=_CHAT_MAX_TOKENS,
                 history=history,
             ):
-                chunks.append(piece)
-                yield _sse_frame(_SSE_DELTA, {"tekst": piece})
-            answer = "".join(chunks).strip()
-            if not answer:
+                async for frame in handle_step(stream_filter.feed(piece)):
+                    yield frame
+            async for frame in handle_step(stream_filter.finish()):
+                yield frame
+
+            answer = chat_charts.clean_markdown("".join(text_chunks))
+            if not answer and not live_pairs:
                 yield _sse_frame(
                     _SSE_ERROR,
                     {"melding": "KI ga et tomt svar. Prøv å stille spørsmålet på nytt."},
                 )
                 return
+            stored_specs = [spec.model_dump(mode="json") for spec, _ in live_pairs]
             notices = await req.finish(db)
             assistant_msg = await ki_chat.add_assistant_message(
                 db,
@@ -1078,13 +1155,20 @@ async def stream_chat_message(
                 tokens_used=req.model.usage.total,
                 cost_nok=req.cost_nok,
                 notices=notices,
+                charts=stored_specs,
             )
             await db.commit()
+            final_charts = [
+                chart.model_copy(update={"id": f"chat-{assistant_msg.id}-{idx}-{spec.datasett}"})
+                for idx, (spec, chart) in enumerate(live_pairs)
+            ]
             preview = " ".join(assistant_msg.content.split()).strip()[:120]
+            if not preview and stored_specs:
+                preview = chat_charts.preview_for_charts(stored_specs)
             done = ChatTurnResponse(
                 thread=_thread_summary(thread, message_count=prior_count + 2, preview=preview),
                 user_message=_message_response(user_msg),
-                assistant_message=_message_response(assistant_msg),
+                assistant_message=_message_response(assistant_msg, charts=final_charts),
                 ki_level=req.level,
                 notices=notices,
             )

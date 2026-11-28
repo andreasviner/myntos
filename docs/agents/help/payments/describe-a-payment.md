@@ -44,8 +44,8 @@ They need the role «Medlem» or more, and the form open on
    being read again (with no files uploaded there is nothing to fill in from).
    The tag says «Din tekst», and their sentence is kept as it is; the other
    fields may change to fit the answer.
-5. Check the fields and press «Registrer betaling». The sentence in the box is
-   what the payment is filed under.
+5. Check the fields and press «Registrer betaling» (or «Registrer inntekt» for
+   money in). The sentence in the box is what the payment is filed under.
 
 ## Good to know
 

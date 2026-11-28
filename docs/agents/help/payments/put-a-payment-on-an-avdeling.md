@@ -31,7 +31,7 @@ there at all when the company has none.
    in the payment as usual.
 2. Below «Betalt via», choose in the list named after the dimension
    («Avdeling», «Prosjekt», «Driftsgren»). «Ingen» leaves the payment on none.
-3. Press «Registrer betaling».
+3. Press «Registrer betaling» (or «Registrer inntekt» for money in).
 4. On a payment split into lines, each line has its own lists:
    [Split a payment into several lines](https://myntos.no/llms/help/payments/split-a-payment-into-lines.md).
 

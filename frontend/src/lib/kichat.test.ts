@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
-import { CHAT_SUGGESTIONS, formatThreadTime, parseBlocks, parseInline } from './kichat';
+import type { Chart } from './api';
+import {
+  CHAT_SUGGESTIONS,
+  chartPeriodLabel,
+  formatThreadTime,
+  parseBlocks,
+  parseInline,
+} from './kichat';
 
 describe('kichat markdown parser', () => {
   it('parses inline bold and code while keeping raw HTML literal', () => {
@@ -56,5 +63,30 @@ describe('kichat markdown parser', () => {
     const now = new Date('2026-11-27T15:00:00Z');
     expect(formatThreadTime('2026-11-27T13:30:00Z', now)).toBe('14:30');
     expect(formatThreadTime('2026-11-20T10:00:00Z', now)).toMatch(/20\. nov/);
+  });
+
+  it('formats Norwegian period labels from chart dataset params', () => {
+    const chart: Chart = {
+      id: 'chat-1-0-kostnader_per_maned',
+      view: 'kolonner',
+      title: 'Kostnader per måned',
+      caption: null,
+      unit: 'kr',
+      x: { kind: 'maned', labels: ['2026-01'] },
+      series: [{ key: 'kostnader', label: '2026', role: 'hoved', values: ['1000.00'] }],
+      slices: null,
+      total: '1000.00',
+      dataset: {
+        name: 'kostnader_per_maned',
+        params: { fra: '2026-01-01', til: '2026-04-30', sammenlign: 'true' },
+      },
+    };
+    const label = chartPeriodLabel(chart);
+    expect(label).not.toBeNull();
+    expect(label).toContain('2026');
+    expect(label).toContain(' til ');
+
+    const noPeriod: Chart = { ...chart, dataset: { name: 'kostnader_per_maned', params: {} } };
+    expect(chartPeriodLabel(noPeriod)).toBeNull();
   });
 });

@@ -449,6 +449,7 @@ _NUMBER_LABELS = (
     "oppgjørsnr",
     "faktura",
     "kreditnota",
+    "invoice",
 )
 # The labels above that mean the document is an order or a receipt rather than an
 # invoice. Only used to name the number in the description: calling an eBay
@@ -600,12 +601,37 @@ _LETTER = re.compile(r"[A-Za-zÆØÅæøå]")
 # counterparty "en har sendt pakken".
 _NAME_PREFIX = re.compile(r"(?i)^(?:fra|selger|leverandør|utstedt av)\b\s*[:\-]?\s*")
 # A street or postal line, which is what sits between a sender's name and its
-# organisasjonsnummer and would otherwise be mistaken for the name.
-# «Bedriftsvn 21» is Q-Meieriene's street: «vn» is how a footer abbreviates
-# «veien», and «veg»/«vegen» is the nynorsk spelling half of Rogaland uses.
+# organisasjonsnummer or foreign VAT ID and would otherwise be mistaken for the
+# name. «Bedriftsvn 21» is Q-Meieriene's street: «vn» is how a footer
+# abbreviates «veien», and «veg»/«vegen» is the nynorsk spelling half of
+# Rogaland uses. Foreign invoices print «Heidebergstraat 204», «Hauptstraße 5»
+# or «High Street 10» in the same spot.
 _ADDRESS_LINE = re.compile(
     r"(?i)\b\d{4}\b|\bpostboks\b|\bp\.?b\.?\s*\d|"
-    r"(?:vei|veien|vn|veg|vegen|gate|gaten|gata|gt|allé|alle|plass|torg|brygge)\s*\.?\s*\d"
+    r"(?:vei|veien|vn|veg|vegen|gate|gaten|gata|gt|allé|alle|plass|torg|brygge|"
+    r"straat|straße|strasse|str|street|road|avenue|boulevard|lane|gatan|vägen|vej|gade|laan)"
+    r"\s*\.?\s*\d"
+)
+
+#: European/EEA/UK/Swiss VAT numbers — every prefix except Norway's ``NO``,
+#: which :func:`orgnrs_in` reads with its mod-11 check digit. Case-sensitive on
+#: the country prefix so ordinary words ("be", "at", "in", "is") never match.
+_FOREIGN_VAT_RE = re.compile(
+    r"(?<![A-Za-z0-9])"
+    r"(AT|BE|BG|CH|CY|CZ|DE|DK|EE|EL|ES|FI|FR|GB|GR|HR|HU|IE|IS|IT|LT|LU|LV|MT|NL|PL|PT|RO|SE|SI|SK|XI)"
+    r"([ .-]?)([A-Z0-9][A-Z0-9 .\-]{6,14})"
+    r"(?![A-Za-z0-9])"
+)
+#: Trailing VAT label on the line immediately before a wrapped foreign VAT ID,
+#: e.g. Odoo's footer «Ademico Software - VAT\nBE0552912569 - ...».
+_TRAILING_VAT_LABEL = re.compile(
+    r"(?i)\s*[-:,|]?\s*(?:vat|mva|btw|uid|ust[\-\s]*id\.?(?:nr\.?)?|tva|iva)\s*(?:id|nr\.?|no\.?)?\s*[:\-]?\s*$"
+)
+#: Context words that accompany a bank IBAN on an invoice payment block.
+_IBAN_CONTEXT = re.compile(r"(?i)\b(?:iban|swift|bic|wire|bank|account|konto)\b")
+#: Non-Norwegian IBAN (country code != NO, 2 check digits, 11-30 BBAN chars).
+_FOREIGN_IBAN_RE = re.compile(
+    r"(?<![A-Za-z0-9])(?!NO\d{2})([A-Z]{2}\d{2}(?:\s?[A-Z0-9]{2,4}){3,8})(?![A-Za-z0-9])"
 )
 
 # The rates the seeded VAT codes know about, as fractions.
@@ -769,6 +795,10 @@ _LABEL_WORDS = frozenset(
         "antall",
         "enhet",
         "pris",
+        "vat",
+        "vatid",
+        "vatnr",
+        "vatno",
     )
 )
 #: Longest a company name may be, in words. See _clean_name.
@@ -878,6 +908,15 @@ class InvoiceReading:
     number_kind: str | None = None
     # Every organisasjonsnummer with a valid check digit, in the order printed.
     orgnrs: tuple[str, ...] = ()
+    # Non-Norwegian VAT identifiers (e.g. ``BE0552912569``, ``DE812871812``).
+    # A foreign B2B invoice prints the Norwegian buyer's orgnr alongside the
+    # foreign seller's VAT ID; without seeing the second ID, ``orgnrs`` holds
+    # only our own number and the invoice looks like one we issued ourselves.
+    foreign_vat_ids: tuple[str, ...] = ()
+    # Whether the document prints a non-Norwegian payment IBAN (e.g. ``BE72…``).
+    # A Norwegian business wiring money to a foreign IBAN is paying a foreign
+    # supplier, not collecting on an invoice it issued itself.
+    has_foreign_iban: bool = False
     seller_name: str | None = None
     # Whether ``seller_name`` is nothing but the file's title. A title is the
     # weakest thing a name can be read from, because it is often the filename,
@@ -1459,6 +1498,24 @@ def _snap_rate(rate: Decimal | None) -> Decimal | None:
     return None
 
 
+def _is_bare_date_line(line: str, *, today: date) -> list[date]:
+    """The single date on a line holding nothing but that date, or ``[]``.
+
+    Used only when a date label sat alone on the line above it (e.g.
+    ``Invoice Date\\n25/11/2026`` in Odoo's two-row metadata table). Requiring
+    the line to contain nothing else keeps the rule from wandering into a
+    sentence or another field.
+    """
+    found = dates_in(line, today=today)
+    if len(found) != 1:
+        return []
+    stripped = _ISO_DATE.sub("", line)
+    stripped = _DMY_DATE.sub("", stripped)
+    stripped = _NAMED_DATE.sub("", stripped)
+    stripped = _MONTH_FIRST_DATE.sub("", stripped)
+    return found if _LETTER.search(stripped) is None else []
+
+
 def _dates(lines: list[str], *, today: date) -> tuple[date | None, date | None, bool]:
     """The invoice date, the due date, and whether the first one was labelled.
 
@@ -1477,17 +1534,33 @@ def _dates(lines: list[str], *, today: date) -> tuple[date | None, date | None, 
     labelled: date | None = None
     generic: date | None = None
     loose: list[date] = []
+    consumed: set[int] = set()
 
-    for line in lines:
+    for index, line in enumerate(lines):
+        if index in consumed:
+            continue
         low = line.lower()
         found = dates_in(line, today=today)
+        is_due = any(label in low for label in _DUE_LABELS)
+        is_invoice = not is_due and any(label in low for label in _INVOICE_DATE_LABELS)
+        is_generic = (
+            not is_due and not is_invoice and any(label in low for label in _GENERIC_DATE_LABELS)
+        )
         if not found:
-            continue
-        if any(label in low for label in _DUE_LABELS):
+            if (is_due or is_invoice or is_generic) and index + 1 < len(lines):
+                next_dates = _is_bare_date_line(lines[index + 1], today=today)
+                if next_dates:
+                    found = next_dates
+                    consumed.add(index + 1)
+                else:
+                    continue
+            else:
+                continue
+        if is_due:
             due = due if due is not None else found[0]
-        elif any(label in low for label in _INVOICE_DATE_LABELS):
+        elif is_invoice:
             labelled = labelled if labelled is not None else found[0]
-        elif any(label in low for label in _GENERIC_DATE_LABELS):
+        elif is_generic:
             generic = generic if generic is not None else found[0]
         else:
             loose.extend(found)
@@ -1499,6 +1572,24 @@ def _dates(lines: list[str], *, today: date) -> tuple[date | None, date | None, 
     return (min(loose) if loose else None), due, False
 
 
+#: A standalone invoice/order identifier on the line immediately after its label
+#: (e.g. ``Invoice\\nINV/2026/00138``). Must contain a digit and must not look
+#: like a date or a bare price with decimals.
+_STANDALONE_NUMBER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9\-/]*\d[A-Za-z0-9\-/]*$")
+
+
+def _looks_like_date_token(token: str) -> bool:
+    return _DMY_DATE.fullmatch(token) is not None or _ISO_DATE.fullmatch(token) is not None
+
+
+def _number_kind(label: str) -> str | None:
+    if label in _ORDER_LABELS:
+        return "Ordre"
+    if label in _SETTLEMENT_LABELS:
+        return "Avregning"
+    return None
+
+
 def _invoice_number(lines: list[str]) -> tuple[str | None, str | None]:
     """The document's own number, and the word for what kind of number it is.
 
@@ -1506,20 +1597,84 @@ def _invoice_number(lines: list[str]) -> tuple[str | None, str | None]:
     assumes, ``"Ordre"`` when the label said so — so that a webshop receipt is
     described as the order it is — and ``"Avregning"`` for a settlement.
     """
-    for line in lines:
+    for index, line in enumerate(lines):
         low = line.lower()
         for label in _NUMBER_LABELS:
             position = low.find(label)
             if position == -1:
                 continue
             match = _INVOICE_NUMBER_RE.match(line, position + len(label))
-            if match is not None and len(match.group(1)) <= 32:
-                if label in _ORDER_LABELS:
-                    return match.group(1), "Ordre"
-                if label in _SETTLEMENT_LABELS:
-                    return match.group(1), "Avregning"
-                return match.group(1), None
+            if (
+                match is not None
+                and len(match.group(1)) <= 32
+                and not _looks_like_date_token(match.group(1))
+            ):
+                return match.group(1), _number_kind(label)
+            # Label alone on its line, number directly below it (Odoo's
+            # ``Invoice\\nINV/2026/00138``, Brønnøysund's ``Fakturanummer\\n935091521``).
+            if line.strip().rstrip(":.# ").lower() == label and index + 1 < len(lines):
+                following = lines[index + 1].strip()
+                if (
+                    len(following) <= 32
+                    and _STANDALONE_NUMBER.fullmatch(following) is not None
+                    and not _looks_like_date_token(following)
+                ):
+                    return following, _number_kind(label)
     return None, None
+
+
+def _foreign_iban_spans(text: str) -> list[tuple[int, int]]:
+    """Spans of non-Norwegian payment IBANs in ``text``."""
+    spans: list[tuple[int, int]] = []
+    offset = 0
+    for line in text.splitlines(keepends=True):
+        # Look on lines mentioning payment/bank details, or on lines whose
+        # previous line ended with "account:" / "IBAN:" — Odoo wraps
+        # "on this account:\nBE72 0688 9983 8816" across two lines.
+        for match in _FOREIGN_IBAN_RE.finditer(line):
+            compact = re.sub(r"\s+", "", match.group(1))
+            # Require at least one space (grouped IBAN) or bank context on
+            # the same line so a long serial number is never an IBAN.
+            if 15 <= len(compact) <= 34 and (
+                " " in match.group(1) or _IBAN_CONTEXT.search(line) is not None
+            ):
+                spans.append((offset + match.start(1), offset + match.end(1)))
+        offset += len(line)
+    return spans
+
+
+def _has_foreign_iban(text: str) -> bool:
+    """Whether ``text`` asks payment to a non-Norwegian IBAN (e.g. ``BE72…``)."""
+    return bool(_foreign_iban_spans(text))
+
+
+def foreign_vat_ids_in(text: str) -> tuple[str, ...]:
+    """Every non-Norwegian European VAT number in ``text``, deduplicated.
+
+    A foreign B2B invoice to a Norwegian company prints both parties' VAT IDs:
+    ours as ``NO938193045`` (captured by :func:`orgnrs_in`) and the seller's as
+    e.g. ``BE0552912569`` or ``DE812871812``. Ignoring the seller's ID left
+    ``orgnrs`` holding only our own number, which made every foreign B2B bill
+    look like a sales invoice we issued ourselves.
+    """
+    ibans = _foreign_iban_spans(text)
+    found: list[str] = []
+    for match in _FOREIGN_VAT_RE.finditer(text):
+        start, end = match.span()
+        if any(s <= start and end <= e for s, e in ibans) or any(
+            start < e and s < end for s, e in ibans
+        ):
+            continue
+        prefix = match.group(1)
+        body = re.sub(r"[ .\-]+", "", match.group(3))
+        if not 7 <= len(body) <= 13:
+            continue
+        if sum(ch.isdigit() for ch in body) < 6:
+            continue
+        normalised = f"{prefix}{body}"
+        if normalised not in found:
+            found.append(normalised)
+    return tuple(found)
 
 
 def orgnrs_in(text: str) -> tuple[str, ...]:
@@ -1626,6 +1781,43 @@ NOT_A_PARTY = frozenset(
         # (foretaksregisterloven § 10-2): «Foretaksregisteret: NO968712233MVA».
         "foretaksregisteret",
         "enhetsregisteret",
+        # Countries printed in address blocks directly above a VAT number
+        # («7030 Trondheim\nNorway\nVAT: NO938193045» on foreign B2B invoices).
+        "norway",
+        "norge",
+        "belgium",
+        "belgia",
+        "sweden",
+        "sverige",
+        "denmark",
+        "danmark",
+        "germany",
+        "tyskland",
+        "finland",
+        "iceland",
+        "island",
+        "ireland",
+        "irland",
+        "netherlands",
+        "nederland",
+        "france",
+        "frankrike",
+        "spain",
+        "spania",
+        "italy",
+        "italia",
+        "poland",
+        "polen",
+        "switzerland",
+        "sveits",
+        "austria",
+        "østerrike",
+        "united kingdom",
+        "storbritannia",
+        "united states",
+        "usa",
+        "china",
+        "kina",
     }
 )
 
@@ -1683,7 +1875,12 @@ def _clean_name(line: str) -> str | None:
     return cleaned if letters >= 2 and letters >= len(cleaned) / 2 else None
 
 
-def _seller_orgnr(orgnrs: tuple[str, ...], own_orgnr: str | None) -> str | None:
+def _seller_orgnr(
+    orgnrs: tuple[str, ...],
+    own_orgnr: str | None,
+    *,
+    allow_own: bool = True,
+) -> str | None:
     """Which organisasjonsnummer to look for the sender's name beside.
 
     The first one on the page, **except our own**. That exception is the whole
@@ -1697,17 +1894,70 @@ def _seller_orgnr(orgnrs: tuple[str, ...], own_orgnr: str | None) -> str | None:
     ``own_orgnr`` is ``None`` when :func:`read` is called without knowing whose
     books this is for, and then the old behaviour stands: there is nothing to
     exclude.
+
+    ``allow_own`` is ``False`` when the document carries a foreign VAT ID or
+    foreign payment IBAN: on a foreign B2B invoice to a Norwegian company, our
+    own orgnr is printed in the *buyer* block for reverse-charge purposes, so
+    anchoring on it reads our own company as the seller.
     """
     if own_orgnr is None:
         return orgnrs[0] if orgnrs else None
     other = next((orgnr for orgnr in orgnrs if orgnr != own_orgnr), None)
-    # Falling back to our own number when it is the only one is deliberate: on
-    # an invoice we issued, the name beside it is ours, and `suggest` needs to
-    # see that to work out the direction.
-    return other or (orgnrs[0] if orgnrs else None)
+    if other is not None:
+        return other
+    # Falling back to our own number when it is the only tax ID on the page is
+    # deliberate: on an invoice we issued, the name beside it is ours, and
+    # `suggest` needs to see that to work out the direction.
+    if allow_own and orgnrs:
+        return orgnrs[0]
+    return None
 
 
-def _seller_name(lines: list[str], orgnr: str | None, *, guess: bool = True) -> str | None:
+def _seller_name_by_foreign_vat(lines: list[str], foreign_vat_ids: tuple[str, ...]) -> str | None:
+    """The seller printed beside a non-Norwegian VAT ID (e.g. ``BE0552912569``).
+
+    Skips any VAT ID that sits directly under a buyer label (``Customer``,
+    ``Bill to``, ``Kunde``), so an export invoice we issued to a foreign
+    customer does not take the customer for the seller.
+    """
+    for vat_id in foreign_vat_ids:
+        pattern = re.compile(
+            r"(?i)(?:(?:vat|mva|btw|uid|ust[\-\s]*id\.?(?:nr\.?)?|tva|iva)\s*(?:id|nr\.?|no\.?)?[:\s]*)?"
+            + r"[ .\-]?".join(re.escape(ch) for ch in vat_id)
+        )
+        for index, line in enumerate(lines):
+            if pattern.search(line) is None:
+                continue
+            # Under a buyer heading, this VAT ID belongs to the customer.
+            preceding = lines[max(0, index - 3) : index + 1]
+            if any(any(label in prev.lower() for label in _BUYER_LABELS) for prev in preceding):
+                break
+            # Same line before the VAT ID: «Ademico Software - VAT BE0552912569 - ...».
+            before = _TRAILING_VAT_LABEL.sub("", line[: pattern.search(line).start()])  # type: ignore[union-attr]
+            if (candidate := _clean_name(before)) is not None:
+                return candidate
+            # Line immediately above ending with «- VAT» / «VAT:», where the PDF
+            # wrapped the number onto the next line (Odoo invoices).
+            if index > 0 and _TRAILING_VAT_LABEL.search(lines[index - 1]) is not None:
+                trimmed = _TRAILING_VAT_LABEL.sub("", lines[index - 1])
+                if (candidate := _clean_name(trimmed)) is not None:
+                    return candidate
+            # Otherwise search top-down in the address block above the VAT ID.
+            for above in range(max(0, index - 5), index):
+                candidate = _name_on(lines, above)
+                if candidate is not None:
+                    return candidate
+            break
+    return None
+
+
+def _seller_name(
+    lines: list[str],
+    orgnr: str | None,
+    *,
+    foreign_vat_ids: tuple[str, ...] = (),
+    guess: bool = True,
+) -> str | None:
     """Who issued the document.
 
     The name sits next to the organisasjonsnummer far more reliably than it sits
@@ -1761,6 +2011,11 @@ def _seller_name(lines: list[str], orgnr: str | None, *, guess: bool = True) -> 
     labelled = _labelled_name(lines, _SELLER_LABELS)
     if labelled is not None:
         return labelled
+
+    if foreign_vat_ids:
+        by_foreign_vat = _seller_name_by_foreign_vat(lines, foreign_vat_ids)
+        if by_foreign_vat is not None:
+            return by_foreign_vat
 
     if not guess:
         return None
@@ -1887,14 +2142,17 @@ def _item_text(lines: list[str]) -> str | None:
         if amounts_in(line):
             continue
         window = lines[index + 1 : index + 1 + _ITEM_SEARCH_LINES]
-        # A row of an item table has a price on it. Preferring one that does is
-        # what tells a table row from the prose and the labels a wide window
-        # also reaches: "Batteri 1 1 152,00 1 152,00 288,00 1 440,00" is a row,
-        # while "Fakturanummer" and "Only tested" are a field label and a line
-        # of an advert, and all three clean up into something that looks like
-        # the name of a thing.
+        # A row of an item table has a price at its end. Preferring one that
+        # does is what tells a table row from the prose and the labels a wide
+        # window also reaches: "Batteri 1 1 152,00 1 152,00 288,00 1 440,00" is
+        # a row, while "Fakturanummer", "Only tested", and a sub-description
+        # starting with a quantity ("6000 documents/year included") are not.
         for candidate in window:
-            if amounts_in(candidate) and (item := _clean_item(candidate)) is not None:
+            if (
+                _TRAILING_FIGURE.search(candidate) is not None
+                and amounts_in(candidate)
+                and (item := _clean_item(candidate)) is not None
+            ):
                 return item
         # Nothing priced. Fall back to the first readable line, because a
         # receipt that lists what was bought above its totals is a real shape
@@ -2068,8 +2326,15 @@ def read(
         if len(items) > 1:
             item_text = None
     orgnrs = orgnrs_in(text)
+    foreign_vat_ids = foreign_vat_ids_in(text)
+    has_foreign_iban = _has_foreign_iban(text)
     low = text.lower()
-    printed_seller = _seller_name(lines, _seller_orgnr(orgnrs, own_orgnr), guess=has_letterhead)
+    printed_seller = _seller_name(
+        lines,
+        _seller_orgnr(orgnrs, own_orgnr, allow_own=not foreign_vat_ids and not has_foreign_iban),
+        foreign_vat_ids=foreign_vat_ids,
+        guess=has_letterhead,
+    )
     seller_name = _a_name(printed_seller or named_by_title)
 
     return InvoiceReading(
@@ -2084,6 +2349,8 @@ def read(
         invoice_number=number,
         number_kind=number_kind,
         orgnrs=orgnrs,
+        foreign_vat_ids=foreign_vat_ids,
+        has_foreign_iban=has_foreign_iban,
         seller_name=seller_name,
         seller_named_by_title=printed_seller is None and seller_name is not None,
         buyer_name=_buyer_name(lines),
@@ -2759,9 +3026,15 @@ def suggest(
     #
     # With two parties printed, the name beside the *other* number decides it:
     # `seller_is_us` is the reading that actually means we sent this. With one,
-    # ours, there is no other candidate and first still means sender.
-    only_us = found.orgnrs == (own_orgnr,)
-    we_issued_it = seller_is_us or only_us
+    # ours, there is no other candidate and first still means sender — *unless*
+    # the document also carries a foreign VAT ID (e.g. ``BE0552912569`` on
+    # Ademico's invoice to Lindeman Technologies AS) or a non-Norwegian payment
+    # IBAN, in which case our orgnr is printed as the Norwegian buyer's VAT ID
+    # for reverse charge and the invoice is a purchase from abroad.
+    only_us = (
+        found.orgnrs == (own_orgnr,) and not found.foreign_vat_ids and not found.has_foreign_iban
+    )
+    we_issued_it = (seller_is_us or only_us) and not found.has_foreign_iban
     # On an invoice we sent, the counterparty is the customer it is addressed to;
     # on one we received, it is whoever sent it.
     other_name = found.buyer_name if we_issued_it else found.seller_name

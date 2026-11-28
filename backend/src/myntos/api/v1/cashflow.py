@@ -808,14 +808,15 @@ async def _company_context(
     note: str | None,
     use_loynd: bool,
     direction: CashFlowDirection | None = None,
+    filenames: list[str] | tuple[str, ...] = (),
 ) -> bilag_context.BilagContext:
     """What the model is told about this company, assembled from what we hold.
 
     The formål and the aktivitet come from the stored Enhetsregisteret answer,
     which Myntos already fetches for every confirmed company — so this costs a
-    single indexed row and never a round trip to Brønnøysund. A company with no
-    snapshot yet contributes nothing and the model is asked the question it was
-    asked before.
+    single indexed row and never a round trip to Brønnøysund. The company's own
+    name and orgnr are sent alongside so the model knows which party on a
+    two-party invoice is the client and which is the counterparty.
 
     Built only when a model is actually going to be consulted. Assembling it
     otherwise would be work whose result is discarded, and, more to the point,
@@ -833,6 +834,8 @@ async def _company_context(
         return [str(item) for item in value] if isinstance(value, list) else []
 
     return bilag_context.BilagContext.build(
+        company_name=company.name,
+        company_orgnr=company.orgnr,
         purpose=lines("purpose"),
         activity=lines("activity"),
         industry_code=company.industry_code,
@@ -843,6 +846,7 @@ async def _company_context(
         vat_registered=company.vat_registered,
         note=note,
         direction=direction.value if direction is not None else None,
+        filenames=filenames,
         farm=landbruk.is_enabled(company),
     )
 
@@ -1360,7 +1364,12 @@ async def _propose(
         if long_bilag is not None:
             yield _EVENT_NOTICE, {"melding": "Bilaget er langt, så dette tar litt lengre tid."}
     bilag_ctx = await _company_context(
-        db, company=context.company, note=forklaring, direction=retning, use_loynd=use_loynd
+        db,
+        company=context.company,
+        note=forklaring,
+        direction=retning,
+        filenames=[document.label for document in documents if document.label],
+        use_loynd=use_loynd,
     )
     today = utc_now().date()
 
@@ -1551,8 +1560,14 @@ async def _continue(
     it or the bilag had no text, has no conversation to continue. It is asked
     afresh, with the answers where the user's note goes on a first read.
     """
+    doc_names = [document.label for document in kept.documents if document.label]
     bilag_ctx = await _company_context(
-        db, company=context.company, note=forklaring, direction=kept.retning, use_loynd=True
+        db,
+        company=context.company,
+        note=forklaring,
+        direction=kept.retning,
+        filenames=doc_names,
+        use_loynd=True,
     )
     propose = await _proposer(context, db, kept)
     suggestion = await asyncio.to_thread(propose, kept.reading)
@@ -1564,6 +1579,7 @@ async def _continue(
             company=context.company,
             note=followup.folded(answers, note=forklaring),
             direction=kept.retning,
+            filenames=doc_names,
             use_loynd=True,
         )
 
@@ -1615,6 +1631,7 @@ async def _continue(
                 document_text=kept.extracted.text,
                 today=kept.today,
                 title=kept.extracted.title,
+                own_name=context.company.name,
             )
         except loynd.LoyndError as error:
             if not error.logged and not isinstance(error, loynd.LoyndNotConfiguredError):

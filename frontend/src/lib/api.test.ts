@@ -389,3 +389,80 @@ describe('repatriation export and section 7-5 download URLs', () => {
     ).toBe(true);
   });
 });
+
+describe('KI chat SSE streaming with charts', () => {
+  it('delivers delta, diagram, and ferdig events with Analyse charts', async () => {
+    const chart = {
+      id: 'chat-live-0-kostnader_per_maned',
+      view: 'kolonner',
+      title: 'Kostnader per måned',
+      caption: null,
+      unit: 'kr',
+      x: { kind: 'maned', labels: ['2026-01'] },
+      series: [{ key: 'kostnader', label: '2026', role: 'hoved', values: ['5000.00'] }],
+      slices: null,
+      total: '5000.00',
+      dataset: { name: 'kostnader_per_maned', params: { fra: '2026-01-01', til: '2026-01-31' } },
+    };
+    const doneTurn = {
+      thread: {
+        id: 4,
+        title: 'Kostnader',
+        message_count: 2,
+        preview: 'Her er grafen.',
+        created_at: '2026-11-28T10:00:00Z',
+        updated_at: '2026-11-28T10:00:01Z',
+      },
+      user_message: {
+        id: 10,
+        role: 'user',
+        content: 'Vis graf',
+        level: null,
+        requested_level: 'free',
+        notices: [],
+        charts: [],
+        created_at: '2026-11-28T10:00:00Z',
+      },
+      assistant_message: {
+        id: 11,
+        role: 'assistant',
+        content: 'Her er grafen.',
+        level: 'free',
+        requested_level: 'free',
+        notices: [],
+        charts: [chart],
+        created_at: '2026-11-28T10:00:01Z',
+      },
+      ki_level: 'free',
+      notices: [],
+    };
+    const sse = [
+      `event: delta\ndata: ${JSON.stringify({ tekst: 'Her er grafen.' })}\n\n`,
+      `event: diagram\ndata: ${JSON.stringify(chart)}\n\n`,
+      `event: ferdig\ndata: ${JSON.stringify(doneTurn)}\n\n`,
+    ].join('');
+
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(sse, {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' },
+        }),
+    );
+    vi.stubGlobal('window', { localStorage: fakeStorage(storedCompany(12)) });
+    vi.stubGlobal('fetch', fetchMock);
+    vi.resetModules();
+    const api = await import('./api');
+
+    const deltas: string[] = [];
+    const charts: unknown[] = [];
+    const turn = await api.streamKiChatMessage(12, 4, 'Vis graf', 'free', {
+      onDelta: (piece) => deltas.push(piece),
+      onChart: (received) => charts.push(received),
+    });
+
+    expect(deltas).toEqual(['Her er grafen.']);
+    expect(charts).toEqual([chart]);
+    expect(turn.assistant_message.charts).toEqual([chart]);
+  });
+});

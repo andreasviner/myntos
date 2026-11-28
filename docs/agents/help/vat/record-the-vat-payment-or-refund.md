@@ -41,7 +41,7 @@ The quick way, from the MVA page:
    bilag. The fields from the melding are marked «Fra mva-meldingen», and the
    page says «Fylt ut fra mva-meldingen, …».
 3. Change «Dato» to the day the money left (or arrived). It starts as today.
-4. Press «Registrer betaling».
+4. Press «Registrer betaling» (or «Registrer inntekt» for a refund).
 
 By hand:
 
@@ -55,7 +55,7 @@ By hand:
 5. Fill in «Dato» and «Beløp inkl. mva»: the amount that left or reached the
    account.
 6. Leave «Mva-kode» as proposed: the payment carries no VAT of its own.
-7. Press «Registrer betaling».
+7. Press «Registrer betaling» (or «Registrer inntekt» for a refund).
 
 ## If something stops them
 

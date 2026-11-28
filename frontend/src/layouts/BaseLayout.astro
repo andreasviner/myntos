@@ -2099,6 +2099,29 @@ const gettingStarted = [
     text-decoration: line-through;
   }
 
+  /* Nytt bilag i registeret, rett etter registrering. Raden lages med
+     createElement og står derfor her sammen med resten av table.data. */
+  table.data tr[data-fresh='true'] td {
+    animation: myntos-row-fresh 2.8s ease-out forwards;
+  }
+
+  @keyframes myntos-row-fresh {
+    0%,
+    30% {
+      background: var(--accent-soft);
+    }
+    100% {
+      background: transparent;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    table.data tr[data-fresh='true'] td {
+      animation: none;
+      background: var(--accent-soft);
+    }
+  }
+
   /* --- Sammenslåtte føringer -----------------------------------------------
      Rader i registeret bygges i JavaScript, og et element laget med
      createElement får aldri attributtet Astro bruker for å avgrense stiler til

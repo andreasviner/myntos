@@ -1,6 +1,6 @@
 ---
 title: Record a payment from a receipt
-description: How a person registers a payment in or out on the Betaling page in Myntos by uploading the receipt, invoice, photo or screenshots, letting the form fill itself in, checking it and pressing «Registrer betaling». Use when someone asks how to bokføre a receipt, record an expense or income, or "føre" a payment in Myntos.
+description: How a person registers a payment in or out on the Betaling page in Myntos by uploading the receipt, invoice, photo or screenshots, letting the form fill itself in, checking it and pressing «Registrer betaling» (or «Registrer inntekt» for money in). Use when someone asks how to bokføre a receipt, record an expense or income, or "føre" a payment in Myntos.
 pages: /kontantstrom/
 skill: myntos-kontantstrom
 ---
@@ -38,8 +38,10 @@ counts.
 
 1. Open «Betaling» in the top menu (`https://myntos.no/kontantstrom/`). The
    page is headed «Inn og ut», and the form on the left «Registrer en
-   betaling». For money that came in, «Registrer inntekt» on the overview opens
-   the same form with «Penger inn» chosen, and the bilag is read as money in.
+   betaling». From the overview, «Registrer inntekt» opens the same form with
+   «Penger inn» chosen (and reads the bilag as money in), and «Registrer
+   betaling» opens it with «Penger ut» chosen (and reads the bilag as money
+   out).
 2. Optional, and often worth it: type one sentence in the «Beskrivelse» box
    about what the payment was for, such as «Skjerm til kontoret». Myntos reads
    the bilag with that sentence in mind. See
@@ -80,10 +82,14 @@ counts.
    answer and pressing «Neste» («Send svar» on the last). After the last,
    the form is filled in again with the answers, by itself:
    [Answer the questions about a receipt](https://myntos.no/llms/help/payments/answer-questions-about-a-receipt.md).
-7. Press «Registrer betaling». The payment is posted, then the files are
-   attached («Laster opp dokumentene … 2 av 3»).
-8. The form says «Bilag 2026-0014 er ført.» (the bilag number), and the
-   payment appears at the top of the register below, with its files under
+7. Press the final button: it says «Registrer betaling» when «Penger ut» is
+   selected, and «Registrer inntekt» when «Penger inn» is selected. The payment
+   is posted, then the files are attached («Laster opp dokumentene … 2 av 3»).
+8. The form resets ready for the next bilag and shows a green confirmation card
+   at the top: «Betaling registrert · Bilag 2026-0014» (or «Inntekt registrert ·
+   Bilag 2026-0014») with the amount, direction, category, description, file
+   count, and buttons for «Vis i registeret» and «Rediger». The new payment
+   appears highlighted at the top of the register below, with its files under
    «Bilagsfil».
 
 ## If something stops them
@@ -99,7 +105,7 @@ counts.
 | «PDF-en er passordbeskyttet, så vi fikk ikke lest innholdet.» | The PDF is locked | Upload an unlocked copy, or fill in the fields |
 | «Vi fikk ikke lest bilaget: … Fyll ut skjemaet selv.» | The file is not a PDF or picture, is over 25 MB, or reading failed | Use a PDF or picture under 25 MB, or fill in the form |
 | «Selskapet er ikke mva-registrert, så mvaen på bilaget kan ikke trekkes fra. …» | The company is not VAT-registered, so the whole amount is the cost | Nothing; this is correct |
-| «Betalingen er ført, men disse ble ikke lagret: …» | The payment is posted but some files failed | Attach them from the register: [Attach a document to a payment](https://myntos.no/llms/help/payments/attach-a-document-to-a-payment.md). Do not register the payment again |
+| «Føringen er lagret, men disse dokumentene ble ikke lastet opp: …» | The payment is posted but some files failed | Attach them from the register: [Attach a document to a payment](https://myntos.no/llms/help/payments/attach-a-document-to-a-payment.md). Do not register the payment again |
 | «Vi fikk ikke lagt … inn som motpart, så betalingen er ikke ført. …» | The new counterparty could not be saved, so nothing was posted | Empty the «Motpart» box and register without one, or try again |
 | «regnskapsåret 2025 er avsluttet» | That financial year has been closed (årsavslutning), and nothing more can be posted in it | Check the date. If the payment really belongs to that year, an administrator has to reopen the year under «Årsavslutning» first |
 | «selskapets første regnskapsår i Myntos er …» | The date is before the company's books in Myntos begin | Check the date |
@@ -111,7 +117,8 @@ counts.
   keep the original in the books.
 - Files attached cannot be removed either. The law requires the bilag to be
   kept for five years, so attach only what documents this payment.
-- The uploaded files are not stored until «Registrer betaling» is pressed.
+- The uploaded files are not stored until «Registrer betaling» (or «Registrer
+  inntekt») is pressed.
   Removing a file with «Fjern», or leaving the page, leaves nothing behind.
 - When Myntos's AI reads the bilag, it is Løynd, the KI service Myntos uses,
   inside the EEA. Pictures are always read on Løynd's own machines in Norway;

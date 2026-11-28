@@ -290,6 +290,10 @@ class KiChatMessage(Base):
         VALUE_NOK, default=Decimal("0.000000"), server_default=text("0.000000")
     )
     notices: Mapped[list[Any]] = mapped_column(JSON_DOCUMENT, default=list)
+    #: Validated Analyse chart requests attached to assistant replies, hydrated live on read.
+    charts: Mapped[list[Any]] = mapped_column(
+        JSON_DOCUMENT, default=list, server_default=text("'[]'")
+    )
     created_by_user_id: Mapped[int | None] = mapped_column(
         ForeignKey("app_user.id", ondelete="SET NULL")
     )

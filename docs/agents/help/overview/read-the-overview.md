@@ -40,7 +40,8 @@ account with no company yet sees «Ingen regnskap ennå» instead:
    ([See the accounts for every year](https://myntos.no/llms/help/reports/see-the-accounts-for-every-year.md)),
    «Registrer inntekt» goes to the payment form with «Penger inn» already
    chosen, for a sale paid by Vipps, card or cash, and «Registrer betaling»
-   goes to the same form with nothing chosen.
+   goes to the same form with «Penger ut» already chosen, so both the form and
+   Myntos's AI read the bilag as a payment out.
 3. The four cards:
    - «Inn i år» and «Ut i år»: money in and out of the bank accounts and cash
      box this calendar year. That is 1920 and 1900, and any account marked as

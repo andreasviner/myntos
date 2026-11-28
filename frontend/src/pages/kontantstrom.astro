@@ -36,6 +36,44 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     <div class="card form-card" id="form-card">
       <h2 class="card-title" id="form-title">Registrer en betaling</h2>
 
+      {/* Kvittering på at føringen gikk inn, rett under overskriften og med
+          skrolling hit. Tidligere sto bare én linje i #form-status øverst mens
+          knappen sto nederst, så når skjemaet tømte seg, så det ut som om
+          ingenting hadde skjedd. */}
+      <div class="posted-receipt" id="posted-receipt" role="status" aria-live="polite" hidden>
+        <div class="posted-receipt-main">
+          <span class="posted-receipt-icon" aria-hidden="true">
+            <svg viewBox="0 0 20 20" width="18" height="18" focusable="false">
+              <path
+                d="M4.5 10.5 8.2 14.2 15.5 6.5"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.2"
+                stroke-linecap="round"
+                stroke-linejoin="round"></path>
+            </svg>
+          </span>
+          <div class="posted-receipt-body">
+            <p class="posted-receipt-title" id="posted-receipt-title"></p>
+            <p class="posted-receipt-meta" id="posted-receipt-meta"></p>
+            <p class="posted-receipt-actions">
+              <button type="button" class="btn-link" id="posted-receipt-show">
+                Vis i registeret
+              </button>
+              <button type="button" class="btn-link" id="posted-receipt-edit">Rediger</button>
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          class="posted-receipt-close"
+          id="posted-receipt-close"
+          aria-label="Lukk bekreftelse"
+        >
+          ×
+        </button>
+      </div>
+
       {/* Shown only while an entry is open for editing. It says what saving
           will do before it does it, because "Lagre endringer" on a bilag that
           is about to become three bilag should not be a surprise. */}
@@ -986,6 +1024,91 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     line-height: 1.5;
   }
 
+  /* Bekreftelseskortet etter en føring. Tydelig grønn markering med hake og
+     nøkkeltall så det aldri er tvil om at føringen gikk inn, og hvilken vei. */
+  .posted-receipt {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.75rem;
+    margin: 0 0 1rem;
+    padding: 0.85rem 0.95rem;
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-line);
+    border-left: 4px solid var(--accent);
+    border-radius: var(--radius-small);
+    animation: receipt-in 240ms ease-out;
+  }
+  .posted-receipt-main {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.7rem;
+    min-width: 0;
+  }
+  .posted-receipt-icon {
+    flex: 0 0 auto;
+    display: grid;
+    place-items: center;
+    width: 1.65rem;
+    height: 1.65rem;
+    margin-top: 0.05rem;
+    border-radius: 50%;
+    background: var(--accent);
+    color: var(--accent-fg);
+  }
+  .posted-receipt-body {
+    min-width: 0;
+  }
+  .posted-receipt-title {
+    margin: 0;
+    font-weight: 700;
+    font-size: 0.96rem;
+    color: var(--fg);
+  }
+  .posted-receipt-meta {
+    margin: 0.2rem 0 0;
+    font-size: 0.86rem;
+    color: var(--muted);
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+  }
+  .posted-receipt-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem 1rem;
+    margin: 0.45rem 0 0;
+    font-size: 0.86rem;
+  }
+  .posted-receipt-close {
+    flex: 0 0 auto;
+    border: 0;
+    background: none;
+    color: var(--muted);
+    font-size: 1.25rem;
+    line-height: 1;
+    padding: 0.1rem 0.25rem;
+    cursor: pointer;
+    border-radius: var(--radius-small);
+  }
+  .posted-receipt-close:hover {
+    color: var(--fg);
+  }
+  @keyframes receipt-in {
+    from {
+      opacity: 0;
+      transform: translateY(-4px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .posted-receipt {
+      animation: none;
+    }
+  }
+
   .cancel-edit {
     margin: 0.75rem 0 0;
     text-align: center;
@@ -1276,6 +1399,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type RegisterRow,
   } from '../lib/corrections';
   import { normaliseAmount } from '../lib/amount';
+  import { postedReceipt, submitLabel, submittingLabel } from '../lib/cashflow-form';
   import { el, setStatus, show } from '../lib/dom';
   import { forwardFilesToInput, mountKiInputs, pastedFiles } from '../lib/kiinput';
   import { netOf } from '../lib/lines';
@@ -1315,6 +1439,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const form = el<HTMLFormElement>('#entry-form');
   const formCard = el<HTMLDivElement>('#form-card');
   const formTitle = el<HTMLHeadingElement>('#form-title');
+  const receiptBox = el<HTMLDivElement>('#posted-receipt');
+  const receiptTitle = el<HTMLParagraphElement>('#posted-receipt-title');
+  const receiptMeta = el<HTMLParagraphElement>('#posted-receipt-meta');
+  const receiptShow = el<HTMLButtonElement>('#posted-receipt-show');
+  const receiptEdit = el<HTMLButtonElement>('#posted-receipt-edit');
+  const receiptClose = el<HTMLButtonElement>('#posted-receipt-close');
   const editingNote = el<HTMLParagraphElement>('#editing-note');
   const cancelEdit = el<HTMLParagraphElement>('#cancel-edit');
   const submit = el<HTMLButtonElement>('#entry-submit');
@@ -1744,6 +1874,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
    */
   function updateSum(): void {
     const net = netOf(readLines());
+    syncSubmitLabel();
     if (net.unreadable.length > 0) {
       linesSum.textContent =
         `Vi kan ikke lese beløpet på linje ${net.unreadable.map((i) => i + 1).join(', ')}. ` +
@@ -1800,6 +1931,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     lineList.replaceChildren();
     linesSum.textContent = '';
     setSingleFields(true);
+    syncSubmitLabel();
   }
 
   /**
@@ -2143,6 +2275,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const keptTax = taxSelect.value;
     fillTypes();
     fillParties();
+    syncSubmitLabel();
     if (!proposes('type_code')) {
       typeSelect.value = keptType;
       applyType();
@@ -2867,6 +3000,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   /** Add files to the bilag, skipping any already on it. */
   function addFiles(files: FileList | null | undefined): void {
     if (!files || files.length === 0) return;
+    hidePostedReceipt();
     for (const file of files) {
       // Same name and same size is the same file picked twice, which is what
       // happens when somebody re-opens the dialog rather than adding to it.
@@ -2953,10 +3087,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     el<HTMLInputElement>('#date-input').value = todayIso();
     fillTypes();
     fillParties();
+    syncSubmitLabel();
     setStatus(formStatus, '');
   });
 
   el<HTMLButtonElement>('#manual-entry').addEventListener('click', () => {
+    hidePostedReceipt();
     revealFields();
     // Straight to the first thing there is to decide. Without this the fields
     // appear below the fold on a laptop and the button looks like it did
@@ -3150,10 +3286,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     entry: CashFlowEntry,
     inGroup: boolean,
     bilag: AttachmentInfo[] = entry.attachments,
+    freshId?: number,
   ): RenderedEntry {
     const row = document.createElement('tr');
     const isReversed = entry.reversed_by_id !== null;
     row.dataset.reversed = String(isReversed);
+    row.dataset.entryId = String(entry.id);
+    if (freshId !== undefined && entry.id === freshId) {
+      row.dataset.fresh = 'true';
+    }
     if (inGroup) {
       row.dataset.member = 'true';
       row.hidden = true;
@@ -3288,8 +3429,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
    * klikk unna og forsvinner ikke fra regnskapet; den slutter bare å ta plass i
    * registeret på linje med betalinger som faktisk står ved lag.
    */
-  function renderFolded(row: RegisterRow): HTMLTableRowElement[] {
-    const live = renderEntry(row.lead, false, vouchersIn(row).flatMap((e) => e.attachments));
+  function renderFolded(row: RegisterRow, freshId?: number): HTMLTableRowElement[] {
+    const live = renderEntry(
+      row.lead,
+      false,
+      vouchersIn(row).flatMap((e) => e.attachments),
+      freshId,
+    );
     const members = row.history.map((older) => renderEntry(older, true));
 
     const toggle = document.createElement('button');
@@ -3317,14 +3463,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     return [...live.rows, ...members.flatMap((member) => member.rows)];
   }
 
-  function renderEntries(rows: RegisterRow[]): void {
+  function renderEntries(rows: RegisterRow[], freshId?: number): void {
     // Over alle bilagene, også de som ligger sammenslått under en retting: en
     // føring en kollega rettet er nettopp et register med to hender i.
     marksAuthor = namesAuthors(rows.flatMap(vouchersIn));
     body.replaceChildren();
     for (const row of rows) {
       body.append(
-        ...(row.history.length === 0 ? renderEntry(row.lead, false).rows : renderFolded(row)),
+        ...(row.history.length === 0
+          ? renderEntry(row.lead, false, row.lead.attachments, freshId).rows
+          : renderFolded(row, freshId)),
       );
     }
     show(el('#entries-empty'), rows.length === 0);
@@ -3490,7 +3638,48 @@ import BaseLayout from '../layouts/BaseLayout.astro';
    * costs nothing and a dropped connection cannot leave a reversal with no
    * replacement.
    */
+  /** Den siste føringen skjemaet nettopp bokførte, for lenkene i kvitteringen. */
+  let lastPosted: CashFlowEntry | null = null;
+
+  /** Vis bekreftelseskortet øverst i skjemaet rett etter en vellykket føring. */
+  function showPostedReceipt(
+    entry: CashFlowEntry,
+    options: { editedVoucherNo?: string | null; uploadedCount?: number } = {},
+  ): void {
+    lastPosted = entry;
+    const summary = postedReceipt(entry, options);
+    receiptTitle.textContent = summary.title;
+    receiptMeta.textContent = summary.meta;
+    show(receiptBox, true);
+  }
+
+  function hidePostedReceipt(): void {
+    lastPosted = null;
+    show(receiptBox, false);
+  }
+
+  receiptClose.addEventListener('click', hidePostedReceipt);
+  receiptEdit.addEventListener('click', () => {
+    const target = lastPosted;
+    if (target === null) return;
+    hidePostedReceipt();
+    beginEdit(target);
+  });
+  receiptShow.addEventListener('click', () => {
+    if (lastPosted === null) return;
+    const row = body.querySelector<HTMLTableRowElement>(`tr[data-entry-id="${lastPosted.id}"]`);
+    if (row === null) return;
+    row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    // Start markeringen på nytt så øyet treffer riktig rad i registeret.
+    delete row.dataset.fresh;
+    void row.offsetWidth;
+    row.dataset.fresh = 'true';
+    const info = row.querySelector<HTMLButtonElement>('.row-actions button[aria-expanded="false"]');
+    info?.click();
+  });
+
   function beginEdit(entry: CashFlowEntry): void {
+    hidePostedReceipt();
     editing = entry;
     fillFromEntry(entry);
     editingNote.textContent =
@@ -3498,7 +3687,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       'føringen motpostert og den rettede lagt inn, slik bokføringsloven krever. ' +
       'Regnskapet viser da alle tre.';
     editingNote.hidden = false;
-    submit.textContent = idleLabel();
+    syncSubmitLabel();
     cancelEdit.hidden = false;
     formTitle.textContent = `Rediger bilag ${entry.voucher_no}`;
     setStatus(formStatus, '');
@@ -3509,14 +3698,21 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   function endEdit(): void {
     editing = null;
     editingNote.hidden = true;
-    submit.textContent = idleLabel();
+    syncSubmitLabel();
     cancelEdit.hidden = true;
     formTitle.textContent = 'Registrer en betaling';
   }
 
-  /** Hva knappen heter når ingenting er underveis, i den modusen skjemaet er i. */
+  /** Hva knappen heter når ingenting er underveis, i den retningen og modusen skjemaet er i. */
   function idleLabel(): string {
-    return editing === null ? 'Registrer betaling' : 'Lagre endringer';
+    return submitLabel(movement(), editing !== null);
+  }
+
+  /** Oppdaterer knappeteksten når skjemaet ikke er midt i en innsending. */
+  function syncSubmitLabel(): void {
+    if (submit.getAttribute('aria-busy') !== 'true') {
+      submit.textContent = idleLabel();
+    }
   }
 
   /** Put a posted entry back into the form, ready to be corrected and re-posted. */
@@ -3637,6 +3833,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
     clearFile();
     closeSplit();
+    hidePostedReceipt();
     revealFields();
     const direction = form.querySelector<HTMLInputElement>(
       `input[name="direction"][value="${refund ? 'inn' : 'ut'}"]`,
@@ -3644,6 +3841,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     if (direction !== null) direction.checked = true;
     fillTypes();
     fillParties();
+    syncSubmitLabel();
     typeSelect.value = refund ? 'mva_tilgode' : 'mva_oppgjor';
     applyType();
     const amount = form.querySelector<HTMLInputElement>('input[name="gross_amount"]');
@@ -3700,13 +3898,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     formCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
-  async function refresh(): Promise<void> {
+  async function refresh(freshId?: number): Promise<void> {
     const [entries, summary] = await Promise.all([
       listCashFlow(company.id, 200),
       getSummary(company.id),
     ]);
     const rows = foldCorrections(entries);
-    renderEntries(rows);
+    renderEntries(rows, freshId);
     renderSummary(summary, rows);
   }
 
@@ -3716,6 +3914,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       touched.add('direction');
       fillTypes();
       fillParties();
+      syncSubmitLabel();
       // Both lists just changed under the proposal, so neither may keep
       // claiming to hold what the document said.
       markField('type_code', null);
@@ -3905,7 +4104,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     // five screenshots of a FINN purchase nowhere at all.
     const attaching = [...chosen];
 
-    busy(editing === null ? 'Fører betalingen …' : 'Lagrer endringene …');
+    busy(submittingLabel(movement(), editing !== null));
+    hidePostedReceipt();
     setStatus(formStatus, '');
     // Captured before the request, because the handler below ends edit mode.
     const edited = editing;
@@ -3983,19 +4183,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           .map((file) => file.name);
         if (rejected.length > 0) {
           setStatus(
-            pageStatus,
-            `Betalingen er ført, men disse ble ikke lagret: ${rejected.join(', ')}. ` +
+            formStatus,
+            `Føringen er lagret, men disse dokumentene ble ikke lastet opp: ${rejected.join(', ')}. ` +
               'Legg dem ved på nytt fra registeret under.',
           );
         }
-        setStatus(
-          formStatus,
-          edited === null
-            ? `Bilag ${entry.voucher_no} er ført.`
-            : `Bilag ${edited.voucher_no} er rettet. Motposteringen og den rettede føringen ` +
-              `(${entry.voucher_no}) står i registeret.`,
-          'ok',
-        );
+        const uploadedCount = count - rejected.length;
+        showPostedReceipt(entry, {
+          editedVoucherNo: edited?.voucher_no ?? null,
+          uploadedCount,
+        });
         endEdit();
         closeSplit();
         form.reset();
@@ -4004,18 +4201,24 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         el<HTMLInputElement>('#date-input').value = todayIso();
         fillTypes();
         fillParties();
+        // Skjemaet lukker seg igjen etter en vellykket føring, slik at det er
+        // umiddelbart synlig at registreringen er ferdig og klar for neste
+        // bilag — i stedet for at feltene bare tømmes nederst på skjermen.
+        formFields.hidden = true;
+        manualRow.hidden = false;
         // Ledig før registeret er hentet: betalingen er ført, og neste bilag
         // skal ikke vente på at listen tegnes. Ikke i en `finally` heller, som
         // ville sluppet knappen løs midt i lesingen av et bilag som ble lagt
         // til i mellomtiden.
         idle();
+        formCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
         // Egen feilmelding, fordi feilen under gjelder føringen. Et register
         // som ikke ble hentet, sa «Vi fikk ikke ført betalingen» om en betaling
         // som var ført, og det neste brukeren gjør da, er å føre den på nytt.
-        await refresh().catch(() => {
+        await refresh(entry.id).catch(() => {
           setStatus(
             pageStatus,
-            'Betalingen er ført, men registeret under ble ikke oppdatert. Last siden på nytt.',
+            'Føringen er lagret, men registeret under ble ikke oppdatert. Last siden på nytt.',
           );
         });
       })
@@ -4123,11 +4326,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           `${window.location.pathname}${rest ? `?${rest}` : ''}${window.location.hash}`,
         );
       }
-      // «Registrer inntekt» på oversikten. Retningen er personens eget svar,
-      // gitt med knappen de valgte, så den merkes som rørt: bilaget leses da
-      // som penger inn, og forslaget overstyrer den ikke. Skjemaet forblir
-      // uten standard for alle som kommer hit på annet vis. Fjernes fra
-      // adressen av samme grunn som `mva` over.
+      // «Registrer inntekt» og «Registrer betaling» på oversikten. Retningen er
+      // personens eget svar, gitt med knappen de valgte, så den merkes som
+      // rørt: bilaget leses da i den retningen, og forslaget overstyrer den
+      // ikke. Skjemaet forblir uten standard for alle som kommer hit på annet
+      // vis (for eksempel via «Betaling» i toppmenyen). Fjernes fra adressen av
+      // samme grunn som `mva` over.
       const retning = params.get('retning');
       if (params.has('retning')) {
         params.delete('retning');
@@ -4147,6 +4351,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           touched.add('direction');
           fillTypes();
           fillParties();
+          syncSubmitLabel();
         }
       }
       if (mayWrite && Number.isInteger(filingId) && filingId > 0) await fillFromMva(filingId);

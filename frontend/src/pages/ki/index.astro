@@ -485,6 +485,27 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
     }
   }
 
+  .message-list :global(.chat-charts) {
+    display: grid;
+    gap: 0.85rem;
+    width: 100%;
+    margin-top: 0.35rem;
+  }
+
+  .message-list :global(.chat-chart-card) {
+    min-width: 0;
+    padding: 1rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+  }
+
+  .message-list :global(.chat-chart-period) {
+    margin: 0.55rem 0 0;
+    font-size: 0.8rem;
+    color: var(--muted);
+  }
+
   .message-list :global(.chat-msg-meta) {
     display: flex;
     flex-wrap: wrap;
@@ -601,13 +622,15 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
     getKiChatThread,
     listKiChatThreads,
     streamKiChatMessage,
+    type Chart,
     type Company,
     type KiChatMessage,
     type KiChatThreadSummary,
   } from '../../lib/api';
+  import { renderChart } from '../../lib/charts';
   import { currentCompany, loadCompanies } from '../../lib/company';
   import { clearStatus, el, setStatus, show } from '../../lib/dom';
-  import { formatThreadTime, renderMarkdown } from '../../lib/kichat';
+  import { chartPeriodLabel, formatThreadTime, renderMarkdown } from '../../lib/kichat';
   import { KI_LEVEL_NAMES, mountKiInputs, type KiInputs } from '../../lib/kiinput';
   import { canInCompany, loadSession, redirectToLogin } from '../../lib/session';
 
@@ -697,20 +720,46 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
     }
   }
 
+  function renderChartCard(chart: Chart): HTMLElement {
+    const card = document.createElement('div');
+    card.className = 'chat-chart-card';
+    card.dataset.dataset = chart.dataset.name;
+    card.append(renderChart(chart));
+    const period = chartPeriodLabel(chart);
+    if (period !== null) {
+      const meta = document.createElement('p');
+      meta.className = 'chat-chart-period';
+      meta.textContent = `Periode: ${period}`;
+      card.append(meta);
+    }
+    return card;
+  }
+
   function createMessageElement(msg: KiChatMessage): HTMLElement {
     const wrap = document.createElement('article');
     wrap.className = `chat-msg chat-msg--${msg.role === 'user' ? 'user' : 'assistant'}`;
 
-    const bubble = document.createElement('div');
-    bubble.className = 'chat-bubble';
-    if (msg.role === 'user') {
-      bubble.textContent = msg.content;
-    } else {
-      bubble.append(renderMarkdown(msg.content));
+    const charts = msg.charts ?? [];
+    if (msg.role === 'user' || msg.content.trim() !== '' || charts.length === 0) {
+      const bubble = document.createElement('div');
+      bubble.className = 'chat-bubble';
+      if (msg.role === 'user') {
+        bubble.textContent = msg.content;
+      } else {
+        bubble.append(renderMarkdown(msg.content));
+      }
+      wrap.append(bubble);
     }
-    wrap.append(bubble);
 
     if (msg.role !== 'user') {
+      if (charts.length > 0) {
+        const chartsBox = document.createElement('div');
+        chartsBox.className = 'chat-charts';
+        for (const chart of charts) {
+          chartsBox.append(renderChartCard(chart));
+        }
+        wrap.append(chartsBox);
+      }
       if (msg.notices.length > 0) {
         const noticeBox = document.createElement('div');
         noticeBox.className = 'chat-notices';
@@ -843,6 +892,7 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
       level: null,
       requested_level: null,
       notices: [],
+      charts: [],
       created_at: new Date().toISOString(),
     });
     const assistantWrap = document.createElement('article');
@@ -850,11 +900,15 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
     const liveBubble = document.createElement('div');
     liveBubble.className = 'chat-bubble chat-streaming-cursor';
     liveBubble.textContent = 'Leser regnskapet …';
-    assistantWrap.append(liveBubble);
+    const liveCharts = document.createElement('div');
+    liveCharts.className = 'chat-charts';
+    liveCharts.hidden = true;
+    assistantWrap.append(liveBubble, liveCharts);
     messageList.append(userEl, assistantWrap);
     scrollToBottom();
 
     let streamedText = '';
+    let streamedCharts = 0;
     const level = kiInputs?.level('ki-chat') ?? 'free';
 
     try {
@@ -871,7 +925,15 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
         },
         onDelta: (piece) => {
           streamedText += piece;
+          show(liveBubble, true);
           liveBubble.replaceChildren(renderMarkdown(streamedText));
+          scrollToBottom();
+        },
+        onChart: (chart) => {
+          streamedCharts += 1;
+          if (streamedText === '') show(liveBubble, false);
+          show(liveCharts, true);
+          liveCharts.append(renderChartCard(chart));
           scrollToBottom();
         },
       });
@@ -882,7 +944,7 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
       void kiInputs?.refresh();
     } catch (error) {
       liveBubble.classList.remove('chat-streaming-cursor');
-      if (streamedText === '') {
+      if (streamedText === '' && streamedCharts === 0) {
         assistantWrap.remove();
       }
       setStatus(

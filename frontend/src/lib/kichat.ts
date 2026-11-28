@@ -1,13 +1,16 @@
 /**
  * Pure helpers for the /ki/ chat page: starter suggestions, safe DOM markdown
- * rendering (zero innerHTML, safe against untrusted voucher text), and time
- * formatting.
+ * rendering (zero innerHTML, safe against untrusted voucher text), chart period
+ * labels, and time formatting.
  */
 
+import type { Chart } from './api';
+import { isoDate } from './format';
+
 export const CHAT_SUGGESTIONS: readonly string[] = [
+  'Kan du vise en graf over inntekter og kostnader per måned i år?',
   'Hva er de største kostnadene våre så langt i år?',
   'Hvilke fakturaer er ubetalte eller forfalt nå?',
-  'Hvordan ser resultatet og bankbeholdningen ut i år sammenlignet med i fjor?',
   'Når er neste mva- eller skattefrist, og hva gjenstår?',
 ];
 
@@ -226,6 +229,16 @@ export function renderMarkdown(markdown: string): DocumentFragment {
     }
   }
   return fragment;
+}
+
+/** Human-readable Norwegian period range for a chart card inside KI chat. */
+export function chartPeriodLabel(chart: Chart): string | null {
+  const fra = chart.dataset.params.fra;
+  const til = chart.dataset.params.til;
+  if (typeof fra === 'string' && typeof til === 'string' && fra !== '' && til !== '') {
+    return `${isoDate(fra)} til ${isoDate(til)}`;
+  }
+  return null;
 }
 
 /** Compact Norwegian date/time label for saved chat threads in the sidebar. */

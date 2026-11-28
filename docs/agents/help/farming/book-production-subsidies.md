@@ -33,7 +33,7 @@ type for each, so the books show what the farm received for what.
    «Penger inn», and set «Dato» to the day the money arrived.
 3. With one type of subsidy, choose it under «Hva gjaldt det?»
    («Produksjonstilskudd: areal», «Produksjonstilskudd: husdyr»,
-   «Avløsertilskudd» …) and press «Registrer betaling».
+   «Avløsertilskudd» …) and press «Registrer inntekt».
 4. With several, click «Del opp i flere linjer» and add one line per type on
    the letter: «Produksjonstilskudd: areal», «Produksjonstilskudd:
    kulturlandskap», «Produksjonstilskudd: husdyr», «Produksjonstilskudd:
@@ -42,7 +42,7 @@ type for each, so the books show what the farm received for what.
 5. Add the bunnfradrag, or any avkorting, as its own line: «Bunnfradrag eller
    avkorting i tilskudd».
 6. Check that «Til sammen … inn på kontoen» matches the bank, and press
-   «Registrer betaling».
+   «Registrer inntekt».
 
 ## If something stops them
 

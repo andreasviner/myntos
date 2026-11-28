@@ -601,3 +601,31 @@ async def test_the_streamed_answer_is_the_answer() -> None:
     )
 
     assert streamed == at_once
+
+
+def test_the_clients_own_company_is_never_accepted_as_counterparty() -> None:
+    """On a two-party invoice, the client's own name is printed too, and is never MOTPART."""
+    document = "Lindeman Technologies AS\nAdemico Software\nTotal 720.00 EUR\n"
+    reply = "DATO: UKJENT\nVALUTA: EUR\nMOTPART: Lindeman Technologies AS\nBESKRIVELSE: Peppol-plan"
+    found = extraction.parse_answer(
+        reply,
+        document_text=document,
+        today=TODAY,
+        own_name="Lindeman Technologies AS",
+    )
+    assert found.counterparty_name is None
+
+
+def test_extraction_prompt_adapts_when_direction_is_income() -> None:
+    """When registering income, MOTPART asks for the customer/payer, not the seller."""
+    from myntos.domain.bilag.context import BilagContext
+
+    ctx = BilagContext.build(
+        company_name="Lindeman Technologies AS",
+        direction="inn",
+    )
+    prompt = extraction.build_prompt("Salg 10 000 kr", context=ctx)
+
+    assert "Klienten er fra selskapet Lindeman Technologies AS." in prompt
+    assert "Klienten vil registrere: en inntekt" in prompt
+    assert "navnet på kunden eller betaleren" in prompt

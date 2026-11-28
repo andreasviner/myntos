@@ -94,13 +94,14 @@ _QUESTION = (
     "i teksten over\n"
     "VALUTA: valutakoden beløpene er i, tre store bokstaver, for eksempel NOK, GBP eller EUR\n"
     "MOTPART: navnet på selgeren, altså den som har utstedt bilaget og skal ha pengene, "
-    "avskrevet nøyaktig slik det står i teksten over. Selgeren står i brevhodet, ved "
+    "avskrevet nøyaktig slik det står i teksten over. Aldri selskapet klienten selv er fra. "
+    "Selgeren står i brevhodet, ved "
     "organisasjonsnummer eller VAT ID, etter «Selger» eller «Sold by», eller som "
     "mottaker av betalingen («Beneficiary», «Betalingsmottaker»). Ikke kjøperen: navnet "
     "over faktura- eller leveringsadressen, etter «Kunde», «Bill to» eller «Customer», er "
     "den som betaler. Dokumentets tittel kan være filnavnet, som den som lagret fila har "
     "valgt, så et navn der er ikke selgeren bare fordi det står der\n"
-    "BESKRIVELSE: én kort setning på norsk om hva selskapet fikk for pengene, altså "
+    "BESKRIVELSE: en kort setning på norsk om hva selskapet fikk for pengene, altså "
     "hvilken vare eller tjeneste det var. Er det flere dokumenter med ulike ordrer eller "
     "varer, beskriv alt samlet, for eksempel «Kontorrekvisita: skrivere, kabler og "
     "en kontorstol», og ikke bare den første varen. Ikke skriv "
@@ -113,6 +114,27 @@ _QUESTION = (
     "som kan bety flere ting («Batteri», «Del», «Diverse»). Ikke spør om beløp, "
     "dato, konto eller mva-sats: det finner vi selv. Skriv UKJENT hvis dokumentene "
     "sier alt som trengs.\n\n"
+    "Skriv UKJENT der teksten ikke sier det. Ikke gjett, og ikke skriv noe annet."
+)
+
+# When the user explicitly chose money in (inntekt / innbetaling), MOTPART is
+# the customer or payer — never the client's own company — and BESKRIVELSE is
+# what the company sold or received money for.
+_QUESTION_IN = (
+    "Svar med nøyaktig disse fem linjene, i denne rekkefølgen:\n"
+    "DATO: datoen salget, fakturaen eller innbetalingen er datert, avskrevet nøyaktig "
+    "slik den står i teksten over\n"
+    "VALUTA: valutakoden beløpene er i, tre store bokstaver, for eksempel NOK, GBP eller EUR\n"
+    "MOTPART: navnet på kunden eller betaleren (den andre parten), avskrevet nøyaktig slik "
+    "det står i teksten over. Aldri selskapet klienten selv er fra. Dokumentets tittel kan "
+    "være filnavnet, så et navn der er ikke motparten bare fordi det står der\n"
+    "BESKRIVELSE: en kort setning på norsk om hva selskapet solgte eller fikk betalt for. "
+    "Ikke skriv motpartens navn, fakturanummeret eller beløpet: de har egne felt. Maks "
+    f"{MAX_DESCRIPTION_CHARS} tegn\n"
+    "SPØRSMÅL: ett kort spørsmål til brukeren om noe bare brukeren kan vite, og "
+    "som dokumentene ikke svarer på, for eksempel om pengene er salg, lån eller innskudd "
+    "fra eier. Ikke spør om beløp, dato, konto eller mva-sats: det finner vi selv. Skriv "
+    "UKJENT hvis dokumentene sier alt som trengs.\n\n"
     "Skriv UKJENT der teksten ikke sier det. Ikke gjett, og ikke skriv noe annet."
 )
 
@@ -197,7 +219,8 @@ def build_prompt(
     the page.
     """
     body = excerpt(document_text, title=title)
-    return f"{preamble(context)}Her er teksten fra et bilag:\n---\n{body}\n---\n{_QUESTION}"
+    question = _QUESTION_IN if context is not None and context.direction == "inn" else _QUESTION
+    return f"{preamble(context)}Her er teksten fra et bilag:\n---\n{body}\n---\n{question}"
 
 
 def _tidy(value: str) -> str:
@@ -288,13 +311,16 @@ MAX_NAME_WORDS = 6
 _NOT_A_PARTY = NOT_A_PARTY
 
 
-def _name(value: str, document_text: str) -> str | None:
-    """The seller's name, if the document calls them that."""
+def _name(value: str, document_text: str, *, own_name: str | None = None) -> str | None:
+    """The counterparty's name, if the document calls them that."""
     if not 2 <= len(value) <= MAX_NAME_CHARS or len(_LETTER.findall(value)) < 2:
         return None
     if _SECTION_LABEL.match(value) is not None:
         return None
     if value.casefold().strip(" .:,-") in _NOT_A_PARTY:
+        return None
+    # The client's own company is never its own counterparty on a payment.
+    if own_name is not None and _words(value) == _words(own_name):
         return None
     # A sentence is not a name. The quote check can only say the words are on
     # the page; it cannot say they are the seller, and on a page of prose that
@@ -380,7 +406,9 @@ def _description(value: str, *, counterparty: str | None = None) -> str | None:
     return value[:MAX_DESCRIPTION_CHARS].strip()
 
 
-def parse_answer(reply: str, *, document_text: str, today: date) -> Extraction:
+def parse_answer(
+    reply: str, *, document_text: str, today: date, own_name: str | None = None
+) -> Extraction:
     """Read the model's five lines, keeping only what the document backs up."""
     values: dict[str, str] = {}
     for match in _LINE.finditer(reply):
@@ -401,7 +429,9 @@ def parse_answer(reply: str, *, document_text: str, today: date) -> Extraction:
             else None
         ),
         currency_code=_currency(raw_currency, document_text) if raw_currency is not None else None,
-        counterparty_name=_name(raw_name, document_text) if raw_name is not None else None,
+        counterparty_name=(
+            _name(raw_name, document_text, own_name=own_name) if raw_name is not None else None
+        ),
         description=(
             _description(raw_description, counterparty=raw_name)
             if raw_description is not None
@@ -515,7 +545,7 @@ async def extract(
     # DATO to anything by writing it in the box. The rule that the model may only
     # repeat what the *bilag* says is the reason its answers are usable at all.
     shown = document_text if title is None else f"{title}\n{document_text}"
-    return parse_answer(reply, document_text=shown, today=today)
+    return parse_answer(reply, document_text=shown, today=today, own_name=context.company_name)
 
 
 class AskStream(Protocol):
@@ -585,7 +615,9 @@ async def extract_streaming(
     if finished and on_exchange is not None:
         on_exchange(Exchange(system=_SYSTEM, prompt=prompt, reply=pieces.answer))
     shown = document_text if title is None else f"{title}\n{document_text}"
-    return parse_answer(pieces.answer, document_text=shown, today=today)
+    return parse_answer(
+        pieces.answer, document_text=shown, today=today, own_name=context.company_name
+    )
 
 
 #: The new turn of a follow-up, after what the user said. The five lines are in
@@ -609,6 +641,7 @@ async def extract_again(
     document_text: str,
     today: date,
     title: str | None = None,
+    own_name: str | None = None,
 ) -> Extraction:
     """Ask the five lines again, after the user answered (:mod:`~myntos.domain.bilag.followup`).
 
@@ -625,7 +658,7 @@ async def extract_again(
         history=((earlier.prompt, earlier.reply),),
     )
     shown = document_text if title is None else f"{title}\n{document_text}"
-    return parse_answer(reply, document_text=shown, today=today)
+    return parse_answer(reply, document_text=shown, today=today, own_name=own_name)
 
 
 def merge(reading: InvoiceReading, found: Extraction) -> tuple[InvoiceReading, frozenset[str]]:

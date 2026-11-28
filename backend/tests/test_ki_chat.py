@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
 
@@ -13,6 +13,7 @@ from sqlalchemy import select, update
 
 from myntos.api.v1.saft_innlesing import get_import_sessions
 from myntos.core.config import get_settings
+from myntos.domain.ki import chat_charts
 from myntos.domain.ki.models import KiChatMessage, KiWeeklyUsage
 from myntos.domain.ledger.models import Company
 from myntos.integrations import loynd
@@ -274,3 +275,285 @@ def test_chat_refuses_when_ki_turned_off_and_isolates_companies(
     assert off_send.status_code == 409
     assert off_send.json()["code"] == "ki_turned_off"
     assert loynd_wire.sent == []
+
+
+def test_chart_stream_filter_and_parser_edge_cases() -> None:
+    today = date(2026, 11, 28)
+    raw = (
+        "Her er utviklingen:\n\n"
+        "Konto `6300` er husleie.\n"
+        "```json\n"
+        '{"eksempel": 1}\n'
+        "```\n\n"
+        "```diagram\n"
+        '{"datasett": "kostnader_per_maned", "visning": "kolonner", '
+        '"fra": "2026-01-01", "til": "2026-06-30", "sammenlign": false}\n'
+        "```\n"
+        "Og fordelingen:\n"
+        "```diagram\n"
+        '{"dataset": "inntekter_per_kunde", "view": "smultring", '
+        '"periode": "i-fjor", "topp": 25}\n'
+        "```\n"
+        "```diagram\n"
+        '{"datasett": "finnes_ikke"}\n'
+        "```"
+    )
+    # Worst-case 1-char chunking must match extract_charts identically.
+    stream_filter = chat_charts.ChartStreamFilter()
+    emitted_text: list[str] = []
+    emitted_blocks: list[str] = []
+    for ch in raw:
+        step = stream_filter.feed(ch)
+        if step.text:
+            emitted_text.append(step.text)
+        emitted_blocks.extend(step.diagram_blocks)
+    tail = stream_filter.finish()
+    if tail.text:
+        emitted_text.append(tail.text)
+    emitted_blocks.extend(tail.diagram_blocks)
+
+    streamed_clean = chat_charts.clean_markdown("".join(emitted_text))
+    extracted_clean, specs = chat_charts.extract_charts(raw, today=today, ki_enabled=True)
+    assert streamed_clean == extracted_clean
+    assert "```diagram" not in extracted_clean
+    assert "finnes_ikke" not in extracted_clean
+    assert "Konto `6300` er husleie." in extracted_clean
+    assert '```json\n{"eksempel": 1}\n```' in extracted_clean
+    assert len(emitted_blocks) == 3
+
+    assert len(specs) == 2
+    assert specs[0].datasett == "kostnader_per_maned"
+    assert specs[0].visning == "kolonner"
+    assert specs[0].fra == date(2026, 1, 1)
+    assert specs[0].til == date(2026, 6, 30)
+    assert specs[0].sammenlign is False
+
+    # inntekter_per_kunde does not allow smultring -> falls back to stolper, topp clamped to 9.
+    assert specs[1].datasett == "inntekter_per_kunde"
+    assert specs[1].visning == "stolper"
+    assert specs[1].fra == date(2025, 1, 1)
+    assert specs[1].til == date(2025, 12, 31)
+    assert specs[1].topp == 9
+
+    # Invalid periods and KI-off tag datasets are rejected cleanly.
+    assert (
+        chat_charts.parse_chart_request(
+            '{"datasett": "kostnader_per_maned", "fra": "2026-06-01", "til": "2026-01-01"}',
+            today=today,
+            ki_enabled=True,
+        )
+        is None
+    )
+    assert (
+        chat_charts.parse_chart_request(
+            '{"datasett": "kostnader_per_hva", "visning": "smultring"}',
+            today=today,
+            ki_enabled=False,
+        )
+        is None
+    )
+
+
+def test_chat_returns_analyse_backed_charts_and_persists_them(
+    client: TestClient, loynd_wire: Wire
+) -> None:
+    session = register(client)
+    org_id = session["memberships"][0]["organization_id"]
+    company = create_company(client, org_id, orgnr="910000004", name="Graf Test AS")
+
+    # Book one cost and one income voucher in 2026.
+    for payload in (
+        {
+            "type_code": "varekjop",
+            "occurred_on": "2026-02-10",
+            "gross_amount": "10000.00",
+            "description": "Varekjøp februar",
+        },
+        {
+            "type_code": "varekjop",
+            "occurred_on": "2026-04-15",
+            "gross_amount": "25000.00",
+            "description": "Varekjøp april",
+        },
+        {
+            "type_code": "salg_hoy_sats",
+            "occurred_on": "2026-04-20",
+            "gross_amount": "50000.00",
+            "description": "Konsulenttjenester april",
+        },
+    ):
+        res = write(client, "POST", f"/api/v1/companies/{company['id']}/cashflow", json=payload)
+        assert res.status_code == 201, res.text
+
+    loynd_wire.answers[FREE_MODEL] = _answer(
+        "Her ser du kostnadene og fordelingen hittil i 2026.\n\n"
+        "```diagram\n"
+        '{"datasett": "kostnader_per_maned", "visning": "kolonner", '
+        '"fra": "2026-01-01", "til": "2026-05-31", "sammenlign": false}\n'
+        "```\n"
+        "```diagram\n"
+        '{"datasett": "kostnader_per_konto", "visning": "smultring", '
+        '"fra": "2026-01-01", "til": "2026-05-31"}\n'
+        "```\n"
+        "```diagram\n"
+        '{"datasett": "ukjent_datasett"}\n'
+        "```",
+        prompt_tokens=900,
+        completion_tokens=95,
+    )
+
+    thread_id = write(
+        client, "POST", f"/api/v1/companies/{company['id']}/ki/samtaler", json={}
+    ).json()["id"]
+
+    turn1 = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/ki/samtaler/{thread_id}/meldinger",
+        json={"content": "Vis grafer over kostnadene i 2026", "level": "free"},
+    )
+    assert turn1.status_code == 200, turn1.text
+    body = turn1.json()
+
+    # System prompt lists Analyse datasets, omitting tag-only ones while no vouchers are tagged.
+    system_msg = loynd_wire.sent[0]["messages"][0]["content"]
+    assert "<tilgjengelige_diagrammer>" in system_msg
+    assert "kostnader_per_maned" in system_msg
+    assert "kostnader_per_konto" in system_msg
+    assert "kostnader_per_hva" not in system_msg
+
+    # Clean markdown text with raw diagram fences removed, and 2 valid charts attached.
+    assistant_msg = body["assistant_message"]
+    assert assistant_msg["content"] == "Her ser du kostnadene og fordelingen hittil i 2026."
+    assert "```diagram" not in assistant_msg["content"]
+    charts = assistant_msg["charts"]
+    assert len(charts) == 2
+
+    # Figures must match GET .../analyse/datasett/{navn} to the øre.
+    direct = client.get(
+        f"/api/v1/companies/{company['id']}/analyse/datasett/kostnader_per_maned",
+        params={"fra": "2026-01-01", "til": "2026-05-31", "sammenlign": "false"},
+    )
+    assert direct.status_code == 200, direct.text
+    assert charts[0]["dataset"]["name"] == "kostnader_per_maned"
+    assert charts[0]["view"] == "kolonner"
+    assert charts[0]["series"] == direct.json()["series"]
+    assert charts[0]["total"] == direct.json()["total"]
+
+    assert charts[1]["dataset"]["name"] == "kostnader_per_konto"
+    assert charts[1]["view"] == "smultring"
+    assert charts[1]["total"] == direct.json()["total"]
+
+    # Reading the saved thread re-hydrates the exact same live charts.
+    detail = client.get(f"/api/v1/companies/{company['id']}/ki/samtaler/{thread_id}")
+    assert detail.status_code == 200, detail.text
+    saved_assistant = detail.json()["messages"][1]
+    assert len(saved_assistant["charts"]) == 2
+    assert saved_assistant["charts"][0]["series"] == direct.json()["series"]
+
+    # Follow-up turn receives compact chart context in history so the model knows what it showed.
+    loynd_wire.answers[FREE_MODEL] = _answer("Her er den som linjediagram.")
+    turn2 = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/ki/samtaler/{thread_id}/meldinger",
+        json={"content": "Vis som linje i stedet", "level": "free"},
+    )
+    assert turn2.status_code == 200, turn2.text
+    second_history = loynd_wire.sent[1]["messages"]
+    assert "[Diagram vist: kostnader_per_maned" in second_history[2]["content"]
+
+
+def test_chat_streaming_emits_diagram_sse_frames_and_respects_ki_off_on_read(
+    client: TestClient, loynd_wire: Wire
+) -> None:
+    session = register(client)
+    org_id = session["memberships"][0]["organization_id"]
+    company = create_company(client, org_id, orgnr="910000012", name="Strøm Graf AS")
+
+    posted = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/cashflow",
+        json={
+            "type_code": "varekjop",
+            "occurred_on": "2026-03-10",
+            "gross_amount": "15000.00",
+            "description": "Kontorrekvisita mars",
+        },
+    )
+    assert posted.status_code == 201, posted.text
+
+    loynd_wire.answers[FREE_MODEL] = _answer(
+        "Kostnadene i mars var 12 000,00 kr eks. mva.\n\n"
+        "```diagram\n"
+        '{"datasett": "kostnader_per_maned", "visning": "linje", '
+        '"fra": "2026-01-01", "til": "2026-04-30", "sammenlign": false}\n'
+        "```\n"
+        "```diagram\n"
+        '{"datasett": "kostnader_per_hva", "visning": "smultring", '
+        '"fra": "2026-01-01", "til": "2026-04-30"}\n'
+        "```"
+    )
+
+    thread_id = write(
+        client, "POST", f"/api/v1/companies/{company['id']}/ki/samtaler", json={}
+    ).json()["id"]
+
+    streamed = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/ki/samtaler/{thread_id}/meldinger/strom",
+        json={"content": "Vis en graf over kostnadene", "level": "free"},
+    )
+    assert streamed.status_code == 200, streamed.text
+    events = _parse_sse(streamed.text)
+    names = [name for name, _ in events]
+    assert names[0] == "start"
+    assert names.count("diagram") == 2
+    assert names[-1] == "ferdig"
+
+    # Delta frames never leak raw diagram JSON fences.
+    delta_text = "".join(payload["tekst"] for name, payload in events if name == "delta")
+    assert "```diagram" not in delta_text
+    assert "kostnader_per_maned" not in delta_text
+    assert "Kostnadene i mars" in delta_text
+
+    diagram_events = [payload for name, payload in events if name == "diagram"]
+    assert diagram_events[0]["dataset"]["name"] == "kostnader_per_maned"
+    assert diagram_events[0]["view"] == "linje"
+    assert diagram_events[1]["dataset"]["name"] == "kostnader_per_hva"
+
+    done_payload = events[-1][1]
+    assert len(done_payload["assistant_message"]["charts"]) == 2
+    assert done_payload["assistant_message"]["content"] == (
+        "Kostnadene i mars var 12 000,00 kr eks. mva."
+    )
+
+    # Pure chart-only streamed reply succeeds without empty-answer error and gets a preview.
+    loynd_wire.answers[FREE_MODEL] = _answer(
+        "```diagram\n"
+        '{"datasett": "kostnader_per_konto", "visning": "stolper", '
+        '"fra": "2026-01-01", "til": "2026-04-30"}\n'
+        "```"
+    )
+    chart_only = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/ki/samtaler/{thread_id}/meldinger/strom",
+        json={"content": "Bare graf per konto", "level": "free"},
+    )
+    assert chart_only.status_code == 200, chart_only.text
+    chart_only_events = _parse_sse(chart_only.text)
+    assert chart_only_events[-1][0] == "ferdig"
+    done_only = chart_only_events[-1][1]
+    assert done_only["assistant_message"]["content"] == ""
+    assert len(done_only["assistant_message"]["charts"]) == 1
+    assert done_only["thread"]["preview"].startswith("Graf:")
+
+    # Rule 10: switching KI off omits tag-dependent charts on read while keeping ledger charts.
+    write(client, "PATCH", f"/api/v1/companies/{company['id']}", json={"ki_enabled": False})
+    reopened = client.get(f"/api/v1/companies/{company['id']}/ki/samtaler/{thread_id}")
+    assert reopened.status_code == 200, reopened.text
+    first_reply_charts = reopened.json()["messages"][1]["charts"]
+    assert [c["dataset"]["name"] for c in first_reply_charts] == ["kostnader_per_maned"]

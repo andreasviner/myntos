@@ -68,7 +68,8 @@ Questions only appear when something is unclear; most bilag get none.
    dine …» for a few seconds. Then the fields are filled in again and the box
    closes, or, if the answers raised something new, another question appears
    («Spørsmål 3 av 3»).
-5. Check the fields and press «Registrer betaling» as usual.
+5. Check the fields and press «Registrer betaling» (or «Registrer inntekt» for
+   money in) as usual.
 
 ## If something stops them
 

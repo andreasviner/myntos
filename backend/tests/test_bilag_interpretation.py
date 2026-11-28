@@ -1526,3 +1526,118 @@ def test_an_orgnr_with_mva_behind_it_is_never_an_amount() -> None:
     assert amounts_in("Foretagsreg: NO 910 000 039 MVA") == []
     assert amounts_in("Org.nr. 910.000.039 MVA  Sum 1 250,00") == [Decimal("1250.00")]
     assert read(PURCHASE, today=TODAY).vat_amount == Decimal("361.75")
+
+
+# --- Foreign B2B supplier invoice printing our Norwegian VAT number (Ademico) ---
+
+ADEMICO_INVOICE = """Total
+720.00
+ €
+Lindeman Technologies AS
+Magnus Den Godes Gate 8
+7030 Trondheim
+Norway
+VAT:
+NO938193045
+Invoice
+INV/2026/00138
+Invoice Date
+25/11/2026
+Due Date
+25/12/2026
+Source
+S00172
+Reference
+S00172
+Description
+Quantity
+Unit Price
+Amount
+Peppol Basic Plan
+6000 documents/year included
+1 Year 25/11/2026 to 24/11/2027
+1.00
+Units
+720.0000
+720.00
+ €
+Payment terms: 30 Days
+Payment Communication:
+INV/2026/00138
+on this account:
+BE72 0688 9983 8816
+Ademico Software
+Heidebergstraat 204
+3010 Leuven
+Belgium
+Ademico Software - VAT
+BE0552912569 - Heidebergstraat 204, 3010 Leuven, Belgium
+Wire transfers:
+Belfius Bank IBAN: BE72 0688 9983 8816 — Swift/BIC: GKCCBEBB
+Bank Address: Bd Pacheco 44, 1000 Brussels
+"""
+
+
+def test_a_foreign_b2b_invoice_printing_our_orgnr_is_money_out() -> None:
+    """Ademico's Belgian invoice to Lindeman Technologies AS (regnaskaps_tests/Ademico).
+
+    Our Norwegian orgnr is the only Norwegian orgnr on the page because the
+    seller is Belgian (BE0552912569, IBAN BE72…). Previously ``only_us`` turned
+    that into ``CashFlowDirection.INN`` (income), named ``Norway`` as the
+    seller, missed ``INV/2026/00138``, and picked ``6000 documents/year
+    included`` as the item line.
+    """
+    found = read(ADEMICO_INVOICE, today=date(2026, 11, 28), own_orgnr="938193045")
+
+    assert found.foreign_vat_ids == ("BE0552912569",)
+    assert found.has_foreign_iban is True
+    assert found.seller_name == "Ademico Software"
+    assert found.invoice_number == "INV/2026/00138"
+    assert found.invoice_date == date(2026, 11, 25)
+    assert found.date_is_labelled is True
+    assert found.due_date == date(2026, 12, 25)
+    assert found.item_text == "Peppol Basic Plan"
+    assert found.currency_code == "EUR"
+    assert found.gross_amount == Decimal("720.00")
+
+    suggestion = suggest(
+        ADEMICO_INVOICE,
+        today=date(2026, 11, 28),
+        own_orgnr="938193045",
+        own_name="Lindeman Technologies AS",
+        reading=found,
+    )
+    assert suggestion.direction is CashFlowDirection.UT
+    assert suggestion.counterparty_name == "Ademico Software"
+    assert suggestion.type_code == "datakostnad"
+    assert suggestion.tax_code == "0"
+    assert suggestion.description == "Faktura INV/2026/00138, Peppol Basic Plan"
+
+
+def test_our_own_export_invoice_to_a_foreign_customer_stays_money_in() -> None:
+    """A foreign VAT ID under ``Customer:`` belongs to the buyer, not the seller."""
+    export_sale = """Nordmann Consulting AS
+Org.nr NO 910 000 012 MVA
+Bankkonto 1234.56.78901
+
+Invoice INV-2026-09
+Invoice Date 10.10.2026
+
+Customer: Acme Belgium BV
+VAT: BE0123456789
+
+Consulting services October 2026
+Total due 10 000,00 NOK
+"""
+    found = read(export_sale, today=date(2026, 10, 15), own_orgnr=OWN_ORGNR)
+    suggestion = suggest(
+        export_sale,
+        today=date(2026, 10, 15),
+        own_orgnr=OWN_ORGNR,
+        own_name=OWN_NAME,
+        reading=found,
+    )
+
+    assert found.seller_name == "Nordmann Consulting AS"
+    assert suggestion.direction is CashFlowDirection.INN
+    assert suggestion.counterparty_name == "Acme Belgium BV"

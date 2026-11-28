@@ -56,7 +56,7 @@ VAT printed on the settlement.
    - On a timber settlement, «Trekk til skogfond» for what went to the
      skogfondskonto.
 6. Check that «Til sammen … inn på kontoen» matches the bank.
-7. Press «Registrer betaling».
+7. Press «Registrer inntekt».
 
 ## If something stops them
 

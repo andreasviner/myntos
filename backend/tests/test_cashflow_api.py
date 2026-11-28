@@ -2860,3 +2860,36 @@ def test_a_lone_asset_choice_under_the_threshold_is_not_asked_what_was_bought(
         "kategori",
         "kategori_tvil",
     } == set()
+
+
+def test_the_prompt_names_the_company_direction_and_files(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When the user pressed «Registrer betaling», the model sees who the client is,
+    that they want to register a payment out, their note, and the file name."""
+    seen: list[str] = []
+
+    async def complete(*, system: str, prompt: str, max_tokens: int = 16) -> str:
+        del system, max_tokens
+        seen.append(prompt)
+        return "UKJENT"
+
+    monkeypatch.setattr(loynd, "is_configured", lambda: True)
+    stub_loynd(monkeypatch, complete)
+
+    company = signed_in_company(client)
+    response = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/cashflow/forslag",
+        files=[("files", ("INV_2026_00138.pdf", text_pdf(RECEIPT_LINES), "application/pdf"))],
+        data={"retning": "ut", "forklaring": "Peppol-plan for ett år"},
+    )
+    assert response.status_code == 200, response.text
+    assert seen
+    expected_company = f"Klienten er fra selskapet {company['name']} (org.nr. {company['orgnr']})."
+    for prompt in seen:
+        assert expected_company in prompt
+        assert "Klienten vil registrere: en betaling (penger ut" in prompt
+        assert "Brukerens egen forklaring på bilaget: Peppol-plan for ett år" in prompt
+        assert "Filer i bilaget: INV_2026_00138.pdf" in prompt

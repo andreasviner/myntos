@@ -52,8 +52,9 @@ It is for every business, not only farms.
 5. Click «Legg til linje» for each further line, and «Fjern» to take one away.
 6. Read the sum under the lines: «Til sammen 6 800,00 kr inn på kontoen. Sjekk
    at det stemmer med det banken viser.» It must match the bank statement.
-7. Press «Registrer betaling». The payment is posted at once as one bilag, and
-   cannot be deleted afterwards.
+7. Press «Registrer betaling» (or «Registrer inntekt» when the net movement is
+   money in). The payment is posted at once as one bilag, and cannot be deleted
+   afterwards.
 8. To go back to one type and one amount before posting, click «Tilbake til én
    linje».
 

@@ -347,12 +347,12 @@ const questions = [
         <a class="btn btn-ghost" href="/regnskap/">Regnskapet år for år</a>
         {/* Inntekt har sin egen knapp fordi «Registrer betaling» leses som
             penger ut, og den som har solgt noe med Vipps eller kontant lette
-            etter et sted å føre det inn. Begge går til samme skjema. Denne
-            sier også hvilken vei pengene gikk: personen svarte ved å velge
-            knappen, så skjemaet tar det som deres svar og ikke som en
-            standard, og leser bilaget som penger inn. */}
+            etter et sted å føre det inn. Begge går til samme skjema og sender
+            med retningen personen valgte, slik at både skjemaet og KI-modellen
+            vet fra starten av om det er penger inn eller penger ut — og en
+            utenlandsk leverandørfaktura ikke havner som inntekt. */}
         <a class="btn btn-primary" href="/kontantstrom/?retning=inn">Registrer inntekt</a>
-        <a class="btn btn-primary" href="/kontantstrom/">Registrer betaling</a>
+        <a class="btn btn-primary" href="/kontantstrom/?retning=ut">Registrer betaling</a>
       </div>
     </header>
 

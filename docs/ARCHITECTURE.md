@@ -1473,18 +1473,37 @@ the user had changed. The page now keeps the set of fields the user has touched
 since the bilag was chosen. A later read fills the others and leaves those
 alone, and the set is emptied when the bilag is.
 
-**The direction starts unanswered, and the user's answer is passed on.**
+**The direction starts unanswered on `/kontantstrom/`, and the overview buttons pass it on.**
 "Penger inn" used to be checked in the markup, with the first sales category
 and its 25 % under it, and those were on screen for the seconds a read takes.
 For MA-3D's invoice that looked like the answer until "Penger ut" replaced it.
 Now no direction and no category is selected until the bilag or the user picks
-one, and the form will not post without both. A direction the user clicks is
-theirs: a later read leaves it alone, the bilag is read again at once, and the
-request carries `retning`. The backend lets that beat every inference in
-`suggest` (the sign on a bank line included), narrows the category menu to it,
-and tells the model in the context block. A direction a previous read
-*proposed* is never sent back, because that would present the backend's own
-guess to the model as the user's word.
+one (or they arrive from «Registrer inntekt» (`?retning=inn`) or «Registrer
+betaling» (`?retning=ut`) on the overview), and the form will not post without
+both. The submit button mirrors the chosen direction — «Registrer inntekt» for
+money in and «Registrer betaling» for money out — so a misread direction stands
+out before posting, and after posting the form closes back up with a
+confirmation card («Betaling registrert» / «Inntekt registrert», voucher number,
+amount, direction, category, file count, «Vis i registeret» and «Rediger») and
+highlights the new row in the register. A direction the user clicks is theirs:
+a later read leaves it alone, the bilag is read again at once, and the request
+carries `retning`. The backend lets that beat every inference in `suggest` (the
+sign on a bank line included), narrows the category menu to it, and tells the
+model in the context block. A direction a previous read *proposed* is never sent
+back, because that would present the backend's own guess to the model as the
+user's word.
+
+**A foreign B2B invoice prints our orgnr as the buyer, not the seller.**
+Every EU/foreign B2B invoice to a Norwegian business (such as Ademico Software's
+Belgian invoice to Lindeman Technologies AS) prints our Norwegian `NO…` VAT/orgnr
+in the buyer block alongside the seller's foreign VAT ID (`BE0552912569`) and/or
+foreign IBAN (`BE72…`). Because `orgnrs_in` only reads Norwegian 9-digit orgnrs,
+`found.orgnrs == (own_orgnr,)` used to treat these as sales invoices we issued
+(`only_us = True` -> `INN`). `interpretation.read` now detects non-Norwegian VAT
+IDs (`foreign_vat_ids`) and foreign payment IBANs (`has_foreign_iban`), avoids
+anchoring the seller on our own orgnr when either is present, reads the seller
+beside the foreign VAT ID (skipping buyer blocks), and never lets `only_us` mark
+such an invoice as our own sale.
 
 **A name from the title waits for the model.** The title is often the
 filename, and the filename is whatever the person saving it typed. MA-3D's
@@ -1571,15 +1590,19 @@ document. Measured on the three-screenshot `utlegg` bilag: 26.5 s the first time
 — every entry may vanish between two requests, and a miss costs the reading,
 which is what would have happened anyway.
 
-**The company, and what the user typed, go with them** (`domain/bilag/context.py`).
-The registered vedtektsfestet formål and aktivitet come from the
-`company_register_snapshot` we already hold, alongside the næringskode and
-whether the company is in Merverdiavgiftsregisteret; a receipt for a graphics
-card is *varekjøp* at a company that builds computers, *datakostnad* at one that
-writes software, and a *privatuttak* at a hairdresser's, and the document says
-none of that. The user may add a sentence — three thousand kroner arriving from
-a private account is an owner's deposit, a repaid loan or a sale, and only the
-person who made the payment knows which.
+**The company, the user's intent, and what they typed go with them** (`domain/bilag/context.py`).
+The company's own name and orgnr, its registered vedtektsfestet formål and
+aktivitet from `company_register_snapshot`, its næringskode, whether it is in
+Merverdiavgiftsregisteret, whether the user chose to register a payment out or
+income in, their description, and the uploaded filenames go above the document
+as plain statements. Telling the model who the client's company is keeps it from
+confusing the client with the counterparty on two-party invoices (and
+`extraction.parse_answer` drops our own company name if echoed as `MOTPART`);
+telling it what the business does separates *varekjøp* at a computer builder
+from *datakostnad* at a software firm and *privatuttak* at a hairdresser's. The
+user may add a sentence — three thousand kroner arriving from a private account
+is an owner's deposit, a repaid loan or a sale, and only the person who made the
+payment knows which.
 
 That block sits **above** the document and is never folded into it. The
 distinction is the one the whole design rests on: quoted answers are accepted

@@ -10,11 +10,13 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
+from typing import Any
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.core.clock import utc_now
+from myntos.domain.ki import chat_charts
 from myntos.domain.ki.errors import KiChatThreadNotFoundError
 from myntos.domain.ki.models import KiChatMessage, KiChatThread
 
@@ -90,6 +92,8 @@ async def list_threads(
     for msg in messages:
         if msg.thread_id not in previews:
             snippet = " ".join(msg.content.split()).strip()
+            if not snippet and msg.charts:
+                snippet = chat_charts.preview_for_charts(msg.charts)
             previews[msg.thread_id] = snippet[:120] + ("…" if len(snippet) > 120 else "")
 
     return [
@@ -192,6 +196,7 @@ async def add_user_message(
         requested_level=requested_level,
         tokens_used=0,
         notices=[],
+        charts=[],
         created_by_user_id=user_id,
         created_at=now,
     )
@@ -210,8 +215,9 @@ async def add_assistant_message(
     tokens_used: int,
     cost_nok: Decimal = Decimal("0.000000"),
     notices: Sequence[str],
+    charts: Sequence[dict[str, Any]] = (),
 ) -> KiChatMessage:
-    """Store an assistant reply along with the level, internal cost, and any notices."""
+    """Store an assistant reply along with the level, internal cost, notices, and charts."""
     now = utc_now()
     thread.updated_at = now
     msg = KiChatMessage(
@@ -224,6 +230,7 @@ async def add_assistant_message(
         tokens_used=max(0, tokens_used),
         cost_nok=max(Decimal("0.000000"), cost_nok),
         notices=list(notices),
+        charts=list(charts),
         created_by_user_id=None,
         created_at=now,
     )
@@ -238,6 +245,10 @@ def history_pairs(messages: Sequence[KiChatMessage]) -> list[tuple[str, str]]:
     pending_user: str | None = None
     for msg in messages:
         text = msg.content.strip()
+        if msg.role == "assistant" and msg.charts:
+            chart_note = chat_charts.history_summary(msg.charts)
+            if chart_note:
+                text = f"{text}\n\n{chart_note}" if text else chart_note
         if not text:
             continue
         if len(text) > 2500:

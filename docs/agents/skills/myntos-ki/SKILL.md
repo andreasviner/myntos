@@ -11,7 +11,9 @@ KI service, and it powers four things inside the app:
 - **KI chat** (`/ki/`): saved conversations where a user or key asks anything
   about the company's books, grounded in a fresh books snapshot (income
   statement, balance sheet, unpaid invoices, deadlines, counterparties) plus
-  automatic lookup of up to 25 relevant posted vouchers.
+  automatic lookup of up to 25 relevant posted vouchers, and able to attach
+  live interactive charts built from the same Analyse dataset backend
+  (myntos-analyse).
 - **Form proposals**: reading a bilag into a payment proposal
   (myntos-kontantstrom) and an e-mail or a sentence into an invoice draft
   (myntos-faktura). It never posts anything; it proposes.
@@ -94,14 +96,17 @@ writes (`POST`/`DELETE` under `…/ki/samtaler`) need `write`.
      (optional JSON `{"title": "..."}`; otherwise auto-titled from the first
      question).
    - `GET /api/v1/companies/{company_id}/ki/samtaler/{thread_id}` reads one
-     thread and all its messages.
+     thread and all its messages (assistant messages include `charts`, hydrated
+     live from the Analyse dataset registry; datasets requiring KI tags are
+     omitted if KI is turned off).
    - `POST /api/v1/companies/{company_id}/ki/samtaler/{thread_id}/meldinger`
      sends `{"content": "...", "level": "free"|"medium"|"thinking"}` and
-     returns the saved turn (`thread`, `user_message`, `assistant_message`,
-     `ki_level`, `notices`).
+     returns the saved turn (`thread`, `user_message`, `assistant_message` with
+     optional `charts`, `ki_level`, `notices`).
    - `POST /api/v1/companies/{company_id}/ki/samtaler/{thread_id}/meldinger/strom`
      takes the same body and streams the reply as Server-Sent Events
-     (`start`, `delta`, `ferdig`, or `feil`).
+     (`start`, `delta`, zero or more `diagram` frames carrying validated
+     `Chart` specs, `ferdig`, or `feil`).
    - `DELETE /api/v1/companies/{company_id}/ki/samtaler/{thread_id}` deletes a
      thread and its messages permanently.
 5. **Choose the level on other KI routes.**

@@ -11,11 +11,15 @@ The **KI** tab in the top menu (`https://myntos.no/ki/`) opens a chat window
 titled «Jeg har lest hele regnskapet ditt. Spør meg om hva som helst.». Every
 question is answered directly from the company's live books (income statement,
 balance sheet, unpaid invoices, incoming unbooked bills, deadlines, and up to
-25 relevant posted vouchers looked up automatically for the question).
+25 relevant posted vouchers looked up automatically for the question), and the
+chat can also show interactive charts (columns, lines, donuts, horizontal bars,
+and tables) drawn directly from the books using the same chart backend as
+«Analyse».
 
 ## They might ask
 
 - «Kan jeg chatte med regnskapet mitt i Myntos?»
+- «Kan KI-chatten lage grafer og diagrammer av regnskapet mitt?»
 - «Hvor er KI-chat i Myntos?»
 - «Lagres samtalene mine i KI-chat?»
 - «Hvilke data sendes når jeg spør KI-en?»
@@ -53,6 +57,10 @@ balance sheet, unpaid invoices, incoming unbooked bills, deadlines, and up to
 
 - Nothing in KI chat posts or changes anything in the ledger: it only reads the
   books and answers questions.
+- Charts shown in KI chat use the same deterministic dataset backend and «Vis
+  tallene» data table as «Analyse» (`https://myntos.no/analyse/`): the AI only
+  chooses which dataset, view and period to show, while Myntos computes every
+  figure straight from the ledger.
 - Saved threads belong strictly to one company, stay in Myntos's database in
   the EEA, and are deleted if you delete the thread or when the company is
   deleted.

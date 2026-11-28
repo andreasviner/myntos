@@ -63,15 +63,17 @@ from dataclasses import dataclass
 
 #: Ceilings per part. Small on purpose: this text competes with the bilag for
 #: room in the model's window, and the bilag is the thing being read.
-MAX_PURPOSE_CHARS = 400
-MAX_ACTIVITY_CHARS = 300
+MAX_COMPANY_NAME_CHARS = 120
+MAX_PURPOSE_CHARS = 300
+MAX_ACTIVITY_CHARS = 250
 MAX_NOTE_CHARS = 500
+MAX_FILENAMES_CHARS = 180
 
 #: Longest the whole rendered block may be. A second ceiling rather than a sum
-#: of the first three, so adding a fourth field later cannot quietly widen the
+#: of the parts above, so adding another field later cannot quietly widen the
 #: total that :func:`myntos.domain.bilag.classification.excerpt` has to share a
 #: window with.
-MAX_CONTEXT_CHARS = 1200
+MAX_CONTEXT_CHARS = 1400
 
 
 def _clip(value: str | None, limit: int) -> str | None:
@@ -99,6 +101,12 @@ class BilagContext:
     :class:`~myntos.domain.bilag.interpretation.PartyHint`.
     """
 
+    #: Name and organisasjonsnummer of the company whose books this bilag goes
+    #: into. Shown to the model so it knows which party on a two-party invoice
+    #: is the client itself (e.g. Lindeman Technologies AS on a foreign B2B
+    #: invoice from Ademico Software) and which is the counterparty.
+    company_name: str | None = None
+    company_orgnr: str | None = None
     #: Vedtektsfestet formål, as filed with Enhetsregisteret.
     purpose: str | None = None
     #: Registered aktivitet. Often more concrete than the formål, which tends to
@@ -112,12 +120,15 @@ class BilagContext:
     vat_registered: bool | None = None
     #: What the user typed on the upload form.
     note: str | None = None
-    #: Which way the money went, when the user said so by clicking it. Told to
-    #: the model as the user's word, next to their note, because it is the same
-    #: kind of statement: about this payment, by the person who made it. The
-    #: category menu is narrowed to it as well (see the endpoint), so this line
-    #: is about the sentence the model writes, "Kjøp av" or "Salg av".
+    #: Which way the money went, when the user said so by clicking it (for
+    #: example «Registrer betaling» / «Penger ut» or «Registrer inntekt» /
+    #: «Penger inn»). Told to the model as the user's intent, next to their
+    #: note, because it is the same kind of statement: about this payment, by
+    #: the person registering it.
     direction: str | None = None
+    #: Sanitised names of the uploaded files, so the model sees what files make
+    #: up the bilag even for a single-file upload.
+    filenames: tuple[str, ...] = ()
     #: Whether the books have the farming add-on. Told to the model as a fact
     #: about the company, because the one thing it most needs to know about a
     #: farm's paperwork is the thing no single document says: that a settlement
@@ -128,6 +139,8 @@ class BilagContext:
     def build(
         cls,
         *,
+        company_name: str | None = None,
+        company_orgnr: str | None = None,
         purpose: tuple[str, ...] | list[str] | None = None,
         activity: tuple[str, ...] | list[str] | None = None,
         industry_code: str | None = None,
@@ -135,6 +148,7 @@ class BilagContext:
         vat_registered: bool | None = None,
         note: str | None = None,
         direction: str | None = None,
+        filenames: tuple[str, ...] | list[str] | None = None,
         farm: bool = False,
     ) -> BilagContext:
         """Assemble one, clipping every part on the way in.
@@ -144,13 +158,27 @@ class BilagContext:
         matters goes through here.
         """
         industry = " ".join(part for part in (industry_code, industry_description) if part)
+        cleaned_files: list[str] = []
+        used_chars = 0
+        for raw_name in filenames or ():
+            cleaned = _clip(str(raw_name), 80)
+            if not cleaned:
+                continue
+            extra = len(cleaned) + (2 if cleaned_files else 0)
+            if used_chars + extra > MAX_FILENAMES_CHARS:
+                break
+            cleaned_files.append(cleaned)
+            used_chars += extra
         return cls(
+            company_name=_clip(company_name, MAX_COMPANY_NAME_CHARS),
+            company_orgnr=_clip(company_orgnr, 32),
             purpose=_joined(purpose, MAX_PURPOSE_CHARS),
             activity=_joined(activity, MAX_ACTIVITY_CHARS),
             industry=_clip(industry or None, 120),
             vat_registered=vat_registered,
             note=_clip(note, MAX_NOTE_CHARS),
             direction=direction if direction in _DIRECTION_SAID else None,
+            filenames=tuple(cleaned_files),
             farm=farm,
         )
 
@@ -160,16 +188,22 @@ class BilagContext:
         return not self.render()
 
     def render(self) -> str:
-        """The block that goes above the document, in Norwegian.
+        """The block that goes above the document, in plain Norwegian.
 
-        Labelled lines rather than prose, and the user's note last under a label
-        that says who wrote it. Both choices are about keeping the model able to
-        tell the three sources apart: what the state's register says about this
-        company, and what the person uploading claims about this particular
-        payment, do not carry the same weight, and a model handed one
-        undifferentiated paragraph cannot weigh them differently.
+        Written as short, clear statements — who the client's company is, what
+        it does, what the user wants to register, their own description, and
+        which files were uploaded — while keeping Enhetsregisteret facts and the
+        user's own text under distinct labels so the model can weigh them apart.
         """
         lines: list[str] = []
+        if self.company_name is not None and self.company_orgnr is not None:
+            lines.append(
+                f"Klienten er fra selskapet {self.company_name} (org.nr. {self.company_orgnr})."
+            )
+        elif self.company_name is not None:
+            lines.append(f"Klienten er fra selskapet {self.company_name}.")
+        elif self.company_orgnr is not None:
+            lines.append(f"Klienten er fra selskapet med org.nr. {self.company_orgnr}.")
         if self.purpose is not None:
             lines.append(f"Vedtektsfestet formål: {self.purpose}")
         if self.activity is not None:
@@ -182,9 +216,11 @@ class BilagContext:
                 + ("ja" if self.vat_registered else "nei, ikke i Merverdiavgiftsregisteret")
             )
         if self.direction is not None:
-            lines.append(f"Brukeren har valgt: {_DIRECTION_SAID[self.direction]}")
+            lines.append(f"Klienten vil registrere: {_DIRECTION_SAID[self.direction]}.")
         if self.note is not None:
             lines.append(f"Brukerens egen forklaring på bilaget: {self.note}")
+        if self.filenames:
+            lines.append(f"Filer i bilaget: {', '.join(self.filenames)}")
         # The farm line is fixed text and sits outside the ceiling: it is the
         # same few hundred characters on every bilag, so it cannot grow the way
         # a formål or a note can, and clipping it would cut the one sentence
@@ -202,8 +238,8 @@ class BilagContext:
 #: Keyed by the API's own values, and anything else is dropped rather than
 #: passed through, so this line can only ever say one of two fixed sentences.
 _DIRECTION_SAID = {
-    "ut": "penger ut, altså et kjøp eller en annen betaling fra selskapet",
-    "inn": "penger inn, altså et salg eller en annen innbetaling til selskapet",
+    "ut": "en betaling (penger ut — kjøp eller annen utbetaling fra selskapet)",
+    "inn": "en inntekt eller innbetaling (penger inn — salg eller annen innbetaling til selskapet)",
 }
 
 

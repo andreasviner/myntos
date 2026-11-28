@@ -303,13 +303,12 @@ def _uncapped(document_text: str, *, title: str | None) -> str:
 
 
 def preamble(context: BilagContext | None) -> str:
-    """The company context, as a labelled block to put above the document.
+    """The company and user context, placed directly above the document.
 
-    Separate from :func:`excerpt` and separate in the prompt, under a heading
-    that says what it is. Both questions use this, so the two prompts state the
-    same facts about the company in the same words — a model told the business
-    sells software in one question and nothing at all in the other would answer
-    them from different premises.
+    Separate from :func:`excerpt` and separate in the prompt, so both questions
+    state the same facts about the company and the user's intent in the same
+    plain words — a model told the business sells software in one question and
+    nothing at all in the other would answer them from different premises.
 
     Returns ``""`` when there is nothing to say, and every caller concatenates
     unconditionally: an absent context then reproduces the prompt this system
@@ -317,7 +316,7 @@ def preamble(context: BilagContext | None) -> str:
     """
     if context is None or context.is_empty:
         return ""
-    return f"Om selskapet som har mottatt bilaget:\n{context.render()}\n\n"
+    return f"{context.render()}\n\n"
 
 
 def build_prompt(

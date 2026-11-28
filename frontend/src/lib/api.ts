@@ -6482,6 +6482,7 @@ export interface KiChatMessage {
   level: KiLevel | null;
   requested_level: KiLevel | null;
   notices: string[];
+  charts: Chart[];
   created_at: string;
 }
 
@@ -6511,6 +6512,7 @@ export interface KiChatStreamStart {
 export interface KiChatStreamHandlers {
   onStart?: (info: KiChatStreamStart) => void;
   onDelta?: (text: string) => void;
+  onChart?: (chart: Chart) => void;
 }
 
 export const listKiChatThreads = (companyId: number): Promise<KiChatThreadSummary[]> =>
@@ -6623,6 +6625,7 @@ export const streamKiChatMessage = async (
     }
     if (name === 'start') handlers.onStart?.(payload as KiChatStreamStart);
     else if (name === 'delta') handlers.onDelta?.((payload as { tekst: string }).tekst);
+    else if (name === 'diagram') handlers.onChart?.(payload as Chart);
     else if (name === 'ferdig') doneTurn = payload as KiChatTurn;
     else if (name === 'feil') failure = (payload as { melding: string }).melding;
   };

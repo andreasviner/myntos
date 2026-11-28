@@ -427,8 +427,9 @@ dataset (backend, deterministic)  ->  chart spec (JSON)  ->  lib/charts.ts (fron
 `domain/analyse/datasets.py` is a registry. Each entry has a name, a bokmål
 label, an English description written for an agent and a model, its
 parameters, the views it may be drawn as, and a function
-`(db, company, params) -> Chart`. The registry is also the menu a model is
-shown, so its descriptions are written for that reader.
+`(db, company, params) -> Chart`. The registry is also the menu shown to
+«Dyp KI-analyse» and KI chat (`/ki/`, `domain/ki/chat_charts.py`), so its
+descriptions are written for that reader.
 
 | Dataset | Views | Needs tags | WP |
 | --- | --- | --- | --- |

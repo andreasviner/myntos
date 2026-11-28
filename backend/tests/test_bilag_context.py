@@ -125,12 +125,32 @@ def test_an_empty_note_is_the_same_as_no_note() -> None:
 
 def test_the_direction_the_user_clicked_is_said_as_theirs() -> None:
     """Same standing as the note: about this payment, from the person who made it."""
-    said = BilagContext.build(direction="ut").render()
+    said_ut = BilagContext.build(direction="ut").render()
+    said_inn = BilagContext.build(direction="inn").render()
 
-    assert said.startswith("Brukeren har valgt: penger ut")
+    assert said_ut.startswith("Klienten vil registrere: en betaling (penger ut")
+    assert said_inn.startswith("Klienten vil registrere: en inntekt eller innbetaling (penger inn")
 
 
 def test_only_the_two_directions_can_be_said() -> None:
     """A fixed sentence or nothing, never whatever string arrived."""
     assert BilagContext.build(direction="sideveis").direction is None
     assert BilagContext.build(direction="sideveis").is_empty
+
+
+def test_company_identity_and_filenames_reach_the_prompt() -> None:
+    """Knowing who the client is lets the model tell the client from the seller."""
+    rendered = BilagContext.build(
+        company_name="Lindeman Technologies AS",
+        company_orgnr="938193045",
+        purpose=["Utvikling av programvare"],
+        direction="ut",
+        note="Peppol-abonnement for ett år",
+        filenames=["INV_2026_00138.pdf", "kvittering.png"],
+    ).render()
+
+    assert "Klienten er fra selskapet Lindeman Technologies AS (org.nr. 938193045)." in rendered
+    assert "Klienten vil registrere: en betaling (penger ut" in rendered
+    assert "Brukerens egen forklaring på bilaget: Peppol-abonnement for ett år" in rendered
+    assert "Filer i bilaget: INV_2026_00138.pdf, kvittering.png" in rendered
+    assert rendered.index("Klienten er fra selskapet") < rendered.index("Filer i bilaget")

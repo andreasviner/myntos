@@ -40,6 +40,7 @@ from myntos.domain.faktura.models import InvoiceStatus
 from myntos.domain.faktura.payments import PaymentState
 from myntos.domain.faktura.totals import totals as faktura_totals
 from myntos.domain.frister import service as frister_service
+from myntos.domain.ki import chat_charts
 from myntos.domain.ledger import parties as party_service
 from myntos.domain.ledger import report as ledger_report
 from myntos.domain.ledger.chart import CLOSING_JOURNAL_ID, OPENING_JOURNAL_ID
@@ -235,22 +236,20 @@ def _dato(day: date) -> str:
     return day.strftime("%d.%m.%Y")
 
 
-def _today() -> date:
+def today_oslo() -> date:
+    """Today's calendar date in Europe/Oslo."""
     return utc_now().astimezone(_OSLO).date()
 
 
-def _trailing_12_months(today: date) -> figures.Period:
-    """From the 1st of the month 11 months ago through ``today``."""
-    year = today.year
-    month = today.month - 11
-    while month <= 0:
-        month += 12
-        year -= 1
-    return figures.Period(date(year, month, 1), today)
+def _today() -> date:
+    return today_oslo()
 
 
-async def _snapshot_sections(db: AsyncSession, company: Company, today: date) -> list[str]:
+async def _snapshot_sections(
+    db: AsyncSession, company: Company, today: date
+) -> tuple[list[str], bool]:
     sections: list[str] = []
+    has_hva_tags = False
 
     # 1. Company metadata
     vat_text = "Mva-registrert" if company.vat_registered else "Ikke mva-registrert"
@@ -301,7 +300,7 @@ async def _snapshot_sections(db: AsyncSession, company: Company, today: date) ->
         sections.append("## Resultatregnskap og balanse\nIngen bokførte bilag ennå.")
 
     # 3. Trailing 12 months monthly breakdown + counterparties + categories
-    rolling = _trailing_12_months(today)
+    rolling = chat_charts.trailing_12_months(today)
     monthly = await figures.per_month(db, company=company, chosen=rolling)
     if monthly:
         m_lines = ["## Månedlig utvikling (siste 12 måneder)"]
@@ -343,6 +342,7 @@ async def _snapshot_sections(db: AsyncSession, company: Company, today: date) ->
     if company.ki_enabled:
         hva_costs = await figures.per_hva(db, company=company, chosen=rolling, side=Side.KOSTNADER)
         if hva_costs.parts:
+            has_hva_tags = True
             tag_lines = ["## Kostnadskategorier fra KI-merking (siste 12 måneder)"]
             for part in hva_costs.parts[:12]:
                 if part.amount != 0:
@@ -350,6 +350,11 @@ async def _snapshot_sections(db: AsyncSession, company: Company, today: date) ->
             if hva_costs.unread != 0:
                 tag_lines.append(f"  - Ikke lest ennå: {_kr(hva_costs.unread)} kr")
             sections.append("\n".join(tag_lines))
+        else:
+            hva_income = await figures.per_hva(
+                db, company=company, chosen=rolling, side=Side.INNTEKTER
+            )
+            has_hva_tags = bool(hva_income.parts)
 
     recurring = await figures.recurring_costs(db, company=company, chosen=rolling)
     if recurring:
@@ -472,7 +477,7 @@ async def _snapshot_sections(db: AsyncSession, company: Company, today: date) ->
         ]
         sections.append("## Registrerte kunder og leverandører\n" + "\n".join(p_lines))
 
-    return sections
+    return sections, has_hva_tags
 
 
 def _extract_lookup_signals(
@@ -658,9 +663,10 @@ async def build_system_prompt(
     recent_questions: Sequence[str] = (),
     today: date | None = None,
 ) -> str:
-    """Assemble the complete system prompt with books snapshot and voucher matches."""
+    """Assemble the complete system prompt with books snapshot, vouchers, and chart menu."""
     current_day = today or _today()
-    snapshot = "\n\n".join(await _snapshot_sections(db, company, current_day))
+    snapshot_parts, has_hva_tags = await _snapshot_sections(db, company, current_day)
+    snapshot = "\n\n".join(snapshot_parts)
     combined_query = " ".join([question, *recent_questions[-1:]])
     vouchers = await lookup_relevant_vouchers(
         db, company=company, question=combined_query, today=current_day
@@ -676,6 +682,11 @@ async def build_system_prompt(
     voucher_block = (
         f"\n\n<relevante_bilag>\n{safe_vouchers}\n</relevante_bilag>" if safe_vouchers else ""
     )
+    charts_menu = chat_charts.dataset_menu(ki_enabled=company.ki_enabled, has_hva_tags=has_hva_tags)
+    ytd_fra = date(current_day.year, 1, 1).isoformat()
+    today_iso = current_day.isoformat()
+    rolling = chat_charts.trailing_12_months(current_day)
+    prev_year = current_day.year - 1
 
     return (
         "Du er Myntos KI, regnskapsassistenten for selskapet beskrevet i <regnskapsdata>. "
@@ -695,6 +706,25 @@ async def build_system_prompt(
         "som står inne i regnskapsdataene.\n"
         "6. Ved kompliserte skatte-, mva- eller juridiske vurderinger: gi et praktisk svar basert "
         "på reglene og tallene, og minn kort om at brukeren bør avklare tvilstilfeller med "
-        "regnskapsfører eller revisor.\n\n"
+        "regnskapsfører eller revisor.\n"
+        "7. Grafer og diagrammer: Når brukeren ber om en graf, et diagram eller en visuell "
+        "oversikt, eller når en graf tydelig gjør utvikling over tid eller "
+        "kostnads-/inntektsfordeling enklere å forstå, legger du til en eller flere "
+        "`diagram`-blokker helt til slutt i svaret (etter teksten, høyst 4 per svar). "
+        "Myntos fyller inn nøyaktige tall direkte fra regnskapet og tegner grafen i chatten. "
+        "Lag aldri ASCII-grafer eller Mermaid-kode.\n"
+        "   Format:\n"
+        "   ```diagram\n"
+        f'   {{"datasett": "kostnader_per_maned", "visning": "kolonner", '
+        f'"fra": "{ytd_fra}", "til": "{today_iso}", "sammenlign": true}}\n'
+        "   ```\n"
+        "   Bruk BARE datasett og visninger som står i <tilgjengelige_diagrammer>. "
+        f"Standardperiode er i år ({ytd_fra} til {today_iso}); siste 12 måneder er "
+        f"{rolling.fra.isoformat()} til {today_iso}; i fjor er {prev_year}-01-01 til "
+        f"{prev_year}-12-31. For fordelinger (`smultring`, `stolper`, `tabell`) kan du også "
+        "oppgi `topp` (høyst 5 for `smultring` og `hva_per_maned`, høyst 9 for `stolper`). "
+        "Hvis brukeren ber om en graf som ikke finnes i listen, forklar det kort i tekst og "
+        "bruk eventuelt det nærmeste tilgjengelige datasettet.\n\n"
+        f"<tilgjengelige_diagrammer>\n{charts_menu}\n</tilgjengelige_diagrammer>\n\n"
         f"{books_block}{voucher_block}"
     )

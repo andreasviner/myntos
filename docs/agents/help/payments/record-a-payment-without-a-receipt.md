@@ -34,9 +34,10 @@ or reversed.
 1. Open «Betaling» in the top menu (`https://myntos.no/kontantstrom/`).
 2. Under the upload box, click «Ingen bilag? Fyll inn manuelt». The fields
    open.
-3. Choose «Penger inn» or «Penger ut». Nothing is chosen in advance, except
-   when they came from «Registrer inntekt» on the overview: then «Penger inn»
-   is already chosen, and they can still change it.
+3. Choose «Penger inn» or «Penger ut». Nothing is chosen in advance when
+   opening «Betaling» from the top menu; from the overview, «Registrer inntekt»
+   starts with «Penger inn» chosen and «Registrer betaling» starts with «Penger
+   ut» chosen, and either can still be changed.
 4. In «Hva gjaldt det?», choose what the payment was for. The line under it
    says what the choice assumes about VAT. See
    [Choose what a payment was for](https://myntos.no/llms/help/payments/choose-what-a-payment-was-for.md).
@@ -49,7 +50,10 @@ or reversed.
 9. Optional: write what it was for in «Beskrivelse» at the top of the form.
    Left empty, the payment is filed under the name of the type, such as
    «Bank- og kortgebyr».
-10. Press «Registrer betaling». The form says «Bilag 2026-0015 er ført.»
+10. Press «Registrer betaling» (for «Penger ut») or «Registrer inntekt» (for
+    «Penger inn»). A green confirmation card appears at the top of the form
+    («Betaling registrert · Bilag 2026-0015» or «Inntekt registrert · Bilag
+    2026-0015») and the new entry is highlighted in the register below.
 
 ## If something stops them
 
