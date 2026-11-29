@@ -33,6 +33,7 @@ def test_roles_are_strictly_nested() -> None:
     member can post to) would only surface as a confusing 403 in production.
     """
     ladder = [
+        OrganizationRole.REVISOR,
         OrganizationRole.VIEWER,
         OrganizationRole.MEMBER,
         OrganizationRole.ADMIN,
@@ -40,6 +41,16 @@ def test_roles_are_strictly_nested() -> None:
     ]
     for lower, higher in pairwise(ladder):
         assert ROLE_PERMISSIONS[lower] < ROLE_PERMISSIONS[higher]
+
+
+def test_revisor_is_read_only_and_cannot_create_agent_keys() -> None:
+    assert has_permission(OrganizationRole.REVISOR, Permission.ORGANIZATION_READ)
+    assert has_permission(OrganizationRole.REVISOR, Permission.MEMBER_READ)
+    assert has_permission(OrganizationRole.REVISOR, Permission.LEDGER_READ)
+    assert not has_permission(OrganizationRole.REVISOR, Permission.LEDGER_WRITE)
+    assert not has_permission(OrganizationRole.REVISOR, Permission.AGENT_KEY_CREATE)
+    assert not has_permission(OrganizationRole.REVISOR, Permission.MEMBER_MANAGE)
+    assert has_permission(OrganizationRole.VIEWER, Permission.AGENT_KEY_CREATE)
 
 
 def test_viewer_can_read_but_not_post() -> None:
@@ -87,7 +98,12 @@ def test_admin_cannot_touch_an_owner() -> None:
 
 
 def test_admin_can_grant_ordinary_roles() -> None:
-    for role in (OrganizationRole.ADMIN, OrganizationRole.MEMBER, OrganizationRole.VIEWER):
+    for role in (
+        OrganizationRole.ADMIN,
+        OrganizationRole.MEMBER,
+        OrganizationRole.VIEWER,
+        OrganizationRole.REVISOR,
+    ):
         require_can_grant_role(OrganizationRole.ADMIN, role)
 
 

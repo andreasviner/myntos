@@ -41,12 +41,12 @@ from myntos.core.config import Settings, get_settings
 from myntos.domain.altinn import service as systemuser_service
 from myntos.domain.frister import rules
 from myntos.domain.frister.rules import Kind, Recipient, YearlyDeadline
-from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.models import Company, CompanyRegisterSnapshot, FinancialYear
 from myntos.domain.ledger.vatstatus import registered_on
 from myntos.domain.mva import naering as naering_module
 from myntos.domain.mva import service as mva_service
-from myntos.domain.mva.models import FilingStatus
+from myntos.domain.mva.models import FilingStatus, MvaFiling, MvaSecondNaering
+from myntos.domain.mva.periods import PeriodType, UnknownPeriodError, parse_period_type
 from myntos.integrations.altinn import systemregister
 from myntos.integrations.skatteetaten import frister as ske_frister
 from myntos.integrations.skatteetaten.frister import SkatteetatenFrist
@@ -320,15 +320,8 @@ async def for_company(
     settings: Settings | None = None,
 ) -> Frister:
     cfg = settings or get_settings()
-    snapshot = await ledger_service.get_register_snapshot(db, company=company)
-    books_start = await db.scalar(
-        select(func.min(FinancialYear.start_date)).where(FinancialYear.company_id == company.id)
-    )
-    found = [
-        *await _mva(db, company, today, books_start),
-        *await _yearly(db, company, today, snapshot),
-    ]
-    found.sort(key=lambda f: (f.deadline, f.label))
+    base = (await for_companies(db, [company], today))[company.id]
+    found = list(base.frister)
 
     frister_configured = is_frister_available(cfg)
     sysuser = (
@@ -402,12 +395,8 @@ async def for_company(
                         "Viser beregnede lovpålagte frister."
                     )
 
-    return Frister(
-        today=today,
-        until=today + WINDOW,
-        covers_yearly=rules.covers_yearly(company.organisation_form),
-        register_checked_at=snapshot.fetched_at if snapshot is not None else None,
-        wound_up_on=company.wound_up_on,
+    return replace(
+        base,
         frister=found,
         skatteetaten_status=skatteetaten_status,
         skatteetaten_melding=skatteetaten_melding,
@@ -415,18 +404,197 @@ async def for_company(
     )
 
 
-async def _mva(
-    db: AsyncSession, company: Company, today: date, books_start: date | None
-) -> list[Frist]:
-    if not company.vat_registered:
-        return []
-    setup = await naering_module.load(db, company)
-    # A year's terms fall due from February to the following April (a yearly
-    # primærnæring melding), so the year before the window can still reach it.
+def _naeringer_without_accounts(
+    company: Company, second_row: MvaSecondNaering | None
+) -> naering_module.Naeringer:
+    """Build a company's MVA melding setup without loading its account list.
+
+    Deadlines depend only on each melding's category, term length and
+    ``valid_from``; skipping ``mva_second_naering_account`` avoids an extra
+    query when computing deadlines across many client companies.
+    """
+    main = naering_module.Naering(
+        category=naering_module.main_category(company),
+        period_type=naering_module.main_period_type(company),
+        is_main=True,
+    )
+    if second_row is None:
+        return naering_module.Naeringer(main=main)
+    try:
+        period_type = parse_period_type(second_row.period_type)
+    except UnknownPeriodError:
+        period_type = PeriodType.TO_MAANEDER
+    return naering_module.Naeringer(
+        main=main,
+        second=naering_module.Naering(
+            category=naering_module.other_category(main.category),
+            period_type=period_type,
+            is_main=False,
+            valid_from=second_row.valid_from,
+        ),
+    )
+
+
+def _closing_from_filings(
+    filings: Sequence[MvaFiling],
+    naering: naering_module.Naering,
+    setup: naering_module.Naeringer,
+) -> dict[tuple[int, int], MvaFiling]:
+    matching = [
+        f
+        for f in filings
+        if f.period_type == naering.period_type.value
+        and (not setup.is_split or f.category == naering.category.value)
+    ]
+    closing: dict[tuple[int, int], MvaFiling] = {}
+    for key in {(f.year, f.period_index) for f in matching}:
+        mine = mva_service.standing([f for f in matching if (f.year, f.period_index) == key])
+        found = next((f for f in mine if FilingStatus(f.status).is_filed), None)
+        found = found or mva_service.standing_elsewhere(mine)
+        if found is not None:
+            closing[key] = found
+    return closing
+
+
+async def for_companies(
+    db: AsyncSession, companies: Sequence[Company], today: date
+) -> dict[int, Frister]:
+    """Compute deadlines for many companies in a constant number of SQL queries.
+
+    Shares the exact MVA and yearly rules with :func:`for_company`, so the
+    multi-client overview (/klienter/) and each company's own /frister/ page
+    always agree.
+    """
+    if not companies:
+        return {}
+    company_ids = [company.id for company in companies]
+    by_id = {company.id: company for company in companies}
+
+    raw_snapshots = list(
+        await db.scalars(
+            select(CompanyRegisterSnapshot).where(
+                CompanyRegisterSnapshot.company_id.in_(company_ids)
+            )
+        )
+    )
+    # Ignore stale snapshots captured under a previous orgnr (matching
+    # ledger_service.get_register_snapshot).
+    snapshots: dict[int, CompanyRegisterSnapshot] = {
+        snap.company_id: snap
+        for snap in raw_snapshots
+        if snap.orgnr == by_id[snap.company_id].orgnr
+    }
+
+    books_start_rows = (
+        await db.execute(
+            select(FinancialYear.company_id, func.min(FinancialYear.start_date))
+            .where(FinancialYear.company_id.in_(company_ids))
+            .group_by(FinancialYear.company_id)
+        )
+    ).all()
+    books_starts: dict[int, date | None] = {int(cid): start for cid, start in books_start_rows}
+
     years = list(range((today - WINDOW).year - 1, (today + WINDOW).year + 1))
+
+    vat_ids = [company.id for company in companies if company.vat_registered]
+    second_by_company: dict[int, MvaSecondNaering] = {}
+    mva_filings_by_company: dict[int, list[MvaFiling]] = {}
+    if vat_ids:
+        for row in await db.scalars(
+            select(MvaSecondNaering).where(MvaSecondNaering.company_id.in_(vat_ids))
+        ):
+            second_by_company[row.company_id] = row
+        for filing in await db.scalars(
+            select(MvaFiling)
+            .where(MvaFiling.company_id.in_(vat_ids), MvaFiling.year.in_(years))
+            .order_by(MvaFiling.id.desc())
+        ):
+            mva_filings_by_company.setdefault(filing.company_id, []).append(filing)
+
+    yearly_ids = [
+        company.id for company in companies if rules.covers_yearly(company.organisation_form)
+    ]
+    filed_skatt: dict[int, set[int]] = {}
+    filed_aksjonaer: dict[int, set[int]] = {}
+    filed_aarsregnskap: dict[int, set[int]] = {}
+    if yearly_ids:
+        for cid, yr in (
+            await db.execute(
+                select(SkattemeldingFiling.company_id, SkattemeldingFiling.year).where(
+                    SkattemeldingFiling.company_id.in_(yearly_ids),
+                    SkattemeldingFiling.status.in_(_FILED_SKATTEMELDING),
+                )
+            )
+        ).all():
+            filed_skatt.setdefault(int(cid), set()).add(int(yr))
+        for cid, yr in (
+            await db.execute(
+                select(AksjonaerFiling.company_id, AksjonaerFiling.year).where(
+                    AksjonaerFiling.company_id.in_(yearly_ids),
+                    AksjonaerFiling.status.in_(_FILED_AKSJONAER),
+                )
+            )
+        ).all():
+            filed_aksjonaer.setdefault(int(cid), set()).add(int(yr))
+        for cid, yr in (
+            await db.execute(
+                select(AarsregnskapFiling.company_id, AarsregnskapFiling.year).where(
+                    AarsregnskapFiling.company_id.in_(yearly_ids),
+                    AarsregnskapFiling.status.in_(_FILED_AARSREGNSKAP),
+                )
+            )
+        ).all():
+            filed_aarsregnskap.setdefault(int(cid), set()).add(int(yr))
+
+    result: dict[int, Frister] = {}
+    for company in companies:
+        snapshot = snapshots.get(company.id)
+        found: list[Frist] = []
+        if company.vat_registered:
+            setup = _naeringer_without_accounts(company, second_by_company.get(company.id))
+            found.extend(
+                _mva_from_loaded(
+                    company,
+                    today,
+                    books_starts.get(company.id),
+                    setup,
+                    mva_filings_by_company.get(company.id, ()),
+                    years,
+                )
+            )
+        found.extend(
+            _yearly_from_loaded(
+                company,
+                today,
+                snapshot,
+                filed_skatt.get(company.id, set()),
+                filed_aksjonaer.get(company.id, set()),
+                filed_aarsregnskap.get(company.id, set()),
+            )
+        )
+        found.sort(key=lambda f: (f.deadline, f.label))
+        result[company.id] = Frister(
+            today=today,
+            until=today + WINDOW,
+            covers_yearly=rules.covers_yearly(company.organisation_form),
+            register_checked_at=snapshot.fetched_at if snapshot is not None else None,
+            wound_up_on=company.wound_up_on,
+            frister=found,
+        )
+    return result
+
+
+def _mva_from_loaded(
+    company: Company,
+    today: date,
+    books_start: date | None,
+    setup: naering_module.Naeringer,
+    filings: Sequence[MvaFiling],
+    years: Sequence[int],
+) -> list[Frist]:
     found: list[Frist] = []
     for naering in setup.all:
-        closing = await mva_service.closing_filings(db, company, naering, setup, years)
+        closing = _closing_from_filings(filings, naering, setup)
         for year in years:
             for termin in naering.terminer(year):
                 # Registered by the term's last day: the term registration
@@ -484,11 +652,13 @@ def _register_year(value: object) -> int | None:
     return int(value[:4])
 
 
-async def _yearly(
-    db: AsyncSession,
+def _yearly_from_loaded(
     company: Company,
     today: date,
     snapshot: CompanyRegisterSnapshot | None,
+    filed_skattemelding: set[int],
+    filed_aksjonaer: set[int],
+    filed_aarsregnskap: set[int],
 ) -> list[Frist]:
     if not rules.covers_yearly(company.organisation_form):
         return []
@@ -499,30 +669,6 @@ async def _yearly(
         unit.get("registered_on")
     )
     years = range((today - WINDOW).year - 1, (today + WINDOW).year + 1)
-    filed_skattemelding = set(
-        await db.scalars(
-            select(SkattemeldingFiling.year).where(
-                SkattemeldingFiling.company_id == company.id,
-                SkattemeldingFiling.status.in_(_FILED_SKATTEMELDING),
-            )
-        )
-    )
-    filed_aksjonaer = set(
-        await db.scalars(
-            select(AksjonaerFiling.year).where(
-                AksjonaerFiling.company_id == company.id,
-                AksjonaerFiling.status.in_(_FILED_AKSJONAER),
-            )
-        )
-    )
-    filed_aarsregnskap = set(
-        await db.scalars(
-            select(AarsregnskapFiling.year).where(
-                AarsregnskapFiling.company_id == company.id,
-                AarsregnskapFiling.status.in_(_FILED_AARSREGNSKAP),
-            )
-        )
-    )
     last_accounts = _register_year(unit.get("last_submitted_annual_accounts"))
     asked_on = snapshot.fetched_at.date() if snapshot is not None else None
 

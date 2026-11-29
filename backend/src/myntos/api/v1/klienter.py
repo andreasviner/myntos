@@ -1,0 +1,135 @@
+"""Multi-client overview endpoint for accountants, auditors, and multi-company owners.
+
+User-level and cross-company by design: it lists only the active companies where
+the signed-in person holds a :class:`~myntos.domain.identity.models.CompanyMembership`.
+It therefore declares no agent-key scope: an agent key is strictly bound to one
+company and may never see or enumerate any other set of books
+(docs/company-isolation.md, docs/agents-and-api.md rule 4).
+"""
+
+from __future__ import annotations
+
+from datetime import date
+
+from fastapi import APIRouter, Query
+from pydantic import BaseModel
+
+from myntos.api.deps import CurrentUser, DbSession
+from myntos.domain.klienter import service as klienter_service
+
+router = APIRouter(tags=["klienter"])
+
+
+class ClientDeadlineResponse(BaseModel):
+    title: str
+    due_date: date
+    overdue: bool
+    kind: str
+
+
+class ClientOverviewRowResponse(BaseModel):
+    company_id: int
+    name: str
+    orgnr: str
+    organisation_form: str | None
+    role: str
+    verified: bool
+    system_user_approved: bool
+    next_deadline: ClientDeadlineResponse | None
+    overdue_deadlines_count: int
+    unbooked_incoming_count: int
+    open_receivables_count: int
+    overdue_receivables_count: int
+    open_payables_count: int
+    overdue_payables_count: int
+    last_voucher_date: date | None
+    locked_through: str | None
+
+
+class ClientOverviewSummaryResponse(BaseModel):
+    company_count: int
+    overdue_deadlines_total: int
+    unbooked_incoming_total: int
+    unverified_companies_count: int
+    open_receivables_total: int
+    overdue_receivables_total: int
+    open_payables_total: int
+    overdue_payables_total: int
+
+
+class ClientOverviewResponse(BaseModel):
+    today: date
+    summary: ClientOverviewSummaryResponse
+    clients: list[ClientOverviewRowResponse]
+
+
+@router.get("/klienter")
+async def list_clients(
+    user: CurrentUser,
+    db: DbSession,
+    sok: str | None = Query(
+        default=None,
+        max_length=120,
+        description="Optional filter on company name, orgnr, or organisation form.",
+    ),
+) -> ClientOverviewResponse:
+    """Multi-client portfolio overview («Klientoversikt» on /klienter/).
+
+    Returns one operational summary row per open company where the signed-in
+    user holds an active ``CompanyMembership``, including role, Altinn
+    verification and systembruker status, nearest statutory deadline, overdue
+    deadline count, unbooked incoming documents (Peppol EHF and email), open
+    and overdue customer receivables and supplier payables, latest posted
+    voucher date, and latest locked period month in the current year.
+
+    Pass ``?sok=`` to narrow the list (and its ``summary`` totals) by name,
+    organisation number, or organisation form. Closed companies and companies
+    belonging to other users are never included.
+
+    Requires a human login session. Agent keys are strictly scoped to one
+    company and always receive 403 ``not_for_agent_keys`` here.
+    """
+    overview = await klienter_service.overview_for_user(db, user_id=user.id, search=sok)
+    return ClientOverviewResponse(
+        today=overview.today,
+        summary=ClientOverviewSummaryResponse(
+            company_count=overview.summary.company_count,
+            overdue_deadlines_total=overview.summary.overdue_deadlines_total,
+            unbooked_incoming_total=overview.summary.unbooked_incoming_total,
+            unverified_companies_count=overview.summary.unverified_companies_count,
+            open_receivables_total=overview.summary.open_receivables_total,
+            overdue_receivables_total=overview.summary.overdue_receivables_total,
+            open_payables_total=overview.summary.open_payables_total,
+            overdue_payables_total=overview.summary.overdue_payables_total,
+        ),
+        clients=[
+            ClientOverviewRowResponse(
+                company_id=row.company_id,
+                name=row.name,
+                orgnr=row.orgnr,
+                organisation_form=row.organisation_form,
+                role=row.role.value,
+                verified=row.verified,
+                system_user_approved=row.system_user_approved,
+                next_deadline=(
+                    ClientDeadlineResponse(
+                        title=row.next_deadline.title,
+                        due_date=row.next_deadline.due_date,
+                        overdue=row.next_deadline.overdue,
+                        kind=row.next_deadline.kind,
+                    )
+                    if row.next_deadline is not None
+                    else None
+                ),
+                overdue_deadlines_count=row.overdue_deadlines_count,
+                unbooked_incoming_count=row.unbooked_incoming_count,
+                open_receivables_count=row.open_receivables_count,
+                overdue_receivables_count=row.overdue_receivables_count,
+                open_payables_count=row.open_payables_count,
+                overdue_payables_count=row.overdue_payables_count,
+                last_voucher_date=row.last_voucher_date,
+                locked_through=row.locked_through,
+            )
+            for row in overview.clients
+        ],
+    )

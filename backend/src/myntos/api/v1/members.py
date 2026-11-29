@@ -162,8 +162,9 @@ async def list_members(context: CurrentCompany, db: DbSession) -> list[MemberRes
     («Eier», everything, the subscription included), ``admin``
     («Administrator», also who has access, the company's details, the
     kontoplan and closing a year), ``member`` («Medlem», enters the
-    bookkeeping) or ``viewer`` («Leser», reads only). Access is per
-    company, so somebody who keeps another set of books in the same account
+    bookkeeping), ``viewer`` («Leser», reads only) or ``revisor``
+    («Revisor», read-only audit access without agent key creation). Access is
+    per company, so somebody who keeps another set of books in the same account
     is not listed here and cannot open these. ``is_self`` marks the caller.
 
     ``government_linked`` says whether the person has proved who they are
@@ -365,8 +366,8 @@ async def change_member_role(
     """Change what somebody may do in these books: the role in the member list.
 
     ``role`` is ``owner`` («Eier»), ``admin`` («Administrator»), ``member``
-    («Medlem») or ``viewer`` («Leser»); the member list
-    (``GET /api/v1/companies/{company_id}/members``) says what each may do.
+    («Medlem»), ``viewer`` («Leser») or ``revisor`` («Revisor»); the member
+    list (``GET /api/v1/companies/{company_id}/members``) says what each may do.
     It holds from the person's next request, and for their keys with it:
     a key never does more than its person's role allows on that request, so
     a role taken away needs no agent key stopped. An integration key does

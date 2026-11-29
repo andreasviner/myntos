@@ -66,6 +66,10 @@ ROLE_WORDS: dict[OrganizationRole, tuple[str, str]] = {
     OrganizationRole.ADMIN: ("administrator", "kan føre regnskap og styre selskaper og medlemmer"),
     OrganizationRole.MEMBER: ("medlem", "kan føre bilag og lage fakturaer"),
     OrganizationRole.VIEWER: ("leser", "kan se regnskapet, men ikke endre noe"),
+    OrganizationRole.REVISOR: (
+        "revisor",
+        "kan gjennomgå regnskapet, eksportere SAF-T og lese hendelsesloggen, men ikke endre noe",
+    ),
 }
 
 # The greys the message is built from, written out because an email has no

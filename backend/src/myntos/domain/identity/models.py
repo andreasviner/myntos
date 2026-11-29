@@ -101,6 +101,7 @@ class OrganizationRole(enum.StrEnum):
     ADMIN = "admin"
     MEMBER = "member"
     VIEWER = "viewer"
+    REVISOR = "revisor"
 
 
 class IdentityProvider(enum.StrEnum):

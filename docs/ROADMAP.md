@@ -169,10 +169,13 @@ registration and access, which cannot be done from a repository.
             with strict UUID validation, `party` ownership checks, detail view
             for transmissions/attachments, and deep-links to Altinn Arbeidsflate.
             The same work as the Dialogporten item under «Continuous»
-      - [ ] **The regnskapsfører's client list from Altinn**
-            (`altinn:clientdelegations/myclients.read`, on production ID-porten
-            `7af0f9b3` since 2026-11-21), FEATURES.md 23 and the
-            regnskapsfører item in Phase 5
+      - [x] **The regnskapsfører's client list from Altinn** (**built 2026-11-29**,
+            `integrations/altinn/client_delegations.py`,
+            `GET /api/v1/skatt/altinn/klienter`, `/klienter/`):
+            `altinn:clientdelegations/myclients.read` (on production ID-porten
+            `7af0f9b3` since 2026-11-21), paired with the read-only `revisor`
+            role (`domain/identity/access.py`) and multi-client overview
+            (`GET /api/v1/klienter`, `domain/klienter/service.py`), FEATURES.md 23
       - [ ] **RF-1321**, payments to sole traders: granted, not ranked. Find
             out whether the duty falls on Myntos's customers before building it
 - [x] Altinn test platform: the Maskinporten-to-Altinn token exchange against

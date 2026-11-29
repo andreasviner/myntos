@@ -1,30 +1,32 @@
 ---
 title: Roles and what each may do
-description: The four roles a person can hold in a company's books in Myntos (Leser, Medlem, Administrator, Eier), what each may do, and the rules about owners. Use when someone asks which role to give a colleague or accountant, why they cannot see a button, or what their own role allows.
+description: The five roles a person can hold in a company's books in Myntos (Revisor, Leser, Medlem, Administrator, Eier), what each may do, and the rules about owners. Use when someone asks which role to give a colleague, accountant or auditor, why they cannot see a button, or what their own role allows.
 pages: /organisasjon/
 skill: myntos-selskap
 ---
 
 # Roles and what each may do
 
-Every person with access to a company's books holds one of four roles in
+Every person with access to a company's books holds one of five roles in
 that company. The role decides what they see and can do: a button the role
 does not allow is simply not shown, so a missing button is usually a role,
 not a fault. A role belongs to one company: the same person can be «Eier» of
-their own books and «Leser» in a client's.
+their own books and «Revisor» or «Leser» in a client's.
 
 ## They might ask
 
 - «Hvilken rolle bør regnskapsføreren min ha?»
+- «Hvilken rolle bør revisor ha?»
 - «Hva er forskjellen på Medlem og Administrator i Myntos?»
 - «Hvorfor ser jeg ikke knappen?»
-- "What can a Leser do in Myntos?"
+- "What can a Revisor or Leser do in Myntos?"
 
 ## The roles
 
 | Role | As the invitation form describes it | May do |
 | --- | --- | --- |
-| «Leser» | «Leser: ser regnskapet, kan ikke føre» | Read everything: the books, the invoices, the company page and its member list. Cannot register or change anything. Suits an auditor or a board member who only wants to look |
+| «Revisor» | «Revisor: kan gjennomgå regnskapet, eksportere SAF-T og lese hendelsesloggen, men ikke endre noe» | Dedicated read-only auditor role. Read everything in the books: vouchers, bilag, reports, statutory specifications, SAF-T export, complete archive export, period locks, filings, deadlines, member list and the event log («Hendelseslogg»). Cannot post, edit, approve, manage company or members, view pending invitations or create AI agent keys |
+| «Leser» | «Leser: ser regnskapet, kan ikke føre» | Read everything: the books, the invoices, the company page and its member list. Cannot register or change anything, but may create a read-only AI agent key when keys are enabled on the company. Suits a board member or stakeholder who only wants to look |
 | «Medlem» | «Medlem: kan føre bilag» | Everything a Leser may, and keep the books: register payments and bilag, make and issue invoices, add customers and suppliers, work with bank statements, prepare the VAT return. Suits a bookkeeper |
 | «Administrator» | «Administrator: kan også styre selskaper og medlemmer» | Everything a Medlem may, and decide about the company: its details, bank accounts and VAT registration, confirming it with ID-porten, fetching it from Enhetsregisteret, the chart of accounts (kontoplan), the VAT period settings, closing and reopening a financial year, the company's KI switch, what the company shares with Myntos; and decide about access: invite, change roles, remove members, handle pending invitations |
 | «Eier» | «Eier: kan alt, inkludert abonnement» | Everything an Administrator may, and the subscription when there is one to manage. The only role that can make someone else «Eier», or change or remove another «Eier» |

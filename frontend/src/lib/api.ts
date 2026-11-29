@@ -8420,3 +8420,66 @@ export const getAltinnDialog = (companyId: number, dialogId: string): Promise<Di
   request<DialogDetail>(
     `/api/v1/companies/${companyId}/altinn/dialoger/${encodeURIComponent(dialogId)}`,
   );
+
+// --- Multi-client overview and Altinn client delegations ---------------------------
+
+export interface ClientDeadline {
+  title: string;
+  due_date: string;
+  overdue: boolean;
+  kind: string;
+}
+
+export interface ClientOverviewRow {
+  company_id: number;
+  name: string;
+  orgnr: string;
+  organisation_form: string | null;
+  role: string;
+  verified: boolean;
+  system_user_approved: boolean;
+  next_deadline: ClientDeadline | null;
+  overdue_deadlines_count: number;
+  unbooked_incoming_count: number;
+  open_receivables_count: number;
+  overdue_receivables_count: number;
+  open_payables_count: number;
+  overdue_payables_count: number;
+  last_voucher_date: string | null;
+  locked_through: string | null;
+}
+
+export interface ClientOverviewSummary {
+  company_count: number;
+  overdue_deadlines_total: number;
+  unbooked_incoming_total: number;
+  unverified_companies_count: number;
+  open_receivables_total: number;
+  overdue_receivables_total: number;
+  open_payables_total: number;
+  overdue_payables_total: number;
+}
+
+export interface ClientOverview {
+  today: string;
+  summary: ClientOverviewSummary;
+  clients: ClientOverviewRow[];
+}
+
+export const getClientOverview = (sok?: string): Promise<ClientOverview> =>
+  request<ClientOverview>(`/api/v1/klienter${queryString({ sok })}`);
+
+export interface AltinnDelegatedClient {
+  orgnr: string;
+  name: string;
+  unit_type: string | null;
+  provider_name: string | null;
+  provider_orgnr: string | null;
+  access_packages: string[];
+  roles: string[];
+  already_in_myntos: boolean;
+  company_id: number | null;
+}
+
+export const listAltinnClients = (): Promise<AltinnDelegatedClient[]> =>
+  request<AltinnDelegatedClient[]>('/api/v1/skatt/altinn/klienter');

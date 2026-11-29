@@ -400,9 +400,10 @@ async def create_agent_key(
     BankID (409 ``bankid_account``), until BankID says its terms allow it.
 
     The caller is mailed, so a key made with a stolen session does not go
-    unnoticed.
+    unnoticed. Requires ``agent_key:create`` (403 ``permission_denied`` for
+    ``revisor``, whose access is read-only audit inspection without agent keys).
     """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
+    require_permission(context.membership.role, Permission.AGENT_KEY_CREATE)
     scopes = agent_keys.parse_scopes(payload.scopes)
     issued = await agent_keys.issue_key(
         db,

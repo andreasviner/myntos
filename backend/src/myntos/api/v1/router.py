@@ -24,6 +24,7 @@ from myntos.api.v1 import (
     health,
     integration_keys,
     ki,
+    klienter,
     kontoplan,
     landbruk,
     landbruk_arsoppgjor,
@@ -59,6 +60,7 @@ api_router.include_router(organizations.router)
 # Before companies: /companies/slettede must not be read as /companies/{company_id}.
 api_router.include_router(sletting.router)
 api_router.include_router(companies.router)
+api_router.include_router(klienter.router)
 api_router.include_router(members.router)
 api_router.include_router(parties.router)
 api_router.include_router(cashflow.router)

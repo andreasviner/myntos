@@ -1,0 +1,912 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+---
+
+{/*
+  Klientoversikt for regnskapsførere, revisorer og eiere med flere selskaper.
+
+  Siden viser bare selskaper der den innloggede brukeren har en aktiv tilgang i
+  Myntos, og lar brukeren bytte aktivt selskap med ett klikk til oversikten,
+  fristene eller mottatte bilag. Nederst kan regnskapsfører eller revisor hente
+  klienter delegert i Altinn 3 (klientdelegering) og opprette manglende selskaper
+  i Myntos uten å skrive organisasjonsnummeret for hånd.
+*/}
+<BaseLayout
+  title="Klientoversikt | Myntos"
+  description="Samlet oversikt over alle selskaper du har tilgang til i Myntos, med frister, mottatte bilag og klienthenting fra Altinn."
+  width="wide"
+>
+  <div class="klienter">
+    <header class="klienter-head">
+      <div>
+        <p class="eyebrow">Regnskapsfører og revisor</p>
+        <h1>Klientoversikt</h1>
+        <p class="klienter-ingress">
+          Samlet oversikt over alle selskaper du har tilgang til i Myntos, med neste frist,
+          ubokførte mottatte bilag, åpne poster og periodelås.
+        </p>
+      </div>
+      <div class="klienter-head-handlinger">
+        <a class="btn btn-primary" href="/nytt-selskap/" id="legg-til-selskap" hidden>
+          Legg til selskap
+        </a>
+      </div>
+    </header>
+
+    <p class="status" id="side-status" hidden></p>
+    <div class="empty" id="laster">Henter klientoversikten …</div>
+
+    <div id="klienter-visning" hidden>
+      {/* 1. Nøkkeltall på tvers av alle klienter */}
+      <section class="klienter-fliser" aria-label="Oppsummering">
+        <article class="card klienter-flis">
+          <p class="klienter-flis-etikett">Antall selskaper</p>
+          <p class="klienter-flis-tall" id="flis-selskaper">0</p>
+        </article>
+        <article class="card klienter-flis" id="flis-frister-kort">
+          <p class="klienter-flis-etikett">Forfalte frister</p>
+          <p class="klienter-flis-tall" id="flis-forfalte">0</p>
+        </article>
+        <article class="card klienter-flis" id="flis-mottatt-kort">
+          <p class="klienter-flis-etikett">Ubokførte mottatte bilag</p>
+          <p class="klienter-flis-tall" id="flis-ubokforte">0</p>
+        </article>
+        <article class="card klienter-flis" id="flis-uverifiserte-kort">
+          <p class="klienter-flis-etikett">Ikke-verifiserte selskaper</p>
+          <p class="klienter-flis-tall" id="flis-uverifiserte">0</p>
+        </article>
+      </section>
+
+      {/* 2. Søk, hurtigfiltre og sortering */}
+      <section class="card klienter-verktoy" aria-label="Søk og filtrering">
+        <div class="klienter-verktoy-rad">
+          <label class="field klienter-sok">
+            <span>Søk etter selskap eller organisasjonsnummer</span>
+            <input
+              type="search"
+              id="klient-sok"
+              placeholder="Søk på navn, orgnr, selskapsform eller rolle …"
+              autocomplete="off"
+            />
+          </label>
+          <label class="field klienter-sort">
+            <span>Sortering</span>
+            <select id="klient-sort">
+              <option value="hast">Haster mest</option>
+              <option value="navn">Navn (A til Å)</option>
+              <option value="forfalte">Flest forfalte frister</option>
+              <option value="ubokforte">Flest ubokførte bilag</option>
+              <option value="sist_bilag">Nyeste bilag</option>
+            </select>
+          </label>
+        </div>
+        <div class="klienter-filtre" role="group" aria-label="Hurtigfiltre">
+          <button type="button" class="klienter-pille" data-filter="alle" aria-pressed="true">
+            Alle
+          </button>
+          <button
+            type="button"
+            class="klienter-pille"
+            data-filter="forfalte_frister"
+            aria-pressed="false"
+          >
+            Forfalte frister
+          </button>
+          <button type="button" class="klienter-pille" data-filter="ubokforte" aria-pressed="false">
+            Ubokførte bilag
+          </button>
+          <button type="button" class="klienter-pille" data-filter="revisor" aria-pressed="false">
+            Revisor-tilgang
+          </button>
+        </div>
+      </section>
+
+      {/* 3. Klienttabell */}
+      <section class="card klienter-tabell-kort" aria-label="Selskaper du har tilgang til">
+        <div class="klienter-tabell-topp">
+          <h2>Selskaper</h2>
+          <p class="klienter-antall" id="klient-antall"></p>
+        </div>
+
+        <div class="table-scroll" id="klient-tabell-wrap" hidden>
+          <table class="data klienter-tabell">
+            <thead>
+              <tr>
+                <th>Selskap</th>
+                <th>Rolle</th>
+                <th>Neste frist</th>
+                <th>Mottatt</th>
+                <th>Åpne poster</th>
+                <th>Siste bilag og lås</th>
+                <th>Handling</th>
+              </tr>
+            </thead>
+            <tbody id="klient-rader"></tbody>
+          </table>
+        </div>
+
+        <p class="empty" id="klient-tom" hidden>
+          Ingen selskaper matcher filteret.
+        </p>
+        <div class="klienter-ingen" id="klient-ingen" hidden>
+          <p class="empty">Du har ingen selskaper i Myntos ennå.</p>
+          <a class="btn btn-primary" href="/nytt-selskap/" id="tom-opprett" hidden>
+            Sett opp første selskap
+          </a>
+        </div>
+      </section>
+
+      {/* 4. Hent klienter fra Altinn 3 klientdelegering */}
+      <section class="card klienter-altinn" id="altinn-klienter-kort">
+        <div class="klienter-altinn-topp">
+          <div>
+            <h2>Hent klienter fra Altinn</h2>
+            <p class="card-hint" id="altinn-intro">
+              Hent klienter som er delegert til deg i Altinn 3 (klientdelegering), og opprett
+              manglende selskaper i Myntos med ferdig utfylt organisasjonsnummer.
+            </p>
+          </div>
+          <div class="klienter-altinn-knapper">
+            <a class="btn btn-primary" id="altinn-login" href="#" hidden>
+              Logg inn med ID-porten
+            </a>
+            <button type="button" class="btn btn-primary" id="altinn-hent" hidden>
+              Hent klienter fra Altinn
+            </button>
+            <a class="btn btn-ghost btn-small" id="altinn-relogin" href="#" hidden>
+              Logg inn med ID-porten på nytt
+            </a>
+          </div>
+        </div>
+
+        <p class="status" id="altinn-status" hidden></p>
+        <p class="notice" id="altinn-ikke-konfigurert" hidden>
+          Innlogging med ID-porten er ikke slått på i denne Myntos-installasjonen, så klientlisten
+          fra Altinn kan ikke hentes her.
+        </p>
+
+        <div class="table-scroll" id="altinn-tabell-wrap" hidden>
+          <table class="data klienter-altinn-tabell">
+            <thead>
+              <tr>
+                <th>Klient i Altinn</th>
+                <th>Delegert tilgang</th>
+                <th>Status i Myntos</th>
+                <th>Handling</th>
+              </tr>
+            </thead>
+            <tbody id="altinn-rader"></tbody>
+          </table>
+        </div>
+        <p class="empty" id="altinn-tom" hidden>
+          Altinn returnerte ingen delegerte klientorganisasjoner for innloggingen din.
+        </p>
+      </section>
+    </div>
+  </div>
+</BaseLayout>
+
+{/* `is:global` avgrenset under `.klienter`, fordi tabellradene bygges med
+    `document.createElement` og ikke får Astros scoped-attributt. */}
+<style is:global>
+  .klienter {
+    display: grid;
+    gap: 1.25rem;
+  }
+
+  .klienter-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 1rem;
+  }
+  .klienter-head h1 {
+    margin: 0.25rem 0 0.45rem;
+    font-size: clamp(1.6rem, 1.2rem + 1.6vw, 2.2rem);
+  }
+  .klienter-ingress {
+    margin: 0;
+    color: var(--muted);
+    max-width: 44rem;
+  }
+  .klienter-head-handlinger {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+
+  /* --- Oppsummeringsfliser ------------------------------------------------ */
+
+  .klienter-fliser {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+    gap: 0.85rem;
+  }
+  .klienter-flis {
+    display: grid;
+    gap: 0.25rem;
+    padding: 1rem 1.1rem;
+  }
+  .klienter-flis-etikett {
+    margin: 0;
+    font-size: 0.82rem;
+    color: var(--muted);
+  }
+  .klienter-flis-tall {
+    margin: 0;
+    font-size: 1.75rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: var(--fg-strong);
+    line-height: 1.15;
+  }
+  .klienter-flis[data-tone='fare'] {
+    border-color: var(--danger-line);
+    background: var(--danger-bg);
+  }
+  .klienter-flis[data-tone='fare'] .klienter-flis-tall {
+    color: var(--danger);
+  }
+  .klienter-flis[data-tone='varsel'] {
+    border-color: color-mix(in srgb, var(--gold) 35%, var(--border));
+    background: var(--gold-soft);
+  }
+  .klienter-flis[data-tone='varsel'] .klienter-flis-tall {
+    color: var(--gold);
+  }
+
+  /* --- Søk, filterpiller og sortering ------------------------------------- */
+
+  .klienter-verktoy {
+    display: grid;
+    gap: 0.85rem;
+  }
+  .klienter-verktoy-rad {
+    display: grid;
+    grid-template-columns: minmax(14rem, 1fr) minmax(12rem, 16rem);
+    gap: 0.85rem;
+    align-items: end;
+  }
+  @media (max-width: 640px) {
+    .klienter-verktoy-rad {
+      grid-template-columns: 1fr;
+    }
+  }
+  .klienter-filtre {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+  }
+  .klienter-pille {
+    appearance: none;
+    border: 1px solid var(--border-strong);
+    background: var(--surface);
+    color: var(--fg);
+    border-radius: 999px;
+    padding: 0.35rem 0.8rem;
+    font: inherit;
+    font-size: 0.86rem;
+    font-weight: 550;
+    cursor: pointer;
+    transition:
+      background-color 120ms ease,
+      border-color 120ms ease,
+      color 120ms ease;
+  }
+  .klienter-pille:hover {
+    border-color: var(--accent);
+    background: var(--surface-2);
+  }
+  .klienter-pille[aria-pressed='true'] {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-fg);
+  }
+
+  /* --- Klienttabellen ----------------------------------------------------- */
+
+  .klienter-tabell-kort {
+    display: grid;
+    gap: 0.85rem;
+  }
+  .klienter-tabell-topp {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.5rem;
+  }
+  .klienter-tabell-topp h2,
+  .klienter-altinn h2 {
+    margin: 0;
+    font-size: 1.1rem;
+  }
+  .klienter-antall {
+    margin: 0;
+    font-size: 0.85rem;
+    color: var(--muted);
+  }
+  .klienter-tabell td,
+  .klienter-altinn-tabell td {
+    vertical-align: top;
+  }
+
+  .klient-navn {
+    font-weight: 650;
+    color: var(--fg-strong);
+    display: block;
+  }
+  .klient-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem 0.5rem;
+    margin-top: 0.2rem;
+    font-size: 0.82rem;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .klient-merke {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.1rem 0.48rem;
+    border-radius: 999px;
+    font-size: 0.74rem;
+    font-weight: 600;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .klient-merke[data-tone='ok'] {
+    background: var(--accent-soft);
+    border-color: var(--accent-line);
+    color: var(--accent);
+  }
+  .klient-merke[data-tone='varsel'] {
+    background: var(--gold-soft);
+    border-color: color-mix(in srgb, var(--gold) 35%, var(--border));
+    color: var(--gold);
+  }
+  .klient-merke[data-tone='fare'] {
+    background: var(--danger-bg);
+    border-color: var(--danger-line);
+    color: var(--danger);
+  }
+  .klient-merke[data-tone='revisor'] {
+    background: var(--surface-3);
+    border-color: var(--border-strong);
+    color: var(--fg-strong);
+  }
+
+  .klient-frist-tittel {
+    display: block;
+    font-weight: 550;
+    color: var(--fg-strong);
+  }
+  .klient-frist-dato {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem;
+    margin-top: 0.15rem;
+    font-size: 0.82rem;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .klient-under {
+    display: block;
+    margin-top: 0.15rem;
+    font-size: 0.82rem;
+    color: var(--muted);
+  }
+  .klient-tall {
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+    color: var(--fg-strong);
+  }
+  .klient-handlinger {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+  }
+  .klienter-ingen {
+    display: grid;
+    justify-items: start;
+    gap: 0.75rem;
+  }
+
+  /* --- Altinn-klienter ---------------------------------------------------- */
+
+  .klienter-altinn {
+    display: grid;
+    gap: 0.9rem;
+  }
+  .klienter-altinn-topp {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.85rem;
+  }
+  .klienter-altinn-topp .card-hint {
+    margin: 0.3rem 0 0;
+    max-width: 44rem;
+  }
+  .klienter-altinn-knapper {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    align-items: center;
+  }
+</style>
+
+<script>
+  import {
+    ApiError,
+    getClientOverview,
+    getGovernmentLoginStatus,
+    governmentLoginStartUrl,
+    listAltinnClients,
+    type AltinnDelegatedClient,
+    type ClientOverviewRow,
+    type Company,
+  } from '../lib/api';
+  import { loadCompanies } from '../lib/company';
+  import { el, setStatus, show } from '../lib/dom';
+  import { isoDate, orgnummer } from '../lib/format';
+  import {
+    filterClients,
+    formatDelegatedAccess,
+    formatOpenItems,
+    formatPeriodLock,
+    newCompanyUrlFor,
+    roleLabel,
+    sortClients,
+    summarizeClients,
+    type ClientFilter,
+    type ClientSort,
+  } from '../lib/klienter';
+  import { CALLBACK_ERRORS } from '../lib/providers';
+  import { loadSession, redirectToLogin, setActiveCompany } from '../lib/session';
+
+  const sideStatus = el<HTMLParagraphElement>('#side-status');
+  const laster = el<HTMLDivElement>('#laster');
+  const visning = el<HTMLDivElement>('#klienter-visning');
+
+  const sokInput = el<HTMLInputElement>('#klient-sok');
+  const sortSelect = el<HTMLSelectElement>('#klient-sort');
+  const filterButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-filter]'));
+
+  const tabellWrap = el<HTMLDivElement>('#klient-tabell-wrap');
+  const raderBody = el<HTMLTableSectionElement>('#klient-rader');
+  const antallTekst = el<HTMLParagraphElement>('#klient-antall');
+  const tomTekst = el<HTMLParagraphElement>('#klient-tom');
+  const ingenBoks = el<HTMLDivElement>('#klient-ingen');
+
+  const altinnLogin = el<HTMLAnchorElement>('#altinn-login');
+  const altinnRelogin = el<HTMLAnchorElement>('#altinn-relogin');
+  const altinnHent = el<HTMLButtonElement>('#altinn-hent');
+  const altinnStatus = el<HTMLParagraphElement>('#altinn-status');
+  const altinnIkkeKonfigurert = el<HTMLParagraphElement>('#altinn-ikke-konfigurert');
+  const altinnTabellWrap = el<HTMLDivElement>('#altinn-tabell-wrap');
+  const altinnRader = el<HTMLTableSectionElement>('#altinn-rader');
+  const altinnTom = el<HTMLParagraphElement>('#altinn-tom');
+
+  let allClients: ClientOverviewRow[] = [];
+  let companiesById = new Map<number, Company>();
+  let activeFilter: ClientFilter = 'alle';
+  let activeSort: ClientSort = 'hast';
+  let canCreateCompanies = false;
+
+  /** Bytt aktivt selskap og åpne valgt side for klienten. */
+  async function apneKlient(companyId: number, path: string): Promise<void> {
+    let company = companiesById.get(companyId);
+    if (company === undefined) {
+      try {
+        const fresh = await loadCompanies(true);
+        companiesById = new Map(fresh.map((c) => [c.id, c]));
+        company = companiesById.get(companyId);
+      } catch {
+        // Hvis listen feiler, lar vi feilmeldingen vises under.
+      }
+    }
+    if (company === undefined) {
+      setStatus(sideStatus, 'Fant ikke selskapet på kontoen din. Last siden på nytt.');
+      return;
+    }
+    setActiveCompany(company);
+    window.location.href = path;
+  }
+
+  function lagMerke(text: string, tone?: 'ok' | 'varsel' | 'fare' | 'revisor'): HTMLSpanElement {
+    const span = document.createElement('span');
+    span.className = 'klient-merke';
+    if (tone !== undefined) span.dataset.tone = tone;
+    span.textContent = text;
+    return span;
+  }
+
+  function tegnOppsummering(rows: ClientOverviewRow[]): void {
+    const summary = summarizeClients(rows);
+    el('#flis-selskaper').textContent = String(summary.companyCount);
+    el('#flis-forfalte').textContent = String(summary.overdueDeadlinesTotal);
+    el('#flis-ubokforte').textContent = String(summary.unbookedIncomingTotal);
+    el('#flis-uverifiserte').textContent = String(summary.unverifiedCompaniesCount);
+
+    el('#flis-frister-kort').dataset.tone = summary.overdueDeadlinesTotal > 0 ? 'fare' : 'ok';
+    el('#flis-mottatt-kort').dataset.tone = summary.unbookedIncomingTotal > 0 ? 'varsel' : 'ok';
+    el('#flis-uverifiserte-kort').dataset.tone =
+      summary.unverifiedCompaniesCount > 0 ? 'varsel' : 'ok';
+  }
+
+  function tegnTabell(): void {
+    const filtered = sortClients(
+      filterClients(allClients, activeFilter, sokInput.value),
+      activeSort,
+    );
+
+    raderBody.replaceChildren();
+
+    if (allClients.length === 0) {
+      antallTekst.textContent = '0 selskaper';
+      show(tabellWrap, false);
+      show(tomTekst, false);
+      show(ingenBoks, true);
+      show(el('#tom-opprett'), canCreateCompanies);
+      return;
+    }
+
+    show(ingenBoks, false);
+    antallTekst.textContent =
+      filtered.length === allClients.length
+        ? `${allClients.length} ${allClients.length === 1 ? 'selskap' : 'selskaper'}`
+        : `Viser ${filtered.length} av ${allClients.length} selskaper`;
+
+    if (filtered.length === 0) {
+      show(tabellWrap, false);
+      show(tomTekst, true);
+      return;
+    }
+
+    show(tomTekst, false);
+    show(tabellWrap, true);
+
+    for (const row of filtered) {
+      const tr = document.createElement('tr');
+
+      // 1. Selskap + orgnr + statusmerker
+      const tdSelskap = document.createElement('td');
+      const navn = document.createElement('span');
+      navn.className = 'klient-navn';
+      navn.textContent = row.name;
+      const meta = document.createElement('div');
+      meta.className = 'klient-meta';
+      const orgTekst = document.createElement('span');
+      orgTekst.textContent =
+        row.organisation_form !== null
+          ? `${orgnummer(row.orgnr)} · ${row.organisation_form}`
+          : orgnummer(row.orgnr);
+      meta.append(orgTekst);
+      meta.append(
+        row.verified ? lagMerke('Bekreftet', 'ok') : lagMerke('Ikke bekreftet', 'varsel'),
+      );
+      if (row.system_user_approved) {
+        meta.append(lagMerke('Systembruker klar', 'ok'));
+      }
+      tdSelskap.append(navn, meta);
+
+      // 2. Rolle
+      const tdRolle = document.createElement('td');
+      tdRolle.append(
+        lagMerke(roleLabel(row.role), row.role === 'revisor' ? 'revisor' : undefined),
+      );
+
+      // 3. Neste frist
+      const tdFrist = document.createElement('td');
+      if (row.next_deadline === null) {
+        const ingen = document.createElement('span');
+        ingen.className = 'klient-under';
+        ingen.textContent = 'Ingen kommende frister';
+        tdFrist.append(ingen);
+      } else {
+        const tittel = document.createElement('span');
+        tittel.className = 'klient-frist-tittel';
+        tittel.textContent = row.next_deadline.title;
+        const datoRad = document.createElement('div');
+        datoRad.className = 'klient-frist-dato';
+        datoRad.append(isoDate(row.next_deadline.due_date));
+        if (row.overdue_deadlines_count > 0) {
+          datoRad.append(
+            lagMerke(
+              row.overdue_deadlines_count === 1
+                ? 'Over fristen'
+                : `${row.overdue_deadlines_count} over fristen`,
+              'fare',
+            ),
+          );
+        }
+        tdFrist.append(tittel, datoRad);
+      }
+
+      // 4. Ubokførte mottatte bilag
+      const tdMottatt = document.createElement('td');
+      if (row.unbooked_incoming_count > 0) {
+        tdMottatt.append(lagMerke(`${row.unbooked_incoming_count} ubokførte`, 'varsel'));
+      } else {
+        const nullTekst = document.createElement('span');
+        nullTekst.className = 'klient-under';
+        nullTekst.textContent = '0';
+        tdMottatt.append(nullTekst);
+      }
+
+      // 5. Åpne poster (kundefordringer og leverandørfakturaer)
+      const tdPoster = document.createElement('td');
+      const posterTekst = document.createElement('span');
+      posterTekst.className =
+        row.overdue_receivables_count > 0 || row.overdue_payables_count > 0
+          ? 'klient-tall'
+          : 'klient-under';
+      posterTekst.textContent = formatOpenItems(row);
+      tdPoster.append(posterTekst);
+
+      // 6. Siste bilag og periodelås
+      const tdAktivitet = document.createElement('td');
+      const siste = document.createElement('span');
+      siste.className = 'klient-tall';
+      siste.textContent =
+        row.last_voucher_date !== null ? isoDate(row.last_voucher_date) : 'Ingen bilag';
+      const laas = document.createElement('span');
+      laas.className = 'klient-under';
+      laas.textContent = `Lås: ${formatPeriodLock(row.locked_through)}`;
+      tdAktivitet.append(siste, laas);
+
+      // 7. Handlinger (ett klikk for å bytte selskap og åpne)
+      const tdHandling = document.createElement('td');
+      const knapper = document.createElement('div');
+      knapper.className = 'klient-handlinger';
+
+      const apne = document.createElement('button');
+      apne.type = 'button';
+      apne.className = 'btn btn-primary btn-small';
+      apne.textContent = 'Åpne';
+      apne.addEventListener('click', () => {
+        void apneKlient(row.company_id, '/');
+      });
+
+      const fristerKnapp = document.createElement('button');
+      fristerKnapp.type = 'button';
+      fristerKnapp.className = 'btn btn-ghost btn-small';
+      fristerKnapp.textContent = 'Frister';
+      fristerKnapp.addEventListener('click', () => {
+        void apneKlient(row.company_id, '/frister/');
+      });
+
+      const mottattKnapp = document.createElement('button');
+      mottattKnapp.type = 'button';
+      mottattKnapp.className = 'btn btn-ghost btn-small';
+      mottattKnapp.textContent = 'Mottatt';
+      mottattKnapp.addEventListener('click', () => {
+        void apneKlient(row.company_id, '/innkommende/');
+      });
+
+      knapper.append(apne, fristerKnapp, mottattKnapp);
+      tdHandling.append(knapper);
+
+      tr.append(tdSelskap, tdRolle, tdFrist, tdMottatt, tdPoster, tdAktivitet, tdHandling);
+      raderBody.append(tr);
+    }
+  }
+
+  // --- Altinn-klienter (klientdelegering) -----------------------------------------
+
+  function tegnAltinnKlienter(clients: AltinnDelegatedClient[]): void {
+    altinnRader.replaceChildren();
+    if (clients.length === 0) {
+      show(altinnTabellWrap, false);
+      show(altinnTom, true);
+      return;
+    }
+
+    show(altinnTom, false);
+    show(altinnTabellWrap, true);
+
+    for (const client of clients) {
+      const tr = document.createElement('tr');
+
+      const tdKlient = document.createElement('td');
+      const navn = document.createElement('span');
+      navn.className = 'klient-navn';
+      navn.textContent = client.name;
+      const meta = document.createElement('div');
+      meta.className = 'klient-meta';
+      const bits = [orgnummer(client.orgnr), client.unit_type].filter(
+        (v): v is string => typeof v === 'string' && v !== '',
+      );
+      meta.textContent = bits.join(' · ');
+      tdKlient.append(navn, meta);
+      if (client.provider_name !== null) {
+        const tilbyder = document.createElement('span');
+        tilbyder.className = 'klient-under';
+        tilbyder.textContent = `Via ${client.provider_name}`;
+        tdKlient.append(tilbyder);
+      }
+
+      const tdTilgang = document.createElement('td');
+      const tilgangTekst = formatDelegatedAccess(client);
+      const tilgangSpan = document.createElement('span');
+      tilgangSpan.className = 'klient-under';
+      tilgangSpan.textContent = tilgangTekst !== '' ? tilgangTekst : 'Delegert klient';
+      tdTilgang.append(tilgangSpan);
+
+      const tdStatus = document.createElement('td');
+      tdStatus.append(
+        client.already_in_myntos
+          ? lagMerke('Allerede i Myntos', 'ok')
+          : lagMerke('Ikke i Myntos ennå'),
+      );
+
+      const tdHandling = document.createElement('td');
+      if (client.already_in_myntos && client.company_id !== null) {
+        const targetId = client.company_id;
+        const apne = document.createElement('button');
+        apne.type = 'button';
+        apne.className = 'btn btn-ghost btn-small';
+        apne.textContent = 'Åpne';
+        apne.addEventListener('click', () => {
+          void apneKlient(targetId, '/');
+        });
+        tdHandling.append(apne);
+      } else if (canCreateCompanies) {
+        const opprett = document.createElement('a');
+        opprett.className = 'btn btn-primary btn-small';
+        opprett.href = newCompanyUrlFor(client.orgnr, client.name);
+        opprett.textContent = 'Opprett i Myntos';
+        tdHandling.append(opprett);
+      } else {
+        const info = document.createElement('span');
+        info.className = 'klient-under';
+        info.textContent = 'Be eier sette opp selskapet';
+        tdHandling.append(info);
+      }
+
+      tr.append(tdKlient, tdTilgang, tdStatus, tdHandling);
+      altinnRader.append(tr);
+    }
+  }
+
+  async function hentAltinnKlienter(): Promise<void> {
+    altinnHent.disabled = true;
+    setStatus(altinnStatus, 'Henter delegerte klienter fra Altinn …', 'ok');
+    show(altinnTom, false);
+    try {
+      const clients = await listAltinnClients();
+      setStatus(altinnStatus, '');
+      tegnAltinnKlienter(clients);
+    } catch (error: unknown) {
+      show(altinnTabellWrap, false);
+      if (error instanceof ApiError) {
+        if (error.status === 409) {
+          setStatus(
+            altinnStatus,
+            'ID-porten-innloggingen er utløpt eller mangler. Logg inn med ID-porten for å hente klienter.',
+          );
+          show(altinnLogin, true);
+          show(altinnHent, false);
+          show(altinnRelogin, false);
+        } else if (error.code === 'client_delegations_scope_missing') {
+          setStatus(altinnStatus, error.message);
+          show(altinnRelogin, true);
+        } else {
+          setStatus(altinnStatus, error.message);
+        }
+      } else {
+        setStatus(altinnStatus, 'Klarte ikke å hente klienter fra Altinn akkurat nå.');
+      }
+    } finally {
+      altinnHent.disabled = false;
+    }
+  }
+
+  async function settOppAltinnKort(autoFetch: boolean): Promise<void> {
+    const startUrl = governmentLoginStartUrl('/klienter/?altinn=1');
+    altinnLogin.href = startUrl;
+    altinnRelogin.href = startUrl;
+
+    try {
+      const status = await getGovernmentLoginStatus();
+      if (!status.available) {
+        show(altinnIkkeKonfigurert, true);
+        return;
+      }
+      if (!status.logged_in) {
+        show(altinnLogin, true);
+        return;
+      }
+      show(altinnHent, true);
+      show(altinnRelogin, true);
+      if (autoFetch) {
+        await hentAltinnKlienter();
+      }
+    } catch {
+      // Stille ved forbigående feil på statussjekken; brukeren kan fortsatt laste på nytt.
+      show(altinnLogin, true);
+    }
+  }
+
+  // --- Hendelser ------------------------------------------------------------------
+
+  sokInput.addEventListener('input', () => tegnTabell());
+  sortSelect.addEventListener('change', () => {
+    activeSort = sortSelect.value as ClientSort;
+    tegnTabell();
+  });
+
+  for (const button of filterButtons) {
+    button.addEventListener('click', () => {
+      activeFilter = (button.dataset.filter ?? 'alle') as ClientFilter;
+      for (const other of filterButtons) {
+        other.setAttribute('aria-pressed', String(other === button));
+      }
+      tegnTabell();
+    });
+  }
+
+  altinnHent.addEventListener('click', () => {
+    void hentAltinnKlienter();
+  });
+
+  // --- Oppstart -------------------------------------------------------------------
+
+  function lesUrlParametre(): { autoFetchAltinn: boolean } {
+    const params = new URLSearchParams(window.location.search);
+    const errorKey = params.get('error');
+    const autoFetchAltinn = params.get('altinn') === '1';
+    if (errorKey !== null) {
+      setStatus(
+        altinnStatus,
+        CALLBACK_ERRORS[errorKey] ?? 'Innloggingen med ID-porten feilet. Prøv igjen.',
+      );
+    }
+    if (errorKey !== null || autoFetchAltinn) {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('error');
+      url.searchParams.delete('altinn');
+      window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+    }
+    return { autoFetchAltinn };
+  }
+
+  const { autoFetchAltinn } = lesUrlParametre();
+
+  void loadSession().then(async (session) => {
+    if (session === null) {
+      redirectToLogin();
+      return;
+    }
+    canCreateCompanies = session.memberships.some((item) =>
+      item.permissions.includes('organization:manage'),
+    );
+    show(el('#legg-til-selskap'), canCreateCompanies);
+
+    try {
+      const [overview, companies] = await Promise.all([getClientOverview(), loadCompanies()]);
+      allClients = overview.clients;
+      companiesById = new Map(companies.map((c) => [c.id, c]));
+      tegnOppsummering(allClients);
+      tegnTabell();
+      laster.hidden = true;
+      show(visning, true);
+      void settOppAltinnKort(autoFetchAltinn);
+    } catch (error: unknown) {
+      laster.hidden = true;
+      setStatus(
+        sideStatus,
+        error instanceof ApiError
+          ? error.message
+          : 'Klarte ikke å hente klientoversikten. Prøv igjen om litt.',
+      );
+    }
+  });
+</script>

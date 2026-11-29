@@ -65,6 +65,7 @@ from myntos.auth.idporten.vault import is_configured as vault_is_configured
 from myntos.auth.tokens import generate_token
 from myntos.core.clock import as_utc, utc_now
 from myntos.core.config import get_settings
+from myntos.domain.altinn.errors import ClientDelegationsScopeMissingError
 from myntos.domain.identity import service
 from myntos.domain.identity.models import GovernmentLoginAttempt, User
 from myntos.domain.ledger import service as ledger_service
@@ -73,7 +74,18 @@ from myntos.integrations.altinn.authorized_parties import (
     fetch_authorized_parties,
     flatten,
 )
-from myntos.integrations.altinn.tokens import AltinnError, exchange_id_porten_token
+from myntos.integrations.altinn.client_delegations import (
+    SCOPE as CLIENT_DELEGATIONS_SCOPE,
+)
+from myntos.integrations.altinn.client_delegations import (
+    DelegatedClient,
+    fetch_my_clients,
+)
+from myntos.integrations.altinn.tokens import (
+    AltinnAuthError,
+    AltinnError,
+    exchange_id_porten_token,
+)
 
 router = APIRouter(prefix="/skatt", tags=["skatt"])
 
@@ -431,6 +443,97 @@ async def list_authorized_parties(
     for party in offered:
         party.claimed = party.orgnr in claimed
     return offered
+
+
+class DelegatedClientResponse(BaseModel):
+    """One client organisation delegated to the signed-in person in Altinn."""
+
+    orgnr: str
+    name: str
+    unit_type: str | None = None
+    provider_name: str | None = None
+    provider_orgnr: str | None = None
+    access_packages: list[str] = Field(
+        default_factory=list,
+        description="Altinn 3 access packages (tilgangspakker) delegated for this client.",
+    )
+    roles: list[str] = Field(
+        default_factory=list,
+        description="Altinn role codes delegated for this client, when present.",
+    )
+    already_in_myntos: bool = False
+    company_id: int | None = None
+
+
+async def delegated_clients_for(db: DbSession, user: User) -> list[DelegatedClient]:
+    """Fetch delegated client organisations from Altinn for ``user``.
+
+    Requires an active ID-porten login (409 when absent, 503 when ID-porten is
+    not configured) and leaves ``used_at`` untouched so inspecting the client
+    list never spends the user's government login.
+
+    Raises :class:`ClientDelegationsScopeMissingError` (502 with code
+    ``client_delegations_scope_missing``) when the deployment's ID-porten
+    client lacks ``altinn:clientdelegations/myclients.read`` or Altinn refuses
+    authorization.
+    """
+    _, government_token = await government_login_for(
+        db, user, missing="logg inn med ID-porten for å hente klienter fra Altinn"
+    )
+    configured_scopes = get_settings().idporten_scopes.split()
+    if configured_scopes and CLIENT_DELEGATIONS_SCOPE not in configured_scopes:
+        raise ClientDelegationsScopeMissingError(
+            "Denne Myntos-installasjonen mangler Altinn-tilgangen "
+            f"{CLIENT_DELEGATIONS_SCOPE} på ID-porten-klienten."
+        )
+    try:
+        altinn_token = await exchange_id_porten_token(government_token)
+        return await fetch_my_clients(altinn_token.value)
+    except AltinnAuthError as error:
+        raise ClientDelegationsScopeMissingError(
+            "Altinn ga ikke tilgang til klientlisten. ID-porten-klienten må ha "
+            f"tilgang til {CLIENT_DELEGATIONS_SCOPE}, eller du må logge inn med "
+            "ID-porten på nytt."
+        ) from error
+    except AltinnError as error:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(error)) from error
+
+
+@router.get("/altinn/klienter")
+async def list_altinn_clients(user: CurrentUser, db: DbSession) -> list[DelegatedClientResponse]:
+    """Client organisations delegated to the signed-in person in Altinn 3.
+
+    Calls Altinn Access Management's client delegations endpoint using the
+    person's exchanged ID-porten token (scope
+    ``altinn:clientdelegations/myclients.read``) without spending the login
+    (``used_at`` stays empty).
+
+    Each returned client is matched strictly against the caller's own active
+    company memberships in Myntos to populate ``already_in_myntos`` and
+    ``company_id``; books belonging to other users are never disclosed.
+
+    Requires a human login session and an active ID-porten login (409 when
+    missing, 503 when ID-porten is unconfigured, 502 with code
+    ``client_delegations_scope_missing`` when the deployment lacks the client
+    delegations scope). Agent keys always receive 403 ``not_for_agent_keys``.
+    """
+    clients = await delegated_clients_for(db, user)
+    memberships = await ledger_service.list_companies(db, user_id=user.id)
+    company_by_orgnr = {company.orgnr: company.id for company, _ in memberships}
+    return [
+        DelegatedClientResponse(
+            orgnr=client.orgnr,
+            name=client.name,
+            unit_type=client.unit_type,
+            provider_name=client.provider_name,
+            provider_orgnr=client.provider_orgnr,
+            access_packages=list(client.access_packages),
+            roles=list(client.roles),
+            already_in_myntos=client.orgnr in company_by_orgnr,
+            company_id=company_by_orgnr.get(client.orgnr),
+        )
+        for client in clients
+    ]
 
 
 @router.get("/idporten/start")

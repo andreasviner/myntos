@@ -341,3 +341,53 @@ def test_audit_log_strict_company_isolation(client: TestClient) -> None:
     csv_a = client.get(f"/api/v1/companies/{comp_a['id']}/hendelseslogg/csv")
     assert csv_a.status_code == 200
     assert "HEMMELIG-KLIENT-TO-TEKST" not in csv_a.content.decode("utf-8-sig")
+
+
+def test_revisor_reads_audit_log_with_revisor_label_and_no_private_invitations(
+    client: TestClient,
+) -> None:
+    session = register(client, email="eier-rev@example.no", full_name="Eier Nordmann")
+    company = _company(client, session["memberships"][0]["organization_id"])
+    cid = company["id"]
+
+    # Create a pending invitation for someone else that must remain hidden from revisor.
+    pending = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/invitations",
+        json={
+            "email": "hemmelig-invitert@example.no",
+            "full_name": "Hemmelig Gjest",
+            "role": "member",
+        },
+    )
+    assert pending.status_code == 201, pending.text
+    secret_token = pending.json()["invite_url"].split("token=")[1]
+
+    # Join a revisor to the company.
+    join_company(
+        client,
+        cid,
+        email="revisor@revisjon.no",
+        full_name="Ragna Revisor",
+        role="revisor",
+    )
+
+    resp = client.get(f"/api/v1/companies/{cid}/hendelseslogg?limit=200")
+    assert resp.status_code == 200, resp.text
+    entries = resp.json()["entries"]
+    assert any(
+        e["category"] == "tilgang"
+        and e["action"] == "Tilgang registrert"
+        and e["reference"] == "Revisor"
+        for e in entries
+    )
+    assert "hemmelig-invitert@example.no" not in resp.text
+    assert "Hemmelig Gjest" not in resp.text
+    assert secret_token not in resp.text
+
+    csv_resp = client.get(f"/api/v1/companies/{cid}/hendelseslogg/csv")
+    assert csv_resp.status_code == 200, csv_resp.text
+    csv_text = csv_resp.content.decode("utf-8-sig")
+    assert "Revisor" in csv_text
+    assert secret_token not in csv_text

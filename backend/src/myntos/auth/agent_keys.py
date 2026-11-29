@@ -43,7 +43,7 @@ from sqlalchemy.orm import Session, UOWTransaction, selectinload
 from myntos.auth.tokens import generate_token, hash_token
 from myntos.core.clock import as_utc, utc_now
 from myntos.core.config import get_settings
-from myntos.domain.identity.access import Permission, has_permission
+from myntos.domain.identity.access import Permission, has_permission, require_permission
 from myntos.domain.identity.errors import (
     AgentAccessDisabledError,
     AgentKeyNotFoundError,
@@ -227,6 +227,9 @@ async def issue_key(
     being used again, which reads close to the "derived identity" BankID's
     terms forbid. Until Stø answers, a BankID account makes no keys.
     """
+    # Auditors (revisor) inspect the books directly and may not mint automated
+    # keys, even read-only ones.
+    require_permission(membership.role, Permission.AGENT_KEY_CREATE)
     if not company.agent_access_enabled:
         raise AgentAccessDisabledError(
             "nøkler for KI-agenter og API er ikke slått på for dette selskapet. En eier eller "
@@ -305,7 +308,7 @@ async def _require_person(db: AsyncSession, key: AgentKey) -> None:
     """
     row = (
         await db.execute(
-            select(User.is_active, CompanyMembership.id)
+            select(User.is_active, CompanyMembership.role)
             .select_from(User)
             .outerjoin(
                 CompanyMembership,
@@ -317,10 +320,15 @@ async def _require_person(db: AsyncSession, key: AgentKey) -> None:
             .where(User.id == key.user_id)
         )
     ).first()
-    if row is None or not row.is_active or row.id is None:
+    if (
+        row is None
+        or not row.is_active
+        or row.role is None
+        or not has_permission(row.role, Permission.AGENT_KEY_CREATE)
+    ):
         raise AgentKeyStoppedError(
-            "personen som laget nøkkelen har ikke lenger tilgang til regnskapet, så nøkkelen "
-            "virker ikke. Noen med tilgang må lage en ny."
+            "personen som laget nøkkelen har ikke lenger tilgang til nøkler i regnskapet, så "
+            "nøkkelen virker ikke. Noen med tilgang må lage en ny."
         )
 
 
@@ -604,7 +612,12 @@ async def resolve_access_token(db: AsyncSession, token: str) -> KeyAccess:
     now = utc_now()
     if as_utc(access_token.expires_at) <= now or key.revoked_at is not None:
         raise expired
-    if year_end(key) <= now or role is None or not user.is_active:
+    if (
+        year_end(key) <= now
+        or role is None
+        or not user.is_active
+        or not has_permission(role, Permission.AGENT_KEY_CREATE)
+    ):
         raise expired
     if not enabled:
         raise AgentAccessDisabledError(
@@ -651,8 +664,10 @@ async def resolve_key_for_replay(db: AsyncSession, key_id: int) -> KeyAccess:
     now = utc_now()
     if key.revoked_at is not None or year_end(key) <= now:
         raise AgentKeyStoppedError("nøkkelen er stoppet, så det den ba om kan ikke kjøres")
-    if role is None or not user.is_active:
-        raise AgentKeyStoppedError("personen bak nøkkelen har ikke lenger tilgang til regnskapet")
+    if role is None or not user.is_active or not has_permission(role, Permission.AGENT_KEY_CREATE):
+        raise AgentKeyStoppedError(
+            "personen bak nøkkelen har ikke lenger tilgang til nøkler i regnskapet"
+        )
     if not enabled:
         raise AgentAccessDisabledError("selskapet har slått av nøkler for KI-agenter og API")
     return KeyAccess(key=key, user=user, role=role, company_name=company_name)

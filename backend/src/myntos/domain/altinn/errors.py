@@ -33,3 +33,7 @@ class InvalidDialogQueryError(LedgerError):
 
 class DialogportenRemoteError(LedgerError):
     """Altinn Dialogporten could not be reached or failed unexpectedly."""
+
+
+class ClientDelegationsScopeMissingError(LedgerError):
+    """The deployment's ID-porten client lacks altinn:clientdelegations/myclients.read."""

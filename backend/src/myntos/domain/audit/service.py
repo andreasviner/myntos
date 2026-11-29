@@ -95,6 +95,7 @@ _ROLE_LABELS: dict[OrganizationRole, str] = {
     OrganizationRole.ADMIN: "Administrator",
     OrganizationRole.MEMBER: "Medlem",
     OrganizationRole.VIEWER: "Leser",
+    OrganizationRole.REVISOR: "Revisor",
 }
 
 _YEAR_ACTION_LABELS: dict[str, str] = {

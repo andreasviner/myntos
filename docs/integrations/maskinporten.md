@@ -209,6 +209,35 @@ cd backend
 uv run python -m myntos.auth.digdir_check --person <synthetic fnr>
 ```
 
+## Delegated client list for accountants: `altinn:clientdelegations/myclients.read`
+
+Accountants and auditors using Altinn 3 client delegations (klientdelegering)
+receive access to client organisations through their firm rather than only
+direct board roles. Altinn's Access Management enduser API exposes those
+delegated clients with an **exchanged person Altinn token**:
+
+```
+GET {altinn_platform}/accessmanagement/api/v1/enduser/clientdelegations/my/clients
+Authorization: Bearer <Altinn token>
+```
+
+Implemented in `backend/src/myntos/integrations/altinn/client_delegations.py`
+and exposed to the browser at `GET /api/v1/skatt/altinn/klienter` (surfaced on
+`/klienter/` under «Hent klienter fra Altinn», closed to agent keys):
+
+- **Scope:** `altinn:clientdelegations/myclients.read` on the **ID-porten**
+  client (live on production client `7af0f9b3` since 2026-11-21) and listed in
+  `IDPORTEN_SCOPES`. Without it, Myntos returns HTTP 502 with machine code
+  `client_delegations_scope_missing` so the UI explains what is missing instead
+  of showing an opaque gateway failure.
+- **Does not spend the ID-porten login:** `used_at` stays empty, matching
+  `GET /api/v1/skatt/altinn/authorized-parties`.
+- **Pagination and privacy:** follows same-origin `links.next` pages (capped to
+  prevent runaway loops), drops deleted units and personal clients without a
+  9-digit orgnr (fødselsnummer never leaves the integration), deduplicates by
+  orgnr, and matches `already_in_myntos` / `company_id` strictly against the
+  caller's own active `CompanyMembership`s.
+
 ## Representing a taxpayer
 
 **Verified working 2026-08-24**, and the single most useful thing in this

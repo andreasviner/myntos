@@ -219,6 +219,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             <label class="field">
               <span>Rolle</span>
               <select name="role">
+                <option value="revisor">
+                  Revisor: kan gjennomgå regnskapet, eksportere SAF-T og lese hendelsesloggen, men ikke endre noe
+                </option>
                 <option value="viewer">Leser: ser regnskapet, kan ikke endre noe</option>
                 <option value="member" selected>Medlem: kan føre bilag og lage fakturaer</option>
                 <option value="admin">Administrator: kan også styre selskaper og medlemmer</option>
@@ -1250,6 +1253,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
     el('#laster').hidden = true;
     visSteg('selskap');
+    // Forhåndsutfyll organisasjonsnummer (og eventuelt navn) når siden åpnes
+    // fra «Opprett i Myntos» på /klienter/.
+    const query = new URLSearchParams(window.location.search);
+    const prefillOrgnr = digitsOf(query.get('orgnr') ?? '');
+    const prefillName = (query.get('navn') ?? '').trim();
+    if (prefillOrgnr.length === 9) {
+      choose(prefillOrgnr, prefillName);
+    }
     mountAltinn(choose);
   });
 </script>

@@ -62,6 +62,7 @@ from myntos.auth.operator import NotTheOperatorError, OperatorError, OperatorPag
 from myntos.core.clock import as_utc
 from myntos.core.config import get_settings
 from myntos.domain.altinn.errors import (
+    ClientDelegationsScopeMissingError,
     DialogNotFoundError,
     DialogportenRemoteError,
     InvalidDialogQueryError,
@@ -809,6 +810,7 @@ _STATUS_BY_ERROR: dict[type[Exception], int] = {
     InvalidDialogQueryError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     DialogportenRemoteError: status.HTTP_502_BAD_GATEWAY,
     InvalidKravPeriodError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    ClientDelegationsScopeMissingError: status.HTTP_502_BAD_GATEWAY,
     # --- Aksjeeierbok og aksjonærregisteroppgaven (RF-1086) ---
     ShareClassNotFoundError: status.HTTP_404_NOT_FOUND,
     ShareholderNotFoundError: status.HTTP_404_NOT_FOUND,

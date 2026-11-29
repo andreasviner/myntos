@@ -50,15 +50,21 @@ class Permission(enum.StrEnum):
     # integration key sends invoices to customers without anybody's yes, so
     # whoever makes one must be somebody the company chose, as for billing.
     INTEGRATION_MANAGE = "integration:manage"
+    # Creating and using AI agent keys for this company. Held by viewer and
+    # above, but deliberately withheld from revisor: an external auditor reads
+    # the books, exports SAF-T and checks the audit trail directly without
+    # minting long-lived automated credentials.
+    AGENT_KEY_CREATE = "agent_key:create"
 
 
-_VIEWER: frozenset[Permission] = frozenset(
+_REVISOR: frozenset[Permission] = frozenset(
     {
         Permission.ORGANIZATION_READ,
         Permission.MEMBER_READ,
         Permission.LEDGER_READ,
     }
 )
+_VIEWER: frozenset[Permission] = _REVISOR | {Permission.AGENT_KEY_CREATE}
 _MEMBER: frozenset[Permission] = _VIEWER | {Permission.LEDGER_WRITE}
 _ADMIN: frozenset[Permission] = _MEMBER | {
     Permission.ORGANIZATION_MANAGE,
@@ -77,6 +83,7 @@ ROLE_PERMISSIONS: Mapping[OrganizationRole, frozenset[Permission]] = {
     OrganizationRole.ADMIN: _ADMIN,
     OrganizationRole.MEMBER: _MEMBER,
     OrganizationRole.VIEWER: _VIEWER,
+    OrganizationRole.REVISOR: _REVISOR,
 }
 
 

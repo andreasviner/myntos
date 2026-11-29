@@ -190,15 +190,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   import { acceptInvitation, ApiError, lookupInvitation, type InvitationLookup } from '../lib/api';
   import { el, setStatus, show } from '../lib/dom';
   import { isoDate } from '../lib/format';
+  import { ROLE_DESCRIPTIONS } from '../lib/klienter';
   import { loadSession } from '../lib/session';
 
   /** What each role means, in the same words the invitation email used. */
-  const ROLES: Record<string, string> = {
-    viewer: 'Leser: du ser regnskapet, men kan ikke endre noe',
-    member: 'Medlem: du kan føre bilag og lage fakturaer',
-    admin: 'Administrator: du kan også styre selskaper og medlemmer',
-    owner: 'Eier: du kan alt, også abonnementet',
-  };
+  const ROLES: Readonly<Record<string, string>> = ROLE_DESCRIPTIONS;
 
   const laster = el('#laster');
   const innhold = el('#invitasjonen');
