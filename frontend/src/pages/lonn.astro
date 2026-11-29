@@ -1,0 +1,1506 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+---
+
+<BaseLayout
+  title="Lønn | Myntos"
+  description="Registrer ansatte, skattekort og arbeidsforhold, beregn og bokfør månedlig lønnskjøring med 2026-regler og last ned lønnsslipper."
+  width="wide"
+>
+  <div class="lonn-page">
+    <header class="page-head">
+      <div>
+        <p class="eyebrow">Lønn</p>
+        <h1 data-session-company></h1>
+        <p class="muted orgnr" id="orgnr"></p>
+      </div>
+      <div class="head-actions">
+        <a class="btn btn-ghost btn-small" href="/amelding/">Gå til a-melding →</a>
+      </div>
+    </header>
+
+    <p class="lead">
+      Kjør fastlønn for aksjeselskapet med 2026-satser for skattetrekk, sonebasert
+      arbeidsgiveravgift, feriepenger og OTP. Hver bokført lønnskjøring lager et uforanderlig
+      lønnsbilag i journalen <code>LONN</code> og arkiverer lønnsslipper uten fødselsnummer.
+    </p>
+
+    <aside class="notice notice-warn" role="note">
+      <strong>Forskuddstrekk fra 2026 (Fremtidens innkreving):</strong>
+      <span id="reform-info"></span>
+      <span class="notice-sub" id="bank-kid-warning"></span>
+    </aside>
+
+    <p class="status" id="page-status" role="status" hidden></p>
+    <div class="empty" id="loading">Henter lønnsopplysninger …</div>
+
+    <div id="content" hidden>
+      {/* --- Lønnsinnstillinger ------------------------------------------- */}
+      <section class="card" id="innstillinger">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">Lønnsinnstillinger</h2>
+            <p class="card-hint">
+              Virksomhetsnummer (underenhet), AGA-sone, feriepengesats, OTP og standard
+              utbetalingsdag.
+            </p>
+          </div>
+          <span class="badge" id="aga-rate-badge"></span>
+        </div>
+
+        <form id="settings-form" class="subform-flat" novalidate>
+          <div class="form-grid">
+            <label class="field">
+              <span>Virksomhetsnummer (underenhet, 9 siffer)</span>
+              <input
+                type="text"
+                id="set-underenhet"
+                name="underenhet_orgnr"
+                inputmode="numeric"
+                maxlength="12"
+                placeholder="999999999"
+                autocomplete="off"
+              />
+              <span class="field-hint">Påkrevd av Skatteetaten før a-melding kan sendes.</span>
+            </label>
+            <label class="field">
+              <span>AGA-sone</span>
+              <select id="set-aga-zone" name="aga_zone"></select>
+            </label>
+            <label class="field">
+              <span>AGA beregningsregel</span>
+              <select id="set-aga-rule" name="aga_beregningsregel">
+                <option value="generelleNaeringer">Generelle næringer</option>
+                <option value="landbruk">Landbruk / primærnæring</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Standard feriepengesats</span>
+              <select id="set-fp-rate" name="default_feriepenger_rate"></select>
+            </label>
+            <label class="field">
+              <span>OTP-sats (desimaltall, f.eks. 0.0200 for 2 %)</span>
+              <input
+                type="text"
+                id="set-otp-rate"
+                name="otp_rate"
+                inputmode="decimal"
+                value="0.0200"
+              />
+            </label>
+            <label class="field">
+              <span>Standard utbetalingsdag i måneden (1-31)</span>
+              <input
+                type="number"
+                id="set-payday-day"
+                name="default_payday_day"
+                min="1"
+                max="31"
+                value="25"
+              />
+            </label>
+            <label class="field">
+              <span>OTP-leverandør (valgfritt)</span>
+              <input type="text" id="set-otp-name" name="otp_provider_name" maxlength="128" />
+            </label>
+            <label class="field">
+              <span>OTP-leverandør org.nr. (valgfritt)</span>
+              <input
+                type="text"
+                id="set-otp-orgnr"
+                name="otp_provider_orgnr"
+                inputmode="numeric"
+                maxlength="12"
+              />
+            </label>
+          </div>
+          <div class="form-actions" id="settings-actions" hidden>
+            <button type="submit" class="btn btn-primary btn-small" id="settings-save">
+              Lagre lønnsinnstillinger
+            </button>
+          </div>
+          <p class="status" id="settings-status" role="status" hidden></p>
+        </form>
+      </section>
+
+      {/* --- Ansatte, skattekort og arbeidsforhold ------------------------ */}
+      <section class="card" id="ansatte">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">Ansatte og skattekort</h2>
+            <p class="card-hint">
+              Fødselsnummer krypteres i databasen, vises alltid maskert og trykkes aldri på
+              lønnsslipper.
+            </p>
+          </div>
+          <div class="card-actions" id="emp-actions" hidden>
+            <button type="button" class="btn btn-ghost btn-small" id="fetch-skattekort-btn" hidden>
+              Hent skattekort fra Skatteetaten
+            </button>
+            <button type="button" class="btn btn-primary btn-small" id="toggle-emp-form">
+              Legg til ansatt
+            </button>
+          </div>
+        </div>
+
+        <p class="notice notice-info" id="pii-warning" hidden>
+          Krypteringsnøkkel for fødselsnummer (<code>PAYROLL_PII_ENCRYPTION_KEY</code>) er ikke satt
+          opp i denne installasjonen. Ansatte kan ikke opprettes før nøkkelen er konfigurert.
+        </p>
+
+        <p class="status" id="skattekort-fetch-status" role="status" hidden></p>
+
+        <div class="table-scroll" id="employees-wrap" hidden>
+          <table class="data">
+            <thead>
+              <tr>
+                <th>Navn</th>
+                <th>Fødselsnummer</th>
+                <th>Skattekort</th>
+                <th>Arbeidsforhold og fastlønn</th>
+                <th>Bankkonto</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="employees-body"></tbody>
+          </table>
+        </div>
+        <p class="empty" id="employees-empty" hidden>
+          Ingen ansatte registrert ennå. Klikk «Legg til ansatt» for å registrere den første
+          ansatte og et arbeidsforhold.
+        </p>
+
+        {/* Skjema: Ny / endre ansatt */}
+        <form id="emp-form" class="subform" novalidate hidden>
+          <h3 id="emp-form-title">Ny ansatt</h3>
+          <input type="hidden" id="emp-edit-id" value="" />
+          <div class="form-grid">
+            <label class="field">
+              <span>Fullt navn</span>
+              <input type="text" id="emp-name" name="full_name" maxlength="255" required />
+            </label>
+            <label class="field" id="emp-fnr-field">
+              <span>Fødselsnummer / D-nummer (11 siffer)</span>
+              <input
+                type="text"
+                id="emp-fnr"
+                name="fnr"
+                inputmode="numeric"
+                maxlength="15"
+                autocomplete="off"
+              />
+            </label>
+            <label class="field">
+              <span>Ansattnummer (valgfritt)</span>
+              <input type="text" id="emp-number" name="employee_number" maxlength="32" />
+            </label>
+            <label class="field">
+              <span>E-post (valgfritt)</span>
+              <input type="email" id="emp-email" name="email" maxlength="255" />
+            </label>
+            <label class="field">
+              <span>Kontonummer for lønn (11 siffer, valgfritt)</span>
+              <input
+                type="text"
+                id="emp-bank"
+                name="bank_account"
+                inputmode="numeric"
+                maxlength="15"
+                autocomplete="off"
+              />
+            </label>
+            <label class="field">
+              <span>Feriepengesats (valgfritt overstyringsvalg)</span>
+              <select id="emp-fp-rate" name="feriepenger_rate"></select>
+            </label>
+            <label class="field">
+              <span>Adresse (valgfritt)</span>
+              <input type="text" id="emp-address" name="address_line" maxlength="255" />
+            </label>
+            <label class="field">
+              <span>Postnummer</span>
+              <input type="text" id="emp-postal" name="postal_code" maxlength="16" />
+            </label>
+            <label class="field">
+              <span>Poststed</span>
+              <input type="text" id="emp-city" name="city" maxlength="128" />
+            </label>
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary btn-small" id="emp-save">
+              Lagre ansatt
+            </button>
+            <button type="button" class="btn btn-ghost btn-small" id="emp-cancel">Avbryt</button>
+          </div>
+          <p class="status" id="emp-status" role="status" hidden></p>
+        </form>
+
+        {/* Skjema: Manuelt skattekort */}
+        <form id="taxcard-form" class="subform" novalidate hidden>
+          <h3 id="taxcard-title">Registrer skattekort manuelt</h3>
+          <input type="hidden" id="tc-emp-id" value="" />
+          <div class="form-grid">
+            <label class="field">
+              <span>Skattekorttype</span>
+              <select id="tc-type" name="skattekort_type">
+                <option value="tabellkort">Tabellkort (8000/9000-serien)</option>
+                <option value="prosentkort">Prosentkort</option>
+                <option value="frikort">Frikort</option>
+                <option value="kildeskatt">Kildeskatt (flat sats, ingen halv skatt)</option>
+                <option value="mangler">Mangler skattekort (50 % trekk)</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Inntektsår</span>
+              <input type="number" id="tc-year" name="year" min="2020" max="2100" />
+            </label>
+            <label class="field" id="tc-tabell-wrap">
+              <span>Tabellnummer (f.eks. 8000, 8010, 8200, 9000)</span>
+              <input type="text" id="tc-tabell" name="tabellnummer" maxlength="8" value="8000" />
+            </label>
+            <label class="field" id="tc-prosent-wrap">
+              <span>Prosentsats (biinntekt / prosentkort / kildeskatt)</span>
+              <input
+                type="text"
+                id="tc-prosent"
+                name="prosent"
+                inputmode="decimal"
+                placeholder="34.00"
+              />
+            </label>
+            <label class="field" id="tc-frikort-wrap" hidden>
+              <span>Frikortbeløp (kr)</span>
+              <input
+                type="text"
+                id="tc-frikort"
+                name="frikort_belop"
+                inputmode="decimal"
+                placeholder="100000.00"
+              />
+            </label>
+            <label class="field" id="tc-frikort-brukt-wrap" hidden>
+              <span>Allerede brukt frikort hos annen arbeidsgiver (kr)</span>
+              <input
+                type="text"
+                id="tc-frikort-brukt"
+                name="frikort_brukt"
+                inputmode="decimal"
+                value="0.00"
+              />
+            </label>
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary btn-small" id="tc-save">
+              Lagre skattekort
+            </button>
+            <button type="button" class="btn btn-ghost btn-small" id="tc-cancel">Avbryt</button>
+          </div>
+          <p class="status" id="tc-status" role="status" hidden></p>
+        </form>
+
+        {/* Skjema: Arbeidsforhold */}
+        <form id="employment-form" class="subform" novalidate hidden>
+          <h3 id="employment-title">Nytt arbeidsforhold</h3>
+          <input type="hidden" id="af-emp-id" value="" />
+          <div class="form-grid">
+            <label class="field">
+              <span>Startdato</span>
+              <input type="date" id="af-start" name="start_date" required />
+            </label>
+            <label class="field">
+              <span>Fast månedslønn (kr)</span>
+              <input
+                type="text"
+                id="af-salary"
+                name="monthly_salary"
+                inputmode="decimal"
+                placeholder="55000.00"
+                required
+              />
+            </label>
+            <label class="field">
+              <span>Stillingsprosent (%)</span>
+              <input type="text" id="af-fte" name="fte_percent" inputmode="decimal" value="100.00" />
+            </label>
+            <label class="field">
+              <span>Timer per uke (100 % stilling)</span>
+              <input
+                type="text"
+                id="af-hours"
+                name="hours_per_week"
+                inputmode="decimal"
+                value="37.50"
+              />
+            </label>
+            <label class="field">
+              <span>Yrkeskode (7 siffer STYRK-08)</span>
+              <input
+                type="text"
+                id="af-occ"
+                name="occupation_code"
+                inputmode="numeric"
+                maxlength="7"
+                value="1120105"
+              />
+              <span class="field-hint">Standard 1120105 er daglig leder / administrerende direktør.</span>
+            </label>
+            <label class="field">
+              <span>Arbeidsforhold-ID (valgfri, genereres automatisk)</span>
+              <input type="text" id="af-id" name="arbeidsforhold_id" maxlength="64" />
+            </label>
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary btn-small" id="af-save">
+              Lagre arbeidsforhold
+            </button>
+            <button type="button" class="btn btn-ghost btn-small" id="af-cancel">Avbryt</button>
+          </div>
+          <p class="status" id="af-status" role="status" hidden></p>
+        </form>
+      </section>
+
+      {/* --- Lønnskjøringer ----------------------------------------------- */}
+      <section class="card" id="kjoringer">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">Lønnskjøringer</h2>
+            <p class="card-hint">
+              Forhåndsvis beregning og bilag før du oppretter utkast og bokfører. Bokførte
+              lønnskjøringer kan ikke slettes eller endres, men kan reverseres med skriftlig
+              begrunnelse.
+            </p>
+          </div>
+        </div>
+
+        <form id="run-form" class="subform" novalidate hidden>
+          <h3>Ny lønnskjøring</h3>
+          <div class="form-grid">
+            <label class="field">
+              <span>År</span>
+              <input type="number" id="run-year" name="year" min="2020" max="2100" />
+            </label>
+            <label class="field">
+              <span>Måned</span>
+              <select id="run-month" name="month"></select>
+            </label>
+            <label class="field">
+              <span>Utbetalingsdato (bilagsdato)</span>
+              <input type="date" id="run-payday" name="payday" />
+            </label>
+          </div>
+          <div class="check-row">
+            <label class="check">
+              <input type="checkbox" id="run-june" name="is_june_settlement" />
+              <span>Feriepengeoppgjør (juni: utbetaler opptjente feriepenger fra i fjor)</span>
+            </label>
+            <label class="check">
+              <input type="checkbox" id="run-halv-skatt" name="halv_skatt" />
+              <span>Halvt skattetrekk (november eller desember, gjelder ikke kildeskatt)</span>
+            </label>
+          </div>
+          <div class="form-actions">
+            <button type="button" class="btn btn-ghost btn-small" id="run-preview-btn">
+              Forhåndsvis lønnskjøring
+            </button>
+            <button type="submit" class="btn btn-primary btn-small" id="run-create-btn">
+              Opprett utkast
+            </button>
+          </div>
+          <p class="status" id="run-form-status" role="status" hidden></p>
+        </form>
+
+        {/* Forhåndsvisning av lønnskjøring og bilag */}
+        <div id="preview-box" class="preview-box" hidden>
+          <div class="card-head">
+            <div>
+              <h3 id="preview-heading">Forhåndsvisning</h3>
+              <p class="card-hint" id="preview-dates"></p>
+            </div>
+          </div>
+          <ul class="findings notes" id="preview-warnings" hidden></ul>
+
+          <div class="table-scroll">
+            <table class="data">
+              <thead>
+                <tr>
+                  <th>Ansatt</th>
+                  <th class="num">Bruttolønn</th>
+                  <th class="num">Feriepenger utb.</th>
+                  <th class="num">Forskuddstrekk</th>
+                  <th class="num">Nettolønn</th>
+                  <th class="num">AGA</th>
+                  <th class="num">OTP</th>
+                </tr>
+              </thead>
+              <tbody id="preview-lines-body"></tbody>
+            </table>
+          </div>
+
+          <h4 class="sub-head">Planlagt lønnsbilag (journal LONN, uten mva)</h4>
+          <div class="table-scroll">
+            <table class="data">
+              <thead>
+                <tr>
+                  <th>Konto</th>
+                  <th>Beskrivelse</th>
+                  <th class="num">Debet</th>
+                  <th class="num">Kredit</th>
+                </tr>
+              </thead>
+              <tbody id="preview-voucher-body"></tbody>
+            </table>
+          </div>
+        </div>
+
+        {/* Eksisterende lønnskjøringer */}
+        <p class="status" id="runs-status" role="status" hidden></p>
+        <div id="runs-list" class="runs-list"></div>
+        <p class="empty" id="runs-empty" hidden>
+          Ingen lønnskjøringer registrert ennå. Velg periode over for å forhåndsvise og opprette et
+          utkast.
+        </p>
+
+        {/* Reverseringsskjema */}
+        <form id="reverse-form" class="subform" novalidate hidden>
+          <h3 id="reverse-title">Reverser lønnskjøring</h3>
+          <input type="hidden" id="rev-run-id" value="" />
+          <label class="field">
+            <span>Skriftlig begrunnelse (lagres på motbilaget, minst 5 tegn)</span>
+            <input
+              type="text"
+              id="rev-reason"
+              name="reason"
+              maxlength="1000"
+              placeholder="For eksempel: Feil månedslønn for en ansatt, erstattes av ny kjøring"
+              required
+            />
+          </label>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary btn-small" id="rev-submit">
+              Bekreft reversering
+            </button>
+            <button type="button" class="btn btn-ghost btn-small" id="rev-cancel">Avbryt</button>
+          </div>
+          <p class="status" id="rev-status" role="status" hidden></p>
+        </form>
+      </section>
+    </div>
+  </div>
+</BaseLayout>
+
+<style>
+  .page-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-bottom: 1rem;
+  }
+  .page-head h1 {
+    margin: 0;
+    font-size: clamp(1.6rem, 1.2rem + 1.6vw, 2.2rem);
+  }
+  .head-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+  .eyebrow {
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: var(--muted);
+    margin: 0 0 0.4rem;
+  }
+  .orgnr {
+    margin: 0.2rem 0 0;
+  }
+  .lead {
+    color: var(--muted);
+    max-width: 72ch;
+    margin: 0 0 1rem;
+  }
+  .notice {
+    padding: 0.85rem 1rem;
+    border-radius: var(--radius-small);
+    border: 1px solid var(--border);
+    margin-bottom: 1rem;
+    font-size: 0.92rem;
+    line-height: 1.5;
+  }
+  .notice-warn {
+    background: var(--gold-soft);
+  }
+  .notice-info {
+    background: var(--bg-tint);
+  }
+  .notice-sub {
+    display: block;
+    margin-top: 0.35rem;
+    color: var(--fg);
+  }
+  .card {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    padding: 1.15rem;
+    margin-bottom: 1.25rem;
+  }
+  .card-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 0.75rem;
+    margin-bottom: 0.9rem;
+  }
+  .card-title {
+    margin: 0;
+    font-size: 1.15rem;
+  }
+  .card-hint {
+    margin: 0.2rem 0 0;
+    color: var(--muted);
+    font-size: 0.88rem;
+  }
+  .card-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+  .subform {
+    margin-top: 1rem;
+    padding: 1rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--bg-tint);
+  }
+  .subform h3 {
+    margin: 0 0 0.8rem;
+    font-size: 1rem;
+  }
+  .subform-flat {
+    margin-top: 0.25rem;
+  }
+  .form-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+    gap: 0.75rem 1rem;
+  }
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    font-size: 0.88rem;
+  }
+  .field > span:first-child {
+    font-weight: 600;
+  }
+  .field-hint {
+    color: var(--muted);
+    font-size: 0.78rem;
+  }
+  .check-row {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+    margin-top: 0.8rem;
+  }
+  .check {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.9rem;
+  }
+  .form-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 0.9rem;
+  }
+  .table-scroll {
+    overflow-x: auto;
+  }
+  .data {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.9rem;
+  }
+  .data th,
+  .lonn-page :global(.data td) {
+    padding: 0.55rem 0.65rem;
+    border-bottom: 1px solid var(--border);
+    text-align: left;
+    vertical-align: top;
+  }
+  .data th.num,
+  .lonn-page :global(.data td.num) {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .lonn-page :global(.table-actions) {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+  }
+  .preview-box {
+    margin-top: 1rem;
+    padding: 1rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--bg-tint);
+  }
+  .sub-head {
+    margin: 1rem 0 0.5rem;
+    font-size: 0.95rem;
+  }
+  .findings {
+    margin: 0 0 0.85rem;
+    padding: 0.65rem 1rem 0.65rem 1.8rem;
+    border-radius: var(--radius-small);
+    font-size: 0.88rem;
+  }
+  .findings.notes {
+    background: var(--gold-soft);
+  }
+  .runs-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.85rem;
+    margin-top: 1rem;
+  }
+  .lonn-page :global(.run-card) {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    padding: 0.95rem;
+  }
+  .lonn-page :global(.run-head) {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem;
+    margin-bottom: 0.6rem;
+  }
+  .lonn-page :global(.run-meta) {
+    color: var(--muted);
+    font-size: 0.85rem;
+    margin: 0.25rem 0 0.65rem;
+  }
+  .lonn-page :global(.run-summary) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem 1.4rem;
+    font-size: 0.88rem;
+    margin-bottom: 0.7rem;
+  }
+  .badge,
+  .lonn-page :global(.badge) {
+    display: inline-block;
+    padding: 0.15rem 0.55rem;
+    border-radius: 999px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    border: 1px solid var(--border);
+    background: var(--bg-tint);
+  }
+  .lonn-page :global(.badge[data-tone='positive']) {
+    color: var(--positive);
+    border-color: var(--positive);
+  }
+  .lonn-page :global(.badge[data-tone='warning']) {
+    background: var(--gold-soft);
+  }
+  .empty {
+    color: var(--muted);
+    font-size: 0.92rem;
+    margin: 0.6rem 0;
+  }
+</style>
+
+<script>
+  import {
+    ApiError,
+    createEmployee,
+    createEmployment,
+    createPayrollRun,
+    deletePayrollRun,
+    fetchSkattekort,
+    getPayrollSettings,
+    listEmployees,
+    listPayrollRuns,
+    payslipPdfUrl,
+    postPayrollRun,
+    previewPayrollRun,
+    reversePayrollRun,
+    setManualSkattekort,
+    updateEmployee,
+    updatePayrollSettings,
+    type Company,
+    type Employee,
+    type PayrollPreview,
+    type PayrollRun,
+    type PayrollSettings,
+  } from '../lib/api';
+  import { currentCompany, loadCompanies } from '../lib/company';
+  import { el, setStatus, show } from '../lib/dom';
+  import { isoDate, kroner, orgnummer } from '../lib/format';
+  import {
+    AGA_ZONE_OPTIONS,
+    BANK_KID_WARNING,
+    FERIEPENGER_RATE_OPTIONS,
+    FORSKUDDSTREKK_2026_INFO,
+    MONTH_NAMES,
+    formatAccountNumber,
+    formatAgaZone,
+    formatPercent,
+    formatPeriodLabel,
+    formatSkattekort,
+    payrollRunStatusMeta,
+  } from '../lib/lonn';
+  import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
+
+  const pageStatus = el<HTMLParagraphElement>('#page-status');
+  const settingsForm = el<HTMLFormElement>('#settings-form');
+  const settingsStatus = el<HTMLParagraphElement>('#settings-status');
+  const empForm = el<HTMLFormElement>('#emp-form');
+  const empStatus = el<HTMLParagraphElement>('#emp-status');
+  const taxcardForm = el<HTMLFormElement>('#taxcard-form');
+  const tcStatus = el<HTMLParagraphElement>('#tc-status');
+  const employmentForm = el<HTMLFormElement>('#employment-form');
+  const afStatus = el<HTMLParagraphElement>('#af-status');
+  const runForm = el<HTMLFormElement>('#run-form');
+  const runFormStatus = el<HTMLParagraphElement>('#run-form-status');
+  const runsStatus = el<HTMLParagraphElement>('#runs-status');
+  const reverseForm = el<HTMLFormElement>('#reverse-form');
+  const revStatus = el<HTMLParagraphElement>('#rev-status');
+  const fetchStatus = el<HTMLParagraphElement>('#skattekort-fetch-status');
+
+  let company: Company;
+  let settings: PayrollSettings;
+  let employees: Employee[] = [];
+  let runs: PayrollRun[] = [];
+
+  const mayWrite = (): boolean => canInCompany(company, 'ledger:write');
+
+  function cell(text: string, className?: string): HTMLTableCellElement {
+    const td = document.createElement('td');
+    if (className) td.className = className;
+    td.textContent = text;
+    return td;
+  }
+
+  function populateStaticSelects(): void {
+    el('#reform-info').textContent = FORSKUDDSTREKK_2026_INFO;
+    el('#bank-kid-warning').textContent = BANK_KID_WARNING;
+
+    const zoneSel = el<HTMLSelectElement>('#set-aga-zone');
+    zoneSel.replaceChildren(
+      ...AGA_ZONE_OPTIONS.map((z) => {
+        const opt = document.createElement('option');
+        opt.value = z.code;
+        opt.textContent = z.label;
+        return opt;
+      }),
+    );
+
+    const fpSel = el<HTMLSelectElement>('#set-fp-rate');
+    fpSel.replaceChildren(
+      ...FERIEPENGER_RATE_OPTIONS.map((r) => {
+        const opt = document.createElement('option');
+        opt.value = r.value;
+        opt.textContent = r.label;
+        return opt;
+      }),
+    );
+
+    const empFpSel = el<HTMLSelectElement>('#emp-fp-rate');
+    const inheritOpt = document.createElement('option');
+    inheritOpt.value = '';
+    inheritOpt.textContent = 'Bruk selskapets standard';
+    empFpSel.replaceChildren(
+      inheritOpt,
+      ...FERIEPENGER_RATE_OPTIONS.map((r) => {
+        const opt = document.createElement('option');
+        opt.value = r.value;
+        opt.textContent = r.label;
+        return opt;
+      }),
+    );
+
+    const now = new Date();
+    el<HTMLInputElement>('#run-year').value = String(now.getFullYear());
+    el<HTMLInputElement>('#tc-year').value = String(now.getFullYear());
+    const monthSel = el<HTMLSelectElement>('#run-month');
+    monthSel.replaceChildren(
+      ...MONTH_NAMES.map((name, idx) => {
+        const opt = document.createElement('option');
+        opt.value = String(idx + 1);
+        opt.textContent = `${idx + 1}. ${name}`;
+        return opt;
+      }),
+    );
+    monthSel.value = String(now.getMonth() + 1);
+  }
+
+  function renderSettings(s: PayrollSettings): void {
+    settings = s;
+    el('#aga-rate-badge').textContent =
+      `${formatAgaZone(s.aga_zone)} · Sats ${formatPercent(s.aga_rate)}`;
+    el<HTMLInputElement>('#set-underenhet').value = s.underenhet_orgnr ?? '';
+    el<HTMLSelectElement>('#set-aga-zone').value = s.aga_zone;
+    el<HTMLSelectElement>('#set-aga-rule').value = s.aga_beregningsregel;
+    el<HTMLSelectElement>('#set-fp-rate').value = s.default_feriepenger_rate;
+    el<HTMLInputElement>('#set-otp-rate').value = s.otp_rate;
+    el<HTMLInputElement>('#set-payday-day').value = String(s.default_payday_day);
+    el<HTMLInputElement>('#set-otp-name').value = s.otp_provider_name ?? '';
+    el<HTMLInputElement>('#set-otp-orgnr').value = s.otp_provider_orgnr ?? '';
+
+    const writable = mayWrite();
+    show(el('#settings-actions'), writable);
+    show(el('#emp-actions'), writable);
+    show(el('#run-form'), writable);
+    show(el('#pii-warning'), !s.pii_configured);
+    show(el('#fetch-skattekort-btn'), writable && s.systembruker_skattekort_klar);
+    for (const input of settingsForm.querySelectorAll<HTMLInputElement | HTMLSelectElement>(
+      'input, select',
+    )) {
+      input.disabled = !writable;
+    }
+  }
+
+  function renderEmployees(list: Employee[]): void {
+    employees = list;
+    const writable = mayWrite();
+    const tbody = el('#employees-body');
+    tbody.replaceChildren(
+      ...list.map((emp) => {
+        const tr = document.createElement('tr');
+        const activeAf = emp.employments.find((e) => e.is_primary) ?? emp.employments[0];
+        const afSummary = activeAf
+          ? `${kroner(activeAf.monthly_salary)}/mnd (${activeAf.fte_percent} %, kode ${activeAf.occupation_code})`
+          : 'Mangler arbeidsforhold';
+        tr.append(
+          cell(emp.employee_number ? `${emp.full_name} (#${emp.employee_number})` : emp.full_name),
+          cell(emp.fnr_masked),
+          cell(formatSkattekort(emp)),
+          cell(afSummary),
+          cell(formatAccountNumber(emp.bank_account)),
+        );
+        const tdAct = document.createElement('td');
+        if (writable) {
+          const wrap = document.createElement('span');
+          wrap.className = 'table-actions';
+
+          const tcBtn = document.createElement('button');
+          tcBtn.type = 'button';
+          tcBtn.className = 'btn btn-ghost btn-small';
+          tcBtn.textContent = 'Skattekort';
+          tcBtn.addEventListener('click', () => openTaxcardForm(emp));
+
+          const afBtn = document.createElement('button');
+          afBtn.type = 'button';
+          afBtn.className = 'btn btn-ghost btn-small';
+          afBtn.textContent = 'Arbeidsforhold';
+          afBtn.addEventListener('click', () => openEmploymentForm(emp));
+
+          const editBtn = document.createElement('button');
+          editBtn.type = 'button';
+          editBtn.className = 'btn btn-ghost btn-small';
+          editBtn.textContent = 'Endre';
+          editBtn.addEventListener('click', () => openEmployeeForm(emp));
+
+          wrap.append(tcBtn, afBtn, editBtn);
+          tdAct.append(wrap);
+        }
+        tr.append(tdAct);
+        return tr;
+      }),
+    );
+    show(el('#employees-wrap'), list.length > 0);
+    show(el('#employees-empty'), list.length === 0);
+  }
+
+  function renderPreview(prev: PayrollPreview): void {
+    el('#preview-heading').textContent =
+      `Forhåndsvisning: ${formatPeriodLabel(prev.year, prev.month)} (utbetaling ${isoDate(prev.payday)})`;
+    el('#preview-dates').textContent =
+      `Forskuddstrekk forfaller ${isoDate(prev.forskuddstrekk_due_date)} (til konto ` +
+      `${formatAccountNumber(prev.skatteetaten_payment_account)}). ` +
+      `Arbeidsgiveravgift forfaller ${isoDate(prev.aga_due_date)}.`;
+
+    const warnList = el('#preview-warnings');
+    warnList.replaceChildren(
+      ...prev.warnings.map((msg) => {
+        const li = document.createElement('li');
+        li.textContent = msg;
+        return li;
+      }),
+    );
+    show(warnList, prev.warnings.length > 0);
+
+    el('#preview-lines-body').replaceChildren(
+      ...prev.lines.map((ln) => {
+        const tr = document.createElement('tr');
+        tr.append(
+          cell(`${ln.employee_name} (${ln.fnr_masked})`),
+          cell(kroner(ln.gross_salary), 'num'),
+          cell(kroner(ln.holiday_pay_payout), 'num'),
+          cell(kroner(ln.forskuddstrekk), 'num'),
+          cell(kroner(ln.net_pay), 'num'),
+          cell(kroner(ln.aga_amount), 'num'),
+          cell(kroner(ln.otp_amount), 'num'),
+        );
+        return tr;
+      }),
+    );
+
+    el('#preview-voucher-body').replaceChildren(
+      ...prev.voucher_lines.map((vl) => {
+        const tr = document.createElement('tr');
+        tr.append(
+          cell(vl.account_number),
+          cell(vl.description),
+          cell(Number(vl.debit) > 0 ? kroner(vl.debit) : '', 'num'),
+          cell(Number(vl.credit) > 0 ? kroner(vl.credit) : '', 'num'),
+        );
+        return tr;
+      }),
+    );
+    show(el('#preview-box'), true);
+  }
+
+  function renderRuns(list: PayrollRun[]): void {
+    runs = list;
+    const writable = mayWrite();
+    const container = el('#runs-list');
+    container.replaceChildren(
+      ...list.map((run) => {
+        const card = document.createElement('article');
+        card.className = 'run-card';
+
+        const head = document.createElement('div');
+        head.className = 'run-head';
+        const title = document.createElement('strong');
+        const flags: string[] = [];
+        if (run.is_june_settlement) flags.push('Feriepengeoppgjør');
+        if (run.halv_skatt) flags.push('Halv skatt');
+        const flagStr = flags.length > 0 ? ` (${flags.join(', ')})` : '';
+        title.textContent = `${formatPeriodLabel(run.year, run.month)}${flagStr}`;
+
+        const badge = document.createElement('span');
+        const st = payrollRunStatusMeta(run.status);
+        badge.className = 'badge';
+        badge.dataset.tone = st.tone;
+        badge.textContent = st.label;
+
+        head.append(title, badge);
+        card.append(head);
+
+        const meta = document.createElement('p');
+        meta.className = 'run-meta';
+        meta.textContent =
+          `Utbetalingsdato: ${isoDate(run.payday)} · ` +
+          `Frist forskuddstrekk: ${isoDate(run.forskuddstrekk_due_date)} (konto ${formatAccountNumber(run.skatteetaten_payment_account)}) · ` +
+          `Frist AGA: ${isoDate(run.aga_due_date)}`;
+        card.append(meta);
+
+        const summary = document.createElement('div');
+        summary.className = 'run-summary';
+        const items: Array<[string, string]> = [
+          ['Bruttolønn', kroner(run.total_gross)],
+          ['Forskuddstrekk', kroner(run.total_forskuddstrekk)],
+          ['Nettolønn', kroner(run.total_net)],
+          ['AGA', kroner(run.total_aga)],
+          ['Feriepenger avsatt', kroner(run.total_feriepenger_accrued)],
+          ['OTP', kroner(run.total_otp)],
+        ];
+        for (const [k, v] of items) {
+          const span = document.createElement('span');
+          span.textContent = `${k}: ${v}`;
+          summary.append(span);
+        }
+        card.append(summary);
+
+        if (run.reversal_reason) {
+          const revNote = document.createElement('p');
+          revNote.className = 'run-meta';
+          revNote.textContent = `Reverseringsbegrunnelse: ${run.reversal_reason}`;
+          card.append(revNote);
+        }
+
+        const scroll = document.createElement('div');
+        scroll.className = 'table-scroll';
+        const table = document.createElement('table');
+        table.className = 'data';
+        const thead = document.createElement('thead');
+        const htr = document.createElement('tr');
+        for (const [label, cls] of [
+          ['Ansatt', ''],
+          ['Bruttolønn', 'num'],
+          ['Forskuddstrekk', 'num'],
+          ['Nettolønn', 'num'],
+          ['Lønnsslipp', ''],
+        ]) {
+          const th = document.createElement('th');
+          if (cls) th.className = cls;
+          th.textContent = label;
+          htr.append(th);
+        }
+        thead.append(htr);
+        const tbody = document.createElement('tbody');
+        for (const ln of run.lines) {
+          const tr = document.createElement('tr');
+          tr.append(
+            cell(`${ln.employee_name} (${ln.fnr_masked})`),
+            cell(kroner(ln.gross_salary), 'num'),
+            cell(kroner(ln.forskuddstrekk), 'num'),
+            cell(kroner(ln.net_pay), 'num'),
+          );
+          const tdPdf = document.createElement('td');
+          if (run.status !== 'utkast') {
+            const pdfLink = document.createElement('a');
+            pdfLink.className = 'btn btn-ghost btn-small';
+            pdfLink.href = payslipPdfUrl(company.id, run.id, ln.id);
+            pdfLink.textContent = 'Lønnsslipp PDF';
+            tdPdf.append(pdfLink);
+          } else {
+            tdPdf.textContent = 'Genereres ved bokføring';
+          }
+          tr.append(tdPdf);
+          tbody.append(tr);
+        }
+        table.append(thead, tbody);
+        scroll.append(table);
+        card.append(scroll);
+
+        if (writable && (run.status === 'utkast' || run.status === 'bokfort')) {
+          const actions = document.createElement('div');
+          actions.className = 'form-actions';
+          if (run.status === 'utkast') {
+            const postBtn = document.createElement('button');
+            postBtn.type = 'button';
+            postBtn.className = 'btn btn-primary btn-small';
+            postBtn.textContent = 'Bokfør lønnskjøring';
+            postBtn.addEventListener('click', () => {
+              postBtn.disabled = true;
+              setStatus(runsStatus, '');
+              void postPayrollRun(company.id, run.id)
+                .then(() => {
+                  setStatus(
+                    runsStatus,
+                    `Lønnskjøringen for ${formatPeriodLabel(run.year, run.month)} er bokført i journal LONN.`,
+                    'ok',
+                  );
+                  return refreshAll();
+                })
+                .catch((err: unknown) => {
+                  setStatus(
+                    runsStatus,
+                    err instanceof ApiError ? err.message : 'Klarte ikke å bokføre lønnskjøringen.',
+                  );
+                })
+                .finally(() => {
+                  postBtn.disabled = false;
+                });
+            });
+
+            const delBtn = document.createElement('button');
+            delBtn.type = 'button';
+            delBtn.className = 'btn btn-ghost btn-small';
+            delBtn.textContent = 'Slett utkast';
+            delBtn.addEventListener('click', () => {
+              delBtn.disabled = true;
+              setStatus(runsStatus, '');
+              void deletePayrollRun(company.id, run.id)
+                .then(() => refreshAll())
+                .catch((err: unknown) => {
+                  setStatus(
+                    runsStatus,
+                    err instanceof ApiError ? err.message : 'Klarte ikke å slette utkastet.',
+                  );
+                })
+                .finally(() => {
+                  delBtn.disabled = false;
+                });
+            });
+            actions.append(postBtn, delBtn);
+          } else if (run.status === 'bokfort') {
+            const revBtn = document.createElement('button');
+            revBtn.type = 'button';
+            revBtn.className = 'btn btn-ghost btn-small';
+            revBtn.textContent = 'Reverser lønnskjøring';
+            revBtn.addEventListener('click', () => {
+              el<HTMLInputElement>('#rev-run-id').value = String(run.id);
+              el('#reverse-title').textContent =
+                `Reverser lønnskjøring for ${formatPeriodLabel(run.year, run.month)}`;
+              el<HTMLInputElement>('#rev-reason').value = '';
+              setStatus(revStatus, '');
+              show(reverseForm, true);
+              el<HTMLInputElement>('#rev-reason').focus();
+            });
+            actions.append(revBtn);
+          }
+          card.append(actions);
+        }
+
+        return card;
+      }),
+    );
+    show(el('#runs-empty'), list.length === 0);
+  }
+
+  function openEmployeeForm(emp?: Employee): void {
+    show(taxcardForm, false);
+    show(employmentForm, false);
+    setStatus(empStatus, '');
+    el<HTMLInputElement>('#emp-edit-id').value = emp ? String(emp.id) : '';
+    el('#emp-form-title').textContent = emp ? `Endre ${emp.full_name}` : 'Ny ansatt';
+    el<HTMLInputElement>('#emp-name').value = emp?.full_name ?? '';
+    el<HTMLInputElement>('#emp-fnr').value = '';
+    show(el('#emp-fnr-field'), !emp);
+    el<HTMLInputElement>('#emp-number').value = emp?.employee_number ?? '';
+    el<HTMLInputElement>('#emp-email').value = emp?.email ?? '';
+    el<HTMLInputElement>('#emp-bank').value = emp?.bank_account ?? '';
+    el<HTMLSelectElement>('#emp-fp-rate').value = emp?.feriepenger_rate ?? '';
+    el<HTMLInputElement>('#emp-address').value = emp?.address_line ?? '';
+    el<HTMLInputElement>('#emp-postal').value = emp?.postal_code ?? '';
+    el<HTMLInputElement>('#emp-city').value = emp?.city ?? '';
+    show(empForm, true);
+  }
+
+  function syncTaxcardFields(): void {
+    const type = el<HTMLSelectElement>('#tc-type').value;
+    show(el('#tc-tabell-wrap'), type === 'tabellkort');
+    show(el('#tc-prosent-wrap'), ['tabellkort', 'prosentkort', 'kildeskatt'].includes(type));
+    show(el('#tc-frikort-wrap'), type === 'frikort');
+    show(el('#tc-frikort-brukt-wrap'), type === 'frikort');
+  }
+
+  function openTaxcardForm(emp: Employee): void {
+    show(empForm, false);
+    show(employmentForm, false);
+    setStatus(tcStatus, '');
+    el<HTMLInputElement>('#tc-emp-id').value = String(emp.id);
+    el('#taxcard-title').textContent = `Skattekort for ${emp.full_name}`;
+    el<HTMLSelectElement>('#tc-type').value = emp.skattekort_type || 'tabellkort';
+    el<HTMLInputElement>('#tc-year').value = String(emp.skattekort_year ?? new Date().getFullYear());
+    el<HTMLInputElement>('#tc-tabell').value = emp.skattekort_tabell ?? '8000';
+    el<HTMLInputElement>('#tc-prosent').value = emp.skattekort_prosent ?? '';
+    el<HTMLInputElement>('#tc-frikort').value = emp.skattekort_frikort_belop ?? '';
+    el<HTMLInputElement>('#tc-frikort-brukt').value = emp.skattekort_frikort_brukt ?? '0.00';
+    syncTaxcardFields();
+    show(taxcardForm, true);
+  }
+
+  function openEmploymentForm(emp: Employee): void {
+    show(empForm, false);
+    show(taxcardForm, false);
+    setStatus(afStatus, '');
+    el<HTMLInputElement>('#af-emp-id').value = String(emp.id);
+    el('#employment-title').textContent = `Nytt arbeidsforhold for ${emp.full_name}`;
+    const todayIso = new Date().toISOString().slice(0, 10);
+    el<HTMLInputElement>('#af-start').value = todayIso;
+    el<HTMLInputElement>('#af-salary').value = '';
+    el<HTMLInputElement>('#af-fte').value = '100.00';
+    el<HTMLInputElement>('#af-hours').value = '37.50';
+    el<HTMLInputElement>('#af-occ').value = '1120105';
+    el<HTMLInputElement>('#af-id').value = '';
+    show(employmentForm, true);
+  }
+
+  async function refreshAll(): Promise<void> {
+    const [s, emps, runList] = await Promise.all([
+      getPayrollSettings(company.id),
+      listEmployees(company.id, false),
+      listPayrollRuns(company.id),
+    ]);
+    renderSettings(s);
+    renderEmployees(emps);
+    renderRuns(runList);
+  }
+
+  function runPayloadFromForm(): {
+    year: number;
+    month: number;
+    payday: string | null;
+    is_june_settlement: boolean;
+    halv_skatt: boolean;
+  } {
+    const paydayVal = el<HTMLInputElement>('#run-payday').value.trim();
+    return {
+      year: Number(el<HTMLInputElement>('#run-year').value),
+      month: Number(el<HTMLSelectElement>('#run-month').value),
+      payday: paydayVal || null,
+      is_june_settlement: el<HTMLInputElement>('#run-june').checked,
+      halv_skatt: el<HTMLInputElement>('#run-halv-skatt').checked,
+    };
+  }
+
+  // Event listeners
+  el('#toggle-emp-form').addEventListener('click', () => openEmployeeForm());
+  el('#emp-cancel').addEventListener('click', () => show(empForm, false));
+  el('#tc-cancel').addEventListener('click', () => show(taxcardForm, false));
+  el('#af-cancel').addEventListener('click', () => show(employmentForm, false));
+  el('#rev-cancel').addEventListener('click', () => show(reverseForm, false));
+  el('#tc-type').addEventListener('change', syncTaxcardFields);
+
+  settingsForm.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    setStatus(settingsStatus, '');
+    const btn = el<HTMLButtonElement>('#settings-save');
+    btn.disabled = true;
+    void updatePayrollSettings(company.id, {
+      underenhet_orgnr: el<HTMLInputElement>('#set-underenhet').value.trim() || null,
+      aga_zone: el<HTMLSelectElement>('#set-aga-zone').value,
+      aga_beregningsregel: el<HTMLSelectElement>('#set-aga-rule').value,
+      default_feriepenger_rate: el<HTMLSelectElement>('#set-fp-rate').value,
+      otp_rate: el<HTMLInputElement>('#set-otp-rate').value.trim().replace(',', '.'),
+      otp_provider_name: el<HTMLInputElement>('#set-otp-name').value.trim() || null,
+      otp_provider_orgnr: el<HTMLInputElement>('#set-otp-orgnr').value.trim() || null,
+      default_payday_day: Number(el<HTMLInputElement>('#set-payday-day').value),
+    })
+      .then((saved) => {
+        renderSettings(saved);
+        setStatus(settingsStatus, 'Lønnsinnstillingene er lagret.', 'ok');
+      })
+      .catch((err: unknown) => {
+        setStatus(
+          settingsStatus,
+          err instanceof ApiError ? err.message : 'Klarte ikke å lagre lønnsinnstillingene.',
+        );
+      })
+      .finally(() => {
+        btn.disabled = false;
+      });
+  });
+
+  empForm.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    setStatus(empStatus, '');
+    const btn = el<HTMLButtonElement>('#emp-save');
+    btn.disabled = true;
+    const editId = el<HTMLInputElement>('#emp-edit-id').value;
+    const fpRate = el<HTMLSelectElement>('#emp-fp-rate').value || null;
+    const common = {
+      full_name: el<HTMLInputElement>('#emp-name').value.trim(),
+      employee_number: el<HTMLInputElement>('#emp-number').value.trim() || null,
+      email: el<HTMLInputElement>('#emp-email').value.trim() || null,
+      bank_account: el<HTMLInputElement>('#emp-bank').value.trim() || null,
+      address_line: el<HTMLInputElement>('#emp-address').value.trim() || null,
+      postal_code: el<HTMLInputElement>('#emp-postal').value.trim() || null,
+      city: el<HTMLInputElement>('#emp-city').value.trim() || null,
+      feriepenger_rate: fpRate,
+    };
+    const op = editId
+      ? updateEmployee(company.id, Number(editId), {
+          ...common,
+          clear_feriepenger_rate: fpRate === null,
+        })
+      : createEmployee(company.id, {
+          ...common,
+          fnr: el<HTMLInputElement>('#emp-fnr').value.trim(),
+        });
+    void op
+      .then(() => {
+        show(empForm, false);
+        return refreshAll();
+      })
+      .catch((err: unknown) => {
+        setStatus(
+          empStatus,
+          err instanceof ApiError ? err.message : 'Klarte ikke å lagre den ansatte.',
+        );
+      })
+      .finally(() => {
+        btn.disabled = false;
+      });
+  });
+
+  taxcardForm.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    setStatus(tcStatus, '');
+    const btn = el<HTMLButtonElement>('#tc-save');
+    btn.disabled = true;
+    const empId = Number(el<HTMLInputElement>('#tc-emp-id').value);
+    const type = el<HTMLSelectElement>('#tc-type').value;
+    const pctRaw = el<HTMLInputElement>('#tc-prosent').value.trim().replace(',', '.');
+    const friRaw = el<HTMLInputElement>('#tc-frikort').value.trim().replace(',', '.');
+    const bruktRaw = el<HTMLInputElement>('#tc-frikort-brukt').value.trim().replace(',', '.');
+    void setManualSkattekort(company.id, empId, {
+      skattekort_type: type,
+      year: Number(el<HTMLInputElement>('#tc-year').value),
+      tabellnummer: type === 'tabellkort' ? el<HTMLInputElement>('#tc-tabell').value.trim() : null,
+      prosent: pctRaw ? pctRaw : null,
+      frikort_belop: type === 'frikort' && friRaw ? friRaw : null,
+      frikort_brukt: type === 'frikort' && bruktRaw ? bruktRaw : null,
+    })
+      .then(() => {
+        show(taxcardForm, false);
+        return refreshAll();
+      })
+      .catch((err: unknown) => {
+        setStatus(
+          tcStatus,
+          err instanceof ApiError ? err.message : 'Klarte ikke å lagre skattekortet.',
+        );
+      })
+      .finally(() => {
+        btn.disabled = false;
+      });
+  });
+
+  employmentForm.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    setStatus(afStatus, '');
+    const btn = el<HTMLButtonElement>('#af-save');
+    btn.disabled = true;
+    const empId = Number(el<HTMLInputElement>('#af-emp-id').value);
+    void createEmployment(company.id, empId, {
+      start_date: el<HTMLInputElement>('#af-start').value,
+      monthly_salary: el<HTMLInputElement>('#af-salary').value.trim().replace(',', '.'),
+      fte_percent: el<HTMLInputElement>('#af-fte').value.trim().replace(',', '.'),
+      hours_per_week: el<HTMLInputElement>('#af-hours').value.trim().replace(',', '.'),
+      occupation_code: el<HTMLInputElement>('#af-occ').value.trim(),
+      arbeidsforhold_id: el<HTMLInputElement>('#af-id').value.trim() || null,
+    })
+      .then(() => {
+        show(employmentForm, false);
+        return refreshAll();
+      })
+      .catch((err: unknown) => {
+        setStatus(
+          afStatus,
+          err instanceof ApiError ? err.message : 'Klarte ikke å lagre arbeidsforholdet.',
+        );
+      })
+      .finally(() => {
+        btn.disabled = false;
+      });
+  });
+
+  el('#fetch-skattekort-btn').addEventListener('click', () => {
+    const btn = el<HTMLButtonElement>('#fetch-skattekort-btn');
+    btn.disabled = true;
+    setStatus(fetchStatus, '');
+    const year = Number(el<HTMLInputElement>('#run-year').value) || new Date().getFullYear();
+    void fetchSkattekort(company.id, year)
+      .then((res) => {
+        renderEmployees(res.employees);
+        setStatus(
+          fetchStatus,
+          `Hentet skattekort for ${res.updated_count} ansatte for ${res.year} fra Skatteetaten.`,
+          'ok',
+        );
+      })
+      .catch((err: unknown) => {
+        setStatus(
+          fetchStatus,
+          err instanceof ApiError ? err.message : 'Klarte ikke å hente skattekort fra Skatteetaten.',
+        );
+      })
+      .finally(() => {
+        btn.disabled = false;
+      });
+  });
+
+  el('#run-preview-btn').addEventListener('click', () => {
+    const btn = el<HTMLButtonElement>('#run-preview-btn');
+    btn.disabled = true;
+    setStatus(runFormStatus, '');
+    void previewPayrollRun(company.id, runPayloadFromForm())
+      .then((prev) => {
+        renderPreview(prev);
+      })
+      .catch((err: unknown) => {
+        setStatus(
+          runFormStatus,
+          err instanceof ApiError ? err.message : 'Klarte ikke å forhåndsvise lønnskjøringen.',
+        );
+      })
+      .finally(() => {
+        btn.disabled = false;
+      });
+  });
+
+  runForm.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const btn = el<HTMLButtonElement>('#run-create-btn');
+    btn.disabled = true;
+    setStatus(runFormStatus, '');
+    void createPayrollRun(company.id, runPayloadFromForm())
+      .then((created) => {
+        show(el('#preview-box'), false);
+        setStatus(
+          runFormStatus,
+          `Opprettet utkast til lønnskjøring for ${formatPeriodLabel(created.year, created.month)}.`,
+          'ok',
+        );
+        return refreshAll();
+      })
+      .catch((err: unknown) => {
+        setStatus(
+          runFormStatus,
+          err instanceof ApiError ? err.message : 'Klarte ikke å opprette utkast til lønnskjøring.',
+        );
+      })
+      .finally(() => {
+        btn.disabled = false;
+      });
+  });
+
+  reverseForm.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const btn = el<HTMLButtonElement>('#rev-submit');
+    btn.disabled = true;
+    setStatus(revStatus, '');
+    const runId = Number(el<HTMLInputElement>('#rev-run-id').value);
+    const reason = el<HTMLInputElement>('#rev-reason').value.trim();
+    void reversePayrollRun(company.id, runId, reason)
+      .then(() => {
+        show(reverseForm, false);
+        setStatus(runsStatus, 'Lønnskjøringen er reversert med motbilag i journal LONN.', 'ok');
+        return refreshAll();
+      })
+      .catch((err: unknown) => {
+        setStatus(
+          revStatus,
+          err instanceof ApiError ? err.message : 'Klarte ikke å reversere lønnskjøringen.',
+        );
+      })
+      .finally(() => {
+        btn.disabled = false;
+      });
+  });
+
+  populateStaticSelects();
+
+  void loadSession().then(async (session) => {
+    if (session === null) {
+      redirectToLogin();
+      return;
+    }
+    try {
+      const companies = await loadCompanies();
+      if (companies.length === 0) {
+        window.location.href = '/';
+        return;
+      }
+      const chosen = currentCompany(companies);
+      if (chosen === undefined) return;
+      company = chosen;
+      el('#orgnr').textContent = `Org.nr. ${orgnummer(company.orgnr)}`;
+      await refreshAll();
+      show(el('#content'), true);
+    } catch (err: unknown) {
+      setStatus(
+        pageStatus,
+        err instanceof ApiError ? err.message : 'Klarte ikke å laste lønnsopplysninger.',
+      );
+    } finally {
+      el('#loading').hidden = true;
+    }
+  });
+</script>

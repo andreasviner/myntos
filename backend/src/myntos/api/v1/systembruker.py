@@ -42,14 +42,18 @@ logger = logging.getLogger(__name__)
 
 # Resources requested by default when a company connects Myntos in Altinn:
 # narrow to what Myntos actually calls through systembruker today (RF-1086,
-# RR-0002, Frister, Krav og betalinger, and skattemelding/Dialogporten) so a
-# customer approves the active set once rather than re-approving per feature.
+# RR-0002, Frister, Krav og betalinger, skattemelding/Dialogporten, A-melding,
+# A07 reconciliation, and Skattekort) so a customer approves the active set
+# once rather than re-approving per feature.
 DEFAULT_RESOURCES: tuple[str, ...] = (
     systemregister.AKSJONAERREGISTER_RESOURCE,
     systemregister.AARSREGNSKAP_RESOURCE,
     systemregister.FRISTER_RESOURCE,
     systemregister.KRAV_OG_BETALINGER_RESOURCE,
     systemregister.SKATTEMELDING_RESOURCE,
+    systemregister.AMELDING_RESOURCE,
+    systemregister.AMELDING_AVSTEMMING_RESOURCE,
+    systemregister.SKATTEKORT_RESOURCE,
 )
 
 # Human-readable bokmål labels for the declared resources, shown on the page.

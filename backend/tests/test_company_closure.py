@@ -713,3 +713,64 @@ def test_company_closure_pauses_recurring_templates_and_purge_cleans_logo_produc
     for table in ("company", "product", "recurring_invoice", "party"):
         assert scalar(database, f"SELECT count(*) FROM {table}") == 0  # noqa: S608
     assert [path for path in storage_root.rglob("*") if path.is_file()] == []
+
+
+def test_company_purge_cleans_payroll_tables_and_payslip_pdfs(
+    client: TestClient,
+    database: sa.Engine,
+    database_url: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Posted payroll runs and archived payslip PDFs count as books and purge cleanly."""
+    from cryptography.fernet import Fernet
+
+    from myntos.core.config import get_settings
+
+    monkeypatch.setenv("PAYROLL_PII_ENCRYPTION_KEY", Fernet.generate_key().decode("ascii"))
+    get_settings.cache_clear()
+
+    session = register(client, KARI, full_name="Kari Nordmann")
+    company = make_company(client, session["memberships"][0]["organization_id"])
+    company_id = int(company["id"])
+
+    emp = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/lonn/ansatte",
+        json={"full_name": "Ola Ansatt", "fnr": "26829398612"},
+    )
+    assert emp.status_code == 201, emp.text
+    af = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/lonn/ansatte/{emp.json()['id']}/arbeidsforhold",
+        json={"start_date": f"{THIS_YEAR}-01-01", "monthly_salary": "50000.00"},
+    )
+    assert af.status_code == 201, af.text
+    draft = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/lonn/kjoringer",
+        json={"year": THIS_YEAR, "month": 3, "payday": f"{THIS_YEAR}-03-25"},
+    )
+    assert draft.status_code == 201, draft.text
+    posted = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/lonn/kjoringer/{draft.json()['id']}/bokfor",
+    )
+    assert posted.status_code == 200, posted.text
+
+    storage_root = tmp_path / "bilag"
+    assert [path for path in storage_root.rglob("*") if path.is_file()]
+
+    closed = close(client, company_id)
+    assert closed.status_code == 200, closed.text
+    assert closed.json()["outcome"] == "kept"
+
+    assert purge(database_url, storage_root, KEPT_UNTIL + timedelta(days=1)) == [company_id]
+    for table in ("company", "employee", "employment", "payroll_run", "payroll_run_line"):
+        assert scalar(database, f"SELECT count(*) FROM {table}") == 0  # noqa: S608
+    assert [path for path in storage_root.rglob("*") if path.is_file()] == []
+    get_settings.cache_clear()

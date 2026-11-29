@@ -7,6 +7,7 @@ from myntos.api.v1 import (
     account,
     agent,
     aksjonaer,
+    amelding,
     analyse,
     anlegg,
     approvals,
@@ -30,6 +31,7 @@ from myntos.api.v1 import (
     landbruk,
     landbruk_arsoppgjor,
     leverandorfaktura,
+    lonn,
     manuelt_bilag,
     meldinger,
     members,
@@ -84,6 +86,8 @@ api_router.include_router(skatt.router)
 api_router.include_router(systembruker.router)
 api_router.include_router(meldinger.router)
 api_router.include_router(aksjonaer.router)
+api_router.include_router(lonn.router)
+api_router.include_router(amelding.router)
 api_router.include_router(aarsregnskap.router)
 api_router.include_router(mva.router)
 api_router.include_router(frister.router)

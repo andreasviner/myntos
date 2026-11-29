@@ -36,6 +36,7 @@ from sqlalchemy.pool import NullPool
 
 from myntos.aarsregnskap import models as aarsregnskap_models  # noqa: F401  (registers tables)
 from myntos.aksjonaer import models as aksjonaer_models  # noqa: F401  (registers tables)
+from myntos.amelding import models as amelding_models  # noqa: F401  (registers tables)
 from myntos.api.deps import (
     KEY_SCOPE_EXTENSION,
     KEY_SEND_EXTENSION,
@@ -66,6 +67,7 @@ from myntos.domain.identity import models as identity_models  # noqa: F401  (reg
 from myntos.domain.ki import models as ki_models  # noqa: F401  (registers tables)
 from myntos.domain.ledger import models as ledger_models  # noqa: F401  (registers tables)
 from myntos.domain.leverandor import models as leverandor_models  # noqa: F401  (registers tables)
+from myntos.domain.lonn import models as lonn_models  # noqa: F401  (registers tables)
 from myntos.domain.mottak import models as mottak_models  # noqa: F401  (registers tables)
 from myntos.domain.mva import models as mva_models  # noqa: F401  (registers tables)
 from myntos.domain.peppol import models as peppol_models  # noqa: F401  (registers tables)
@@ -146,6 +148,7 @@ def test_settings() -> Iterator[None]:
         "GOVERNMENT_TOKEN_KEY",
         "TOTP_ENCRYPTION_KEY",
         "WEBHOOK_ENCRYPTION_KEY",
+        "PAYROLL_PII_ENCRYPTION_KEY",
         "MASKINPORTEN_CLIENT_ID",
         "MASKINPORTEN_JWK_PATH",
         "MASKINPORTEN_JWK",
@@ -153,6 +156,8 @@ def test_settings() -> Iterator[None]:
         "SKATTEETATEN_API_BASE_URL",
         "SKATTEETATEN_FRISTER_API_BASE_URL",
         "SKATTEETATEN_KRAV_API_BASE_URL",
+        "SKATTEETATEN_SKATTEKORT_API_BASE_URL",
+        "SKATTEETATEN_AMELDING_API_BASE_URL",
         "ADEMICO_USER",
         "ADEMICO_PASSWORD",
         "ADEMICO_TOKEN",

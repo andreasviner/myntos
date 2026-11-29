@@ -41,6 +41,7 @@ from sqlalchemy.orm import selectinload
 from myntos import __version__
 from myntos.aarsregnskap.models import AarsregnskapFiling
 from myntos.aksjonaer.models import AksjonaerFiling
+from myntos.amelding.models import AmeldingSubmission
 from myntos.core.clock import utc_now
 from myntos.domain.bank.models import BankStatementFile
 from myntos.domain.bilag.models import Attachment, VoucherExplanation
@@ -55,6 +56,7 @@ from myntos.domain.faktura.models import (
 from myntos.domain.faktura.pdf import MARGIN, PAGE_HEIGHT, PAGE_WIDTH, _build_pdf, _Page, wrap
 from myntos.domain.identity.models import User
 from myntos.domain.ledger.models import Company, Journal, Transaction
+from myntos.domain.lonn.models import PayrollRun, PayrollRunStatus
 from myntos.domain.mottak.models import IncomingMailDocument
 from myntos.domain.mva.models import MvaFiling
 from myntos.domain.peppol.models import PeppolIncomingDocument
@@ -199,6 +201,7 @@ async def build_complete_export(
         "bilag": 0,
         "fakturaer": 0,
         "bank": 0,
+        "lonn": 0,
         "innleveringer": 0,
         "importerte-dokumenter": 0,
         "mottatt": 0,
@@ -616,6 +619,82 @@ async def build_complete_export(
                         )
                         warnings.append(f"Mangler årsregnskap-dokument id {aars_doc.id}.")
 
+            # 5b. Archived payslip PDFs (lonn/) and A-melding A02/A03 (innleveringer/amelding/).
+            payroll_runs = list(
+                await db.scalars(
+                    select(PayrollRun)
+                    .options(selectinload(PayrollRun.lines))
+                    .where(
+                        PayrollRun.company_id == company.id,
+                        PayrollRun.status != PayrollRunStatus.UTKAST.value,
+                    )
+                    .order_by(PayrollRun.year, PayrollRun.month, PayrollRun.id)
+                )
+            )
+            for run in payroll_runs:
+                for line in run.lines:
+                    if not line.payslip_storage_key:
+                        continue
+                    safe_emp = sanitise_filename(line.employee_name)
+                    target = (
+                        f"lonn/{run.year}/{run.period}_kjoring{run.id}_"
+                        f"ansatt{line.employee_id}_{safe_emp}.pdf"
+                    )
+                    content, missing_note = await _load_or_missing(
+                        storage,
+                        line.payslip_storage_key,
+                        label=f"lønnsslipp {run.period} linje id {line.id}",
+                    )
+                    if content is not None:
+                        add_bytes(target, content, section="lonn")
+                    elif missing_note is not None:
+                        add_bytes(
+                            f"{target}.mangler.txt", missing_note.encode("utf-8"), section="lonn"
+                        )
+                        warnings.append(f"Mangler lønnsslipp {run.period} linje id {line.id}.")
+
+            amelding_subs = list(
+                await db.scalars(
+                    select(AmeldingSubmission)
+                    .where(AmeldingSubmission.company_id == company.id)
+                    .order_by(
+                        AmeldingSubmission.year, AmeldingSubmission.month, AmeldingSubmission.id
+                    )
+                )
+            )
+            for am_sub in amelding_subs:
+                prefix = f"innleveringer/amelding/{am_sub.period}-id{am_sub.id}"
+                if am_sub.a02_xml_storage_key:
+                    content, missing_note = await _load_or_missing(
+                        storage,
+                        am_sub.a02_xml_storage_key,
+                        label=f"a-melding A02 XML id {am_sub.id}",
+                    )
+                    if content is not None:
+                        add_bytes(f"{prefix}/a02.xml", content, section="innleveringer")
+                    elif missing_note is not None:
+                        add_bytes(
+                            f"{prefix}/a02.xml.mangler.txt",
+                            missing_note.encode("utf-8"),
+                            section="innleveringer",
+                        )
+                        warnings.append(f"Mangler A02 XML for a-melding id {am_sub.id}.")
+                if am_sub.a03_storage_key:
+                    content, missing_note = await _load_or_missing(
+                        storage,
+                        am_sub.a03_storage_key,
+                        label=f"a-melding A03 kvittering id {am_sub.id}",
+                    )
+                    if content is not None:
+                        add_bytes(f"{prefix}/a03.json", content, section="innleveringer")
+                    elif missing_note is not None:
+                        add_bytes(
+                            f"{prefix}/a03.json.mangler.txt",
+                            missing_note.encode("utf-8"),
+                            section="innleveringer",
+                        )
+                        warnings.append(f"Mangler A03 kvittering for a-melding id {am_sub.id}.")
+
             # 6. Documents kept from a previous accounting program's export (e.g. Fiken).
             imported_docs = list(
                 await db.scalars(
@@ -742,7 +821,8 @@ def _build_manifest(
         ("bilag/", "bilag", "arkiverte bilag og begrunnelser"),
         ("fakturaer/", "fakturaer", "utstedte fakturaer (PDF og EHF XML) og purringer"),
         ("bank/", "bank", "importerte kontoutskrifter"),
-        ("innleveringer/", "innleveringer", "MVA, skattemelding, RF-1086, årsregnskap"),
+        ("lonn/", "lonn", "arkiverte lønnsslipper (PDF)"),
+        ("innleveringer/", "innleveringer", "MVA, skattemelding, RF-1086, årsregnskap, a-melding"),
         (
             "importerte-dokumenter/",
             "importerte-dokumenter",

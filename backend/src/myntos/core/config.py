@@ -389,14 +389,21 @@ class Settings(BaseSettings):
     # personnummer should demand anyway.
     idporten_acr_values: str = "idporten-loa-high"
 
-    # Fernet key (urlsafe base64, 32 bytes) that a government access token is
-    # encrypted with at rest. Unset, the government login is unavailable rather
-    # than stored in the clear: the token authorizes filing a tax return on a
-    # named person's behalf, and that is not something to keep in a readable
-    # column because a key was inconvenient. Generate one with:
+    # Fernet key the stored government (ID-porten) access token is encrypted with.
+    # Unset, the ID-porten login is unavailable rather than stored in the clear -
+    # the token authorizes filing a tax return in a named person's name. Generate:
     #   python -c "from cryptography.fernet import Fernet; \
     #              print(Fernet.generate_key().decode())"
     government_token_key: str = ""
+
+    # --- Payroll PII encryption (employee fødselsnummer at rest) ---
+    # Fernet key (urlsafe base64, 32 bytes) used to encrypt employee national IDs
+    # (fødselsnummer / D-nummer) in ``employee.fnr_encrypted`` and derive the
+    # keyed per-company HMAC-SHA256 uniqueness digest ``employee.fnr_hmac``.
+    # When unset, falls back to ``government_token_key`` so deployments that
+    # already provision one Fernet secret work cleanly; if both are unset,
+    # employee creation fails closed (HTTP 503) rather than storing plaintext fnr.
+    payroll_pii_encryption_key: str = ""
 
     # --- Altinn (token exchange + instance APIs) ---
     altinn_platform_base_url: str = "https://platform.tt02.altinn.no"
@@ -448,6 +455,11 @@ class Settings(BaseSettings):
     # back to {skatteetaten_api_base_url}/api/{frister|kravogbetalinger}/v1.
     skatteetaten_frister_api_base_url: str | None = None
     skatteetaten_krav_api_base_url: str | None = None
+    # Optional dedicated host/base overrides for Skatteetaten Skattekort til
+    # arbeidsgiver and A-melding (A02/A03/A07). When unset, both fall back to
+    # {skatteetaten_api_base_url}/api/{skattekorttilarbeidsgiver|amelding}/v1.
+    skatteetaten_skattekort_api_base_url: str | None = None
+    skatteetaten_amelding_api_base_url: str | None = None
     # ID-porten plane (skattemelding) — test: https://idporten-api-test.sits.no
     #                                   prod: https://idporten.api.skatteetaten.no
     skatteetaten_idporten_api_base_url: str | None = None

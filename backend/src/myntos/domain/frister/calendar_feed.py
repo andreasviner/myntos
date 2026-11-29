@@ -32,6 +32,7 @@ _MAX_LINE_OCTETS = 75
 _RECIPIENT_LABELS: dict[rules.Recipient, str] = {
     rules.Recipient.SKATTEETATEN: "Skatteetaten",
     rules.Recipient.BRONNOYSUND: "Brønnøysundregistrene",
+    rules.Recipient.ANSATTE: "Ansatte",
 }
 
 

@@ -24,6 +24,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 
+import pytest
 import sqlalchemy as sa
 from fastapi.testclient import TestClient
 from pypdf import PdfReader
@@ -462,3 +463,117 @@ def test_section_7_5_letter_renders_bokmal_text_and_valid_pdf(client: TestClient
         "Signatur:",
     ):
         assert expected in extracted, f"missing {expected!r} in § 7-5 PDF"
+
+
+def test_complete_export_includes_archived_payslips_and_amelding_files(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Archived payslip PDFs and A-melding A02/A03 files land in the repatriation ZIP."""
+    from decimal import Decimal
+
+    from cryptography.fernet import Fernet
+
+    from myntos.amelding.models import AmeldingSubmission
+    from myntos.core.clock import utc_now
+    from myntos.core.config import get_settings
+
+    monkeypatch.setenv("PAYROLL_PII_ENCRYPTION_KEY", Fernet.generate_key().decode("ascii"))
+    get_settings.cache_clear()
+
+    session = register(client, "lonn-eksport@example.no", full_name="Lønn Eksport")
+    org_id = session["memberships"][0]["organization_id"]
+    company = create_company(client, org_id, orgnr="910000012", name="Lønn Eksport AS")
+    company_id = int(company["id"])
+
+    emp = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/lonn/ansatte",
+        json={"full_name": "Kari Lønn", "fnr": "26829398612"},
+    )
+    assert emp.status_code == 201, emp.text
+    af = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/lonn/ansatte/{emp.json()['id']}/arbeidsforhold",
+        json={"start_date": f"{THIS_YEAR}-01-01", "monthly_salary": "50000.00"},
+    )
+    assert af.status_code == 201, af.text
+    draft = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/lonn/kjoringer",
+        json={"year": THIS_YEAR, "month": 3, "payday": f"{THIS_YEAR}-03-25"},
+    )
+    assert draft.status_code == 201, draft.text
+    posted = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/lonn/kjoringer/{draft.json()['id']}/bokfor",
+    )
+    assert posted.status_code == 200, posted.text
+
+    sessions = client.app.dependency_overrides[get_import_sessions]()  # type: ignore[attr-defined]
+    storage = client.app.dependency_overrides[get_document_storage]()  # type: ignore[attr-defined]
+    portal = client.portal
+    assert portal is not None
+
+    async def attach_amelding() -> None:
+        a02_key = await storage.save(
+            content=b"<melding><periode>2026-03</periode></melding>",
+            filename="a02.xml",
+            content_type="application/xml",
+        )
+        a03_key = await storage.save(
+            content=b'{"status":"godkjent"}',
+            filename="a03.json",
+            content_type="application/json",
+        )
+        async with sessions() as db:
+            db.add(
+                AmeldingSubmission(
+                    company_id=company_id,
+                    year=THIS_YEAR,
+                    month=3,
+                    period=f"{THIS_YEAR}-03",
+                    status="godkjent",
+                    idempotency_key="rep-a02-key",
+                    is_replacement=False,
+                    opplysningspliktig_orgnr="910000012",
+                    virksomhet_orgnr="910000047",
+                    total_gross=Decimal("50000.00"),
+                    total_forskuddstrekk=Decimal("15000.00"),
+                    total_aga=Decimal("7050.00"),
+                    total_aga_basis=Decimal("50000.00"),
+                    employee_count=1,
+                    a02_xml_storage_key=a02_key,
+                    a03_storage_key=a03_key,
+                    created_at=utc_now(),
+                )
+            )
+            await db.commit()
+
+    portal.call(attach_amelding)
+
+    response = client.get(f"/api/v1/companies/{company_id}/eksport/komplett")
+    assert response.status_code == 200, response.text
+    with zipfile.ZipFile(io.BytesIO(response.content)) as zf:
+        names = set(zf.namelist())
+        payslips = [n for n in names if n.startswith(f"lonn/{THIS_YEAR}/") and n.endswith(".pdf")]
+        assert len(payslips) == 1
+        assert zf.read(payslips[0]).startswith(b"%PDF-")
+        assert any(
+            n.startswith(f"innleveringer/amelding/{THIS_YEAR}-03-id") and n.endswith("/a02.xml")
+            for n in names
+        )
+        assert any(
+            n.startswith(f"innleveringer/amelding/{THIS_YEAR}-03-id") and n.endswith("/a03.json")
+            for n in names
+        )
+        readme = zf.read("README.txt").decode("utf-8")
+        assert "\u2014" not in readme
+        for path in sorted(names - {"README.txt"}):
+            data = zf.read(path)
+            digest = hashlib.sha256(data).hexdigest()
+            assert f"{digest}  {len(data):>12}  {path}" in readme
+    get_settings.cache_clear()

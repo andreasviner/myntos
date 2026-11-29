@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 
 from myntos.aarsregnskap import models as _aarsregnskap_models  # noqa: F401
 from myntos.aksjonaer import models as _aksjonaer_models  # noqa: F401
+from myntos.amelding import models as _amelding_models  # noqa: F401
 from myntos.core.config import get_settings
 from myntos.db.base import Base
 from myntos.domain.altinn import models as _altinn_models  # noqa: F401
@@ -31,6 +32,7 @@ from myntos.domain.identity import models as _identity_models  # noqa: F401
 from myntos.domain.ki import models as _ki_models  # noqa: F401
 from myntos.domain.ledger import models as _ledger_models  # noqa: F401
 from myntos.domain.leverandor import models as _leverandor_models  # noqa: F401
+from myntos.domain.lonn import models as _lonn_models  # noqa: F401
 from myntos.domain.mottak import models as _mottak_models  # noqa: F401
 from myntos.domain.mva import models as _mva_models  # noqa: F401
 from myntos.domain.peppol import models as _peppol_models  # noqa: F401

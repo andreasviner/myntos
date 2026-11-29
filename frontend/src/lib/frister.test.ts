@@ -78,6 +78,11 @@ describe('distance', () => {
 describe('placeFor', () => {
   it('points at the page where Myntos files it, and nowhere else', () => {
     expect(placeFor(frist())?.href).toBe('/mva/');
+    expect(placeFor(frist({ kind: 'a_melding', files_from_myntos: true }))?.href).toBe('/amelding/');
+    expect(placeFor(frist({ kind: 'a_melding', files_from_myntos: false }))).toBeNull();
+    expect(
+      placeFor(frist({ kind: 'sammenstillingsoppgave', files_from_myntos: true }))?.href,
+    ).toBe('/amelding/#sammenstilling');
     expect(placeFor(frist({ kind: 'skattemelding' }))?.href).toBe('/skattemelding/');
     expect(placeFor(frist({ kind: 'skattemelding', files_from_myntos: false }))).toBeNull();
     expect(placeFor(frist({ kind: 'aksjonaerregisteroppgave', files_from_myntos: true }))?.href).toBe(

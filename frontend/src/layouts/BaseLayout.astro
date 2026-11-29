@@ -112,10 +112,11 @@ const structuredData = {
       // an assistant that tells somebody Myntos runs their payroll is repeating
       // our words, and they would be wrong. The same list closes /funksjoner/.
       description:
-        `Myntos is free bookkeeping software for Norwegian companies, and will stay free, with public source code. Its AI, run by Løynd inside the EEA, reads receipts and drafts invoices for every company at no cost; optional monthly AI plans from ${(KI_PLANS[0]?.priceExclVat ?? '0').replace(/\.00$/, '')} NOK excluding VAT add larger models. It records payments with their receipts, issues invoices and sends and receives EHF e-invoices over Peppol, calculates value-added tax and makes the VAT return for each period, files tax returns (skattemelding with næringsspesifikasjon) for both aksjeselskap (AS) and enkeltpersonforetak (ENK), shareholder register returns (RF-1086), and annual accounts (årsregnskap, RR-0002) through Altinn, reconciles bank statements and exports SAF-T Financial. Not built yet: payroll and the a-melding, and a direct bank connection.`,
+        `Myntos is free bookkeeping software for Norwegian companies, and will stay free, with public source code. Its AI, run by Løynd inside the EEA, reads receipts and drafts invoices for every company at no cost; optional monthly AI plans from ${(KI_PLANS[0]?.priceExclVat ?? '0').replace(/\.00$/, '')} NOK excluding VAT add larger models. It records payments with their receipts, issues invoices and sends and receives EHF e-invoices over Peppol, runs fixed-salary payroll with electronic tax cards, payslips and A-melding (A02/A03/A07), calculates value-added tax and makes the VAT return for each period, files tax returns (skattemelding with næringsspesifikasjon) for both aksjeselskap (AS) and enkeltpersonforetak (ENK), shareholder register returns (RF-1086), and annual accounts (årsregnskap, RR-0002) through Altinn, reconciles bank statements and exports SAF-T Financial. Not built yet: a direct bank connection.`,
       featureList: [
         'Double-entry bookkeeping with a receipt archive',
         'Sales invoices checked against bokføringsforskriften § 5-1, with EHF sending and receiving over Peppol and customer payment tracking',
+        'Fixed-salary payroll (lønn) with 2026 skattekort, AGA zones, feriepenger, payslip PDFs, and A-melding (A02/A03/A07) to Skatteetaten',
         'VAT codes with date-dependent rates and the MVA-melding per period',
         'Tax return (skattemelding with næringsspesifikasjon) for aksjeselskap (AS) and enkeltpersonforetak (ENK), checked by Skatteetaten and filed through Altinn',
         'Shareholder register (aksjeeierbok) and RF-1086 return filed via Altinn 3 systembruker',
@@ -599,6 +600,8 @@ const gettingStarted = [
                       <span class="nav-menu-pluss" aria-hidden="true">+</span>
                       Legg til selskap
                     </a>
+                    <a class="nav-menu-handling" href="/lonn/">Lønn</a>
+                    <a class="nav-menu-handling" href="/amelding/">A-melding</a>
                     <a class="nav-menu-handling" href="/meldinger/">Meldinger og krav</a>
                     <a class="nav-menu-handling" href="/budsjett/">Budsjett</a>
                     <a class="nav-menu-handling" href="/tilbud/">Tilbud og ordre</a>

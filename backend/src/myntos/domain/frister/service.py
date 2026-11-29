@@ -36,6 +36,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.aarsregnskap.models import AarsregnskapFiling, AarsregnskapFilingStatus
 from myntos.aksjonaer.models import AksjonaerFiling, AksjonaerFilingStatus
+from myntos.amelding.models import AmeldingStatus, AmeldingSubmission
 from myntos.auth.maskinporten.client import MaskinportenError, get_token_provider
 from myntos.core.config import Settings, get_settings
 from myntos.domain.altinn import service as systemuser_service
@@ -43,6 +44,7 @@ from myntos.domain.frister import rules
 from myntos.domain.frister.rules import Kind, Recipient, YearlyDeadline
 from myntos.domain.ledger.models import Company, CompanyRegisterSnapshot, FinancialYear
 from myntos.domain.ledger.vatstatus import registered_on
+from myntos.domain.lonn.models import Employee, Employment, PayrollRun, PayrollRunStatus
 from myntos.domain.mva import naering as naering_module
 from myntos.domain.mva import service as mva_service
 from myntos.domain.mva.models import FilingStatus, MvaFiling, MvaSecondNaering
@@ -141,10 +143,28 @@ def _shown(frist: Frist, today: date) -> bool:
     return frist.done is False and today - WINDOW <= frist.deadline < today
 
 
+_MONTH_NAMES: dict[int, str] = {
+    1: "januar",
+    2: "februar",
+    3: "mars",
+    4: "april",
+    5: "mai",
+    6: "juni",
+    7: "juli",
+    8: "august",
+    9: "september",
+    10: "oktober",
+    11: "november",
+    12: "desember",
+}
+
+
 def _map_skatteetaten_kind(fristtype: str) -> Kind:
     low = fristtype.strip().lower().replace("-", "").replace("_", "").replace(" ", "")
     if "mva" in low or "merverdiavgift" in low:
         return Kind.MVA_MELDING
+    if "amelding" in low:
+        return Kind.A_MELDING
     if "skattemelding" in low:
         return Kind.SKATTEMELDING
     if "aksjonaer" in low or "aksjonær" in low or "1086" in low:
@@ -194,6 +214,18 @@ def _match_computed_index(
                 remote.aar is None
                 and remote.termin is None
                 and abs((row.deadline - remote.fristdato).days) > 45
+            ):
+                continue
+            candidates.append(idx)
+        elif kind is Kind.A_MELDING:
+            if remote.aar is not None and row.year != remote.aar:
+                continue
+            if remote.termin is not None and row.termin != remote.termin:
+                continue
+            if (
+                remote.aar is None
+                and remote.termin is None
+                and abs((row.deadline - remote.fristdato).days) > 20
             ):
                 continue
             candidates.append(idx)
@@ -298,7 +330,7 @@ def merge_skatteetaten_frister(
             done=True if remote_done else None,
             done_by=DoneBy.SKATTEETATEN if remote_done else None,
             note=None,
-            termin=item.termin if kind is Kind.MVA_MELDING else None,
+            termin=item.termin if kind in (Kind.MVA_MELDING, Kind.A_MELDING) else None,
             naering=item.naering if kind is Kind.MVA_MELDING else None,
             kilde=FristKilde.SKATTEETATEN,
             opprinnelig_frist=original,
@@ -546,6 +578,75 @@ async def for_companies(
         ).all():
             filed_aarsregnskap.setdefault(int(cid), set()).add(int(yr))
 
+    # Payroll & A-melding deadlines: ONLY for companies with at least one active
+    # employee or at least one posted payroll run (zero-employee companies stay clean).
+    active_emp_company_ids: set[int] = {
+        int(cid)
+        for cid in await db.scalars(
+            select(Employee.company_id)
+            .where(Employee.company_id.in_(company_ids), Employee.is_active.is_(True))
+            .distinct()
+        )
+    }
+    posted_runs_by_company: dict[int, set[tuple[int, int]]] = {}
+    for cid, yr, mo in (
+        await db.execute(
+            select(PayrollRun.company_id, PayrollRun.year, PayrollRun.month).where(
+                PayrollRun.company_id.in_(company_ids),
+                PayrollRun.status == PayrollRunStatus.BOKFORT.value,
+            )
+        )
+    ).all():
+        posted_runs_by_company.setdefault(int(cid), set()).add((int(yr), int(mo)))
+
+    payroll_company_ids = active_emp_company_ids | set(posted_runs_by_company.keys())
+    accepted_amelding_by_company: dict[int, set[tuple[int, int]]] = {}
+    payroll_start_by_company: dict[int, tuple[int, int]] = {}
+    if payroll_company_ids:
+        for cid, yr, mo in (
+            await db.execute(
+                select(
+                    AmeldingSubmission.company_id,
+                    AmeldingSubmission.year,
+                    AmeldingSubmission.month,
+                ).where(
+                    AmeldingSubmission.company_id.in_(payroll_company_ids),
+                    AmeldingSubmission.status == AmeldingStatus.GODKJENT.value,
+                )
+            )
+        ).all():
+            accepted_amelding_by_company.setdefault(int(cid), set()).add((int(yr), int(mo)))
+
+        for cid, min_emp_start in (
+            await db.execute(
+                select(Employment.company_id, func.min(Employment.start_date))
+                .where(Employment.company_id.in_(payroll_company_ids))
+                .group_by(Employment.company_id)
+            )
+        ).all():
+            if min_emp_start is not None:
+                payroll_start_by_company[int(cid)] = (min_emp_start.year, min_emp_start.month)
+
+        for cid, min_emp_created in (
+            await db.execute(
+                select(Employee.company_id, func.min(Employee.created_at))
+                .where(Employee.company_id.in_(payroll_company_ids))
+                .group_by(Employee.company_id)
+            )
+        ).all():
+            if min_emp_created is not None:
+                cand = (min_emp_created.year, min_emp_created.month)
+                prev = payroll_start_by_company.get(int(cid))
+                if prev is None or cand < prev:
+                    payroll_start_by_company[int(cid)] = cand
+
+        for cid, run_months in posted_runs_by_company.items():
+            if run_months:
+                cand = min(run_months)
+                prev = payroll_start_by_company.get(cid)
+                if prev is None or cand < prev:
+                    payroll_start_by_company[cid] = cand
+
     result: dict[int, Frister] = {}
     for company in companies:
         snapshot = snapshots.get(company.id)
@@ -559,6 +660,18 @@ async def for_companies(
                     books_starts.get(company.id),
                     setup,
                     mva_filings_by_company.get(company.id, ()),
+                    years,
+                )
+            )
+        if company.id in payroll_company_ids:
+            found.extend(
+                _payroll_from_loaded(
+                    company,
+                    today,
+                    books_starts.get(company.id),
+                    payroll_start_by_company.get(company.id, (today.year, today.month)),
+                    posted_runs_by_company.get(company.id, set()),
+                    accepted_amelding_by_company.get(company.id, set()),
                     years,
                 )
             )
@@ -582,6 +695,71 @@ async def for_companies(
             frister=found,
         )
     return result
+
+
+def _payroll_from_loaded(
+    company: Company,
+    today: date,
+    books_start: date | None,
+    activity_start: tuple[int, int],
+    posted_runs: set[tuple[int, int]],
+    accepted_amelding: set[tuple[int, int]],
+    years: Sequence[int],
+) -> list[Frist]:
+    """Build monthly A-melding and annual Sammenstillingsoppgave deadlines."""
+    found: list[Frist] = []
+    books_start_ym = (books_start.year, books_start.month) if books_start is not None else None
+
+    for year in years:
+        for month in range(1, 13):
+            ym = (year, month)
+            if ym < activity_start:
+                continue
+            if company.wound_up_on is not None and date(year, month, 1) > company.wound_up_on:
+                continue
+            if ym in accepted_amelding:
+                done: bool | None = True
+                done_by: str | None = DoneBy.MYNTOS
+            elif ym in posted_runs or (books_start_ym is not None and ym >= books_start_ym):
+                done, done_by = False, None
+            else:
+                done, done_by = None, None
+            frist = Frist(
+                kind=Kind.A_MELDING,
+                deadline=rules.a_melding_deadline(year, month),
+                label=f"A-melding for {_MONTH_NAMES[month]} {year}",
+                year=year,
+                recipient=Recipient.SKATTEETATEN,
+                files_from_myntos=True,
+                done=done,
+                done_by=done_by,
+                termin=month,
+            )
+            if _shown(frist, today):
+                found.append(frist)
+
+        if year < activity_start[0]:
+            continue
+        if company.wound_up_on is not None and year > company.wound_up_on.year:
+            continue
+        summary_frist = Frist(
+            kind=Kind.SAMMENSTILLINGSOPPGAVE,
+            deadline=rules.sammenstillingsoppgave_deadline(year),
+            label=f"Sammenstillingsoppgave til ansatte for {year}",
+            year=year,
+            recipient=Recipient.ANSATTE,
+            files_from_myntos=True,
+            done=None,
+            done_by=None,
+            note=(
+                "Lovpålagt årsoppgave til hver ansatt (skatteforvaltningsloven § 7-12). "
+                "Last ned PDF per ansatt fra a-meldingssiden."
+            ),
+        )
+        if _shown(summary_frist, today):
+            found.append(summary_frist)
+
+    return found
 
 
 def _mva_from_loaded(

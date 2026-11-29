@@ -62,6 +62,12 @@ export function distance(deadline: string, today: string): string {
 /** Where in Myntos the row is done, or null when it is done somewhere else. */
 export function placeFor(frist: Frist): { href: string; text: string } | null {
   if (frist.kind === 'mva_melding') return { href: '/mva/', text: 'Til mva-meldingen' };
+  if (frist.kind === 'a_melding' && frist.files_from_myntos) {
+    return { href: '/amelding/', text: 'Til a-meldingen' };
+  }
+  if (frist.kind === 'sammenstillingsoppgave' && frist.files_from_myntos) {
+    return { href: '/amelding/#sammenstilling', text: 'Til sammenstillingsoppgaven' };
+  }
   if (frist.kind === 'skattemelding' && frist.files_from_myntos) {
     return { href: '/skattemelding/', text: 'Til skattemeldingen' };
   }

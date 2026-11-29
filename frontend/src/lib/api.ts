@@ -4173,20 +4173,22 @@ export const getMvaReconciliation = (
 /** What a row of `/frister/` is about. */
 export type FristKind =
   | 'mva_melding'
+  | 'a_melding'
+  | 'sammenstillingsoppgave'
   | 'skattemelding'
   | 'arsregnskap'
   | 'aksjonaerregisteroppgave'
   | 'forskuddsskatt'
   | 'annen_skattefrist';
 
-/** One deadline with Skatteetaten or Brønnøysund. */
+/** One deadline with Skatteetaten, Brønnøysund, or employees. */
 export interface Frist {
   kind: FristKind;
   label: string;
   deadline: string;
   /** The year the duty is about (income year or VAT term's year), not the deadline's year. */
   year: number;
-  recipient: 'skatteetaten' | 'bronnoysund';
+  recipient: 'skatteetaten' | 'bronnoysund' | 'ansatte';
   files_from_myntos: boolean;
   /** True met, false known not met, null not known to Myntos. Null is never «missed». */
   done: boolean | null;
@@ -10221,3 +10223,619 @@ export const listWebhookDeliveries = (
   request<WebhookDelivery[]>(
     `/api/v1/companies/${companyId}/webhooks/${webhookId}/leveringer?limit=${limit}`,
   );
+
+// --- Payroll (lønn) and A-melding (A02/A03/A07) ----------------------------------------
+
+export interface PayrollSettings {
+  company_id: number;
+  underenhet_orgnr: string | null;
+  aga_zone: string;
+  aga_beregningsregel: string;
+  aga_rate: string;
+  default_feriepenger_rate: string;
+  otp_rate: string;
+  otp_provider_name: string | null;
+  otp_provider_orgnr: string | null;
+  default_payday_day: number;
+  skatteetaten_payment_account: string;
+  pii_configured: boolean;
+  skattekort_available: boolean;
+  systembruker_skattekort_klar: boolean;
+  updated_at: string;
+}
+
+export interface UpdatePayrollSettingsPayload {
+  underenhet_orgnr?: string | null;
+  aga_zone: string;
+  aga_beregningsregel: string;
+  default_feriepenger_rate: string;
+  otp_rate: string;
+  otp_provider_name?: string | null;
+  otp_provider_orgnr?: string | null;
+  default_payday_day: number;
+}
+
+export interface Employment {
+  id: number;
+  employee_id: number;
+  arbeidsforhold_id: string;
+  employment_type: string;
+  start_date: string;
+  end_date: string | null;
+  end_reason: string | null;
+  occupation_code: string;
+  fte_percent: string;
+  hours_per_week: string;
+  salary_type: string;
+  monthly_salary: string;
+  remuneration_type: string;
+  working_time_scheme: string;
+  is_primary: boolean;
+}
+
+export interface Employee {
+  id: number;
+  employee_number: string | null;
+  full_name: string;
+  email: string | null;
+  bank_account: string | null;
+  fnr_masked: string;
+  birth_date: string | null;
+  address_line: string | null;
+  postal_code: string | null;
+  city: string | null;
+  country_code: string;
+  feriepenger_rate: string | null;
+  skattekort_type: string;
+  skattekort_year: number | null;
+  skattekort_tabell: string | null;
+  skattekort_prosent: string | null;
+  skattekort_frikort_belop: string | null;
+  skattekort_frikort_brukt: string;
+  skattekort_source: string | null;
+  skattekort_fetched_at: string | null;
+  is_active: boolean;
+  employments: Employment[];
+}
+
+export interface CreateEmployeePayload {
+  full_name: string;
+  fnr: string;
+  employee_number?: string | null;
+  email?: string | null;
+  bank_account?: string | null;
+  birth_date?: string | null;
+  address_line?: string | null;
+  postal_code?: string | null;
+  city?: string | null;
+  country_code?: string;
+  feriepenger_rate?: string | null;
+}
+
+export interface UpdateEmployeePayload {
+  full_name?: string | null;
+  employee_number?: string | null;
+  email?: string | null;
+  bank_account?: string | null;
+  birth_date?: string | null;
+  address_line?: string | null;
+  postal_code?: string | null;
+  city?: string | null;
+  country_code?: string | null;
+  feriepenger_rate?: string | null;
+  clear_feriepenger_rate?: boolean;
+  is_active?: boolean | null;
+}
+
+export interface ManualSkattekortPayload {
+  skattekort_type: string;
+  year: number;
+  tabellnummer?: string | null;
+  prosent?: string | null;
+  frikort_belop?: string | null;
+  frikort_brukt?: string | null;
+}
+
+export interface FetchSkattekortResponse {
+  year: number;
+  updated_count: number;
+  employees: Employee[];
+}
+
+export interface CreateEmploymentPayload {
+  start_date: string;
+  monthly_salary: string;
+  arbeidsforhold_id?: string | null;
+  employment_type?: string;
+  end_date?: string | null;
+  end_reason?: string | null;
+  occupation_code?: string;
+  fte_percent?: string;
+  hours_per_week?: string;
+  salary_type?: string;
+  remuneration_type?: string;
+  working_time_scheme?: string;
+  is_primary?: boolean;
+}
+
+export interface UpdateEmploymentPayload {
+  monthly_salary?: string | null;
+  fte_percent?: string | null;
+  hours_per_week?: string | null;
+  occupation_code?: string | null;
+  end_date?: string | null;
+  clear_end_date?: boolean;
+  end_reason?: string | null;
+  is_primary?: boolean | null;
+}
+
+export interface PayrollLineOverridePayload {
+  employee_id: number;
+  base_salary?: string | null;
+  bonus?: string;
+  other_taxable?: string;
+  vacation_deduction?: string;
+  holiday_pay_payout?: string | null;
+}
+
+export interface PayrollRunInputPayload {
+  year: number;
+  month: number;
+  payday?: string | null;
+  is_june_settlement?: boolean;
+  halv_skatt?: boolean;
+  overrides?: PayrollLineOverridePayload[];
+}
+
+export interface PlannedVoucherLine {
+  account_number: string;
+  description: string;
+  debit: string;
+  credit: string;
+}
+
+export interface PayrollRunLine {
+  id: number;
+  employee_id: number;
+  employment_id: number | null;
+  employee_name: string;
+  fnr_masked: string;
+  skattekort_type: string;
+  skattekort_tabell: string | null;
+  skattekort_prosent: string | null;
+  base_salary: string;
+  bonus: string;
+  other_taxable: string;
+  vacation_deduction: string;
+  holiday_pay_payout: string;
+  gross_salary: string;
+  forskuddstrekk: string;
+  net_pay: string;
+  feriepenger_basis: string;
+  feriepenger_rate: string;
+  feriepenger_accrued: string;
+  aga_basis: string;
+  aga_amount: string;
+  aga_feriepenger_accrued: string;
+  otp_basis: string;
+  otp_amount: string;
+  has_payslip_pdf: boolean;
+}
+
+export interface PayrollPreviewLine {
+  employee_id: number;
+  employment_id: number | null;
+  employee_name: string;
+  fnr_masked: string;
+  skattekort_type: string;
+  skattekort_tabell: string | null;
+  skattekort_prosent: string | null;
+  base_salary: string;
+  bonus: string;
+  other_taxable: string;
+  vacation_deduction: string;
+  holiday_pay_payout: string;
+  gross_salary: string;
+  forskuddstrekk: string;
+  net_pay: string;
+  feriepenger_basis: string;
+  feriepenger_rate: string;
+  feriepenger_accrued: string;
+  aga_basis: string;
+  aga_amount: string;
+  aga_feriepenger_accrued: string;
+  otp_basis: string;
+  otp_amount: string;
+}
+
+export interface PayrollPreview {
+  year: number;
+  month: number;
+  period: string;
+  payday: string;
+  is_june_settlement: boolean;
+  halv_skatt: boolean;
+  aga_zone: string;
+  aga_beregningsregel: string;
+  aga_rate: string;
+  otp_rate: string;
+  forskuddstrekk_due_date: string;
+  aga_due_date: string;
+  skatteetaten_payment_account: string;
+  total_gross: string;
+  total_holiday_pay_payout: string;
+  total_vacation_deduction: string;
+  total_forskuddstrekk: string;
+  total_net: string;
+  total_aga: string;
+  total_feriepenger_accrued: string;
+  total_aga_feriepenger_accrued: string;
+  total_otp: string;
+  lines: PayrollPreviewLine[];
+  voucher_lines: PlannedVoucherLine[];
+  warnings: string[];
+}
+
+export interface PayrollRun {
+  id: number;
+  year: number;
+  month: number;
+  period: string;
+  payday: string;
+  status: 'utkast' | 'bokfort' | 'reversert';
+  is_june_settlement: boolean;
+  halv_skatt: boolean;
+  aga_zone: string;
+  aga_beregningsregel: string;
+  aga_rate: string;
+  otp_rate: string;
+  forskuddstrekk_due_date: string;
+  aga_due_date: string;
+  skatteetaten_payment_account: string;
+  total_gross: string;
+  total_holiday_pay_payout: string;
+  total_vacation_deduction: string;
+  total_forskuddstrekk: string;
+  total_net: string;
+  total_aga: string;
+  total_feriepenger_accrued: string;
+  total_aga_feriepenger_accrued: string;
+  total_otp: string;
+  transaction_pk: number | null;
+  reversal_transaction_pk: number | null;
+  reversal_reason: string | null;
+  created_at: string;
+  posted_at: string | null;
+  reversed_at: string | null;
+  lines: PayrollRunLine[];
+}
+
+export const getPayrollSettings = (companyId: number): Promise<PayrollSettings> =>
+  request<PayrollSettings>(`/api/v1/companies/${companyId}/lonn/innstillinger`);
+
+export const updatePayrollSettings = (
+  companyId: number,
+  payload: UpdatePayrollSettingsPayload,
+): Promise<PayrollSettings> =>
+  json<PayrollSettings>(`/api/v1/companies/${companyId}/lonn/innstillinger`, 'PUT', payload);
+
+export const listEmployees = (
+  companyId: number,
+  includeInactive = false,
+): Promise<Employee[]> =>
+  request<Employee[]>(
+    `/api/v1/companies/${companyId}/lonn/ansatte${includeInactive ? '?include_inactive=true' : ''}`,
+  );
+
+export const createEmployee = (
+  companyId: number,
+  payload: CreateEmployeePayload,
+): Promise<Employee> =>
+  json<Employee>(`/api/v1/companies/${companyId}/lonn/ansatte`, 'POST', payload);
+
+export const updateEmployee = (
+  companyId: number,
+  employeeId: number,
+  payload: UpdateEmployeePayload,
+): Promise<Employee> =>
+  json<Employee>(`/api/v1/companies/${companyId}/lonn/ansatte/${employeeId}`, 'PATCH', payload);
+
+export const setManualSkattekort = (
+  companyId: number,
+  employeeId: number,
+  payload: ManualSkattekortPayload,
+): Promise<Employee> =>
+  json<Employee>(
+    `/api/v1/companies/${companyId}/lonn/ansatte/${employeeId}/skattekort`,
+    'PUT',
+    payload,
+  );
+
+export const fetchSkattekort = (
+  companyId: number,
+  year: number,
+  employeeIds?: number[],
+): Promise<FetchSkattekortResponse> =>
+  json<FetchSkattekortResponse>(`/api/v1/companies/${companyId}/lonn/skattekort/hent`, 'POST', {
+    year,
+    employee_ids: employeeIds ?? null,
+  });
+
+export const createEmployment = (
+  companyId: number,
+  employeeId: number,
+  payload: CreateEmploymentPayload,
+): Promise<Employment> =>
+  json<Employment>(
+    `/api/v1/companies/${companyId}/lonn/ansatte/${employeeId}/arbeidsforhold`,
+    'POST',
+    payload,
+  );
+
+export const updateEmployment = (
+  companyId: number,
+  employmentId: number,
+  payload: UpdateEmploymentPayload,
+): Promise<Employment> =>
+  json<Employment>(
+    `/api/v1/companies/${companyId}/lonn/arbeidsforhold/${employmentId}`,
+    'PATCH',
+    payload,
+  );
+
+export const listPayrollRuns = (companyId: number, year?: number): Promise<PayrollRun[]> =>
+  request<PayrollRun[]>(
+    `/api/v1/companies/${companyId}/lonn/kjoringer${year !== undefined ? `?year=${year}` : ''}`,
+  );
+
+export const previewPayrollRun = (
+  companyId: number,
+  payload: PayrollRunInputPayload,
+): Promise<PayrollPreview> =>
+  json<PayrollPreview>(`/api/v1/companies/${companyId}/lonn/kjoringer/forhandsvis`, 'POST', payload);
+
+export const createPayrollRun = (
+  companyId: number,
+  payload: PayrollRunInputPayload,
+): Promise<PayrollRun> =>
+  json<PayrollRun>(`/api/v1/companies/${companyId}/lonn/kjoringer`, 'POST', payload);
+
+export const deletePayrollRun = (companyId: number, payrollRunId: number): Promise<void> =>
+  request<void>(`/api/v1/companies/${companyId}/lonn/kjoringer/${payrollRunId}`, {
+    method: 'DELETE',
+  });
+
+export const postPayrollRun = (companyId: number, payrollRunId: number): Promise<PayrollRun> =>
+  request<PayrollRun>(`/api/v1/companies/${companyId}/lonn/kjoringer/${payrollRunId}/bokfor`, {
+    method: 'POST',
+  });
+
+export const reversePayrollRun = (
+  companyId: number,
+  payrollRunId: number,
+  reason: string,
+): Promise<PayrollRun> =>
+  json<PayrollRun>(`/api/v1/companies/${companyId}/lonn/kjoringer/${payrollRunId}/reverser`, 'POST', {
+    reason,
+  });
+
+export const payslipPdfUrl = (
+  companyId: number,
+  payrollRunId: number,
+  payrollLineId: number,
+): string =>
+  `${API_BASE_URL}/api/v1/companies/${companyId}/lonn/kjoringer/${payrollRunId}/lonnsslipp/${payrollLineId}/pdf`;
+
+export interface AmeldingSubmission {
+  id: number;
+  year: number;
+  month: number;
+  period: string;
+  status: 'utkast' | 'sendt' | 'godkjent' | 'avvist' | 'feilet';
+  idempotency_key: string;
+  forsendelses_id: string | null;
+  dialog_id: string | null;
+  is_replacement: boolean;
+  opplysningspliktig_orgnr: string;
+  virksomhet_orgnr: string;
+  total_gross: string;
+  total_forskuddstrekk: string;
+  total_aga: string;
+  total_aga_basis: string;
+  employee_count: number;
+  a03_status_code: string | null;
+  a03_messages: Array<{ kode?: string; alvorlighetsgrad?: string; beskrivelse?: string }> | null;
+  betaling_kontonummer: string | null;
+  forskuddstrekk_kid: string | null;
+  forskuddstrekk_forfall: string | null;
+  aga_kid: string | null;
+  aga_forfall: string | null;
+  error_message: string | null;
+  created_at: string;
+  submitted_at: string | null;
+  confirmed_at: string | null;
+}
+
+export interface AmeldingOverview {
+  company_id: number;
+  amelding_available: boolean;
+  systembruker_amelding_klar: boolean;
+  systembruker_avstemming_klar: boolean;
+  skatteetaten_payment_account: string;
+  submissions: AmeldingSubmission[];
+}
+
+export interface AmeldingFinding {
+  code: string;
+  blocking: boolean;
+  message: string;
+}
+
+export interface AmeldingPreview {
+  company_id: number;
+  company_name: string;
+  year: number;
+  month: number;
+  period: string;
+  opplysningspliktig_orgnr: string;
+  virksomhet_orgnr: string | null;
+  run_ids: number[];
+  submittable: boolean;
+  inntektsmottakere: Array<{
+    employee_id: number;
+    full_name: string;
+    fnr_masked: string;
+    arbeidsforhold: Array<{
+      arbeidsforhold_id: string;
+      employment_type: string;
+      start_date: string;
+      end_date: string | null;
+      occupation_code: string;
+      fte_percent: string;
+      hours_per_week: string;
+    }>;
+    inntekter: Array<{
+      beskrivelse: string;
+      beloep: string;
+      utloeser_arbeidsgiveravgift: boolean;
+      inngaar_i_feriepengegrunnlag: boolean;
+      trekkpliktig: boolean;
+    }>;
+    forskuddstrekk: string;
+    gross_total: string;
+    holiday_pay_payout: string;
+    otp_amount: string;
+  }>;
+  arbeidsgiveravgift: Array<{
+    sone: string;
+    beregningsregel: string;
+    sats: string;
+    avgiftsgrunnlag: string;
+    beregnet_avgift: string;
+  }>;
+  total_gross: string;
+  total_forskuddstrekk: string;
+  total_aga_basis: string;
+  total_aga: string;
+  total_otp: string;
+  expected_forskuddstrekk_due_date: string | null;
+  expected_aga_due_date: string;
+  payment_account: string;
+  findings: AmeldingFinding[];
+}
+
+export interface AmeldingReconciliation {
+  year: number;
+  month_from: number;
+  month_to: number;
+  source: string;
+  a07_reference: string | null;
+  fetched_at: string | null;
+  reported_gross: string;
+  reported_forskuddstrekk: string;
+  reported_aga: string;
+  reported_aga_basis: string;
+  ledger_5000: string;
+  ledger_2600: string;
+  ledger_2770: string;
+  diff_gross: string;
+  diff_forskuddstrekk: string;
+  diff_aga: string;
+  is_balanced: boolean;
+  discrepancies: string[];
+}
+
+export interface SammenstillingEmployee {
+  employee_id: number;
+  employee_name: string;
+  employee_number: string | null;
+  fnr_masked: string;
+  total_gross: string;
+  total_holiday_pay_payout: string;
+  total_vacation_deduction: string;
+  total_forskuddstrekk: string;
+  total_feriepenger_basis: string;
+  total_feriepenger_accrued: string;
+  total_otp: string;
+  months_paid: number;
+}
+
+export interface SammenstillingList {
+  company_id: number;
+  year: number;
+  employees: SammenstillingEmployee[];
+}
+
+export const getAmeldingOverview = (
+  companyId: number,
+  year?: number,
+): Promise<AmeldingOverview> =>
+  request<AmeldingOverview>(
+    `/api/v1/companies/${companyId}/amelding${year !== undefined ? `?year=${year}` : ''}`,
+  );
+
+export const previewAmelding = (
+  companyId: number,
+  year: number,
+  month: number,
+): Promise<AmeldingPreview> =>
+  request<AmeldingPreview>(
+    `/api/v1/companies/${companyId}/amelding/forhandsvis?year=${year}&month=${month}`,
+  );
+
+export const ameldingPreviewXmlUrl = (companyId: number, year: number, month: number): string =>
+  `${API_BASE_URL}/api/v1/companies/${companyId}/amelding/xml?year=${year}&month=${month}`;
+
+export const ameldingSubmissionXmlUrl = (companyId: number, ameldingId: number): string =>
+  `${API_BASE_URL}/api/v1/companies/${companyId}/amelding/innsendinger/${ameldingId}/xml`;
+
+export const submitAmelding = (
+  companyId: number,
+  year: number,
+  month: number,
+): Promise<AmeldingSubmission> =>
+  json<AmeldingSubmission>(`/api/v1/companies/${companyId}/amelding/send`, 'POST', { year, month });
+
+export const pollAmeldingA03 = (
+  companyId: number,
+  ameldingId: number,
+): Promise<AmeldingSubmission> =>
+  request<AmeldingSubmission>(
+    `/api/v1/companies/${companyId}/amelding/innsendinger/${ameldingId}/oppdater`,
+    { method: 'POST' },
+  );
+
+export const getAmeldingReconciliation = (
+  companyId: number,
+  year: number,
+  monthFrom = 1,
+  monthTo = 12,
+): Promise<AmeldingReconciliation> =>
+  request<AmeldingReconciliation>(
+    `/api/v1/companies/${companyId}/amelding/avstemming?year=${year}&month_from=${monthFrom}&month_to=${monthTo}`,
+  );
+
+export const fetchA07Reconciliation = (
+  companyId: number,
+  year: number,
+  monthFrom = 1,
+  monthTo = 12,
+): Promise<AmeldingReconciliation> =>
+  json<AmeldingReconciliation>(`/api/v1/companies/${companyId}/amelding/avstemming/hent`, 'POST', {
+    year,
+    month_from: monthFrom,
+    month_to: monthTo,
+  });
+
+export const listSammenstilling = (
+  companyId: number,
+  year: number,
+): Promise<SammenstillingList> =>
+  request<SammenstillingList>(`/api/v1/companies/${companyId}/amelding/sammenstilling?year=${year}`);
+
+export const sammenstillingPdfUrl = (
+  companyId: number,
+  employeeId: number,
+  year: number,
+): string =>
+  `${API_BASE_URL}/api/v1/companies/${companyId}/amelding/sammenstilling/${employeeId}/pdf?year=${year}`;

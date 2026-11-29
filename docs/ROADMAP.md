@@ -156,11 +156,20 @@ registration and access, which cannot be done from a repository.
             systembruker (`skatteetaten:kravogbetalinger`), with an honest
             pilot notice and structured status while Skatteetaten's production
             pilot restricts lookups to Lindeman Technologies AS
-      - [ ] **Payroll and a-melding**, FEATURES.md 14: tax cards through
-            `skattekorttilarbeidsgiver`, and the a-melding and its A07
-            avstemmingsrapport through `innrapporteringamelding` (the A07 is
-            also FEATURES.md 43). The largest of these, and it brings the
-            a-melding deadline to `/frister/`
+      - [x] **Payroll and a-melding**, FEATURES.md 14 (**built 2026-11-29**,
+            `domain/lonn/`, `amelding/`, `integrations/skatteetaten/skattekort.py`
+            & `amelding.py`, `/lonn/`, `/amelding/`, migration `e9b4c7a12f80`):
+            complete fixed-salary AS MVP implementing the 2026 forskuddstrekk
+            reform (no `1950` skattetrekkskonto; direct payment to Skatteetaten
+            `7694 05 24802` next Norwegian business day after payday), 2026 AGA
+            zones (incl. zone 1a 850k fribeløp), 2026 tabelltrekk / prosentkort
+            / frikort / kildeskatt / 50 % fallback, feriepenger (incl. 60+ 6G
+            cap and June settlement), OTP, Fernet-encrypted employee `fnr`,
+            immutable `LONN` vouchers with period-lock enforcement & reversals,
+            payslip & Sammenstillingsoppgave PDFs (zero `fnr`), electronic
+            Skattekort fetch, A02/A03/A07 Skatteetaten integration with øre-exact
+            ledger reconciliation, and `/frister/` deadlines for companies with
+            employees/payroll
       - [x] **Skatteetaten's letters and the skatteoppgjør through
             Dialogporten**, FEATURES.md 41 (**built 2026-11-29**,
             `integrations/altinn/dialogporten.py`, `domain/altinn/dialoger.py`,

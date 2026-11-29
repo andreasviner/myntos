@@ -82,6 +82,22 @@ CUSTOMER_ADVANCE_ACCOUNT = "2900"
 FX_GAIN_ACCOUNT = "8060"
 FX_LOSS_ACCOUNT = "8160"
 
+# Payroll (lønn) NS 4102 accounts. Mandatory 1950 Skattetrekkskonto was abolished
+# effective 2026-01-01 («Fremtidens innkreving»): withheld tax (2600) is paid
+# directly to Skatteetaten (7694 05 24802) at latest the next Norwegian business
+# day after payday, so 1950 is deliberately neither seeded nor posted to.
+SALARY_EXPENSE_ACCOUNT = "5000"
+HOLIDAY_PAY_EXPENSE_ACCOUNT = "5020"
+AGA_EXPENSE_ACCOUNT = "5400"
+AGA_HOLIDAY_PAY_EXPENSE_ACCOUNT = "5401"
+OTP_EXPENSE_ACCOUNT = "5940"
+WITHHOLDING_TAX_ACCOUNT = "2600"
+AGA_PAYABLE_ACCOUNT = "2770"
+AGA_HOLIDAY_PAY_ACCRUED_ACCOUNT = "2780"
+SALARY_PAYABLE_ACCOUNT = "2930"
+HOLIDAY_PAY_PAYABLE_ACCOUNT = "2940"
+OTP_PAYABLE_ACCOUNT = "2950"
+
 # The journal every cash-flow entry lands in. SAF-T wants entries grouped in
 # journals; one is enough until there is more than one source of vouchers.
 CASH_JOURNAL_ID = "KONTANT"
@@ -257,6 +273,16 @@ DIETT_REPORTABLE_ACCOUNT = "7150"
 DIETT_NON_REPORTABLE_ACCOUNT = "7160"
 ENK_PRIVATE_CAR_ACCOUNT = "7080"
 PRIVATE_ACCOUNT = "2060"
+
+# Payroll runs (lønnskjøringer, myntos.domain.lonn): one immutable voucher per
+# posted run dated on payday, all lines VAT-free. Kept in its own journal so
+# runs and reversals are managed together on /lonn/ and reconciled directly
+# against Skatteetaten's A07 avstemmingsrapport. "lonn" is four characters,
+# well inside SAF-T's nine-character limit for Journal/Type.
+PAYROLL_JOURNAL_ID = "LONN"
+PAYROLL_JOURNAL_DESCRIPTION = "Lønnskjøringer"
+PAYROLL_JOURNAL_TYPE = "lonn"
+PAYROLL_VOUCHER_TYPE = "lonnskjoring"
 
 # VAT code meaning "no VAT treatment" — the default for wages, interest,
 # insurance and everything else outside the VAT system. Excluded from the
@@ -1003,6 +1029,75 @@ REISE_ACCOUNTS: tuple[SeedAccount, ...] = (
 
 REISE_ACCOUNTS_BY_NUMBER: dict[str, SeedAccount] = {a.number: a for a in REISE_ACCOUNTS}
 
+# --- Payroll accounts (myntos.domain.lonn) ---------------------------------------
+#
+# Created on demand the first time a company posts a payroll run, rather than
+# seeded into every zero-employee company. Every pair is verified against
+# Skatteetaten's 2025-2026 SAF-T grouping list (:mod:`myntos.saft.codes`).
+# Note: 2950 Skyldig OTP / pensjon maps to kortsiktigGjeld/2949 («Skyldig lønn og
+# feriepenger med mer»), NEVER 2950 (which is «Skyldige gjeldsrenter» in SAF-T).
+# 1950 Skattetrekkskonto is intentionally absent: abolished from 2026-01-01.
+LONN_ACCOUNTS: tuple[SeedAccount, ...] = (
+    SeedAccount(
+        HOLIDAY_PAY_EXPENSE_ACCOUNT,
+        "Feriepenger",
+        AccountType.KOSTNAD,
+        "loennskostnad",
+        "5000",
+    ),
+    SeedAccount(
+        AGA_HOLIDAY_PAY_EXPENSE_ACCOUNT,
+        "Arbeidsgiveravgift av feriepenger",
+        AccountType.KOSTNAD,
+        "loennskostnad",
+        "5400",
+    ),
+    SeedAccount(
+        OTP_EXPENSE_ACCOUNT,
+        "Obligatorisk tjenestepensjon (OTP)",
+        AccountType.KOSTNAD,
+        "loennskostnad",
+        "5420",
+    ),
+    SeedAccount(
+        AGA_PAYABLE_ACCOUNT,
+        "Skyldig arbeidsgiveravgift",
+        AccountType.GJELD,
+        "kortsiktigGjeld",
+        "2770",
+    ),
+    SeedAccount(
+        AGA_HOLIDAY_PAY_ACCRUED_ACCOUNT,
+        "Påløpt arbeidsgiveravgift på feriepenger",
+        AccountType.GJELD,
+        "kortsiktigGjeld",
+        "2770",
+    ),
+    SeedAccount(
+        SALARY_PAYABLE_ACCOUNT,
+        "Skyldig lønn",
+        AccountType.GJELD,
+        "kortsiktigGjeld",
+        "2949",
+    ),
+    SeedAccount(
+        HOLIDAY_PAY_PAYABLE_ACCOUNT,
+        "Skyldige feriepenger",
+        AccountType.GJELD,
+        "kortsiktigGjeld",
+        "2949",
+    ),
+    SeedAccount(
+        OTP_PAYABLE_ACCOUNT,
+        "Skyldig OTP / pensjon",
+        AccountType.GJELD,
+        "kortsiktigGjeld",
+        "2949",
+    ),
+)
+
+LONN_ACCOUNTS_BY_NUMBER: dict[str, SeedAccount] = {a.number: a for a in LONN_ACCOUNTS}
+
 #: Every account Myntos itself knows how to create: the starter chart, and the
 #: add-ons'. What :func:`myntos.domain.ledger.kontoplan.ensure_seeded_account`
 #: and the catalogue check read, so a category can point at an add-on account,
@@ -1016,6 +1111,7 @@ KNOWN_ACCOUNTS: dict[str, SeedAccount] = (
     | ANLEGG_ACCOUNTS_BY_NUMBER
     | PERIODISERING_ACCOUNTS_BY_NUMBER
     | REISE_ACCOUNTS_BY_NUMBER
+    | LONN_ACCOUNTS_BY_NUMBER
 )
 
 # Internal code == standard code. Keeping them equal costs nothing and removes

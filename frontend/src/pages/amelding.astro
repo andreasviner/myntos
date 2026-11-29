@@ -1,0 +1,893 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+---
+
+<BaseLayout
+  title="A-melding | Myntos"
+  description="Forhåndsvis og send a-melding (A02) til Skatteetaten, hent A03 betalingsinformasjon, avstem A07 mot regnskapet og last ned sammenstillingsoppgaver."
+  width="wide"
+>
+  <div class="amelding-page">
+    <header class="page-head">
+      <div>
+        <p class="eyebrow">A-melding og avstemming</p>
+        <h1 data-session-company></h1>
+        <p class="muted orgnr" id="orgnr"></p>
+      </div>
+      <div class="head-actions">
+        <a class="btn btn-ghost btn-small" href="/lonn/">Tilbake til lønn</a>
+      </div>
+    </header>
+
+    <p class="lead">
+      Send månedlig a-melding (A02) innen den 5. neste måned, hent A03-tilbakemelding med KID og
+      forfallsdatoer, avstem A07 mot lønnskontoene i regnskapet og last ned årlig
+      sammenstillingsoppgave til hver ansatt.
+    </p>
+
+    <aside class="notice notice-warn" role="note">
+      <strong>Betaling til Skatteetaten (7694 05 24802):</strong>
+      <span id="reform-info"></span>
+      <span class="notice-sub" id="bank-kid-warning"></span>
+    </aside>
+
+    <p class="status" id="page-status" role="status" hidden></p>
+    <div class="empty" id="loading">Henter a-meldingsoversikt …</div>
+
+    <div id="content" hidden>
+      {/* --- Forhåndsvis og send a-melding -------------------------------- */}
+      <section class="card" id="forhandsvis">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">Forhåndsvis og send a-melding</h2>
+            <p class="card-hint">
+              Bygges fra bokførte lønnskjøringer og aktive arbeidsforhold for valgt måned.
+              Forskuddstrekk rapporteres med negativt fortegn etter Skatteetatens spesifikasjon.
+            </p>
+          </div>
+          <div class="period-controls">
+            <label class="inline-field">
+              <span>År</span>
+              <input type="number" id="am-year" min="2020" max="2100" />
+            </label>
+            <label class="inline-field">
+              <span>Måned</span>
+              <select id="am-month"></select>
+            </label>
+            <button type="button" class="btn btn-ghost btn-small" id="am-refresh-btn">
+              Forhåndsvis periode
+            </button>
+          </div>
+        </div>
+
+        <ul class="findings errors" id="am-blocking" hidden></ul>
+        <ul class="findings notes" id="am-notes" hidden></ul>
+
+        <dl class="totals" id="am-totals">
+          <dt>Opplysningspliktig / virksomhet</dt>
+          <dd id="am-orgnrs"></dd>
+          <dt>Sum bruttolønn</dt>
+          <dd id="am-total-gross"></dd>
+          <dt>Sum forskuddstrekk</dt>
+          <dd id="am-total-tax"></dd>
+          <dt>Sum arbeidsgiveravgift</dt>
+          <dd id="am-total-aga"></dd>
+          <dt>Forventet forfall forskuddstrekk</dt>
+          <dd id="am-tax-due"></dd>
+          <dt>Forventet forfall AGA</dt>
+          <dd id="am-aga-due"></dd>
+        </dl>
+
+        <div class="table-scroll" id="am-recipients-wrap" hidden>
+          <table class="data">
+            <thead>
+              <tr>
+                <th>Inntektsmottaker</th>
+                <th>Arbeidsforhold</th>
+                <th>Inntekter</th>
+                <th class="num">Forskuddstrekk</th>
+                <th class="num">Brutto</th>
+              </tr>
+            </thead>
+            <tbody id="am-recipients-body"></tbody>
+          </table>
+        </div>
+        <p class="empty" id="am-recipients-empty" hidden>
+          Ingen aktive arbeidsforhold eller bokførte lønnskjøringer for valgt måned.
+        </p>
+
+        <div class="form-actions" id="am-send-actions" hidden>
+          <a class="btn btn-ghost btn-small" id="am-download-xml" href="#">Last ned A02 XML</a>
+          <button type="button" class="btn btn-primary btn-small" id="am-send-btn">
+            Send a-melding til Skatteetaten
+          </button>
+        </div>
+        <p class="card-hint" id="am-sysuser-hint" hidden>
+          For å sende direkte til Skatteetaten må selskapet ha godkjent Altinn-systembruker med
+          tilgang til «A-melding» under <a href="/organisasjon/#altinn">Altinn-tilkobling</a>. Du
+          kan alltid laste ned A02 XML og levere manuelt.
+        </p>
+        <p class="status" id="am-send-status" role="status" hidden></p>
+      </section>
+
+      {/* --- Innsendte a-meldinger og A03 betalingsinformasjon ------------ */}
+      <section class="card" id="innsendinger">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">Innsendte a-meldinger og betalingsinformasjon (A03)</h2>
+            <p class="card-hint">
+              Oppdater status for å hente A03-tilbakemelding fra Skatteetaten med KID-nummer og
+              forfallsdatoer for forskuddstrekk og arbeidsgiveravgift.
+            </p>
+          </div>
+        </div>
+        <p class="status" id="subs-status" role="status" hidden></p>
+        <div id="subs-list" class="subs-list"></div>
+        <p class="empty" id="subs-empty" hidden>Ingen a-meldinger er sendt fra Myntos ennå.</p>
+      </section>
+
+      {/* --- A07 avstemming mot regnskap ---------------------------------- */}
+      <section class="card" id="avstemming">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">Avstemming mot regnskapet (A07)</h2>
+            <p class="card-hint" id="rec-source-hint">
+              Sammenligner innrapporterte tall mot bokførte føringer i journalen LONN (konto 5000,
+              2600 og 2770) ned til hvert øre.
+            </p>
+          </div>
+          <div class="period-controls">
+            <label class="inline-field">
+              <span>År</span>
+              <input type="number" id="rec-year" min="2020" max="2100" />
+            </label>
+            <label class="inline-field">
+              <span>Fra mnd</span>
+              <input type="number" id="rec-from" min="1" max="12" value="1" />
+            </label>
+            <label class="inline-field">
+              <span>Til mnd</span>
+              <input type="number" id="rec-to" min="1" max="12" value="12" />
+            </label>
+            <button type="button" class="btn btn-ghost btn-small" id="rec-load-btn">
+              Vis avstemming
+            </button>
+            <button type="button" class="btn btn-primary btn-small" id="rec-fetch-a07-btn" hidden>
+              Hent A07 fra Skatteetaten
+            </button>
+          </div>
+        </div>
+
+        <p class="status" id="rec-status" role="status" hidden></p>
+        <ul class="findings errors" id="rec-discrepancies" hidden></ul>
+
+        <div class="table-scroll">
+          <table class="data">
+            <thead>
+              <tr>
+                <th>Post</th>
+                <th>Regnskapskonto (LONN)</th>
+                <th class="num">Innrapportert</th>
+                <th class="num">Bokført i regnskapet</th>
+                <th class="num">Differanse</th>
+              </tr>
+            </thead>
+            <tbody id="rec-body"></tbody>
+          </table>
+        </div>
+      </section>
+
+      {/* --- Sammenstillingsoppgave (skatteforvaltningsloven § 7-12) ------ */}
+      <section class="card" id="sammenstilling">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">Sammenstillingsoppgave til ansatte</h2>
+            <p class="card-hint">
+              Lovpålagt årsoppgave til hver ansatt (skatteforvaltningsloven § 7-12), med frist 1.
+              februar året etter. PDF-ene inneholder aldri fødselsnummer.
+            </p>
+          </div>
+          <div class="period-controls">
+            <label class="inline-field">
+              <span>Inntektsår</span>
+              <input type="number" id="sam-year" min="2020" max="2100" />
+            </label>
+            <button type="button" class="btn btn-ghost btn-small" id="sam-load-btn">
+              Vis årsoversikt
+            </button>
+          </div>
+        </div>
+
+        <div class="table-scroll" id="sam-wrap" hidden>
+          <table class="data">
+            <thead>
+              <tr>
+                <th>Ansatt</th>
+                <th class="num">Måneder</th>
+                <th class="num">Bruttolønn</th>
+                <th class="num">Forskuddstrekk</th>
+                <th class="num">Feriepengegrunnlag</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="sam-body"></tbody>
+          </table>
+        </div>
+        <p class="empty" id="sam-empty" hidden>
+          Ingen bokførte lønnskjøringer for valgt inntektsår.
+        </p>
+      </section>
+    </div>
+  </div>
+</BaseLayout>
+
+<style>
+  .page-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-bottom: 1rem;
+  }
+  .page-head h1 {
+    margin: 0;
+    font-size: clamp(1.6rem, 1.2rem + 1.6vw, 2.2rem);
+  }
+  .head-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+  .eyebrow {
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: var(--muted);
+    margin: 0 0 0.4rem;
+  }
+  .orgnr {
+    margin: 0.2rem 0 0;
+  }
+  .lead {
+    color: var(--muted);
+    max-width: 72ch;
+    margin: 0 0 1rem;
+  }
+  .notice {
+    padding: 0.85rem 1rem;
+    border-radius: var(--radius-small);
+    border: 1px solid var(--border);
+    margin-bottom: 1rem;
+    font-size: 0.92rem;
+    line-height: 1.5;
+  }
+  .notice-warn {
+    background: var(--gold-soft);
+  }
+  .notice-sub {
+    display: block;
+    margin-top: 0.35rem;
+    color: var(--fg);
+  }
+  .card {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    padding: 1.15rem;
+    margin-bottom: 1.25rem;
+  }
+  .card-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 0.75rem;
+    margin-bottom: 0.9rem;
+  }
+  .card-title {
+    margin: 0;
+    font-size: 1.15rem;
+  }
+  .card-hint {
+    margin: 0.2rem 0 0;
+    color: var(--muted);
+    font-size: 0.88rem;
+  }
+  .period-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 0.5rem;
+  }
+  .inline-field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+    font-size: 0.82rem;
+  }
+  .inline-field input[type='number'] {
+    width: 5.5rem;
+  }
+  .totals {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+    gap: 0.35rem 1.25rem;
+    margin: 0 0 0.9rem;
+    padding: 0.75rem;
+    background: var(--bg-tint);
+    border-radius: var(--radius-small);
+    font-size: 0.9rem;
+  }
+  .totals dt {
+    color: var(--muted);
+    font-size: 0.82rem;
+  }
+  .totals dd {
+    margin: 0 0 0.35rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  .findings {
+    margin: 0 0 0.85rem;
+    padding: 0.65rem 1rem 0.65rem 1.8rem;
+    border-radius: var(--radius-small);
+    font-size: 0.88rem;
+  }
+  .findings.errors {
+    background: var(--danger-bg);
+    color: var(--negative);
+  }
+  .findings.notes {
+    background: var(--gold-soft);
+  }
+  .form-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 0.9rem;
+  }
+  .table-scroll {
+    overflow-x: auto;
+  }
+  .data {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.9rem;
+  }
+  .data th,
+  .amelding-page :global(.data td) {
+    padding: 0.55rem 0.65rem;
+    border-bottom: 1px solid var(--border);
+    text-align: left;
+    vertical-align: top;
+  }
+  .data th.num,
+  .amelding-page :global(.data td.num) {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .amelding-page :global(.diff-bad) {
+    color: var(--negative);
+    font-weight: 700;
+  }
+  .amelding-page :global(.diff-ok) {
+    color: var(--positive);
+    font-weight: 600;
+  }
+  .subs-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.85rem;
+  }
+  .amelding-page :global(.sub-card) {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    padding: 0.95rem;
+  }
+  .amelding-page :global(.sub-head) {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem;
+    margin-bottom: 0.5rem;
+  }
+  .amelding-page :global(.sub-meta) {
+    color: var(--muted);
+    font-size: 0.85rem;
+    margin: 0.25rem 0;
+  }
+  .amelding-page :global(.pay-grid) {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+    gap: 0.5rem 1rem;
+    padding: 0.7rem;
+    margin-top: 0.55rem;
+    border-radius: var(--radius-small);
+    background: var(--bg-tint);
+    font-size: 0.86rem;
+  }
+  .amelding-page :global(.badge) {
+    display: inline-block;
+    padding: 0.15rem 0.55rem;
+    border-radius: 999px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    border: 1px solid var(--border);
+    background: var(--bg-tint);
+  }
+  .amelding-page :global(.badge[data-tone='positive']) {
+    color: var(--positive);
+    border-color: var(--positive);
+  }
+  .amelding-page :global(.badge[data-tone='warning']) {
+    background: var(--gold-soft);
+  }
+  .amelding-page :global(.badge[data-tone='negative']) {
+    background: var(--danger-bg);
+    color: var(--negative);
+    border-color: var(--negative);
+  }
+  .empty {
+    color: var(--muted);
+    font-size: 0.92rem;
+    margin: 0.6rem 0;
+  }
+</style>
+
+<script>
+  import {
+    ApiError,
+    ameldingPreviewXmlUrl,
+    ameldingSubmissionXmlUrl,
+    fetchA07Reconciliation,
+    getAmeldingOverview,
+    getAmeldingReconciliation,
+    listSammenstilling,
+    pollAmeldingA03,
+    previewAmelding,
+    sammenstillingPdfUrl,
+    submitAmelding,
+    type AmeldingOverview,
+    type AmeldingPreview,
+    type AmeldingReconciliation,
+    type AmeldingSubmission,
+    type Company,
+    type SammenstillingList,
+  } from '../lib/api';
+  import {
+    BANK_KID_WARNING,
+    FORSKUDDSTREKK_2026_INFO,
+    ameldingStatusMeta,
+    formatAccountNumber,
+    hasDiscrepancy,
+    incomeDescriptionLabel,
+    reconciliationSourceLabel,
+  } from '../lib/amelding';
+  import { currentCompany, loadCompanies } from '../lib/company';
+  import { el, setStatus, show } from '../lib/dom';
+  import { isoDate, kroner, orgnummer } from '../lib/format';
+  import { MONTH_NAMES, formatPeriodLabel } from '../lib/lonn';
+  import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
+
+  const pageStatus = el<HTMLParagraphElement>('#page-status');
+  const sendStatus = el<HTMLParagraphElement>('#am-send-status');
+  const subsStatus = el<HTMLParagraphElement>('#subs-status');
+  const recStatus = el<HTMLParagraphElement>('#rec-status');
+
+  let company: Company;
+  let overview: AmeldingOverview;
+
+  const mayWrite = (): boolean => canInCompany(company, 'ledger:write');
+
+  function cell(text: string, className?: string): HTMLTableCellElement {
+    const td = document.createElement('td');
+    if (className) td.className = className;
+    td.textContent = text;
+    return td;
+  }
+
+  function populateDefaults(): void {
+    el('#reform-info').textContent = FORSKUDDSTREKK_2026_INFO;
+    el('#bank-kid-warning').textContent = BANK_KID_WARNING;
+
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = now.getMonth() + 1;
+    el<HTMLInputElement>('#am-year').value = String(y);
+    el<HTMLInputElement>('#rec-year').value = String(y);
+    el<HTMLInputElement>('#sam-year').value = String(y);
+
+    const monthSel = el<HTMLSelectElement>('#am-month');
+    monthSel.replaceChildren(
+      ...MONTH_NAMES.map((name, idx) => {
+        const opt = document.createElement('option');
+        opt.value = String(idx + 1);
+        opt.textContent = `${idx + 1}. ${name}`;
+        return opt;
+      }),
+    );
+    monthSel.value = String(m);
+  }
+
+  function renderPreview(prev: AmeldingPreview): void {
+    const blocking = prev.findings.filter((f) => f.blocking);
+    const notes = prev.findings.filter((f) => !f.blocking);
+
+    el('#am-blocking').replaceChildren(
+      ...blocking.map((f) => {
+        const li = document.createElement('li');
+        li.textContent = f.message;
+        return li;
+      }),
+    );
+    show(el('#am-blocking'), blocking.length > 0);
+
+    el('#am-notes').replaceChildren(
+      ...notes.map((f) => {
+        const li = document.createElement('li');
+        li.textContent = f.message;
+        return li;
+      }),
+    );
+    show(el('#am-notes'), notes.length > 0);
+
+    el('#am-orgnrs').textContent =
+      `${orgnummer(prev.opplysningspliktig_orgnr)} / ` +
+      (prev.virksomhet_orgnr ? orgnummer(prev.virksomhet_orgnr) : 'mangler underenhet');
+    el('#am-total-gross').textContent = kroner(prev.total_gross);
+    el('#am-total-tax').textContent = kroner(prev.total_forskuddstrekk);
+    el('#am-total-aga').textContent = kroner(prev.total_aga);
+    el('#am-tax-due').textContent = prev.expected_forskuddstrekk_due_date
+      ? `${isoDate(prev.expected_forskuddstrekk_due_date)} (konto ${formatAccountNumber(prev.payment_account)})`
+      : 'Ingen utbetaling i perioden';
+    el('#am-aga-due').textContent = isoDate(prev.expected_aga_due_date);
+
+    el('#am-recipients-body').replaceChildren(
+      ...prev.inntektsmottakere.map((rec) => {
+        const tr = document.createElement('tr');
+        const afText = rec.arbeidsforhold.length
+          ? rec.arbeidsforhold
+              .map((a) => `${a.arbeidsforhold_id} (${a.fte_percent} %, kode ${a.occupation_code})`)
+              .join(', ')
+          : 'Ingen';
+        const incText = rec.inntekter.length
+          ? rec.inntekter
+              .map((i) => `${incomeDescriptionLabel(i.beskrivelse)}: ${kroner(i.beloep)}`)
+              .join(', ')
+          : '0 kr (kun arbeidsforhold)';
+        tr.append(
+          cell(`${rec.full_name} (${rec.fnr_masked})`),
+          cell(afText),
+          cell(incText),
+          cell(kroner(rec.forskuddstrekk), 'num'),
+          cell(kroner(rec.gross_total), 'num'),
+        );
+        return tr;
+      }),
+    );
+    show(el('#am-recipients-wrap'), prev.inntektsmottakere.length > 0);
+    show(el('#am-recipients-empty'), prev.inntektsmottakere.length === 0);
+
+    const writable = mayWrite();
+    show(el('#am-send-actions'), writable && prev.submittable);
+    const xmlLink = el<HTMLAnchorElement>('#am-download-xml');
+    xmlLink.href = ameldingPreviewXmlUrl(company.id, prev.year, prev.month);
+
+    const sendBtn = el<HTMLButtonElement>('#am-send-btn');
+    const canSend = writable && prev.submittable && overview.systembruker_amelding_klar;
+    sendBtn.disabled = !canSend;
+    show(el('#am-sysuser-hint'), writable && !overview.systembruker_amelding_klar);
+  }
+
+  function renderSubmissions(subs: AmeldingSubmission[]): void {
+    const writable = mayWrite();
+    const list = el('#subs-list');
+    list.replaceChildren(
+      ...subs.map((sub) => {
+        const card = document.createElement('article');
+        card.className = 'sub-card';
+
+        const head = document.createElement('div');
+        head.className = 'sub-head';
+        const title = document.createElement('strong');
+        title.textContent =
+          `${formatPeriodLabel(sub.year, sub.month)}` +
+          (sub.is_replacement ? ' (erstatningsmelding)' : '');
+        const badge = document.createElement('span');
+        const st = ameldingStatusMeta(sub.status);
+        badge.className = 'badge';
+        badge.dataset.tone = st.tone;
+        badge.textContent = st.label;
+        head.append(title, badge);
+        card.append(head);
+
+        const meta = document.createElement('p');
+        meta.className = 'sub-meta';
+        meta.textContent =
+          `Brutto: ${kroner(sub.total_gross)} · Forskuddstrekk: ${kroner(sub.total_forskuddstrekk)} · ` +
+          `AGA: ${kroner(sub.total_aga)} · Ansatte: ${sub.employee_count}` +
+          (sub.forsendelses_id ? ` · Forsendelse: ${sub.forsendelses_id}` : '');
+        card.append(meta);
+
+        const pay = document.createElement('div');
+        pay.className = 'pay-grid';
+        const p1 = document.createElement('div');
+        p1.textContent = `Kontonummer Skatteetaten: ${formatAccountNumber(sub.betaling_kontonummer ?? overview.skatteetaten_payment_account)}`;
+        const p2 = document.createElement('div');
+        p2.textContent =
+          `Forskuddstrekk KID: ${sub.forskuddstrekk_kid ?? 'Venter på A03'}` +
+          (sub.forskuddstrekk_forfall ? ` (forfall ${isoDate(sub.forskuddstrekk_forfall)})` : '');
+        const p3 = document.createElement('div');
+        p3.textContent =
+          `AGA KID: ${sub.aga_kid ?? 'Venter på A03'}` +
+          (sub.aga_forfall ? ` (forfall ${isoDate(sub.aga_forfall)})` : '');
+        pay.append(p1, p2, p3);
+        card.append(pay);
+
+        if (sub.error_message) {
+          const errP = document.createElement('p');
+          errP.className = 'sub-meta diff-bad';
+          errP.textContent = sub.error_message;
+          card.append(errP);
+        }
+
+        const actions = document.createElement('div');
+        actions.className = 'form-actions';
+        if (writable && sub.forsendelses_id && overview.systembruker_amelding_klar) {
+          const pollBtn = document.createElement('button');
+          pollBtn.type = 'button';
+          pollBtn.className = 'btn btn-ghost btn-small';
+          pollBtn.textContent = 'Oppdater status (A03)';
+          pollBtn.addEventListener('click', () => {
+            pollBtn.disabled = true;
+            setStatus(subsStatus, '');
+            void pollAmeldingA03(company.id, sub.id)
+              .then(() => {
+                setStatus(subsStatus, `Hentet A03-tilbakemelding for ${sub.period}.`, 'ok');
+                return refreshOverview();
+              })
+              .catch((err: unknown) => {
+                setStatus(
+                  subsStatus,
+                  err instanceof ApiError ? err.message : 'Klarte ikke å hente A03 fra Skatteetaten.',
+                );
+              })
+              .finally(() => {
+                pollBtn.disabled = false;
+              });
+          });
+          actions.append(pollBtn);
+        }
+        if (writable) {
+          const xmlLink = document.createElement('a');
+          xmlLink.className = 'btn btn-ghost btn-small';
+          xmlLink.href = ameldingSubmissionXmlUrl(company.id, sub.id);
+          xmlLink.textContent = 'A02 XML';
+          actions.append(xmlLink);
+        }
+        if (actions.childNodes.length > 0) card.append(actions);
+
+        return card;
+      }),
+    );
+    show(el('#subs-empty'), subs.length === 0);
+  }
+
+  function renderReconciliation(rec: AmeldingReconciliation): void {
+    el('#rec-source-hint').textContent =
+      `${reconciliationSourceLabel(rec.source)}` +
+      (rec.a07_reference ? ` (ref. ${rec.a07_reference})` : '') +
+      '.';
+    show(el('#rec-fetch-a07-btn'), mayWrite() && overview.systembruker_avstemming_klar);
+
+    const discList = el('#rec-discrepancies');
+    discList.replaceChildren(
+      ...rec.discrepancies.map((msg) => {
+        const li = document.createElement('li');
+        li.textContent = msg;
+        return li;
+      }),
+    );
+    show(discList, rec.discrepancies.length > 0);
+
+    const rows: Array<[string, string, string, string, string]> = [
+      ['Bruttolønn', '5000 Lønn til ansatte', rec.reported_gross, rec.ledger_5000, rec.diff_gross],
+      [
+        'Forskuddstrekk',
+        '2600 Forskuddstrekk',
+        rec.reported_forskuddstrekk,
+        rec.ledger_2600,
+        rec.diff_forskuddstrekk,
+      ],
+      [
+        'Arbeidsgiveravgift',
+        '2770 Skyldig arbeidsgiveravgift',
+        rec.reported_aga,
+        rec.ledger_2770,
+        rec.diff_aga,
+      ],
+    ];
+    el('#rec-body').replaceChildren(
+      ...rows.map(([label, account, reported, ledgerVal, diff]) => {
+        const tr = document.createElement('tr');
+        const diffCls = hasDiscrepancy(diff) ? 'num diff-bad' : 'num diff-ok';
+        tr.append(
+          cell(label),
+          cell(account),
+          cell(kroner(reported), 'num'),
+          cell(kroner(ledgerVal), 'num'),
+          cell(kroner(diff), diffCls),
+        );
+        return tr;
+      }),
+    );
+  }
+
+  function renderSammenstilling(data: SammenstillingList): void {
+    el('#sam-body').replaceChildren(
+      ...data.employees.map((emp) => {
+        const tr = document.createElement('tr');
+        tr.append(
+          cell(`${emp.employee_name} (${emp.fnr_masked})`),
+          cell(String(emp.months_paid), 'num'),
+          cell(kroner(emp.total_gross), 'num'),
+          cell(kroner(emp.total_forskuddstrekk), 'num'),
+          cell(kroner(emp.total_feriepenger_basis), 'num'),
+        );
+        const td = document.createElement('td');
+        const link = document.createElement('a');
+        link.className = 'btn btn-ghost btn-small';
+        link.href = sammenstillingPdfUrl(company.id, emp.employee_id, data.year);
+        link.textContent = 'Last ned PDF';
+        td.append(link);
+        tr.append(td);
+        return tr;
+      }),
+    );
+    show(el('#sam-wrap'), data.employees.length > 0);
+    show(el('#sam-empty'), data.employees.length === 0);
+  }
+
+  async function loadPreview(): Promise<void> {
+    const year = Number(el<HTMLInputElement>('#am-year').value);
+    const month = Number(el<HTMLSelectElement>('#am-month').value);
+    const prev = await previewAmelding(company.id, year, month);
+    renderPreview(prev);
+  }
+
+  async function loadReconciliation(): Promise<void> {
+    const year = Number(el<HTMLInputElement>('#rec-year').value);
+    const from = Number(el<HTMLInputElement>('#rec-from').value);
+    const to = Number(el<HTMLInputElement>('#rec-to').value);
+    const rec = await getAmeldingReconciliation(company.id, year, from, to);
+    renderReconciliation(rec);
+  }
+
+  async function loadSammenstilling(): Promise<void> {
+    const year = Number(el<HTMLInputElement>('#sam-year').value);
+    const data = await listSammenstilling(company.id, year);
+    renderSammenstilling(data);
+  }
+
+  async function refreshOverview(): Promise<void> {
+    overview = await getAmeldingOverview(company.id);
+    renderSubmissions(overview.submissions);
+  }
+
+  el('#am-refresh-btn').addEventListener('click', () => {
+    setStatus(sendStatus, '');
+    void loadPreview().catch((err: unknown) => {
+      setStatus(
+        sendStatus,
+        err instanceof ApiError ? err.message : 'Klarte ikke å laste forhåndsvisningen.',
+      );
+    });
+  });
+
+  el('#am-send-btn').addEventListener('click', () => {
+    const btn = el<HTMLButtonElement>('#am-send-btn');
+    btn.disabled = true;
+    setStatus(sendStatus, '');
+    const year = Number(el<HTMLInputElement>('#am-year').value);
+    const month = Number(el<HTMLSelectElement>('#am-month').value);
+    void submitAmelding(company.id, year, month)
+      .then((sub) => {
+        setStatus(
+          sendStatus,
+          `A-melding for ${sub.period} er sendt til Skatteetaten (status: ${ameldingStatusMeta(sub.status).label}).`,
+          'ok',
+        );
+        return Promise.all([refreshOverview(), loadReconciliation()]);
+      })
+      .catch((err: unknown) => {
+        setStatus(
+          sendStatus,
+          err instanceof ApiError ? err.message : 'Klarte ikke å sende a-meldingen.',
+        );
+      })
+      .finally(() => {
+        btn.disabled = false;
+      });
+  });
+
+  el('#rec-load-btn').addEventListener('click', () => {
+    setStatus(recStatus, '');
+    void loadReconciliation().catch((err: unknown) => {
+      setStatus(
+        recStatus,
+        err instanceof ApiError ? err.message : 'Klarte ikke å laste avstemmingen.',
+      );
+    });
+  });
+
+  el('#rec-fetch-a07-btn').addEventListener('click', () => {
+    const btn = el<HTMLButtonElement>('#rec-fetch-a07-btn');
+    btn.disabled = true;
+    setStatus(recStatus, '');
+    const year = Number(el<HTMLInputElement>('#rec-year').value);
+    const from = Number(el<HTMLInputElement>('#rec-from').value);
+    const to = Number(el<HTMLInputElement>('#rec-to').value);
+    void fetchA07Reconciliation(company.id, year, from, to)
+      .then((rec) => {
+        renderReconciliation(rec);
+        setStatus(
+          recStatus,
+          rec.is_balanced
+            ? 'Hentet A07 fra Skatteetaten. Tallene stemmer mot regnskapet (0,00 kr avvik).'
+            : 'Hentet A07 fra Skatteetaten. Se avvikene som er markert under.',
+          rec.is_balanced ? 'ok' : undefined,
+        );
+      })
+      .catch((err: unknown) => {
+        setStatus(
+          recStatus,
+          err instanceof ApiError ? err.message : 'Klarte ikke å hente A07 fra Skatteetaten.',
+        );
+      })
+      .finally(() => {
+        btn.disabled = false;
+      });
+  });
+
+  el('#sam-load-btn').addEventListener('click', () => {
+    void loadSammenstilling().catch((err: unknown) => {
+      setStatus(
+        pageStatus,
+        err instanceof ApiError ? err.message : 'Klarte ikke å laste sammenstillingsoppgavene.',
+      );
+    });
+  });
+
+  populateDefaults();
+
+  void loadSession().then(async (session) => {
+    if (session === null) {
+      redirectToLogin();
+      return;
+    }
+    try {
+      const companies = await loadCompanies();
+      if (companies.length === 0) {
+        window.location.href = '/';
+        return;
+      }
+      const chosen = currentCompany(companies);
+      if (chosen === undefined) return;
+      company = chosen;
+      el('#orgnr').textContent = `Org.nr. ${orgnummer(company.orgnr)}`;
+      await refreshOverview();
+      await Promise.all([loadPreview(), loadReconciliation(), loadSammenstilling()]);
+      show(el('#content'), true);
+    } catch (err: unknown) {
+      setStatus(
+        pageStatus,
+        err instanceof ApiError ? err.message : 'Klarte ikke å laste a-meldingssiden.',
+      );
+    } finally {
+      el('#loading').hidden = true;
+    }
+  });
+</script>

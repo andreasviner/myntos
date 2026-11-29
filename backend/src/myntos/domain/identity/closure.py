@@ -46,6 +46,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.aarsregnskap.models import AarsregnskapFiling, AarsregnskapFilingDocument
 from myntos.aksjonaer.models import AksjonaerFiling, AksjonaerFilingDocument
+from myntos.amelding.models import AmeldingReconciliation, AmeldingSubmission
 from myntos.core.clock import utc_now
 from myntos.domain.bank.models import BankStatementFile
 from myntos.domain.bilag.models import Attachment
@@ -77,6 +78,13 @@ from myntos.domain.ki.models import KiSubscription, KiSubscriptionStatus
 from myntos.domain.ledger.errors import CompanyNotFoundError
 from myntos.domain.ledger.models import Company, Journal, Party, Transaction, TransactionLine
 from myntos.domain.leverandor.models import SupplierInvoice
+from myntos.domain.lonn.models import (
+    Employee,
+    Employment,
+    PayrollRun,
+    PayrollRunLine,
+    PayrollSettings,
+)
 from myntos.domain.mottak.models import CompanyInboxAddress, IncomingMailDocument
 from myntos.domain.mva.models import MvaFiling, MvaFilingDocument
 from myntos.domain.peppol.models import PeppolRegistration
@@ -512,6 +520,37 @@ async def _stored_keys(db: AsyncSession, company_id: int) -> list[str]:
     keys += await db.scalars(
         select(InvoiceReminder.pdf_storage_key).where(InvoiceReminder.company_id == company_id)
     )
+    # Archived payslip PDFs and A-melding A02/A03 XML/JSON files (§ 13 primary records).
+    keys += [
+        k
+        for k in await db.scalars(
+            select(PayrollRunLine.payslip_storage_key).where(
+                PayrollRunLine.company_id == company_id,
+                PayrollRunLine.payslip_storage_key.is_not(None),
+            )
+        )
+        if k
+    ]
+    keys += [
+        k
+        for k in await db.scalars(
+            select(AmeldingSubmission.a02_xml_storage_key).where(
+                AmeldingSubmission.company_id == company_id,
+                AmeldingSubmission.a02_xml_storage_key.is_not(None),
+            )
+        )
+        if k
+    ]
+    keys += [
+        k
+        for k in await db.scalars(
+            select(AmeldingSubmission.a03_storage_key).where(
+                AmeldingSubmission.company_id == company_id,
+                AmeldingSubmission.a03_storage_key.is_not(None),
+            )
+        )
+        if k
+    ]
     # Optional uploaded company logo stored for invoice PDFs.
     logo_key = await db.scalar(
         select(Company.logo_storage_key).where(
@@ -569,6 +608,20 @@ async def _delete_books(db: AsyncSession, company_id: int) -> None:
         .values(settles_supplier_invoice_pk=None)
     )
     await db.execute(delete(SupplierInvoice).where(supplier_invoices))
+    # Payroll runs reference posted/reversed LONN vouchers via RESTRICT, and
+    # payroll lines reference employees via RESTRICT. Clear payroll & A-melding
+    # tables in referrer-first order before deleting vouchers.
+    await db.execute(
+        delete(AmeldingReconciliation).where(AmeldingReconciliation.company_id == company_id)
+    )
+    await db.execute(
+        delete(AmeldingSubmission).where(AmeldingSubmission.company_id == company_id)
+    )
+    await db.execute(delete(PayrollRunLine).where(PayrollRunLine.company_id == company_id))
+    await db.execute(delete(PayrollRun).where(PayrollRun.company_id == company_id))
+    await db.execute(delete(Employment).where(Employment.company_id == company_id))
+    await db.execute(delete(Employee).where(Employee.company_id == company_id))
+    await db.execute(delete(PayrollSettings).where(PayrollSettings.company_id == company_id))
     # Lines, their dimensions and attachments cascade from the voucher.
     await db.execute(
         delete(Transaction).where(

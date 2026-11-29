@@ -24,6 +24,7 @@ from alembic.script import ScriptDirectory
 
 from myntos.aarsregnskap import models as aarsregnskap_models  # noqa: F401
 from myntos.aksjonaer import models as aksjonaer_models  # noqa: F401
+from myntos.amelding import models as amelding_models  # noqa: F401
 from myntos.db.base import Base
 
 # Both imported for the side effect of registering their tables on
@@ -42,6 +43,7 @@ from myntos.domain.identity import models as identity_models  # noqa: F401
 from myntos.domain.ki import models as ki_models  # noqa: F401
 from myntos.domain.ledger import models  # noqa: F401
 from myntos.domain.leverandor import models as leverandor_models  # noqa: F401
+from myntos.domain.lonn import models as lonn_models  # noqa: F401
 from myntos.domain.mva import models as mva_models  # noqa: F401
 from myntos.domain.periodisering import models as periodisering_models  # noqa: F401
 from myntos.domain.produkter import models as produkter_models  # noqa: F401

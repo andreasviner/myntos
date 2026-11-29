@@ -1945,6 +1945,23 @@ buyer, not the company, not the ledger. The question does not need them.
   `BankStatementLine.transaction_pk` says which voucher books a movement and
   setting it never touches the voucher. See
   [integrations/bank.md](integrations/bank.md).
+- **Payroll (`domain/lonn/`) and A-melding (`amelding/`):** built for the 2026
+  forskuddstrekk reform («Fremtidens innkreving», no `1950 Skattetrekkskonto`;
+  withheld tax sits on `2600` and is paid directly to Skatteetaten
+  `7694 05 24802` at latest the next Norwegian business day after payday).
+  Payroll accounts (`5020`, `5401`, `5940`, `2770`, `2780`, `2930`, `2940`,
+  `2950`) are defined in `chart.LONN_ACCOUNTS` and created on demand; every
+  posted run creates one immutable, VAT-free voucher in journal `LONN` checked
+  against `ensure_financial_year(..., on=payday)` (enforcing period locks) and
+  archives pure-Python payslip PDFs with zero `fnr`. Employee `fnr` is
+  Fernet-encrypted at rest (`PAYROLL_PII_ENCRYPTION_KEY`) and deduplicated per
+  company via keyed HMAC-SHA256. Skatteetaten Skattekort
+  (`integrations/skatteetaten/skattekort.py`) and A-melding A02/A03/A07
+  (`integrations/skatteetaten/amelding.py`) run over Maskinporten systembruker;
+  A07 figures reconcile against `LONN` accounts `5000`, `2600`, and `2770` down
+  to 1 øre; monthly `a_melding` and annual `sammenstillingsoppgave` deadlines
+  appear in `/frister/` exclusively for companies with active employees or
+  posted payroll runs.
 
 ## Deployment (decided July 2026)
 

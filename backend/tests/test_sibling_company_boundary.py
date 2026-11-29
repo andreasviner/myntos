@@ -42,8 +42,11 @@ import pytest
 from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 
+from myntos.amelding.models import AmeldingSubmission
+from myntos.api.deps import get_document_storage
 from myntos.api.v1 import approvals as approvals_api
 from myntos.api.v1 import webhooks as webhooks_api
+from myntos.api.v1.saft_innlesing import get_import_sessions
 from myntos.core.clock import utc_now
 from myntos.core.config import get_settings
 from myntos.domain.altinn import dialoger as dialoger_domain
@@ -78,6 +81,15 @@ CUSTOMER_ORGNR = "915933149"
 THIS_YEAR = utc_now().year
 
 PDF_BYTES = b"%PDF-1.7\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"
+
+
+@pytest.fixture(autouse=True)
+def payroll_pii_key(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Configure an ephemeral Fernet key so payroll employee factories work offline."""
+    monkeypatch.setenv("PAYROLL_PII_ENCRYPTION_KEY", Fernet.generate_key().decode("ascii"))
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
 
 
 @pytest.fixture(autouse=True)
@@ -1388,6 +1400,151 @@ def _a_webhook(client: TestClient, company_id: int) -> tuple[int, Callable[[], N
     return webhook_id, readable
 
 
+def _ensure_employee(client: TestClient, company_id: int) -> dict[str, Any]:
+    existing = client.get(f"/api/v1/companies/{company_id}/lonn/ansatte")
+    assert existing.status_code == 200, existing.text
+    rows = existing.json()
+    if rows:
+        emp: dict[str, Any] = rows[0]
+        return emp
+    created = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/lonn/ansatte",
+        json={"full_name": "Hemmelig Ansatt", "fnr": "26829398612"},
+    )
+    assert created.status_code == 201, created.text
+    body: dict[str, Any] = created.json()
+    return body
+
+
+def _an_employee(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    emp = _ensure_employee(client, company_id)
+    employee_id = int(emp["id"])
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/lonn/ansatte/{employee_id}")
+        assert owner.status_code == 200, owner.text
+
+    return employee_id, readable
+
+
+def _an_employment(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    emp = _ensure_employee(client, company_id)
+    employee_id = int(emp["id"])
+    if emp["employments"]:
+        employment_id = int(emp["employments"][0]["id"])
+    else:
+        created = write(
+            client,
+            "POST",
+            f"/api/v1/companies/{company_id}/lonn/ansatte/{employee_id}/arbeidsforhold",
+            json={
+                "start_date": f"{THIS_YEAR}-01-01",
+                "monthly_salary": "50000.00",
+                "occupation_code": "1120105",
+            },
+        )
+        assert created.status_code == 201, created.text
+        employment_id = int(created.json()["id"])
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/lonn/ansatte/{employee_id}")
+        assert owner.status_code == 200, owner.text
+        assert any(e["id"] == employment_id for e in owner.json()["employments"])
+
+    return employment_id, readable
+
+
+def _a_posted_payroll_run(client: TestClient, company_id: int) -> dict[str, Any]:
+    _an_employment(client, company_id)
+    created = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/lonn/kjoringer",
+        json={"year": THIS_YEAR, "month": 3, "payday": f"{THIS_YEAR}-03-25"},
+    )
+    assert created.status_code == 201, created.text
+    run_id = int(created.json()["id"])
+    posted = write(client, "POST", f"/api/v1/companies/{company_id}/lonn/kjoringer/{run_id}/bokfor")
+    assert posted.status_code == 200, posted.text
+    body: dict[str, Any] = posted.json()
+    return body
+
+
+def _a_payroll_run(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    run = _a_posted_payroll_run(client, company_id)
+    run_id = int(run["id"])
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/lonn/kjoringer/{run_id}")
+        assert owner.status_code == 200, owner.text
+
+    return run_id, readable
+
+
+def _a_payroll_line(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    run = _a_posted_payroll_run(client, company_id)
+    run_id = int(run["id"])
+    line_id = int(run["lines"][0]["id"])
+
+    def readable() -> None:
+        owner = client.get(
+            f"/api/v1/companies/{company_id}/lonn/kjoringer/{run_id}/lonnsslipp/{line_id}/pdf"
+        )
+        assert owner.status_code == 200, owner.text
+        assert owner.content.startswith(b"%PDF-")
+
+    return line_id, readable
+
+
+def _an_amelding(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    from decimal import Decimal
+
+    sessions = client.app.dependency_overrides[get_import_sessions]()  # type: ignore[attr-defined]
+    storage = client.app.dependency_overrides[get_document_storage]()  # type: ignore[attr-defined]
+    portal = client.portal
+    assert portal is not None
+
+    async def insert_row() -> int:
+        xml_key = await storage.save(
+            content=b"<melding/>",
+            filename=f"amelding-boundary-{company_id}.xml",
+            content_type="application/xml",
+        )
+        async with sessions() as db:
+            row = AmeldingSubmission(
+                company_id=company_id,
+                year=THIS_YEAR,
+                month=3,
+                period=f"{THIS_YEAR}-03",
+                status="sendt",
+                idempotency_key=str(uuid.uuid4()),
+                forsendelses_id=f"fors-{uuid.uuid4().hex[:8]}",
+                is_replacement=False,
+                opplysningspliktig_orgnr=SIBLING,
+                virksomhet_orgnr="910000047",
+                total_gross=Decimal("50000.00"),
+                total_forskuddstrekk=Decimal("15000.00"),
+                total_aga=Decimal("7050.00"),
+                total_aga_basis=Decimal("50000.00"),
+                employee_count=1,
+                a02_xml_storage_key=xml_key,
+                created_at=utc_now(),
+            )
+            db.add(row)
+            await db.commit()
+            return int(row.id)
+
+    amelding_id = int(portal.call(insert_row))
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/amelding/innsendinger/{amelding_id}")
+        assert owner.status_code == 200, owner.text
+
+    return amelding_id, readable
+
+
 FACTORIES: dict[str, Callable[[TestClient, int], tuple[int | str, Callable[[], None]]]] = {
     "document_id": _a_document,
     "voucher_id": _a_voucher,
@@ -1471,6 +1628,12 @@ FACTORIES: dict[str, Callable[[TestClient, int], tuple[int | str, Callable[[], N
     "expense_id": _a_rebill_expense,
     # Outbound webhook endpoints belonging to the other client.
     "webhook_id": _a_webhook,
+    # Payroll and A-melding records belonging to the other client.
+    "employee_id": _an_employee,
+    "employment_id": _an_employment,
+    "payroll_run_id": _a_payroll_run,
+    "payroll_line_id": _a_payroll_line,
+    "amelding_id": _an_amelding,
 }
 
 # Two kinds of filing are both ``{filing_id}``: the MVA-melding's and the
@@ -1830,6 +1993,32 @@ REQUESTS: dict[tuple[str, str], dict[str, Any]] = {
     ("GET", f"{_COMPANIES}/reise/{{claim_id}}/pdf"): {},
     ("POST", f"{_COMPANIES}/reise/{{claim_id}}/vedlegg"): {
         "files": {"file": ("kvittering.pdf", PDF_BYTES, "application/pdf")}
+    },
+    ("GET", f"{_COMPANIES}/lonn/ansatte/{{employee_id}}"): {},
+    ("PATCH", f"{_COMPANIES}/lonn/ansatte/{{employee_id}}"): {"json": {"full_name": "Rettet Navn"}},
+    ("PUT", f"{_COMPANIES}/lonn/ansatte/{{employee_id}}/skattekort"): {
+        "json": {"skattekort_type": "prosentkort", "year": THIS_YEAR, "prosent": "30.00"}
+    },
+    ("POST", f"{_COMPANIES}/lonn/ansatte/{{employee_id}}/arbeidsforhold"): {
+        "json": {"start_date": f"{THIS_YEAR}-01-01", "monthly_salary": "50000.00"}
+    },
+    ("PATCH", f"{_COMPANIES}/lonn/arbeidsforhold/{{employment_id}}"): {
+        "json": {"monthly_salary": "55000.00"}
+    },
+    ("GET", f"{_COMPANIES}/lonn/kjoringer/{{payroll_run_id}}"): {},
+    ("DELETE", f"{_COMPANIES}/lonn/kjoringer/{{payroll_run_id}}"): {},
+    ("POST", f"{_COMPANIES}/lonn/kjoringer/{{payroll_run_id}}/bokfor"): {},
+    ("POST", f"{_COMPANIES}/lonn/kjoringer/{{payroll_run_id}}/reverser"): {
+        "json": {"reason": "Feil beregning i lønnskjøring"}
+    },
+    ("GET", f"{_COMPANIES}/lonn/kjoringer/{{payroll_run_id}}/lonnsslipp/{{payroll_line_id}}/pdf"): (
+        {}
+    ),
+    ("GET", f"{_COMPANIES}/amelding/innsendinger/{{amelding_id}}"): {},
+    ("POST", f"{_COMPANIES}/amelding/innsendinger/{{amelding_id}}/oppdater"): {},
+    ("GET", f"{_COMPANIES}/amelding/innsendinger/{{amelding_id}}/xml"): {},
+    ("GET", f"{_COMPANIES}/amelding/sammenstilling/{{employee_id}}/pdf"): {
+        "params": {"year": THIS_YEAR}
     },
 }
 

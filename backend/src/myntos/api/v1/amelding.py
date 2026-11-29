@@ -1,0 +1,654 @@
+"""A-melding (A02/A03/A07) and annual Sammenstillingsoppgave API routes.
+
+- ``GET  /companies/{company_id}/amelding``: list submissions + systembruker status.
+- ``GET  /companies/{company_id}/amelding/forhandsvis``: JSON-safe preview (masked fnr).
+- ``GET  /companies/{company_id}/amelding/xml``: canonical A02 XML download (contains
+  plaintext employee fnr, so CLOSED to agent keys; human ``ledger:write`` only!).
+- ``POST /companies/{company_id}/amelding/send``: direct submission to Skatteetaten
+  via Maskinporten systembruker (``key_send``).
+- ``GET  /companies/{company_id}/amelding/innsendinger/{amelding_id}``: inspect one submission.
+- ``POST /companies/{company_id}/amelding/innsendinger/{amelding_id}/oppdater``: poll A03
+  feedback & payment details (``7694 05 24802``, KID, due dates) (``key_send``).
+- ``GET  /companies/{company_id}/amelding/innsendinger/{amelding_id}/xml``: archived A02 XML
+  download (CLOSED to agent keys; human ``ledger:write`` only!).
+- ``GET  /companies/{company_id}/amelding/avstemming``: compare A07/submitted figures against
+  ``LONN`` ledger accounts ``5000``, ``2600``, ``2770``.
+- ``POST /companies/{company_id}/amelding/avstemming/hent``: fetch official A07 report from
+  Skatteetaten and reconcile against ``LONN`` ledger (``key_send``).
+- ``GET  /companies/{company_id}/amelding/sammenstilling``: annual employee summary list.
+- ``GET  /companies/{company_id}/amelding/sammenstilling/{employee_id}/pdf``: annual
+  Sammenstillingsoppgave PDF (skatteforvaltningsloven § 7-12, zero fnr printed).
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Query, Response, status
+from pydantic import BaseModel, Field
+
+from myntos.amelding import service
+from myntos.amelding.models import AmeldingReconciliation, AmeldingSubmission
+from myntos.amelding.reconcile import ReconciliationResult
+from myntos.api.deps import (
+    KEY_READ,
+    CurrentCompany,
+    CurrentUser,
+    DbSession,
+    Storage,
+    key_send,
+)
+from myntos.domain.altinn import service as systemuser_service
+from myntos.domain.bilag.models import PDF_CONTENT_TYPE
+from myntos.domain.identity.access import Permission, require_permission
+from myntos.domain.lonn import aga
+from myntos.integrations.altinn import systemregister
+
+router = APIRouter(tags=["amelding"])
+
+
+# --- Response & Request Schemas ---------------------------------------------------------
+
+
+class AmeldingSubmissionResponse(BaseModel):
+    id: int
+    year: int
+    month: int
+    period: str
+    status: str
+    idempotency_key: str
+    forsendelses_id: str | None
+    dialog_id: str | None
+    is_replacement: bool
+    opplysningspliktig_orgnr: str
+    virksomhet_orgnr: str
+    total_gross: Decimal
+    total_forskuddstrekk: Decimal
+    total_aga: Decimal
+    total_aga_basis: Decimal
+    employee_count: int
+    a03_status_code: str | None
+    a03_messages: list[dict[str, Any]] | None
+    betaling_kontonummer: str | None
+    forskuddstrekk_kid: str | None
+    forskuddstrekk_forfall: date | None
+    aga_kid: str | None
+    aga_forfall: date | None
+    error_message: str | None
+    created_at: datetime
+    submitted_at: datetime | None
+    confirmed_at: datetime | None
+
+
+class AmeldingOverviewResponse(BaseModel):
+    company_id: int
+    amelding_available: bool
+    systembruker_amelding_klar: bool
+    systembruker_avstemming_klar: bool
+    skatteetaten_payment_account: str
+    submissions: list[AmeldingSubmissionResponse]
+
+
+class AmeldingFindingResponse(BaseModel):
+    code: str
+    blocking: bool
+    message: str
+
+
+class AmeldingArbeidsforholdResponse(BaseModel):
+    arbeidsforhold_id: str
+    employment_type: str
+    start_date: date
+    end_date: date | None
+    end_reason: str | None
+    occupation_code: str
+    fte_percent: Decimal
+    hours_per_week: Decimal
+    remuneration_type: str
+    working_time_scheme: str
+
+
+class AmeldingInntektResponse(BaseModel):
+    beskrivelse: str
+    beloep: Decimal
+    utloeser_arbeidsgiveravgift: bool
+    inngaar_i_feriepengegrunnlag: bool
+    trekkpliktig: bool
+
+
+class AmeldingRecipientResponse(BaseModel):
+    employee_id: int
+    full_name: str
+    fnr_masked: str
+    arbeidsforhold: list[AmeldingArbeidsforholdResponse]
+    inntekter: list[AmeldingInntektResponse]
+    forskuddstrekk: Decimal
+    gross_total: Decimal
+    holiday_pay_payout: Decimal
+    otp_amount: Decimal
+
+
+class AmeldingAgaLineResponse(BaseModel):
+    sone: str
+    beregningsregel: str
+    sats: Decimal
+    avgiftsgrunnlag: Decimal
+    beregnet_avgift: Decimal
+
+
+class AmeldingPreviewResponse(BaseModel):
+    company_id: int
+    company_name: str
+    year: int
+    month: int
+    period: str
+    opplysningspliktig_orgnr: str
+    virksomhet_orgnr: str | None
+    run_ids: list[int]
+    submittable: bool
+    inntektsmottakere: list[AmeldingRecipientResponse]
+    arbeidsgiveravgift: list[AmeldingAgaLineResponse]
+    total_gross: Decimal
+    total_forskuddstrekk: Decimal
+    total_aga_basis: Decimal
+    total_aga: Decimal
+    total_otp: Decimal
+    expected_forskuddstrekk_due_date: date | None
+    expected_aga_due_date: date
+    payment_account: str
+    findings: list[AmeldingFindingResponse]
+
+
+class SubmitAmeldingRequest(BaseModel):
+    year: int = Field(ge=2020, le=2100)
+    month: int = Field(ge=1, le=12)
+
+
+class FetchA07Request(BaseModel):
+    year: int = Field(ge=2020, le=2100)
+    month_from: int = Field(default=1, ge=1, le=12)
+    month_to: int = Field(default=12, ge=1, le=12)
+
+
+class ReconciliationResponse(BaseModel):
+    year: int
+    month_from: int
+    month_to: int
+    source: str
+    a07_reference: str | None
+    fetched_at: datetime | None
+    reported_gross: Decimal
+    reported_forskuddstrekk: Decimal
+    reported_aga: Decimal
+    reported_aga_basis: Decimal
+    ledger_5000: Decimal
+    ledger_2600: Decimal
+    ledger_2770: Decimal
+    diff_gross: Decimal
+    diff_forskuddstrekk: Decimal
+    diff_aga: Decimal
+    is_balanced: bool
+    discrepancies: list[str]
+
+
+class SammenstillingEmployeeResponse(BaseModel):
+    employee_id: int
+    employee_name: str
+    employee_number: str | None
+    fnr_masked: str
+    total_gross: Decimal
+    total_holiday_pay_payout: Decimal
+    total_vacation_deduction: Decimal
+    total_forskuddstrekk: Decimal
+    total_feriepenger_basis: Decimal
+    total_feriepenger_accrued: Decimal
+    total_otp: Decimal
+    months_paid: int
+
+
+class SammenstillingListResponse(BaseModel):
+    company_id: int
+    year: int
+    employees: list[SammenstillingEmployeeResponse]
+
+
+# --- Serializers ------------------------------------------------------------------------
+
+
+def _submission_response(row: AmeldingSubmission) -> AmeldingSubmissionResponse:
+    return AmeldingSubmissionResponse(
+        id=row.id,
+        year=row.year,
+        month=row.month,
+        period=row.period,
+        status=row.status,
+        idempotency_key=row.idempotency_key,
+        forsendelses_id=row.forsendelses_id,
+        dialog_id=row.dialog_id,
+        is_replacement=row.is_replacement,
+        opplysningspliktig_orgnr=row.opplysningspliktig_orgnr,
+        virksomhet_orgnr=row.virksomhet_orgnr,
+        total_gross=row.total_gross,
+        total_forskuddstrekk=row.total_forskuddstrekk,
+        total_aga=row.total_aga,
+        total_aga_basis=row.total_aga_basis,
+        employee_count=row.employee_count,
+        a03_status_code=row.a03_status_code,
+        a03_messages=row.a03_messages,
+        betaling_kontonummer=row.betaling_kontonummer,
+        forskuddstrekk_kid=row.forskuddstrekk_kid,
+        forskuddstrekk_forfall=row.forskuddstrekk_forfall,
+        aga_kid=row.aga_kid,
+        aga_forfall=row.aga_forfall,
+        error_message=row.error_message,
+        created_at=row.created_at,
+        submitted_at=row.submitted_at,
+        confirmed_at=row.confirmed_at,
+    )
+
+
+def _reconciliation_response(
+    result: ReconciliationResult, row: AmeldingReconciliation | None
+) -> ReconciliationResponse:
+    return ReconciliationResponse(
+        year=result.year,
+        month_from=result.month_from,
+        month_to=result.month_to,
+        source=result.source,
+        a07_reference=result.a07_reference,
+        fetched_at=row.created_at if row is not None else None,
+        reported_gross=result.reported_gross,
+        reported_forskuddstrekk=result.reported_forskuddstrekk,
+        reported_aga=result.reported_aga,
+        reported_aga_basis=result.reported_aga_basis,
+        ledger_5000=result.ledger_5000,
+        ledger_2600=result.ledger_2600,
+        ledger_2770=result.ledger_2770,
+        diff_gross=result.diff_gross,
+        diff_forskuddstrekk=result.diff_forskuddstrekk,
+        diff_aga=result.diff_aga,
+        is_balanced=result.is_balanced,
+        discrepancies=list(result.discrepancies),
+    )
+
+
+# --- Routes -----------------------------------------------------------------------------
+
+
+@router.get("/companies/{company_id}/amelding", openapi_extra=KEY_READ)
+async def list_amelding_submissions(
+    context: CurrentCompany,
+    db: DbSession,
+    year: Annotated[int | None, Query(ge=2020, le=2100)] = None,
+) -> AmeldingOverviewResponse:
+    """List the company's A-melding submissions and Maskinporten systembruker readiness.
+
+    Returns whether this deployment has Skatteetaten's A-melding API configured,
+    whether the company holds approved Altinn 3 systembruker rights for
+    ``ske-innrapportering-amelding`` and ``ske-avstemmingsinformasjon-amelding``,
+    Skatteetaten's direct payment account (``76940524802``), and every stored
+    submission with A03 payment details (KID and due dates). Needs
+    ``ledger:read``; keys need ``read``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_READ)
+    avail = service.is_amelding_available()
+    sys_sub = (
+        await systemuser_service.approved_for_resource(
+            db, context.company, systemregister.AMELDING_RESOURCE
+        )
+        if avail
+        else None
+    )
+    sys_a07 = (
+        await systemuser_service.approved_for_resource(
+            db, context.company, systemregister.AMELDING_AVSTEMMING_RESOURCE
+        )
+        if avail
+        else None
+    )
+    subs = await service.list_submissions(db, context.company, year=year)
+    return AmeldingOverviewResponse(
+        company_id=context.company.id,
+        amelding_available=avail,
+        systembruker_amelding_klar=avail and sys_sub is not None,
+        systembruker_avstemming_klar=avail and sys_a07 is not None,
+        skatteetaten_payment_account=aga.SKATTEETATEN_PAYMENT_ACCOUNT,
+        submissions=[_submission_response(s) for s in subs],
+    )
+
+
+@router.get("/companies/{company_id}/amelding/forhandsvis", openapi_extra=KEY_READ)
+async def preview_amelding(
+    context: CurrentCompany,
+    db: DbSession,
+    year: Annotated[int, Query(ge=2020, le=2100)],
+    month: Annotated[int, Query(ge=1, le=12)],
+) -> AmeldingPreviewResponse:
+    """Preview the A-melding for one month with masked employee identifiers and findings.
+
+    Aggregates posted ``LONN`` payroll runs and active employments for
+    ``(year, month)``, reports ``forskuddstrekk`` as a negative amount per
+    Skatteetaten's specification, summarizes AGA per zone, and checks blocking
+    preconditions such as ``underenhet_orgnr``. Never exposes plaintext
+    fødselsnummer. Needs ``ledger:read``; keys need ``read``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_READ)
+    payload = await service.preview(db, company=context.company, year=year, month=month)
+    return AmeldingPreviewResponse(
+        company_id=payload.company_id,
+        company_name=payload.company_name,
+        year=payload.year,
+        month=payload.month,
+        period=payload.period,
+        opplysningspliktig_orgnr=payload.opplysningspliktig_orgnr,
+        virksomhet_orgnr=payload.virksomhet_orgnr,
+        run_ids=list(payload.run_ids),
+        submittable=payload.submittable,
+        inntektsmottakere=[
+            AmeldingRecipientResponse(
+                employee_id=r.employee_id,
+                full_name=r.full_name,
+                fnr_masked=r.fnr_masked,
+                arbeidsforhold=[
+                    AmeldingArbeidsforholdResponse(
+                        arbeidsforhold_id=a.arbeidsforhold_id,
+                        employment_type=a.employment_type,
+                        start_date=a.start_date,
+                        end_date=a.end_date,
+                        end_reason=a.end_reason,
+                        occupation_code=a.occupation_code,
+                        fte_percent=a.fte_percent,
+                        hours_per_week=a.hours_per_week,
+                        remuneration_type=a.remuneration_type,
+                        working_time_scheme=a.working_time_scheme,
+                    )
+                    for a in r.arbeidsforhold
+                ],
+                inntekter=[
+                    AmeldingInntektResponse(
+                        beskrivelse=inc.beskrivelse,
+                        beloep=inc.beloep,
+                        utloeser_arbeidsgiveravgift=inc.utloeser_arbeidsgiveravgift,
+                        inngaar_i_feriepengegrunnlag=inc.inngaar_i_feriepengegrunnlag,
+                        trekkpliktig=inc.trekkpliktig,
+                    )
+                    for inc in r.inntekter
+                ],
+                forskuddstrekk=r.forskuddstrekk,
+                gross_total=r.gross_total,
+                holiday_pay_payout=r.holiday_pay_payout,
+                otp_amount=r.otp_amount,
+            )
+            for r in payload.inntektsmottakere
+        ],
+        arbeidsgiveravgift=[
+            AmeldingAgaLineResponse(
+                sone=a.sone,
+                beregningsregel=a.beregningsregel,
+                sats=a.sats,
+                avgiftsgrunnlag=a.avgiftsgrunnlag,
+                beregnet_avgift=a.beregnet_avgift,
+            )
+            for a in payload.arbeidsgiveravgift
+        ],
+        total_gross=payload.total_gross,
+        total_forskuddstrekk=payload.total_forskuddstrekk,
+        total_aga_basis=payload.total_aga_basis,
+        total_aga=payload.total_aga,
+        total_otp=payload.total_otp,
+        expected_forskuddstrekk_due_date=payload.expected_forskuddstrekk_due_date,
+        expected_aga_due_date=payload.expected_aga_due_date,
+        payment_account=payload.payment_account,
+        findings=[
+            AmeldingFindingResponse(code=f.code, blocking=f.blocking, message=f.message)
+            for f in payload.findings
+        ],
+    )
+
+
+@router.get("/companies/{company_id}/amelding/xml")
+async def download_preview_amelding_xml(
+    context: CurrentCompany,
+    db: DbSession,
+    year: Annotated[int, Query(ge=2020, le=2100)],
+    month: Annotated[int, Query(ge=1, le=12)],
+) -> Response:
+    """Download canonical A02 XML for manual inspection or upload to Altinn.
+
+    Contains unmasked employee fødselsnummer as required by Skatteetaten's A02
+    schema. Closed to API keys (returns 403 ``not_for_agent_keys``) and requires
+    a signed-in user with ``ledger:write``. Refusals: 409 ``amelding_not_ready``
+    when blocking findings exist.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    xml_str, filename = await service.build_preview_xml(
+        db, company=context.company, year=year, month=month
+    )
+    return Response(
+        content=xml_str.encode("utf-8"),
+        media_type="application/xml; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "private, no-store",
+        },
+    )
+
+
+@router.post(
+    "/companies/{company_id}/amelding/send",
+    status_code=status.HTTP_201_CREATED,
+    openapi_extra=key_send("sende a-melding til Skatteetaten"),
+)
+async def submit_amelding(
+    payload: SubmitAmeldingRequest,
+    context: CurrentCompany,
+    user: CurrentUser,
+    db: DbSession,
+    storage: Storage,
+) -> AmeldingSubmissionResponse:
+    """Submit a monthly A-melding (A02) directly to Skatteetaten via systembruker.
+
+    Generates canonical A02 XML with a unique ``idempotencyKey``, archives the
+    XML in document storage, and sends it to Skatteetaten's A-melding API using
+    the company's approved Altinn 3 systembruker (``ske-innrapportering-amelding``).
+    Marks ``is_replacement=true`` automatically if an accepted submission
+    already exists for the month. Always pauses for human approval when called
+    with an agent key (``key_send``). Needs ``ledger:write``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    row = await service.submit(
+        db,
+        storage,
+        company=context.company,
+        year=payload.year,
+        month=payload.month,
+        user_id=user.id,
+    )
+    return _submission_response(row)
+
+
+@router.get("/companies/{company_id}/amelding/innsendinger/{amelding_id}", openapi_extra=KEY_READ)
+async def get_amelding_submission(
+    amelding_id: int, context: CurrentCompany, db: DbSession
+) -> AmeldingSubmissionResponse:
+    """Read one stored A-melding submission, its A03 feedback, and payment details.
+
+    Refusals: 404 ``amelding_not_found``. Needs ``ledger:read``; keys need ``read``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_READ)
+    row = await service.get_submission(db, context.company, amelding_id)
+    return _submission_response(row)
+
+
+@router.post(
+    "/companies/{company_id}/amelding/innsendinger/{amelding_id}/oppdater",
+    openapi_extra=key_send("hente tilbakemelding (A03) fra Skatteetaten for a-melding"),
+)
+async def poll_amelding_a03(
+    amelding_id: int,
+    context: CurrentCompany,
+    db: DbSession,
+    storage: Storage,
+) -> AmeldingSubmissionResponse:
+    """Poll Skatteetaten for A03 processing feedback, KID numbers, and due dates.
+
+    Updates the stored submission's status (e.g. ``godkjent`` or ``avvist``),
+    archives the raw A03 response, and stores Skatteetaten's payment account
+    (``76940524802``), forskuddstrekk KID/due date (next business day after
+    payday), and AGA KID/due date. Contacts Skatteetaten, so agent keys wait on
+    ``/godkjenning/`` (``key_send``). Needs ``ledger:write``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    row = await service.poll_a03_feedback(
+        db, storage, company=context.company, amelding_id=amelding_id
+    )
+    return _submission_response(row)
+
+
+@router.get("/companies/{company_id}/amelding/innsendinger/{amelding_id}/xml")
+async def download_submission_xml(
+    amelding_id: int,
+    context: CurrentCompany,
+    db: DbSession,
+    storage: Storage,
+) -> Response:
+    """Download the archived A02 XML that was submitted to Skatteetaten.
+
+    Contains unmasked employee fødselsnummer. Closed to API keys (returns 403
+    ``not_for_agent_keys``) and requires a signed-in user with ``ledger:write``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    xml_bytes, filename = await service.get_submission_xml(
+        db, storage, company=context.company, amelding_id=amelding_id
+    )
+    return Response(
+        content=xml_bytes,
+        media_type="application/xml; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "private, no-store",
+        },
+    )
+
+
+@router.get("/companies/{company_id}/amelding/avstemming", openapi_extra=KEY_READ)
+async def get_amelding_reconciliation(
+    context: CurrentCompany,
+    db: DbSession,
+    year: Annotated[int, Query(ge=2020, le=2100)],
+    month_from: Annotated[int, Query(ge=1, le=12)] = 1,
+    month_to: Annotated[int, Query(ge=1, le=12)] = 12,
+) -> ReconciliationResponse:
+    """Reconcile A07 (or accepted A-melding figures) against ``LONN`` ledger accounts.
+
+    Compares reported gross salary, forskuddstrekk, and AGA against posted
+    ``LONN`` journal totals on accounts ``5000``, ``2600``, and ``2770``,
+    flagging any discrepancy down to 0.01 kr (1 øre). Read-only; does not
+    contact Skatteetaten. Needs ``ledger:read``; keys need ``read``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_READ)
+    result, row = await service.get_reconciliation(
+        db, company=context.company, year=year, month_from=month_from, month_to=month_to
+    )
+    return _reconciliation_response(result, row)
+
+
+@router.post(
+    "/companies/{company_id}/amelding/avstemming/hent",
+    openapi_extra=key_send("hente avstemmingsrapport (A07) fra Skatteetaten"),
+)
+async def fetch_a07_reconciliation(
+    payload: FetchA07Request,
+    context: CurrentCompany,
+    user: CurrentUser,
+    db: DbSession,
+) -> ReconciliationResponse:
+    """Fetch official A07 avstemmingsrapport from Skatteetaten and reconcile with ledger.
+
+    Uses the company's approved Altinn 3 systembruker covering
+    ``ske-avstemmingsinformasjon-amelding``, stores the A07 snapshot, and
+    compares it against ``LONN`` accounts ``5000``, ``2600``, and ``2770``.
+    Contacts Skatteetaten, so agent keys wait on ``/godkjenning/``
+    (``key_send``). Needs ``ledger:write``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    result, row = await service.fetch_and_reconcile_a07(
+        db,
+        company=context.company,
+        year=payload.year,
+        month_from=payload.month_from,
+        month_to=payload.month_to,
+        user_id=user.id,
+    )
+    return _reconciliation_response(result, row)
+
+
+@router.get("/companies/{company_id}/amelding/sammenstilling", openapi_extra=KEY_READ)
+async def list_sammenstilling(
+    context: CurrentCompany,
+    db: DbSession,
+    year: Annotated[int, Query(ge=2020, le=2100)],
+) -> SammenstillingListResponse:
+    """List employees with posted payroll in ``year`` for annual Sammenstillingsoppgave.
+
+    Summarizes gross salary, holiday pay payout, withholding tax, feriepenger
+    basis/accrual, and employer OTP per employee (skatteforvaltningsloven § 7-12,
+    due 1 February the following year). Needs ``ledger:read``; keys need ``read``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_READ)
+    items = await service.list_sammenstilling(db, company=context.company, year=year)
+    return SammenstillingListResponse(
+        company_id=context.company.id,
+        year=year,
+        employees=[
+            SammenstillingEmployeeResponse(
+                employee_id=item.employee_id,
+                employee_name=item.employee_name,
+                employee_number=item.employee_number,
+                fnr_masked=item.fnr_masked,
+                total_gross=item.total_gross,
+                total_holiday_pay_payout=item.total_holiday_pay_payout,
+                total_vacation_deduction=item.total_vacation_deduction,
+                total_forskuddstrekk=item.total_forskuddstrekk,
+                total_feriepenger_basis=item.total_feriepenger_basis,
+                total_feriepenger_accrued=item.total_feriepenger_accrued,
+                total_otp=item.total_otp,
+                months_paid=item.months_paid,
+            )
+            for item in items
+        ],
+    )
+
+
+@router.get(
+    "/companies/{company_id}/amelding/sammenstilling/{employee_id}/pdf",
+    openapi_extra=KEY_READ,
+)
+async def download_sammenstilling_pdf(
+    employee_id: int,
+    context: CurrentCompany,
+    db: DbSession,
+    year: Annotated[int, Query(ge=2020, le=2100)],
+) -> Response:
+    """Download annual Sammenstillingsoppgave PDF for one employee.
+
+    Produces the statutory employee summary (skatteforvaltningsloven § 7-12) for
+    ``year`` with annual totals, active employments, and monthly breakdown. Per
+    Norwegian GDPR rules, the PDF NEVER prints the employee's fødselsnummer and
+    is NEVER password-protected with fødselsnummer. Needs ``ledger:read``; keys
+    need ``read``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_READ)
+    pdf_bytes, filename = await service.render_sammenstilling_for_employee(
+        db, company=context.company, year=year, employee_id=employee_id
+    )
+    return Response(
+        content=pdf_bytes,
+        media_type=PDF_CONTENT_TYPE,
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "private, no-store",
+        },
+    )

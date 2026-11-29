@@ -29,6 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from myntos.aarsregnskap import service as aarsregnskap_service
 from myntos.aksjonaer import service as aksjonaer_service
 from myntos.aksjonaer.errors import AksjonaerError
+from myntos.amelding import service as amelding_service
 from myntos.domain.analyse import jobs as analyse_jobs
 from myntos.domain.analyse.errors import AnalysisRunNotFoundError
 from myntos.domain.anlegg.register import get_asset
@@ -49,6 +50,7 @@ from myntos.domain.ledger.parties import get_party
 from myntos.domain.ledger.service import get_voucher
 from myntos.domain.leverandor import service as leverandor_service
 from myntos.domain.leverandor.errors import LeverandorError
+from myntos.domain.lonn import service as lonn_service
 from myntos.domain.mottak import service as mottak_service
 from myntos.domain.mottak.errors import MottakError
 from myntos.domain.mva import service as mva_service
@@ -334,6 +336,29 @@ async def _rebill_expense(db: AsyncSession, company: Company, path: str, pk: int
     )
 
 
+async def _employee(db: AsyncSession, company: Company, path: str, pk: int) -> str:
+    emp = await lonn_service.get_employee(db, company, pk)
+    return f"Den ansatte {emp.full_name}"
+
+
+async def _employment(db: AsyncSession, company: Company, path: str, pk: int) -> str:
+    employment = await lonn_service.get_employment(db, company, pk)
+    return f"Arbeidsforholdet {employment.arbeidsforhold_id} (fra {_dato(employment.start_date)})"
+
+
+async def _payroll_run(db: AsyncSession, company: Company, path: str, pk: int) -> str:
+    run = await lonn_service.get_payroll_run(db, company, pk)
+    return (
+        f"Lønnskjøringen for {run.period} (utbetaling {_dato(run.payday)}, "
+        f"brutto {_kroner(run.total_gross)} kr)"
+    )
+
+
+async def _amelding(db: AsyncSession, company: Company, path: str, pk: int) -> str:
+    sub = await amelding_service.get_submission(db, company, pk)
+    return f"A-meldingen for {sub.period} (status {sub.status})"
+
+
 _DESCRIBE: dict[str, Describe] = {
     "voucher_id": _voucher,
     "document_id": _document,
@@ -365,6 +390,10 @@ _DESCRIBE: dict[str, Describe] = {
     "project_id": _project,
     "entry_id": _time_entry,
     "expense_id": _rebill_expense,
+    "employee_id": _employee,
+    "employment_id": _employment,
+    "payroll_run_id": _payroll_run,
+    "amelding_id": _amelding,
 }
 
 # Records with no lookup of their own above, named so the person at least
@@ -373,6 +402,7 @@ _DESCRIBE: dict[str, Describe] = {
 _NAMED: dict[str, str] = {
     "adjustment_id": "Mva-justeringen",
     "reading_id": "Lesingen av bilaget",
+    "payroll_line_id": "Lønnsslippen",
 }
 
 _GONE: dict[str, str] = {
@@ -406,6 +436,10 @@ _GONE: dict[str, str] = {
     "project_id": "Prosjektet",
     "entry_id": "Timeregistreringen",
     "expense_id": "Utlegget",
+    "employee_id": "Den ansatte",
+    "employment_id": "Arbeidsforholdet",
+    "payroll_run_id": "Lønnskjøringen",
+    "amelding_id": "A-meldingen",
 }
 
 

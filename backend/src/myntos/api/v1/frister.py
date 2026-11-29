@@ -120,12 +120,16 @@ async def frister(
     Each row of ``frister``:
 
     - ``kind``: what is due. ``mva_melding`` (the VAT return for one period,
-      «termin»), ``skattemelding`` (the yearly tax return),
-      ``arsregnskap`` (the annual accounts, to Brønnøysund's
-      Regnskapsregisteret), ``aksjonaerregisteroppgave`` (the yearly report of
-      who owns the shares), ``forskuddsskatt`` (a payment of advance tax), or
-      ``annen_skattefrist`` (an additional company-specific deadline reported
-      by Skatteetaten's Frister API).
+      «termin»), ``a_melding`` (monthly payroll & employment report, shown
+      only for companies with at least one active employee or posted payroll
+      run), ``sammenstillingsoppgave`` (annual employee income summary due 1
+      February, shown only for companies with employees/payroll),
+      ``skattemelding`` (the yearly tax return), ``arsregnskap`` (the annual
+      accounts, to Brønnøysund's Regnskapsregisteret),
+      ``aksjonaerregisteroppgave`` (the yearly report of who owns the shares),
+      ``forskuddsskatt`` (a payment of advance tax), or ``annen_skattefrist``
+      (an additional company-specific deadline reported by Skatteetaten's
+      Frister API).
     - ``label``: how a person reads it, in Norwegian. ``deadline``: the last
       day. Statutory deadlines falling on a weekend or an official Norwegian
       public holiday (bevegelige og faste helligdager, lov om helligdager og
@@ -135,14 +139,15 @@ async def frister(
       ``"skatteetaten"`` (confirmed or supplied by Skatteetaten's Frister API).
       ``opprinnelig_frist`` holds the original date when Skatteetaten moved or
       extended the deadline.
-    - ``year``: the year the duty is about (the income year, or the VAT
-      period's year), not the year the date falls in. ``termin`` is the VAT
-      period's number, which every ``/mva`` route takes with ``aar``; and for
-      a company that files two VAT returns, ``naering`` names which
+    - ``year``: the year the duty is about (the income year, or the VAT /
+      A-melding period's year), not the year the date falls in. ``termin`` is
+      the VAT period's number (or month 1-12 for ``a_melding``); and for a
+      company that files two VAT returns, ``naering`` names which
       (``alminnelig`` or ``primaernaering``).
-    - ``recipient``: ``skatteetaten`` or ``bronnoysund``.
-    - ``files_from_myntos``: whether it can be filed from Myntos today: the
-      VAT return (``/mva``), skattemelding for AS and ENK (``/skattemelding``),
+    - ``recipient``: ``skatteetaten``, ``bronnoysund``, or ``ansatte``.
+    - ``files_from_myntos``: whether it can be filed or produced from Myntos
+      today: the VAT return (``/mva``), A-melding and Sammenstillingsoppgave
+      (``/amelding``), skattemelding for AS and ENK (``/skattemelding``),
       aksjonærregisteroppgaven (``/aksjonaer``) and årsregnskap
       (``/aarsregnskap``). Everything else is done somewhere else; ``note``
       says what to know.
@@ -151,11 +156,11 @@ async def frister(
       recorded that another program filed the VAT period),
       ``regnskapsregisteret`` (Brønnøysund lists the accounts as received), or
       ``skatteetaten`` (Skatteetaten's Frister API reported it delivered).
-      ``false`` when Myntos knows it is not: a VAT period inside the books with
-      nothing filed, or accounts Brønnøysund had not received when it was last
-      asked after the deadline. ``null`` when Myntos cannot know, which is
-      most of them: a payment, or something filed from another program. Never
-      treat ``null`` as missed.
+      ``false`` when Myntos knows it is not: a VAT period or A-melding month
+      inside the books with nothing filed, or accounts Brønnøysund had not
+      received when it was last asked after the deadline. ``null`` when Myntos
+      cannot know, which is most of them: a payment, or something filed from
+      another program. Never treat ``null`` as missed.
     - ``is_overdue``: ``done`` is false and the deadline has passed.
 
     ``skatteetaten_systembruker_klar`` is true when this deployment has Frister
@@ -172,9 +177,9 @@ async def frister(
     skattemelding goes before the company is deleted, on no fixed date, so it
     is not in the list.
 
-    Not in the list: the a-melding (due monthly for a company that pays wages,
-    which Myntos does not know). Needs ``ledger:read``, which every role has;
-    a key needs ``read``.
+    ``a_melding`` and ``sammenstillingsoppgave`` are omitted for companies with
+    neither active employees nor posted payroll runs in Myntos. Needs
+    ``ledger:read``, which every role has; a key needs ``read``.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
     company = context.company

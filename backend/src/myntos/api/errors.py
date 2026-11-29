@@ -57,6 +57,13 @@ from myntos.aksjonaer.errors import (
     ShareholderInUseError,
     ShareholderNotFoundError,
 )
+from myntos.amelding.errors import (
+    AmeldingNotAvailableError,
+    AmeldingNotFoundError,
+    AmeldingNotReadyError,
+    AmeldingRemoteError,
+    InvalidAmeldingDataError,
+)
 from myntos.auth.approvals import ApprovalHeld
 from myntos.auth.operator import NotTheOperatorError, OperatorError, OperatorPageOffError
 from myntos.core.clock import as_utc
@@ -301,6 +308,19 @@ from myntos.domain.leverandor.errors import (
     SupplierInvoiceHasPaymentsError,
     SupplierInvoiceNotFoundError,
     SupplierInvoiceNotPayableError,
+)
+from myntos.domain.lonn.errors import (
+    DuplicateEmployeeError,
+    EmployeeNotFoundError,
+    EmploymentNotFoundError,
+    InvalidPayrollDataError,
+    PayrollPiiNotAvailableError,
+    PayrollRunConflictError,
+    PayrollRunNotFoundError,
+    PayrollRunStateError,
+    PayslipNotFoundError,
+    SkattekortNotAvailableError,
+    SkattekortRemoteError,
 )
 from myntos.domain.manuelt_bilag.errors import InvalidManualVoucherError
 from myntos.domain.mottak.errors import (
@@ -970,6 +990,23 @@ _STATUS_BY_ERROR: dict[type[Exception], int] = {
     InvalidWebhookUrlError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     InvalidWebhookEventsError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     InvalidWebhookDataError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    # --- Lønn og a-melding ---
+    EmployeeNotFoundError: status.HTTP_404_NOT_FOUND,
+    EmploymentNotFoundError: status.HTTP_404_NOT_FOUND,
+    PayrollRunNotFoundError: status.HTTP_404_NOT_FOUND,
+    PayslipNotFoundError: status.HTTP_404_NOT_FOUND,
+    AmeldingNotFoundError: status.HTTP_404_NOT_FOUND,
+    DuplicateEmployeeError: status.HTTP_409_CONFLICT,
+    PayrollRunStateError: status.HTTP_409_CONFLICT,
+    PayrollRunConflictError: status.HTTP_409_CONFLICT,
+    AmeldingNotReadyError: status.HTTP_409_CONFLICT,
+    InvalidPayrollDataError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    InvalidAmeldingDataError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    SkattekortRemoteError: status.HTTP_502_BAD_GATEWAY,
+    AmeldingRemoteError: status.HTTP_502_BAD_GATEWAY,
+    PayrollPiiNotAvailableError: status.HTTP_503_SERVICE_UNAVAILABLE,
+    SkattekortNotAvailableError: status.HTTP_503_SERVICE_UNAVAILABLE,
+    AmeldingNotAvailableError: status.HTTP_503_SERVICE_UNAVAILABLE,
 }
 
 _CAMEL_BOUNDARY = re.compile(r"(?<!^)(?=[A-Z])")

@@ -149,6 +149,10 @@ _SHAREHOLDER_XML = (
     "Returns unmasked shareholder national IDs (fødselsnummer) in RF-1086-U XML; "
     "restricted to human users with ledger:write and never open to agent keys (docs/gdpr.md)."
 )
+_AMELDING_XML = (
+    "Returns unmasked employee national IDs (fødselsnummer) in A-melding A02 XML; "
+    "restricted to human users with ledger:write and never open to agent keys (docs/gdpr.md)."
+)
 _CALENDAR_FEED_TOKEN = (
     "Creates, revokes or serves a secret unauthenticated iCal subscription URL; "
     "issuing or reading raw subscription tokens stays in the browser and out of AI chats."
@@ -247,6 +251,8 @@ _NOT_FOR_AGENTS: dict[str, str] = {
     "GET /api/v1/companies/{company_id}/aksjonaer/innsendinger/{aksjonaer_filing_id}/dokument": (
         _SHAREHOLDER_XML
     ),
+    "GET /api/v1/companies/{company_id}/amelding/xml": _AMELDING_XML,
+    "GET /api/v1/companies/{company_id}/amelding/innsendinger/{amelding_id}/xml": _AMELDING_XML,
     "POST /api/v1/companies/{company_id}/frister/kalender": _CALENDAR_FEED_TOKEN,
     "DELETE /api/v1/companies/{company_id}/frister/kalender": _CALENDAR_FEED_TOKEN,
     "GET /api/v1/frister/kalender/{token}.ics": _CALENDAR_FEED_TOKEN,

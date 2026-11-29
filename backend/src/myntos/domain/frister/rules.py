@@ -33,9 +33,12 @@ deadlines that fall on a Saturday, Sunday, or official Norwegian public holiday
 via :func:`myntos.core.holidays.next_norwegian_business_day`
 (domstolloven § 149 / skattebetalingsloven § 10-2).
 
-**No a-melding.** It is due on the 5th of every month for a company that pays
-wages, and Myntos does not know whether a company does. Twelve dates a year
-for a company with no employees would teach people to ignore the list.
+**A-melding and sammenstillingsoppgave.** A-melding is due on the 5th of the
+following month (a-opplysningsloven § 4) and the annual sammenstillingsoppgave
+to employees is due on 1 February the year after (skatteforvaltningsloven
+§ 7-12). :mod:`myntos.domain.frister.service` emits them *only* for companies
+that have at least one active employee or a posted payroll run in Myntos, so
+zero-employee companies are never spammed with twelve irrelevant dates a year.
 
 **No other forms yet.** An NUF, a DA or an SA has deadlines of its own that
 nobody has written down here; it gets its MVA terms and nothing else, and the
@@ -53,6 +56,8 @@ from myntos.core.holidays import next_norwegian_business_day
 
 class Kind(enum.StrEnum):
     MVA_MELDING = "mva_melding"
+    A_MELDING = "a_melding"
+    SAMMENSTILLINGSOPPGAVE = "sammenstillingsoppgave"
     SKATTEMELDING = "skattemelding"
     ARSREGNSKAP = "arsregnskap"
     AKSJONAERREGISTEROPPGAVE = "aksjonaerregisteroppgave"
@@ -63,6 +68,18 @@ class Kind(enum.StrEnum):
 class Recipient(enum.StrEnum):
     SKATTEETATEN = "skatteetaten"
     BRONNOYSUND = "bronnoysund"
+    ANSATTE = "ansatte"
+
+
+def a_melding_deadline(year: int, month: int) -> date:
+    """Statutory A-melding deadline: 5th of the following month, shifted to business day."""
+    next_year, next_month = (year + 1, 1) if month == 12 else (year, month + 1)
+    return next_norwegian_business_day(date(next_year, next_month, 5))
+
+
+def sammenstillingsoppgave_deadline(year: int) -> date:
+    """Statutory Sammenstillingsoppgave deadline: 1 February of ``year + 1``."""
+    return next_norwegian_business_day(date(year + 1, 2, 1))
 
 
 #: Aksjeselskap and allmennaksjeselskap: the same yearly duties.

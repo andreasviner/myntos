@@ -521,3 +521,103 @@ def test_fold_ics_line_respects_utf8_character_boundaries() -> None:
 
     escaped = calendar_feed.escape_ics_text("Linje 1, med; tegn\\og\nLinje 2")
     assert escaped == r"Linje 1\, med\; tegn\\og\nLinje 2"
+
+
+def test_payroll_and_amelding_deadlines_appear_only_for_employers(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Zero-employee companies never see A-melding; employers see A-melding + Sammenstilling."""
+    from decimal import Decimal
+
+    from cryptography.fernet import Fernet
+
+    from myntos.amelding.models import AmeldingSubmission
+    from myntos.api.v1.saft_innlesing import get_import_sessions
+    from myntos.core.clock import utc_now
+    from myntos.core.config import get_settings
+
+    monkeypatch.setenv("PAYROLL_PII_ENCRYPTION_KEY", Fernet.generate_key().decode("ascii"))
+    get_settings.cache_clear()
+    monkeypatch.setattr(frister_api, "_today", lambda: date(2026, 3, 10))
+
+    company = books(client, form="AS", vat_registered=False, first_year=2026)
+    company_id = int(company["id"])
+
+    # Before adding an employee: zero A-melding or Sammenstillingsoppgave deadlines.
+    before = client.get(f"/api/v1/companies/{company_id}/frister")
+    assert before.status_code == 200, before.text
+    kinds_before = {row["kind"] for row in before.json()["frister"]}
+    assert "a_melding" not in kinds_before
+    assert "sammenstillingsoppgave" not in kinds_before
+
+    # Register an active employee and employment starting January 2026.
+    emp = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/lonn/ansatte",
+        json={"full_name": "Kari Ansatt", "fnr": "26829398612"},
+    )
+    assert emp.status_code == 201, emp.text
+    af = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/lonn/ansatte/{emp.json()['id']}/arbeidsforhold",
+        json={"start_date": "2026-01-01", "monthly_salary": "50000.00"},
+    )
+    assert af.status_code == 201, af.text
+
+    # Insert an accepted A-melding for 2026-02 so February shows done=True.
+    sessions = client.app.dependency_overrides[get_import_sessions]()  # type: ignore[attr-defined]
+    portal = client.portal
+    assert portal is not None
+
+    async def insert_accepted() -> None:
+        async with sessions() as db:
+            db.add(
+                AmeldingSubmission(
+                    company_id=company_id,
+                    year=2026,
+                    month=2,
+                    period="2026-02",
+                    status="godkjent",
+                    idempotency_key="frister-test-key",
+                    is_replacement=False,
+                    opplysningspliktig_orgnr="910000012",
+                    virksomhet_orgnr="910000047",
+                    total_gross=Decimal("50000.00"),
+                    total_forskuddstrekk=Decimal("15000.00"),
+                    total_aga=Decimal("7050.00"),
+                    total_aga_basis=Decimal("50000.00"),
+                    employee_count=1,
+                    created_at=utc_now(),
+                )
+            )
+            await db.commit()
+
+    portal.call(insert_accepted)
+
+    after = client.get(f"/api/v1/companies/{company_id}/frister")
+    assert after.status_code == 200, after.text
+    rows = after.json()["frister"]
+
+    # March 2026 A-melding due 5 April 2026 (Easter Sunday) -> shifted to Tue 7 April.
+    march = next(
+        r for r in rows if r["kind"] == "a_melding" and r["year"] == 2026 and r["termin"] == 3
+    )
+    assert march["deadline"] == "2026-04-07"
+    assert march["done"] is False
+    assert march["files_from_myntos"] is True
+
+    # February 2026 A-melding was due 5 March 2026 (< today), and since it is accepted (godkjent)
+    # it is NOT overdue (done=True, so hidden behind today because only missed ones stay behind).
+    assert not any(
+        r["kind"] == "a_melding" and r["year"] == 2026 and r["termin"] == 2 and r["is_overdue"]
+        for r in rows
+    )
+
+    # Annual Sammenstillingsoppgave for 2026 is due 1 Feb 2027 (Monday).
+    summary = next(r for r in rows if r["kind"] == "sammenstillingsoppgave" and r["year"] == 2026)
+    assert summary["deadline"] == "2027-02-01"
+    assert summary["recipient"] == "ansatte"
+    assert summary["files_from_myntos"] is True
+    get_settings.cache_clear()

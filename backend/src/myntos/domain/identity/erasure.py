@@ -51,6 +51,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.aarsregnskap.models import AarsregnskapDraft, AarsregnskapFiling
 from myntos.aksjonaer.models import AksjonaerFiling, ShareClass, ShareEvent
+from myntos.amelding.models import AmeldingReconciliation, AmeldingSubmission
 from myntos.core.clock import utc_now
 from myntos.domain.arsoppgjor.models import FinancialYearEvent
 from myntos.domain.bank.models import BankRule, BankStatementFile, BankStatementLine
@@ -98,6 +99,7 @@ from myntos.domain.ledger.models import (
     Transaction,
 )
 from myntos.domain.leverandor.models import SupplierInvoice
+from myntos.domain.lonn.models import Employee, PayrollRun, PayrollSettings
 from myntos.domain.mottak.models import IncomingMailDocument
 from myntos.domain.mva.models import MvaFiling, MvaFilingElsewhere
 from myntos.domain.peppol.models import PeppolIncomingDocument
@@ -205,6 +207,10 @@ async def has_books(db: AsyncSession, company_id: int) -> bool:
         exists().where(RecurringInvoice.company_id == company_id),
         # Travel claims, employee outlays and ENK kjørebok are primary expense documentation (§ 13).
         exists().where(TravelClaim.company_id == company_id),
+        # Payroll employees, runs, and A-melding filings are statutory records (§ 13).
+        exists().where(Employee.company_id == company_id),
+        exists().where(PayrollRun.company_id == company_id),
+        exists().where(AmeldingSubmission.company_id == company_id),
     )
     for check in checks:
         if await db.scalar(select(check)):
@@ -284,6 +290,20 @@ async def is_named_by_records(db: AsyncSession, user_id: int) -> bool:
             or_(
                 TravelClaim.created_by_user_id == user_id,
                 TravelClaim.approved_by_user_id == user_id,
+            )
+        ),
+        # Who created, posted, or reversed a payroll run, or submitted an A-melding.
+        exists().where(
+            or_(
+                PayrollRun.created_by_user_id == user_id,
+                PayrollRun.posted_by_user_id == user_id,
+                PayrollRun.reversed_by_user_id == user_id,
+            )
+        ),
+        exists().where(
+            or_(
+                AmeldingSubmission.created_by_user_id == user_id,
+                AmeldingSubmission.submitted_by_user_id == user_id,
             )
         ),
     )
@@ -475,6 +495,18 @@ async def erase_account(db: AsyncSession, user: User) -> ErasurePlan:
     await db.execute(
         update(WebhookEndpoint)
         .where(WebhookEndpoint.created_by_user_id == user_id)
+        .values(created_by_user_id=None)
+    )
+    # Payroll settings and A07 reconciliation snapshots carry operational actor
+    # attribution rather than statutory voucher authorship; detach on erasure.
+    await db.execute(
+        update(PayrollSettings)
+        .where(PayrollSettings.updated_by_user_id == user_id)
+        .values(updated_by_user_id=None)
+    )
+    await db.execute(
+        update(AmeldingReconciliation)
+        .where(AmeldingReconciliation.created_by_user_id == user_id)
         .values(created_by_user_id=None)
     )
 
