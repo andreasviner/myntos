@@ -58,6 +58,14 @@ closed: a closed year takes no new vouchers.
 
 - The gevinst- og tapskonto under the table is a tax figure only; it is not
   posted.
+- Assets set to «Lineær månedlig avskrivning» can be previewed and posted
+  month by month in the card «Månedlig regnskapsmessig avskrivning».
+- If an asset has suffered a permanent fall in value (regnskapsloven § 5-3),
+  press «Nedskriv» on the asset row to post an impairment write-down on
+  account `6050` with a written reason without changing its tax saldo.
+- The card «Regnskapsmessige og skattemessige forskjeller» compares accounting
+  carrying values against tax saldi and shows temporary differences and
+  estimated deferred tax (22 %).
 - The year-end review on «Årsavslutning» reminds the person if the
   depreciation is not posted.
 

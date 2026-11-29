@@ -63,3 +63,7 @@ class LaterYearDepreciatedError(AnleggError):
 
 class NoDepreciationError(AnleggError):
     """There is no standing depreciation for the year to reverse or correct."""
+
+
+class AccountingEventNotFoundError(AnleggError):
+    """No such accounting depreciation or write-down event in this company."""

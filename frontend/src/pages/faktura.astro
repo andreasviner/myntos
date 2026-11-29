@@ -1926,6 +1926,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     productToInvoiceLine,
   } from '../lib/produkter';
   import { currentCompany, loadCompanies } from '../lib/company';
+  import { isVatActiveOn } from '../lib/oppgjor';
   import { normaliseAmount } from '../lib/amount';
   import { el, setStatus, show } from '../lib/dom';
   import { isoDate, kontonummer, kroner, todayIso } from '../lib/format';
@@ -2182,9 +2183,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     return span;
   }
 
+  /** Whether VAT registration applies on the invoice's delivery date (or today). */
+  function invoiceVatActive(): boolean {
+    const onDate = blank('delivery_date') ?? todayIso();
+    return isVatActiveOn(company, onDate);
+  }
+
   /** The code a new line starts on. */
   function defaultTaxCode(): string {
-    if (!company.vat_registered) return NO_VAT_CODE;
+    if (!invoiceVatActive()) return NO_VAT_CODE;
     return catalogue.tax_options[0]?.tax_code ?? '3';
   }
 
@@ -2198,11 +2205,35 @@ import BaseLayout from '../layouts/BaseLayout.astro';
    * function exists to prevent.
    */
   function sellableTaxOptions(keep?: string): SalesTaxOption[] {
-    if (company.vat_registered) return catalogue.tax_options;
+    if (invoiceVatActive()) return catalogue.tax_options;
     const allowed = catalogue.tax_options.filter(
       (option) => option.tax_code === NO_VAT_CODE || option.tax_code === keep,
     );
     return allowed.length > 0 ? allowed : catalogue.tax_options;
+  }
+
+  /** Re-sync VAT banner and line tax selects when delivery_date moves across a VAT boundary. */
+  function syncInvoiceVatState(): void {
+    const active = invoiceVatActive();
+    show(el('#vat-note'), mayWrite && !active);
+    const options = active
+      ? catalogue.tax_options
+      : catalogue.tax_options.filter((option) => option.tax_code === NO_VAT_CODE);
+    const allowedCodes = new Set(options.map((option) => option.tax_code));
+    for (const select of linesBox.querySelectorAll<HTMLSelectElement>('select[name="tax_code"]')) {
+      const prev = select.value;
+      select.replaceChildren(
+        ...options.map((option) => {
+          const node = document.createElement('option');
+          node.value = option.tax_code;
+          node.textContent = option.label;
+          node.title = option.note;
+          return node;
+        }),
+      );
+      select.value = allowedCodes.has(prev) ? prev : defaultTaxCode();
+    }
+    recalculate();
   }
 
   function numberInput(name: string, value: string, placeholder: string): HTMLInputElement {
@@ -2486,6 +2517,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     setField('document_discount_value', '');
     syncDocumentDiscountUI();
     selectKonto(null);
+    show(el('#vat-note'), mayWrite && !invoiceVatActive());
     addLine();
     updateBuyerContext();
     kidManual = false;
@@ -2925,6 +2957,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         ?.dispatchEvent(new Event('input', { bubbles: true }));
     }
     for (const [name] of filled) markKi(name);
+    if (plan.fields.delivery_date !== undefined) syncInvoiceVatState();
     updateBuyerContext();
   }
 
@@ -3041,6 +3074,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       });
     }
     if (document_.lines.length === 0) addLine();
+    show(el('#vat-note'), mayWrite && !invoiceVatActive());
     updateBuyerContext();
     showStep('form');
     setStatus(formStatus, '');
@@ -4671,11 +4705,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     writeOffDateInput.value = today;
     writeOffDateInput.max = today;
     writeOffDateInput.min = item.issue_date ?? '';
-    writeOffVatInput.checked = company.vat_registered;
-    writeOffVatInput.disabled = !company.vat_registered;
-    el('#writeoff-vat-hint').textContent = company.vat_registered
-      ? 'Tilbakefører mva forholdsmessig på avgiftspliktige linjer (konto 2710). Purregebyr og renter føres uten mva.'
-      : 'Selskapet er ikke mva-registrert, så hele beløpet føres som tap på konto 7830.';
+    const syncWriteOffVat = (): void => {
+      const vatActive = isVatActiveOn(company, writeOffDateInput.value || today);
+      writeOffVatInput.checked = vatActive;
+      writeOffVatInput.disabled = !vatActive;
+      el('#writeoff-vat-hint').textContent = vatActive
+        ? 'Tilbakefører mva forholdsmessig på avgiftspliktige linjer (konto 2710). Purregebyr og renter føres uten mva.'
+        : 'Selskapet er ikke mva-registrert på tapsføringsdatoen, så hele beløpet føres som tap på konto 7830.';
+    };
+    writeOffDateInput.onchange = syncWriteOffVat;
+    syncWriteOffVat();
     writeOffReasonInput.value = '';
     show(writeOffForm, true);
     show(el('#writeoff-done'), false);
@@ -4687,7 +4726,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   async function submitWriteOff(): Promise<void> {
     if (writingOff === null) return;
     const writtenOffOn = writeOffDateInput.value || todayIso();
-    const reclaimVat = writeOffVatInput.checked && company.vat_registered;
+    const reclaimVat = writeOffVatInput.checked && isVatActiveOn(company, writtenOffOn);
     const reason = writeOffReasonInput.value.trim() || null;
 
     writeOffSubmit.disabled = true;
@@ -5809,7 +5848,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       // both name the place they are acted on. The VAT one is no longer only a
       // warning: the line editor selects «Ikke mva-registrert» and offers
       // nothing else, so this says what has already happened.
-      show(el('#vat-note'), mayWrite && !company.vat_registered);
+      show(el('#vat-note'), mayWrite && !invoiceVatActive());
+      form
+        .querySelector<HTMLInputElement>('[name="delivery_date"]')
+        ?.addEventListener('change', () => syncInvoiceVatState());
       show(el('#konto-missing'), mayWrite && company.bank_accounts.length === 0);
       renderKontoer();
       // The model is offered only where it can be used at all: a deployment

@@ -87,6 +87,7 @@ from myntos.domain.analyse.errors import (
     UnknownDatasetError,
 )
 from myntos.domain.anlegg.errors import (
+    AccountingEventNotFoundError,
     DepreciationExistsError,
     DepreciationNotPostableError,
     FixedAssetNotFoundError,
@@ -307,6 +308,7 @@ from myntos.domain.ledger.errors import (
     InvalidOrgnrError,
     InvalidPeriodMonthError,
     InvalidReportPeriodError,
+    InvalidVatPeriodError,
     LedgerError,
     NotAuthorizedForPartyError,
     PartyNotFoundError,
@@ -745,6 +747,7 @@ _STATUS_BY_ERROR: dict[type[Exception], int] = {
     InvalidGroupingError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     # 422: the code is real, and this company may not use it on that date.
     TaxCodeNotAllowedError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    InvalidVatPeriodError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     InvalidCompositeEntryError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     # 409: the category exists, and these books have not switched on the
     # add-on it belongs to. A setting stands in the way, not the request.
@@ -918,6 +921,7 @@ _STATUS_BY_ERROR: dict[type[Exception], int] = {
     # --- Anleggsregister og avskrivning ---
     # 404 like every sub-resource: another company's asset does not exist.
     FixedAssetNotFoundError: status.HTTP_404_NOT_FOUND,
+    AccountingEventNotFoundError: status.HTTP_404_NOT_FOUND,
     InvalidFixedAssetError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     InvalidOpeningSaldoError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     # Answered by its route with the findings, like the opening balance's.

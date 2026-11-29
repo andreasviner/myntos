@@ -32,6 +32,7 @@ from myntos.aksjonaer.errors import AksjonaerError
 from myntos.amelding import service as amelding_service
 from myntos.domain.analyse import jobs as analyse_jobs
 from myntos.domain.analyse.errors import AnalysisRunNotFoundError
+from myntos.domain.anlegg import regnskapsmessig as anlegg_regnskapsmessig
 from myntos.domain.anlegg.register import get_asset
 from myntos.domain.attestering import service as attestering_service
 from myntos.domain.attestering.models import DocumentKind as AttesteringDocumentKind
@@ -251,6 +252,17 @@ async def _shareholder(db: AsyncSession, company: Company, path: str, pk: int) -
 
 
 async def _share_event(db: AsyncSession, company: Company, path: str, pk: int) -> str:
+    if "/anlegg/" in path:
+        anlegg_ev = await anlegg_regnskapsmessig.get_event(db, company=company, event_id=pk)
+        kind = (
+            "Nedskrivningen"
+            if anlegg_ev.event_type == anlegg_regnskapsmessig.EVENT_WRITEDOWN
+            else "Regnskapsmessig avskrivning"
+        )
+        return (
+            f"{kind} på «{anlegg_ev.asset.description}» "
+            f"({_dato(anlegg_ev.event_date)}, {_kroner(anlegg_ev.amount)} kr)"
+        )
     ev = await aksjonaer_service.get_event(db, company, pk)
     return f"Aksjehendelsen ({ev.event_type}) {_dato(ev.event_date)}"
 
@@ -557,5 +569,6 @@ async def describe(
             KiError,
             TimerError,
         ):
-            lines.append(f"{_GONE[name]} finnes ikke i regnskapet")
+            gone = "Anleggshendelsen" if name == "event_id" and "/anlegg/" in path else _GONE[name]
+            lines.append(f"{gone} finnes ikke i regnskapet")
     return lines

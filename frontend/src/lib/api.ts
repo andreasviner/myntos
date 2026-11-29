@@ -678,6 +678,12 @@ export interface Company {
    * for as long as the books go back".
    */
   vat_registered_from: string | null;
+  /**
+   * The last day (inclusive) the company was registered in Merverdiavgiftsregisteret
+   * when it has deregistered or is deregistering. Entries dated on or before this day
+   * retain full VAT codes; entries after it get no VAT split.
+   */
+  vat_registered_until: string | null;
   /** Decides the "Foretaksregisteret" marking every AS and NUF must carry. */
   in_foretaksregisteret: boolean;
   organisation_form: string | null;
@@ -804,6 +810,8 @@ export const updateCompany = (
     vat_registered?: boolean;
     /** Null clears it; leaving the key out leaves it alone. */
     vat_registered_from?: string | null;
+    /** Null clears it; leaving the key out leaves it alone. */
+    vat_registered_until?: string | null;
     in_foretaksregisteret?: boolean;
     organisation_form?: string | null;
     ki_enabled?: boolean;
@@ -1678,6 +1686,7 @@ export interface Catalogue {
 export interface CompanyCatalogue extends Catalogue {
   vat_registered: boolean;
   vat_registered_from: string | null;
+  vat_registered_until: string | null;
   /** Active accounts a category may be moved to, beside its own. */
   accounts: { number: string; description: string; account_type: AccountType }[];
   /** The add-ons these books have (`landbruk`), whose categories are in `types`. */
@@ -2176,8 +2185,13 @@ export interface DocumentRead {
 
 export const getCatalogue = (): Promise<Catalogue> => request<Catalogue>('/api/v1/cashflow/types');
 
-export const getCompanyCatalogue = (companyId: number): Promise<CompanyCatalogue> =>
-  request<CompanyCatalogue>(`/api/v1/companies/${companyId}/cashflow/types`);
+export const getCompanyCatalogue = (
+  companyId: number,
+  dato?: string,
+): Promise<CompanyCatalogue> => {
+  const query = dato ? `?dato=${encodeURIComponent(dato)}` : '';
+  return request<CompanyCatalogue>(`/api/v1/companies/${companyId}/cashflow/types${query}`);
+};
 
 /**
  * Read the uploaded bilag and get the entry form filled in. Stores nothing.
@@ -4757,6 +4771,27 @@ export interface BankSuggestion {
   reasons: string[];
 }
 
+export interface MatchedBankVoucher {
+  voucher_id: number;
+  voucher_no: string;
+  occurred_on: string;
+  description: string;
+  amount: string;
+  direction: Direction;
+  reversed: boolean;
+}
+
+export interface UnmatchedBankVoucher {
+  voucher_id: number;
+  voucher_no: string;
+  occurred_on: string;
+  description: string;
+  amount: string;
+  direction: Direction;
+  bank_account: string;
+  party_name: string | null;
+}
+
 export interface BankLine {
   id: number;
   company_id: number;
@@ -4773,10 +4808,12 @@ export interface BankLine {
   additional_info: string | null;
   voucher_id: number | null;
   voucher_no: string | null;
-  match_kind: 'bekreftet' | 'opprettet' | null;
+  match_kind: 'bekreftet' | 'opprettet' | 'flere_bilag' | null;
   matched_at: string | null;
-  /** The matched voucher has been reversed since; the line is no longer explained. */
+  /** Any matched voucher has been reversed since; the line is no longer explained. */
   voucher_reversed: boolean;
+  /** All vouchers linked to this bank line (1 for single match, 2+ for multi-voucher match). */
+  matched_vouchers: MatchedBankVoucher[];
   suggestions: BankSuggestion[];
   /** The line's KID belongs to an issued invoice: a customer paying it, as the invoice stands now. */
   invoice: {
@@ -5044,6 +5081,32 @@ export const applyBankRulesBatch = (
 ): Promise<BankLine[]> =>
   json<BankLine[]>(`/api/v1/companies/${companyId}/bank/regler/bokfor-forslag`, 'POST', {
     items,
+  });
+
+/** List standing posted bank vouchers not yet matched to any bank statement line. */
+export const listUnmatchedBankVouchers = (
+  companyId: number,
+  options?: { retning?: Direction; fra_dato?: string; til_dato?: string; limit?: number },
+): Promise<UnmatchedBankVoucher[]> => {
+  const params = new URLSearchParams();
+  if (options?.retning) params.set('retning', options.retning);
+  if (options?.fra_dato) params.set('fra_dato', options.fra_dato);
+  if (options?.til_dato) params.set('til_dato', options.til_dato);
+  if (options?.limit !== undefined) params.set('limit', String(options.limit));
+  const query = params.toString();
+  return request<UnmatchedBankVoucher[]>(
+    `/api/v1/companies/${companyId}/bank/uavstemte-bilag${query ? `?${query}` : ''}`,
+  );
+};
+
+/** Reconcile one bank statement line against two or more pre-existing bank vouchers. */
+export const matchMultipleVouchersToBankLine = (
+  companyId: number,
+  lineId: number,
+  voucherIds: number[],
+): Promise<BankLine> =>
+  json<BankLine>(`/api/v1/companies/${companyId}/bank/linjer/${lineId}/flere-bilag`, 'POST', {
+    voucher_ids: voucherIds,
   });
 
 /** Settle multiple open customer or supplier invoices with one bank line in a single voucher. */
@@ -6665,6 +6728,8 @@ export const reverseAdjustment = (companyId: number, adjustmentId: number): Prom
 // that may be changed while its years are open; the voucher is review-then-post,
 // corrected by reversal from its own routes like the opening balance.
 
+export type AccountingDepreciationMethod = 'saldo' | 'linear_monthly';
+
 export interface FixedAsset {
   company_id: number;
   id: number;
@@ -6682,6 +6747,10 @@ export interface FixedAsset {
   opening_year: number | null;
   opening_value: string | null;
   useful_life_years: number | null;
+  accounting_depreciation_method: AccountingDepreciationMethod;
+  useful_life_months: number | null;
+  residual_value: string;
+  depreciation_start_date: string | null;
   disposed_on: string | null;
   disposal_proceeds: string | null;
   note: string | null;
@@ -6703,6 +6772,10 @@ export interface FixedAssetInput {
   building_id: number | null;
   opening_value: string | null;
   useful_life_years: number | null;
+  accounting_depreciation_method?: AccountingDepreciationMethod;
+  useful_life_months?: number | null;
+  residual_value?: string;
+  depreciation_start_date?: string | null;
   note: string | null;
 }
 
@@ -6857,6 +6930,173 @@ export const postDepreciation = (
 
 export const reverseDepreciation = (companyId: number, year: number): Promise<PostedYearVoucher> =>
   json<PostedYearVoucher>(`${anleggPath(companyId)}/avskrivning/reversering`, 'POST', { aar: year });
+
+export interface FixedAssetAccountingEvent {
+  id: number;
+  company_id: number;
+  asset_id: number;
+  asset_description: string;
+  event_type: 'linear_monthly' | 'nedskrivning';
+  event_date: string;
+  period_year: number;
+  period_month: number;
+  amount: string;
+  expense_account_number: string;
+  asset_account_number: string;
+  reason: string | null;
+  voucher_id: number;
+  voucher_no: string;
+  reversed: boolean;
+  reversal_voucher_id: number | null;
+  reversal_voucher_no: string | null;
+  reversal_reason: string | null;
+  created_at: string;
+}
+
+export interface MonthlyDepreciationPreviewItem {
+  asset_id: number;
+  description: string;
+  saldogruppe: string;
+  account_number: string;
+  expense_account_number: string;
+  useful_life_months: number;
+  remaining_months: number;
+  residual_value: string;
+  carrying_value_before: string;
+  amount: string;
+  carrying_value_after: string;
+  already_posted: boolean;
+  posted_event_id: number | null;
+  posted_voucher_no: string | null;
+}
+
+export interface MonthlyDepreciationPreview {
+  company_id: number;
+  year: number;
+  month: number;
+  voucher_date: string;
+  items: MonthlyDepreciationPreviewItem[];
+  total_to_post: string;
+  total_already_posted: string;
+  events: FixedAssetAccountingEvent[];
+}
+
+export interface MonthlyDepreciationPostResult {
+  company_id: number;
+  year: number;
+  month: number;
+  already_posted: boolean;
+  voucher_id: number;
+  voucher_no: string;
+  voucher_date: string;
+  total: string;
+  events: FixedAssetAccountingEvent[];
+}
+
+export interface MonthlyDepreciationReversalResult {
+  company_id: number;
+  reversal: PostedYearVoucher;
+  events: FixedAssetAccountingEvent[];
+}
+
+export interface AssetTemporaryDifference {
+  asset_id: number | null;
+  description: string;
+  saldogruppe: string;
+  saldo_key: string;
+  account_number: string | null;
+  accounting_method: AccountingDepreciationMethod;
+  accounting_value: string;
+  tax_value: string;
+  temporary_difference: string;
+  accounting_depreciation_year: string;
+  tax_depreciation_year: string;
+  writedowns_year: string;
+  cumulative_writedowns: string;
+}
+
+export interface TemporaryDifferencesReport {
+  company_id: number;
+  year: number;
+  tax_posted: boolean;
+  items: AssetTemporaryDifference[];
+  total_accounting_value: string;
+  total_tax_value: string;
+  total_temporary_difference: string;
+  total_accounting_depreciation_year: string;
+  total_tax_depreciation_year: string;
+  total_writedowns_year: string;
+  deferred_tax_rate: string;
+  estimated_deferred_tax: string;
+  writedowns: FixedAssetAccountingEvent[];
+}
+
+export interface WritedownReversalResult {
+  company_id: number;
+  reversal: PostedYearVoucher;
+  event: FixedAssetAccountingEvent;
+}
+
+export const previewMonthlyDepreciation = (
+  companyId: number,
+  year: number,
+  month: number,
+): Promise<MonthlyDepreciationPreview> =>
+  request<MonthlyDepreciationPreview>(
+    `${anleggPath(companyId)}/regnskapsmessig/forhandsvis?year=${year}&month=${month}`,
+  );
+
+export const postMonthlyDepreciation = (
+  companyId: number,
+  year: number,
+  month: number,
+  assetIds?: number[],
+): Promise<MonthlyDepreciationPostResult> =>
+  json<MonthlyDepreciationPostResult>(`${anleggPath(companyId)}/regnskapsmessig/for`, 'POST', {
+    year,
+    month,
+    ...(assetIds !== undefined ? { asset_ids: assetIds } : {}),
+  });
+
+export const reverseMonthlyDepreciation = (
+  companyId: number,
+  eventId: number,
+  reason?: string | null,
+): Promise<MonthlyDepreciationReversalResult> =>
+  json<MonthlyDepreciationReversalResult>(
+    `${anleggPath(companyId)}/regnskapsmessig/${eventId}/reverser`,
+    'POST',
+    { reason: reason ?? null },
+  );
+
+export const getAssetTemporaryDifferences = (
+  companyId: number,
+  year: number,
+): Promise<TemporaryDifferencesReport> =>
+  request<TemporaryDifferencesReport>(`${anleggPath(companyId)}/forskjeller?year=${year}`);
+
+export const postAssetWritedown = (
+  companyId: number,
+  assetId: number,
+  payload: { event_date: string; amount: string; reason: string },
+): Promise<FixedAssetAccountingEvent> =>
+  json<FixedAssetAccountingEvent>(
+    `${anleggPath(companyId)}/${assetId}/nedskrivning`,
+    'POST',
+    payload,
+  );
+
+export const reverseAssetWritedown = (
+  companyId: number,
+  assetId: number,
+  eventId: number,
+  reason: string,
+): Promise<WritedownReversalResult> =>
+  json<WritedownReversalResult>(
+    `${anleggPath(companyId)}/${assetId}/nedskrivning/${eventId}/reverser`,
+    'POST',
+    { reason },
+  );
 
 // --- Tilbakemelding: feedback from anybody, kept without a name --------------------
 //

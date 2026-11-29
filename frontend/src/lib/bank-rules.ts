@@ -190,6 +190,47 @@ export function summariseComposite(
   };
 }
 
+export interface MultiVoucherMatchSummary {
+  targetOre: number;
+  selectedOre: number;
+  /** `targetOre - selectedOre`; zero means the selected vouchers equal the bank line to the øre. */
+  remainingOre: number;
+  selectedDecimal: string;
+  remainingDecimal: string;
+  selectedCount: number;
+  /** True when at least 2 valid vouchers are selected and their exact sum equals the bank line. */
+  isExact: boolean;
+}
+
+/**
+ * Summarise a multi-voucher match selection against one bank statement line.
+ * Works in exact integer øre to mirror the backend's Decimal equality check.
+ */
+export function summariseVoucherMatch(
+  targetAmount: string,
+  selectedAmounts: readonly string[],
+): MultiVoucherMatchSummary {
+  const targetOre = toOre(targetAmount) ?? 0;
+  let selectedOre = 0;
+  let validCount = 0;
+  for (const amount of selectedAmounts) {
+    const ore = toOre(amount);
+    if (ore === null || ore <= 0) continue;
+    selectedOre += ore;
+    validCount += 1;
+  }
+  const remainingOre = targetOre - selectedOre;
+  return {
+    targetOre,
+    selectedOre,
+    remainingOre,
+    selectedDecimal: fromOre(selectedOre),
+    remainingDecimal: fromOre(remainingOre),
+    selectedCount: validCount,
+    isExact: validCount >= 2 && remainingOre === 0,
+  };
+}
+
 /** Human-readable Norwegian label for a bank rule's direction filter. */
 export function ruleDirectionLabel(direction: BankRuleDirection): string {
   switch (direction) {

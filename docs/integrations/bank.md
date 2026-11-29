@@ -216,6 +216,18 @@ multi-line voucher via `ledger_service.record_composite` dated on
 lines equals the bank line's signed amount to the exact øre, and links the bank
 line `opprettet` atomically.
 
+**Multi-voucher bank matching (`POST .../linjer/{line_id}/flere-bilag`, migration
+`a410f3c8b201`, since 2026-11-29).** Matches one bank statement line against two
+or more already-posted vouchers via `bank_line_voucher_match` (`unique` on
+`transaction_pk`), without modifying any voucher. Validates company isolation
+(404 on foreign voucher), open period and financial year, standing posted
+vouchers, bank-account movement (`1920` or `is_bank_account`) in the line's
+direction, and exact `Decimal` sum equality to the øre. Sets
+`match_kind = "flere_bilag"` and exposes all linked vouchers in
+`LineResponse.matched_vouchers`. `DELETE .../linjer/{line_id}/avstemming`
+removes all multi-voucher links and frees the vouchers again. `GET .../bank/uavstemte-bilag`
+lists available standing unmatched bank vouchers.
+
 ## Not done
 
 - **PSD2** (account information through the bank's API, so nothing is
@@ -224,10 +236,11 @@ line `opprettet` atomically.
   the dedup key are written so a PSD2 feed can produce `ParsedEntry` values and
   reuse everything after it. Not started.
 - Foreign-currency accounts and entries.
-- Matching one bank line against several *pre-existing* manual vouchers, or
-  splitting one existing voucher across multiple bank lines (many-to-one).
-  Settling multiple open customer or supplier invoices from one bank line in a
-  single voucher is supported via `POST .../flere-fakturaer`.
+- Splitting one existing voucher across multiple bank lines (many-to-one).
+  Matching one bank line against several pre-existing vouchers is supported via
+  `POST .../flere-bilag`, and settling multiple open customer or supplier
+  invoices from one bank line in a single voucher is supported via
+  `POST .../flere-fakturaer`.
 - Comparing the statement's closing balance with the ledger's 1920 balance:
   every bank account posts to 1920 today, so per-account balances are not in
   the books to compare against.

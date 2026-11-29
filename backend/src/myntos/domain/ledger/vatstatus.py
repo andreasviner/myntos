@@ -4,10 +4,13 @@ Pure functions over a :class:`~myntos.domain.ledger.models.Company`, so the rule
 is in one place and testable without a database.
 
 **Registration is a property of a date.** ``company.vat_registered`` says what
-is true now; ``vat_registered_from`` says since when. A purchase dated before
-registration took effect carried no right to deduct, whatever the flag says on
-the day it is typed in, so every caller asks :func:`registered_on` with the
-entry's own date.
+is true now; ``vat_registered_from`` says since when; ``vat_registered_until``
+says until when (inclusive) for a company that deregistered or is deregistering.
+A purchase dated before registration took effect carried no right to deduct,
+and an entry dated after deregistration carries no VAT, while late invoices or
+corrections dated on or before ``vat_registered_until`` still retain full VAT
+codes so they book accurately into the registered period's VAT return. Every
+caller asks :func:`registered_on` with the entry's own date.
 
 **What it decides, and what it never touches.** It decides the VAT code the
 cash-flow register *proposes* for a new entry and the codes it *accepts* for
@@ -60,11 +63,33 @@ REGISTERED_ONLY_TYPES: frozenset[str] = frozenset({"mva_innforsel", "refusjon_mv
 
 
 def registered_on(company: Company, day: date) -> bool:
-    """Whether ``company`` was in Merverdiavgiftsregisteret on ``day``."""
-    if not company.vat_registered:
+    """Whether ``company`` was in Merverdiavgiftsregisteret on ``day``.
+
+    A company has a VAT registration window whenever ``vat_registered`` is True
+    OR ``vat_registered_until`` is set (a deregistered company retaining its
+    historical registration period for late invoices and corrections dated on
+    or before ``vat_registered_until``). Both bounds are inclusive.
+    """
+    until = company.vat_registered_until
+    if not company.vat_registered and until is None:
         return False
     since = company.vat_registered_from
-    return since is None or day >= since
+    if since is not None and day < since:
+        return False
+    return until is None or day <= until
+
+
+def was_registered_during(company: Company, start: date, end: date) -> bool:
+    """Whether ``company`` was VAT-registered on at least one day in ``[start, end]``."""
+    if start > end:
+        return False
+    until = company.vat_registered_until
+    if not company.vat_registered and until is None:
+        return False
+    since = company.vat_registered_from
+    if since is not None and since > end:
+        return False
+    return until is None or until >= start
 
 
 def allowed_tax_codes(registered: bool) -> frozenset[str] | None:

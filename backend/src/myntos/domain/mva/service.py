@@ -39,7 +39,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from myntos.core.clock import utc_now
-from myntos.domain.ledger import kontoplan, posting
+from myntos.domain.ledger import kontoplan, posting, vatstatus
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.chart import (
     INPUT_VAT_ACCOUNT,
@@ -880,7 +880,7 @@ async def unsettled_terms(db: AsyncSession, company: Company, year: int) -> list
     in March, so the two-monthly windows of the accounts would call every
     alminnelig term open until the yearly one is filed.
     """
-    if not company.vat_registered:
+    if not vatstatus.was_registered_during(company, date(year, 1, 1), date(year, 12, 31)):
         return []
     setup = await naering_module.load(db, company)
     labels: list[str] = []

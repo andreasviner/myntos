@@ -203,9 +203,8 @@ class BankStatementLine(Base):
         ForeignKey("gl_transaction.id", ondelete="SET NULL")
     )
     # "bekreftet" when somebody confirmed an existing voucher, "opprettet" when
-    # the voucher was posted from this line. Kept because the two say different
-    # things to an auditor: one is a person agreeing that an entry explains a
-    # movement, the other is the movement being where the entry came from.
+    # the voucher was posted from this line, or "flere_bilag" when the line is
+    # reconciled against several existing vouchers via BankLineVoucherMatch.
     match_kind: Mapped[str | None] = mapped_column(String(16))
     matched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     matched_by_user_id: Mapped[int | None] = mapped_column(
@@ -214,6 +213,54 @@ class BankStatementLine(Base):
 
     statement: Mapped[BankStatement] = relationship()
     transaction: Mapped[Transaction | None] = relationship()
+    voucher_matches: Mapped[list[BankLineVoucherMatch]] = relationship(
+        back_populates="bank_line",
+        cascade="all, delete-orphan",
+        order_by="BankLineVoucherMatch.id",
+    )
+
+    @property
+    def is_matched(self) -> bool:
+        """True when reconciled to one voucher or to several via ``voucher_matches``."""
+        return self.transaction_pk is not None or bool(self.voucher_matches)
+
+
+class BankLineVoucherMatch(Base):
+    """Link between one bank statement line and one of several vouchers explaining it.
+
+    Used when a single bank movement covers two or more already-posted vouchers
+    (for example a batch payout or several receipts settled in one transfer)
+    whose bank-account movements sum to ``bank_statement_line.amount`` to the
+    exact øre.
+
+    Like ``BankStatementLine.transaction_pk``, this is a reconciliation link
+    and never modifies the vouchers. ``transaction_pk`` is unique across the
+    table so a voucher can never be matched twice to the same line or to a
+    second bank line. ``ON DELETE CASCADE`` on ``company_id``,
+    ``bank_line_id``, and ``transaction_pk`` lets GDPR retention purge delete
+    an expired company cleanly regardless of cascade order.
+    """
+
+    __tablename__ = "bank_line_voucher_match"
+    __table_args__ = (
+        UniqueConstraint("transaction_pk", name="uq_bank_line_voucher_match_tx"),
+        Index("ix_bank_line_voucher_match_company", "company_id"),
+        Index("ix_bank_line_voucher_match_line", "bank_line_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("company.id", ondelete="CASCADE"))
+    bank_line_id: Mapped[int] = mapped_column(
+        ForeignKey("bank_statement_line.id", ondelete="CASCADE")
+    )
+    transaction_pk: Mapped[int] = mapped_column(ForeignKey("gl_transaction.id", ondelete="CASCADE"))
+    matched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    matched_by_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("app_user.id", ondelete="SET NULL")
+    )
+
+    bank_line: Mapped[BankStatementLine] = relationship(back_populates="voucher_matches")
+    transaction: Mapped[Transaction] = relationship()
 
 
 class BankRule(Base):

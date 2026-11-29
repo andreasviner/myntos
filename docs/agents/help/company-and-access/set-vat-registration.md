@@ -55,6 +55,10 @@ with the date the registration took effect.
   what they said.
 - Purchases dated before «Registrert fra» give no VAT deduction (fradrag), so
   new entries before that date get no VAT, whenever they are entered.
+- When a company deregisters from Merverdiavgiftsregisteret, recording the
+  deregistration end date (`vat_registered_until`) keeps VAT codes available
+  for late supplier invoices, customer invoices and corrections dated on or
+  before that date, while refusing VAT codes on dates after deregistration.
 - The easiest way to bring the status in line with the register is «Hent på
   nytt»:
   [Fetch the company from Enhetsregisteret again](https://myntos.no/llms/help/company-and-access/fetch-from-enhetsregisteret-again.md).

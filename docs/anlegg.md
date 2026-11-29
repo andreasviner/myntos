@@ -1,10 +1,11 @@
 # Anlegg: the fixed asset register and saldoavskrivning
 
-Built 2026-10-15 (FEATURES #7, ROADMAP Phase L). Code in
-`backend/src/myntos/domain/anlegg/`, routes in `api/v1/anlegg.py`, page
-`/anlegg/`, skill `myntos-anlegg`, help in
-`docs/agents/help/opening-balance-and-year-end/`. Migration `c7a4e2f91b38`.
-Read this before touching any of them.
+Built 2026-10-15 (FEATURES #7, ROADMAP Phase L) and extended 2026-11-29 with
+monthly straight-line accounting depreciation, impairment write-downs, and
+temporary difference tracking. Code in `backend/src/myntos/domain/anlegg/`,
+routes in `api/v1/anlegg.py`, page `/anlegg/`, skill `myntos-anlegg`, help in
+`docs/agents/help/opening-balance-and-year-end/`. Migrations `c7a4e2f91b38` and
+`a410f3c8b201`. Read this before touching any of them.
 
 ## What it is
 
@@ -81,12 +82,51 @@ from them; the year's depreciation is one voucher.
 `saldo.specification(db, *, company, year)` is what the næringsspesifikasjon
 (FEATURES #2) reads. Keep its shape.
 
+## Accounting depreciation, write-downs, and temporary differences (2026-11-29)
+
+Code in `backend/src/myntos/domain/anlegg/regnskapsmessig.py`, table
+`fixed_asset_accounting_event`, migration `a410f3c8b201`.
+
+1. **Monthly straight-line accounting depreciation (`linear_monthly`)**:
+   Assets default to `accounting_depreciation_method = "saldo"` (preserving
+   existing tax-saldo behaviour). Setting `"linear_monthly"` with
+   `useful_life_months` (1 to 1200), optional `residual_value` (default
+   `0.00`), and optional `depreciation_start_date` (defaults to `acquired_on`)
+   enables monthly straight-line preview
+   (`GET .../anlegg/regnskapsmessig/forhandsvis?year=YYYY&month=MM`) and
+   posting (`POST .../anlegg/regnskapsmessig/for`) in journal `AVSKR`
+   (`voucher_type = "regnskapsmessig_avskrivning"`, Dr 6000/6010/6015/6020 /
+   Cr asset account). A partial unique index prevents duplicate standing
+   monthly entries for `(asset_id, period_year, period_month)`, and posting is
+   idempotent against double-booking. Reversal uses
+   `POST .../anlegg/regnskapsmessig/{event_id}/reverser` with period-lock
+   enforcement.
+2. **Asset write-downs (`nedskrivning`, regnskapsloven § 5-3)**:
+   `POST .../anlegg/{asset_id}/nedskrivning` posts Dr `6050` (auto-created on
+   demand via `chart.ANLEGG_ACCOUNTS`, mapped to Skatteetaten grouping code
+   `6050`) / Cr asset account in journal `AVSKR` (`voucher_type =
+   "nedskrivning"`), requiring a positive amount no greater than current
+   carrying value and a written `reason`. Tax `saldogruppe` calculations are
+   left untouched so the write-down surfaces naturally as a deductible
+   temporary difference. Reversal via
+   `POST .../anlegg/{asset_id}/nedskrivning/{event_id}/reverser` requires a
+   written reason and enforces period locks.
+3. **Accounting vs. tax temporary differences (`forskjeller`)**:
+   `GET .../anlegg/forskjeller?year=YYYY` derives per-asset and total
+   `accounting_value`, `tax_value`, `temporary_difference` (`accounting_value -
+   tax_value`), annual accounting vs. tax depreciation, annual write-downs, and
+   estimated deferred tax (22 %) directly from `saldo.specification` and posted
+   events so figures never drift.
+4. **AVSKR journal separation**:
+   Annual tax depreciation queries in `avskrivning.py` filter strictly on
+   `Transaction.voucher_type == DEPRECIATION_VOUCHER_TYPE` (`"avskrivning"`) so
+   monthly accounting depreciation and write-down vouchers in `AVSKR` never
+   interfere with annual tax saldo posting or reversal.
+
 ## What is not built
 
 - A saldo per næring and per kommune (§ 14-41 (4)): Myntos keeps one per group
   per company.
-- Monthly booking, accounting depreciation that differs from the tax figures,
-  write-down (nedskrivning), and the § 14-44 (1) choice to take a sale price
-  to income at once.
+- The § 14-44 (1) choice to take a sale price to income at once.
 - Choosing more or less than the default on the gevinst- og tapskonto.
 - Anything before 2024.

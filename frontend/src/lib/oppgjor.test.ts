@@ -69,15 +69,61 @@ describe('computeZReportBalance', () => {
 });
 
 describe('VAT helpers and account defaults', () => {
-  it('filters tax codes based on VAT registration date', () => {
-    expect(isVatActiveOn({ vat_registered: false, vat_registered_from: null }, '2026-06-01')).toBe(
-      false,
-    );
+  it('filters tax codes based on VAT registration date window (from and until)', () => {
     expect(
-      isVatActiveOn({ vat_registered: true, vat_registered_from: '2026-07-01' }, '2026-06-01'),
+      isVatActiveOn(
+        { vat_registered: false, vat_registered_from: null, vat_registered_until: null },
+        '2026-06-01',
+      ),
     ).toBe(false);
     expect(
-      isVatActiveOn({ vat_registered: true, vat_registered_from: '2026-07-01' }, '2026-07-01'),
+      isVatActiveOn(
+        { vat_registered: true, vat_registered_from: '2026-07-01', vat_registered_until: null },
+        '2026-06-01',
+      ),
+    ).toBe(false);
+    expect(
+      isVatActiveOn(
+        { vat_registered: true, vat_registered_from: '2026-07-01', vat_registered_until: null },
+        '2026-07-01',
+      ),
+    ).toBe(true);
+
+    // Deregistered company with vat_registered_until keeps VAT on or before the end date
+    expect(
+      isVatActiveOn(
+        { vat_registered: false, vat_registered_from: null, vat_registered_until: '2026-06-30' },
+        '2026-06-30',
+      ),
+    ).toBe(true);
+    expect(
+      isVatActiveOn(
+        { vat_registered: false, vat_registered_from: null, vat_registered_until: '2026-06-30' },
+        '2026-07-01',
+      ),
+    ).toBe(false);
+    // Both bounds active: [2026-02-01, 2026-06-30]
+    const bounded = {
+      vat_registered: false,
+      vat_registered_from: '2026-02-01',
+      vat_registered_until: '2026-06-30',
+    };
+    expect(isVatActiveOn(bounded, '2026-01-31')).toBe(false);
+    expect(isVatActiveOn(bounded, '2026-02-01')).toBe(true);
+    expect(isVatActiveOn(bounded, '2026-06-30')).toBe(true);
+    expect(isVatActiveOn(bounded, '2026-07-01')).toBe(false);
+    // Still vat_registered=true with scheduled deregistration end date
+    expect(
+      isVatActiveOn(
+        { vat_registered: true, vat_registered_from: null, vat_registered_until: '2026-06-30' },
+        '2026-07-01',
+      ),
+    ).toBe(false);
+    expect(
+      isVatActiveOn(
+        { vat_registered: true, vat_registered_from: null, vat_registered_until: '2026-06-30' },
+        '2026-06-15',
+      ),
     ).toBe(true);
 
     expect(availableSalesTaxCodes(false).map((o) => o.code)).toEqual(['0']);

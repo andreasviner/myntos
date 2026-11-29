@@ -812,6 +812,74 @@ def _an_asset(client: TestClient, company_id: int) -> tuple[int, Callable[[], No
     return asset_id, readable
 
 
+def _a_monthly_depreciation_event(
+    client: TestClient, company_id: int
+) -> tuple[int, Callable[[], None]]:
+    """A posted monthly straight-line accounting depreciation event under this company."""
+    made = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/anlegg",
+        json={
+            "description": "Hemmelig lineær maskin",
+            "saldogruppe": "d",
+            "account_number": "1250",
+            "acquired_on": f"{THIS_YEAR}-01-15",
+            "cost": "60000.00",
+            "accounting_depreciation_method": "linear_monthly",
+            "useful_life_months": 60,
+        },
+    )
+    assert made.status_code == 201, made.text
+    asset_id = int(made.json()["id"])
+
+    posted = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/anlegg/regnskapsmessig/for",
+        json={"year": THIS_YEAR, "month": 1, "asset_ids": [asset_id]},
+    )
+    assert posted.status_code == 201, posted.text
+    event_id = int(posted.json()["events"][0]["id"])
+
+    def readable() -> None:
+        preview = client.get(
+            f"/api/v1/companies/{company_id}/anlegg/regnskapsmessig/forhandsvis",
+            params={"year": THIS_YEAR, "month": 1},
+        )
+        assert preview.status_code == 200, preview.text
+        assert event_id in {ev["id"] for ev in preview.json()["events"]}
+
+    return event_id, readable
+
+
+def _a_writedown_event(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """A posted asset write-down event under this company."""
+    asset_id, _ = _an_asset(client, company_id)
+    posted = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/anlegg/{asset_id}/nedskrivning",
+        json={
+            "event_date": f"{THIS_YEAR}-04-01",
+            "amount": "5000.00",
+            "reason": "Varig verdifall",
+        },
+    )
+    assert posted.status_code == 201, posted.text
+    event_id = int(posted.json()["id"])
+
+    def readable() -> None:
+        diff = client.get(
+            f"/api/v1/companies/{company_id}/anlegg/forskjeller",
+            params={"year": THIS_YEAR},
+        )
+        assert diff.status_code == 200, diff.text
+        assert event_id in {ev["id"] for ev in diff.json()["writedowns"]}
+
+    return event_id, readable
+
+
 @contextmanager
 def _a_model() -> Iterator[None]:
     """A Løynd that reads every file as one receipt and answers every question.
@@ -1808,6 +1876,8 @@ FACTORIES_BY_SECTION: dict[
     # own: a bilag document's id would be refused as unknown and prove nothing.
     ("/saft/dokumenter/", "document_id"): _a_kept_document,
     ("/integrasjonsnokler/", "key_id"): _an_integration_key,
+    ("/anlegg/regnskapsmessig/", "event_id"): _a_monthly_depreciation_event,
+    ("/nedskrivning/", "event_id"): _a_writedown_event,
 }
 
 
@@ -2043,6 +2113,9 @@ REQUESTS: dict[tuple[str, str], dict[str, Any]] = {
     ("POST", f"{_COMPANIES}/bank/linjer/{{line_id}}/flere-fakturaer"): {
         "json": {"allocations": [{"document_id": 1, "amount": "49.00"}]}
     },
+    ("POST", f"{_COMPANIES}/bank/linjer/{{line_id}}/flere-bilag"): {
+        "json": {"voucher_ids": [1, 2]}
+    },
     ("POST", f"{_COMPANIES}/bank/linjer/{{line_id}}/sammensatt"): {
         "json": {
             "description": "Oppgjør",
@@ -2096,6 +2169,19 @@ REQUESTS: dict[tuple[str, str], dict[str, Any]] = {
         "json": {"disposed_on": f"{THIS_YEAR}-06-01", "proceeds": "10000.00"}
     },
     ("DELETE", f"{_COMPANIES}/anlegg/{{asset_id}}/avgang"): {},
+    ("POST", f"{_COMPANIES}/anlegg/regnskapsmessig/{{event_id}}/reverser"): {
+        "json": {"reason": "Feilføring"}
+    },
+    ("POST", f"{_COMPANIES}/anlegg/{{asset_id}}/nedskrivning"): {
+        "json": {
+            "event_date": f"{THIS_YEAR}-04-01",
+            "amount": "1000.00",
+            "reason": "Varig verdifall",
+        }
+    },
+    ("POST", f"{_COMPANIES}/anlegg/{{asset_id}}/nedskrivning/{{event_id}}/reverser"): {
+        "json": {"reason": "Reverseres"}
+    },
     ("POST", f"{_COMPANIES}/cashflow/forslag/{{reading_id}}/svar"): {"json": {"answers": []}},
     ("GET", f"{_COMPANIES}/peppol/innkommende/{{incoming_id}}"): {},
     ("GET", f"{_COMPANIES}/peppol/innkommende/{{incoming_id}}/ehf"): {},

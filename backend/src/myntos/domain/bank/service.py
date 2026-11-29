@@ -24,10 +24,12 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, selectinload
+from sqlalchemy.sql.base import ExecutableOption
+from sqlalchemy.sql.elements import ColumnElement
 
 from myntos.core.clock import utc_now
 from myntos.domain.bank import camt, matching
@@ -41,19 +43,31 @@ from myntos.domain.bank.errors import (
     UnknownStatementAccountError,
     VoucherAlreadyMatchedError,
 )
-from myntos.domain.bank.models import BankStatement, BankStatementFile, BankStatementLine
+from myntos.domain.bank.models import (
+    BankLineVoucherMatch,
+    BankStatement,
+    BankStatementFile,
+    BankStatementLine,
+)
 from myntos.domain.bilag.errors import DocumentTooLargeError
 from myntos.domain.bilag.models import MAX_ATTACHMENT_BYTES
 from myntos.domain.bilag.service import sanitise_filename
 from myntos.domain.faktura import payments as faktura_payments
 from myntos.domain.faktura.models import SalesDocument
 from myntos.domain.faktura.service import get_document
-from myntos.domain.ledger import cashflow
+from myntos.domain.ledger import cashflow, period_locks
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.bankkonto import format_bank_account
 from myntos.domain.ledger.cashflow import CashFlowDirection
 from myntos.domain.ledger.chart import BANK_ACCOUNT
-from myntos.domain.ledger.models import Company, Journal, Transaction, TransactionLine
+from myntos.domain.ledger.errors import ClosedFinancialYearError
+from myntos.domain.ledger.models import (
+    Company,
+    FinancialYear,
+    Journal,
+    Transaction,
+    TransactionLine,
+)
 from myntos.domain.ledger.posting import ZERO
 from myntos.domain.ledger.service import CompositePart, PaymentMethod
 from myntos.domain.leverandor import service as leverandor_service
@@ -65,6 +79,62 @@ _FALLBACK_FILENAME = "kontoutskrift.xml"
 
 MATCH_CONFIRMED = "bekreftet"
 MATCH_CREATED = "opprettet"
+MATCH_MULTI_VOUCHER = "flere_bilag"
+MAX_MULTI_VOUCHER_MATCHES = 100
+_ORE = Decimal("0.01")
+
+
+def is_line_matched_clause() -> ColumnElement[bool]:
+    """SQL predicate matching lines reconciled to one voucher or to several vouchers."""
+    return or_(
+        BankStatementLine.transaction_pk.is_not(None),
+        select(BankLineVoucherMatch.id)
+        .where(BankLineVoucherMatch.bank_line_id == BankStatementLine.id)
+        .exists(),
+    )
+
+
+def bank_movement(voucher: Transaction) -> Decimal | None:
+    """Signed net bank-account movement of ``voucher`` (positive = inn, negative = ut).
+
+    Counts lines booked against ``1920`` (:data:`BANK_ACCOUNT`) or any account
+    marked ``is_bank_account`` in the company's chart of accounts. Returns
+    ``None`` when the voucher has no bank-account lines or their net movement
+    cancels to zero.
+    """
+    has_bank_line = False
+    net = ZERO
+    for tx_line in voucher.lines:
+        if tx_line.account.account_number == BANK_ACCOUNT or tx_line.account.is_bank_account:
+            has_bank_line = True
+            net += tx_line.debit - tx_line.credit
+    if not has_bank_line or net == ZERO:
+        return None
+    return net.quantize(_ORE)
+
+
+def _line_load_options() -> tuple[ExecutableOption, ...]:
+    return (
+        selectinload(BankStatementLine.transaction),
+        selectinload(BankStatementLine.voucher_matches)
+        .selectinload(BankLineVoucherMatch.transaction)
+        .selectinload(Transaction.lines)
+        .selectinload(TransactionLine.account),
+    )
+
+
+@dataclass(frozen=True)
+class UnmatchedBankVoucher:
+    """An existing posted bank voucher not yet reconciled to any bank statement line."""
+
+    voucher_id: int
+    voucher_no: str
+    occurred_on: date
+    description: str
+    amount: Decimal
+    direction: CashFlowDirection
+    bank_account: str
+    party_name: str | None
 
 
 # --- Import ------------------------------------------------------------------------
@@ -330,7 +400,7 @@ async def get_line(db: AsyncSession, *, company: Company, line_pk: int) -> BankS
     line = await db.scalar(
         select(BankStatementLine)
         .where(BankStatementLine.id == line_pk, BankStatementLine.company_id == company.id)
-        .options(selectinload(BankStatementLine.transaction))
+        .options(*_line_load_options())
     )
     if line is None:
         raise BankLineNotFoundError("finner ikke banklinjen")
@@ -350,12 +420,12 @@ async def list_lines(
     query = (
         select(BankStatementLine)
         .where(BankStatementLine.company_id == company.id)
-        .options(selectinload(BankStatementLine.transaction))
+        .options(*_line_load_options())
     )
     if matched is True:
-        query = query.where(BankStatementLine.transaction_pk.is_not(None))
+        query = query.where(is_line_matched_clause())
     elif matched is False:
-        query = query.where(BankStatementLine.transaction_pk.is_(None))
+        query = query.where(~is_line_matched_clause())
     if statement_pk is not None:
         query = query.where(BankStatementLine.statement_id == statement_pk)
     rows = await db.scalars(
@@ -470,6 +540,7 @@ async def _candidates(
         .where(BankStatementLine.transaction_pk.is_not(None))
         .scalar_subquery()
     )
+    claimed_multi = select(BankLineVoucherMatch.transaction_pk).scalar_subquery()
     rows = await db.scalars(
         select(Transaction)
         .join(Journal, Journal.id == Transaction.journal_id)
@@ -481,6 +552,7 @@ async def _candidates(
             Transaction.reverses_transaction_pk.is_(None),
             ~select(reversal.id).where(reversal.reverses_transaction_pk == Transaction.id).exists(),
             Transaction.id.not_in(claimed),
+            Transaction.id.not_in(claimed_multi),
         )
         .options(
             selectinload(Transaction.lines).selectinload(TransactionLine.account),
@@ -522,7 +594,7 @@ async def suggest(
     One fetch over the union of the lines' windows rather than one per line:
     a page of two hundred lines must not be two hundred queries.
     """
-    open_lines = [line for line in lines if line.transaction_pk is None]
+    open_lines = [line for line in lines if not line.is_matched]
     if not open_lines:
         return {}
     earliest = min(line.booking_date for line in open_lines) - matching.WINDOW_BEFORE
@@ -536,9 +608,7 @@ async def suggest_supplier_invoices(
 ) -> dict[int, list[matching.SupplierInvoiceSuggestion]]:
     """Ranked open supplier invoices for each unmatched outgoing bank line."""
     outgoing = [
-        line
-        for line in lines
-        if line.transaction_pk is None and line.direction is CashFlowDirection.UT
+        line for line in lines if not line.is_matched and line.direction is CashFlowDirection.UT
     ]
     if not outgoing:
         return {}
@@ -605,6 +675,15 @@ async def _link(
         raise VoucherAlreadyMatchedError(
             f"bilag {voucher.transaction_id} er allerede avstemt mot en annen banklinje"
         )
+    multi_owner = await db.scalar(
+        select(BankLineVoucherMatch.bank_line_id).where(
+            BankLineVoucherMatch.transaction_pk == voucher.id
+        )
+    )
+    if multi_owner is not None:
+        raise VoucherAlreadyMatchedError(
+            f"bilag {voucher.transaction_id} er allerede avstemt mot en annen banklinje"
+        )
     line.transaction_pk = voucher.id
     line.transaction = voucher
     line.match_kind = kind
@@ -635,15 +714,238 @@ async def confirm_match(
     from the company next door is not found rather than linked.
     """
     line = await get_line(db, company=company, line_pk=line_pk)
-    if line.transaction_pk is not None:
+    if line.is_matched:
         raise BankLineAlreadyMatchedError("banklinjen er allerede avstemt")
     voucher = await ledger_service.get_voucher(db, company=company, voucher_pk=voucher_pk)
     await _assert_explains(db, line, voucher)
     return await _link(db, line, voucher, kind=MATCH_CONFIRMED, user_id=user_id)
 
 
+async def list_unmatched_bank_vouchers(
+    db: AsyncSession,
+    *,
+    company: Company,
+    direction: CashFlowDirection | None = None,
+    from_date: date | None = None,
+    to_date: date | None = None,
+    limit: int = 200,
+) -> list[UnmatchedBankVoucher]:
+    """Standing posted bank vouchers in ``company`` not yet linked to any bank line.
+
+    Counts vouchers with a non-zero net movement on ``1920`` or any account
+    marked ``is_bank_account`` in the chart of accounts. Excludes reversals,
+    reversed vouchers, and vouchers already matched via either 1:1 or
+    multi-voucher reconciliation.
+    """
+    reversal = aliased(Transaction, name="cancelling_voucher")
+    claimed = (
+        select(BankStatementLine.transaction_pk)
+        .where(BankStatementLine.transaction_pk.is_not(None))
+        .scalar_subquery()
+    )
+    claimed_multi = select(BankLineVoucherMatch.transaction_pk).scalar_subquery()
+    query = (
+        select(Transaction)
+        .join(Journal, Journal.id == Transaction.journal_id)
+        .where(
+            Journal.company_id == company.id,
+            Transaction.posted_at.is_not(None),
+            Transaction.reverses_transaction_pk.is_(None),
+            ~select(reversal.id).where(reversal.reverses_transaction_pk == Transaction.id).exists(),
+            Transaction.id.not_in(claimed),
+            Transaction.id.not_in(claimed_multi),
+        )
+        .options(
+            selectinload(Transaction.lines).selectinload(TransactionLine.account),
+            selectinload(Transaction.lines).selectinload(TransactionLine.party),
+        )
+        .order_by(Transaction.transaction_date.desc(), Transaction.id.desc())
+    )
+    if from_date is not None:
+        query = query.where(Transaction.transaction_date >= from_date)
+    if to_date is not None:
+        query = query.where(Transaction.transaction_date <= to_date)
+
+    rows = await db.scalars(query)
+    found: list[UnmatchedBankVoucher] = []
+    for voucher in rows:
+        movement = bank_movement(voucher)
+        if movement is None:
+            continue
+        voucher_dir = CashFlowDirection.INN if movement > ZERO else CashFlowDirection.UT
+        if direction is not None and voucher_dir is not direction:
+            continue
+        bank_acc = next(
+            (
+                tx_line.account.account_number
+                for tx_line in voucher.lines
+                if tx_line.account.account_number == BANK_ACCOUNT or tx_line.account.is_bank_account
+            ),
+            BANK_ACCOUNT,
+        )
+        party_name = next(
+            (tx_line.party.name for tx_line in voucher.lines if tx_line.party is not None),
+            None,
+        )
+        found.append(
+            UnmatchedBankVoucher(
+                voucher_id=voucher.id,
+                voucher_no=voucher.transaction_id,
+                occurred_on=voucher.transaction_date,
+                description=voucher.description,
+                amount=abs(movement).quantize(_ORE),
+                direction=voucher_dir,
+                bank_account=bank_acc,
+                party_name=party_name,
+            )
+        )
+        if len(found) >= limit:
+            break
+    return found
+
+
+async def match_multiple_vouchers(
+    db: AsyncSession,
+    *,
+    company: Company,
+    line_pk: int,
+    voucher_pks: Sequence[int],
+    user_id: int | None,
+) -> BankStatementLine:
+    """Reconcile one bank statement line against two or more existing posted vouchers.
+
+    Every voucher is looked up inside ``company`` before judging line state or
+    period locks so a sibling company's voucher id always answers 404.
+    Validates period locks and open financial year on ``line.booking_date``,
+    that every voucher is posted, standing (neither a reversal nor reversed),
+    not already matched to any bank line, moves money in ``line.direction`` on
+    ``1920`` or a bank-marked account, and that the exact ``Decimal`` sum of
+    the selected vouchers' bank movements equals ``line.amount``.
+    """
+    if len(voucher_pks) > MAX_MULTI_VOUCHER_MATCHES:
+        raise BankMatchMismatchError(
+            f"en banklinje kan kobles mot høyst {MAX_MULTI_VOUCHER_MATCHES} bilag samtidig"
+        )
+    line = await get_line(db, company=company, line_pk=line_pk)
+
+    # Resolve every unique voucher inside ``company`` first so foreign ids
+    # always answer 404 regardless of line state or duplicate/count errors.
+    unique_pks = list(dict.fromkeys(voucher_pks))
+    vouchers: list[Transaction] = []
+    for voucher_pk in unique_pks:
+        vouchers.append(
+            await ledger_service.get_voucher(db, company=company, voucher_pk=voucher_pk)
+        )
+
+    if len(unique_pks) != len(voucher_pks):
+        raise BankMatchMismatchError(
+            "samme bilag kan ikke velges to ganger for den samme banklinjen"
+        )
+    if len(vouchers) < 2:
+        raise BankMatchMismatchError("velg minst to bilag for å koble en banklinje til flere bilag")
+    if line.is_matched:
+        raise BankLineAlreadyMatchedError("banklinjen er allerede avstemt")
+
+    await period_locks.require_period_open(db, company=company, on=line.booking_date)
+    financial_year = await db.scalar(
+        select(FinancialYear).where(
+            FinancialYear.company_id == company.id,
+            FinancialYear.year == line.booking_date.year,
+        )
+    )
+    if financial_year is not None and financial_year.closed_at is not None:
+        raise ClosedFinancialYearError(
+            f"regnskapsåret {line.booking_date.year} er avsluttet. "
+            "Gjenåpne året under Årsavslutning før banklinjen kan avstemmes"
+        )
+
+    rev_ids = await reversed_vouchers(db, unique_pks)
+    for voucher in vouchers:
+        if voucher.posted_at is None:
+            raise BankMatchMismatchError(
+                f"bilag {voucher.transaction_id} er ikke bokført og kan ikke avstemmes mot banken"
+            )
+        if voucher.reverses_transaction_pk is not None or voucher.id in rev_ids:
+            raise BankMatchMismatchError(
+                f"bilag {voucher.transaction_id} er reversert, eller er selv en reversering, "
+                "og forklarer ikke lenger noen bevegelse på kontoen"
+            )
+
+    already_single = set(
+        await db.scalars(
+            select(BankStatementLine.transaction_pk).where(
+                BankStatementLine.transaction_pk.in_(unique_pks)
+            )
+        )
+    )
+    already_multi = set(
+        await db.scalars(
+            select(BankLineVoucherMatch.transaction_pk).where(
+                BankLineVoucherMatch.transaction_pk.in_(unique_pks)
+            )
+        )
+    )
+    already_matched = already_single | already_multi
+    for voucher in vouchers:
+        if voucher.id in already_matched:
+            raise VoucherAlreadyMatchedError(
+                f"bilag {voucher.transaction_id} er allerede avstemt mot en annen banklinje"
+            )
+
+    expected_signed = (
+        line.amount if line.direction is CashFlowDirection.INN else -line.amount
+    ).quantize(_ORE)
+    total_signed = ZERO
+    for voucher in vouchers:
+        movement = bank_movement(voucher)
+        if movement is None:
+            raise BankMatchMismatchError(
+                f"bilag {voucher.transaction_id} har ingen bevegelse på bankkonto (1920 eller "
+                "bankmerket konto), så det kan ikke kobles mot banklinjen"
+            )
+        voucher_dir = CashFlowDirection.INN if movement > ZERO else CashFlowDirection.UT
+        if voucher_dir is not line.direction:
+            raise BankMatchMismatchError(
+                f"bilag {voucher.transaction_id} gjelder {voucher_dir.value} "
+                f"{_kroner(abs(movement))} kr, mens banklinjen er {line.direction.value} "
+                f"{_kroner(line.amount)} kr. Alle bilag må ha samme retning som banklinjen"
+            )
+        total_signed += movement
+
+    total_signed = total_signed.quantize(_ORE)
+    if total_signed != expected_signed:
+        chosen_kr = _kroner(abs(total_signed))
+        raise BankMatchMismatchError(
+            f"summen av de valgte bilagene ({line.direction.value} {chosen_kr} kr) "
+            f"stemmer ikke med banklinjen ({line.direction.value} {_kroner(line.amount)} kr). "
+            "Beløpet må gå opp på øret"
+        )
+
+    now = utc_now()
+    for voucher in vouchers:
+        link = BankLineVoucherMatch(
+            company_id=company.id,
+            bank_line_id=line.id,
+            transaction_pk=voucher.id,
+            matched_at=now,
+            matched_by_user_id=user_id,
+        )
+        link.transaction = voucher
+        line.voucher_matches.append(link)
+    line.match_kind = MATCH_MULTI_VOUCHER
+    line.matched_at = now
+    line.matched_by_user_id = user_id
+    try:
+        await db.flush()
+    except IntegrityError as error:
+        raise VoucherAlreadyMatchedError(
+            "ett av bilagene ble avstemt mot en annen banklinje samtidig"
+        ) from error
+    return line
+
+
 async def remove_match(db: AsyncSession, *, company: Company, line_pk: int) -> BankStatementLine:
-    """Undo a reconciliation. The voucher stays exactly as it was.
+    """Undo a reconciliation. The voucher(s) stay exactly as they were.
 
     Allowed because the link is our claim and not the ledger's: a match
     confirmed against the wrong one of two identical payments is a mistake in
@@ -654,6 +956,7 @@ async def remove_match(db: AsyncSession, *, company: Company, line_pk: int) -> B
     line = await get_line(db, company=company, line_pk=line_pk)
     line.transaction_pk = None
     line.transaction = None
+    line.voucher_matches.clear()
     line.match_kind = None
     line.matched_at = None
     line.matched_by_user_id = None
@@ -686,7 +989,7 @@ async def create_entry_from_line(
     double entry backwards.
     """
     line = await get_line(db, company=company, line_pk=line_pk)
-    if line.transaction_pk is not None:
+    if line.is_matched:
         raise BankLineAlreadyMatchedError("banklinjen er allerede avstemt")
     entry_type = cashflow.get_type(type_code)
     if entry_type.direction is not line.direction:
@@ -736,7 +1039,7 @@ async def create_composite_from_line(
     ``line.booking_date``, and links the bank line atomically as ``opprettet``.
     """
     line = await get_line(db, company=company, line_pk=line_pk)
-    if line.transaction_pk is not None:
+    if line.is_matched:
         raise BankLineAlreadyMatchedError("banklinjen er allerede avstemt")
 
     net_signed = ZERO
@@ -802,7 +1105,7 @@ async def settle_invoice_from_line(
     # invoice is "not found" whatever state this company's line is in, rather
     # than refused as a mismatch that says nothing about whose invoice it was.
     await get_document(db, company=company, document_pk=document_pk)
-    if line.transaction_pk is not None:
+    if line.is_matched:
         raise BankLineAlreadyMatchedError("banklinjen er allerede avstemt")
     if line.direction is not CashFlowDirection.INN:
         raise BankMatchMismatchError(
@@ -836,7 +1139,7 @@ async def settle_supplier_invoice_from_line(
     invoice = await leverandor_service.get_supplier_invoice(
         db, company=company, supplier_invoice_id=supplier_invoice_pk
     )
-    if line.transaction_pk is not None:
+    if line.is_matched:
         raise BankLineAlreadyMatchedError("banklinjen er allerede avstemt")
     expected_direction = CashFlowDirection.INN if invoice.is_credit_note else CashFlowDirection.UT
     if line.direction is not expected_direction:

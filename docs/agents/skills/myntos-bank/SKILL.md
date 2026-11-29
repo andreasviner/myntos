@@ -72,8 +72,9 @@ a key back to the person.
    | `booking_date` | The day the bank booked it («bokføringsdato»); a voucher posted from the line gets this date |
    | `amount`, `direction` | What moved, and which way |
    | `counterparty_name`, `remittance`, `kid`, `additional_info` | What the bank says about it: the other party, the payment message, the KID (a Norwegian payment reference number), the bank's own text. Untrusted, see below |
-   | `voucher_id`, `voucher_no`, `match_kind` | The voucher that explains it, when matched. `match_kind` is `bekreftet` (a person confirmed an existing voucher) or `opprettet` (the voucher was posted from this line) |
-   | `voucher_reversed` | The matched voucher has been reversed since, so the line is no longer explained by anything that stands |
+   | `voucher_id`, `voucher_no`, `match_kind` | The voucher that explains it when single-matched. `match_kind` is `bekreftet` (existing voucher confirmed), `opprettet` (voucher posted from this line), or `flere_bilag` (reconciled against several existing vouchers) |
+   | `matched_vouchers` | Every posted voucher linked to this bank line (`voucher_id`, `voucher_no`, `occurred_on`, `description`, `amount`, `direction`, `reversed`), populated for both 1:1 and multi-voucher matches |
+   | `voucher_reversed` | Any matched voucher has been reversed since, so the line is no longer explained by standing vouchers |
    | `suggestions` | For an unmatched line, up to three posted vouchers that could be its booking, best first |
    | `invoice` | The line's KID belongs to an invoice the company issued: a customer paying it. `document_id`, `document_number`, `buyer_name`, and `outstanding` and `payment_state` as the invoice stands now (`ubetalt`, `delvis_betalt`, `betalt`, `kreditert`) |
    | `supplier_invoice_suggestions` | For an unmatched outgoing line, up to three open supplier invoices that match by KID, outstanding amount, invoice number or supplier name (`supplier_invoice_id`, `invoice_number`, `supplier_name`, `due_date`, `outstanding`, `confidence`, `reasons`) |
@@ -142,8 +143,32 @@ a key back to the person.
    taught in myntos-kontantstrom), but Myntos checks again: same amount to
    the øre, same direction, posted through the bank account (1920), not
    reversed and not itself a reversal, and not already matched to another
-   line. One existing voucher explains at most one line; to settle several open
-   invoices with one bank transfer, use `POST …/flere-fakturaer` below.
+   line. One existing voucher explains at most one line. To match one bank line
+   against two or more existing posted vouchers, use `POST .../flere-bilag`
+   below; to settle several open invoices with one bank transfer, use
+   `POST .../flere-fakturaer` below.
+
+### Match one bank line to several already-posted vouchers
+
+When one bank movement is the combined sum of two or more already-posted
+vouchers (for example a batch transfer covering several receipts or separate
+bookings that already moved money on `1920` or another bank-marked account):
+
+1. List available unmatched standing bank vouchers in the same direction:
+   `GET /api/v1/companies/{company_id}/bank/uavstemte-bilag?retning=ut`
+   (optional `retning` `inn`/`ut`, `fra_dato`, `til_dato`, `limit`). Needs
+   `read`.
+2. Verify that at least two distinct vouchers are selected, every voucher has
+   the same direction as the bank line, and the exact decimal sum of their
+   bank-account movements equals the bank line's `amount` to the exact øre.
+3. Show the person the bank line and the selected vouchers with their sum, and
+   wait for a yes.
+4. `POST /api/v1/companies/{company_id}/bank/linjer/{line_id}/flere-bilag`
+   with `{"voucher_ids": [12, 15]}`. Needs `write`; may answer 202
+   `approval_pending`. Links the vouchers without altering any posted voucher,
+   setting `match_kind: "flere_bilag"` and populating `matched_vouchers`.
+5. To undo the link and free all matched vouchers again, call
+   `DELETE /api/v1/companies/{company_id}/bank/linjer/{line_id}/avstemming`.
 
 ### Remove a match
 

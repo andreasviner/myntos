@@ -46,7 +46,12 @@ anskaffelse (driftsmiddel)».
    is a building or another asset with its own saldo, the form asks for
    «Skattemessig verdi ved registerets start»: its value in last year's saldo
    specification.
-7. Press «Lagre». The asset appears in the list; «Endre» changes it later.
+7. Under «Regnskapsmessig avskrivningsmetode», keep «Skattemessig saldo
+   (standard)» if accounting depreciation follows tax saldo, or choose
+   «Lineær månedlig avskrivning» and fill in «Levetid i måneder» (plus
+   optional «Utrangeringsverdi» and start date) to post monthly straight-line
+   accounting depreciation.
+8. Press «Lagre». The asset appears in the list; «Endre» changes it later.
 
 ## If something stops them
 

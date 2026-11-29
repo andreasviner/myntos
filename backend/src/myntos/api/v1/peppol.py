@@ -52,10 +52,12 @@ from myntos.api.deps import (
 )
 from myntos.api.files import file_response
 from myntos.api.v1.saft_innlesing import get_import_sessions
+from myntos.core.clock import utc_now
 from myntos.core.config import get_settings
 from myntos.domain.faktura.models import DocumentType
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.identity.errors import NotForIntegrationKeysError
+from myntos.domain.ledger import vatstatus
 from myntos.domain.ledger.service import PaymentMethod
 from myntos.domain.leverandor import service as leverandor_service
 from myntos.domain.peppol import incoming_pdf, ubl_reader
@@ -801,10 +803,11 @@ async def list_incoming_ehf(
         company=context.company,
         voucher_pks=[doc.voucher_id for doc in items if doc.voucher_id is not None],
     )
+    today = utc_now().date()
     return [
         _incoming_summary(
             doc,
-            vat_registered=context.company.vat_registered,
+            vat_registered=vatstatus.registered_on(context.company, doc.issue_date or today),
             supplier_by_orgnr=suppliers,
             supplier_invoice_by_voucher=ap_links,
         )
@@ -837,7 +840,7 @@ async def get_incoming_ehf(
     )
     return _incoming_detail(
         doc,
-        vat_registered=context.company.vat_registered,
+        vat_registered=vatstatus.registered_on(context.company, doc.issue_date or utc_now().date()),
         supplier_by_orgnr=suppliers,
         supplier_invoice_by_voucher=ap_links,
     )
@@ -953,7 +956,7 @@ async def book_incoming_ehf(
     )
     return _incoming_detail(
         doc,
-        vat_registered=context.company.vat_registered,
+        vat_registered=vatstatus.registered_on(context.company, doc.issue_date or utc_now().date()),
         supplier_by_orgnr=suppliers,
         supplier_invoice_by_voucher=ap_links,
     )
@@ -984,7 +987,7 @@ async def dismiss_incoming_ehf(
     )
     return _incoming_detail(
         doc,
-        vat_registered=context.company.vat_registered,
+        vat_registered=vatstatus.registered_on(context.company, doc.issue_date or utc_now().date()),
         supplier_by_orgnr=suppliers,
     )
 
@@ -1010,6 +1013,6 @@ async def reopen_incoming_ehf(
     )
     return _incoming_detail(
         doc,
-        vat_registered=context.company.vat_registered,
+        vat_registered=vatstatus.registered_on(context.company, doc.issue_date or utc_now().date()),
         supplier_by_orgnr=suppliers,
     )

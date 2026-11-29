@@ -189,6 +189,15 @@ class Company(Base):
     # voucher keeps the code it was posted with whatever this says later; see
     # docs/integrations/mva.md, "Registration status".
     vat_registered_from: Mapped[date | None] = mapped_column(Date)
+    # The last day the company was registered in Merverdiavgiftsregisteret,
+    # when it has deregistered (or is deregistering). Entries, invoices and
+    # corrections dated on or before this date (and on or after
+    # ``vat_registered_from`` when set) keep full VAT codes even after
+    # ``vat_registered`` flips to False, so late supplier/customer invoices
+    # from the registered period still book with VAT and land in the proper
+    # VAT return. Read through
+    # :func:`myntos.domain.ledger.vatstatus.registered_on` and nowhere else.
+    vat_registered_until: Mapped[date | None] = mapped_column(Date)
     # How long one MVA-melding period is, as the XSD names it ("toMaaneder",
     # "maaned", "aar"). Two months is the law's default; a month or a year is
     # something Skatteetaten grants on application, so it is a setting rather

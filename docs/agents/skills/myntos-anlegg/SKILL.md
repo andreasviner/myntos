@@ -1,6 +1,6 @@
 ---
 name: myntos-anlegg
-description: Keep the fixed asset register (anleggsregister) of a Norwegian company in Myntos and post the year's tax depreciation (saldoavskrivning). Use when the person bought or sold a machine, vehicle, building or other driftsmiddel, asks what the saldo of a saldogruppe is, brings the saldi over from the previous program, wants the year's depreciation (avskrivninger) posted, corrected or reversed, or asks about investeringstilskudd, husdyrbygg or the gevinst- og tapskonto.
+description: Keep the fixed asset register (anleggsregister) of a Norwegian company in Myntos, post the year's tax depreciation (saldoavskrivning), post monthly straight-line accounting depreciation (regnskapsmessig avskrivning), record impairment write-downs (nedskrivning, konto 6050), and inspect accounting-vs-tax temporary differences (midlertidige forskjeller). Use when the person bought or sold a machine, vehicle, building or other driftsmiddel, asks what the saldo of a saldogruppe is, brings the saldi over from the previous program, wants annual tax depreciation or monthly linear depreciation posted or reversed, needs to write down an asset, or asks about temporary differences, investeringstilskudd, husdyrbygg or the gevinst- og tapskonto.
 ---
 
 # Anlegg: fixed assets and the year's depreciation
@@ -113,6 +113,11 @@ never floats, in requests and in answers.
      grant letter says.
    - `building_id` for group `j` (the h or i asset the installation is in);
      `useful_life_years` for `lineaer`;
+   - Optional accounting depreciation settings: `accounting_depreciation_method`
+     (`"saldo"` default, or `"linear_monthly"` for straight-line monthly
+     accounting depreciation under regnskapsloven § 5-3), `useful_life_months`
+     (1 to 1200, required when `"linear_monthly"`), `residual_value` (default
+     `"0.00"`), and `depreciation_start_date` (defaults to `acquired_on`).
    - `opening_value`: for an asset in e to i, `lineaer` or `ikke_avskrivbar`
      delivered **before** `start_year`, its tax value at the start of that
      year (from the old program's saldo specification). Required then, refused
@@ -170,13 +175,62 @@ It replaces what was there; an empty list removes them.
    specification for the skattemelding: `posted` true means the figures are
    the posted ones.
 
+## Steps: monthly straight-line accounting depreciation
+
+For assets configured with `accounting_depreciation_method: "linear_monthly"`,
+post monthly straight-line accounting depreciation in journal `AVSKR`
+(debit 6000/6010/6015/6020, credit the asset account) while tax saldi remain
+untouched:
+
+1. Preview the month:
+   `GET /api/v1/companies/{company_id}/anlegg/regnskapsmessig/forhandsvis?year=2025&month=3`.
+   Shows each active `linear_monthly` asset, remaining months, carrying value
+   before/after, exact monthly amount, and whether it is already posted.
+2. Show the preview to the person and wait for a yes. **Posting is final.**
+3. Post the month:
+   `POST /api/v1/companies/{company_id}/anlegg/regnskapsmessig/for` with
+   `{"year": 2025, "month": 3}` (optional `asset_ids`). Idempotent against
+   double-booking: calling again when all eligible assets are already posted
+   returns the standing events with `already_posted: true` and posts no second
+   voucher. Needs `post`; may answer 202 `approval_pending`.
+4. To undo a posted monthly depreciation voucher:
+   `POST /api/v1/companies/{company_id}/anlegg/regnskapsmessig/{event_id}/reverser`
+   with optional `{"reason": "..."}`. Needs `post`; obeys period locks and
+   reverses via `build_reversal`.
+
+## Steps: impairment write-downs (nedskrivning)
+
+When an asset suffers permanent impairment (regnskapsloven § 5-3):
+
+1. Confirm the asset, date, positive amount (no greater than current carrying
+   value), and mandatory written `reason` with the person. **Posting is final.**
+2. `POST /api/v1/companies/{company_id}/anlegg/{asset_id}/nedskrivning` with
+   `{"event_date": "2025-12-31", "amount": "25000.00", "reason": "Varig verdifall etter skade"}`.
+   Auto-creates account `6050` on demand, posts debit `6050` / credit the
+   asset account in journal `AVSKR`, and leaves tax saldi untouched. Needs
+   `post`; may answer 202 `approval_pending`.
+3. To reverse a posted write-down (with a mandatory written reason):
+   `POST /api/v1/companies/{company_id}/anlegg/{asset_id}/nedskrivning/{event_id}/reverser`
+   with `{"reason": "Reversert etter ny vurdering"}`. Needs `post`; obeys
+   period locks.
+
+## Steps: accounting vs. tax temporary differences
+
+`GET /api/v1/companies/{company_id}/anlegg/forskjeller?year=2025` compares
+accounting carrying value (`accounting_value`) against tax saldo value
+(`tax_value`) per asset and in total. Positive `temporary_difference`
+(`accounting_value - tax_value`) is a taxable temporary difference (deferred
+tax liability basis); negative is a deductible temporary difference (deferred
+tax asset basis). Also returns annual accounting vs. tax depreciation, annual
+write-downs, estimated deferred tax at 22 %, and the year's write-down events.
+
 What the voucher posts: depreciation debit 6000 (buildings, installations),
 6010 (vehicles, ships, aircraft), 6015 (machines, office machines, furniture)
-or 6020 (goodwill and rights), credit the asset account; income from a
-negative saldo on 3895; and for an asset in e to i that left, its remaining
-value cleared against 3880 (gain) or 7880 (loss). The gevinst- og tapskonto is
-a tax figure only and is never posted. Myntos creates those accounts the first
-time it needs them.
+or 6020 (goodwill and rights), write-down debit 6050, credit the asset
+account; income from a negative saldo on 3895; and for an asset in e to i
+that left, its remaining value cleared against 3880 (gain) or 7880 (loss).
+The gevinst- og tapskonto is a tax figure only and is never posted. Myntos
+creates those accounts the first time it needs them.
 
 ## Refusals, and what to do about each
 

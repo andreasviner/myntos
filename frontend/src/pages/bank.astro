@@ -300,6 +300,44 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       </div>
     </form>
   </dialog>
+
+  {/* Dialog for å koble en banklinje mot to eller flere eksisterende bokførte bilag. */}
+  <dialog class="bank-dialog" id="multi-voucher-dialog" aria-labelledby="multi-voucher-title">
+    <div class="dialog-head">
+      <div>
+        <h3 id="multi-voucher-title">Koble til flere bilag</h3>
+        <p class="muted dialog-sub" id="multi-voucher-line-info"></p>
+      </div>
+      <button class="dialog-close" type="button" id="multi-voucher-close" aria-label="Lukk">×</button>
+    </div>
+
+    <p class="field-hint dialog-hint">
+      Velg to eller flere uavstemte bilag som til sammen forklarer denne bankbevegelsen. Summen av
+      bankbevegelsene på bilagene må stemme med banklinjen på øret.
+    </p>
+
+    <p class="empty" id="multi-voucher-loading" hidden>Henter uavstemte bankbilag …</p>
+    <p class="empty" id="multi-voucher-empty" hidden>
+      Ingen uavstemte bankbilag i samme retning er tilgjengelige.
+    </p>
+
+    <div class="alloc-list" id="multi-voucher-list"></div>
+
+    <div class="tally-bar" id="multi-voucher-tally" hidden>
+      <div><span class="muted">Banklinje:</span> <strong id="mv-target"></strong></div>
+      <div><span class="muted">Valgte bilag:</span> <strong id="mv-selected"></strong></div>
+      <div><span class="muted">Differanse:</span> <strong id="mv-diff"></strong></div>
+    </div>
+
+    <p class="status" id="multi-voucher-status" hidden></p>
+
+    <div class="dialog-actions">
+      <button class="btn btn-ghost" type="button" id="multi-voucher-cancel">Avbryt</button>
+      <button class="btn btn-primary" type="button" id="multi-voucher-submit" disabled>
+        Koble bilagene
+      </button>
+    </div>
+  </dialog>
 </BaseLayout>
 
 <style>
@@ -572,7 +610,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     gap: 0.5rem;
     margin: 0.75rem 0;
   }
-  #multi-match-list :global(.alloc-row) {
+  #multi-match-list :global(.alloc-row),
+  #multi-voucher-list :global(.alloc-row) {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) 9.5rem;
     align-items: center;
@@ -581,18 +620,22 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     border: 1px solid var(--border);
     border-radius: var(--radius-small);
   }
-  #multi-match-list :global(.alloc-row-selected) {
+  #multi-match-list :global(.alloc-row-selected),
+  #multi-voucher-list :global(.alloc-row-selected) {
     border-color: var(--accent-line);
     background: var(--accent-soft);
   }
-  #multi-match-list :global(.alloc-info) {
+  #multi-match-list :global(.alloc-info),
+  #multi-voucher-list :global(.alloc-info) {
     min-width: 0;
     overflow-wrap: anywhere;
   }
-  #multi-match-list :global(.alloc-meta) {
+  #multi-match-list :global(.alloc-meta),
+  #multi-voucher-list :global(.alloc-meta) {
     font-size: 0.85rem;
   }
-  #multi-match-list :global(.alloc-amount) {
+  #multi-match-list :global(.alloc-amount),
+  #multi-voucher-list :global(.alloc-amount) {
     width: 100%;
     text-align: right;
     font-variant-numeric: tabular-nums;
@@ -658,10 +701,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     font-variant-numeric: tabular-nums;
   }
   @media (max-width: 640px) {
-    #multi-match-list :global(.alloc-row) {
+    #multi-match-list :global(.alloc-row),
+    #multi-voucher-list :global(.alloc-row) {
       grid-template-columns: auto minmax(0, 1fr);
     }
-    #multi-match-list :global(.alloc-amount) {
+    #multi-match-list :global(.alloc-amount),
+    #multi-voucher-list :global(.alloc-amount) {
       grid-column: 1 / -1;
     }
     #composite-rows :global(.comp-row-grid) {
@@ -692,6 +737,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     listFaktura,
     listParties,
     listSupplierInvoices,
+    listUnmatchedBankVouchers,
+    matchMultipleVouchersToBankLine,
     removeBankMatch,
     settleInvoiceFromBankLine,
     settleMultipleInvoicesFromBankLine,
@@ -710,6 +757,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type Faktura,
     type Party,
     type SupplierInvoice,
+    type UnmatchedBankVoucher,
   } from '../lib/api';
   import {
     fromOre,
@@ -717,6 +765,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     suggestAllocation,
     summariseAllocations,
     summariseComposite,
+    summariseVoucherMatch,
     toOre,
     validateRuleDraft,
   } from '../lib/bank-rules';
@@ -873,14 +922,31 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   // --- Avstemming, forslag og bokføring per banklinje ---------------------------------
 
+  function isLineMatched(line: BankLine): boolean {
+    return line.voucher_id !== null || line.matched_vouchers.length > 0;
+  }
+
   function matchedRow(line: BankLine): HTMLElement {
     const row = node('div', undefined, 'match');
-    const how = line.match_kind === 'opprettet' ? 'Ført fra denne linjen som bilag' : 'Avstemt mot bilag';
-    row.append(node('span', `${how} ${line.voucher_no ?? ''}`.trim()));
+    let label: string;
+    if (line.match_kind === 'flere_bilag' || line.matched_vouchers.length > 1) {
+      const numbers = line.matched_vouchers.map((v) => v.voucher_no).join(', ');
+      label = `Avstemt mot ${line.matched_vouchers.length} bilag: ${numbers}`;
+    } else {
+      const how = line.match_kind === 'opprettet' ? 'Ført fra denne linjen som bilag' : 'Avstemt mot bilag';
+      label = `${how} ${line.voucher_no ?? ''}`.trim();
+    }
+    row.append(node('span', label));
     if (line.voucher_reversed) {
-      // Lenken står, men bilaget er reversert: linjen er ikke lenger forklart.
+      // Lenken står, men minst ett bilag er reversert: linjen er ikke lenger forklart.
       row.append(
-        node('span', 'Bilaget er reversert, så bevegelsen er ikke forklart lenger.', 'warning'),
+        node(
+          'span',
+          line.matched_vouchers.length > 1
+            ? 'Minst ett av bilagene er reversert, så bevegelsen er ikke forklart lenger.'
+            : 'Bilaget er reversert, så bevegelsen er ikke forklart lenger.',
+          'warning',
+        ),
       );
     }
     if (mayWrite()) {
@@ -991,7 +1057,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       openCompositeDialog(line);
     });
 
-    actions.append(open, multi, composite);
+    const multiVoucher = node('button', 'Koble til flere bilag', 'btn btn-ghost btn-small');
+    multiVoucher.type = 'button';
+    multiVoucher.addEventListener('click', () => {
+      void openMultiVoucherDialog(line);
+    });
+
+    actions.append(open, multi, composite, multiVoucher);
 
     const form = node('form', undefined, 'create-form');
     form.noValidate = true;
@@ -1062,7 +1134,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const invoice = line.invoice;
     if (invoice === null) return '';
     const which = `KID-en hører til faktura ${invoice.document_number ?? ''} til ${invoice.buyer_name}.`;
-    if (line.voucher_id !== null) return which;
+    if (isLineMatched(line)) return which;
     switch (invoice.payment_state) {
       case 'ubetalt':
         return `${which} Den er ikke betalt.`;
@@ -1166,7 +1238,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     top.append(what, amount);
     item.append(top);
 
-    if (line.voucher_id !== null) {
+    if (isLineMatched(line)) {
       item.append(matchedRow(line));
       return item;
     }
@@ -1193,7 +1265,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   function updateBatchRulesBar(): void {
     const proposed = currentLines.filter(
-      (line) => line.voucher_id === null && line.rule_suggestion !== null,
+      (line) => !isLineMatched(line) && line.rule_suggestion !== null,
     );
     const bar = el('#batch-rules-bar');
     if (!mayWrite() || proposed.length === 0) {
@@ -1210,7 +1282,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   el<HTMLButtonElement>('#batch-rules-submit').addEventListener('click', () => {
     const proposed = currentLines.filter(
       (line): line is BankLine & { rule_suggestion: NonNullable<BankLine['rule_suggestion']> } =>
-        line.voucher_id === null && line.rule_suggestion !== null,
+        !isLineMatched(line) && line.rule_suggestion !== null,
     );
     if (proposed.length === 0) return;
     const preview = proposed
@@ -1937,6 +2009,144 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       .catch((error: unknown) => {
         compositeSubmitBtn.disabled = false;
         setStatus(compositeStatus, message(error, 'Vi fikk ikke bokført det sammensatte bilaget.'));
+      });
+  });
+
+  // --- Dialog 3: Koble en banklinje til flere eksisterende bilag ----------------------
+
+  const multiVoucherDialog = el<HTMLDialogElement>('#multi-voucher-dialog');
+  const multiVoucherListEl = el<HTMLDivElement>('#multi-voucher-list');
+  const multiVoucherStatus = el<HTMLParagraphElement>('#multi-voucher-status');
+  const multiVoucherSubmitBtn = el<HTMLButtonElement>('#multi-voucher-submit');
+
+  let multiVoucherLine: BankLine | null = null;
+  let multiVoucherCandidates: UnmatchedBankVoucher[] = [];
+
+  function updateMultiVoucherTally(): void {
+    if (multiVoucherLine === null) return;
+    const selectedAmounts: string[] = [];
+    for (const row of multiVoucherListEl.querySelectorAll<HTMLElement>('.alloc-row')) {
+      const cb = row.querySelector<HTMLInputElement>('input[type="checkbox"]');
+      if (!cb) continue;
+      row.classList.toggle('alloc-row-selected', cb.checked);
+      if (cb.checked) {
+        selectedAmounts.push(row.dataset.amount ?? '0');
+      }
+    }
+    const summary = summariseVoucherMatch(multiVoucherLine.amount, selectedAmounts);
+    el('#mv-target').textContent = kroner(multiVoucherLine.amount);
+    el('#mv-selected').textContent = `${kroner(summary.selectedDecimal)} (${summary.selectedCount} stk.)`;
+    const diffEl = el('#mv-diff');
+    diffEl.textContent = signedFromDecimal(summary.remainingDecimal);
+    diffEl.classList.toggle('tally-ok', summary.isExact);
+    diffEl.classList.toggle('tally-err', !summary.isExact && summary.selectedCount > 0);
+    multiVoucherSubmitBtn.disabled = !summary.isExact;
+    if (summary.selectedCount === 1 && summary.remainingOre === 0) {
+      setStatus(
+        multiVoucherStatus,
+        'Velg minst to bilag her. Ett enkelt bilag kan bekreftes direkte på banklinjen.',
+      );
+    } else if (
+      multiVoucherStatus.textContent ===
+      'Velg minst to bilag her. Ett enkelt bilag kan bekreftes direkte på banklinjen.'
+    ) {
+      setStatus(multiVoucherStatus, '');
+    }
+  }
+
+  function renderMultiVoucherCandidates(): void {
+    multiVoucherListEl.replaceChildren();
+    const emptyEl = el<HTMLParagraphElement>('#multi-voucher-empty');
+    if (multiVoucherCandidates.length === 0) {
+      show(emptyEl, true);
+      show(el('#multi-voucher-tally'), false);
+      multiVoucherSubmitBtn.disabled = true;
+      return;
+    }
+    show(emptyEl, false);
+    show(el('#multi-voucher-tally'), true);
+
+    for (const candidate of multiVoucherCandidates) {
+      const row = node('div', undefined, 'alloc-row');
+      row.dataset.id = String(candidate.voucher_id);
+      row.dataset.amount = candidate.amount;
+
+      const cb = node('input');
+      cb.type = 'checkbox';
+      cb.ariaLabel = `Bilag ${candidate.voucher_no}: ${candidate.description}`;
+
+      const info = node('div', undefined, 'alloc-info');
+      const metaParts = [isoDate(candidate.occurred_on), `konto ${candidate.bank_account}`];
+      if (candidate.party_name) metaParts.push(candidate.party_name);
+      info.append(
+        node('div', `Bilag ${candidate.voucher_no}: ${candidate.description}`),
+        node('div', metaParts.join(' · '), 'muted alloc-meta'),
+      );
+
+      const amount = node('div', kroner(candidate.amount), 'alloc-amount');
+
+      cb.addEventListener('change', () => updateMultiVoucherTally());
+
+      row.append(cb, info, amount);
+      multiVoucherListEl.append(row);
+    }
+    updateMultiVoucherTally();
+  }
+
+  async function openMultiVoucherDialog(line: BankLine): Promise<void> {
+    multiVoucherLine = line;
+    multiVoucherCandidates = [];
+    el('#multi-voucher-line-info').textContent =
+      `${describe(line)} · ${isoDate(line.booking_date)} · ${signed(line)}`;
+    setStatus(multiVoucherStatus, '');
+    multiVoucherListEl.replaceChildren();
+    show(el('#multi-voucher-empty'), false);
+    show(el('#multi-voucher-tally'), false);
+    show(el('#multi-voucher-loading'), true);
+    multiVoucherSubmitBtn.disabled = true;
+    multiVoucherDialog.showModal();
+
+    try {
+      multiVoucherCandidates = await listUnmatchedBankVouchers(company.id, {
+        retning: line.direction,
+        limit: 200,
+      });
+      renderMultiVoucherCandidates();
+    } catch (error: unknown) {
+      setStatus(multiVoucherStatus, message(error, 'Vi fikk ikke hentet uavstemte bilag.'));
+    } finally {
+      show(el('#multi-voucher-loading'), false);
+    }
+  }
+
+  el('#multi-voucher-close').addEventListener('click', () => multiVoucherDialog.close());
+  el('#multi-voucher-cancel').addEventListener('click', () => multiVoucherDialog.close());
+
+  multiVoucherSubmitBtn.addEventListener('click', () => {
+    if (multiVoucherLine === null) return;
+    const voucherIds: number[] = [];
+    for (const row of multiVoucherListEl.querySelectorAll<HTMLElement>('.alloc-row')) {
+      const cb = row.querySelector<HTMLInputElement>('input[type="checkbox"]');
+      if (cb?.checked && row.dataset.id) {
+        voucherIds.push(Number(row.dataset.id));
+      }
+    }
+    if (voucherIds.length < 2) return;
+    multiVoucherSubmitBtn.disabled = true;
+    setStatus(multiVoucherStatus, '');
+    matchMultipleVouchersToBankLine(company.id, multiVoucherLine.id, voucherIds)
+      .then(async () => {
+        multiVoucherDialog.close();
+        setStatus(
+          linesStatus,
+          `Banklinjen ble koblet til ${voucherIds.length} bilag.`,
+          'ok',
+        );
+        await refreshLines();
+      })
+      .catch((error: unknown) => {
+        multiVoucherSubmitBtn.disabled = false;
+        setStatus(multiVoucherStatus, message(error, 'Vi fikk ikke koblet bilagene.'));
       });
   });
 

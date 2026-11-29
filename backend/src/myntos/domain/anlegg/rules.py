@@ -263,3 +263,13 @@ DEPRECIATION_ACCOUNT: dict[Saldogruppe, str] = {
 GAIN_ACCOUNT = "3880"
 NEGATIVE_SALDO_INCOME_ACCOUNT = "3895"
 LOSS_ACCOUNT = "7880"
+WRITEDOWN_ACCOUNT = "6050"
+
+#: Accounting depreciation methods supported on ``FixedAsset``.
+ACCOUNTING_METHOD_SALDO = "saldo"
+ACCOUNTING_METHOD_LINEAR_MONTHLY = "linear_monthly"
+ACCOUNTING_METHODS = frozenset({ACCOUNTING_METHOD_SALDO, ACCOUNTING_METHOD_LINEAR_MONTHLY})
+
+#: Standard Norwegian corporate income tax rate for estimating deferred tax on
+#: temporary differences (skatteloven / stortingets skattevedtak, 22 %).
+DEFERRED_TAX_RATE = Decimal("0.22")

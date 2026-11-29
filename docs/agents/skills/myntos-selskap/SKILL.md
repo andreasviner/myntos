@@ -56,8 +56,9 @@ person.
    | `name`, `orgnr` | Name and organisasjonsnummer | «Navn», «Organisasjonsnummer» |
    | `address_line`, `postal_code`, `city` | The business address, printed on invoices | «Adresse» |
    | `organisation_form` | `AS`, `ENK` (sole trader), `NUF`, … | «Organisasjonsform» |
-   | `vat_registered` | In Merverdiavgiftsregisteret. If false, invoices may not charge VAT | «Merverdiavgift»: «Registrert» / «Ikke registrert» |
+   | `vat_registered` | In Merverdiavgiftsregisteret. If false, invoices after any `vat_registered_until` date may not charge VAT | «Merverdiavgift»: «Registrert» / «Ikke registrert» |
    | `vat_registered_from` | The day VAT registration took effect; `null` means since the books began. Purchases before it give no VAT deduction (*fradrag*) | «Registrert fra» |
+   | `vat_registered_until` | The last day VAT registration applied when the company deregistered (or is deregistering); `null` means no end date. Entries, invoices and corrections dated on or before this day (and on or after `vat_registered_from` if set) retain VAT codes even after `vat_registered` is false; entries dated after it are refused VAT codes | «Registrert til» |
    | `in_foretaksregisteret` | Every invoice must then print «Foretaksregisteret» and the head office address | «Foretaksregisteret» |
    | `bank_accounts` | Every account number (*kontonummer*) the company is paid into, eleven digits with no separators, the main account first (`is_primary`). **Empty means no invoice can be issued** until the person adds one | «Kontonummer», «Hovedkonto» |
    | `verified`, `verified_at` | Whether somebody proved through Altinn, with their own ID-porten login, that they may act for this orgnr. Bookkeeping works either way, but it should be done before the first filing | «Bekreftet» / «Ubekreftet» |

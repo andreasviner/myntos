@@ -113,13 +113,25 @@ export const ZREPORT_PAYMENT_ACCOUNTS: readonly PaymentAccountOption[] = [
 
 /**
  * Whether VAT codes above 0 may be used for `company` on `onDate` (ISO yyyy-mm-dd).
+ *
+ * Mirrors `myntos.domain.ledger.vatstatus.registered_on`: a company with
+ * `vat_registered_until` retains full VAT codes for entries dated on or before
+ * the deregistration date (and on or after `vat_registered_from` when set),
+ * even after `vat_registered` is turned off.
  */
 export function isVatActiveOn(
-  company: Pick<Company, 'vat_registered' | 'vat_registered_from'>,
+  company: Pick<Company, 'vat_registered' | 'vat_registered_from'> & {
+    vat_registered_until?: string | null;
+  },
   onDate?: string,
 ): boolean {
-  if (!company.vat_registered) return false;
-  if (company.vat_registered_from && onDate && onDate < company.vat_registered_from) {
+  const until = company.vat_registered_until ?? null;
+  if (!onDate) return company.vat_registered;
+  if (!company.vat_registered && until === null) return false;
+  if (company.vat_registered_from && onDate < company.vat_registered_from) {
+    return false;
+  }
+  if (until !== null && onDate > until) {
     return false;
   }
   return true;

@@ -52,9 +52,11 @@ not changed, and the link can be removed again.
 
 ## Good to know
 
-- Matching is one line to one voucher: one voucher can explain only one
-  movement.
-- A wrong match is fixed by removing it:
+- One voucher can explain at most one bank movement. If one bank line covers
+  two or more already-posted bank vouchers whose amounts sum to the exact bank
+  line, press «Koble til flere bilag» on the unmatched bank line, tick the
+  vouchers until «Differanse» reaches `0,00 kr`, and press «Koble bilagene».
+- A wrong match (single or multi-voucher) is fixed by removing it:
   [Remove a bank match](https://myntos.no/llms/help/bank/remove-a-bank-match.md).
 
 ## Related

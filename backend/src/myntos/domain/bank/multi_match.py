@@ -175,7 +175,7 @@ async def _settle_customer_invoices(
     for doc_id, _ in checked:
         docs.append(await get_document(db, company=company, document_pk=doc_id))
 
-    if line.transaction_pk is not None:
+    if line.is_matched:
         raise BankLineAlreadyMatchedError("banklinjen er allerede avstemt")
     if line.direction is not CashFlowDirection.INN:
         raise BankMatchMismatchError(
@@ -327,7 +327,7 @@ async def _settle_supplier_invoices(
             )
         )
 
-    if line.transaction_pk is not None:
+    if line.is_matched:
         raise BankLineAlreadyMatchedError("banklinjen er allerede avstemt")
 
     kinds = {inv.is_credit_note for inv in invs}

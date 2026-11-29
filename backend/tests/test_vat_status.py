@@ -211,3 +211,232 @@ def test_a_patch_without_the_date_leaves_it_alone(client: TestClient) -> None:
     patch(client, company["id"], vat_registered_from=f"{THIS_YEAR}-05-01")
     response = patch(client, company["id"], name="Nytt Navn AS")
     assert response.json()["vat_registered_from"] == f"{THIS_YEAR}-05-01"
+
+
+def test_vat_registered_until_validation_and_clearing(client: TestClient) -> None:
+    company = books(client, vat_registered=True)
+    company_id = company["id"]
+
+    # Until before from is refused with 422 invalid_vat_period.
+    bad = patch(
+        client,
+        company_id,
+        vat_registered_from=f"{THIS_YEAR}-06-01",
+        vat_registered_until=f"{THIS_YEAR}-05-31",
+    )
+    assert bad.status_code == 422, bad.text
+    assert bad.json()["code"] == "invalid_vat_period"
+
+    # Equal bounds (single day) is valid.
+    ok = patch(
+        client,
+        company_id,
+        vat_registered_from=f"{THIS_YEAR}-06-01",
+        vat_registered_until=f"{THIS_YEAR}-06-30",
+    )
+    assert ok.status_code == 200, ok.text
+    assert ok.json()["vat_registered_from"] == f"{THIS_YEAR}-06-01"
+    assert ok.json()["vat_registered_until"] == f"{THIS_YEAR}-06-30"
+
+    # Updating from past existing until is also refused.
+    bad_from = patch(client, company_id, vat_registered_from=f"{THIS_YEAR}-07-01")
+    assert bad_from.status_code == 422
+    assert bad_from.json()["code"] == "invalid_vat_period"
+
+    # Omitting vat_registered_until leaves it untouched.
+    rename = patch(client, company_id, name="Endret Navn AS")
+    assert rename.status_code == 200
+    assert rename.json()["vat_registered_until"] == f"{THIS_YEAR}-06-30"
+
+    # Explicit null clears vat_registered_until.
+    cleared = patch(client, company_id, vat_registered_until=None)
+    assert cleared.status_code == 200
+    assert cleared.json()["vat_registered_until"] is None
+
+
+def test_deregistered_company_retains_vat_up_to_vat_registered_until(client: TestClient) -> None:
+    """Late entries, supplier invoices and customer invoices dated <= vat_registered_until
+    keep VAT codes even after vat_registered is False, while later dates refuse VAT."""
+    company = books(client, vat_registered=True)
+    company_id = company["id"]
+    until = date(THIS_YEAR, 6, 30)
+
+    # Deregister as of 30 June: vat_registered flips to False, vat_registered_until stays set.
+    updated = patch(
+        client,
+        company_id,
+        vat_registered=False,
+        vat_registered_from=date(THIS_YEAR, 2, 1).isoformat(),
+        vat_registered_until=until.isoformat(),
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["vat_registered"] is False
+    assert updated.json()["vat_registered_until"] == until.isoformat()
+
+    # Cashflow entries: before from -> no VAT; inside [from, until] -> VAT; after until -> no VAT.
+    before_from = pay(client, company_id, "kontorrekvisita", on=date(THIS_YEAR, 1, 31))
+    assert before_from.status_code == 201, before_from.text
+    assert before_from.json()["tax_code"] == "0"
+
+    on_last_day = pay(client, company_id, "kontorrekvisita", on=until)
+    assert on_last_day.status_code == 201, on_last_day.text
+    assert on_last_day.json()["tax_code"] == "1"
+    assert Decimal(on_last_day.json()["vat_amount"]) == Decimal("250.00")
+
+    after_until = pay(client, company_id, "kontorrekvisita", on=date(THIS_YEAR, 7, 1))
+    assert after_until.status_code == 201, after_until.text
+    assert after_until.json()["tax_code"] == "0"
+    assert Decimal(after_until.json()["vat_amount"]) == Decimal("0.00")
+
+    refused_after = pay(
+        client, company_id, "kontorrekvisita", tax_code="1", on=date(THIS_YEAR, 7, 1)
+    )
+    assert refused_after.status_code == 422
+    assert refused_after.json()["code"] == "tax_code_not_allowed"
+
+    # Cashflow catalogue responds per requested ?dato= date.
+    cat_active = client.get(
+        f"/api/v1/companies/{company_id}/cashflow/types",
+        params={"dato": until.isoformat()},
+    ).json()
+    assert cat_active["vat_registered"] is True
+    assert cat_active["vat_registered_until"] == until.isoformat()
+    assert "1" in {c["code"] for c in cat_active["tax_codes"]}
+
+    cat_after = client.get(
+        f"/api/v1/companies/{company_id}/cashflow/types",
+        params={"dato": date(THIS_YEAR, 7, 1).isoformat()},
+    ).json()
+    assert cat_after["vat_registered"] is False
+    assert {c["code"] for c in cat_after["tax_codes"]} == set(UNREGISTERED_TAX_CODES)
+
+    # Supplier invoices (leverandorfaktura) follow invoice_date against [from, until].
+    supplier = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/parties",
+        json={"party_type": "leverandor", "name": "Leverandør AS"},
+    )
+    assert supplier.status_code == 201, supplier.text
+    supplier_id = supplier.json()["id"]
+
+    late_bill = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/leverandorfakturaer",
+        json={
+            "party_id": supplier_id,
+            "invoice_number": "INV-JUN-1",
+            "invoice_date": until.isoformat(),
+            "due_date": date(THIS_YEAR, 7, 15).isoformat(),
+            "lines": [
+                {
+                    "type_code": "kontorrekvisita",
+                    "gross_amount": "1250.00",
+                    "tax_code": "1",
+                    "description": "Kontorutstyr juni",
+                }
+            ],
+        },
+    )
+    assert late_bill.status_code == 201, late_bill.text
+    assert Decimal(late_bill.json()["lines"][0]["vat_amount"]) == Decimal("250.00")
+
+    post_dereg_bill = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/leverandorfakturaer",
+        json={
+            "party_id": supplier_id,
+            "invoice_number": "INV-JUL-1",
+            "invoice_date": date(THIS_YEAR, 7, 1).isoformat(),
+            "due_date": date(THIS_YEAR, 7, 31).isoformat(),
+            "lines": [
+                {
+                    "type_code": "kontorrekvisita",
+                    "gross_amount": "1250.00",
+                    "tax_code": "1",
+                    "description": "Kontorutstyr juli",
+                }
+            ],
+        },
+    )
+    assert post_dereg_bill.status_code == 422
+    assert post_dereg_bill.json()["code"] == "tax_code_not_allowed"
+
+    # Customer invoices (faktura) evaluate delivery_date against [from, until].
+    write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{company_id}",
+        json={
+            "address_line": "Storgata 1",
+            "postal_code": "0155",
+            "city": "Oslo",
+        },
+    )
+    write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/bankkontoer",
+        json={"account": "15062033158", "label": "Driftskonto"},
+    )
+    draft_in_period = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/faktura",
+        json={
+            "buyer_name": "Privatkunde",
+            "buyer_is_business": False,
+            "buyer_address_line": "Gate 2",
+            "buyer_postal_code": "0155",
+            "buyer_city": "Oslo",
+            "delivery_date": until.isoformat(),
+            "delivery_place": "Oslo",
+            "due_date": date(THIS_YEAR, 7, 14).isoformat(),
+            "lines": [
+                {
+                    "description": "Rådgivning juni",
+                    "quantity": "1",
+                    "unit_price": "1000.00",
+                    "tax_code": "3",
+                }
+            ],
+        },
+    )
+    assert draft_in_period.status_code == 201, draft_in_period.text
+    assert draft_in_period.json()["seller_vat_registered"] is True
+    draft_id = draft_in_period.json()["id"]
+    issued = write(client, "POST", f"/api/v1/companies/{company_id}/faktura/{draft_id}/utsted")
+    assert issued.status_code == 201, issued.text
+    assert Decimal(issued.json()["vat_total"]) == Decimal("250.00")
+
+    draft_after = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/faktura",
+        json={
+            "buyer_name": "Privatkunde",
+            "buyer_is_business": False,
+            "buyer_address_line": "Gate 2",
+            "buyer_postal_code": "0155",
+            "buyer_city": "Oslo",
+            "delivery_date": date(THIS_YEAR, 7, 2).isoformat(),
+            "delivery_place": "Oslo",
+            "due_date": date(THIS_YEAR, 7, 16).isoformat(),
+            "lines": [
+                {
+                    "description": "Rådgivning juli",
+                    "quantity": "1",
+                    "unit_price": "1000.00",
+                    "tax_code": "3",
+                }
+            ],
+        },
+    )
+    assert draft_after.status_code == 201, draft_after.text
+    assert draft_after.json()["seller_vat_registered"] is False
+    refused_issue = write(
+        client, "POST", f"/api/v1/companies/{company_id}/faktura/{draft_after.json()['id']}/utsted"
+    )
+    assert refused_issue.status_code == 422

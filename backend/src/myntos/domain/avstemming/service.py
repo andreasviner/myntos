@@ -39,9 +39,10 @@ from sqlalchemy.orm import selectinload
 from myntos.amelding import service as amelding_service
 from myntos.domain.avstemming import skatt_booking
 from myntos.domain.avstemming.errors import InvalidReconciliationPeriodError
+from myntos.domain.bank import service as bank_service
 from myntos.domain.bank.models import BankStatement, BankStatementLine
 from myntos.domain.ledger import service as ledger_service
-from myntos.domain.ledger import statutory
+from myntos.domain.ledger import statutory, vatstatus
 from myntos.domain.ledger.chart import (
     AGA_PAYABLE_ACCOUNT,
     BANK_ACCOUNT,
@@ -342,7 +343,7 @@ async def _check_bank(
             .where(
                 BankStatementLine.company_id == company.id,
                 BankStatementLine.booking_date <= as_of,
-                BankStatementLine.transaction_pk.is_(None),
+                ~bank_service.is_line_matched_clause(),
             )
             .order_by(BankStatementLine.booking_date.asc(), BankStatementLine.id.asc())
         )
@@ -616,7 +617,7 @@ async def _check_mva(
     net_vat_gl = (bal_2700 - (bal_2710 + bal_2711) + bal_2740).quantize(ORE)
     vat_accounts = (OUTPUT_VAT_ACCOUNT, INPUT_VAT_ACCOUNT, "2711", VAT_SETTLEMENT_ACCOUNT)
 
-    if not company.vat_registered:
+    if not vatstatus.was_registered_during(company, date(year, 1, 1), as_of):
         has_balance = any(v != ZERO for v in (bal_2700, bal_2710, bal_2711, bal_2740))
         details = MvaCheckDetails(
             vat_registered=False,

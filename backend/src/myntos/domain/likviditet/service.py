@@ -574,7 +574,7 @@ async def _mva_events(
     horizon_end: date,
 ) -> tuple[list[CashForecastEvent], list[CashForecastEvent]]:
     """Project net MVA payable/refundable from unsettled open periods and unpaid 2740."""
-    if not company.vat_registered:
+    if not company.vat_registered and company.vat_registered_until is None:
         return [], []
 
     setup = await naering_module.load(db, company)

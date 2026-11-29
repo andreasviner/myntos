@@ -112,6 +112,7 @@ from myntos.domain.ledger.errors import (
     InvalidAccountNumberError,
     InvalidAmountError,
     InvalidCompositeEntryError,
+    InvalidVatPeriodError,
     NotAuthorizedForPartyError,
     PeriodOutsideBooksError,
     PrimaryBankAccountRequiredError,
@@ -318,6 +319,8 @@ async def update_company_profile(
     ki_enabled: bool | None = None,
     vat_registered_from: date | None = None,
     clear_vat_registered_from: bool = False,
+    vat_registered_until: date | None = None,
+    clear_vat_registered_until: bool = False,
 ) -> Company:
     """Correct the company's own details.
 
@@ -367,15 +370,34 @@ async def update_company_profile(
         company.postal_code = postal_code or None
     if city is not None:
         company.city = city or None
+    next_from = (
+        None
+        if clear_vat_registered_from
+        else (
+            vat_registered_from if vat_registered_from is not None else company.vat_registered_from
+        )
+    )
+    next_until = (
+        None
+        if clear_vat_registered_until
+        else (
+            vat_registered_until
+            if vat_registered_until is not None
+            else company.vat_registered_until
+        )
+    )
+    if next_from is not None and next_until is not None and next_until < next_from:
+        raise InvalidVatPeriodError(
+            "sluttdato for mva-registrering (registrert til) kan ikke være før "
+            "startdatoen (registrert fra)"
+        )
     if vat_registered is not None:
         # Future entries only. Every voucher already posted carries its own
         # tax code and rate and stays exactly as it is; what moves is what the
         # register proposes and accepts from now on (see .vatstatus).
         company.vat_registered = vat_registered
-    if clear_vat_registered_from:
-        company.vat_registered_from = None
-    elif vat_registered_from is not None:
-        company.vat_registered_from = vat_registered_from
+    company.vat_registered_from = next_from
+    company.vat_registered_until = next_until
     if in_foretaksregisteret is not None:
         company.in_foretaksregisteret = in_foretaksregisteret
     if ki_enabled is not None:

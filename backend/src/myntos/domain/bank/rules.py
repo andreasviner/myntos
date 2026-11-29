@@ -617,7 +617,7 @@ async def suggest_rules(
     eligible = [
         line
         for line in lines
-        if line.transaction_pk is None
+        if not line.is_matched
         and not _has_stronger_match(
             line,
             voucher_suggestions=voucher_suggestions,
@@ -664,7 +664,7 @@ async def apply_rule_to_line(
     chosen_rule: BankRule | None = None
     if rule_pk is not None:
         chosen_rule = await get_rule(db, company=company, rule_pk=rule_pk)
-    if line.transaction_pk is not None:
+    if line.is_matched:
         raise BankLineAlreadyMatchedError("banklinjen er allerede avstemt")
 
     line_facts = bank_service.facts(line)

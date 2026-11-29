@@ -216,6 +216,10 @@ class TaxCodeNotAllowedError(LedgerError):
     """
 
 
+class InvalidVatPeriodError(LedgerError):
+    """The company's VAT registration date window is invalid (e.g. until < from)."""
+
+
 # --- Composite entries and add-ons ----------------------------------------------
 
 

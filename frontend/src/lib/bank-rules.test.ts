@@ -6,6 +6,7 @@ import {
   suggestAllocation,
   summariseAllocations,
   summariseComposite,
+  summariseVoucherMatch,
   toInputAmount,
   toOre,
   validateRuleDraft,
@@ -140,6 +141,31 @@ describe('summariseComposite (bank-line-to-composite split)', () => {
     ]);
     expect(wrongSide.isExact).toBe(false);
     expect(wrongSide.diffOre).toBe(-200000);
+  });
+});
+
+describe('summariseVoucherMatch (multi-voucher bank matching)', () => {
+  it('requires at least two vouchers summing to the bank line to the exact øre', () => {
+    const exact = summariseVoucherMatch('2500.30', ['1000.10', '1500.20']);
+    expect(exact.isExact).toBe(true);
+    expect(exact.selectedCount).toBe(2);
+    expect(exact.selectedDecimal).toBe('2500.30');
+    expect(exact.remainingOre).toBe(0);
+    expect(exact.remainingDecimal).toBe('0.00');
+
+    const single = summariseVoucherMatch('2500.30', ['2500.30']);
+    expect(single.isExact).toBe(false);
+    expect(single.remainingOre).toBe(0);
+
+    const short = summariseVoucherMatch('2500.30', ['1000.10', '1500.10']);
+    expect(short.isExact).toBe(false);
+    expect(short.remainingOre).toBe(10);
+    expect(short.remainingDecimal).toBe('0.10');
+
+    const over = summariseVoucherMatch('2500.30', ['1000.10', '1600.20']);
+    expect(over.isExact).toBe(false);
+    expect(over.remainingOre).toBe(-10000);
+    expect(over.remainingDecimal).toBe('-100.00');
   });
 });
 

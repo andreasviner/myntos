@@ -195,6 +195,7 @@ class CompanyCatalogueResponse(CatalogueResponse):
 
     vat_registered: bool
     vat_registered_from: date | None
+    vat_registered_until: date | None = None
     # Active accounts a category may be moved to, beside its own: the ones a
     # person added, and the seeded ones not locked to a purpose.
     accounts: list[CatalogueAccountResponse]
@@ -853,7 +854,7 @@ async def _company_context(
         # The company row, not the register snapshot: this is the flag the rest
         # of Myntos posts VAT by, and telling the model something the ledger
         # disagrees with would be worse than telling it nothing.
-        vat_registered=company.vat_registered,
+        vat_registered=vatstatus.registered_on(company, utc_now().date()),
         note=note,
         direction=direction.value if direction is not None else None,
         filenames=filenames,
@@ -1034,8 +1035,12 @@ async def catalogue(user: CurrentUser) -> CatalogueResponse:
 
 
 @router.get("/companies/{company_id}/cashflow/types", openapi_extra=KEY_READ)
-async def company_catalogue(context: CurrentCompany, db: DbSession) -> CompanyCatalogueResponse:
-    """The catalogue for this company's books, as of today.
+async def company_catalogue(
+    context: CurrentCompany,
+    db: DbSession,
+    dato: date | None = None,
+) -> CompanyCatalogueResponse:
+    """The catalogue for this company's books, as of ``dato`` (or today).
 
     What the entry form should load. The shared ``/cashflow/types`` stays for
     the signup flow, which needs it before a company exists, and it describes
@@ -1072,7 +1077,7 @@ async def company_catalogue(context: CurrentCompany, db: DbSession) -> CompanyCa
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
     company = context.company
-    registered = vatstatus.registered_on(company, utc_now().date())
+    registered = vatstatus.registered_on(company, dato or utc_now().date())
     allowed = vatstatus.allowed_tax_codes(registered)
     segments = landbruk.segments_for(company)
     accounts = {
@@ -1137,6 +1142,7 @@ async def company_catalogue(context: CurrentCompany, db: DbSession) -> CompanyCa
         max_attachment_bytes=MAX_ATTACHMENT_BYTES,
         vat_registered=registered,
         vat_registered_from=company.vat_registered_from,
+        vat_registered_until=company.vat_registered_until,
         accounts=[
             account
             for number, account in sorted(accounts.items())

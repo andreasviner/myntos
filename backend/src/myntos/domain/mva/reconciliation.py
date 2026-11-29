@@ -39,6 +39,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.core.clock import as_utc
 from myntos.domain.ledger import service as ledger_service
+from myntos.domain.ledger import vatstatus
 from myntos.domain.ledger.chart import (
     INPUT_VAT_ACCOUNT,
     OUTPUT_VAT_ACCOUNT,
@@ -517,7 +518,8 @@ async def reconcile_term(
     findings: list[Finding] = []
 
     # --- 1. Ledger vs. Melding balance check -----------------------------------------
-    if not company.vat_registered and (utgaaende_konto != ZERO or inngaaende_konto != ZERO):
+    registered_in_termin = vatstatus.was_registered_during(company, termin.start, termin.end)
+    if not registered_in_termin and (utgaaende_konto != ZERO or inngaaende_konto != ZERO):
         findings.append(
             Finding(
                 kode="mva_uten_registrering",
@@ -580,7 +582,7 @@ async def reconcile_term(
         )
 
     # --- 2. Unsettled prior MVA terms & open 2740 balance ----------------------------
-    if company.vat_registered and termin.index > 1:
+    if registered_in_termin and termin.index > 1:
         earliest = await _earliest_posting_date(db, company)
         if earliest is not None:
             closing_year = await mva_service.closing_filings(
@@ -737,7 +739,7 @@ async def reconcile_term(
                 )
 
     # --- 4. Exemption sanity & unbooked Mottatt bills --------------------------------
-    if company.vat_registered and melding is not None:
+    if registered_in_termin and melding is not None:
         exempt_lines = [
             line
             for line in melding.lines

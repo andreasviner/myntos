@@ -83,7 +83,7 @@ from myntos.domain.faktura.totals import (
 )
 from myntos.domain.faktura.vat import VatCategory, category_for
 from myntos.domain.ledger import parties as party_service
-from myntos.domain.ledger import posting
+from myntos.domain.ledger import posting, vatstatus
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.chart import (
     OUTPUT_VAT_ACCOUNT,
@@ -250,21 +250,25 @@ def _chosen_bank_account(document: SalesDocument, company: Company) -> CompanyBa
     return company.primary_bank_account
 
 
-def _snapshot_seller(document: SalesDocument, company: Company) -> None:
+def _snapshot_seller(document: SalesDocument, company: Company, *, on: date | None = None) -> None:
     """Copy the seller's details onto the document.
 
     Called whenever the draft is written — created or changed — and again at
     issue: the draft shows a preview that has to be accurate, and the issued
     document has to reflect the company as it stood at that moment rather than as
-    it stood whenever the draft was started.
+    it stood whenever the draft was started. ``on`` is the delivery date (when
+    the supply happened) or the issue/current date, so a company with
+    ``vat_registered_from`` or ``vat_registered_until`` invoices with VAT only
+    for supplies inside its registration window.
     """
+    effective_date = on or document.delivery_date or document.issue_date or utc_now().date()
     document.seller_name = company.name
     document.seller_orgnr = company.orgnr
     document.seller_address_line = company.address_line
     document.seller_postal_code = company.postal_code
     document.seller_city = company.city
     document.seller_country = company.country
-    document.seller_vat_registered = company.vat_registered
+    document.seller_vat_registered = vatstatus.registered_on(company, effective_date)
     document.seller_in_foretaksregisteret = company.in_foretaksregisteret
     document.seller_organisation_form = company.organisation_form
     # A choice that no longer exists is dropped rather than re-pointed, and a
@@ -577,7 +581,7 @@ async def create_draft(
             db, company=company, bank_account_pk=bank_account_pk
         )
         document.bank_account_id = chosen.id
-    _snapshot_seller(document, company)
+    _snapshot_seller(document, company, on=delivery_date or now)
 
     if chosen_party is not None:
         _snapshot_buyer(document, chosen_party)
@@ -632,7 +636,6 @@ async def update_draft(
             db, company=company, bank_account_pk=bank_account_pk
         )
         document.bank_account_id = chosen.id
-    _snapshot_seller(document, company)
 
     if party_pk is not None:
         party = await party_service.get_party(db, company=company, party_pk=party_pk)
@@ -651,6 +654,7 @@ async def update_draft(
         document.buyer_is_business = buyer_is_business
     if delivery_date is not None:
         document.delivery_date = delivery_date
+    _snapshot_seller(document, company, on=document.delivery_date or today or utc_now().date())
     if delivery_place is not None:
         document.delivery_place = delivery_place
     if due_date is not None:
@@ -1031,8 +1035,8 @@ async def issue(
 
     issue_date = today or utc_now().date()
     # Re-snapshot: the company may have been corrected since the draft started,
-    # and the document has to say what is true when it is issued.
-    _snapshot_seller(document, company)
+    # and the document has to say what is true on the supply / issue date.
+    _snapshot_seller(document, company, on=document.delivery_date or issue_date)
 
     # Lock an exchange rate before compliance runs so foreign-currency invoices
     # automatically use Norges Bank's midkurs on/before issue_date when the user

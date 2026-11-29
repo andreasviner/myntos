@@ -41,7 +41,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       <table class="lines" id="assets-table" hidden>
         <thead>
           <tr>
-            <th>Driftsmiddel</th><th>Saldogruppe</th><th>Konto</th><th>Levert</th>
+            <th>Driftsmiddel</th><th>Saldogruppe</th><th>Regnskapsmetode</th><th>Konto</th><th>Levert</th>
             <th class="num">Kostpris</th><th>Avgang</th><th></th>
           </tr>
         </thead>
@@ -111,6 +111,34 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         <span class="field-hint" id="a-opening-hint"></span>
       </label>
       <label class="field">
+        <span>Regnskapsmessig avskrivningsmetode</span>
+        <select id="a-acct-method">
+          <option value="saldo">Skattemessig saldo (standard)</option>
+          <option value="linear_monthly">Lineær månedlig avskrivning</option>
+        </select>
+        <span class="field-hint">
+          Velg lineær månedlig avskrivning når driftsmidlet skal avskrives jevnt over levetiden i
+          regnskapet (regnskapsloven § 5-3) uavhengig av skattemessig saldogruppe.
+        </span>
+      </label>
+      <div id="a-linear-fields" hidden>
+        <label class="field">
+          <span>Levetid i måneder</span>
+          <input type="number" id="a-life-months" min="1" max="1200" placeholder="60" />
+          <span class="field-hint">For eksempel 36 måneder (3 år) eller 60 måneder (5 år).</span>
+        </label>
+        <label class="field">
+          <span>Utrangeringsverdi (restverdi)</span>
+          <input type="text" id="a-residual" inputmode="decimal" placeholder="0,00" />
+          <span class="field-hint">Forventet verdi ved slutten av levetiden. Standard er 0,00 kr.</span>
+        </label>
+        <label class="field">
+          <span>Startdato for regnskapsmessig avskrivning (valgfritt)</span>
+          <input type="date" id="a-dep-start" />
+          <span class="field-hint">La feltet stå tomt for å starte fra leveringsdatoen.</span>
+        </label>
+      </div>
+      <label class="field">
         <span>Merknad</span>
         <input type="text" id="a-note" maxlength="1000" />
       </label>
@@ -143,6 +171,37 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         <button type="button" class="btn btn-ghost" id="d-cancel">Avbryt</button>
       </div>
       <p class="status" id="disposal-status" hidden></p>
+    </form>
+  </section>
+
+  {/* Nedskrivning på anleggsmiddel (regnskapsloven § 5-3): føres debet 6050 / kredit anleggskonto,
+      og lar skattemessig saldogruppe være urørt. */}
+  <section class="card" id="writedown-card" hidden>
+    <h2 class="card-title" id="writedown-title">Nedskrivning</h2>
+    <p class="card-hint">
+      Ved varig verdifall føres nedskrivning debet konto 6050 og kredit anleggskontoen i journal
+      AVSKR (regnskapsloven § 5-3). Skattemessig saldo endres ikke, og forskjellen vises automatisk
+      under midlertidige forskjeller.
+    </p>
+    <form id="writedown-form" novalidate>
+      <label class="field">
+        <span>Dato for nedskrivning</span>
+        <input type="date" id="w-date" />
+      </label>
+      <label class="field">
+        <span>Nedskrivningsbeløp</span>
+        <input type="text" id="w-amount" inputmode="decimal" placeholder="0,00" />
+        <span class="field-hint">Må være større enn 0 og kan ikke overstige bokført verdi.</span>
+      </label>
+      <label class="field">
+        <span>Årsak til verdifallet (påkrevd)</span>
+        <input type="text" id="w-reason" maxlength="1000" placeholder="Beskriv grunnlaget for nedskrivningen" />
+      </label>
+      <div class="actions">
+        <button type="submit" class="btn btn-primary" id="w-save">Før nedskrivning</button>
+        <button type="button" class="btn btn-ghost" id="w-cancel">Avbryt</button>
+      </div>
+      <p class="status" id="writedown-status" hidden></p>
     </form>
   </section>
 
@@ -218,6 +277,86 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     </p>
     <p class="status" id="plan-status" hidden></p>
     <ul class="history" id="history"></ul>
+  </section>
+
+  {/* Månedlig lineær regnskapsmessig avskrivning (journal AVSKR). */}
+  <section class="card" id="monthly-card" hidden aria-live="polite">
+    <div class="card-head">
+      <div>
+        <h2 class="card-title" id="monthly-title">Månedlig regnskapsmessig avskrivning</h2>
+        <p class="card-hint">
+          Forhåndsvis og før månedlig lineær avskrivning for driftsmidler med metoden «Lineær
+          månedlig avskrivning». Hver måned føres som ett samlet bilag per siste dag i måneden.
+        </p>
+      </div>
+      <label class="month-picker">
+        <span>Måned</span>
+        <select id="m-month"></select>
+      </label>
+    </div>
+    <p class="card-hint" id="monthly-empty" hidden>
+      Ingen driftsmidler har lineær månedlig avskrivning i denne måneden.
+    </p>
+    <div class="table-scroll">
+      <table class="lines" id="monthly-table" hidden>
+        <thead>
+          <tr>
+            <th>Driftsmiddel</th>
+            <th>Kostnad / Anlegg</th>
+            <th class="num">Gjenst. mnd</th>
+            <th class="num">Verdi før</th>
+            <th class="num">Avskrivning</th>
+            <th class="num">Verdi etter</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody id="monthly-rows"></tbody>
+      </table>
+    </div>
+    <p class="card-hint" id="monthly-summary"></p>
+    <div class="actions" id="monthly-actions" hidden>
+      <button type="button" class="btn btn-primary" id="monthly-post" disabled>
+        Før månedlig avskrivning
+      </button>
+    </div>
+    <p class="status" id="monthly-status" hidden></p>
+    <ul class="history" id="monthly-events"></ul>
+  </section>
+
+  {/* Regnskapsmessige og skattemessige forskjeller (midlertidige forskjeller). */}
+  <section class="card" id="diff-card" hidden aria-live="polite">
+    <h2 class="card-title" id="diff-title">Regnskapsmessige og skattemessige forskjeller</h2>
+    <p class="card-hint">
+      Sammenligning mellom bokført regnskapsmessig verdi og skattemessig saldoverdi per 31.12.
+      Positiv forskjell gir grunnlag for utsatt skatt; negativ forskjell gir grunnlag for utsatt
+      skattefordel.
+    </p>
+    <p class="card-hint" id="diff-empty" hidden>Ingen driftsmidler å sammenligne for dette året.</p>
+    <div class="table-scroll">
+      <table class="lines" id="diff-table" hidden>
+        <thead>
+          <tr>
+            <th>Driftsmiddel</th>
+            <th>Gruppe</th>
+            <th>Metode</th>
+            <th class="num">Regnskapsm. verdi</th>
+            <th class="num">Skattem. verdi</th>
+            <th class="num">Midlertidig forskjell</th>
+            <th class="num">Regnsk. avskr.</th>
+            <th class="num">Skattem. avskr.</th>
+            <th class="num">Nedskrivning</th>
+          </tr>
+        </thead>
+        <tbody id="diff-rows"></tbody>
+        <tfoot id="diff-totals"></tfoot>
+      </table>
+    </div>
+    <p class="card-hint" id="diff-tax-summary"></p>
+    <div id="writedown-history-wrap" hidden>
+      <h3 class="sub">Førte nedskrivninger i året</h3>
+      <ul class="history" id="writedown-history"></ul>
+    </div>
+    <p class="status" id="diff-status" hidden></p>
   </section>
 </BaseLayout>
 
@@ -309,6 +448,26 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   .history {
     padding-left: 1.2rem;
   }
+  .history :global(li) {
+    margin: 0.35rem 0;
+  }
+  .history :global(.history-row) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .month-picker {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    font-size: 0.9rem;
+    flex: none;
+  }
+  .lines :global(tfoot td) {
+    font-weight: 700;
+    border-top: 2px solid var(--border, #ddd);
+  }
 </style>
 
 <script>
@@ -317,22 +476,38 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     createFixedAsset,
     deleteFixedAsset,
     disposeFixedAsset,
+    getAssetTemporaryDifferences,
     getDepreciation,
     getFixedAssets,
     listFinancialYears,
+    postAssetWritedown,
     postDepreciation,
+    postMonthlyDepreciation,
+    previewMonthlyDepreciation,
+    reverseAssetWritedown,
     reverseDepreciation,
+    reverseMonthlyDepreciation,
     reviewDepreciation,
     setFixedAssetOpenings,
     undoFixedAssetDisposal,
     updateFixedAsset,
+    type AccountingDepreciationMethod,
     type Company,
     type DepreciationPlan,
     type FixedAsset,
     type FixedAssetInput,
     type FixedAssetRegister,
+    type MonthlyDepreciationPreview,
+    type TemporaryDifferencesReport,
   } from '../lib/api';
   import { normaliseAmount } from '../lib/amount';
+  import {
+    NORWEGIAN_MONTHS,
+    accountingMethodLabel,
+    describeTemporaryDifference,
+    monthName,
+    validateWritedownDraft,
+  } from '../lib/anlegg';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
   import { isoDate, kroner, orgnummer } from '../lib/format';
@@ -342,17 +517,20 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const planStatus = el<HTMLParagraphElement>('#plan-status');
   const postButton = el<HTMLButtonElement>('#post');
 
-  // Grupper med én saldo for hele gruppen, og gruppene som har en verdi per
+  // Grupper med en saldo for hele gruppen, og gruppene som har en verdi per
   // driftsmiddel når det kom fra det gamle programmet.
   const OPENING_GROUPS = ['a', 'b', 'c', 'd', 'j', 'gtk'];
   const OWN_VALUE_GROUPS = ['e', 'f', 'g', 'h', 'i', 'lineaer', 'ikke_avskrivbar'];
 
   let company: Company;
   let year = new Date().getFullYear() - 1;
+  let selectedMonth = new Date().getMonth() + 1;
   let register: FixedAssetRegister | null = null;
   let plan: DepreciationPlan | null = null;
+  let monthlyPreview: MonthlyDepreciationPreview | null = null;
   let editing: FixedAsset | null = null;
   let disposing: FixedAsset | null = null;
+  let writingDown: FixedAsset | null = null;
 
   /** Spurt når det tegnes, aldri tatt vare på: selskapet kan ha byttet. */
   const mayWrite = (): boolean => canInCompany(company, 'ledger:write');
@@ -408,6 +586,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         if (mayWrite()) {
           wrap.append(button('Endre', () => openAssetForm(asset)));
           if (asset.disposed_on === null) {
+            wrap.append(button('Nedskriv', () => openWritedown(asset)));
             wrap.append(button('Registrer avgang', () => openDisposal(asset)));
           } else {
             wrap.append(button('Angre avgang', () => undoDisposal(asset)));
@@ -418,6 +597,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         tr.append(
           cell(asset.description),
           cell(asset.saldogruppe_label),
+          cell(accountingMethodLabel(asset.accounting_depreciation_method, asset.useful_life_months)),
           cell(asset.account_number),
           cell(isoDate(asset.acquired_on)),
           cell(kroner(asset.cost), true),
@@ -458,6 +638,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     el('#a-opening-hint').textContent = brought
       ? `Driftsmidlet ble levert før ${start}, det første året registeret dekker. Oppgi saldoverdien ved inngangen til ${start}.`
       : '';
+    const acctMethod = el<HTMLSelectElement>('#a-acct-method').value as AccountingDepreciationMethod;
+    show(el('#a-linear-fields'), acctMethod === 'linear_monthly');
   }
 
   function openAssetForm(asset: FixedAsset | null): void {
@@ -490,10 +672,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     el<HTMLInputElement>('#a-grant-free').checked = asset !== null && !asset.grant_reduces_cost;
     el<HTMLInputElement>('#a-life').value = asset?.useful_life_years === null || asset === null ? '' : String(asset.useful_life_years);
     el<HTMLInputElement>('#a-opening').value = asset?.opening_value ?? '';
+    el<HTMLSelectElement>('#a-acct-method').value = asset?.accounting_depreciation_method ?? 'saldo';
+    el<HTMLInputElement>('#a-life-months').value =
+      asset?.useful_life_months === null || asset === null ? '' : String(asset.useful_life_months);
+    el<HTMLInputElement>('#a-residual').value =
+      asset !== null && Number(asset.residual_value) !== 0 ? asset.residual_value : '';
+    el<HTMLInputElement>('#a-dep-start').value = asset?.depreciation_start_date ?? '';
     el<HTMLInputElement>('#a-note').value = asset?.note ?? '';
     setStatus(el('#asset-form-status'), '');
     syncAssetForm();
     show(el('#disposal-card'), false);
+    show(el('#writedown-card'), false);
     show(el('#asset-form-card'), true);
     el<HTMLInputElement>('#a-description').focus();
   }
@@ -508,6 +697,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const openingVisible = !el('#a-opening-field').hidden;
     const opening = openingVisible ? normaliseAmount(el<HTMLInputElement>('#a-opening').value) : null;
     if (openingVisible && opening === null) return 'Verdien ved registerets start kan ikke leses.';
+    const acctMethod = el<HTMLSelectElement>('#a-acct-method').value as AccountingDepreciationMethod;
+    const residualRaw = el<HTMLInputElement>('#a-residual').value;
+    const residual = residualRaw.trim() === '' ? '0.00' : normaliseAmount(residualRaw);
+    if (residual === null) return 'Utrangeringsverdien kan ikke leses.';
+    const lifeMonthsRaw = el<HTMLInputElement>('#a-life-months').value.trim();
+    const lifeMonths = lifeMonthsRaw === '' ? null : Number(lifeMonthsRaw);
+    const depStart = el<HTMLInputElement>('#a-dep-start').value || null;
     const life = el<HTMLInputElement>('#a-life').value;
     const building = el<HTMLSelectElement>('#a-building').value;
     return {
@@ -523,6 +719,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       building_id: group === 'j' && building !== '' ? Number(building) : null,
       opening_value: openingVisible ? opening : null,
       useful_life_years: group === 'lineaer' && life !== '' ? Number(life) : null,
+      accounting_depreciation_method: acctMethod,
+      useful_life_months: acctMethod === 'linear_monthly' ? lifeMonths : null,
+      residual_value: acctMethod === 'linear_monthly' ? residual : '0.00',
+      depreciation_start_date: acctMethod === 'linear_monthly' ? depStart : null,
       note: el<HTMLInputElement>('#a-note').value.trim() || null,
     };
   }
@@ -551,6 +751,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   });
   el('#a-group').addEventListener('change', syncAssetForm);
   el('#a-acquired').addEventListener('change', syncAssetForm);
+  el('#a-acct-method').addEventListener('change', syncAssetForm);
   el('#a-cancel').addEventListener('click', () => show(el('#asset-form-card'), false));
   el('#new-asset').addEventListener('click', () => openAssetForm(null));
 
@@ -561,8 +762,58 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     el<HTMLInputElement>('#d-proceeds').value = '';
     setStatus(el('#disposal-status'), '');
     show(el('#asset-form-card'), false);
+    show(el('#writedown-card'), false);
     show(el('#disposal-card'), true);
   }
+
+  function openWritedown(asset: FixedAsset): void {
+    writingDown = asset;
+    el('#writedown-title').textContent = `Nedskrivning for «${asset.description}»`;
+    el<HTMLInputElement>('#w-date').value = `${year}-12-31`;
+    el<HTMLInputElement>('#w-amount').value = '';
+    el<HTMLInputElement>('#w-reason').value = '';
+    setStatus(el('#writedown-status'), '');
+    show(el('#asset-form-card'), false);
+    show(el('#disposal-card'), false);
+    show(el('#writedown-card'), true);
+    el<HTMLInputElement>('#w-amount').focus();
+  }
+
+  el<HTMLFormElement>('#writedown-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (writingDown === null) return;
+    const status = el<HTMLParagraphElement>('#writedown-status');
+    const checked = validateWritedownDraft({
+      eventDate: el<HTMLInputElement>('#w-date').value,
+      amount: el<HTMLInputElement>('#w-amount').value,
+      reason: el<HTMLInputElement>('#w-reason').value,
+    });
+    if (checked.error !== null || checked.amount === null) {
+      setStatus(status, checked.error ?? 'Kontroller feltene for nedskrivningen.');
+      return;
+    }
+    const save = el<HTMLButtonElement>('#w-save');
+    save.disabled = true;
+    postAssetWritedown(company.id, writingDown.id, {
+      event_date: el<HTMLInputElement>('#w-date').value,
+      amount: checked.amount,
+      reason: checked.reason,
+    })
+      .then(async (ev) => {
+        show(el('#writedown-card'), false);
+        setStatus(
+          pageStatus,
+          `Nedskrivning på ${kroner(ev.amount)} for «${ev.asset_description}» er ført med bilag ${ev.voucher_no}.`,
+          'ok',
+        );
+        await reload();
+      })
+      .catch((error: unknown) => setStatus(status, message(error, 'Vi fikk ikke ført nedskrivningen.')))
+      .finally(() => {
+        save.disabled = false;
+      });
+  });
+  el('#w-cancel').addEventListener('click', () => show(el('#writedown-card'), false));
 
   el<HTMLFormElement>('#disposal-form').addEventListener('submit', (event) => {
     event.preventDefault();
@@ -815,7 +1066,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     postDepreciation(company.id, year, chosen, correct)
       .then(async (posted) => {
         setStatus(pageStatus, `Avskrivningene for ${year} er ført med bilag ${posted.voucher_no}.`, 'ok');
-        await refreshPlan();
+        await Promise.all([refreshPlan(), refreshDifferences()]);
       })
       .catch((error: unknown) => {
         setStatus(planStatus, message(error, 'Vi fikk ikke ført avskrivningene.'));
@@ -832,13 +1083,279 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     reverseDepreciation(company.id, year)
       .then(async (posted) => {
         setStatus(pageStatus, `Avskrivningene for ${year} er reversert med bilag ${posted.voucher_no}.`, 'ok');
-        await refreshPlan();
+        await Promise.all([refreshPlan(), refreshDifferences()]);
       })
       .catch((error: unknown) => setStatus(planStatus, message(error, 'Vi fikk ikke reversert avskrivningene.')))
       .finally(() => {
         reverse.disabled = false;
       });
   });
+
+  // --- Månedlig regnskapsmessig avskrivning ------------------------------------
+
+  const monthSelect = el<HTMLSelectElement>('#m-month');
+  fillSelect(
+    monthSelect,
+    NORWEGIAN_MONTHS.map((m): [string, string] => [String(m.month), m.label]),
+  );
+  monthSelect.value = String(selectedMonth);
+
+  function renderMonthly(preview: MonthlyDepreciationPreview): void {
+    monthlyPreview = preview;
+    el('#monthly-title').textContent = `Månedlig regnskapsmessig avskrivning (${monthName(preview.month)} ${preview.year})`;
+    const hasItems = preview.items.length > 0;
+    show(el('#monthly-empty'), !hasItems);
+    show(el('#monthly-table'), hasItems);
+    el('#monthly-rows').replaceChildren(
+      ...preview.items.map((item) => {
+        const tr = document.createElement('tr');
+        tr.append(
+          cell(item.description),
+          cell(`${item.expense_account_number} / ${item.account_number}`),
+          cell(String(item.remaining_months), true),
+          cell(kroner(item.carrying_value_before), true),
+          cell(kroner(item.amount), true),
+          cell(kroner(item.carrying_value_after), true),
+          cell(
+            item.already_posted
+              ? `Ført (bilag ${item.posted_voucher_no ?? ''})`
+              : 'Klar til føring',
+          ),
+        );
+        return tr;
+      }),
+    );
+
+    const toPostCount = preview.items.filter((i) => !i.already_posted).length;
+    const summaryParts: string[] = [];
+    if (toPostCount > 0) {
+      summaryParts.push(
+        `Klar til føring per ${isoDate(preview.voucher_date)}: ${kroner(preview.total_to_post)} (${toPostCount} driftsmidler).`,
+      );
+    }
+    if (Number(preview.total_already_posted) > 0) {
+      summaryParts.push(`Allerede ført for måneden: ${kroner(preview.total_already_posted)}.`);
+    }
+    el('#monthly-summary').textContent = summaryParts.join(' ');
+
+    const postBtn = el<HTMLButtonElement>('#monthly-post');
+    show(el('#monthly-actions'), mayWrite() && hasItems);
+    postBtn.disabled = toPostCount === 0;
+
+    el('#monthly-events').replaceChildren(
+      ...preview.events.map((ev) => {
+        const li = document.createElement('li');
+        const row = document.createElement('div');
+        row.className = 'history-row';
+        const statusText = ev.reversed
+          ? ` (reversert med bilag ${ev.reversal_voucher_no ?? ''})`
+          : '';
+        const text = document.createElement('span');
+        text.textContent =
+          `Bilag ${ev.voucher_no}, ${isoDate(ev.event_date)}: ${ev.asset_description}, ` +
+          `${kroner(ev.amount)}${statusText}`;
+        row.append(text);
+        if (!ev.reversed && mayWrite()) {
+          row.append(
+            button('Reverser', () => {
+              const reason = window.prompt(
+                `Reversere månedlig avskrivning (bilag ${ev.voucher_no})? Oppgi gjerne årsak:`,
+                '',
+              );
+              if (reason === null) return;
+              reverseMonthlyDepreciation(company.id, ev.id, reason.trim() || null)
+                .then(async (res) => {
+                  setStatus(
+                    el('#monthly-status'),
+                    `Avskrivningen er reversert med bilag ${res.reversal.voucher_no}.`,
+                    'ok',
+                  );
+                  await Promise.all([refreshMonthly(), refreshDifferences()]);
+                })
+                .catch((error: unknown) =>
+                  setStatus(
+                    el('#monthly-status'),
+                    message(error, 'Vi fikk ikke reversert den månedlige avskrivningen.'),
+                  ),
+                );
+            }),
+          );
+        }
+        li.append(row);
+        return li;
+      }),
+    );
+  }
+
+  async function refreshMonthly(): Promise<void> {
+    setStatus(el('#monthly-status'), '');
+    try {
+      const preview = await previewMonthlyDepreciation(company.id, year, selectedMonth);
+      renderMonthly(preview);
+      const hasLinear = (register?.assets ?? []).some(
+        (a) => a.accounting_depreciation_method === 'linear_monthly',
+      );
+      show(el('#monthly-card'), hasLinear || preview.events.length > 0);
+    } catch (error: unknown) {
+      setStatus(
+        el('#monthly-status'),
+        message(error, 'Vi fikk ikke hentet forhåndsvisning av månedlig avskrivning.'),
+      );
+    }
+  }
+
+  monthSelect.addEventListener('change', () => {
+    selectedMonth = Number(monthSelect.value);
+    void refreshMonthly();
+  });
+
+  el('#monthly-post').addEventListener('click', () => {
+    if (monthlyPreview === null) return;
+    const postBtn = el<HTMLButtonElement>('#monthly-post');
+    postBtn.disabled = true;
+    setStatus(el('#monthly-status'), '');
+    postMonthlyDepreciation(company.id, year, selectedMonth)
+      .then(async (res) => {
+        setStatus(
+          el('#monthly-status'),
+          res.already_posted
+            ? `Månedlig avskrivning var allerede ført med bilag ${res.voucher_no}.`
+            : `Månedlig avskrivning for ${monthName(res.month)} ${res.year} er ført med bilag ${res.voucher_no} (${kroner(res.total)}).`,
+          'ok',
+        );
+        await Promise.all([refreshMonthly(), refreshDifferences()]);
+      })
+      .catch((error: unknown) => {
+        setStatus(
+          el('#monthly-status'),
+          message(error, 'Vi fikk ikke ført den månedlige avskrivningen.'),
+        );
+        postBtn.disabled = false;
+      });
+  });
+
+  // --- Regnskapsmessige og skattemessige forskjeller ---------------------------
+
+  function renderDifferences(report: TemporaryDifferencesReport): void {
+    el('#diff-title').textContent = `Regnskapsmessige og skattemessige forskjeller ${report.year}`;
+    const hasItems = report.items.length > 0;
+    show(el('#diff-empty'), !hasItems);
+    show(el('#diff-table'), hasItems);
+
+    el('#diff-rows').replaceChildren(
+      ...report.items.map((item) => {
+        const tr = document.createElement('tr');
+        tr.append(
+          cell(item.description),
+          cell(item.saldogruppe),
+          cell(item.accounting_method === 'linear_monthly' ? 'Lineær mnd.' : 'Saldo'),
+          cell(kroner(item.accounting_value), true),
+          cell(kroner(item.tax_value), true),
+          cell(kroner(item.temporary_difference), true),
+          cell(kroner(item.accounting_depreciation_year), true),
+          cell(kroner(item.tax_depreciation_year), true),
+          cell(kroner(item.writedowns_year), true),
+        );
+        return tr;
+      }),
+    );
+
+    if (hasItems) {
+      const footRow = document.createElement('tr');
+      footRow.append(
+        cell('Sum'),
+        cell(''),
+        cell(''),
+        cell(kroner(report.total_accounting_value), true),
+        cell(kroner(report.total_tax_value), true),
+        cell(kroner(report.total_temporary_difference), true),
+        cell(kroner(report.total_accounting_depreciation_year), true),
+        cell(kroner(report.total_tax_depreciation_year), true),
+        cell(kroner(report.total_writedowns_year), true),
+      );
+      el('#diff-totals').replaceChildren(footRow);
+
+      const info = describeTemporaryDifference(report.total_temporary_difference);
+      const taxNote =
+        info.kind === 'none'
+          ? 'Regnskapsmessige og skattemessige verdier stemmer overens.'
+          : `${info.label}: ${kroner(report.total_temporary_difference)}. Beregnet utsatt skatt (22 %): ${kroner(report.estimated_deferred_tax)}.`;
+      const postedNote = report.tax_posted
+        ? ''
+        : ' Skattemessig saldo bygger på årets forslag (ikke ført ennå).';
+      el('#diff-tax-summary').textContent = `${taxNote}${postedNote}`;
+    } else {
+      el('#diff-totals').replaceChildren();
+      el('#diff-tax-summary').textContent = '';
+    }
+
+    show(el('#writedown-history-wrap'), report.writedowns.length > 0);
+    el('#writedown-history').replaceChildren(
+      ...report.writedowns.map((ev) => {
+        const li = document.createElement('li');
+        const row = document.createElement('div');
+        row.className = 'history-row';
+        const reasonPart = ev.reason ? ` (${ev.reason})` : '';
+        const revPart = ev.reversed
+          ? ` [reversert med bilag ${ev.reversal_voucher_no ?? ''}]`
+          : '';
+        const span = document.createElement('span');
+        span.textContent =
+          `Bilag ${ev.voucher_no}, ${isoDate(ev.event_date)}: ${ev.asset_description}, ` +
+          `${kroner(ev.amount)}${reasonPart}${revPart}`;
+        row.append(span);
+        if (!ev.reversed && mayWrite()) {
+          row.append(
+            button('Reverser nedskrivning', () => {
+              const reason = window.prompt(
+                `Oppgi begrunnelse for å reversere nedskrivningen (bilag ${ev.voucher_no}):`,
+                '',
+              );
+              if (reason === null) return;
+              if (reason.trim() === '') {
+                setStatus(
+                  el('#diff-status'),
+                  'Du må oppgi en skriftlig begrunnelse for å reversere nedskrivningen.',
+                );
+                return;
+              }
+              reverseAssetWritedown(company.id, ev.asset_id, ev.id, reason.trim())
+                .then(async (res) => {
+                  setStatus(
+                    el('#diff-status'),
+                    `Nedskrivningen er reversert med bilag ${res.reversal.voucher_no}.`,
+                    'ok',
+                  );
+                  await Promise.all([refreshMonthly(), refreshDifferences()]);
+                })
+                .catch((error: unknown) =>
+                  setStatus(
+                    el('#diff-status'),
+                    message(error, 'Vi fikk ikke reversert nedskrivningen.'),
+                  ),
+                );
+            }),
+          );
+        }
+        li.append(row);
+        return li;
+      }),
+    );
+  }
+
+  async function refreshDifferences(): Promise<void> {
+    setStatus(el('#diff-status'), '');
+    try {
+      const report = await getAssetTemporaryDifferences(company.id, year);
+      renderDifferences(report);
+      show(el('#diff-card'), report.items.length > 0 || report.writedowns.length > 0);
+    } catch (error: unknown) {
+      setStatus(
+        el('#diff-status'),
+        message(error, 'Vi fikk ikke hentet midlertidige forskjeller.'),
+      );
+    }
+  }
 
   // --- Lasting -----------------------------------------------------------------
 
@@ -850,12 +1367,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     renderOpenings(firstYear);
     show(el('#assets-card'), true);
     show(el('#openings-card'), mayWrite() || register.openings.length > 0);
-    await refreshPlan();
+    await Promise.all([refreshPlan(), refreshMonthly(), refreshDifferences()]);
   }
 
   function changeYear(step: number): void {
     year += step;
-    void refreshPlan();
+    void Promise.all([refreshPlan(), refreshMonthly(), refreshDifferences()]);
   }
 
   el('#year-prev').addEventListener('click', () => changeYear(-1));

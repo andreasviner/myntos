@@ -51,8 +51,16 @@ from myntos.domain.anlegg.errors import (
     InvalidOpeningSaldoError,
     RegisterYearClosedError,
 )
-from myntos.domain.anlegg.models import FixedAsset, FixedAssetDepreciation, FixedAssetOpening
+from myntos.domain.anlegg.models import (
+    FixedAsset,
+    FixedAssetAccountingEvent,
+    FixedAssetDepreciation,
+    FixedAssetOpening,
+)
 from myntos.domain.anlegg.rules import (
+    ACCOUNTING_METHOD_LINEAR_MONTHLY,
+    ACCOUNTING_METHOD_SALDO,
+    ACCOUNTING_METHODS,
     BUILDING_GROUPS,
     COLLECTIVE,
     PER_BUILDING,
@@ -92,6 +100,10 @@ class AssetInput:
     building_id: int | None = None
     opening_value: Decimal | None = None
     useful_life_years: int | None = None
+    accounting_depreciation_method: str = ACCOUNTING_METHOD_SALDO
+    useful_life_months: int | None = None
+    residual_value: Decimal = ZERO
+    depreciation_start_date: date | None = None
     note: str | None = None
 
 
@@ -120,6 +132,10 @@ def as_input(asset: FixedAsset) -> AssetInput:
         building_id=asset.building_id,
         opening_value=asset.opening_value,
         useful_life_years=asset.useful_life_years,
+        accounting_depreciation_method=asset.accounting_depreciation_method,
+        useful_life_months=asset.useful_life_months,
+        residual_value=asset.residual_value,
+        depreciation_start_date=asset.depreciation_start_date,
         note=asset.note,
     )
 
@@ -342,6 +358,40 @@ async def _resolve(
             "inngående verdi gjelder bare driftsmidler levert før anleggsregisterets første år"
         )
 
+    method = (data.accounting_depreciation_method or ACCOUNTING_METHOD_SALDO).strip()
+    if method not in ACCOUNTING_METHODS:
+        raise InvalidFixedAssetError(
+            f"ukjent regnskapsmessig avskrivningsmetode {data.accounting_depreciation_method!r}; "
+            "bruk 'saldo' eller 'linear_monthly'"
+        )
+    residual_value = _money(data.residual_value, "utrangeringsverdien")
+    effective_basis = (
+        opening_value
+        if opening_value is not None
+        else (cost - (grant if data.grant_reduces_cost else ZERO))
+    )
+    if residual_value > effective_basis:
+        raise InvalidFixedAssetError(
+            "utrangeringsverdien kan ikke være høyere enn avskrivningsgrunnlaget"
+        )
+    useful_life_months = data.useful_life_months
+    if useful_life_months is not None and not 1 <= useful_life_months <= 1200:
+        raise InvalidFixedAssetError("levetid i måneder må være mellom 1 og 1200")
+    depreciation_start_date = data.depreciation_start_date
+    if depreciation_start_date is not None and depreciation_start_date < acquired_on:
+        raise InvalidFixedAssetError("startdato for avskrivning kan ikke være før leveringsdatoen")
+    if method == ACCOUNTING_METHOD_LINEAR_MONTHLY:
+        if group is Saldogruppe.IKKE_AVSKRIVBAR:
+            raise InvalidFixedAssetError(
+                "ikke-avskrivbare driftsmidler (som tomt eller melkekvote) kan ikke avskrives "
+                "lineært månedlig"
+            )
+        if useful_life_months is None:
+            raise InvalidFixedAssetError(
+                "oppgi levetid i måneder (1 til 1200) for lineær månedlig "
+                "regnskapsmessig avskrivning"
+            )
+
     note = (data.note or "").strip()[:1000] or None
     resolved = AssetInput(
         description=description[:255],
@@ -356,6 +406,10 @@ async def _resolve(
         building_id=building_id,
         opening_value=opening_value,
         useful_life_years=life,
+        accounting_depreciation_method=method,
+        useful_life_months=useful_life_months,
+        residual_value=residual_value,
+        depreciation_start_date=depreciation_start_date,
         note=note,
     )
     return resolved, opening_year
@@ -379,6 +433,10 @@ def _apply(asset: FixedAsset, data: AssetInput, opening_year: int | None) -> Non
     asset.opening_value = data.opening_value
     asset.opening_year = opening_year
     asset.useful_life_years = data.useful_life_years
+    asset.accounting_depreciation_method = data.accounting_depreciation_method
+    asset.useful_life_months = data.useful_life_months
+    asset.residual_value = data.residual_value
+    asset.depreciation_start_date = data.depreciation_start_date
     asset.note = data.note
 
 
@@ -453,6 +511,18 @@ async def delete_asset(db: AsyncSession, *, company: Company, asset_id: int) -> 
         raise InvalidFixedAssetError(
             "bygningen har tekniske installasjoner eller en inngående saldo for saldogruppe j "
             "knyttet til seg. Fjern dem først"
+        )
+    has_events = bool(
+        await db.scalar(
+            select(func.count())
+            .select_from(FixedAssetAccountingEvent)
+            .where(FixedAssetAccountingEvent.asset_id == asset.id)
+        )
+    )
+    if has_events:
+        raise InvalidFixedAssetError(
+            "driftsmidlet har bokførte regnskapsmessige avskrivninger eller nedskrivninger og "
+            "kan ikke slettes. Registrer avgang i stedet"
         )
     await db.delete(asset)
     await db.flush()

@@ -351,6 +351,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             <label class="field" data-field="occurred_on">
               <span>Dato <span class="tag" data-tag hidden></span></span>
               <input type="date" name="occurred_on" id="date-input" required />
+              <span class="field-hint" id="vat-date-hint" hidden></span>
             </label>
             <label class="field" data-field="gross_amount" id="amount-field">
               <span>Beløp inkl. mva <span class="tag" data-tag hidden></span></span>
@@ -1403,6 +1404,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   import { el, setStatus, show } from '../lib/dom';
   import { forwardFilesToInput, mountKiInputs, pastedFiles } from '../lib/kiinput';
   import { netOf } from '../lib/lines';
+  import { isVatActiveOn } from '../lib/oppgjor';
   import {
     AMOUNT_KEY,
     afterDirectionChange,
@@ -2303,7 +2305,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       mark('tax_code');
     }
     if (proposes('occurred_on') && suggestion.occurred_on !== null) {
-      el<HTMLInputElement>('#date-input').value = suggestion.occurred_on;
+      const dateField = el<HTMLInputElement>('#date-input');
+      dateField.value = suggestion.occurred_on;
+      dateField.dispatchEvent(new Event('change'));
       mark('occurred_on');
     }
     // Null when the bilag is in a foreign currency: the ledger is in kroner, and
@@ -3748,6 +3752,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       accountSelect.value = entry.account_number;
     }
     el<HTMLInputElement>('#date-input').value = entry.occurred_on;
+    el<HTMLInputElement>('#date-input').dispatchEvent(new Event('change'));
 
     const amount = form.querySelector<HTMLInputElement>('input[name="gross_amount"]');
     if (amount !== null) amount.value = entry.gross_amount;
@@ -4270,7 +4275,76 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
       fillTaxSelect(taxSelect, catalogue.tax_codes);
 
-      el<HTMLInputElement>('#date-input').value = todayIso();
+      const dateInput = el<HTMLInputElement>('#date-input');
+      const vatDateHint = el<HTMLSpanElement>('#vat-date-hint');
+      let vatCatalogueRequest = 0;
+
+      const refreshVatForDate = async (rawDate: string): Promise<void> => {
+        const effectiveDate = rawDate || todayIso();
+        const active = isVatActiveOn(company, effectiveDate);
+        if (company.vat_registered_from !== null || company.vat_registered_until !== null) {
+          if (!active && (company.vat_registered || company.vat_registered_until !== null)) {
+            vatDateHint.textContent =
+              'Selskapet var ikke mva-registrert på denne datoen, så hele beløpet føres uten mva (kode 0).';
+            vatDateHint.hidden = false;
+          } else if (active && !company.vat_registered && company.vat_registered_until !== null) {
+            vatDateHint.textContent = `Selskapet var mva-registrert på denne datoen (til og med ${isoDate(company.vat_registered_until)}), så mva-koder er tilgjengelige.`;
+            vatDateHint.hidden = false;
+          } else {
+            vatDateHint.textContent = '';
+            vatDateHint.hidden = true;
+          }
+        } else {
+          vatDateHint.textContent = '';
+          vatDateHint.hidden = true;
+        }
+        if (active === catalogue.vat_registered) return;
+        const reqId = ++vatCatalogueRequest;
+        try {
+          const next = await getCompanyCatalogue(company.id, effectiveDate);
+          if (reqId !== vatCatalogueRequest) return;
+          catalogue = next;
+          const prevType = typeSelect.value;
+          const prevTax = taxSelect.value;
+          fillTaxSelect(taxSelect, catalogue.tax_codes);
+          if (prevType !== '') {
+            const chosen = catalogue.types.find((entry) => entry.code === prevType);
+            if (chosen !== undefined) {
+              const allowed = new Set(catalogue.tax_codes.map((c) => c.code));
+              taxSelect.value =
+                prevTax !== '' && allowed.has(prevTax) && touched.has('tax_code')
+                  ? prevTax
+                  : chosen.default_tax_code;
+              narrowTaxSelect(taxSelect, chosen.books_as);
+            } else {
+              fillTypes();
+            }
+          }
+          for (const lineTax of lineList.querySelectorAll<HTMLSelectElement>('.line-tax')) {
+            const prevLineTax = lineTax.value;
+            const row = lineTax.closest<HTMLElement>('.line-item');
+            const lineTypeCode = row?.querySelector<HTMLSelectElement>('.line-type-select')?.value ?? '';
+            const chosen = catalogue.types.find((entry) => entry.code === lineTypeCode);
+            fillTaxSelect(lineTax, catalogue.tax_codes);
+            const allowed = new Set(catalogue.tax_codes.map((c) => c.code));
+            if (prevLineTax !== '' && allowed.has(prevLineTax)) {
+              lineTax.value = prevLineTax;
+            } else if (chosen !== undefined) {
+              lineTax.value = chosen.default_tax_code;
+            }
+            narrowTaxSelect(lineTax, chosen?.books_as ?? null);
+          }
+        } catch {
+          // Behold forrige katalog hvis dato-oppslaget feiler; backend kontrollerer uansett.
+        }
+      };
+
+      dateInput.addEventListener('change', () => {
+        void refreshVatForDate(dateInput.value);
+      });
+
+      dateInput.value = todayIso();
+      void refreshVatForDate(dateInput.value);
       el('#file-hint').textContent =
         `Dra PDF-en hit, eller velg fil. Maks ${fileSize(catalogue.max_attachment_bytes)}.`;
       fillTypes();

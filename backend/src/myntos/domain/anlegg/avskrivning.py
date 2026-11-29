@@ -153,6 +153,7 @@ async def _vouchers(db: AsyncSession, company: Company, year: int | None) -> lis
     query = query.where(
         Journal.company_id == company.id,
         Journal.journal_id == DEPRECIATION_JOURNAL_ID,
+        Transaction.voucher_type == DEPRECIATION_VOUCHER_TYPE,
         Transaction.posted_at.is_not(None),
     )
     if year is not None:
@@ -169,6 +170,7 @@ async def _standing(db: AsyncSession, company: Company, year: int) -> Transactio
         .where(
             Journal.company_id == company.id,
             Journal.journal_id == DEPRECIATION_JOURNAL_ID,
+            Transaction.voucher_type == DEPRECIATION_VOUCHER_TYPE,
             Transaction.financial_year == year,
             Transaction.posted_at.is_not(None),
             Transaction.reverses_transaction_pk.is_(None),
@@ -714,6 +716,7 @@ async def _refuse_if_later_posted(db: AsyncSession, company: Company, year: int)
         .where(
             Journal.company_id == company.id,
             Journal.journal_id == DEPRECIATION_JOURNAL_ID,
+            Transaction.voucher_type == DEPRECIATION_VOUCHER_TYPE,
             Transaction.financial_year > year,
             Transaction.posted_at.is_not(None),
             Transaction.reverses_transaction_pk.is_(None),

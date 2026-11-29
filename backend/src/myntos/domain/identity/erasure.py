@@ -53,13 +53,19 @@ from myntos.aarsregnskap.models import AarsregnskapDraft, AarsregnskapFiling
 from myntos.aksjonaer.models import AksjonaerFiling, ShareClass, ShareEvent
 from myntos.amelding.models import AmeldingReconciliation, AmeldingSubmission
 from myntos.core.clock import utc_now
+from myntos.domain.anlegg.models import FixedAssetAccountingEvent
 from myntos.domain.arsoppgjor.models import FinancialYearEvent
 from myntos.domain.attestering.models import (
     AttesteringRequest,
     AttesteringRule,
     AttesteringStep,
 )
-from myntos.domain.bank.models import BankRule, BankStatementFile, BankStatementLine
+from myntos.domain.bank.models import (
+    BankLineVoucherMatch,
+    BankRule,
+    BankStatementFile,
+    BankStatementLine,
+)
 from myntos.domain.bilag.models import Attachment
 from myntos.domain.data_sharing.models import DataSharingChoice, DataSharingLevel
 from myntos.domain.faktura.models import InvoiceReminder, RecurringInvoice, SalesDocument
@@ -269,6 +275,8 @@ async def is_named_by_records(db: AsyncSession, user_id: int) -> bool:
         # audit trail, and SET NULL on deletion would leave it saying nobody.
         exists().where(BankStatementFile.uploaded_by_user_id == user_id),
         exists().where(BankStatementLine.matched_by_user_id == user_id),
+        exists().where(BankLineVoucherMatch.matched_by_user_id == user_id),
+        exists().where(FixedAssetAccountingEvent.created_by_user_id == user_id),
         exists().where(FinancialYearEvent.user_id == user_id),
         exists().where(PeriodLockEvent.user_id == user_id),
         exists().where(

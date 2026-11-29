@@ -87,6 +87,11 @@ class CompanyResponse(BaseModel):
     # books. Decides the VAT defaults of new entries dated before it; null is
     # "registered for as long as these books go back".
     vat_registered_from: date | None
+    # The last day the company was registered in Merverdiavgiftsregisteret
+    # (inclusive), when it has deregistered or is deregistering. Entries dated
+    # on or before this day keep full VAT codes even after vat_registered is
+    # false; entries after it cannot use VAT codes.
+    vat_registered_until: date | None
     in_foretaksregisteret: bool
     organisation_form: str | None
     # Every account the company is paid into, primary first. A list and not a
@@ -195,6 +200,7 @@ class UpdateCompanyRequest(BaseModel):
     # Sent as null to clear it, which is why the route reads whether the key
     # was present rather than whether it is None.
     vat_registered_from: date | None = None
+    vat_registered_until: date | None = None
     in_foretaksregisteret: bool | None = None
     organisation_form: str | None = Field(default=None, max_length=16)
     ki_enabled: bool | None = None
@@ -212,6 +218,7 @@ def _company_response(company: Company, membership: CompanyMembership) -> Compan
         currency_code=company.currency_code,
         vat_registered=company.vat_registered,
         vat_registered_from=company.vat_registered_from,
+        vat_registered_until=company.vat_registered_until,
         in_foretaksregisteret=company.in_foretaksregisteret,
         organisation_form=company.organisation_form,
         # Sorted here rather than trusted from the relationship: the collection
@@ -659,9 +666,11 @@ async def get_company(context: CurrentCompany) -> CompanyResponse:
     every business), the address, and the facts every invoice has to repeat
     about the seller:
 
-    - ``vat_registered`` and ``vat_registered_from``: whether the company is in
-      Merverdiavgiftsregisteret ("mva-registrert"), and from which day. An
-      unregistered company may not charge VAT on its invoices.
+    - ``vat_registered``, ``vat_registered_from`` and ``vat_registered_until``:
+      whether the company is in Merverdiavgiftsregisteret ("mva-registrert"),
+      from which day, and until which day (inclusive) if deregistered. An
+      unregistered company may not charge VAT on its invoices after
+      ``vat_registered_until``, while entries dated on or before it keep VAT.
     - ``in_foretaksregisteret``: whether every invoice must say
       "Foretaksregisteret" and give the head office address.
     - ``bank_accounts``: every kontonummer the company is paid into, eleven
@@ -719,6 +728,11 @@ async def update_company(
         clear_vat_registered_from=(
             "vat_registered_from" in payload.model_fields_set
             and payload.vat_registered_from is None
+        ),
+        vat_registered_until=payload.vat_registered_until,
+        clear_vat_registered_until=(
+            "vat_registered_until" in payload.model_fields_set
+            and payload.vat_registered_until is None
         ),
     )
     if company.orgnr != was:

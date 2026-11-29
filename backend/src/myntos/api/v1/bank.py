@@ -41,9 +41,11 @@ from myntos.domain.bank.multi_match import (
     SupplierInvoiceAllocation,
 )
 from myntos.domain.bank.rules import MAX_BATCH_APPLY, MAX_PRIORITY, RuleDirection, RuleSuggestion
+from myntos.domain.bank.service import MAX_MULTI_VOUCHER_MATCHES
 from myntos.domain.faktura.payments import PaymentState
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.ledger.cashflow import CASH_FLOW_TYPES, CashFlowDirection
+from myntos.domain.ledger.posting import ZERO
 from myntos.domain.ledger.service import MAX_COMPOSITE_PARTS, CompositePart
 from myntos.domain.leverandor.service import SupplierPaymentState
 
@@ -132,6 +134,31 @@ class RuleSuggestionResponse(BaseModel):
     description: str
 
 
+class MatchedVoucherResponse(BaseModel):
+    """One posted voucher linked to a reconciled bank statement line."""
+
+    voucher_id: int
+    voucher_no: str
+    occurred_on: date
+    description: str
+    amount: Decimal
+    direction: CashFlowDirection
+    reversed: bool = False
+
+
+class UnmatchedBankVoucherResponse(BaseModel):
+    """Standing posted bank voucher available for multi-voucher bank matching."""
+
+    voucher_id: int
+    voucher_no: str
+    occurred_on: date
+    description: str
+    amount: Decimal
+    direction: CashFlowDirection
+    bank_account: str
+    party_name: str | None
+
+
 class LineResponse(BaseModel):
     id: int
     company_id: int
@@ -148,13 +175,15 @@ class LineResponse(BaseModel):
     additional_info: str | None
     voucher_id: int | None
     voucher_no: str | None
-    # "bekreftet" or "opprettet": whether somebody agreed an existing voucher
-    # explains the line, or the voucher was posted from it.
+    # "bekreftet", "opprettet", or "flere_bilag": whether somebody agreed an
+    # existing voucher explains the line, the voucher was posted from it, or
+    # several existing vouchers explain it together.
     match_kind: str | None
     matched_at: datetime | None
-    # Set when the voucher the line was matched to has been reversed since. The
+    # Set when any voucher the line was matched to has been reversed since. The
     # link stays; the page says the line is no longer explained.
     voucher_reversed: bool
+    matched_vouchers: list[MatchedVoucherResponse] = []
     suggestions: list[SuggestionResponse]
     invoice: InvoiceHintResponse | None
     supplier_invoice_suggestions: list[SupplierInvoiceSuggestionResponse] = []
@@ -292,6 +321,10 @@ class ConfirmMatchRequest(BaseModel):
     voucher_id: int
 
 
+class MatchMultipleVouchersRequest(BaseModel):
+    voucher_ids: list[int] = Field(min_length=1, max_length=MAX_MULTI_VOUCHER_MATCHES)
+
+
 class CreateFromLineRequest(BaseModel):
     """What the person adds to a bank line to make it a voucher.
 
@@ -412,6 +445,39 @@ def _line_response(
     rule_suggestion: RuleSuggestion | None = None,
 ) -> LineResponse:
     hint = (invoices or {}).get(line.kid) if line.kid else None
+    rev_set = reversed_vouchers or set()
+    matched_vouchers: list[MatchedVoucherResponse] = []
+    if line.transaction is not None:
+        matched_vouchers.append(
+            MatchedVoucherResponse(
+                voucher_id=line.transaction.id,
+                voucher_no=line.transaction.transaction_id,
+                occurred_on=line.transaction.transaction_date,
+                description=line.transaction.description,
+                amount=line.amount,
+                direction=line.direction,
+                reversed=line.transaction.id in rev_set,
+            )
+        )
+    elif line.voucher_matches:
+        for link in line.voucher_matches:
+            tx = link.transaction
+            movement = bank_service.bank_movement(tx)
+            tx_amount = abs(movement) if movement is not None else ZERO
+            matched_vouchers.append(
+                MatchedVoucherResponse(
+                    voucher_id=tx.id,
+                    voucher_no=tx.transaction_id,
+                    occurred_on=tx.transaction_date,
+                    description=tx.description,
+                    amount=tx_amount,
+                    direction=line.direction,
+                    reversed=tx.id in rev_set,
+                )
+            )
+    any_reversed = (line.transaction_pk is not None and line.transaction_pk in rev_set) or any(
+        link.transaction_pk in rev_set for link in line.voucher_matches
+    )
     return LineResponse(
         id=line.id,
         company_id=line.company_id,
@@ -430,9 +496,8 @@ def _line_response(
         voucher_no=line.transaction.transaction_id if line.transaction is not None else None,
         match_kind=line.match_kind,
         matched_at=line.matched_at,
-        voucher_reversed=(
-            line.transaction_pk is not None and line.transaction_pk in (reversed_vouchers or set())
-        ),
+        voucher_reversed=any_reversed,
+        matched_vouchers=matched_vouchers,
         suggestions=[_suggestion_response(s) for s in suggestions or []],
         invoice=(
             InvoiceHintResponse(
@@ -565,9 +630,9 @@ async def list_lines(
         db, company=context.company, matched=matched, limit=limit, offset=offset
     )
     suggestions = await bank_service.suggest(db, company=context.company, lines=lines)
-    reversed_ = await bank_service.reversed_vouchers(
-        db, [line.transaction_pk for line in lines if line.transaction_pk is not None]
-    )
+    matched_pks = [line.transaction_pk for line in lines if line.transaction_pk is not None]
+    matched_pks.extend(link.transaction_pk for line in lines for link in line.voucher_matches)
+    reversed_ = await bank_service.reversed_vouchers(db, matched_pks)
     invoices = await bank_service.invoices_by_kid(
         db, company=context.company, kids=[line.kid for line in lines if line.kid]
     )
@@ -613,6 +678,89 @@ async def confirm_match(
         company=context.company,
         line_pk=line_id,
         voucher_pk=payload.voucher_id,
+        user_id=user.id,
+    )
+    return _line_response(line)
+
+
+@router.get("/companies/{company_id}/bank/uavstemte-bilag", openapi_extra=KEY_READ)
+async def list_unmatched_bank_vouchers(
+    context: CurrentCompany,
+    db: DbSession,
+    retning: CashFlowDirection | None = None,
+    fra_dato: date | None = None,
+    til_dato: date | None = None,
+    limit: int = Query(default=200, ge=1, le=500),
+) -> list[UnmatchedBankVoucherResponse]:
+    """List standing posted bank vouchers not yet reconciled to any bank line.
+
+    Returns posted, non-reversed vouchers in this company that move money on
+    ``1920`` or any bank-marked account (``is_bank_account``) and are not
+    linked to any bank statement line (neither 1:1 nor via multi-voucher
+    reconciliation). Filter by ``retning`` (``inn`` or ``ut``), ``fra_dato``,
+    and ``til_dato`` to pick vouchers to match with
+    ``POST .../bank/linjer/{line_id}/flere-bilag``. Needs ``ledger:read``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_READ)
+    items = await bank_service.list_unmatched_bank_vouchers(
+        db,
+        company=context.company,
+        direction=retning,
+        from_date=fra_dato,
+        to_date=til_dato,
+        limit=limit,
+    )
+    return [
+        UnmatchedBankVoucherResponse(
+            voucher_id=item.voucher_id,
+            voucher_no=item.voucher_no,
+            occurred_on=item.occurred_on,
+            description=item.description,
+            amount=item.amount,
+            direction=item.direction,
+            bank_account=item.bank_account,
+            party_name=item.party_name,
+        )
+        for item in items
+    ]
+
+
+@router.post(
+    "/companies/{company_id}/bank/linjer/{line_id}/flere-bilag",
+    openapi_extra=key_write("koble banklinje til flere bilag"),
+)
+async def match_multiple_vouchers(
+    line_id: int,
+    payload: MatchMultipleVouchersRequest,
+    context: CurrentCompany,
+    db: DbSession,
+    user: CurrentUser,
+) -> LineResponse:
+    """Reconcile one bank statement line against two or more pre-existing vouchers.
+
+    Links the bank statement line to all selected vouchers in
+    ``bank_line_voucher_match`` without modifying any posted voucher, setting
+    ``match_kind="flere_bilag"``. Use ``DELETE .../bank/linjer/{line_id}/avstemming``
+    to undo the link and return the line and vouchers to unmatched status.
+
+    Validates that every voucher belongs to this company (404
+    ``voucher_not_found``), that at least two distinct standing posted vouchers
+    are selected, that the line is not already reconciled (409
+    ``bank_line_already_matched``), that none of the vouchers are already
+    matched to another bank line (409 ``voucher_already_matched``), that the
+    booking period and financial year are open (409 ``period_locked``,
+    ``closed_financial_year``), that every voucher has a bank-account movement
+    (``1920`` or bank-marked account) in the same direction as the bank line,
+    and that the exact decimal sum of those bank movements equals the bank
+    line's amount to the øre (422 ``bank_match_mismatch``). Needs
+    ``ledger:write``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    line = await bank_service.match_multiple_vouchers(
+        db,
+        company=context.company,
+        line_pk=line_id,
+        voucher_pks=payload.voucher_ids,
         user_id=user.id,
     )
     return _line_response(line)

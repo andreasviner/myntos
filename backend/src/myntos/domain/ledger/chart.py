@@ -194,6 +194,8 @@ DEPRECIATION_JOURNAL_ID = "AVSKR"
 DEPRECIATION_JOURNAL_DESCRIPTION = "Avskrivninger"
 DEPRECIATION_JOURNAL_TYPE = "avskr"
 DEPRECIATION_VOUCHER_TYPE = "avskrivning"
+ACCOUNTING_DEPRECIATION_VOUCHER_TYPE = "regnskapsmessig_avskrivning"
+WRITEDOWN_VOUCHER_TYPE = "nedskrivning"
 
 # A customer paying an issued invoice (myntos.domain.faktura.payments): the bank
 # or cash account debited, 1500 credited, the 1500 line naming the invoice. In
@@ -991,6 +993,13 @@ ANLEGG_ACCOUNTS: tuple[SeedAccount, ...] = (
         AccountType.KOSTNAD,
         "annenDriftskostnad",
         "6004",
+    ),
+    SeedAccount(
+        "6050",
+        "Nedskrivning av varige driftsmidler og immaterielle eiendeler",
+        AccountType.KOSTNAD,
+        "annenDriftskostnad",
+        "6050",
     ),
     SeedAccount(
         "7880",

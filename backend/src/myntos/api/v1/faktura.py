@@ -79,6 +79,7 @@ from myntos.domain.faktura.service import CreditSummary, LineInput
 from myntos.domain.faktura.totals import nok_restatement, totals
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.ledger import parties as party_service
+from myntos.domain.ledger import vatstatus
 from myntos.domain.ledger.chart import TAX_CODES_BY_CODE
 from myntos.domain.ledger.models import Company, PartyType
 from myntos.domain.ledger.posting import ZERO
@@ -1164,7 +1165,7 @@ async def _proposal(text: str, company: Company, *, model: loynd.Model) -> draft
     # A company outside Merverdiavgiftsregisteret may not charge output VAT
     # (merverdiavgiftsloven § 15-14), so the taxable options are not on the menu
     # at all. Making the wrong answer unavailable beats catching it afterwards.
-    allowed = None if company.vat_registered else ("0",)
+    allowed = None if vatstatus.registered_on(company, _oslo_today()) else ("0",)
     return await drafting.draft_invoice(
         text,
         ask=model.complete,
