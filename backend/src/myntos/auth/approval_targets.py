@@ -408,9 +408,7 @@ async def _dividend(db: AsyncSession, company: Company, path: str, pk: int) -> s
 
 
 async def _dividend_payout(db: AsyncSession, company: Company, path: str, pk: int) -> str:
-    payout = await laan_service.get_dividend_payout_row(
-        db, company=company, dividend_payout_id=pk
-    )
+    payout = await laan_service.get_dividend_payout_row(db, company=company, dividend_payout_id=pk)
     return f"Utbytteutbetalingen {_dato(payout.paid_on)} ({_kroner(payout.amount)} kr)"
 
 

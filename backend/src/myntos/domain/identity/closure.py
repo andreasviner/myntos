@@ -614,9 +614,7 @@ async def _delete_books(db: AsyncSession, company_id: int) -> None:
     await db.execute(
         delete(AmeldingReconciliation).where(AmeldingReconciliation.company_id == company_id)
     )
-    await db.execute(
-        delete(AmeldingSubmission).where(AmeldingSubmission.company_id == company_id)
-    )
+    await db.execute(delete(AmeldingSubmission).where(AmeldingSubmission.company_id == company_id))
     await db.execute(delete(PayrollRunLine).where(PayrollRunLine.company_id == company_id))
     await db.execute(delete(PayrollRun).where(PayrollRun.company_id == company_id))
     await db.execute(delete(Employment).where(Employment.company_id == company_id))

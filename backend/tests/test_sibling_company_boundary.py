@@ -2219,9 +2219,7 @@ REQUESTS: dict[tuple[str, str], dict[str, Any]] = {
     (
         "POST",
         f"{_COMPANIES}/utbytte/{{dividend_id}}/utbetalinger/{{dividend_payout_id}}/reverser",
-    ): {
-        "json": {"explanation": "Utbetalingen ble ført med feil beløp."}
-    },
+    ): {"json": {"explanation": "Utbetalingen ble ført med feil beløp."}},
 }
 
 # Path parameters that name an entry in a fixed list in the code, the same for

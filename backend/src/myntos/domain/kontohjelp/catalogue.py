@@ -3349,9 +3349,7 @@ ROUTE_HELP_SPECS: tuple[RouteHelpSpec, ...] = (
         ),
         scenario_ids=("salgsinntekt-faktura", "mva-oppgjor", "forskuddsskatt-as"),
         glossary_ids=("kundefordringer", "leverandorgjeld", "mva-melding"),
-        help_articles=(
-            HelpArticleRef("reports/cash-flow-forecast", "Bruk likviditetsprognosen"),
-        ),
+        help_articles=(HelpArticleRef("reports/cash-flow-forecast", "Bruk likviditetsprognosen"),),
     ),
     RouteHelpSpec(
         route="/oppgjor/",
@@ -3367,9 +3365,7 @@ ROUTE_HELP_SPECS: tuple[RouteHelpSpec, ...] = (
                 "payments/import-payment-settlement",
                 "Importer betalingsoppgjør fra Vipps, Stripe eller Klarna",
             ),
-            HelpArticleRef(
-                "payments/book-daily-cash-z-report", "Bokfør dagsoppgjør (Z-rapport)"
-            ),
+            HelpArticleRef("payments/book-daily-cash-z-report", "Bokfør dagsoppgjør (Z-rapport)"),
         ),
     ),
     RouteHelpSpec(
