@@ -3341,6 +3341,83 @@ ROUTE_HELP_SPECS: tuple[RouteHelpSpec, ...] = (
         ),
     ),
     RouteHelpSpec(
+        route="/likviditet/",
+        page_title="Likviditetsprognose",
+        summary=(
+            "Se forventet kontantstrøm og banksaldo de neste 30 til 180 dagene basert på "
+            "åpne kunde- og leverandørfakturaer, faste fakturaer, mva og lønn."
+        ),
+        scenario_ids=("salgsinntekt-faktura", "mva-oppgjor", "forskuddsskatt-as"),
+        glossary_ids=("kundefordringer", "leverandorgjeld", "mva-melding"),
+        help_articles=(
+            HelpArticleRef("reports/cash-flow-forecast", "Bruk likviditetsprognosen"),
+        ),
+    ),
+    RouteHelpSpec(
+        route="/oppgjor/",
+        page_title="Betalingsoppgjør og dagsoppgjør",
+        summary=(
+            "Importer betalingsoppgjør fra Vipps, Stripe eller Klarna med gebyr- og "
+            "mva-splitt, eller bokfør dagsoppgjør (Z-rapport) med kontroll av kassedifferanse."
+        ),
+        scenario_ids=("salgsinntekt-faktura", "bankgebyr-kortgebyr"),
+        glossary_ids=("mva", "bilag", "bankavstemming"),
+        help_articles=(
+            HelpArticleRef(
+                "payments/import-payment-settlement",
+                "Importer betalingsoppgjør fra Vipps, Stripe eller Klarna",
+            ),
+            HelpArticleRef(
+                "payments/book-daily-cash-z-report", "Bokfør dagsoppgjør (Z-rapport)"
+            ),
+        ),
+    ),
+    RouteHelpSpec(
+        route="/laan/",
+        page_title="Lån og utbytte",
+        summary=(
+            "Registrer banklån og eierlån med annuitets- eller serielånsplan, bokfør "
+            "utbetaling og terminer, og håndter avsatt og utbetalt utbytte for AS (8920/2800)."
+        ),
+        scenario_ids=("lan-avdrag-renter", "utbytte-as", "bankgebyr-kortgebyr"),
+        glossary_ids=("balanse", "resultatregnskap"),
+        help_articles=(
+            HelpArticleRef(
+                "opening-balance-and-year-end/manage-loans-and-dividends",
+                "Registrer lån, nedbetalingsplan og utbytte",
+            ),
+        ),
+    ),
+    RouteHelpSpec(
+        route="/attestering/",
+        page_title="Attestering",
+        summary=(
+            "Sett opp beløps-, leverandør- og avdelingsregler med valgfri to-trinns "
+            "godkjenning og betalingsblokkering for leverandørfakturaer og reiseregninger."
+        ),
+        scenario_ids=("varekjop-innenlands",),
+        glossary_ids=("leverandorgjeld", "bilag"),
+        help_articles=(
+            HelpArticleRef("invoices/set-up-approval-flow", "Sett opp attesteringsflyt"),
+        ),
+    ),
+    RouteHelpSpec(
+        route="/avstemming/",
+        page_title="Avstemming og skatteoppgjør",
+        summary=(
+            "Kontroller bank, kunde- og leverandørreskontro, mva, lønn og skatt på ett sted, "
+            "last ned komplett avstemmingspakke (ZIP) og bokfør forskuddsskatt og skatteoppgjør."
+        ),
+        scenario_ids=("forskuddsskatt-as", "forskuddsskatt-enk", "mva-oppgjor"),
+        glossary_ids=("bankavstemming", "kundefordringer", "leverandorgjeld", "forskuddstrekk"),
+        help_articles=(
+            HelpArticleRef(
+                "opening-balance-and-year-end/reconcile-accounts-and-tax-settlement",
+                "Avstem regnskapet og bokfør forskuddsskatt og skatteoppgjør",
+            ),
+        ),
+    ),
+    RouteHelpSpec(
         route="/konto/",
         page_title="Din konto",
         summary=(

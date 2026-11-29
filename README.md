@@ -17,36 +17,55 @@ books and your identity, and you should be able to read exactly what it does.
 > [DISCLAIMER.md](DISCLAIMER.md) before using the software.
 
 > **Status (`beta 1.4.3+`).** Accounts (including optional TOTP two-factor
-> authentication), companies and per-company access, customers and suppliers,
+> authentication), companies and per-company access (including read-only
+> `revisor` role, multi-client `/klienter/` overview and Altinn client
+> delegations), customers and suppliers (with free Brreg/MVA register warnings),
 > the cash-flow register with its bilag archive, invoicing with EHF sending and
 > opt-in receiving over Peppol (through Ademico Software's access point),
-> customer invoice payment tracking (in full or in part, manually or from bank
-> statements via KID), statutory invoice reminders (`betalingspåminnelse`,
-> `purring`, `inkassovarsel` and `forsinkelsesrente`) and bad-debt write-off
-> (`tap på fordring`, konto 7830), supplier invoices and accounts payable on
-> account 2400 (`leverandørreskontro`), the unified Mottatt inbox (Peppol EHF
-> plus per-company `@myntos.no` e-mail invoice intake with sender verification),
-> monthly accruals (`periodisering`), monthly period locks (`periodelås`) and
-> exportable chronological event log (`hendelseslogg`), statutory accounting
-> reports and PDF/Excel CSV exports (resultatregnskap, balanse, saldobalanse,
-> hovedbok, aged kunde- og leverandørreskontro, and MVA-spesifikasjon), bank
-> import (camt.053), opening balance, fixed-asset register, year-end closing,
-> statutory deadlines with Norwegian public holidays and revocable iCal (`.ics`)
-> calendar feeds, Analyse (figures, charts, background KI categorisation, «Dyp
-> KI-analyse», «KI-revisor» anomaly review, and KI chat with inline charts),
-> the MVA-melding, SAF-T import and export (including full ZIP data export and
-> § 7-5 EEA storage notification letter), skattemelding with
-> næringsspesifikasjon for both aksjeselskap (AS) and enkeltpersonforetak
-> (ENK), aksjeeierbok with Aksjonærregisteroppgaven (RF-1086), and årsregnskap
+> products register (`/produkter/`), quotes and order confirmations (`/tilbud/`),
+> time tracking, projects and 1-click re-invoicing (`/timer/`), recurring
+> invoice templates, partial credit notes, line/document discounts, English
+> PDFs, company logo, foreign-currency invoicing (Norges Bank midkurs, § 5-1-1
+> nr. 6 NOK VAT restatement, Peppol dual TaxTotal, IBAN/BIC, agio/disagio),
+> customer invoice payment tracking (in full, partial, 1-to-many bank matching,
+> `2900` overpayments, credit-note refunds), statutory invoice reminders
+> (`betalingspåminnelse`, `purring`, `inkassovarsel`, `forsinkelsesrente`) and
+> bad-debt write-off (`tap på fordring`, konto 7830), supplier invoices on
+> account 2400 (`leverandørreskontro`) with configurable approval flow and
+> two-person double approval (`/attestering/`), the unified Mottatt inbox
+> (Peppol EHF + per-company `@myntos.no` e-mail intake), travel claims,
+> employee outlays and ENK kjørebok (`/reise/`), payment-service settlements
+> (Vipps/Stripe/Klarna CSV) and daily cash Z-reports (`/oppgjor/`), fixed-salary
+> payroll (`/lonn/`, 2026 forskuddstrekk reform, AGA zones, feriepenger, OTP,
+> electronic Skattekort) and A-melding (`/amelding/`, A02/A03/A07 reconciliation
+> and Sammenstillingsoppgave), loans and AS dividends (`/laan/`), monthly
+> accruals (`periodisering`), monthly period locks (`periodelås`) and exportable
+> chronological event log (`hendelseslogg`), statutory accounting reports,
+> budgets (`/budsjett/`), multi-month cash flow forecast (`/likviditet/`),
+> period/year-end reconciliation center with auditor ZIP and guided
+> forskuddsskatt/skatteoppgjør booking (`/avstemming/`), interactive Kontohjelp
+> and in-app contextual help drawer (`/kontohjelp/`), bank import (camt.053)
+> with bank rules and composite splits, opening balance, fixed-asset register,
+> year-end closing, statutory deadlines with Norwegian public holidays, live
+> Skatteetaten Frister API dates and revocable `.ics` feeds (`/frister/`),
+> Altinn Dialogporten messages and Skatteetaten Krav og betalinger
+> (`/meldinger/`), outbound HMAC-signed webhooks (`/webhooks/`), Analyse
+> (figures, charts, background KI categorisation, «Dyp KI-analyse», «KI-revisor»
+> anomaly review, and KI chat with inline charts), deterministic pre-filing MVA
+> reconciliation and the MVA-melding, SAF-T import and export (including full
+> ZIP repatriation export and § 7-5 EEA storage notification letter),
+> skattemelding with næringsspesifikasjon for AS and ENK (including ENK farm
+> tax cards `jordbrukskonto`, `skogOgToemmerkonto` and `jordbruksfradrag`),
+> aksjeeierbok with Aksjonærregisteroppgaven (RF-1086), and årsregnskap
 > (RR-0002) to Regnskapsregisteret are all built. The AS skattemelding was
 > filed through Altinn in Skatteetaten's test environment (2026-10-22) and is
 > switched on in production; the MVA-melding was first filed from production on
 > 2026-11-02; live Ademico Peppol EHF sending and webhook receiving was
-> verified in production on 2026-11-28; ENK skattemelding, RF-1086, and
-> årsregnskap (RR-0002) are built and validated against official XSDs and
-> awaiting live TT02 smoke verification. Not built yet: payroll and the
-> a-melding, and a direct live bank feed (statements are uploaded as camt.053
-> files). See [docs/ROADMAP.md](docs/ROADMAP.md).
+> verified in production on 2026-11-28; ENK skattemelding, RF-1086, årsregnskap
+> (RR-0002), and payroll/A-melding are built and validated against official
+> schemas and awaiting live TT02/production smoke verification. Not built yet:
+> direct live PSD2 bank feed (statements are uploaded as camt.053 files) and
+> in-app bank bill payment initiation. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Features
 

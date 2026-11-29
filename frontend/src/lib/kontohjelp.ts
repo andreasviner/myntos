@@ -105,6 +105,11 @@ export const APP_PATH_LABELS: Record<string, string> = {
   '/bilag/': 'Se Bilag',
   '/inngaende-balanse/': 'Gå til Inngående balanse',
   '/manuelt-bilag/': 'Før manuelt bilag',
+  '/likviditet/': 'Se Likviditetsprognose',
+  '/oppgjor/': 'Gå til Oppgjør og Z-rapport',
+  '/laan/': 'Gå til Lån og utbytte',
+  '/attestering/': 'Gå til Attestering',
+  '/avstemming/': 'Gå til Avstemming',
   '/kontohjelp/': 'Åpne Kontohjelp',
 };
 
@@ -316,6 +321,36 @@ export const ROUTE_HELP_FALLBACK: Record<string, RouteHelpFallback> = {
     pageTitle: 'Bilag',
     summary: 'Se alle bokførte bilag fra alle journaler og filtrer på konto eller år.',
     suggestedQueries: ['periodisering', 'mva-oppgjør'],
+  },
+  '/likviditet/': {
+    route: '/likviditet/',
+    pageTitle: 'Likviditetsprognose',
+    summary: 'Forventet kontantstrøm og banksaldo de neste 30 til 180 dagene.',
+    suggestedQueries: ['mva-oppgjør', 'forskuddsskatt', 'lønn'],
+  },
+  '/oppgjor/': {
+    route: '/oppgjor/',
+    pageTitle: 'Betalingsoppgjør og dagsoppgjør',
+    summary: 'Importer Vipps/Stripe/Klarna-oppgjør eller bokfør dagsoppgjør (Z-rapport).',
+    suggestedQueries: ['bankgebyr', 'salgsinntekt'],
+  },
+  '/laan/': {
+    route: '/laan/',
+    pageTitle: 'Lån og utbytte',
+    summary: 'Låneregister med nedbetalingsplan, terminbokføring og utbytte for AS (8920/2800).',
+    suggestedQueries: ['lån', 'utbytte', 'bankgebyr'],
+  },
+  '/attestering/': {
+    route: '/attestering/',
+    pageTitle: 'Attestering',
+    summary: 'Godkjenningsflyt med beløpsgrenser, to-trinns attestering og betalingsblokkering.',
+    suggestedQueries: ['varekjøp', 'leverandør'],
+  },
+  '/avstemming/': {
+    route: '/avstemming/',
+    pageTitle: 'Avstemming og skatteoppgjør',
+    summary: 'Kontroller alle nøkkelkonti, eksporter revisorpakke (ZIP) og bokfør skatteoppgjør.',
+    suggestedQueries: ['forskuddsskatt', 'mva-oppgjør', 'bankavstemming'],
   },
   '/inngaende-balanse/': {
     route: '/inngaende-balanse/',
