@@ -2,6 +2,7 @@
 import Logo from '../components/Logo.astro';
 import { guider } from '../data/flytting';
 import { KI_PLANS } from '../data/kiplaner';
+import { helpArticlesForRoute } from '../lib/helpindex';
 import { isIndexable } from '../lib/indexing';
 
 interface Props {
@@ -43,6 +44,8 @@ const canonical = new URL(Astro.url.pathname, Astro.site).href;
 const indexable = isIndexable(Astro.url.pathname);
 /** The header, footer and skip link are bokmål on every page. */
 const chromeLang = lang === 'nb' ? undefined : 'nb';
+/** Hjelpeartiklene som gjelder akkurat denne siden, bygget inn uten ekstra nettverkskall. */
+const pageHelpArticles = helpArticlesForRoute(Astro.url.pathname);
 
 /**
  * The link-preview picture, 1200×630, drawn by `pnpm og-image`. It was the
@@ -237,6 +240,11 @@ const gettingStarted = [
     title: guide.menyTittel,
     blurb: guide.menyTekst,
   })),
+  {
+    href: '/kontohjelp/',
+    title: 'Kontohjelp og ordbok',
+    blurb: 'Finn riktig konto etter NS 4102, mva-kode og forklaring på regnskapsord.',
+  },
 ];
 ---
 
@@ -515,6 +523,18 @@ const gettingStarted = [
                 og «Legg til selskap» ligger nederst i den samme menyen, der de
                 er ett klikk unna uten å ta plassen fra byttet. */}
             <span class="nav-group" data-auth-only="inn">
+              <button
+                type="button"
+                class="help-trigger-btn"
+                data-help-trigger
+                aria-label="Hjelp for denne siden"
+                aria-controls="hjelp-skuff"
+                title="Hjelp for denne siden og Kontohjelp (snarvei: ?)"
+              >
+                <span class="help-trigger-mark" aria-hidden="true">?</span>
+                <span class="help-trigger-text">Hjelp</span>
+              </button>
+
               <a
                 class="icon-btn"
                 href="/organisasjon/"
@@ -621,6 +641,7 @@ const gettingStarted = [
                         KI-planene. Ingen rolle skjuler den: siden er offentlig,
                         og den spør selv hvem som kan administrere abonnement. */}
                     <a class="nav-menu-handling" href="/ki/about/">Om KI og KI-plan</a>
+                    <a class="nav-menu-handling" href="/kontohjelp/">Kontohjelp og ordbok</a>
                     {/* Kontoen er personen, ikke selskapet: innloggingene og
                         slettingen gjelder alle regnskapene på én gang, og hører
                         derfor ikke hjemme på selskapets side. */}
@@ -724,6 +745,7 @@ const gettingStarted = [
           </nav>
           <nav class="footer-col" aria-label="Ressurser">
             <h2>Ressurser</h2>
+            <a href="/kontohjelp/">Kontohjelp og ordbok</a>
             <a href="/kom-i-gang/">Flytt regnskapet hit</a>
             <a href="/kom-i-gang/fiken/">Flytte fra Fiken</a>
             <a href="/kom-i-gang/tripletex/">Flytte fra Tripletex</a>
@@ -763,9 +785,96 @@ const gettingStarted = [
       </div>
     </footer>
 
+    {/* Sidehjelp-skuff: viser hjelpeartiklene for siden du står på og hurtigsøk
+        i «Hvilken konto?» uten at du forlater skjemaet. Åpnes fra «? Hjelp» i
+        toppen eller hurtigtasten ? når du er logget inn. */}
+    <dialog
+      id="hjelp-skuff"
+      class="hjelp-skuff"
+      aria-labelledby="hjelp-skuff-overskrift"
+      lang={chromeLang}
+    >
+      <div class="hjelp-skuff-kropp">
+        <header class="hjelp-skuff-hode">
+          <div>
+            <p class="hjelp-skuff-etikett">Hjelp for denne siden</p>
+            <h2 id="hjelp-skuff-overskrift" class="hjelp-skuff-tittel" data-hjelp-sidetittel>
+              Sidehjelp
+            </h2>
+          </div>
+          <button
+            type="button"
+            class="btn btn-ghost btn-small"
+            data-hjelp-lukk
+            aria-label="Lukk sidehjelp"
+          >
+            Lukk
+          </button>
+        </header>
+
+        <div class="hjelp-skuff-sokboks">
+          <label class="visually-hidden" for="hjelp-skuff-sok">
+            Søk i «Hvilken konto?» og kontoplanen
+          </label>
+          <input
+            type="search"
+            id="hjelp-skuff-sok"
+            class="hjelp-skuff-input"
+            data-hjelp-sok
+            placeholder="Hvilken konto? Søk f.eks. overtidsmat, programvare utland, 7770 …"
+            autocomplete="off"
+          />
+          <div class="hjelp-skuff-forslag" data-hjelp-forslag></div>
+        </div>
+
+        <div class="hjelp-skuff-rull">
+          <section class="hjelp-skuff-seksjon" data-hjelp-oversikt>
+            <p class="hjelp-skuff-oppsummering" data-hjelp-oppsummering></p>
+
+            <div class="hjelp-skuff-gruppe" data-hjelp-sidescenarioer-seksjon hidden>
+              <h3 class="hjelp-seksjon-tittel">Vanlige kontoer her</h3>
+              <div class="hjelp-kort-liste" data-hjelp-sidescenarioer></div>
+            </div>
+
+            <div class="hjelp-skuff-gruppe">
+              <h3 class="hjelp-seksjon-tittel">Hjelpeartikler for denne siden</h3>
+              <div class="hjelp-artikkel-liste" data-hjelp-artikler></div>
+            </div>
+          </section>
+
+          <section class="hjelp-skuff-seksjon" data-hjelp-resultater hidden>
+            <p class="hjelp-skuff-status" data-hjelp-status role="status" aria-live="polite"></p>
+          </section>
+
+          <section class="hjelp-skuff-seksjon" data-hjelp-leser hidden>
+            <button type="button" class="btn btn-ghost btn-small hjelp-tilbake" data-hjelp-tilbake>
+              ← Tilbake til sidehjelp
+            </button>
+            <h3 class="hjelp-leser-tittel" data-hjelp-leser-tittel></h3>
+            <div class="hjelp-leser-innhold" data-hjelp-leser-innhold></div>
+          </section>
+        </div>
+
+        <footer class="hjelp-skuff-bunn">
+          <a class="btn btn-primary btn-small" href="/kontohjelp/">
+            Åpne full Kontohjelp og ordbok →
+          </a>
+          <span class="hjelp-snarvei">Snarvei: <kbd>?</kbd></span>
+        </footer>
+      </div>
+    </dialog>
+
+    <script
+      type="application/json"
+      data-page-help-articles
+      is:inline
+      set:html={JSON.stringify(pageHelpArticles).replace(/</g, '\\u003c')}
+    />
+
     <script>
       import { initNav, initThemeToggle } from '../lib/chrome';
       import { bootstrapHeaderCompany, prefetchCompanies } from '../lib/company';
+      import { initHelpDrawer } from '../lib/helpdrawer';
       import { bootstrapChrome } from '../lib/session';
 
       // First, and before anything is awaited: /companies needs the session
@@ -781,6 +890,7 @@ const gettingStarted = [
       bootstrapHeaderCompany();
       initThemeToggle();
       initNav();
+      initHelpDrawer();
     </script>
   </body>
 </html>
@@ -2795,5 +2905,509 @@ const gettingStarted = [
     overflow: hidden;
     clip-path: inset(50%);
     white-space: nowrap;
+  }
+
+  /* --- Top-bar ? Hjelp trigger and contextual help slide-over drawer --------- */
+
+  .help-trigger-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    height: 2.1rem;
+    padding: 0 0.62rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: transparent;
+    color: var(--muted);
+    font: inherit;
+    font-size: 0.85rem;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    transition:
+      color 120ms ease,
+      border-color 120ms ease,
+      background-color 120ms ease;
+  }
+
+  .help-trigger-btn:hover {
+    color: var(--fg-strong);
+    border-color: var(--border-strong);
+    background: var(--surface-2);
+  }
+
+  .help-trigger-mark {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.15rem;
+    height: 1.15rem;
+    border-radius: var(--radius-pill);
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-size: 0.78rem;
+    font-weight: 750;
+  }
+
+  @media (62rem <= width < 72rem) {
+    .site-header-inner:has([data-approvals]:not([hidden])) .help-trigger-text {
+      display: none;
+    }
+
+    .site-header-inner:has([data-approvals]:not([hidden])) .help-trigger-btn {
+      width: 2.1rem;
+      padding: 0;
+      justify-content: center;
+    }
+  }
+
+  dialog.hjelp-skuff {
+    margin: 0 0 0 auto;
+    padding: 0;
+    width: min(31rem, 100vw);
+    max-width: 100vw;
+    height: 100vh;
+    max-height: 100dvh;
+    border: none;
+    border-left: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--fg);
+    box-shadow: var(--shadow-lifted);
+    overflow: hidden;
+  }
+
+  dialog.hjelp-skuff::backdrop {
+    background: rgb(4 16 13 / 38%);
+    backdrop-filter: blur(2px);
+  }
+
+  dialog.hjelp-skuff[open] {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .hjelp-skuff-kropp {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+  }
+
+  .hjelp-skuff-hode {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 1rem 1.25rem 0.85rem;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-tint);
+  }
+
+  .hjelp-skuff-etikett {
+    margin: 0 0 0.15rem;
+    font-size: 0.76rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--accent);
+  }
+
+  .hjelp-skuff-tittel {
+    margin: 0;
+    font-size: 1.2rem;
+    font-weight: 750;
+  }
+
+  .hjelp-skuff-sokboks {
+    display: grid;
+    gap: 0.5rem;
+    padding: 0.85rem 1.25rem;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface);
+  }
+
+  .hjelp-skuff-input {
+    width: 100%;
+    padding: 0.58rem 0.8rem;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-small);
+    background: var(--bg);
+    color: var(--fg);
+    font: inherit;
+    font-size: 0.92rem;
+  }
+
+  .hjelp-skuff-input:focus {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+    border-color: var(--accent);
+  }
+
+  .hjelp-skuff-forslag {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+  }
+
+  .hjelp-chip {
+    padding: 0.22rem 0.58rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-pill);
+    background: var(--surface-2);
+    color: var(--muted);
+    font: inherit;
+    font-size: 0.8rem;
+    font-weight: 550;
+    cursor: pointer;
+    transition:
+      border-color 120ms ease,
+      color 120ms ease,
+      background-color 120ms ease;
+  }
+
+  .hjelp-chip:hover {
+    border-color: var(--accent-line);
+    color: var(--accent);
+    background: var(--accent-soft);
+  }
+
+  .hjelp-skuff-rull {
+    flex: 1;
+    overflow-y: auto;
+    padding: 1rem 1.25rem 1.5rem;
+    display: grid;
+    align-content: start;
+    gap: 1rem;
+  }
+
+  .hjelp-skuff-seksjon {
+    display: grid;
+    gap: 0.85rem;
+  }
+
+  .hjelp-skuff-oppsummering,
+  .hjelp-skuff-status,
+  .hjelp-tom {
+    margin: 0;
+    font-size: 0.9rem;
+    color: var(--muted);
+  }
+
+  .hjelp-skuff-gruppe {
+    display: grid;
+    gap: 0.55rem;
+  }
+
+  .hjelp-seksjon-tittel {
+    margin: 0.2rem 0 0;
+    font-size: 0.84rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--muted);
+  }
+
+  .hjelp-kort-liste,
+  .hjelp-artikkel-liste {
+    display: grid;
+    gap: 0.6rem;
+  }
+
+  .hjelp-kort {
+    display: grid;
+    gap: 0.4rem;
+    padding: 0.8rem 0.9rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+  }
+
+  .hjelp-kort-topp {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.6rem;
+  }
+
+  .hjelp-kort-tittel {
+    margin: 0;
+    font-size: 0.94rem;
+    font-weight: 700;
+    line-height: 1.25;
+  }
+
+  .hjelp-konto-knapp {
+    flex-shrink: 0;
+    padding: 0.2rem 0.55rem;
+    border: 1px solid var(--accent-line);
+    border-radius: var(--radius-small);
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-family: var(--font-numeric);
+    font-size: 0.86rem;
+    font-weight: 700;
+    cursor: pointer;
+    transition:
+      background-color 120ms ease,
+      color 120ms ease;
+  }
+
+  .hjelp-konto-knapp:hover,
+  .hjelp-konto-knapp[data-copied='true'] {
+    background: var(--accent);
+    color: var(--accent-fg);
+    border-color: var(--accent);
+  }
+
+  .hjelp-konto-navn {
+    margin: -0.15rem 0 0;
+    font-family: var(--font-numeric);
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: var(--accent);
+  }
+
+  .hjelp-kort-tekst,
+  .hjelp-kort-mva {
+    margin: 0;
+    font-size: 0.86rem;
+    line-height: 1.48;
+    color: var(--fg);
+  }
+
+  .hjelp-kort-obs {
+    margin: 0;
+    padding: 0.45rem 0.65rem;
+    border: 1px solid var(--gold);
+    border-radius: var(--radius-small);
+    background: var(--gold-soft);
+    font-size: 0.82rem;
+    color: var(--fg);
+  }
+
+  .hjelp-kort-merker {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+  }
+
+  .hjelp-merke {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.14rem 0.5rem;
+    border-radius: var(--radius-pill);
+    font-size: 0.76rem;
+    font-weight: 600;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--muted);
+  }
+
+  .hjelp-merke-ja {
+    border-color: var(--accent-line);
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+
+  .hjelp-merke-delvis {
+    border-color: var(--gold);
+    background: var(--gold-soft);
+    color: var(--gold);
+  }
+
+  .hjelp-merke-nei {
+    border-color: var(--danger-line);
+    background: var(--danger-bg);
+    color: var(--danger);
+  }
+
+  .hjelp-kort-bunn {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.4rem 0.75rem;
+    margin-top: auto;
+    padding-top: 0.35rem;
+    border-top: 1px solid var(--border);
+    font-size: 0.8rem;
+  }
+
+  .hjelp-kort-lov {
+    color: var(--muted);
+  }
+
+  .hjelp-kort-lenke {
+    font-size: 0.84rem;
+    font-weight: 650;
+    text-decoration: none;
+    white-space: nowrap;
+  }
+
+  .hjelp-kort-lenke:hover {
+    text-decoration: underline;
+  }
+
+  .hjelp-konto-rad {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    padding: 0.55rem 0.7rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+  }
+
+  .hjelp-konto-info {
+    display: grid;
+    min-width: 0;
+  }
+
+  .hjelp-konto-beskrivelse {
+    font-size: 0.88rem;
+    font-weight: 600;
+  }
+
+  .hjelp-konto-klasse {
+    font-size: 0.78rem;
+    color: var(--muted);
+  }
+
+  .hjelp-ord-rad {
+    padding: 0.6rem 0.75rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+    font-size: 0.86rem;
+  }
+
+  .hjelp-ord-rad p {
+    margin: 0.25rem 0 0;
+    color: var(--muted);
+  }
+
+  .hjelp-artikkel-knapp {
+    display: grid;
+    gap: 0.2rem;
+    width: 100%;
+    text-align: left;
+    padding: 0.7rem 0.85rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+    color: var(--fg);
+    font: inherit;
+    cursor: pointer;
+    transition:
+      border-color 120ms ease,
+      background-color 120ms ease;
+  }
+
+  .hjelp-artikkel-knapp:hover {
+    border-color: var(--accent-line);
+    background: var(--surface-2);
+  }
+
+  .hjelp-artikkel-tittel {
+    font-size: 0.9rem;
+    font-weight: 650;
+    color: var(--fg-strong);
+  }
+
+  .hjelp-artikkel-tekst {
+    font-size: 0.82rem;
+    color: var(--muted);
+    line-height: 1.4;
+  }
+
+  .hjelp-tilbake {
+    justify-self: start;
+  }
+
+  .hjelp-leser-tittel {
+    margin: 0;
+    font-size: 1.15rem;
+  }
+
+  .hjelp-leser-innhold {
+    display: grid;
+    gap: 0.65rem;
+    font-size: 0.9rem;
+    line-height: 1.55;
+  }
+
+  .hjelp-leser-innhold p,
+  .hjelp-leser-innhold ul,
+  .hjelp-leser-innhold ol {
+    margin: 0;
+  }
+
+  .hjelp-md-list {
+    padding-left: 1.25rem;
+    display: grid;
+    gap: 0.3rem;
+  }
+
+  .hjelp-md-h1,
+  .hjelp-md-h2,
+  .hjelp-md-h3 {
+    margin: 0.55rem 0 0;
+    font-size: 0.98rem;
+  }
+
+  .hjelp-leser-innhold code {
+    font-family: var(--font-numeric);
+    font-size: 0.84em;
+    padding: 0.08rem 0.32rem;
+    border-radius: 4px;
+    background: var(--surface-2);
+  }
+
+  .hjelp-md-table-wrap {
+    overflow-x: auto;
+  }
+
+  .hjelp-md-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.82rem;
+  }
+
+  .hjelp-md-table th,
+  .hjelp-md-table td {
+    padding: 0.4rem 0.5rem;
+    border-bottom: 1px solid var(--border);
+    text-align: left;
+    vertical-align: top;
+  }
+
+  .hjelp-md-table th {
+    font-weight: 700;
+    color: var(--fg-strong);
+    background: var(--surface-2);
+  }
+
+  .hjelp-skuff-bunn {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.8rem 1.25rem;
+    border-top: 1px solid var(--border);
+    background: var(--bg-tint);
+  }
+
+  .hjelp-snarvei {
+    font-size: 0.8rem;
+    color: var(--muted);
+  }
+
+  .hjelp-snarvei kbd {
+    padding: 0.1rem 0.38rem;
+    border: 1px solid var(--border-strong);
+    border-radius: 5px;
+    background: var(--surface);
+    font-family: var(--font-numeric);
+    font-size: 0.78rem;
   }
 </style>

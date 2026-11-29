@@ -98,6 +98,7 @@ search this folder for the old label.
 | `myntos-lonn` | Fixed-salary payroll (lønn): settings, employees, employments, 2026 Skattekort fetch/manual entry, AGA zones, feriepenger, OTP, immutable LONN runs/reversals, and payslip PDFs |
 | `myntos-amelding` | Monthly A-melding (A02) preview and direct submission to Skatteetaten, A03 feedback/payment KIDs, A07 vs. LONN ledger reconciliation, and annual Sammenstillingsoppgave PDFs |
 | `myntos-kontoplan` | The chart of accounts |
+| `myntos-kontohjelp` | Public and company-aware Kontohjelp («Hvilken konto?»), NS 4102 lookup, Regnskapsordbok and per-page contextual help |
 | `myntos-avdelinger` | Dimensions (avdelinger, prosjekter, driftsgrener) and the result per value |
 | `myntos-landbruk` | The farming add-on: switching it, settlements, subsidies, farm VAT |
 | `myntos-landbruk-arsoppgjor` | The farm's year end: the count of livestock and stock, private uttak, and ENK tax cards (jordbrukskonto, tømmerkonto, jordbruksfradrag) |
@@ -230,7 +231,7 @@ features in the order a person does.
 | Area folder | Pages it explains | Matching skill |
 | --- | --- | --- |
 | `getting-started` | `/registrer/`, `/logg-inn/`, `/bekreft-epost/`, `/glemt-passord/`, `/nytt-passord/`, `/fullfor-registrering/`, `/invitasjon/`, `/nytt-selskap/`, `/kom-i-gang/` | – |
-| `overview` | `/`, `/frister/`, `/meldinger/` | `myntos-selskap`, `myntos-frister`, `myntos-meldinger` |
+| `overview` | `/`, `/frister/`, `/meldinger/`, `/kontohjelp/` | `myntos-selskap`, `myntos-frister`, `myntos-meldinger`, `myntos-kontohjelp` |
 | `payments` | `/kontantstrom/` | `myntos-kontantstrom` |
 | `travel` | `/reise/` | `myntos-reise` |
 | `vouchers` | `/bilag/` | `myntos-bilag` |

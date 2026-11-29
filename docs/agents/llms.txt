@@ -103,6 +103,7 @@ Everything below is one of two kinds, and which you need depends on how you meet
 - [Payroll (lønn): settings, employees, employments, 2026 skattekort fetch and manual entry, AGA zones, feriepenger, OTP, immutable LONN payroll runs and reversals, and payslip PDFs](https://myntos.no/llms/skills/myntos-lonn.md)
 - [A-melding (A02/A03/A07) and annual Sammenstillingsoppgave: monthly preview and direct submission via Altinn 3 systembruker, A03 KID/payment deadlines, A07 vs. LONN ledger reconciliation, and annual employee summary PDFs](https://myntos.no/llms/skills/myntos-amelding.md)
 - [The chart of accounts](https://myntos.no/llms/skills/myntos-kontoplan.md)
+- [Kontohjelp («Hvilken konto?»), NS 4102 lookup, Regnskapsordbok and contextual page help (public and company-aware)](https://myntos.no/llms/skills/myntos-kontohjelp.md)
 - [Avdelinger, prosjekter and driftsgrener, and the result per each](https://myntos.no/llms/skills/myntos-avdelinger.md)
 - [Farming: the landbruk add-on, settlements from Tine and Nortura, subsidies, farm VAT](https://myntos.no/llms/skills/myntos-landbruk.md)
 - [Farming at year end: the count of livestock, feed and grain, private uttak, and ENK tax cards (jordbrukskonto, tømmerkonto, jordbruksfradrag)](https://myntos.no/llms/skills/myntos-landbruk-arsoppgjor.md)
@@ -140,6 +141,7 @@ You have no access to the books here and must not ask for a password or a key. I
 - [See your deadlines](https://myntos.no/llms/help/overview/see-your-deadlines.md)
 - [Subscribe to deadlines in your calendar (.ics)](https://myntos.no/llms/help/overview/subscribe-to-deadlines-calendar.md)
 - [Switch to another company](https://myntos.no/llms/help/overview/switch-company.md)
+- [Use Kontohjelp, the accounting glossary and contextual page help](https://myntos.no/llms/help/overview/use-kontohjelp-and-context-help.md)
 
 ### Betaling: payments, receipts and corrections
 

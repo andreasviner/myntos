@@ -1098,6 +1098,219 @@ LONN_ACCOUNTS: tuple[SeedAccount, ...] = (
 
 LONN_ACCOUNTS_BY_NUMBER: dict[str, SeedAccount] = {a.number: a for a in LONN_ACCOUNTS}
 
+# --- Common NS 4102 accounts referenced by Kontohjelp and /kontoplan/ ------------
+#
+# Never seeded into a brand-new company (STANDARD_ACCOUNTS stays minimal so the
+# starter chart does not overwhelm a small business), yet well-known NS 4102
+# numbers that Norwegian companies regularly add on /kontoplan/ and look up in
+# Kontohjelp (dividend 8920/2800, advance corporate tax 2540, representation
+# 7350/7360, employee gifts 5900, overtime meals 5910, freight 6100, leasing
+# 6400/6440, courses 6860, postage 6940, non-deductible fines 7798, etc.).
+# Keeping them in KNOWN_ACCOUNTS gives both Kontohjelp and kontoplan.default_grouping
+# the exact Skatteetaten 2025-2026 grouping pair without altering any seeded chart.
+EXTENDED_NS4102_ACCOUNTS: tuple[SeedAccount, ...] = (
+    SeedAccount(
+        "1280",
+        "Kontormaskiner o.l. (saldogruppe a)",
+        AccountType.EIENDEL,
+        "balanseverdiForAnleggsmiddel",
+        "1280",
+    ),
+    SeedAccount(
+        "2540",
+        "Forskuddsskatt (AS)",
+        AccountType.GJELD,
+        "kortsiktigGjeld",
+        "2500",
+    ),
+    SeedAccount(
+        "2800",
+        "Avsatt utbytte",
+        AccountType.GJELD,
+        "kortsiktigGjeld",
+        "2800",
+    ),
+    SeedAccount(
+        "5900",
+        "Gaver til ansatte",
+        AccountType.KOSTNAD,
+        "loennskostnad",
+        "5900",
+    ),
+    SeedAccount(
+        "5910",
+        "Kantinekostnad og overtidsmat",
+        AccountType.KOSTNAD,
+        "loennskostnad",
+        "5900",
+    ),
+    SeedAccount(
+        "5920",
+        "Yrkesskadeforsikring og personalforsikring",
+        AccountType.KOSTNAD,
+        "loennskostnad",
+        "5900",
+    ),
+    SeedAccount(
+        "6100",
+        "Frakt og transportkostnad ved salg",
+        AccountType.KOSTNAD,
+        "annenDriftskostnad",
+        "6100",
+    ),
+    SeedAccount(
+        "6390",
+        "Renhold, renovasjon og andre lokalekostnader",
+        AccountType.KOSTNAD,
+        "annenDriftskostnad",
+        "6395",
+    ),
+    SeedAccount(
+        "6400",
+        "Leie av maskiner, inventar og utstyr",
+        AccountType.KOSTNAD,
+        "annenDriftskostnad",
+        "6400",
+    ),
+    SeedAccount(
+        "6440",
+        "Leasing og langtidsleie av bil",
+        AccountType.KOSTNAD,
+        "annenDriftskostnad",
+        "6440",
+    ),
+    SeedAccount(
+        "6540",
+        "Inventar, ikke aktivert (under 30 000 kr)",
+        AccountType.KOSTNAD,
+        "annenDriftskostnad",
+        "6500",
+    ),
+    SeedAccount(
+        "6551",
+        "Datautstyr og PC, ikke aktivert (under 30 000 kr)",
+        AccountType.KOSTNAD,
+        "annenDriftskostnad",
+        "6500",
+    ),
+    SeedAccount(
+        "6600",
+        "Reparasjon og vedlikehold av bygninger",
+        AccountType.KOSTNAD,
+        "annenDriftskostnad",
+        "6600",
+    ),
+    SeedAccount(
+        "6620",
+        "Reparasjon og vedlikehold av utstyr",
+        AccountType.KOSTNAD,
+        "annenDriftskostnad",
+        "6695",
+    ),
+    SeedAccount(
+        "6720",
+        "Honorar for økonomisk og juridisk bistand (advokat)",
+        AccountType.KOSTNAD,
+        "annenDriftskostnad",
+        "6700",
+    ),
+    SeedAccount(
+        "6840",
+        "Aviser, tidsskrifter og faglitteratur",
+        AccountType.KOSTNAD,
+        "annenDriftskostnad",
+        "6995",
+    ),
+    SeedAccount(
+        "6860",
+        "Møte, kurs og oppdatering",
+        AccountType.KOSTNAD,
+        "annenDriftskostnad",
+        "7700",
+    ),
+    SeedAccount(
+        "6940",
+        "Porto",
+        AccountType.KOSTNAD,
+        "annenDriftskostnad",
+        "6995",
+    ),
+    SeedAccount(
+        "7020",
+        "Vedlikehold av bil",
+        AccountType.KOSTNAD,
+        "annenDriftskostnad",
+        "7020",
+    ),
+    SeedAccount(
+        "7040",
+        "Forsikring og trafikkforsikringsavgift bil",
+        AccountType.KOSTNAD,
+        "annenDriftskostnad",
+        "7040",
+    ),
+    SeedAccount(
+        "7350",
+        "Representasjon, fradragsberettiget",
+        AccountType.KOSTNAD,
+        "annenDriftskostnad",
+        "7350",
+    ),
+    SeedAccount(
+        "7360",
+        "Representasjon, ikke fradragsberettiget",
+        AccountType.KOSTNAD,
+        "annenDriftskostnad",
+        "7370",
+    ),
+    SeedAccount(
+        "7400",
+        "Kontingenter, fradragsberettiget",
+        AccountType.KOSTNAD,
+        "annenDriftskostnad",
+        "7400",
+    ),
+    SeedAccount(
+        "7410",
+        "Kontingenter, ikke fradragsberettiget",
+        AccountType.KOSTNAD,
+        "annenDriftskostnad",
+        "7490",
+    ),
+    SeedAccount(
+        "7420",
+        "Gaver, fradragsberettiget",
+        AccountType.KOSTNAD,
+        "annenDriftskostnad",
+        "7420",
+    ),
+    SeedAccount(
+        "7430",
+        "Gaver, ikke fradragsberettiget",
+        AccountType.KOSTNAD,
+        "annenDriftskostnad",
+        "7440",
+    ),
+    SeedAccount(
+        "7798",
+        "Annen kostnad, ikke fradragsberettiget",
+        AccountType.KOSTNAD,
+        "annenDriftskostnad",
+        "7700",
+    ),
+    SeedAccount(
+        "8920",
+        "Avsatt utbytte",
+        AccountType.KOSTNAD,
+        "resultatDisponeringForSAF-T",
+        "8800",
+    ),
+)
+
+EXTENDED_NS4102_ACCOUNTS_BY_NUMBER: dict[str, SeedAccount] = {
+    a.number: a for a in EXTENDED_NS4102_ACCOUNTS
+}
+
 #: Every account Myntos itself knows how to create: the starter chart, and the
 #: add-ons'. What :func:`myntos.domain.ledger.kontoplan.ensure_seeded_account`
 #: and the catalogue check read, so a category can point at an add-on account,
@@ -1112,6 +1325,7 @@ KNOWN_ACCOUNTS: dict[str, SeedAccount] = (
     | PERIODISERING_ACCOUNTS_BY_NUMBER
     | REISE_ACCOUNTS_BY_NUMBER
     | LONN_ACCOUNTS_BY_NUMBER
+    | EXTENDED_NS4102_ACCOUNTS_BY_NUMBER
 )
 
 # Internal code == standard code. Keeping them equal costs nothing and removes

@@ -33,6 +33,7 @@ export const PUBLIC_PAGES: readonly string[] = [
   '/ki/about/',
   '/datadeling/',
   '/kom-i-gang/',
+  '/kontohjelp/',
   '/sammenlign/',
   '/personvern/',
   '/vilkar/',

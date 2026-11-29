@@ -28,6 +28,7 @@ from myntos.api.v1 import (
     integration_keys,
     ki,
     klienter,
+    kontohjelp,
     kontoplan,
     landbruk,
     landbruk_arsoppgjor,
@@ -111,6 +112,7 @@ api_router.include_router(periodisering.router)
 api_router.include_router(reise.router)
 api_router.include_router(anlegg.router)
 api_router.include_router(kontoplan.router)
+api_router.include_router(kontohjelp.router)
 api_router.include_router(dimensjoner.router)
 api_router.include_router(landbruk.router)
 api_router.include_router(landbruk_arsoppgjor.router)

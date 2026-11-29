@@ -669,6 +669,14 @@ to every feature from now on, not only to this phase.
       HTTPS endpoints, Fernet-encrypted `whsec_...` signing secrets shown once
       on create/rotate, HMAC-SHA256 signed non-PII event payloads, test-ping
       and delivery history, admin/owner-only (closed to API keys)
+- [x] Interactive Kontohjelp, Regnskapsordbok and in-app contextual help drawer
+      (built 2026-11-29, zero DB migrations; `domain/kontohjelp/`,
+      `api/v1/kontohjelp.py`, `/kontohjelp/`, `? Hjelp` drawer in
+      `BaseLayout.astro`, skill `myntos-kontohjelp`, FEATURES.md #55): public
+      and company-aware NS 4102 «Hvilken konto?» search (63 scenarios, 40
+      glossary terms, live kontoplan + AS/ENK + MVA enrichment) and per-route
+      in-drawer help article reader over `/llms/help/...` with keyboard
+      shortcut `?`
 - [ ] Developers: sandbox companies, a developer page
 
 ## Phase A: Analyse

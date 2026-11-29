@@ -1,0 +1,1332 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import { ALL_HELP_ARTICLES } from '../lib/helpindex';
+import {
+  OFFLINE_GLOSSARY,
+  OFFLINE_SCENARIOS,
+  appPathLabel,
+  appliesToLabel,
+  taxDeductibleLabel,
+} from '../lib/kontohjelp';
+
+/**
+ * Offentlig og indekserbar side for Kontohjelp («Hvilken konto?»), NS 4102,
+ * regnskapsordbok og hjelpeartikler.
+ *
+ * Siden forhåndsrendrer utvalgte bokføringssituasjoner, kontoklasser og
+ * ordbokoppslag i statisk HTML slik at søkemotorer og besøkende uten JS får
+ * fullverdig innhold. Når skriptet starter, henter det hele katalogen fra
+ * `/api/v1/kontohjelp` (eller `/api/v1/companies/{id}/kontohjelp` når brukeren
+ * er innlogget og velger selskapstilpasset visning).
+ */
+
+const articleCount = ALL_HELP_ARTICLES.length;
+
+const faqSchema = [
+  {
+    '@type': 'FAQPage',
+    mainEntity: OFFLINE_SCENARIOS.slice(0, 6).map((scenario) => ({
+      '@type': 'Question',
+      name: `Hvilken konto fører jeg ${scenario.title.toLowerCase()} på?`,
+      acceptedAnswer: {
+        '@type': 'Answer',
+        text: `Anbefalt konto er ${scenario.recommended_account} (${scenario.recommended_account_name}). ${scenario.summary} ${scenario.vat_rule}`,
+      },
+    })),
+  },
+];
+
+const quickExamples = [
+  'programvare utland',
+  'overtidsmat',
+  'representasjon',
+  'hjemmekontor',
+  'pc under 30 000',
+  'utbytte',
+  'kjørebok',
+  '7770',
+];
+
+const accountClasses = [
+  { digit: '1', label: 'Klasse 1: Eiendeler', hint: 'Bank (1920), kundefordringer (1500), driftsmidler (1250/1280), forskuddsbetalte kostnader (1700)' },
+  { digit: '2', label: 'Klasse 2: Egenkapital og gjeld', hint: 'Aksjekapital (2000), privatkonto (2060), lån (2220), leverandørgjeld (2400), mva (2700/2710/2740)' },
+  { digit: '3', label: 'Klasse 3: Salgs- og driftsinntekter', hint: 'Salg 25 % (3000), 15 % (3010), 12 % (3020), utenfor mva (3100), eksport (3120)' },
+  { digit: '4', label: 'Klasse 4: Varekostnad', hint: 'Varekjøp for videresalg og innsatsvarer i produksjon (4000)' },
+  { digit: '5', label: 'Klasse 5: Lønnskostnad', hint: 'Fastlønn (5000), feriepenger (5020), AGA (5400), gaver/overtidsmat (5900/5910), OTP (5940)' },
+  { digit: '6', label: 'Klasse 6: Annen driftskostnad', hint: 'Avskrivning (6000–6020), husleie (6300), strøm (6340), utstyr (6500), IT/programvare (6810), telefon (6900)' },
+  { digit: '7', label: 'Klasse 7: Annen driftskostnad', hint: 'Bil (7000/7080), reise/diett (7100–7160), markedsføring (7320), representasjon (7360), forsikring (7500), bankgebyr (7770)' },
+  { digit: '8', label: 'Klasse 8: Finans og skatt', hint: 'Renteinntekt (8050), valutagevinst/-tap (8060/8160), rentekostnad (8150), skatt (8300), utbytte (8920)' },
+];
+---
+
+<BaseLayout
+  title="Kontohjelp (NS 4102): hvilken konto og regnskapsordbok | Myntos"
+  description="Søk i «Hvilken konto?» etter NS 4102, mva-regler og skattefradrag for AS og ENK, slå opp i regnskapsordboken og les alle hjelpeartikler i Myntos."
+  width="wide"
+  schema={faqSchema}
+>
+  <div id="kontohjelp-rot" class="kh-page">
+    <header class="kh-head">
+      <p class="pill">Kontohjelp og oppslagsverk</p>
+      <h1>Kontohjelp og regnskapsordbok</h1>
+      <p class="lead">
+        Lurer du på hvilken konto eller mva-kode du skal bruke? Søk på vanlige norske
+        regnskapsbilag, slå opp i kontoplanen (NS 4102), les forklaringer på regnskapsord eller
+        finn rett steg-for-steg-artikkel for Myntos.
+      </p>
+    </header>
+
+    {/* Selskapstilpasning: vises bare for innloggede med et aktivt selskap. */}
+    <section class="card kh-company-bar" id="kh-company-bar" hidden aria-live="polite">
+      <div class="kh-company-info">
+        <strong id="kh-company-name"></strong>
+        <div class="kh-company-badges" id="kh-company-badges"></div>
+      </div>
+      <label class="kh-toggle">
+        <input type="checkbox" id="kh-company-toggle" checked />
+        <span>Tilpass til min kontoplan, selskapsform og mva-status</span>
+      </label>
+    </section>
+
+    {/* Søkefelt og raske eksempler */}
+    <section class="card kh-search-card" aria-label="Søk i Kontohjelp">
+      <div class="kh-search-row">
+        <label class="visually-hidden" for="kh-sok">Søk etter kostnad, kontonummer eller regnskapsbegrep</label>
+        <input
+          type="search"
+          id="kh-sok"
+          class="kh-search-input"
+          placeholder="Søk f.eks. overtidsmat, programvare utland, hjemmekontor, 7770, periodisering …"
+          autocomplete="off"
+        />
+        <button type="button" id="kh-nullstill" class="btn btn-ghost btn-small" hidden>
+          Nullstill
+        </button>
+      </div>
+
+      <div class="kh-chips-row">
+        <span class="kh-chips-label">Vanlige søk:</span>
+        <div class="kh-chips" id="kh-eksempler">
+          {
+            quickExamples.map((example) => (
+              <button type="button" class="hjelp-chip" data-kh-example={example}>
+                {example}
+              </button>
+            ))
+          }
+        </div>
+      </div>
+
+      {/* Offentlig filter for AS/ENK når man ikke er låst til et aktivt selskap */}
+      <div class="kh-form-filter" id="kh-form-filter">
+        <span class="kh-chips-label">Selskapsform:</span>
+        <div class="kh-segmented" role="group" aria-label="Filtrer på selskapsform">
+          <button type="button" class="kh-seg-btn" data-kh-form="" aria-pressed="true">Alle</button>
+          <button type="button" class="kh-seg-btn" data-kh-form="AS" aria-pressed="false">AS</button>
+          <button type="button" class="kh-seg-btn" data-kh-form="ENK" aria-pressed="false">ENK</button>
+        </div>
+      </div>
+    </section>
+
+    {/* Faner */}
+    <div class="kh-tabs" role="tablist" aria-label="Seksjoner i Kontohjelp">
+      <button
+        type="button"
+        role="tab"
+        id="kh-tab-scenario"
+        class="kh-tab"
+        data-kh-tab="scenario"
+        aria-selected="true"
+        aria-controls="kh-panel-scenario"
+      >
+        Hvilken konto? <span class="kh-tab-count" id="kh-count-scenario"></span>
+      </button>
+      <button
+        type="button"
+        role="tab"
+        id="kh-tab-konto"
+        class="kh-tab"
+        data-kh-tab="konto"
+        aria-selected="false"
+        aria-controls="kh-panel-konto"
+      >
+        Kontoplan (NS 4102) <span class="kh-tab-count" id="kh-count-konto"></span>
+      </button>
+      <button
+        type="button"
+        role="tab"
+        id="kh-tab-ordbok"
+        class="kh-tab"
+        data-kh-tab="ordbok"
+        aria-selected="false"
+        aria-controls="kh-panel-ordbok"
+      >
+        Regnskapsordbok <span class="kh-tab-count" id="kh-count-ordbok"></span>
+      </button>
+      <button
+        type="button"
+        role="tab"
+        id="kh-tab-artikler"
+        class="kh-tab"
+        data-kh-tab="artikler"
+        aria-selected="false"
+        aria-controls="kh-panel-artikler"
+      >
+        Hjelpeartikler <span class="kh-tab-count" id="kh-count-artikler">{articleCount}</span>
+      </button>
+    </div>
+
+    <p class="kh-status" id="kh-status" role="status" aria-live="polite"></p>
+
+    {/* Fane 1: Hvilken konto? (forhåndsrendret med nøkkelscenarioer for SEO) */}
+    <section
+      id="kh-panel-scenario"
+      role="tabpanel"
+      aria-labelledby="kh-tab-scenario"
+      class="kh-panel"
+    >
+      <div class="kh-scenario-grid" id="kh-scenario-liste">
+        {
+          OFFLINE_SCENARIOS.map((scenario) => (
+            <article class="card kh-scenario-card">
+              <div class="kh-scenario-top">
+                <h2 class="kh-scenario-title">{scenario.title}</h2>
+                <button
+                  type="button"
+                  class="hjelp-konto-knapp"
+                  data-copy-konto={scenario.recommended_account}
+                  title={`Kopier kontonummer ${scenario.recommended_account}`}
+                >
+                  {scenario.recommended_account}
+                </button>
+              </div>
+              <p class="kh-scenario-account">
+                {scenario.recommended_account} {scenario.recommended_account_name}
+              </p>
+              <p class="kh-scenario-summary">{scenario.summary}</p>
+              <p class="kh-scenario-vat">
+                <strong>MVA:</strong> {scenario.vat_rule}
+              </p>
+              <div class="hjelp-kort-merker">
+                <span class={`hjelp-merke hjelp-merke-${scenario.tax_deductible}`}>
+                  {taxDeductibleLabel(scenario.tax_deductible)}
+                </span>
+                <span class="hjelp-merke hjelp-merke-form">
+                  {appliesToLabel(scenario.applies_to)}
+                </span>
+              </div>
+              <div class="hjelp-kort-bunn">
+                <span class="hjelp-kort-lov">{scenario.legal_ref}</span>
+                <a class="hjelp-kort-lenke" href={scenario.app_path}>
+                  {appPathLabel(scenario.app_path)} →
+                </a>
+              </div>
+            </article>
+          ))
+        }
+      </div>
+    </section>
+
+    {/* Fane 2: Kontoplan (NS 4102) */}
+    <section
+      id="kh-panel-konto"
+      role="tabpanel"
+      aria-labelledby="kh-tab-konto"
+      class="kh-panel"
+      hidden
+    >
+      <div class="kh-class-filter" id="kh-class-filter" role="group" aria-label="Filtrer på kontoklasse">
+        <button type="button" class="kh-seg-btn" data-kh-class="" aria-pressed="true">Alle klasser</button>
+        <button type="button" class="kh-seg-btn" data-kh-class="1" aria-pressed="false">1 Eiendeler</button>
+        <button type="button" class="kh-seg-btn" data-kh-class="2" aria-pressed="false">2 EK/gjeld</button>
+        <button type="button" class="kh-seg-btn" data-kh-class="3" aria-pressed="false">3 Inntekt</button>
+        <button type="button" class="kh-seg-btn" data-kh-class="4" aria-pressed="false">4 Varer</button>
+        <button type="button" class="kh-seg-btn" data-kh-class="5" aria-pressed="false">5 Lønn</button>
+        <button type="button" class="kh-seg-btn" data-kh-class="6" aria-pressed="false">6 Drift</button>
+        <button type="button" class="kh-seg-btn" data-kh-class="7" aria-pressed="false">7 Drift</button>
+        <button type="button" class="kh-seg-btn" data-kh-class="8" aria-pressed="false">8 Finans</button>
+      </div>
+      <div class="kh-account-list" id="kh-konto-liste"></div>
+    </section>
+
+    {/* Fane 3: Regnskapsordbok */}
+    <section
+      id="kh-panel-ordbok"
+      role="tabpanel"
+      aria-labelledby="kh-tab-ordbok"
+      class="kh-panel"
+      hidden
+    >
+      <div class="kh-glossary-grid" id="kh-ordbok-liste">
+        {
+          OFFLINE_GLOSSARY.map((term) => (
+            <article class="card kh-glossary-card">
+              <h3 class="kh-glossary-term">{term.term}</h3>
+              <p class="kh-glossary-def">{term.short_definition}</p>
+              <p class="kh-glossary-example">
+                <strong>Eksempel:</strong> {term.example}
+              </p>
+              <a class="hjelp-kort-lenke" href={term.related_path}>
+                {appPathLabel(term.related_path)} →
+              </a>
+            </article>
+          ))
+        }
+      </div>
+    </section>
+
+    {/* Fane 4: Hjelpeartikler */}
+    <section
+      id="kh-panel-artikler"
+      role="tabpanel"
+      aria-labelledby="kh-tab-artikler"
+      class="kh-panel"
+      hidden
+    >
+      <article class="card kh-article-reader" id="kh-artikkel-leser" hidden>
+        <div class="kh-reader-top">
+          <button type="button" class="btn btn-ghost btn-small" id="kh-artikkel-lukk">
+            ← Tilbake til alle artikler
+          </button>
+          <a id="kh-artikkel-raw" class="kh-raw-link" href="/llms/help/overview/use-kontohjelp-and-context-help.md">
+            Åpne som ren Markdown
+          </a>
+        </div>
+        <h2 id="kh-artikkel-tittel" class="kh-reader-title"></h2>
+        <div id="kh-artikkel-kropp" class="hjelp-leser-innhold"></div>
+      </article>
+      <div class="kh-articles-list" id="kh-artikler-liste"></div>
+    </section>
+
+    {/* Statisk SEO-oversikt over NS 4102-kontoklassene, synlig også uten JS */}
+    <section class="kh-seo-guide" aria-labelledby="kh-ns4102-tittel">
+      <h2 id="kh-ns4102-tittel">Slik er norsk kontoplan (NS 4102) bygget opp</h2>
+      <p class="section-lead">
+        Alle kontoer i norsk regnskap har fire siffer. Det første sifferet forteller deg om kontoen
+        hører til balansen (klasse 1 og 2) eller resultatregnskapet (klasse 3 til 8).
+      </p>
+      <div class="kh-class-grid">
+        {
+          accountClasses.map((item) => (
+            <div class="card kh-class-card">
+              <h3>{item.label}</h3>
+              <p class="card-hint">{item.hint}</p>
+            </div>
+          ))
+        }
+      </div>
+    </section>
+
+    <div class="note kh-disclaimer">
+      Kontohjelp gir praktisk veiledning etter NS 4102, skatteloven og merverdiavgiftsloven, men
+      erstatter ikke rådgivning fra statsautorisert regnskapsfører eller revisor i komplekse saker.
+      Innloggede brukere kan også åpne sidehjelpen fra hvor som helst i Myntos med knappen
+      <strong>? Hjelp</strong> i toppmenyen eller hurtigtasten <code>?</code>.
+    </div>
+  </div>
+</BaseLayout>
+
+<script>
+  import {
+    getCompanyKontohjelp,
+    getPublicKontohjelp,
+    type Company,
+    type KontohjelpAccount,
+    type KontohjelpGlossaryTerm,
+    type KontohjelpResponse,
+    type KontohjelpScenario,
+  } from '../lib/api';
+  import { currentCompany, loadCompanies } from '../lib/company';
+  import { el, show } from '../lib/dom';
+  import {
+    appPathLabel,
+    appliesToLabel,
+    OFFLINE_GLOSSARY,
+    OFFLINE_SCENARIOS,
+    parseHelpFrontmatter,
+    renderMarkdownToFragment,
+    searchHelpArticles,
+    searchOfflineScenarios,
+    taxDeductibleLabel,
+    type HelpArticleMeta,
+  } from '../lib/kontohjelp';
+  import { loadSession } from '../lib/session';
+
+  type TabId = 'scenario' | 'konto' | 'ordbok' | 'artikler';
+
+  const searchInput = el<HTMLInputElement>('#kh-sok');
+  const clearBtn = el<HTMLButtonElement>('#kh-nullstill');
+  const statusEl = el<HTMLElement>('#kh-status');
+  const companyBar = el<HTMLElement>('#kh-company-bar');
+  const companyNameEl = el<HTMLElement>('#kh-company-name');
+  const companyBadgesEl = el<HTMLElement>('#kh-company-badges');
+  const companyToggle = el<HTMLInputElement>('#kh-company-toggle');
+  const formFilterWrap = el<HTMLElement>('#kh-form-filter');
+
+  const scenarioList = el<HTMLElement>('#kh-scenario-liste');
+  const accountList = el<HTMLElement>('#kh-konto-liste');
+  const glossaryList = el<HTMLElement>('#kh-ordbok-liste');
+  const articlesList = el<HTMLElement>('#kh-artikler-liste');
+  const articleReader = el<HTMLElement>('#kh-artikkel-leser');
+  const articleCloseBtn = el<HTMLButtonElement>('#kh-artikkel-lukk');
+  const articleRawLink = el<HTMLAnchorElement>('#kh-artikkel-raw');
+  const articleTitleEl = el<HTMLElement>('#kh-artikkel-tittel');
+  const articleBodyEl = el<HTMLElement>('#kh-artikkel-kropp');
+
+  const countScenario = el<HTMLElement>('#kh-count-scenario');
+  const countKonto = el<HTMLElement>('#kh-count-konto');
+  const countOrdbok = el<HTMLElement>('#kh-count-ordbok');
+  const countArtikler = el<HTMLElement>('#kh-count-artikler');
+
+  const tabButtons = [...document.querySelectorAll<HTMLButtonElement>('[data-kh-tab]')];
+  const formButtons = [...document.querySelectorAll<HTMLButtonElement>('[data-kh-form]')];
+  const classButtons = [...document.querySelectorAll<HTMLButtonElement>('[data-kh-class]')];
+
+  let activeTab: TabId = 'scenario';
+  let activeCompany: Company | null = null;
+  let useCompanyContext = false;
+  let selectedForm: '' | 'AS' | 'ENK' = '';
+  let selectedAccountClass = '';
+  let lastResponse: KontohjelpResponse | null = null;
+  let allArticles: HelpArticleMeta[] = [];
+  let articlesLoaded = false;
+  let debounceTimer: number | null = null;
+  let activeRequestId = 0;
+
+  const accountTypeLabels: Record<string, string> = {
+    eiendel: 'Eiendel',
+    gjeld: 'Gjeld',
+    egenkapital: 'Egenkapital',
+    inntekt: 'Inntekt',
+    kostnad: 'Kostnad',
+  };
+
+  async function copyAccount(accountNumber: string, button: HTMLButtonElement): Promise<void> {
+    const previous = button.textContent ?? accountNumber;
+    try {
+      await navigator.clipboard.writeText(accountNumber);
+      button.textContent = `Kopiert ${accountNumber}`;
+      button.dataset.copied = 'true';
+      window.setTimeout(() => {
+        button.textContent = previous;
+        delete button.dataset.copied;
+      }, 1400);
+    } catch {
+      // Utklippstavle ikke tilgjengelig i konteksten.
+    }
+  }
+
+  function setTab(tab: TabId): void {
+    activeTab = tab;
+    for (const btn of tabButtons) {
+      const selected = btn.dataset.khTab === tab;
+      btn.setAttribute('aria-selected', String(selected));
+    }
+    show(el('#kh-panel-scenario'), tab === 'scenario');
+    show(el('#kh-panel-konto'), tab === 'konto');
+    show(el('#kh-panel-ordbok'), tab === 'ordbok');
+    show(el('#kh-panel-artikler'), tab === 'artikler');
+    if (tab === 'artikler' && !articlesLoaded) {
+      void loadArticlesIndex();
+    }
+  }
+
+  function renderCompanyBadges(company: Company, activeAccounts?: number): void {
+    companyBadgesEl.replaceChildren();
+    if (company.organisation_form !== null) {
+      const formBadge = document.createElement('span');
+      formBadge.className = 'hjelp-merke hjelp-merke-form';
+      formBadge.textContent = company.organisation_form;
+      companyBadgesEl.append(formBadge);
+    }
+    const vatBadge = document.createElement('span');
+    vatBadge.className = company.vat_registered
+      ? 'hjelp-merke hjelp-merke-ja'
+      : 'hjelp-merke hjelp-merke-delvis';
+    vatBadge.textContent = company.vat_registered ? 'MVA-registrert' : 'Ikke mva-registrert';
+    companyBadgesEl.append(vatBadge);
+
+    if (activeAccounts !== undefined) {
+      const countBadge = document.createElement('span');
+      countBadge.className = 'hjelp-merke hjelp-merke-form';
+      countBadge.textContent = `${activeAccounts} aktive kontoer`;
+      companyBadgesEl.append(countBadge);
+    }
+  }
+
+  function renderScenarios(scenarios: readonly KontohjelpScenario[]): void {
+    countScenario.textContent = String(scenarios.length);
+    scenarioList.replaceChildren();
+    if (scenarios.length === 0) {
+      const empty = document.createElement('p');
+      empty.className = 'kh-empty';
+      empty.textContent = 'Ingen bokføringssituasjoner matchet søket. Prøv et kortere ord eller se fanen Kontoplan (NS 4102).';
+      scenarioList.append(empty);
+      return;
+    }
+
+    for (const scenario of scenarios) {
+      const card = document.createElement('article');
+      card.className = 'card kh-scenario-card';
+
+      const top = document.createElement('div');
+      top.className = 'kh-scenario-top';
+      const heading = document.createElement('h2');
+      heading.className = 'kh-scenario-title';
+      heading.textContent = scenario.title;
+
+      const copyBtn = document.createElement('button');
+      copyBtn.type = 'button';
+      copyBtn.className = 'hjelp-konto-knapp';
+      copyBtn.textContent = scenario.recommended_account;
+      copyBtn.title = `Kopier kontonummer ${scenario.recommended_account}`;
+      copyBtn.addEventListener('click', () => {
+        void copyAccount(scenario.recommended_account, copyBtn);
+      });
+      top.append(heading, copyBtn);
+
+      const accLine = document.createElement('p');
+      accLine.className = 'kh-scenario-account';
+      accLine.textContent = `${scenario.recommended_account} ${scenario.recommended_account_name}`;
+
+      const summary = document.createElement('p');
+      summary.className = 'kh-scenario-summary';
+      summary.textContent = scenario.summary;
+
+      const vat = document.createElement('p');
+      vat.className = 'kh-scenario-vat';
+      const vatStrong = document.createElement('strong');
+      vatStrong.textContent = 'MVA: ';
+      vat.append(vatStrong, document.createTextNode(scenario.vat_rule));
+
+      card.append(top, accLine, summary, vat);
+
+      if (scenario.vat_note_for_company !== null) {
+        const note = document.createElement('p');
+        note.className = 'hjelp-kort-obs';
+        note.textContent = scenario.vat_note_for_company;
+        card.append(note);
+      }
+
+      if (scenario.alternative_accounts.length > 0) {
+        const altWrap = document.createElement('div');
+        altWrap.className = 'kh-alt-accounts';
+        const altLabel = document.createElement('span');
+        altLabel.className = 'kh-alt-label';
+        altLabel.textContent = 'Alternativer:';
+        altWrap.append(altLabel);
+        for (const alt of scenario.alternative_accounts) {
+          const altBtn = document.createElement('button');
+          altBtn.type = 'button';
+          altBtn.className = 'kh-alt-pill';
+          altBtn.textContent = `${alt.number} ${alt.description}`;
+          altBtn.title = `Kopier ${alt.number}`;
+          altBtn.addEventListener('click', () => {
+            void copyAccount(alt.number, altBtn);
+          });
+          altWrap.append(altBtn);
+        }
+        card.append(altWrap);
+      }
+
+      const badges = document.createElement('div');
+      badges.className = 'hjelp-kort-merker';
+
+      const ded = document.createElement('span');
+      ded.className = `hjelp-merke hjelp-merke-${scenario.tax_deductible}`;
+      ded.textContent = taxDeductibleLabel(scenario.tax_deductible);
+      badges.append(ded);
+
+      const form = document.createElement('span');
+      form.className = 'hjelp-merke hjelp-merke-form';
+      form.textContent = appliesToLabel(scenario.applies_to);
+      badges.append(form);
+
+      if (scenario.in_company_chart === true) {
+        const active = document.createElement('span');
+        active.className = 'hjelp-merke hjelp-merke-ja';
+        active.textContent = 'Aktiv i din kontoplan';
+        badges.append(active);
+      } else if (scenario.in_company_chart === false) {
+        const missing = document.createElement('a');
+        missing.href = '/kontoplan/';
+        missing.className = 'hjelp-merke hjelp-merke-delvis kh-merke-lenke';
+        missing.textContent = 'Legg til på Kontoplan →';
+        badges.append(missing);
+      }
+
+      card.append(badges);
+
+      const foot = document.createElement('div');
+      foot.className = 'hjelp-kort-bunn';
+      const ref = document.createElement('span');
+      ref.className = 'hjelp-kort-lov';
+      ref.textContent = scenario.legal_ref;
+
+      const link = document.createElement('a');
+      link.className = 'hjelp-kort-lenke';
+      link.href = scenario.app_path;
+      link.textContent = `${appPathLabel(scenario.app_path)} →`;
+
+      foot.append(ref, link);
+      card.append(foot);
+
+      scenarioList.append(card);
+    }
+  }
+
+  function renderAccounts(accounts: readonly KontohjelpAccount[]): void {
+    const filtered =
+      selectedAccountClass === ''
+        ? accounts
+        : accounts.filter((acc) => acc.number.startsWith(selectedAccountClass));
+    countKonto.textContent = String(accounts.length);
+    accountList.replaceChildren();
+
+    if (filtered.length === 0) {
+      const empty = document.createElement('p');
+      empty.className = 'kh-empty';
+      empty.textContent = 'Ingen kontoer matchet filteret.';
+      accountList.append(empty);
+      return;
+    }
+
+    const tableWrap = document.createElement('div');
+    tableWrap.className = 'table-scroll card kh-account-card';
+    const table = document.createElement('table');
+    table.className = 'data kh-account-table';
+
+    const thead = document.createElement('thead');
+    const headRow = document.createElement('tr');
+    for (const col of ['Konto', 'Beskrivelse', 'Type', 'Status']) {
+      const th = document.createElement('th');
+      th.textContent = col;
+      headRow.append(th);
+    }
+    thead.append(headRow);
+    table.append(thead);
+
+    const tbody = document.createElement('tbody');
+    for (const acc of filtered) {
+      const tr = document.createElement('tr');
+
+      const tdNum = document.createElement('td');
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'hjelp-konto-knapp';
+      btn.textContent = acc.number;
+      btn.title = `Kopier ${acc.number}`;
+      btn.addEventListener('click', () => {
+        void copyAccount(acc.number, btn);
+      });
+      tdNum.append(btn);
+
+      const tdDesc = document.createElement('td');
+      const strong = document.createElement('strong');
+      strong.textContent = acc.description;
+      const cls = document.createElement('div');
+      cls.className = 'kh-acc-class';
+      cls.textContent = acc.account_class;
+      tdDesc.append(strong, cls);
+
+      const tdType = document.createElement('td');
+      tdType.textContent = accountTypeLabels[acc.account_type] ?? acc.account_type;
+
+      const tdStatus = document.createElement('td');
+      const badge = document.createElement('span');
+      if (acc.in_company_chart) {
+        if (!acc.is_active) {
+          badge.className = 'hjelp-merke hjelp-merke-nei';
+          badge.textContent = 'Deaktivert';
+        } else if (acc.is_custom) {
+          badge.className = 'hjelp-merke hjelp-merke-ja';
+          badge.textContent = 'Egen konto';
+        } else {
+          badge.className = 'hjelp-merke hjelp-merke-ja';
+          badge.textContent = 'Aktiv';
+        }
+      } else {
+        badge.className = 'hjelp-merke hjelp-merke-form';
+        badge.textContent = acc.is_standard_seed ? 'Standardkonto' : 'NS 4102 (tillegg)';
+      }
+      tdStatus.append(badge);
+
+      tr.append(tdNum, tdDesc, tdType, tdStatus);
+      tbody.append(tr);
+    }
+    table.append(tbody);
+    tableWrap.append(table);
+    accountList.append(tableWrap);
+  }
+
+  function renderGlossary(terms: readonly KontohjelpGlossaryTerm[]): void {
+    countOrdbok.textContent = String(terms.length);
+    glossaryList.replaceChildren();
+    if (terms.length === 0) {
+      const empty = document.createElement('p');
+      empty.className = 'kh-empty';
+      empty.textContent = 'Ingen begreper i regnskapsordboken matchet søket.';
+      glossaryList.append(empty);
+      return;
+    }
+
+    for (const term of terms) {
+      const card = document.createElement('article');
+      card.className = 'card kh-glossary-card';
+
+      const h3 = document.createElement('h3');
+      h3.className = 'kh-glossary-term';
+      h3.textContent = term.term;
+
+      const def = document.createElement('p');
+      def.className = 'kh-glossary-def';
+      def.textContent = term.short_definition;
+
+      const ex = document.createElement('p');
+      ex.className = 'kh-glossary-example';
+      const strong = document.createElement('strong');
+      strong.textContent = 'Eksempel: ';
+      ex.append(strong, document.createTextNode(term.example));
+
+      const link = document.createElement('a');
+      link.className = 'hjelp-kort-lenke';
+      link.href = term.related_path;
+      link.textContent = `${appPathLabel(term.related_path)} →`;
+
+      card.append(h3, def, ex, link);
+      glossaryList.append(card);
+    }
+  }
+
+  async function openHelpArticle(url: string, fallbackTitle: string): Promise<void> {
+    show(articleReader, true);
+    show(articlesList, false);
+    articleTitleEl.textContent = fallbackTitle;
+    articleRawLink.href = url;
+    articleBodyEl.replaceChildren();
+    const loading = document.createElement('p');
+    loading.className = 'kh-empty';
+    loading.textContent = 'Laster artikkel …';
+    articleBodyEl.append(loading);
+
+    try {
+      const res = await fetch(url, { credentials: 'same-origin' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const raw = await res.text();
+      const parsed = parseHelpFrontmatter(raw);
+      articleTitleEl.textContent = parsed.title || fallbackTitle;
+      articleBodyEl.replaceChildren(renderMarkdownToFragment(parsed.body));
+      for (const anchor of articleBodyEl.querySelectorAll<HTMLAnchorElement>('a[href]')) {
+        const href = anchor.getAttribute('href') ?? '';
+        if (href.startsWith('/llms/help/') && href.endsWith('.md')) {
+          anchor.addEventListener('click', (event) => {
+            event.preventDefault();
+            void openHelpArticle(href, anchor.textContent || 'Hjelpeartikkel');
+          });
+        }
+      }
+      articleReader.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } catch {
+      articleBodyEl.replaceChildren();
+      const err = document.createElement('p');
+      err.className = 'kh-empty';
+      err.textContent = 'Kunne ikke laste hjelpeartikkelen.';
+      articleBodyEl.append(err);
+    }
+  }
+
+  function renderArticles(query: string): void {
+    const matches = searchHelpArticles(allArticles, query);
+    countArtikler.textContent = String(matches.length);
+    articlesList.replaceChildren();
+    if (matches.length === 0) {
+      const empty = document.createElement('p');
+      empty.className = 'kh-empty';
+      empty.textContent = 'Ingen hjelpeartikler matchet søket.';
+      articlesList.append(empty);
+      return;
+    }
+
+    const grouped = new Map<string, HelpArticleMeta[]>();
+    for (const item of matches) {
+      const list = grouped.get(item.areaLabel) ?? [];
+      list.push(item);
+      grouped.set(item.areaLabel, list);
+    }
+
+    for (const [areaLabel, items] of grouped) {
+      const group = document.createElement('div');
+      group.className = 'kh-article-group';
+      const h3 = document.createElement('h3');
+      h3.className = 'kh-article-group-title';
+      h3.textContent = `${areaLabel} (${items.length})`;
+      group.append(h3);
+
+      const grid = document.createElement('div');
+      grid.className = 'kh-article-grid';
+      for (const item of items) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'hjelp-artikkel-knapp';
+        const title = document.createElement('span');
+        title.className = 'hjelp-artikkel-tittel';
+        title.textContent = item.title;
+        const desc = document.createElement('span');
+        desc.className = 'hjelp-artikkel-tekst';
+        desc.textContent = item.description;
+        btn.append(title, desc);
+        btn.addEventListener('click', () => {
+          void openHelpArticle(item.url, item.title);
+        });
+        grid.append(btn);
+      }
+      group.append(grid);
+      articlesList.append(group);
+    }
+  }
+
+  async function loadArticlesIndex(): Promise<void> {
+    if (articlesLoaded) return;
+    articlesLoaded = true;
+    try {
+      const res = await fetch('/llms/help/index.json', { credentials: 'same-origin' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = (await res.json()) as HelpArticleMeta[];
+      allArticles = Array.isArray(data) ? data : [];
+      renderArticles(searchInput.value);
+    } catch {
+      articlesList.replaceChildren();
+      const err = document.createElement('p');
+      err.className = 'kh-empty';
+      err.textContent = 'Kunne ikke laste indeks over hjelpeartikler.';
+      articlesList.append(err);
+    }
+  }
+
+  async function refreshSearch(): Promise<void> {
+    const q = searchInput.value.trim();
+    show(clearBtn, q !== '');
+    const requestId = ++activeRequestId;
+
+    let response: KontohjelpResponse | null = null;
+    try {
+      if (useCompanyContext && activeCompany !== null) {
+        response = await getCompanyKontohjelp(activeCompany.id, { q });
+      } else {
+        response = await getPublicKontohjelp({
+          q,
+          selskapsform: selectedForm === '' ? undefined : selectedForm,
+        });
+      }
+    } catch {
+      try {
+        response = await getPublicKontohjelp({
+          q,
+          selskapsform: selectedForm === '' ? undefined : selectedForm,
+        });
+      } catch {
+        response = null;
+      }
+    }
+
+    if (requestId !== activeRequestId) return;
+
+    if (response !== null) {
+      lastResponse = response;
+      if (response.company_context !== null && activeCompany !== null) {
+        renderCompanyBadges(activeCompany, response.company_context.active_account_count);
+      }
+      renderScenarios(response.scenarios);
+      renderAccounts(response.accounts);
+      renderGlossary(response.glossary);
+      statusEl.textContent =
+        q === ''
+          ? `Viser ${response.scenarios.length} bokføringssituasjoner, ${response.accounts.length} kontoer og ${response.glossary.length} ordbokoppslag.`
+          : `Treff for «${q}»: ${response.scenarios.length} kontoforslag, ${response.accounts.length} kontoer og ${response.glossary.length} ordbokoppslag.`;
+    } else {
+      const offlineScenarios = searchOfflineScenarios(q);
+      renderScenarios(offlineScenarios);
+      renderAccounts([]);
+      renderGlossary(OFFLINE_GLOSSARY);
+      statusEl.textContent = 'Viser forenklet lokal oversikt (API ikke tilgjengelig akkurat nå).';
+    }
+
+    if (articlesLoaded) {
+      show(articleReader, false);
+      show(articlesList, true);
+      renderArticles(q);
+    }
+  }
+
+  // Bind statiske kopieringsknapper i den forhåndsrendrede HTML-en før første API-svar.
+  for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-copy-konto]')) {
+    const number = btn.dataset.copyKonto ?? '';
+    btn.addEventListener('click', () => {
+      void copyAccount(number, btn);
+    });
+  }
+
+  for (const btn of tabButtons) {
+    btn.addEventListener('click', () => {
+      const tab = btn.dataset.khTab as TabId | undefined;
+      if (tab !== undefined) setTab(tab);
+    });
+  }
+
+  for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-kh-example]')) {
+    btn.addEventListener('click', () => {
+      searchInput.value = btn.dataset.khExample ?? '';
+      setTab('scenario');
+      void refreshSearch();
+    });
+  }
+
+  for (const btn of formButtons) {
+    btn.addEventListener('click', () => {
+      selectedForm = (btn.dataset.khForm as '' | 'AS' | 'ENK') ?? '';
+      for (const other of formButtons) {
+        other.setAttribute('aria-pressed', String(other === btn));
+      }
+      void refreshSearch();
+    });
+  }
+
+  for (const btn of classButtons) {
+    btn.addEventListener('click', () => {
+      selectedAccountClass = btn.dataset.khClass ?? '';
+      for (const other of classButtons) {
+        other.setAttribute('aria-pressed', String(other === btn));
+      }
+      if (lastResponse !== null) {
+        renderAccounts(lastResponse.accounts);
+      }
+    });
+  }
+
+  searchInput.addEventListener('input', () => {
+    if (debounceTimer !== null) window.clearTimeout(debounceTimer);
+    debounceTimer = window.setTimeout(() => {
+      void refreshSearch();
+    }, 160);
+  });
+
+  clearBtn.addEventListener('click', () => {
+    searchInput.value = '';
+    searchInput.focus();
+    void refreshSearch();
+  });
+
+  companyToggle.addEventListener('change', () => {
+    useCompanyContext = companyToggle.checked && activeCompany !== null;
+    show(formFilterWrap, !useCompanyContext);
+    void refreshSearch();
+  });
+
+  articleCloseBtn.addEventListener('click', () => {
+    show(articleReader, false);
+    show(articlesList, true);
+  });
+
+  // Les eventuelle URL-parametere (?q=..., ?fane=konto|ordbok|artikler)
+  const urlParams = new URLSearchParams(window.location.search);
+  const initialQuery = urlParams.get('q');
+  if (initialQuery !== null && initialQuery.trim() !== '') {
+    searchInput.value = initialQuery.trim();
+  }
+  const initialTab = urlParams.get('fane');
+  if (
+    initialTab === 'scenario' ||
+    initialTab === 'konto' ||
+    initialTab === 'ordbok' ||
+    initialTab === 'artikler'
+  ) {
+    setTab(initialTab);
+  }
+
+  // Last innlogget selskap hvis økt finnes, men blokker aldri offentlig visning.
+  async function init(): Promise<void> {
+    try {
+      const session = await loadSession();
+      if (session !== null) {
+        const companies = await loadCompanies();
+        const current = currentCompany(companies);
+        if (current !== undefined) {
+          activeCompany = current;
+          useCompanyContext = true;
+          companyNameEl.textContent = current.name;
+          renderCompanyBadges(current);
+          companyToggle.checked = true;
+          show(companyBar, true);
+          show(formFilterWrap, false);
+        }
+      }
+    } catch {
+      // Ikke innlogget eller nettverksfeil: fortsett med offentlig Kontohjelp.
+    }
+    await refreshSearch();
+  }
+
+  void init();
+</script>
+
+<style>
+  .kh-page {
+    display: grid;
+    gap: 1.4rem;
+  }
+
+  .kh-head {
+    max-width: 48rem;
+    padding-top: 1.25rem;
+  }
+
+  .kh-company-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem 1.25rem;
+    background: var(--accent-soft);
+    border-color: var(--accent-line);
+    padding: 0.9rem 1.15rem;
+  }
+
+  .kh-company-info {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.6rem;
+  }
+
+  .kh-company-badges {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+  }
+
+  .kh-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    font-size: 0.9rem;
+    font-weight: 550;
+    cursor: pointer;
+  }
+
+  .kh-search-card {
+    display: grid;
+    gap: 0.85rem;
+  }
+
+  .kh-search-row {
+    display: flex;
+    gap: 0.6rem;
+    align-items: center;
+  }
+
+  .kh-search-input {
+    flex: 1;
+    min-width: 0;
+    padding: 0.72rem 0.95rem;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-small);
+    background: var(--bg);
+    color: var(--fg);
+    font: inherit;
+    font-size: 1rem;
+  }
+
+  .kh-search-input:focus {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+    border-color: var(--accent);
+  }
+
+  .kh-chips-row,
+  .kh-form-filter {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem 0.6rem;
+  }
+
+  .kh-chips-label {
+    font-size: 0.85rem;
+    color: var(--muted);
+    font-weight: 550;
+  }
+
+  .kh-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+  }
+
+  .kh-segmented,
+  .kh-class-filter {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+  }
+
+  .kh-seg-btn {
+    padding: 0.32rem 0.72rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-pill);
+    background: var(--surface-2);
+    color: var(--muted);
+    font: inherit;
+    font-size: 0.84rem;
+    font-weight: 550;
+    cursor: pointer;
+    transition:
+      background-color 120ms ease,
+      color 120ms ease,
+      border-color 120ms ease;
+  }
+
+  .kh-seg-btn:hover {
+    color: var(--fg-strong);
+    border-color: var(--border-strong);
+  }
+
+  .kh-seg-btn[aria-pressed='true'] {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-fg);
+  }
+
+  .kh-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 0.65rem;
+  }
+
+  .kh-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.5rem 0.9rem;
+    border: 1px solid transparent;
+    border-radius: var(--radius-small);
+    background: transparent;
+    color: var(--muted);
+    font: inherit;
+    font-size: 0.94rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .kh-tab:hover {
+    color: var(--fg-strong);
+    background: var(--surface-2);
+  }
+
+  .kh-tab[aria-selected='true'] {
+    color: var(--accent);
+    background: var(--accent-soft);
+    border-color: var(--accent-line);
+  }
+
+  .kh-tab-count {
+    font-size: 0.78rem;
+    font-variant-numeric: tabular-nums;
+    padding: 0.08rem 0.42rem;
+    border-radius: var(--radius-pill);
+    background: var(--surface);
+    color: var(--muted);
+  }
+
+  .kh-status {
+    margin: -0.5rem 0 0;
+    font-size: 0.88rem;
+    color: var(--muted);
+  }
+
+  .kh-panel {
+    display: grid;
+    gap: 1rem;
+  }
+
+  /* Regler for noder bygget av skriptet forankres på #kontohjelp-rot med :global() */
+  #kontohjelp-rot :global(.kh-scenario-grid),
+  #kontohjelp-rot :global(.kh-glossary-grid) {
+    display: grid;
+    gap: 1rem;
+    grid-template-columns: repeat(auto-fill, minmax(21rem, 1fr));
+  }
+
+  #kontohjelp-rot :global(.kh-scenario-card),
+  #kontohjelp-rot :global(.kh-glossary-card) {
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+  }
+
+  #kontohjelp-rot :global(.kh-scenario-top) {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.75rem;
+  }
+
+  #kontohjelp-rot :global(.kh-scenario-title) {
+    margin: 0;
+    font-size: 1.04rem;
+    font-weight: 700;
+    line-height: 1.25;
+  }
+
+  #kontohjelp-rot :global(.kh-scenario-account) {
+    margin: -0.2rem 0 0;
+    font-family: var(--font-numeric);
+    font-size: 0.86rem;
+    color: var(--accent);
+    font-weight: 600;
+  }
+
+  #kontohjelp-rot :global(.kh-scenario-summary),
+  #kontohjelp-rot :global(.kh-scenario-vat),
+  #kontohjelp-rot :global(.kh-glossary-def),
+  #kontohjelp-rot :global(.kh-glossary-example) {
+    margin: 0;
+    font-size: 0.92rem;
+    color: var(--fg);
+  }
+
+  #kontohjelp-rot :global(.kh-glossary-term) {
+    margin: 0;
+    font-size: 1.05rem;
+  }
+
+  #kontohjelp-rot :global(.kh-glossary-example) {
+    color: var(--muted);
+    font-size: 0.88rem;
+  }
+
+  #kontohjelp-rot :global(.kh-alt-accounts) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem;
+  }
+
+  #kontohjelp-rot :global(.kh-alt-label) {
+    font-size: 0.8rem;
+    color: var(--muted);
+  }
+
+  #kontohjelp-rot :global(.kh-alt-pill) {
+    padding: 0.16rem 0.52rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-pill);
+    background: var(--surface-2);
+    color: var(--fg);
+    font: inherit;
+    font-size: 0.78rem;
+    cursor: pointer;
+  }
+
+  #kontohjelp-rot :global(.kh-alt-pill:hover) {
+    border-color: var(--accent-line);
+    color: var(--accent);
+  }
+
+  #kontohjelp-rot :global(.kh-merke-lenke) {
+    text-decoration: none;
+  }
+
+  #kontohjelp-rot :global(.kh-account-card) {
+    padding: 0.5rem 1rem;
+  }
+
+  #kontohjelp-rot :global(.kh-acc-class) {
+    font-size: 0.8rem;
+    color: var(--muted);
+  }
+
+  #kontohjelp-rot :global(.kh-article-group) {
+    display: grid;
+    gap: 0.65rem;
+    margin-bottom: 1.4rem;
+  }
+
+  #kontohjelp-rot :global(.kh-article-group-title) {
+    margin: 0;
+    font-size: 1rem;
+    color: var(--fg-strong);
+  }
+
+  #kontohjelp-rot :global(.kh-article-grid) {
+    display: grid;
+    gap: 0.65rem;
+    grid-template-columns: repeat(auto-fill, minmax(19rem, 1fr));
+  }
+
+  #kontohjelp-rot :global(.kh-article-reader) {
+    display: grid;
+    gap: 0.9rem;
+  }
+
+  #kontohjelp-rot :global(.kh-reader-top) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+  }
+
+  #kontohjelp-rot :global(.kh-reader-title) {
+    margin: 0;
+  }
+
+  #kontohjelp-rot :global(.kh-raw-link) {
+    font-size: 0.86rem;
+  }
+
+  #kontohjelp-rot :global(.kh-empty) {
+    margin: 0;
+    color: var(--muted);
+  }
+
+  .kh-seo-guide {
+    margin-top: 1.5rem;
+    padding-top: 1rem;
+    border-top: 1px solid var(--border);
+  }
+
+  .kh-seo-guide h2 {
+    margin-top: 0.5rem;
+  }
+
+  .section-lead {
+    color: var(--muted);
+    max-width: 48rem;
+    margin-top: 0;
+  }
+
+  .kh-class-grid {
+    display: grid;
+    gap: 0.85rem;
+    grid-template-columns: repeat(auto-fill, minmax(16.5rem, 1fr));
+  }
+
+  .kh-class-card h3 {
+    margin: 0 0 0.25rem;
+    font-size: 0.96rem;
+  }
+
+  .kh-disclaimer {
+    margin-top: 0.5rem;
+  }
+
+  @media (width < 36rem) {
+    #kontohjelp-rot :global(.kh-scenario-grid),
+    #kontohjelp-rot :global(.kh-glossary-grid),
+    #kontohjelp-rot :global(.kh-article-grid) {
+      grid-template-columns: 1fr;
+    }
+  }
+</style>
