@@ -1,9 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import type { CashFlowType } from './api';
+import type { CashFlowType, SupplierInvoice } from './api';
 import {
+  canApplyPrepayment,
   canPaySupplierInvoice,
+  canReversePrepayment,
   canReverseSupplierInvoice,
   isOpenSupplierState,
+  matchingOpenInvoicesForPrepayment,
+  prepaymentStatusLabel,
+  prepaymentStatusTone,
   purchaseCategories,
   supplierStateLabel,
   supplierStateTone,
@@ -104,6 +109,76 @@ describe('supplier invoice presentation helpers', () => {
     expect(purchaseCategories(SAMPLE_TYPES, true).map((t) => t.code)).toEqual([
       'varekjop',
       'retur_varekjop',
+    ]);
+  });
+
+  it('maps supplier prepayment statuses and enforces application/reversal guards', () => {
+    expect(prepaymentStatusLabel('apen')).toBe('Åpen');
+    expect(prepaymentStatusLabel('delvis_avregnet')).toBe('Delvis avregnet');
+    expect(prepaymentStatusLabel('avregnet')).toBe('Avregnet');
+    expect(prepaymentStatusLabel('reversert')).toBe('Reversert');
+    expect(prepaymentStatusTone('avregnet')).toBe('ok');
+    expect(prepaymentStatusTone('apen')).toBe('warn');
+    expect(prepaymentStatusTone('reversert')).toBe('muted');
+
+    expect(canApplyPrepayment({ status: 'apen', remaining_amount: '5000.00' })).toBe(true);
+    expect(canApplyPrepayment({ status: 'delvis_avregnet', remaining_amount: '1500.00' })).toBe(
+      true,
+    );
+    expect(canApplyPrepayment({ status: 'avregnet', remaining_amount: '0.00' })).toBe(false);
+    expect(canApplyPrepayment({ status: 'reversert', remaining_amount: '0.00' })).toBe(false);
+
+    expect(canReversePrepayment({ status: 'apen', applications: [] })).toBe(true);
+    expect(canReversePrepayment({ status: 'reversert', applications: [] })).toBe(false);
+    expect(
+      canReversePrepayment({
+        status: 'delvis_avregnet',
+        applications: [
+          {
+            id: 1,
+            prepayment_id: 10,
+            supplier_invoice_id: 5,
+            supplier_invoice_number: 'F-1',
+            applied_amount: '1000.00',
+            applied_date: '2026-04-10',
+            voucher_id: 99,
+            voucher_no: '2026-0010',
+            reversed_by_voucher_id: null,
+            reversed_by_voucher_no: null,
+            created_at: '2026-04-10T10:00:00Z',
+          },
+        ],
+      }),
+    ).toBe(false);
+    expect(
+      canReversePrepayment({
+        status: 'apen',
+        applications: [
+          {
+            id: 1,
+            prepayment_id: 10,
+            supplier_invoice_id: 5,
+            supplier_invoice_number: 'F-1',
+            applied_amount: '1000.00',
+            applied_date: '2026-04-10',
+            voucher_id: 99,
+            voucher_no: '2026-0010',
+            reversed_by_voucher_id: 100,
+            reversed_by_voucher_no: '2026-0011',
+            created_at: '2026-04-10T10:00:00Z',
+          },
+        ],
+      }),
+    ).toBe(true);
+
+    const sampleInvoices = [
+      { id: 1, party_id: 7, is_credit_note: false, payment_state: 'ubetalt', outstanding: '3000.00' },
+      { id: 2, party_id: 7, is_credit_note: true, payment_state: 'ubetalt', outstanding: '500.00' },
+      { id: 3, party_id: 8, is_credit_note: false, payment_state: 'ubetalt', outstanding: '2000.00' },
+      { id: 4, party_id: 7, is_credit_note: false, payment_state: 'betalt', outstanding: '0.00' },
+    ] as unknown as SupplierInvoice[];
+    expect(matchingOpenInvoicesForPrepayment({ party_id: 7 }, sampleInvoices).map((i) => i.id)).toEqual([
+      1,
     ]);
   });
 });

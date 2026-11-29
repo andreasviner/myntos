@@ -19,6 +19,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       <p class="muted orgnr" id="orgnr"></p>
     </div>
     <div class="head-actions">
+      <a class="btn btn-ghost" href="#forskudd">Forskuddsbetalinger</a>
       <a class="btn btn-ghost" href="/attestering/">Attestering</a>
       <a class="btn btn-ghost" href="/innkommende/">Mottatt</a>
       <a class="btn btn-ghost" href="/bank/">Bankavstemming</a>
@@ -47,6 +48,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         <p class="summary-label">Forfalt til betaling</p>
         <p class="summary-value num overdue-val" id="summary-overdue-total">0,00 kr</p>
         <p class="muted summary-sub" id="summary-overdue-count">0 forfalte fakturaer</p>
+      </article>
+      <article class="card summary-card">
+        <p class="summary-label">Åpne forskuddsbetalinger (1480 / 1570)</p>
+        <p class="summary-value num" id="summary-prepayment-total">0,00 kr</p>
+        <p class="muted summary-sub" id="summary-prepayment-count">0 åpne forskudd</p>
       </article>
     </div>
 
@@ -212,6 +218,73 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       <p class="status" id="list-status" role="status" hidden></p>
       <div id="invoice-list"></div>
       <p class="empty" id="invoice-empty" hidden>Ingen leverandørfakturaer å vise i denne visningen.</p>
+    </section>
+
+    {/* Forskuddsbetalinger til leverandører (konto 1480 / 1570) og avregning mot 2400 */}
+    <section class="card list-card" id="forskudd">
+      <div class="form-head">
+        <div>
+          <h2 class="card-title">Forskuddsbetalinger</h2>
+          <p class="card-hint">
+            Registrer forskudd eller depositum betalt til en leverandør før fakturaen kommer (debet
+            1480 eller 1570, kredit 1920), og avregn beløpet mot leverandørfakturaer fra samme
+            leverandør på konto 2400.
+          </p>
+        </div>
+      </div>
+
+      <form id="prepayment-form" class="prepayment-form" novalidate hidden>
+        <div class="form-grid">
+          <label class="field" for="prep-party">
+            <span>Leverandør</span>
+            <select id="prep-party" required></select>
+          </label>
+          <label class="field" for="prep-date">
+            <span>Betalingsdato</span>
+            <input type="date" id="prep-date" required />
+          </label>
+          <label class="field" for="prep-amount">
+            <span>Beløp (NOK, uten mva)</span>
+            <input type="text" id="prep-amount" inputmode="decimal" placeholder="10000,00" required />
+          </label>
+          <label class="field" for="prep-account">
+            <span>Forskuddskonto</span>
+            <select id="prep-account">
+              <option value="1480">1480 Forskuddsbetaling til leverandører</option>
+              <option value="1570">1570 Andre kortsiktige fordringer / forskudd leverandører</option>
+            </select>
+          </label>
+          <label class="field" for="prep-bank">
+            <span>Betalt fra konto</span>
+            <input type="text" id="prep-bank" value="1920" maxlength="16" inputmode="numeric" />
+          </label>
+          <label class="field" for="prep-ref">
+            <span>Referanse / ordre (valgfritt)</span>
+            <input type="text" id="prep-ref" maxlength="128" />
+          </label>
+        </div>
+        <label class="field" for="prep-desc">
+          <span>Beskrivelse (valgfritt)</span>
+          <input
+            type="text"
+            id="prep-desc"
+            maxlength="255"
+            placeholder="For eksempel Forskudd 50 % på vareleveranse"
+          />
+        </label>
+        <p class="status" id="prep-form-status" role="status" hidden></p>
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary btn-small" id="prep-submit-btn">
+            Registrer forskuddsbetaling
+          </button>
+        </div>
+      </form>
+
+      <p class="status" id="prep-list-status" role="status" hidden></p>
+      <div id="prepayment-list"></div>
+      <p class="empty" id="prepayment-empty" hidden>
+        Ingen forskuddsbetalinger registrert for valgt filter.
+      </p>
     </section>
   </div>
 </BaseLayout>
@@ -494,21 +567,135 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   #invoice-list :global(.attach-input) {
     display: none;
   }
+  .prepayment-form {
+    margin: 0.75rem 0 1rem;
+    padding: 0.9rem 1rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--bg);
+  }
+  #prepayment-list :global(.inv-card) {
+    border-top: 1px solid var(--border);
+    padding: 1rem 0;
+  }
+  #prepayment-list :global(.inv-card:first-child) {
+    border-top: 0;
+    padding-top: 0.25rem;
+  }
+  #prepayment-list :global(.inv-top) {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0.75rem 1.25rem;
+    align-items: flex-start;
+  }
+  #prepayment-list :global(.inv-title-row) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem;
+  }
+  #prepayment-list :global(.inv-title) {
+    font-size: 1.02rem;
+    font-weight: 600;
+  }
+  #prepayment-list :global(.inv-meta) {
+    margin: 0.25rem 0 0;
+    font-size: 0.88rem;
+    color: var(--muted);
+  }
+  #prepayment-list :global(.inv-amounts) {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+  #prepayment-list :global(.inv-outstanding) {
+    font-size: 1.04rem;
+    font-weight: 700;
+  }
+  #prepayment-list :global(.inv-sub-amount) {
+    font-size: 0.85rem;
+    color: var(--muted);
+  }
+  #prepayment-list :global(.badge) {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.14rem 0.5rem;
+    border-radius: 999px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    border: 1px solid var(--border);
+  }
+  #prepayment-list :global(.badge[data-tone='ok']) {
+    color: var(--positive);
+    border-color: var(--positive);
+    background: var(--accent-soft);
+  }
+  #prepayment-list :global(.badge[data-tone='warn']) {
+    color: var(--gold, #9a6700);
+    border-color: var(--gold, #b58900);
+    background: var(--gold-soft);
+  }
+  #prepayment-list :global(.badge[data-tone='muted']) {
+    color: var(--muted);
+  }
+  #prepayment-list :global(.prep-apps) {
+    list-style: none;
+    margin: 0.55rem 0 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    font-size: 0.88rem;
+  }
+  #prepayment-list :global(.prep-app-row) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  #prepayment-list :global(.inv-actions) {
+    margin-top: 0.7rem;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    align-items: center;
+  }
+  #prepayment-list :global(.pay-form) {
+    margin-top: 0.75rem;
+    padding: 0.8rem 0.95rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--bg);
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+    gap: 0.65rem;
+    align-items: end;
+    max-width: 48rem;
+  }
+  #prepayment-list :global(.pay-form .status) {
+    grid-column: 1 / -1;
+    margin: 0;
+  }
 </style>
 
 <script>
   import {
     ApiError,
+    applySupplierPrepayment,
     attachSupplierInvoiceDocument,
     createParty,
     createSupplierInvoice,
+    createSupplierPrepayment,
     documentUrl,
     getCompanyCatalogue,
     listAttesteringRequests,
     listParties,
     listSupplierInvoices,
+    listSupplierPrepayments,
     registerSupplierPayment,
     reverseSupplierInvoice,
+    reverseSupplierPrepayment,
+    reverseSupplierPrepaymentApplication,
     submitAttesteringRequest,
     type AttesteringRequest,
     type Company,
@@ -517,6 +704,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type SupplierInvoice,
     type SupplierInvoiceFilter,
     type SupplierInvoiceLinePayload,
+    type SupplierPrepayment,
   } from '../lib/api';
   import {
     attesteringProgressLabel,
@@ -529,8 +717,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   import { clearStatus, el, setStatus, show } from '../lib/dom';
   import { fileSize, isoDate, kontonummer, kroner, orgnummer, todayIso } from '../lib/format';
   import {
+    canApplyPrepayment,
     canPaySupplierInvoice,
+    canReversePrepayment,
     canReverseSupplierInvoice,
+    matchingOpenInvoicesForPrepayment,
+    prepaymentStatusLabel,
+    prepaymentStatusTone,
     purchaseCategories,
     supplierStateLabel,
     supplierStateTone,
@@ -541,7 +734,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const pageStatus = el<HTMLParagraphElement>('#page-status');
   const formStatus = el<HTMLParagraphElement>('#form-status');
   const listStatus = el<HTMLParagraphElement>('#list-status');
+  const prepFormStatus = el<HTMLParagraphElement>('#prep-form-status');
+  const prepListStatus = el<HTMLParagraphElement>('#prep-list-status');
   const partySelect = el<HTMLSelectElement>('#party-select');
+  const prepPartySelect = el<HTMLSelectElement>('#prep-party');
   const supplierFilter = el<HTMLSelectElement>('#supplier-filter');
   const linesContainer = el<HTMLDivElement>('#invoice-lines');
   const creditNoteCheck = el<HTMLInputElement>('#is-credit-note');
@@ -549,6 +745,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   let selskap: Company;
   let catalogue: CompanyCatalogue | null = null;
   let suppliers: Party[] = [];
+  let openInvoicesCache: SupplierInvoice[] = [];
   let activeFilter: SupplierInvoiceFilter = 'ubetalt';
   let approvalsByInvoice = new Map<number, AttesteringRequest>();
 
@@ -567,12 +764,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   function populateSupplierSelects(selectedId?: number): void {
     const previousForm = selectedId !== undefined ? String(selectedId) : partySelect.value;
+    const previousPrep = selectedId !== undefined ? String(selectedId) : prepPartySelect.value;
     const previousFilter = supplierFilter.value;
 
     partySelect.replaceChildren();
     const prompt = node('option', suppliers.length > 0 ? 'Velg leverandør' : 'Ingen leverandører ennå');
     prompt.value = '';
     partySelect.append(prompt);
+
+    prepPartySelect.replaceChildren();
+    const prepPrompt = node('option', suppliers.length > 0 ? 'Velg leverandør' : 'Ingen leverandører ennå');
+    prepPrompt.value = '';
+    prepPartySelect.append(prepPrompt);
 
     supplierFilter.replaceChildren();
     const allOpt = node('option', 'Alle leverandører');
@@ -585,6 +788,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       optForm.value = String(party.id);
       partySelect.append(optForm);
 
+      const optPrep = node('option', label);
+      optPrep.value = String(party.id);
+      prepPartySelect.append(optPrep);
+
       const optFilter = node('option', label);
       optFilter.value = String(party.id);
       supplierFilter.append(optFilter);
@@ -592,6 +799,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
     if (previousForm && suppliers.some((p) => String(p.id) === previousForm)) {
       partySelect.value = previousForm;
+    }
+    if (previousPrep && suppliers.some((p) => String(p.id) === previousPrep)) {
+      prepPartySelect.value = previousPrep;
     }
     if (previousFilter && suppliers.some((p) => String(p.id) === previousFilter)) {
       supplierFilter.value = previousFilter;
@@ -997,13 +1207,264 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     }
   }
 
+  function renderPrepaymentCard(prep: SupplierPrepayment): HTMLElement {
+    const card = node('article', undefined, 'inv-card');
+
+    const top = node('div', undefined, 'inv-top');
+    const left = node('div');
+    const titleRow = node('div', undefined, 'inv-title-row');
+    const title = node(
+      'span',
+      `${prep.supplier_name} · konto ${prep.prepayment_account_code}`,
+      'inv-title',
+    );
+    const badge = node('span', prepaymentStatusLabel(prep.status), 'badge');
+    badge.dataset.tone = prepaymentStatusTone(prep.status);
+    titleRow.append(title, badge);
+
+    const metaParts = [
+      `Betalt ${isoDate(prep.payment_date)}`,
+      `Fra konto ${prep.payment_account_code}`,
+      `Bilag ${prep.voucher_no}`,
+    ];
+    if (prep.reference) metaParts.push(`Ref. ${prep.reference}`);
+    if (prep.description) metaParts.push(prep.description);
+    if (prep.reversed_by_voucher_no) metaParts.push(`Reversert med bilag ${prep.reversed_by_voucher_no}`);
+    left.append(titleRow, node('p', metaParts.join(' · '), 'inv-meta'));
+
+    const right = node('div', undefined, 'inv-amounts');
+    const mainLabel =
+      prep.status === 'reversert'
+        ? 'Reversert'
+        : prep.status === 'avregnet'
+          ? `Avregnet ${kroner(prep.amount)}`
+          : `Gjenstår ${kroner(prep.remaining_amount)}`;
+    right.append(
+      node('div', mainLabel, 'inv-outstanding'),
+      node(
+        'div',
+        `Forskudd ${kroner(prep.amount)}` +
+          (prep.applied_amount !== '0.00' ? ` · Avregnet ${kroner(prep.applied_amount)}` : ''),
+        'inv-sub-amount',
+      ),
+    );
+    top.append(left, right);
+    card.append(top);
+
+    if (prep.applications.length > 0) {
+      const appList = node('ul', undefined, 'prep-apps');
+      for (const app of prep.applications) {
+        const li = node('li', undefined, 'prep-app-row');
+        const statusSuffix = app.reversed_by_voucher_no
+          ? ` (reversert, bilag ${app.reversed_by_voucher_no})`
+          : '';
+        li.append(
+          node(
+            'span',
+            `Avregnet ${isoDate(app.applied_date)} mot faktura nr. ${app.supplier_invoice_number}: ` +
+              `${kroner(app.applied_amount)} (bilag ${app.voucher_no})${statusSuffix}`,
+            app.reversed_by_voucher_no ? 'muted' : undefined,
+          ),
+        );
+        if (mayWrite() && app.reversed_by_voucher_id === null) {
+          const revAppBtn = node('button', 'Reverser avregning', 'btn btn-ghost btn-small');
+          revAppBtn.type = 'button';
+          revAppBtn.addEventListener('click', () => {
+            const reason = window.prompt(
+              `Oppgi begrunnelse for å reversere avregningen mot faktura nr. ${app.supplier_invoice_number} (minst 5 tegn):`,
+            );
+            if (reason === null) return;
+            if (reason.trim().length < 5) {
+              setStatus(prepListStatus, 'Begrunnelsen må være minst 5 tegn.');
+              return;
+            }
+            revAppBtn.disabled = true;
+            clearStatus(prepListStatus);
+            void reverseSupplierPrepaymentApplication(selskap.id, prep.id, app.id, reason.trim())
+              .then(async () => {
+                setStatus(
+                  prepListStatus,
+                  `Avregningen mot faktura nr. ${app.supplier_invoice_number} er reversert.`,
+                  'ok',
+                );
+                await refreshList();
+              })
+              .catch((error: unknown) => {
+                revAppBtn.disabled = false;
+                setStatus(
+                  prepListStatus,
+                  error instanceof ApiError
+                    ? error.message
+                    : 'Vi fikk ikke reversert forskuddsavregningen.',
+                );
+              });
+          });
+          li.append(revAppBtn);
+        }
+        appList.append(li);
+      }
+      card.append(appList);
+    }
+
+    if (mayWrite()) {
+      const actions = node('div', undefined, 'inv-actions');
+      let applyForm: HTMLFormElement | null = null;
+
+      if (canApplyPrepayment(prep)) {
+        const matchingInvoices = matchingOpenInvoicesForPrepayment(prep, openInvoicesCache);
+        const applyToggle = node('button', 'Avregn mot faktura', 'btn btn-primary btn-small');
+        applyToggle.type = 'button';
+
+        applyForm = node('form', undefined, 'pay-form');
+        applyForm.noValidate = true;
+        applyForm.hidden = true;
+
+        const invField = node('label', undefined, 'field');
+        const invSelect = node('select');
+        if (matchingInvoices.length === 0) {
+          const emptyOpt = node('option', 'Ingen åpne fakturaer fra samme leverandør');
+          emptyOpt.value = '';
+          invSelect.append(emptyOpt);
+        } else {
+          for (const inv of matchingInvoices) {
+            const opt = node(
+              'option',
+              `Faktura nr. ${inv.invoice_number} (gjenstår ${kroner(inv.outstanding)})`,
+            );
+            opt.value = String(inv.id);
+            invSelect.append(opt);
+          }
+        }
+        invField.append(node('span', 'Leverandørfaktura (samme leverandør)'), invSelect);
+
+        const dateField = node('label', undefined, 'field');
+        const dateInput = node('input');
+        dateInput.type = 'date';
+        dateInput.value = todayIso();
+        dateInput.required = true;
+        dateField.append(node('span', 'Avregningsdato'), dateInput);
+
+        const amountField = node('label', undefined, 'field');
+        const amountInput = node('input');
+        amountInput.type = 'text';
+        amountInput.inputMode = 'decimal';
+        const firstInv = matchingInvoices[0];
+        const suggested = firstInv
+          ? Math.min(Number(prep.remaining_amount), Number(firstInv.outstanding)).toFixed(2)
+          : prep.remaining_amount;
+        amountInput.value = suggested.replace('.', ',');
+        amountInput.required = true;
+        amountField.append(node('span', 'Beløp (NOK)'), amountInput);
+
+        invSelect.addEventListener('change', () => {
+          const picked = matchingInvoices.find((i) => String(i.id) === invSelect.value);
+          if (picked) {
+            amountInput.value = Math.min(
+              Number(prep.remaining_amount),
+              Number(picked.outstanding),
+            )
+              .toFixed(2)
+              .replace('.', ',');
+          }
+        });
+
+        const applySubmit = node('button', 'Bokfør avregning', 'btn btn-primary btn-small');
+        applySubmit.type = 'submit';
+        applySubmit.disabled = matchingInvoices.length === 0;
+        const applyStatus = node('p', undefined, 'status');
+        applyStatus.hidden = true;
+
+        applyForm.append(invField, dateField, amountField, applySubmit, applyStatus);
+
+        applyToggle.addEventListener('click', () => {
+          if (applyForm !== null) applyForm.hidden = !applyForm.hidden;
+        });
+
+        applyForm.addEventListener('submit', (event) => {
+          event.preventDefault();
+          const cleaned = amountInput.value.trim().replace(/\s+/g, '').replace(',', '.');
+          if (!invSelect.value || !dateInput.value || !cleaned) {
+            setStatus(applyStatus, 'Velg faktura og oppgi både dato og beløp.');
+            return;
+          }
+          applySubmit.disabled = true;
+          clearStatus(applyStatus);
+          void applySupplierPrepayment(selskap.id, prep.id, {
+            supplier_invoice_id: Number(invSelect.value),
+            amount: cleaned,
+            applied_date: dateInput.value,
+          })
+            .then(async () => {
+              setStatus(prepListStatus, 'Forskuddet er avregnet mot leverandørfakturaen.', 'ok');
+              await refreshList();
+            })
+            .catch((error: unknown) => {
+              applySubmit.disabled = false;
+              setStatus(
+                applyStatus,
+                error instanceof ApiError
+                  ? error.message
+                  : 'Vi fikk ikke avregnet forskuddsbetalingen.',
+              );
+            });
+        });
+
+        actions.append(applyToggle);
+      }
+
+      if (canReversePrepayment(prep)) {
+        const revBtn = node('button', 'Reverser forskudd', 'btn btn-ghost btn-small');
+        revBtn.type = 'button';
+        revBtn.addEventListener('click', () => {
+          const reason = window.prompt(
+            `Oppgi begrunnelse for å reversere forskuddsbetalingen til ${prep.supplier_name} (minst 5 tegn):`,
+          );
+          if (reason === null) return;
+          if (reason.trim().length < 5) {
+            setStatus(prepListStatus, 'Begrunnelsen må være minst 5 tegn.');
+            return;
+          }
+          revBtn.disabled = true;
+          clearStatus(prepListStatus);
+          void reverseSupplierPrepayment(selskap.id, prep.id, reason.trim())
+            .then(async () => {
+              setStatus(
+                prepListStatus,
+                `Forskuddsbetalingen til ${prep.supplier_name} er reversert.`,
+                'ok',
+              );
+              await refreshList();
+            })
+            .catch((error: unknown) => {
+              revBtn.disabled = false;
+              setStatus(
+                prepListStatus,
+                error instanceof ApiError
+                  ? error.message
+                  : 'Vi fikk ikke reversert forskuddsbetalingen.',
+              );
+            });
+        });
+        actions.append(revBtn);
+      }
+
+      if (actions.childElementCount > 0) card.append(actions);
+      if (applyForm !== null) card.append(applyForm);
+    }
+
+    return card;
+  }
+
   async function refreshList(): Promise<void> {
     const selectedParty = supplierFilter.value ? Number(supplierFilter.value) : null;
     try {
-      const [data, approvalItems] = await Promise.all([
+      const [data, openData, approvalItems, prepData] = await Promise.all([
         listSupplierInvoices(selskap.id, activeFilter, selectedParty),
+        listSupplierInvoices(selskap.id, 'ubetalt', null),
         listAttesteringRequests(selskap.id, { document_kind: 'leverandorfaktura' }),
+        listSupplierPrepayments(selskap.id, selectedParty),
       ]);
+      openInvoicesCache = openData.items;
       approvalsByInvoice = latestRequestByDocument(approvalItems, 'leverandorfaktura');
       el('#summary-unpaid-total').textContent = kroner(data.unpaid_total);
       el('#summary-unpaid-count').textContent =
@@ -1011,10 +1472,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       el('#summary-overdue-total').textContent = kroner(data.overdue_total);
       el('#summary-overdue-count').textContent =
         `${data.overdue_count} ${data.overdue_count === 1 ? 'forfalt faktura' : 'forfalte fakturaer'}`;
+      el('#summary-prepayment-total').textContent = kroner(prepData.open_total);
+      el('#summary-prepayment-count').textContent =
+        `${prepData.open_count} ${prepData.open_count === 1 ? 'åpent forskudd' : 'åpne forskudd'}`;
 
       const host = el('#invoice-list');
       host.replaceChildren(...data.items.map(renderInvoiceCard));
       show(el('#invoice-empty'), data.items.length === 0);
+
+      const prepHost = el('#prepayment-list');
+      prepHost.replaceChildren(...prepData.items.map(renderPrepaymentCard));
+      show(el('#prepayment-empty'), prepData.items.length === 0);
     } catch (error: unknown) {
       setStatus(
         listStatus,
@@ -1162,7 +1630,57 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
     supplierFilter.addEventListener('change', () => {
       clearStatus(listStatus);
+      clearStatus(prepListStatus);
       void refreshList();
+    });
+
+    const prepForm = el<HTMLFormElement>('#prepayment-form');
+    const prepSubmit = el<HTMLButtonElement>('#prep-submit-btn');
+    prepForm.addEventListener('submit', (event) => {
+      event.preventDefault();
+      clearStatus(prepFormStatus);
+      const partyRaw = prepPartySelect.value;
+      const paymentDate = el<HTMLInputElement>('#prep-date').value;
+      const rawAmount = el<HTMLInputElement>('#prep-amount')
+        .value.trim()
+        .replace(/\s+/g, '')
+        .replace(',', '.');
+      if (!partyRaw || !paymentDate || !rawAmount) {
+        setStatus(prepFormStatus, 'Velg leverandør og oppgi både betalingsdato og beløp.');
+        return;
+      }
+      prepSubmit.disabled = true;
+      void createSupplierPrepayment(selskap.id, {
+        party_id: Number(partyRaw),
+        payment_date: paymentDate,
+        amount: rawAmount,
+        prepayment_account_code: el<HTMLSelectElement>('#prep-account').value as '1480' | '1570',
+        payment_account_code: el<HTMLInputElement>('#prep-bank').value.trim() || '1920',
+        reference: el<HTMLInputElement>('#prep-ref').value.trim() || null,
+        description: el<HTMLInputElement>('#prep-desc').value.trim() || null,
+      })
+        .then(async (created) => {
+          prepForm.reset();
+          el<HTMLInputElement>('#prep-date').value = todayIso();
+          el<HTMLInputElement>('#prep-bank').value = '1920';
+          setStatus(
+            prepFormStatus,
+            `Registrerte forskuddsbetaling på ${kroner(created.amount)} til ${created.supplier_name} (bilag ${created.voucher_no}).`,
+            'ok',
+          );
+          await refreshList();
+        })
+        .catch((error: unknown) => {
+          setStatus(
+            prepFormStatus,
+            error instanceof ApiError
+              ? error.message
+              : 'Vi fikk ikke registrert forskuddsbetalingen.',
+          );
+        })
+        .finally(() => {
+          prepSubmit.disabled = false;
+        });
     });
   }
 
@@ -1195,8 +1713,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       populateSupplierSelects();
       show(el('#readonly'), !mayWrite());
       show(el('#form-card'), mayWrite());
+      show(el('#prepayment-form'), mayWrite());
       if (mayWrite()) {
         resetForm();
+        el<HTMLInputElement>('#prep-date').value = todayIso();
       }
       wireControls();
       updateTabButtons();

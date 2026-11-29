@@ -33,10 +33,23 @@ from myntos.domain.lonn import aga, pii
 from myntos.domain.lonn import service as lonn_service
 from myntos.domain.lonn.models import (
     Employee,
+    NavRefundClaim,
+    NavRefundStatus,
     PayrollRun,
     PayrollRunLine,
     PayrollRunStatus,
+    PayrollVariableKind,
 )
+from myntos.domain.reise.models import ItemKind, TravelClaim
+
+_VARIABLE_KIND_TO_A02: dict[str, str] = {
+    PayrollVariableKind.TIMELONN.value: "timeloenn",
+    PayrollVariableKind.OVERTID.value: "overtidsgodtgjoerelse",
+    PayrollVariableKind.BONUS.value: "bonus",
+    PayrollVariableKind.PROVISJON.value: "provisjon",
+    PayrollVariableKind.TILLEGG.value: "annet",
+    PayrollVariableKind.TREKK.value: "annet",
+}
 
 
 @dataclass(frozen=True)
@@ -55,11 +68,13 @@ class AmeldingArbeidsforhold:
 
 @dataclass(frozen=True)
 class AmeldingInntekt:
-    beskrivelse: str  # fastloenn | bonus | feriepenger | trekkILoennForFerie
+    beskrivelse: str
     beloep: Decimal
     utloeser_arbeidsgiveravgift: bool
     inngaar_i_feriepengegrunnlag: bool
     trekkpliktig: bool
+    fordel: str = "kontantytelse"
+    antall: Decimal | None = None
 
 
 @dataclass(frozen=True)
@@ -87,6 +102,14 @@ class AmeldingAgaLine:
 
 
 @dataclass(frozen=True)
+class AmeldingNavRefundAgaLine:
+    sone: str
+    sats: Decimal
+    avgiftsgrunnlag: Decimal
+    refundert_avgift: Decimal
+
+
+@dataclass(frozen=True)
 class AmeldingFinding:
     code: str
     blocking: bool
@@ -105,6 +128,9 @@ class AmeldingPayload:
     run_ids: tuple[int, ...]
     inntektsmottakere: tuple[AmeldingInntektsmottaker, ...]
     arbeidsgiveravgift: tuple[AmeldingAgaLine, ...]
+    nav_refund_aga_lines: tuple[AmeldingNavRefundAgaLine, ...]
+    nav_refund_aga_basis: Decimal
+    nav_refund_aga_amount: Decimal
     total_gross: Decimal
     # Stored as positive magnitude for display/summary, while each recipient's
     # ``forskuddstrekk`` is negative per Skatteetaten's A02 spec.
@@ -120,6 +146,12 @@ class AmeldingPayload:
     @property
     def submittable(self) -> bool:
         return not any(f.blocking for f in self.findings)
+
+
+def _diett_a02_beskrivelse(diett_type: str | None) -> str:
+    if diett_type and diett_type.startswith("dag_"):
+        return "reiseKostUtenOvernatting"
+    return "reiseKostMedOvernatting"
 
 
 async def build_amelding(
@@ -148,6 +180,7 @@ async def build_amelding(
             .options(
                 selectinload(PayrollRun.lines).selectinload(PayrollRunLine.employee),
                 selectinload(PayrollRun.lines).selectinload(PayrollRunLine.employment),
+                selectinload(PayrollRun.lines).selectinload(PayrollRunLine.variable_lines),
             )
             .where(
                 PayrollRun.company_id == company.id,
@@ -156,6 +189,34 @@ async def build_amelding(
                 PayrollRun.status == PayrollRunStatus.BOKFORT.value,
             )
             .order_by(PayrollRun.payday, PayrollRun.id)
+        )
+    )
+    run_ids = [run.id for run in runs]
+    linked_travel_claims: list[TravelClaim] = []
+    if run_ids:
+        linked_travel_claims = list(
+            await db.scalars(
+                select(TravelClaim)
+                .options(selectinload(TravelClaim.items))
+                .where(
+                    TravelClaim.company_id == company.id,
+                    TravelClaim.payroll_run_id.in_(run_ids),
+                )
+                .order_by(TravelClaim.claim_number, TravelClaim.id)
+            )
+        )
+    nav_claims = list(
+        await db.scalars(
+            select(NavRefundClaim)
+            .where(
+                NavRefundClaim.company_id == company.id,
+                NavRefundClaim.status.in_(
+                    (NavRefundStatus.BOKFORT.value, NavRefundStatus.UTBETALT.value)
+                ),
+                NavRefundClaim.booked_date >= period_start,
+                NavRefundClaim.booked_date <= period_end,
+            )
+            .order_by(NavRefundClaim.booked_date, NavRefundClaim.id)
         )
     )
     all_employees = list(
@@ -181,11 +242,16 @@ async def build_amelding(
             )
         )
 
-    # Aggregate posted payroll run lines by employee_id.
+    # Aggregate posted payroll run lines and linked travel claims by employee_id.
     lines_by_emp: dict[int, list[PayrollRunLine]] = {}
     for run in runs:
         for ln in run.lines:
             lines_by_emp.setdefault(ln.employee_id, []).append(ln)
+
+    claims_by_emp: dict[int, list[TravelClaim]] = {}
+    for claim in linked_travel_claims:
+        if claim.employee_id is not None:
+            claims_by_emp.setdefault(claim.employee_id, []).append(claim)
 
     recipients: list[AmeldingInntektsmottaker] = []
     for emp in all_employees:
@@ -195,7 +261,8 @@ async def build_amelding(
             if e.start_date <= period_end and (e.end_date is None or e.end_date >= period_start)
         ]
         emp_lines = lines_by_emp.get(emp.id, [])
-        if not active_employments and not emp_lines:
+        emp_claims = claims_by_emp.get(emp.id, [])
+        if not active_employments and not emp_lines and not emp_claims:
             continue
 
         af_items = tuple(
@@ -230,12 +297,148 @@ async def build_amelding(
             inntekter.append(AmeldingInntekt("bonus", sum_bonus, True, True, True))
         if sum_other > ZERO:
             inntekter.append(AmeldingInntekt("annet", sum_other, True, True, True))
+
+        # Hourly & variable wage lines from PayrollVariableLine (excluding post-tax net trekk).
+        var_buckets: dict[tuple[str, bool], list[Decimal]] = {}
+        var_order: list[tuple[str, bool]] = []
+        for ln in emp_lines:
+            for vl in ln.variable_lines:
+                if vl.kind == PayrollVariableKind.TREKK.value and vl.is_net_deduction:
+                    continue
+                code = _VARIABLE_KIND_TO_A02[vl.kind]
+                signed_amount = (
+                    -vl.amount if vl.kind == PayrollVariableKind.TREKK.value else vl.amount
+                )
+                key = (code, vl.feriepenger_eligible)
+                if key not in var_buckets:
+                    var_buckets[key] = [ZERO, ZERO]
+                    var_order.append(key)
+                var_buckets[key][0] += signed_amount
+                if vl.hours is not None and code in ("timeloenn", "overtidsgodtgjoerelse"):
+                    var_buckets[key][1] += vl.hours
+
+        for code, fp_eligible in var_order:
+            total_amt, total_hours = var_buckets[(code, fp_eligible)]
+            if total_amt != ZERO:
+                inntekter.append(
+                    AmeldingInntekt(
+                        beskrivelse=code,
+                        beloep=total_amt,
+                        utloeser_arbeidsgiveravgift=True,
+                        inngaar_i_feriepengegrunnlag=fp_eligible,
+                        trekkpliktig=True,
+                        fordel="kontantytelse",
+                        antall=total_hours if total_hours > ZERO else None,
+                    )
+                )
+
         if sum_vac_ded > ZERO:
             inntekter.append(AmeldingInntekt("trekkILoennForFerie", -sum_vac_ded, True, True, True))
         if sum_holiday > ZERO:
             # Prior-year holiday pay triggers AGA, does not accrue new feriepenger,
             # and is exempt from withholding tax (except kildeskatt, handled in run).
             inntekter.append(AmeldingInntekt("feriepenger", sum_holiday, True, False, False))
+
+        # Travel claim allowances (kilometergodtgjoerelseBil, diett, nattillegg).
+        # Receipt outlays (utlegg) are documented expense reimbursements and are not
+        # reported as loennsinntekt on A-melding.
+        km_tax_free_amt = ZERO
+        km_tax_free_antall = ZERO
+        km_taxable_amt = ZERO
+        diett_tax_free: dict[str, Decimal] = {}
+        diett_taxable: dict[str, Decimal] = {}
+        nattillegg_tax_free = ZERO
+        nattillegg_taxable = ZERO
+
+        for claim in emp_claims:
+            for item in claim.items:
+                if item.item_kind == ItemKind.KJORING.value:
+                    if item.tax_free_amount > ZERO:
+                        km_tax_free_amt += item.tax_free_amount
+                        if item.km is not None:
+                            km_tax_free_antall += item.km
+                    if item.taxable_amount > ZERO:
+                        km_taxable_amt += item.taxable_amount
+                elif item.item_kind == ItemKind.DIETT.value:
+                    code = _diett_a02_beskrivelse(item.diett_type)
+                    if item.tax_free_amount > ZERO:
+                        diett_tax_free[code] = diett_tax_free.get(code, ZERO) + item.tax_free_amount
+                    if item.taxable_amount > ZERO:
+                        diett_taxable[code] = diett_taxable.get(code, ZERO) + item.taxable_amount
+                elif item.item_kind == ItemKind.NATTILLEGG.value:
+                    if item.tax_free_amount > ZERO:
+                        nattillegg_tax_free += item.tax_free_amount
+                    if item.taxable_amount > ZERO:
+                        nattillegg_taxable += item.taxable_amount
+
+        if km_tax_free_amt > ZERO:
+            inntekter.append(
+                AmeldingInntekt(
+                    beskrivelse="kilometergodtgjoerelseBil",
+                    beloep=km_tax_free_amt,
+                    utloeser_arbeidsgiveravgift=False,
+                    inngaar_i_feriepengegrunnlag=False,
+                    trekkpliktig=False,
+                    fordel="utgiftsgodtgjoerelse",
+                    antall=km_tax_free_antall if km_tax_free_antall > ZERO else None,
+                )
+            )
+        if km_taxable_amt > ZERO:
+            inntekter.append(
+                AmeldingInntekt(
+                    beskrivelse="kilometergodtgjoerelseBil",
+                    beloep=km_taxable_amt,
+                    utloeser_arbeidsgiveravgift=True,
+                    inngaar_i_feriepengegrunnlag=False,
+                    trekkpliktig=True,
+                    fordel="utgiftsgodtgjoerelse",
+                )
+            )
+        for code in ("reiseKostMedOvernatting", "reiseKostUtenOvernatting"):
+            if diett_tax_free.get(code, ZERO) > ZERO:
+                inntekter.append(
+                    AmeldingInntekt(
+                        beskrivelse=code,
+                        beloep=diett_tax_free[code],
+                        utloeser_arbeidsgiveravgift=False,
+                        inngaar_i_feriepengegrunnlag=False,
+                        trekkpliktig=False,
+                        fordel="utgiftsgodtgjoerelse",
+                    )
+                )
+            if diett_taxable.get(code, ZERO) > ZERO:
+                inntekter.append(
+                    AmeldingInntekt(
+                        beskrivelse=code,
+                        beloep=diett_taxable[code],
+                        utloeser_arbeidsgiveravgift=True,
+                        inngaar_i_feriepengegrunnlag=False,
+                        trekkpliktig=True,
+                        fordel="utgiftsgodtgjoerelse",
+                    )
+                )
+        if nattillegg_tax_free > ZERO:
+            inntekter.append(
+                AmeldingInntekt(
+                    beskrivelse="reiseNattillegg",
+                    beloep=nattillegg_tax_free,
+                    utloeser_arbeidsgiveravgift=False,
+                    inngaar_i_feriepengegrunnlag=False,
+                    trekkpliktig=False,
+                    fordel="utgiftsgodtgjoerelse",
+                )
+            )
+        if nattillegg_taxable > ZERO:
+            inntekter.append(
+                AmeldingInntekt(
+                    beskrivelse="reiseNattillegg",
+                    beloep=nattillegg_taxable,
+                    utloeser_arbeidsgiveravgift=True,
+                    inngaar_i_feriepengegrunnlag=False,
+                    trekkpliktig=True,
+                    fordel="utgiftsgodtgjoerelse",
+                )
+            )
 
         fnr_plain = pii.open_fnr(emp.fnr_encrypted, settings=settings) if include_fnr else None
         recipients.append(
@@ -278,14 +481,36 @@ async def build_amelding(
             )
         )
 
-    # Aggregate AGA per (zone, beregningsregel, rate) across posted runs in the period.
+    # Aggregate AGA per (zone, beregningsregel, rate) across posted runs in the period,
+    # then deduct NAV refund AGA reductions booked in the same month so A-melding
+    # matches ledger account 2770 (Dr 2770 / Cr 5400 from NavRefundClaim).
     aga_buckets: dict[tuple[str, str, Decimal], list[Decimal]] = {}
     for run in runs:
-        key = (run.aga_zone, run.aga_beregningsregel, run.aga_rate)
-        bucket = aga_buckets.setdefault(key, [ZERO, ZERO])
+        aga_key = (run.aga_zone, run.aga_beregningsregel, run.aga_rate)
+        bucket = aga_buckets.setdefault(aga_key, [ZERO, ZERO])
         for ln in run.lines:
             bucket[0] += ln.aga_basis
             bucket[1] += ln.aga_amount
+
+    nav_aga_buckets: dict[tuple[str, Decimal], list[Decimal]] = {}
+    for nav_claim in nav_claims:
+        nav_basis = nav_claim.refund_amount + nav_claim.feriepenger_refund_amount
+        nav_amt = nav_claim.aga_refund_amount
+        if nav_basis == ZERO and nav_amt == ZERO:
+            continue
+        nav_key = (payroll_settings.aga_zone, nav_claim.aga_rate)
+        nb = nav_aga_buckets.setdefault(nav_key, [ZERO, ZERO])
+        nb[0] += nav_basis
+        nb[1] += nav_amt
+
+        aga_key = (
+            payroll_settings.aga_zone,
+            payroll_settings.aga_beregningsregel,
+            nav_claim.aga_rate,
+        )
+        ab = aga_buckets.setdefault(aga_key, [ZERO, ZERO])
+        ab[0] -= nav_basis
+        ab[1] -= nav_amt
 
     aga_lines: list[AmeldingAgaLine] = []
     if aga_buckets:
@@ -315,6 +540,18 @@ async def build_amelding(
             )
         )
 
+    nav_refund_aga_lines = tuple(
+        AmeldingNavRefundAgaLine(
+            sone=zone,
+            sats=rate,
+            avgiftsgrunnlag=basis,
+            refundert_avgift=amount,
+        )
+        for (zone, rate), (basis, amount) in sorted(nav_aga_buckets.items())
+    )
+    nav_refund_aga_basis = sum((n.avgiftsgrunnlag for n in nav_refund_aga_lines), ZERO)
+    nav_refund_aga_amount = sum((n.refundert_avgift for n in nav_refund_aga_lines), ZERO)
+
     total_gross = sum((r.gross_total for r in recipients), ZERO)
     total_tax = sum((-r.forskuddstrekk for r in recipients), ZERO)
     total_aga_basis = sum((a.avgiftsgrunnlag for a in aga_lines), ZERO)
@@ -336,6 +573,9 @@ async def build_amelding(
         run_ids=tuple(run.id for run in runs),
         inntektsmottakere=tuple(recipients),
         arbeidsgiveravgift=tuple(aga_lines),
+        nav_refund_aga_lines=nav_refund_aga_lines,
+        nav_refund_aga_basis=nav_refund_aga_basis,
+        nav_refund_aga_amount=nav_refund_aga_amount,
         total_gross=total_gross,
         total_forskuddstrekk=total_tax,
         total_aga_basis=total_aga_basis,

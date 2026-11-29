@@ -539,7 +539,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       (prev.virksomhet_orgnr ? orgnummer(prev.virksomhet_orgnr) : 'mangler underenhet');
     el('#am-total-gross').textContent = kroner(prev.total_gross);
     el('#am-total-tax').textContent = kroner(prev.total_forskuddstrekk);
-    el('#am-total-aga').textContent = kroner(prev.total_aga);
+    const navAgaAmt = Number(prev.nav_refund_aga_amount ?? '0');
+    el('#am-total-aga').textContent =
+      navAgaAmt > 0
+        ? `${kroner(prev.total_aga)} (etter NAV-refusjon AGA -${kroner(prev.nav_refund_aga_amount ?? '0.00')})`
+        : kroner(prev.total_aga);
     el('#am-tax-due').textContent = prev.expected_forskuddstrekk_due_date
       ? `${isoDate(prev.expected_forskuddstrekk_due_date)} (konto ${formatAccountNumber(prev.payment_account)})`
       : 'Ingen utbetaling i perioden';
@@ -555,7 +559,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           : 'Ingen';
         const incText = rec.inntekter.length
           ? rec.inntekter
-              .map((i) => `${incomeDescriptionLabel(i.beskrivelse)}: ${kroner(i.beloep)}`)
+              .map((i) => {
+                const label = incomeDescriptionLabel(i.beskrivelse);
+                const qtySuffix =
+                  i.antall && Number(i.antall) > 0
+                    ? i.beskrivelse === 'kilometergodtgjoerelseBil'
+                      ? ` (${i.antall} km)`
+                      : ` (${i.antall} t)`
+                    : '';
+                const taxSuffix = !i.trekkpliktig && !i.utloeser_arbeidsgiveravgift ? ' [trekkfri]' : '';
+                return `${label}${qtySuffix}${taxSuffix}: ${kroner(i.beloep)}`;
+              })
               .join(', ')
           : '0 kr (kun arbeidsforhold)';
         tr.append(

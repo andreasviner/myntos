@@ -28,7 +28,7 @@ A **reiseregning** combines mileage (`Kjøring`), per-diem (`Diett`), unsubstant
 3. Optional: open «2026-satser og satskalkulator (trekkfri sats vs. Statens reiseregulativ)» to compare Skatteetaten's tax-free rates (`3,50 kr/km`, diett) against Statens reiseregulativ (`5,30 kr/km`, diett with taxable/AGA excess).
 4. In «Ny reiseregning eller utleggsrapport», choose «Type krav» («Reiseregning (kjøring, diett og utlegg)» or «Utleggsrapport (kun kvitteringsutlegg)»).
 5. For a reiseregning, choose «Satsordning»: «Skatteetatens trekkfrie sats (3,50 kr/km)» or «Statens reiseregulativ (5,30 kr/km)».
-6. Fill in «Navn på den som krever», «Tittel», and optionally «Reisemål (valgfritt)», «Formål med reisen eller utlegget», «Avreise (valgfritt)», and «Hjemkomst (valgfritt)».
+6. Fill in «Navn på den som krever» (and optionally link «Koblet til ansatt i lønn (valgfritt)» on AS companies so the approved claim can be paid out and reported in A-melding via «Lønn»), «Tittel», and optionally «Reisemål (valgfritt)», «Formål med reisen eller utlegget», «Avreise (valgfritt)», and «Hjemkomst (valgfritt)».
 7. Fill in the lines under «Linjer» (click «+ Legg til linje» to add more):
    - **Kjøring**: «Dato», «Fra», «Til», «Kilometer», «Passasjerer», «Reg.nr (valgfritt)», and checkboxes «Tilhenger / utstyr (+1,00 kr/km)» and «Skogs- / anleggsvei (+1,00 kr/km)».
    - **Diett**: «Diettype», «Antall døgn/dager», and meal deduction checkboxes «Frokost dekket (-20 %)», «Lunsj dekket (-30 %)», and «Middag dekket (-50 %)».
@@ -53,7 +53,7 @@ A **reiseregning** combines mileage (`Kjøring`), per-diem (`Diett`), unsubstant
 ## Good to know
 
 - Allowances (`Kjøring`, `Diett`, `Nattillegg`) are always VAT-free. Only documented receipt outlays (`Utlegg`) can carry input VAT when the company is VAT-registered.
-- If you use «Statens reiseregulativ», Myntos separates the tax-free part from the taxable excess («Trekkpliktig (AGA-grunnlag)») so you have the exact figure ready for the a-melding.
+- If you use «Statens reiseregulativ», Myntos separates the tax-free part from the taxable excess («Trekkpliktig (AGA-grunnlag)»). When an approved or booked AS claim is pulled into a payroll run on «Lønn», Myntos automatically calculates forskuddstrekk and AGA on the taxable excess, reports the allowances in A-melding, and prevents duplicate payout on «Reise og kjørebok».
 - Every posted voucher is linked directly to `/bilag/` under the `REISE` journal and included in SAF-T exports.
 
 ## Related

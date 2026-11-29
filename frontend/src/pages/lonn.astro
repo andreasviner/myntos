@@ -15,14 +15,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         <p class="muted orgnr" id="orgnr"></p>
       </div>
       <div class="head-actions">
+        <a class="btn btn-ghost btn-small" href="#nav-refusjon">NAV-refusjon</a>
+        <a class="btn btn-ghost btn-small" href="/reise/">Reiseregninger</a>
         <a class="btn btn-ghost btn-small" href="/amelding/">Gå til a-melding →</a>
       </div>
     </header>
 
     <p class="lead">
-      Kjør fastlønn for aksjeselskapet med 2026-satser for skattetrekk, sonebasert
-      arbeidsgiveravgift, feriepenger og OTP. Hver bokført lønnskjøring lager et uforanderlig
-      lønnsbilag i journalen <code>LONN</code> og arkiverer lønnsslipper uten fødselsnummer.
+      Kjør fastlønn, timelønn, overtid, bonus, godkjente reiseregninger og NAV-refusjoner med
+      2026-satser for skattetrekk, sonebasert arbeidsgiveravgift, feriepenger og OTP. Hver bokført
+      lønnskjøring lager et uforanderlig bilag i journalen <code>LONN</code> og arkiverer
+      lønnsslipper uten fødselsnummer.
     </p>
 
     <aside class="notice notice-warn" role="note">
@@ -398,6 +401,31 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               <span>Halvt skattetrekk (november eller desember, gjelder ikke kildeskatt)</span>
             </label>
           </div>
+
+          {/* Timelønn, overtid, bonus, provisjon, tillegg og trekk */}
+          <div class="run-subblock">
+            <div class="subblock-head">
+              <h4>Variable lønnslinjer (timelønn, overtid, bonus, provisjon, tillegg, trekk)</h4>
+              <button type="button" class="btn btn-ghost btn-small" id="add-var-line-btn">
+                Legg til variabel linje
+              </button>
+            </div>
+            <div id="var-lines-list" class="var-lines-list"></div>
+          </div>
+
+          {/* Godkjente reiseregninger klare for utbetaling via lønn */}
+          <div class="run-subblock" id="ready-claims-block" hidden>
+            <div class="subblock-head">
+              <h4>Godkjente reiseregninger klare for lønn</h4>
+            </div>
+            <p class="field-hint">
+              Kryss av for godkjente eller bokførte reiseregninger som skal utbetales sammen med
+              denne lønnskjøringen. Trekkpliktig overskudd inngår automatisk i forskuddstrekk, AGA
+              og a-melding.
+            </p>
+            <div id="ready-claims-list" class="ready-claims-list"></div>
+          </div>
+
           <div class="form-actions">
             <button type="button" class="btn btn-ghost btn-small" id="run-preview-btn">
               Forhåndsvis lønnskjøring
@@ -425,6 +453,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
                 <tr>
                   <th>Ansatt</th>
                   <th class="num">Bruttolønn</th>
+                  <th class="num">Reise / utlegg</th>
                   <th class="num">Feriepenger utb.</th>
                   <th class="num">Forskuddstrekk</th>
                   <th class="num">Nettolønn</th>
@@ -436,7 +465,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             </table>
           </div>
 
-          <h4 class="sub-head">Planlagt lønnsbilag (journal LONN, uten mva)</h4>
+          <h4 class="sub-head">Planlagt lønnsbilag (journal LONN)</h4>
           <div class="table-scroll">
             <table class="data">
               <thead>
@@ -483,6 +512,101 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           </div>
           <p class="status" id="rev-status" role="status" hidden></p>
         </form>
+      </section>
+
+      {/* --- NAV-refusjon (sykepenger, foreldrepenger, pleiepenger) ------- */}
+      <section class="card" id="nav-refusjon">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">NAV-refusjon (sykepenger og foreldrepenger)</h2>
+            <p class="card-hint">
+              Bokfører krav mot NAV på konto <code>1579</code> mot <code>5800</code> (sykepenger)
+              eller <code>5820</code> (foreldre-/pleiepenger), samt redusert arbeidsgiveravgift på
+              <code>2770</code> / <code>5400</code> som automatisk trekkes fra i a-meldingen.
+            </p>
+          </div>
+        </div>
+
+        <div class="nav-summary" id="nav-summary">
+          <div>
+            <span class="nav-sum-label">Utestående krav mot NAV (1579)</span>
+            <strong class="num" id="nav-sum-outstanding">0,00 kr</strong>
+          </div>
+          <div>
+            <span class="nav-sum-label">Utbetalt fra NAV</span>
+            <strong class="num" id="nav-sum-received">0,00 kr</strong>
+          </div>
+          <div>
+            <span class="nav-sum-label">Redusert AGA (2770 / 5400)</span>
+            <strong class="num" id="nav-sum-aga">0,00 kr</strong>
+          </div>
+        </div>
+
+        <form id="nav-form" class="subform" novalidate hidden>
+          <h3>Registrer og bokfør NAV-refusjonskrav</h3>
+          <div class="form-grid">
+            <label class="field">
+              <span>Ansatt</span>
+              <select id="nav-emp" required></select>
+            </label>
+            <label class="field">
+              <span>Ytelsestype</span>
+              <select id="nav-kind"></select>
+            </label>
+            <label class="field">
+              <span>Fra dato</span>
+              <input type="date" id="nav-from" required />
+            </label>
+            <label class="field">
+              <span>Til dato</span>
+              <input type="date" id="nav-to" required />
+            </label>
+            <label class="field">
+              <span>Bokføringsdato (valgfritt, standard til-dato)</span>
+              <input type="date" id="nav-booked" />
+            </label>
+            <label class="field">
+              <span>Refusjonsbeløp lønn (kr)</span>
+              <input type="text" id="nav-refund" inputmode="decimal" placeholder="20000,00" required />
+            </label>
+            <label class="field">
+              <span>Refusjon feriepenger (kr, valgfritt)</span>
+              <input type="text" id="nav-fp-refund" inputmode="decimal" value="0,00" />
+            </label>
+            <label class="field">
+              <span>Referanse (valgfritt)</span>
+              <input type="text" id="nav-ref" maxlength="128" placeholder="For eksempel Inntektsmelding NAV" />
+            </label>
+          </div>
+          <label class="field nav-note-field">
+            <span>Merknad (valgfritt)</span>
+            <input type="text" id="nav-note" maxlength="500" />
+          </label>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary btn-small" id="nav-save-btn">
+              Bokfør NAV-refusjonskrav
+            </button>
+          </div>
+          <p class="status" id="nav-form-status" role="status" hidden></p>
+        </form>
+
+        <p class="status" id="nav-list-status" role="status" hidden></p>
+        <div class="table-scroll" id="nav-wrap" hidden>
+          <table class="data">
+            <thead>
+              <tr>
+                <th>Ansatt</th>
+                <th>Ytelse og periode</th>
+                <th>Status</th>
+                <th class="num">Refusjon</th>
+                <th class="num">Redusert AGA</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="nav-body"></tbody>
+          </table>
+        </div>
+        <p class="empty" id="nav-empty" hidden>Ingen NAV-refusjonskrav registrert ennå.</p>
       </section>
     </div>
   </div>
@@ -718,6 +842,75 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     font-size: 0.92rem;
     margin: 0.6rem 0;
   }
+  .run-subblock {
+    margin-top: 1rem;
+    padding-top: 0.85rem;
+    border-top: 1px solid var(--border);
+  }
+  .subblock-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem;
+    margin-bottom: 0.55rem;
+  }
+  .subblock-head h4 {
+    margin: 0;
+    font-size: 0.94rem;
+  }
+  .var-lines-list,
+  .ready-claims-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+  }
+  .lonn-page :global(.var-row) {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+    gap: 0.5rem;
+    padding: 0.65rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--bg);
+    align-items: end;
+  }
+  .lonn-page :global(.var-row-checks) {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.65rem;
+  }
+  .lonn-page :global(.ready-claim-item) {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.55rem;
+    padding: 0.55rem 0.7rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--bg);
+    font-size: 0.88rem;
+  }
+  .nav-summary {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+    gap: 0.75rem 1.25rem;
+    padding: 0.85rem 1rem;
+    border-radius: var(--radius-small);
+    background: var(--bg-tint);
+    margin-bottom: 0.75rem;
+  }
+  .nav-sum-label {
+    display: block;
+    font-size: 0.82rem;
+    color: var(--muted);
+    margin-bottom: 0.2rem;
+  }
+  .nav-note-field {
+    margin-top: 0.75rem;
+  }
 </style>
 
 <script>
@@ -725,39 +918,54 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     ApiError,
     createEmployee,
     createEmployment,
+    createNavRefund,
     createPayrollRun,
     deletePayrollRun,
     fetchSkattekort,
     getPayrollSettings,
     listEmployees,
+    listNavRefunds,
     listPayrollRuns,
+    listReadyTravelClaimsForPayroll,
+    markNavRefundPaid,
     payslipPdfUrl,
     postPayrollRun,
     previewPayrollRun,
+    reverseNavRefund,
     reversePayrollRun,
     setManualSkattekort,
     updateEmployee,
     updatePayrollSettings,
     type Company,
     type Employee,
+    type NavRefundKind,
+    type NavRefundListResponse,
     type PayrollPreview,
     type PayrollRun,
+    type PayrollRunInputPayload,
     type PayrollSettings,
+    type PayrollVariableKind,
+    type PayrollVariableLinePayload,
+    type ReadyTravelClaim,
   } from '../lib/api';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
-  import { isoDate, kroner, orgnummer } from '../lib/format';
+  import { isoDate, kroner, orgnummer, todayIso } from '../lib/format';
   import {
     AGA_ZONE_OPTIONS,
     BANK_KID_WARNING,
     FERIEPENGER_RATE_OPTIONS,
     FORSKUDDSTREKK_2026_INFO,
     MONTH_NAMES,
+    NAV_REFUND_KIND_OPTIONS,
+    VARIABLE_LINE_KIND_OPTIONS,
     formatAccountNumber,
     formatAgaZone,
     formatPercent,
     formatPeriodLabel,
     formatSkattekort,
+    navRefundKindLabel,
+    navRefundStatusMeta,
     payrollRunStatusMeta,
   } from '../lib/lonn';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
@@ -777,11 +985,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const reverseForm = el<HTMLFormElement>('#reverse-form');
   const revStatus = el<HTMLParagraphElement>('#rev-status');
   const fetchStatus = el<HTMLParagraphElement>('#skattekort-fetch-status');
+  const varLinesHost = el<HTMLDivElement>('#var-lines-list');
+  const navForm = el<HTMLFormElement>('#nav-form');
+  const navFormStatus = el<HTMLParagraphElement>('#nav-form-status');
+  const navListStatus = el<HTMLParagraphElement>('#nav-list-status');
 
   let company: Company;
   let settings: PayrollSettings;
   let employees: Employee[] = [];
   let runs: PayrollRun[] = [];
+  let readyTravelClaims: ReadyTravelClaim[] = [];
+  let navRefundData: NavRefundListResponse | null = null;
 
   const mayWrite = (): boolean => canInCompany(company, 'ledger:write');
 
@@ -843,6 +1057,19 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       }),
     );
     monthSel.value = String(now.getMonth() + 1);
+
+    const navKindSel = el<HTMLSelectElement>('#nav-kind');
+    navKindSel.replaceChildren(
+      ...NAV_REFUND_KIND_OPTIONS.map((item) => {
+        const opt = document.createElement('option');
+        opt.value = item.code;
+        opt.textContent = `${item.label} (konto ${item.account})`;
+        return opt;
+      }),
+    );
+    const today = todayIso();
+    el<HTMLInputElement>('#nav-from').value = today;
+    el<HTMLInputElement>('#nav-to').value = today;
   }
 
   function renderSettings(s: PayrollSettings): void {
@@ -862,6 +1089,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     show(el('#settings-actions'), writable);
     show(el('#emp-actions'), writable);
     show(el('#run-form'), writable);
+    show(navForm, writable);
     show(el('#pii-warning'), !s.pii_configured);
     show(el('#fetch-skattekort-btn'), writable && s.systembruker_skattekort_klar);
     for (const input of settingsForm.querySelectorAll<HTMLInputElement | HTMLSelectElement>(
@@ -921,6 +1149,333 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     );
     show(el('#employees-wrap'), list.length > 0);
     show(el('#employees-empty'), list.length === 0);
+
+    const navEmpSel = el<HTMLSelectElement>('#nav-emp');
+    const prevNavEmp = navEmpSel.value;
+    navEmpSel.replaceChildren(
+      ...list.map((emp) => {
+        const opt = document.createElement('option');
+        opt.value = String(emp.id);
+        opt.textContent = `${emp.full_name} (${emp.fnr_masked})`;
+        return opt;
+      }),
+    );
+    if (prevNavEmp && list.some((e) => String(e.id) === prevNavEmp)) {
+      navEmpSel.value = prevNavEmp;
+    }
+  }
+
+  function addVariableLineRow(): void {
+    const row = document.createElement('div');
+    row.className = 'var-row';
+
+    const empField = document.createElement('label');
+    empField.className = 'field';
+    const empSpan = document.createElement('span');
+    empSpan.textContent = 'Ansatt';
+    const empSel = document.createElement('select');
+    empSel.className = 'vl-emp';
+    for (const emp of employees) {
+      const opt = document.createElement('option');
+      opt.value = String(emp.id);
+      opt.textContent = emp.full_name;
+      empSel.append(opt);
+    }
+    empField.append(empSpan, empSel);
+
+    const kindField = document.createElement('label');
+    kindField.className = 'field';
+    const kindSpan = document.createElement('span');
+    kindSpan.textContent = 'Type';
+    const kindSel = document.createElement('select');
+    kindSel.className = 'vl-kind';
+    for (const optDef of VARIABLE_LINE_KIND_OPTIONS) {
+      const opt = document.createElement('option');
+      opt.value = optDef.code;
+      opt.textContent = optDef.label;
+      kindSel.append(opt);
+    }
+    kindField.append(kindSpan, kindSel);
+
+    const descField = document.createElement('label');
+    descField.className = 'field';
+    const descSpan = document.createElement('span');
+    descSpan.textContent = 'Beskrivelse';
+    const descIn = document.createElement('input');
+    descIn.type = 'text';
+    descIn.maxLength = 255;
+    descIn.className = 'vl-desc';
+    descIn.placeholder = 'Valgfri tekst';
+    descField.append(descSpan, descIn);
+
+    const hoursField = document.createElement('label');
+    hoursField.className = 'field';
+    const hoursSpan = document.createElement('span');
+    hoursSpan.textContent = 'Timer';
+    const hoursIn = document.createElement('input');
+    hoursIn.type = 'text';
+    hoursIn.inputMode = 'decimal';
+    hoursIn.className = 'vl-hours';
+    hoursIn.placeholder = '10,00';
+    hoursField.append(hoursSpan, hoursIn);
+
+    const rateField = document.createElement('label');
+    rateField.className = 'field';
+    const rateSpan = document.createElement('span');
+    rateSpan.textContent = 'Timesats (kr)';
+    const rateIn = document.createElement('input');
+    rateIn.type = 'text';
+    rateIn.inputMode = 'decimal';
+    rateIn.className = 'vl-rate';
+    rateIn.placeholder = '350,00';
+    rateField.append(rateSpan, rateIn);
+
+    const amtField = document.createElement('label');
+    amtField.className = 'field';
+    const amtSpan = document.createElement('span');
+    amtSpan.textContent = 'Beløp (kr)';
+    const amtIn = document.createElement('input');
+    amtIn.type = 'text';
+    amtIn.inputMode = 'decimal';
+    amtIn.className = 'vl-amount';
+    amtIn.placeholder = '5000,00';
+    amtField.append(amtSpan, amtIn);
+
+    const checksRow = document.createElement('div');
+    checksRow.className = 'var-row-checks';
+
+    const fpLabel = document.createElement('label');
+    fpLabel.className = 'check';
+    const fpCheck = document.createElement('input');
+    fpCheck.type = 'checkbox';
+    fpCheck.className = 'vl-fp';
+    fpCheck.checked = true;
+    const fpText = document.createElement('span');
+    fpText.textContent = 'Feriepengegrunnlag';
+    fpLabel.append(fpCheck, fpText);
+
+    const netLabel = document.createElement('label');
+    netLabel.className = 'check';
+    const netCheck = document.createElement('input');
+    netCheck.type = 'checkbox';
+    netCheck.className = 'vl-net';
+    const netText = document.createElement('span');
+    netText.textContent = 'Trekk i nettolønn (etter skatt)';
+    netLabel.append(netCheck, netText);
+
+    const rmBtn = document.createElement('button');
+    rmBtn.type = 'button';
+    rmBtn.className = 'btn btn-ghost btn-small';
+    rmBtn.textContent = 'Fjern';
+    rmBtn.addEventListener('click', () => row.remove());
+
+    const syncRowMode = (): void => {
+      const k = kindSel.value as PayrollVariableKind;
+      const usesHours = k === 'timelonn' || k === 'overtid';
+      show(hoursField, usesHours);
+      show(rateField, usesHours);
+      show(amtField, !usesHours);
+      show(netLabel, k === 'trekk');
+      if (k !== 'trekk') netCheck.checked = false;
+      if (netCheck.checked) fpCheck.checked = false;
+      fpCheck.disabled = netCheck.checked;
+    };
+    kindSel.addEventListener('change', syncRowMode);
+    netCheck.addEventListener('change', syncRowMode);
+    syncRowMode();
+
+    checksRow.append(fpLabel, netLabel, rmBtn);
+    row.append(empField, kindField, descField, hoursField, rateField, amtField, checksRow);
+    varLinesHost.append(row);
+  }
+
+  function collectVariableLines(): PayrollVariableLinePayload[] {
+    const items: PayrollVariableLinePayload[] = [];
+    for (const row of varLinesHost.querySelectorAll<HTMLElement>('.var-row')) {
+      const empId = Number(row.querySelector<HTMLSelectElement>('.vl-emp')?.value ?? '0');
+      const kind = (row.querySelector<HTMLSelectElement>('.vl-kind')?.value ?? 'timelonn') as PayrollVariableKind;
+      if (!empId) continue;
+      const desc = row.querySelector<HTMLInputElement>('.vl-desc')?.value.trim() ?? '';
+      const isNet = row.querySelector<HTMLInputElement>('.vl-net')?.checked ?? false;
+      const fpEligible = isNet ? false : (row.querySelector<HTMLInputElement>('.vl-fp')?.checked ?? true);
+      if (kind === 'timelonn' || kind === 'overtid') {
+        const hours = (row.querySelector<HTMLInputElement>('.vl-hours')?.value ?? '')
+          .trim()
+          .replace(/\s+/g, '')
+          .replace(',', '.');
+        const rate = (row.querySelector<HTMLInputElement>('.vl-rate')?.value ?? '')
+          .trim()
+          .replace(/\s+/g, '')
+          .replace(',', '.');
+        items.push({
+          employee_id: empId,
+          kind,
+          description: desc,
+          hours: hours || null,
+          rate: rate || null,
+          feriepenger_eligible: fpEligible,
+          is_net_deduction: false,
+        });
+      } else {
+        const amount = (row.querySelector<HTMLInputElement>('.vl-amount')?.value ?? '')
+          .trim()
+          .replace(/\s+/g, '')
+          .replace(',', '.');
+        items.push({
+          employee_id: empId,
+          kind,
+          description: desc,
+          amount: amount || null,
+          feriepenger_eligible: fpEligible,
+          is_net_deduction: kind === 'trekk' && isNet,
+        });
+      }
+    }
+    return items;
+  }
+
+  function renderReadyClaims(list: ReadyTravelClaim[]): void {
+    readyTravelClaims = list;
+    const host = el('#ready-claims-list');
+    show(el('#ready-claims-block'), list.length > 0);
+    host.replaceChildren(
+      ...list.map((claim) => {
+        const label = document.createElement('label');
+        label.className = 'ready-claim-item';
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.className = 'ready-claim-cb';
+        cb.value = String(claim.id);
+        cb.disabled = claim.matched_employee_id === null;
+
+        const info = document.createElement('span');
+        const bookedLabel = claim.is_booked ? 'bokført på 2910' : 'godkjent, bokføres i LONN';
+        const empLabel = claim.matched_employee_name
+          ? `Ansatt: ${claim.matched_employee_name}`
+          : 'Mangler ansattkobling (koble til ansatt på /reise/ først)';
+        const taxPart =
+          Number(claim.taxable_amount) > 0
+            ? ` (trekkfritt ${kroner(claim.tax_free_amount)}, trekkpliktig ${kroner(claim.taxable_amount)})`
+            : ' (trekkfritt)';
+        info.textContent =
+          `#${claim.claim_number} ${claim.title} (${claim.claimant_name}): ` +
+          `${kroner(claim.total_amount)}${taxPart} · ${bookedLabel} · ${empLabel}`;
+
+        label.append(cb, info);
+        return label;
+      }),
+    );
+  }
+
+  function renderNavRefunds(data: NavRefundListResponse): void {
+    navRefundData = data;
+    el('#nav-sum-outstanding').textContent = kroner(data.outstanding_receivable);
+    el('#nav-sum-received').textContent = kroner(data.received_ytd);
+    el('#nav-sum-aga').textContent = kroner(data.total_aga_reduction);
+
+    const writable = mayWrite();
+    const tbody = el('#nav-body');
+    tbody.replaceChildren(
+      ...data.claims.map((claim) => {
+        const tr = document.createElement('tr');
+        const st = navRefundStatusMeta(claim.status);
+        const statusTd = document.createElement('td');
+        const badge = document.createElement('span');
+        badge.className = 'badge';
+        badge.dataset.tone = st.tone;
+        badge.textContent = st.label;
+        statusTd.append(badge);
+
+        const periodDetail =
+          `${navRefundKindLabel(claim.kind)}: ${isoDate(claim.period_from)} til ${isoDate(claim.period_to)}` +
+          (claim.paid_date ? ` (utbetalt ${isoDate(claim.paid_date)})` : '') +
+          (claim.reference ? ` · Ref. ${claim.reference}` : '');
+
+        tr.append(
+          cell(`${claim.employee_name} (${claim.fnr_masked})`),
+          cell(periodDetail),
+          statusTd,
+          cell(kroner(claim.total_refund_amount), 'num'),
+          cell(kroner(claim.aga_refund_amount), 'num'),
+        );
+
+        const actTd = document.createElement('td');
+        if (writable && (claim.status === 'bokfort' || claim.status === 'utbetalt')) {
+          const wrap = document.createElement('span');
+          wrap.className = 'table-actions';
+          if (claim.status === 'bokfort') {
+            const payBtn = document.createElement('button');
+            payBtn.type = 'button';
+            payBtn.className = 'btn btn-primary btn-small';
+            payBtn.textContent = 'Registrer utbetalt';
+            payBtn.addEventListener('click', () => {
+              const dateRaw = window.prompt(
+                'Oppgi utbetalingsdato fra NAV (ÅÅÅÅ-MM-DD):',
+                todayIso(),
+              );
+              if (!dateRaw) return;
+              payBtn.disabled = true;
+              setStatus(navListStatus, '');
+              void markNavRefundPaid(company.id, claim.id, {
+                paid_date: dateRaw.trim(),
+                payment_account_code: '1920',
+              })
+                .then(() => {
+                  setStatus(navListStatus, 'Mottatt utbetaling fra NAV er bokført (1920 / 1579).', 'ok');
+                  return refreshAll();
+                })
+                .catch((err: unknown) => {
+                  setStatus(
+                    navListStatus,
+                    err instanceof ApiError ? err.message : 'Klarte ikke å bokføre NAV-utbetaling.',
+                  );
+                })
+                .finally(() => {
+                  payBtn.disabled = false;
+                });
+            });
+            wrap.append(payBtn);
+          }
+
+          const revBtn = document.createElement('button');
+          revBtn.type = 'button';
+          revBtn.className = 'btn btn-ghost btn-small';
+          revBtn.textContent = 'Reverser';
+          revBtn.addEventListener('click', () => {
+            const reason = window.prompt(
+              'Oppgi skriftlig begrunnelse for reversering av NAV-refusjonen (minst 5 tegn):',
+            );
+            if (reason === null) return;
+            if (reason.trim().length < 5) {
+              setStatus(navListStatus, 'Begrunnelsen må være minst 5 tegn.');
+              return;
+            }
+            revBtn.disabled = true;
+            setStatus(navListStatus, '');
+            void reverseNavRefund(company.id, claim.id, reason.trim())
+              .then(() => {
+                setStatus(navListStatus, 'NAV-refusjonskravet er reversert.', 'ok');
+                return refreshAll();
+              })
+              .catch((err: unknown) => {
+                setStatus(
+                  navListStatus,
+                  err instanceof ApiError ? err.message : 'Klarte ikke å reversere NAV-refusjonen.',
+                );
+              })
+              .finally(() => {
+                revBtn.disabled = false;
+              });
+          });
+          wrap.append(revBtn);
+          actTd.append(wrap);
+        }
+        tr.append(actTd);
+        return tr;
+      }),
+    );
+    show(el('#nav-wrap'), data.claims.length > 0);
+    show(el('#nav-empty'), data.claims.length === 0);
   }
 
   function renderPreview(prev: PayrollPreview): void {
@@ -944,9 +1499,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     el('#preview-lines-body').replaceChildren(
       ...prev.lines.map((ln) => {
         const tr = document.createElement('tr');
+        const travelSum = (Number(ln.travel_tax_free) + Number(ln.travel_taxable)).toFixed(2);
         tr.append(
           cell(`${ln.employee_name} (${ln.fnr_masked})`),
           cell(kroner(ln.gross_salary), 'num'),
+          cell(Number(travelSum) > 0 ? kroner(travelSum) : '0,00 kr', 'num'),
           cell(kroner(ln.holiday_pay_payout), 'num'),
           cell(kroner(ln.forskuddstrekk), 'num'),
           cell(kroner(ln.net_pay), 'num'),
@@ -1009,6 +1566,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
         const summary = document.createElement('div');
         summary.className = 'run-summary';
+        const travelTotal = (
+          Number(run.total_travel_tax_free ?? '0') + Number(run.total_travel_taxable ?? '0')
+        ).toFixed(2);
         const items: Array<[string, string]> = [
           ['Bruttolønn', kroner(run.total_gross)],
           ['Forskuddstrekk', kroner(run.total_forskuddstrekk)],
@@ -1017,12 +1577,26 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           ['Feriepenger avsatt', kroner(run.total_feriepenger_accrued)],
           ['OTP', kroner(run.total_otp)],
         ];
+        if (Number(travelTotal) > 0) {
+          items.splice(1, 0, ['Reise / utlegg', kroner(travelTotal)]);
+        }
         for (const [k, v] of items) {
           const span = document.createElement('span');
           span.textContent = `${k}: ${v}`;
           summary.append(span);
         }
         card.append(summary);
+
+        if (run.travel_claims && run.travel_claims.length > 0) {
+          const tcMeta = document.createElement('p');
+          tcMeta.className = 'run-meta';
+          tcMeta.textContent =
+            'Inkluderte reiseregninger: ' +
+            run.travel_claims
+              .map((c) => `#${c.claim_number} ${c.title} (${kroner(c.total_amount)})`)
+              .join(', ');
+          card.append(tcMeta);
+        }
 
         if (run.reversal_reason) {
           const revNote = document.createElement('p');
@@ -1212,35 +1786,46 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   async function refreshAll(): Promise<void> {
-    const [s, emps, runList] = await Promise.all([
+    const [s, emps, runList, readyClaims, navList] = await Promise.all([
       getPayrollSettings(company.id),
       listEmployees(company.id, false),
       listPayrollRuns(company.id),
+      listReadyTravelClaimsForPayroll(company.id),
+      listNavRefunds(company.id),
     ]);
     renderSettings(s);
     renderEmployees(emps);
+    renderReadyClaims(readyClaims);
     renderRuns(runList);
+    renderNavRefunds(navList);
   }
 
-  function runPayloadFromForm(): {
-    year: number;
-    month: number;
-    payday: string | null;
-    is_june_settlement: boolean;
-    halv_skatt: boolean;
-  } {
+  function runPayloadFromForm(): PayrollRunInputPayload {
     const paydayVal = el<HTMLInputElement>('#run-payday').value.trim();
+    const travelClaimIds = Array.from(
+      document.querySelectorAll<HTMLInputElement>('.ready-claim-cb:checked'),
+    ).map((cb) => Number(cb.value));
     return {
       year: Number(el<HTMLInputElement>('#run-year').value),
       month: Number(el<HTMLSelectElement>('#run-month').value),
       payday: paydayVal || null,
       is_june_settlement: el<HTMLInputElement>('#run-june').checked,
       halv_skatt: el<HTMLInputElement>('#run-halv-skatt').checked,
+      variable_lines: collectVariableLines(),
+      travel_claim_ids: travelClaimIds,
     };
   }
 
   // Event listeners
   el('#toggle-emp-form').addEventListener('click', () => openEmployeeForm());
+  el('#add-var-line-btn').addEventListener('click', () => {
+    if (employees.length === 0) {
+      setStatus(runFormStatus, 'Registrer minst en ansatt før du legger til variable lønnslinjer.');
+      return;
+    }
+    setStatus(runFormStatus, '');
+    addVariableLineRow();
+  });
   el('#emp-cancel').addEventListener('click', () => show(empForm, false));
   el('#tc-cancel').addEventListener('click', () => show(taxcardForm, false));
   el('#af-cancel').addEventListener('click', () => show(employmentForm, false));
@@ -1433,6 +2018,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     void createPayrollRun(company.id, runPayloadFromForm())
       .then((created) => {
         show(el('#preview-box'), false);
+        varLinesHost.replaceChildren();
         setStatus(
           runFormStatus,
           `Opprettet utkast til lønnskjøring for ${formatPeriodLabel(created.year, created.month)}.`,
@@ -1468,6 +2054,59 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         setStatus(
           revStatus,
           err instanceof ApiError ? err.message : 'Klarte ikke å reversere lønnskjøringen.',
+        );
+      })
+      .finally(() => {
+        btn.disabled = false;
+      });
+  });
+
+  navForm.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const btn = el<HTMLButtonElement>('#nav-save-btn');
+    setStatus(navFormStatus, '');
+    const empRaw = el<HTMLSelectElement>('#nav-emp').value;
+    const periodFrom = el<HTMLInputElement>('#nav-from').value;
+    const periodTo = el<HTMLInputElement>('#nav-to').value;
+    const refundRaw = el<HTMLInputElement>('#nav-refund')
+      .value.trim()
+      .replace(/\s+/g, '')
+      .replace(',', '.');
+    const fpRaw =
+      el<HTMLInputElement>('#nav-fp-refund').value.trim().replace(/\s+/g, '').replace(',', '.') ||
+      '0.00';
+    if (!empRaw || !periodFrom || !periodTo || !refundRaw) {
+      setStatus(navFormStatus, 'Velg ansatt og fyll ut periode og refusjonsbeløp.');
+      return;
+    }
+    btn.disabled = true;
+    void createNavRefund(company.id, {
+      employee_id: Number(empRaw),
+      kind: el<HTMLSelectElement>('#nav-kind').value as NavRefundKind,
+      period_from: periodFrom,
+      period_to: periodTo,
+      booked_date: el<HTMLInputElement>('#nav-booked').value || null,
+      refund_amount: refundRaw,
+      feriepenger_refund_amount: fpRaw,
+      reference: el<HTMLInputElement>('#nav-ref').value.trim() || null,
+      note: el<HTMLInputElement>('#nav-note').value.trim() || null,
+    })
+      .then((created) => {
+        el<HTMLInputElement>('#nav-refund').value = '';
+        el<HTMLInputElement>('#nav-fp-refund').value = '0,00';
+        el<HTMLInputElement>('#nav-ref').value = '';
+        el<HTMLInputElement>('#nav-note').value = '';
+        setStatus(
+          navFormStatus,
+          `Bokførte NAV-refusjonskrav på ${kroner(created.total_refund_amount)} (redusert AGA ${kroner(created.aga_refund_amount)}).`,
+          'ok',
+        );
+        return refreshAll();
+      })
+      .catch((err: unknown) => {
+        setStatus(
+          navFormStatus,
+          err instanceof ApiError ? err.message : 'Klarte ikke å bokføre NAV-refusjonskravet.',
         );
       })
       .finally(() => {

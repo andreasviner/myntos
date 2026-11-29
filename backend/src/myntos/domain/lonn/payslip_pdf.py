@@ -23,6 +23,18 @@ RIGHT_X = PAGE_WIDTH - MARGIN
 
 
 @dataclass(frozen=True)
+class PayslipVariableLine:
+    """One itemized hourly, overtime, bonus, commission, supplement, or deduction row."""
+
+    kind: str
+    description: str
+    hours: Decimal | None
+    rate: Decimal | None
+    amount: Decimal
+    is_net_deduction: bool = False
+
+
+@dataclass(frozen=True)
 class PayslipData:
     """All fields printed on one employee's payslip. Deliberately holds no fnr."""
 
@@ -57,6 +69,10 @@ class PayslipData:
     ytd_forskuddstrekk: Decimal
     ytd_feriepenger_basis: Decimal
     ytd_feriepenger_accrued: Decimal
+    variable_lines: tuple[PayslipVariableLine, ...] = ()
+    travel_tax_free: Decimal = ZERO
+    travel_taxable: Decimal = ZERO
+    net_deduction: Decimal = ZERO
 
 
 def _fmt_kr(value: Decimal) -> str:
@@ -175,19 +191,50 @@ def render_payslip_pdf(data: PayslipData) -> bytes:
         rows.append(("Bonus / tillegg", "", data.bonus))
     if data.other_taxable != ZERO:
         rows.append(("Annen skattepliktig lønn", "", data.other_taxable))
+
+    _var_labels = {
+        "timelonn": "Timelønn",
+        "overtid": "Overtid",
+        "bonus": "Bonus",
+        "provisjon": "Provisjon",
+        "tillegg": "Tillegg",
+        "trekk": "Trekk",
+    }
+    gross_var_lines = [vl for vl in data.variable_lines if not vl.is_net_deduction]
+    net_var_lines = [vl for vl in data.variable_lines if vl.is_net_deduction]
+
+    for vl in gross_var_lines:
+        prefix = _var_labels.get(vl.kind, vl.kind)
+        label = f"{prefix}: {vl.description}" if vl.description else prefix
+        basis_txt = ""
+        if vl.hours is not None and vl.rate is not None:
+            basis_txt = f"{_fmt_kr(vl.hours)} t x {_fmt_kr(vl.rate)}"
+        signed_amt = -vl.amount if vl.kind == "trekk" else vl.amount
+        rows.append((label, basis_txt, signed_amt))
+
     if data.vacation_deduction != ZERO:
         rows.append(("Trekk i lønn for ferie", "", -data.vacation_deduction))
     if data.holiday_pay_payout != ZERO:
         rows.append(("Feriepenger (opptjent foregående år)", "", data.holiday_pay_payout))
+    if data.travel_tax_free != ZERO:
+        rows.append(("Reiseregning / utlegg (trekkfri refusjon)", "", data.travel_tax_free))
+    if data.travel_taxable != ZERO:
+        rows.append(("Reiseregning (trekkpliktig overskudd)", "", data.travel_taxable))
     if data.forskuddstrekk != ZERO:
-        rows.append(("Forskuddstrekk", _fmt_kr(data.gross_salary), -data.forskuddstrekk))
+        tax_basis = data.gross_salary + data.travel_taxable
+        rows.append(("Forskuddstrekk", _fmt_kr(tax_basis), -data.forskuddstrekk))
+    for vl in net_var_lines:
+        label = f"Nettotrekk: {vl.description}" if vl.description else "Trekk i nettolønn"
+        rows.append((label, "", -vl.amount))
+    if not net_var_lines and data.net_deduction != ZERO:
+        rows.append(("Trekk i nettolønn", "", -data.net_deduction))
 
     for desc, basis_str, amount in rows:
-        page.text(col_desc, y, truncate(desc, 9.5, 300), size=9.5)
+        page.text(col_desc, y, truncate(desc, 9.5, 290), size=9.5)
         if basis_str:
-            page.right(col_base, y, basis_str, size=9)
+            page.right(col_base, y, basis_str, size=8.5)
         page.right(col_amount, y, _fmt_kr(amount), size=9.5)
-        y -= 16
+        y -= 15
 
     y -= 4
     page.line(MARGIN, y, RIGHT_X, width=0.8, grey=0.45)

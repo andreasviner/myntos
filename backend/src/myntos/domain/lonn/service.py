@@ -40,7 +40,7 @@ from myntos.core.clock import utc_now
 from myntos.core.config import Settings, get_settings
 from myntos.domain.altinn import service as systemuser_service
 from myntos.domain.bilag.models import PDF_CONTENT_TYPE, VoucherExplanation
-from myntos.domain.ledger import kontoplan, posting
+from myntos.domain.ledger import kontoplan, posting, vatstatus
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.bankkonto import validate_bank_account
 from myntos.domain.ledger.chart import (
@@ -48,8 +48,11 @@ from myntos.domain.ledger.chart import (
     AGA_HOLIDAY_PAY_ACCRUED_ACCOUNT,
     AGA_HOLIDAY_PAY_EXPENSE_ACCOUNT,
     AGA_PAYABLE_ACCOUNT,
+    EMPLOYEE_PAYABLES_ACCOUNT,
     HOLIDAY_PAY_EXPENSE_ACCOUNT,
     HOLIDAY_PAY_PAYABLE_ACCOUNT,
+    INPUT_VAT_ACCOUNT,
+    KNOWN_ACCOUNTS,
     OTP_EXPENSE_ACCOUNT,
     OTP_PAYABLE_ACCOUNT,
     PAYROLL_JOURNAL_DESCRIPTION,
@@ -65,6 +68,7 @@ from myntos.domain.ledger.models import (
     Account,
     Company,
     Journal,
+    TaxCode,
     Transaction,
     TransactionLine,
 )
@@ -91,8 +95,12 @@ from myntos.domain.lonn.models import (
     PayrollRunLine,
     PayrollRunStatus,
     PayrollSettings,
+    PayrollVariableKind,
+    PayrollVariableLine,
 )
 from myntos.domain.lonn.skattetrekk import SkattekortType, TaxCardInput
+from myntos.domain.reise.errors import TravelClaimNotFoundError
+from myntos.domain.reise.models import ClaimStatus, ClaimType, ItemKind, TravelClaim
 from myntos.integrations.altinn import systemregister
 from myntos.integrations.skatteetaten import skattekort as ske_skattekort
 from myntos.storage.base import DocumentStorage, ObjectNotFoundError
@@ -103,6 +111,16 @@ _OCCUPATION_RE = re.compile(r"^[0-9]{7}$")
 _COUNTRY_RE = re.compile(r"^[A-Z]{2}$")
 _VALID_EMPLOYMENT_TYPES = {e.value for e in EmploymentType}
 _VALID_SALARY_TYPES = frozenset({"fastloenn", "timeloenn", "provisjon"})
+_VALID_VARIABLE_KINDS = {k.value for k in PayrollVariableKind}
+_VARIABLE_DEFAULT_LABELS: dict[str, str] = {
+    PayrollVariableKind.TIMELONN.value: "Timelønn",
+    PayrollVariableKind.OVERTID.value: "Overtid",
+    PayrollVariableKind.BONUS.value: "Bonus",
+    PayrollVariableKind.PROVISJON.value: "Provisjon",
+    PayrollVariableKind.TILLEGG.value: "Tillegg",
+    PayrollVariableKind.TREKK.value: "Trekk",
+}
+_NO_VAT_CODE = "0"
 
 
 def is_skattekort_available(settings: Settings | None = None) -> bool:
@@ -686,11 +704,76 @@ class LineOverrideInput:
 
 
 @dataclass(frozen=True)
+class VariableLineInput:
+    """Hourly, overtime, bonus, commission, supplement, or deduction line."""
+
+    employee_id: int
+    kind: str  # timelonn | overtid | bonus | provisjon | tillegg | trekk
+    description: str = ""
+    hours: Decimal | None = None
+    rate: Decimal | None = None
+    amount: Decimal | None = None
+    feriepenger_eligible: bool | None = None
+    is_net_deduction: bool = False
+
+
+@dataclass(frozen=True)
+class ComputedVariableLine:
+    employee_id: int
+    kind: str
+    description: str
+    hours: Decimal | None
+    rate: Decimal | None
+    amount: Decimal
+    feriepenger_eligible: bool
+    is_net_deduction: bool
+
+
+@dataclass(frozen=True)
+class ReadyTravelClaim:
+    id: int
+    claim_number: int
+    claim_type: str
+    status: str
+    employee_id: int | None
+    matched_employee_id: int | None
+    matched_employee_name: str | None
+    claimant_name: str
+    title: str
+    total_amount: Decimal
+    tax_free_amount: Decimal
+    taxable_amount: Decimal
+    km_total: Decimal
+    taxable_km_excess: Decimal
+    taxable_diett_excess: Decimal
+    is_booked: bool
+
+
+@dataclass(frozen=True)
+class LinkedTravelClaimInfo:
+    id: int
+    claim_number: int
+    claim_type: str
+    status: str
+    employee_id: int | None
+    claimant_name: str
+    title: str
+    total_amount: Decimal
+    tax_free_amount: Decimal
+    taxable_amount: Decimal
+    is_booked: bool
+
+
+@dataclass(frozen=True)
 class PlannedVoucherLine:
     account_number: str
     description: str
     debit: Decimal
     credit: Decimal
+    tax_code: str | None = None
+    tax_rate: Decimal | None = None
+    tax_basis: Decimal | None = None
+    tax_amount: Decimal | None = None
 
 
 @dataclass(frozen=True)
@@ -719,6 +802,10 @@ class ComputedRunLine:
     otp_basis: Decimal
     otp_amount: Decimal
     prior_year_accrued_aga_released: Decimal
+    travel_tax_free: Decimal = ZERO
+    travel_taxable: Decimal = ZERO
+    net_deduction: Decimal = ZERO
+    variable_lines: tuple[ComputedVariableLine, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -744,8 +831,12 @@ class PayrollPreview:
     total_feriepenger_accrued: Decimal
     total_aga_feriepenger_accrued: Decimal
     total_otp: Decimal
+    total_travel_tax_free: Decimal
+    total_travel_taxable: Decimal
+    total_net_deduction: Decimal
     lines: list[ComputedRunLine]
     voucher_lines: list[PlannedVoucherLine]
+    travel_claims: list[LinkedTravelClaimInfo]
     warnings: list[str]
 
 
@@ -766,6 +857,354 @@ def _active_employment_for_period(
         return None
     primary = [e for e in active if e.is_primary]
     return primary[0] if primary else active[0]
+
+
+def _match_claim_to_employee(claim: TravelClaim, employees: Sequence[Employee]) -> Employee | None:
+    """Resolve the active employee owning ``claim`` by explicit link or unique full-name match."""
+    if claim.employee_id is not None:
+        return next((emp for emp in employees if emp.id == claim.employee_id), None)
+    needle = claim.claimant_name.strip().casefold()
+    if not needle:
+        return None
+    matches = [emp for emp in employees if emp.full_name.strip().casefold() == needle]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _linked_claim_info(claim: TravelClaim) -> LinkedTravelClaimInfo:
+    return LinkedTravelClaimInfo(
+        id=claim.id,
+        claim_number=claim.claim_number,
+        claim_type=claim.claim_type,
+        status=claim.status,
+        employee_id=claim.employee_id,
+        claimant_name=claim.claimant_name,
+        title=claim.title,
+        total_amount=claim.total_amount,
+        tax_free_amount=claim.tax_free_amount,
+        taxable_amount=claim.taxable_amount,
+        is_booked=claim.transaction_pk is not None,
+    )
+
+
+async def list_ready_travel_claims(db: AsyncSession, company: Company) -> list[ReadyTravelClaim]:
+    """List approved/booked unpaid AS travel claims ready to pull into a payroll run."""
+    claims = list(
+        await db.scalars(
+            select(TravelClaim)
+            .options(selectinload(TravelClaim.items))
+            .where(
+                TravelClaim.company_id == company.id,
+                TravelClaim.claim_type.in_((ClaimType.REISEREGNING.value, ClaimType.UTLEGG.value)),
+                TravelClaim.status.in_((ClaimStatus.GODKJENT.value, ClaimStatus.BOKFORT.value)),
+                TravelClaim.payout_transaction_pk.is_(None),
+                TravelClaim.payroll_run_id.is_(None),
+            )
+            .order_by(TravelClaim.claim_number.asc(), TravelClaim.id.asc())
+        )
+    )
+    if not claims:
+        return []
+    employees = await list_employees(db, company, include_inactive=False)
+    result: list[ReadyTravelClaim] = []
+    for claim in claims:
+        matched = _match_claim_to_employee(claim, employees)
+        km_total = sum(
+            (it.km or ZERO for it in claim.items if it.item_kind == ItemKind.KJORING.value), ZERO
+        )
+        taxable_km = sum(
+            (it.taxable_amount for it in claim.items if it.item_kind == ItemKind.KJORING.value),
+            ZERO,
+        )
+        taxable_diett = sum(
+            (it.taxable_amount for it in claim.items if it.item_kind == ItemKind.DIETT.value),
+            ZERO,
+        )
+        result.append(
+            ReadyTravelClaim(
+                id=claim.id,
+                claim_number=claim.claim_number,
+                claim_type=claim.claim_type,
+                status=claim.status,
+                employee_id=claim.employee_id,
+                matched_employee_id=matched.id if matched is not None else None,
+                matched_employee_name=matched.full_name if matched is not None else None,
+                claimant_name=claim.claimant_name,
+                title=claim.title,
+                total_amount=claim.total_amount,
+                tax_free_amount=claim.tax_free_amount,
+                taxable_amount=claim.taxable_amount,
+                km_total=km_total,
+                taxable_km_excess=taxable_km,
+                taxable_diett_excess=taxable_diett,
+                is_booked=claim.transaction_pk is not None,
+            )
+        )
+    return result
+
+
+async def travel_claims_by_run(
+    db: AsyncSession, company: Company, run_ids: Sequence[int]
+) -> dict[int, list[LinkedTravelClaimInfo]]:
+    """Load travel claims linked to one or more payroll runs for API serialization."""
+    ids = sorted(set(run_ids))
+    if not ids:
+        return {}
+    rows = list(
+        await db.scalars(
+            select(TravelClaim)
+            .where(
+                TravelClaim.company_id == company.id,
+                TravelClaim.payroll_run_id.in_(ids),
+            )
+            .order_by(TravelClaim.claim_number.asc(), TravelClaim.id.asc())
+        )
+    )
+    by_run: dict[int, list[LinkedTravelClaimInfo]] = {}
+    for claim in rows:
+        if claim.payroll_run_id is not None:
+            by_run.setdefault(claim.payroll_run_id, []).append(_linked_claim_info(claim))
+    return by_run
+
+
+def _validate_variable_lines(
+    variable_lines: Sequence[VariableLineInput], emp_by_id: dict[int, Employee]
+) -> dict[int, list[ComputedVariableLine]]:
+    """Validate hourly/variable wage lines and group them by ``employee_id``."""
+    grouped: dict[int, list[ComputedVariableLine]] = {}
+    for item in variable_lines:
+        if item.employee_id not in emp_by_id:
+            raise EmployeeNotFoundError(
+                f"finner ikke aktiv ansatt med id {item.employee_id} i dette selskapet"
+            )
+        kind = item.kind.strip()
+        if kind not in _VALID_VARIABLE_KINDS:
+            raise InvalidPayrollDataError(
+                f"ugyldig variabel lønnstype «{item.kind}». Velg timelonn, overtid, bonus, "
+                "provisjon, tillegg eller trekk."
+            )
+        if item.is_net_deduction and kind != PayrollVariableKind.TREKK.value:
+            raise InvalidPayrollDataError(
+                "trekk i nettolønn (is_net_deduction) kan bare brukes når type er «trekk»"
+            )
+        if item.is_net_deduction and item.feriepenger_eligible is True:
+            raise InvalidPayrollDataError("trekk i nettolønn kan ikke inngå i feriepengegrunnlaget")
+
+        clean_hours: Decimal | None = None
+        clean_rate: Decimal | None = None
+        if kind in (PayrollVariableKind.TIMELONN.value, PayrollVariableKind.OVERTID.value):
+            if item.hours is None or item.hours <= ZERO or item.rate is None or item.rate <= ZERO:
+                raise InvalidPayrollDataError(
+                    "timelønn og overtid krever både antall timer (hours) og timesats (rate) "
+                    "større enn 0"
+                )
+            clean_hours = item.hours.quantize(Decimal("0.01"))
+            clean_rate = quantize_money(item.rate)
+            computed_amount = quantize_money(clean_hours * clean_rate)
+            if item.amount is not None and quantize_money(item.amount) != computed_amount:
+                raise InvalidPayrollDataError(
+                    f"beløp ({quantize_money(item.amount):.2f} kr) stemmer ikke med timer * "
+                    f"timesats ({computed_amount:.2f} kr)"
+                )
+        else:
+            if item.hours is not None or item.rate is not None:
+                if (
+                    item.hours is None
+                    or item.hours <= ZERO
+                    or item.rate is None
+                    or item.rate <= ZERO
+                ):
+                    raise InvalidPayrollDataError(
+                        "når timer eller sats oppgis, må både hours og rate være større enn 0"
+                    )
+                clean_hours = item.hours.quantize(Decimal("0.01"))
+                clean_rate = quantize_money(item.rate)
+                computed_amount = quantize_money(clean_hours * clean_rate)
+                if item.amount is not None and quantize_money(item.amount) != computed_amount:
+                    raise InvalidPayrollDataError(
+                        f"beløp ({quantize_money(item.amount):.2f} kr) stemmer ikke med timer * "
+                        f"timesats ({computed_amount:.2f} kr)"
+                    )
+            else:
+                if item.amount is None or item.amount <= ZERO:
+                    raise InvalidPayrollDataError("beløp på variabel lønnslinje må være over 0 kr")
+                computed_amount = quantize_money(item.amount)
+
+        if computed_amount <= ZERO:
+            raise InvalidPayrollDataError("beløp på variabel lønnslinje må være over 0 kr")
+
+        desc = (item.description or "").strip()[:255] or _VARIABLE_DEFAULT_LABELS[kind]
+        fp_eligible = (
+            False
+            if item.is_net_deduction
+            else (True if item.feriepenger_eligible is None else item.feriepenger_eligible)
+        )
+        grouped.setdefault(item.employee_id, []).append(
+            ComputedVariableLine(
+                employee_id=item.employee_id,
+                kind=kind,
+                description=desc,
+                hours=clean_hours,
+                rate=clean_rate,
+                amount=computed_amount,
+                feriepenger_eligible=fp_eligible,
+                is_net_deduction=item.is_net_deduction,
+            )
+        )
+    return grouped
+
+
+async def _load_travel_claims_for_payroll(
+    db: AsyncSession,
+    *,
+    company: Company,
+    travel_claim_ids: Sequence[int],
+    employees: Sequence[Employee],
+) -> list[tuple[TravelClaim, Employee]]:
+    """Validate and resolve travel claims to include in a payroll run."""
+    if not travel_claim_ids:
+        return []
+    if len(set(travel_claim_ids)) != len(travel_claim_ids):
+        raise InvalidPayrollDataError(
+            "samme reiseregning kan ikke legges til flere ganger i samme lønnskjøring"
+        )
+    rows = list(
+        await db.scalars(
+            select(TravelClaim)
+            .options(selectinload(TravelClaim.items))
+            .where(
+                TravelClaim.company_id == company.id,
+                TravelClaim.id.in_(travel_claim_ids),
+            )
+        )
+    )
+    by_id = {c.id: c for c in rows}
+    resolved: list[tuple[TravelClaim, Employee]] = []
+    for cid in travel_claim_ids:
+        claim = by_id.get(cid)
+        if claim is None:
+            raise TravelClaimNotFoundError("finner ikke reiseregningen i dette selskapet")
+        if claim.claim_type == ClaimType.KJOREBOK.value:
+            raise InvalidPayrollDataError("ENK kjørebok kan ikke tas med i lønnskjøring")
+        if claim.payroll_run_id is not None:
+            raise PayrollRunConflictError(
+                f"reiseregning nr. {claim.claim_number} er allerede koblet til en lønnskjøring "
+                "og kan ikke utbetales to ganger"
+            )
+        if claim.payout_transaction_pk is not None or claim.status == ClaimStatus.UTBETALT.value:
+            raise PayrollRunConflictError(
+                f"reiseregning nr. {claim.claim_number} er allerede utbetalt og kan ikke "
+                "utbetales på nytt via lønn"
+            )
+        if claim.status == ClaimStatus.REVERSERT.value:
+            raise PayrollRunConflictError(
+                f"reiseregning nr. {claim.claim_number} er reversert og kan ikke tas med i lønn"
+            )
+        if claim.status not in (ClaimStatus.GODKJENT.value, ClaimStatus.BOKFORT.value):
+            raise PayrollRunConflictError(
+                f"reiseregning nr. {claim.claim_number} må godkjennes før den kan tas med i lønn"
+            )
+        emp = _match_claim_to_employee(claim, employees)
+        if emp is None:
+            raise InvalidPayrollDataError(
+                f"reiseregning nr. {claim.claim_number} ({claim.claimant_name}) må kobles til "
+                "en aktiv ansatt (employee_id) før den kan tas med i lønnskjøring"
+            )
+        resolved.append((claim, emp))
+    return resolved
+
+
+async def _build_travel_voucher_lines(
+    db: AsyncSession,
+    *,
+    company: Company,
+    claims: Sequence[TravelClaim],
+    payday: date,
+) -> list[PlannedVoucherLine]:
+    """Build balanced debit lines for travel claims included in a ``LONN`` voucher.
+
+    - Already-booked claims (``transaction_pk is not None``) already debited travel
+      expense accounts in ``REISE`` and credited ``2910``; in ``LONN`` we only clear
+      ``Dr 2910`` so the expense is never double-booked.
+    - Approved unbooked claims (``transaction_pk is None``) book their expense lines
+      (``7100/7140/7150/7160`` + ``2710`` input VAT when VAT-registered on ``payday``)
+      directly inside the ``LONN`` voucher.
+    """
+    if not claims:
+        return []
+    vat_registered = vatstatus.registered_on(company, payday)
+    tax_codes_cache: dict[str, TaxCode] = {}
+    result: list[PlannedVoucherLine] = []
+
+    for claim in claims:
+        if claim.transaction_pk is not None:
+            result.append(
+                PlannedVoucherLine(
+                    EMPLOYEE_PAYABLES_ACCOUNT,
+                    f"Avregning bokført reiseregning nr. {claim.claim_number} "
+                    f"({claim.claimant_name})"[:255],
+                    claim.total_amount,
+                    ZERO,
+                )
+            )
+            continue
+
+        for item in claim.items:
+            item_tax_code = (item.tax_code or _NO_VAT_CODE).strip() or _NO_VAT_CODE
+            if item.item_kind == ItemKind.UTLEGG.value and item_tax_code != _NO_VAT_CODE:
+                if not vat_registered:
+                    raise InvalidPayrollDataError(
+                        f"selskapet var ikke mva-registrert {payday.isoformat()}, så mva-kode "
+                        f"{item_tax_code} på reiseregning nr. {claim.claim_number} kan ikke gi "
+                        "mva-fradrag ved utbetaling i lønn"
+                    )
+                tax = tax_codes_cache.get(item_tax_code)
+                if tax is None:
+                    tax = await db.scalar(
+                        select(TaxCode)
+                        .options(selectinload(TaxCode.rates))
+                        .where(TaxCode.company_id == company.id, TaxCode.code == item_tax_code)
+                    )
+                    if tax is None:
+                        raise InvalidPayrollDataError(
+                            f"selskapet har ingen mva-kode {item_tax_code}"
+                        )
+                    tax_codes_cache[item_tax_code] = tax
+                rate = posting.rate_on(tax, payday)
+                net, vat = posting.split_gross(item.gross_amount, rate)
+                if net == ZERO:
+                    net, vat = item.gross_amount, ZERO
+                result.append(
+                    PlannedVoucherLine(
+                        item.account_number,
+                        f"Reiseregning nr. {claim.claim_number}: {item.description}"[:255],
+                        net,
+                        ZERO,
+                        tax_code=item_tax_code,
+                        tax_rate=rate,
+                        tax_basis=net,
+                        tax_amount=vat,
+                    )
+                )
+                if vat > ZERO:
+                    result.append(
+                        PlannedVoucherLine(
+                            INPUT_VAT_ACCOUNT,
+                            f"Inngående mva kode {item_tax_code} "
+                            f"(reiseregning nr. {claim.claim_number})"[:255],
+                            vat,
+                            ZERO,
+                        )
+                    )
+            else:
+                result.append(
+                    PlannedVoucherLine(
+                        item.account_number,
+                        f"Reiseregning nr. {claim.claim_number}: {item.description}"[:255],
+                        item.gross_amount,
+                        ZERO,
+                    )
+                )
+    return result
 
 
 async def _ytd_totals_for_year(
@@ -834,10 +1273,42 @@ def _build_voucher_plan(
     period: str,
     lines: Sequence[ComputedRunLine],
     is_june_settlement: bool,
+    travel_voucher_lines: Sequence[PlannedVoucherLine] = (),
 ) -> list[PlannedVoucherLine]:
-    """Assemble balanced, VAT-free NS 4102 voucher lines for a payroll run."""
-    total_earnings = sum((ln.base_salary + ln.bonus + ln.other_taxable for ln in lines), ZERO)
+    """Assemble balanced NS 4102 voucher lines for a payroll run."""
+    total_earnings = sum(
+        (
+            ln.base_salary
+            + ln.bonus
+            + ln.other_taxable
+            + sum(
+                (
+                    vl.amount
+                    for vl in ln.variable_lines
+                    if vl.kind != PayrollVariableKind.TREKK.value
+                ),
+                ZERO,
+            )
+            for ln in lines
+        ),
+        ZERO,
+    )
     total_vac_ded = sum((ln.vacation_deduction for ln in lines), ZERO)
+    total_gross_var_ded = sum(
+        (
+            sum(
+                (
+                    vl.amount
+                    for vl in ln.variable_lines
+                    if vl.kind == PayrollVariableKind.TREKK.value and not vl.is_net_deduction
+                ),
+                ZERO,
+            )
+            for ln in lines
+        ),
+        ZERO,
+    )
+    total_net_ded = sum((ln.net_deduction for ln in lines), ZERO)
     total_holiday_payout = sum((ln.holiday_pay_payout for ln in lines), ZERO)
     total_tax = sum((ln.forskuddstrekk for ln in lines), ZERO)
     total_net = sum((ln.net_pay for ln in lines), ZERO)
@@ -849,8 +1320,9 @@ def _build_voucher_plan(
 
     voucher: list[PlannedVoucherLine] = []
 
-    # 1. Gross wages, optional vacation deduction, June holiday pay settlement,
-    #    withholding tax (2600), and net salary payable (2930).
+    # 1. Gross wages, optional vacation/gross deductions, June holiday pay settlement,
+    #    travel claim reimbursements (2910 clearing or 71xx+2710 booking), net deductions
+    #    (2910), withholding tax (2600), and net salary payable (2930).
     if total_earnings > ZERO:
         voucher.append(
             PlannedVoucherLine(SALARY_EXPENSE_ACCOUNT, f"Bruttolønn {period}", total_earnings, ZERO)
@@ -861,6 +1333,15 @@ def _build_voucher_plan(
                 SALARY_EXPENSE_ACCOUNT, f"Trekk i lønn for ferie {period}", ZERO, total_vac_ded
             )
         )
+    if total_gross_var_ded > ZERO:
+        voucher.append(
+            PlannedVoucherLine(
+                SALARY_EXPENSE_ACCOUNT,
+                f"Bruttotrekk i lønn {period}",
+                ZERO,
+                total_gross_var_ded,
+            )
+        )
     if total_holiday_payout > ZERO:
         voucher.append(
             PlannedVoucherLine(
@@ -868,6 +1349,16 @@ def _build_voucher_plan(
                 f"Utbetaling av opptjente feriepenger {period}",
                 total_holiday_payout,
                 ZERO,
+            )
+        )
+    voucher.extend(travel_voucher_lines)
+    if total_net_ded > ZERO:
+        voucher.append(
+            PlannedVoucherLine(
+                EMPLOYEE_PAYABLES_ACCOUNT,
+                f"Trekk i nettolønn {period}",
+                ZERO,
+                total_net_ded,
             )
         )
     if total_tax > ZERO:
@@ -1013,7 +1504,7 @@ def _build_voucher_plan(
     return voucher
 
 
-async def preview_payroll_run(
+async def _compute_payroll_preview(
     db: AsyncSession,
     *,
     company: Company,
@@ -1023,8 +1514,10 @@ async def preview_payroll_run(
     is_june_settlement: bool = False,
     halv_skatt: bool = False,
     overrides: Sequence[LineOverrideInput] = (),
-) -> PayrollPreview:
-    """Compute a complete payroll run and its double-entry voucher without writing anything."""
+    variable_lines: Sequence[VariableLineInput] = (),
+    travel_claim_ids: Sequence[int] = (),
+) -> tuple[PayrollPreview, list[tuple[TravelClaim, Employee]]]:
+    """Compute a complete payroll run and resolve linked travel claims without writing."""
     if not 2020 <= year <= 2100:
         raise InvalidPayrollDataError(f"ugyldig år for lønnskjøring: {year}")
     if not 1 <= month <= 12:
@@ -1059,6 +1552,14 @@ async def preview_payroll_run(
             )
         override_map[ov.employee_id] = ov
 
+    var_by_emp = _validate_variable_lines(variable_lines, emp_by_id)
+    resolved_claims = await _load_travel_claims_for_payroll(
+        db, company=company, travel_claim_ids=travel_claim_ids, employees=employees
+    )
+    claims_by_emp: dict[int, list[TravelClaim]] = {}
+    for claim, emp in resolved_claims:
+        claims_by_emp.setdefault(emp.id, []).append(claim)
+
     period_start = date(year, month, 1)
     period_end = date(year, month, calendar.monthrange(year, month)[1])
     ytd_by_emp, ytd_company_aga_basis = await _ytd_totals_for_year(db, company, year)
@@ -1084,7 +1585,9 @@ async def preview_payroll_run(
     for emp in employees:
         employment = _active_employment_for_period(emp.employments, period_start, period_end)
         line_ov = override_map.get(emp.id)
-        if employment is None and line_ov is None:
+        emp_vars = var_by_emp.get(emp.id, [])
+        emp_claims = claims_by_emp.get(emp.id, [])
+        if employment is None and line_ov is None and not emp_vars and not emp_claims:
             continue
 
         base = (
@@ -1113,16 +1616,63 @@ async def preview_payroll_run(
         else:
             holiday_pay_payout = ZERO
 
+        var_timelonn = sum(
+            (vl.amount for vl in emp_vars if vl.kind == PayrollVariableKind.TIMELONN.value),
+            ZERO,
+        )
+        var_extra_earnings = sum(
+            (
+                vl.amount
+                for vl in emp_vars
+                if vl.kind
+                in (
+                    PayrollVariableKind.OVERTID.value,
+                    PayrollVariableKind.BONUS.value,
+                    PayrollVariableKind.PROVISJON.value,
+                    PayrollVariableKind.TILLEGG.value,
+                )
+            ),
+            ZERO,
+        )
+        var_gross_deductions = sum(
+            (
+                vl.amount
+                for vl in emp_vars
+                if vl.kind == PayrollVariableKind.TREKK.value and not vl.is_net_deduction
+            ),
+            ZERO,
+        )
+        net_deduction = sum(
+            (
+                vl.amount
+                for vl in emp_vars
+                if vl.kind == PayrollVariableKind.TREKK.value and vl.is_net_deduction
+            ),
+            ZERO,
+        )
+        travel_tax_free = sum((c.tax_free_amount for c in emp_claims), ZERO)
+        travel_taxable = sum((c.taxable_amount for c in emp_claims), ZERO)
+
         if (
             base == ZERO
             and bonus == ZERO
             and other_taxable == ZERO
             and holiday_pay_payout == ZERO
             and vacation_deduction == ZERO
+            and not emp_vars
+            and not emp_claims
         ):
             continue
 
-        gross_salary = base + bonus + other_taxable - vacation_deduction
+        gross_salary = (
+            base
+            + bonus
+            + other_taxable
+            + var_timelonn
+            + var_extra_earnings
+            - vacation_deduction
+            - var_gross_deductions
+        )
 
         card_type = SkattekortType(emp.skattekort_type)
         if card_type is SkattekortType.MANGLER:
@@ -1141,22 +1691,53 @@ async def preview_payroll_run(
             frikort_brukt=frikort_used_so_far,
         )
         withholding = skattetrekk.compute_withholding(
-            regular_gross=max(ZERO, base - vacation_deduction),
-            extra_taxable=bonus + other_taxable,
+            regular_gross=max(
+                ZERO, base + var_timelonn - vacation_deduction - var_gross_deductions
+            ),
+            extra_taxable=bonus + other_taxable + var_extra_earnings + travel_taxable,
             holiday_pay_payout=holiday_pay_payout,
             card=card_input,
             year=year,
             halv_skatt=halv_skatt,
         )
         forskuddstrekk = withholding.amount
-        net_pay = gross_salary + holiday_pay_payout - forskuddstrekk
+        net_pay = (
+            gross_salary
+            + holiday_pay_payout
+            + travel_tax_free
+            + travel_taxable
+            - net_deduction
+            - forskuddstrekk
+        )
 
-        # Feriepenger accrual: earned on taxable wages (never on prior-year holiday pay payout).
+        # Feriepenger accrual: earned on feriepenger-eligible wages (never on prior-year
+        # holiday pay payout, travel reimbursements, or variable lines marked ineligible).
         emp_base_fp_rate = emp.feriepenger_rate or settings_row.default_feriepenger_rate
         fp_rate = feriepenger.effective_feriepenger_rate(
             emp_base_fp_rate, birth_date=emp.birth_date, year=year
         )
-        fp_basis = max(ZERO, gross_salary)
+        var_fp_earnings = sum(
+            (
+                vl.amount
+                for vl in emp_vars
+                if vl.kind != PayrollVariableKind.TREKK.value and vl.feriepenger_eligible
+            ),
+            ZERO,
+        )
+        var_fp_deductions = sum(
+            (
+                vl.amount
+                for vl in emp_vars
+                if vl.kind == PayrollVariableKind.TREKK.value
+                and not vl.is_net_deduction
+                and vl.feriepenger_eligible
+            ),
+            ZERO,
+        )
+        fp_basis = max(
+            ZERO,
+            base + bonus + other_taxable - vacation_deduction + var_fp_earnings - var_fp_deductions,
+        )
         fp_calc = feriepenger.compute_feriepenger_accrual(
             fp_basis,
             rate=fp_rate,
@@ -1164,12 +1745,12 @@ async def preview_payroll_run(
             year=year,
         )
 
-        # OTP: calculated on positive gross salary (excl. prior-year holiday pay payout).
+        # OTP: calculated on positive gross salary (excl. holiday pay & travel claims).
         otp_basis = max(ZERO, gross_salary)
         otp_amount = quantize_money(otp_basis * otp_rate)
 
-        # AGA: payable on gross salary + holiday pay payout + employer OTP.
-        aga_basis = gross_salary + holiday_pay_payout + otp_amount
+        # AGA: payable on gross salary + holiday pay payout + employer OTP + taxable travel excess.
+        aga_basis = gross_salary + holiday_pay_payout + otp_amount + travel_taxable
         aga_calc = aga.compute_aga(
             aga_basis,
             zone=zone,
@@ -1217,6 +1798,10 @@ async def preview_payroll_run(
                 otp_basis=otp_basis,
                 otp_amount=otp_amount,
                 prior_year_accrued_aga_released=prior_aga_released,
+                travel_tax_free=travel_tax_free,
+                travel_taxable=travel_taxable,
+                net_deduction=net_deduction,
+                variable_lines=tuple(emp_vars),
             )
         )
 
@@ -1226,11 +1811,20 @@ async def preview_payroll_run(
         )
 
     period_str = f"{year:04d}-{month:02d}"
+    travel_voucher_lines = await _build_travel_voucher_lines(
+        db,
+        company=company,
+        claims=[c for c, _ in resolved_claims],
+        payday=chosen_payday,
+    )
     voucher_lines = _build_voucher_plan(
-        period=period_str, lines=computed_lines, is_june_settlement=is_june_settlement
+        period=period_str,
+        lines=computed_lines,
+        is_june_settlement=is_june_settlement,
+        travel_voucher_lines=travel_voucher_lines,
     )
 
-    return PayrollPreview(
+    preview = PayrollPreview(
         year=year,
         month=month,
         period=period_str,
@@ -1254,10 +1848,44 @@ async def preview_payroll_run(
             (ln.aga_feriepenger_accrued for ln in computed_lines), ZERO
         ),
         total_otp=sum((ln.otp_amount for ln in computed_lines), ZERO),
+        total_travel_tax_free=sum((ln.travel_tax_free for ln in computed_lines), ZERO),
+        total_travel_taxable=sum((ln.travel_taxable for ln in computed_lines), ZERO),
+        total_net_deduction=sum((ln.net_deduction for ln in computed_lines), ZERO),
         lines=computed_lines,
         voucher_lines=voucher_lines,
+        travel_claims=[_linked_claim_info(c) for c, _ in resolved_claims],
         warnings=warnings,
     )
+    return preview, resolved_claims
+
+
+async def preview_payroll_run(
+    db: AsyncSession,
+    *,
+    company: Company,
+    year: int,
+    month: int,
+    payday: date | None = None,
+    is_june_settlement: bool = False,
+    halv_skatt: bool = False,
+    overrides: Sequence[LineOverrideInput] = (),
+    variable_lines: Sequence[VariableLineInput] = (),
+    travel_claim_ids: Sequence[int] = (),
+) -> PayrollPreview:
+    """Compute a complete payroll run and its double-entry voucher without writing anything."""
+    preview, _ = await _compute_payroll_preview(
+        db,
+        company=company,
+        year=year,
+        month=month,
+        payday=payday,
+        is_june_settlement=is_june_settlement,
+        halv_skatt=halv_skatt,
+        overrides=overrides,
+        variable_lines=variable_lines,
+        travel_claim_ids=travel_claim_ids,
+    )
+    return preview
 
 
 async def create_payroll_run_draft(
@@ -1271,9 +1899,11 @@ async def create_payroll_run_draft(
     is_june_settlement: bool = False,
     halv_skatt: bool = False,
     overrides: Sequence[LineOverrideInput] = (),
+    variable_lines: Sequence[VariableLineInput] = (),
+    travel_claim_ids: Sequence[int] = (),
 ) -> PayrollRun:
     """Create a mutable ``utkast`` payroll run from :func:`preview_payroll_run`."""
-    preview = await preview_payroll_run(
+    preview, resolved_claims = await _compute_payroll_preview(
         db,
         company=company,
         year=year,
@@ -1282,6 +1912,8 @@ async def create_payroll_run_draft(
         is_june_settlement=is_june_settlement,
         halv_skatt=halv_skatt,
         overrides=overrides,
+        variable_lines=variable_lines,
+        travel_claim_ids=travel_claim_ids,
     )
     run = PayrollRun(
         company_id=company.id,
@@ -1305,6 +1937,9 @@ async def create_payroll_run_draft(
         total_feriepenger_accrued=preview.total_feriepenger_accrued,
         total_aga_feriepenger_accrued=preview.total_aga_feriepenger_accrued,
         total_otp=preview.total_otp,
+        total_travel_tax_free=preview.total_travel_tax_free,
+        total_travel_taxable=preview.total_travel_taxable,
+        total_net_deduction=preview.total_net_deduction,
         created_at=utc_now(),
         created_by_user_id=user_id,
     )
@@ -1333,11 +1968,39 @@ async def create_payroll_run_draft(
             aga_feriepenger_accrued=ln.aga_feriepenger_accrued,
             otp_basis=ln.otp_basis,
             otp_amount=ln.otp_amount,
+            travel_tax_free=ln.travel_tax_free,
+            travel_taxable=ln.travel_taxable,
+            net_deduction=ln.net_deduction,
         )
         for ln in preview.lines
     ]
     db.add(run)
     await db.flush()
+
+    for line_row, computed in zip(run.lines, preview.lines, strict=True):
+        for vl in computed.variable_lines:
+            db.add(
+                PayrollVariableLine(
+                    company_id=company.id,
+                    payroll_run_id=run.id,
+                    payroll_run_line_id=line_row.id,
+                    employee_id=vl.employee_id,
+                    kind=vl.kind,
+                    description=vl.description,
+                    hours=vl.hours,
+                    rate=vl.rate,
+                    amount=vl.amount,
+                    feriepenger_eligible=vl.feriepenger_eligible,
+                    is_net_deduction=vl.is_net_deduction,
+                )
+            )
+
+    for claim, emp in resolved_claims:
+        claim.payroll_run_id = run.id
+        if claim.employee_id is None:
+            claim.employee_id = emp.id
+    await db.flush()
+
     return await get_payroll_run(db, company, run.id)
 
 
@@ -1346,7 +2009,10 @@ async def list_payroll_runs(
 ) -> list[PayrollRun]:
     query = (
         select(PayrollRun)
-        .options(selectinload(PayrollRun.lines).selectinload(PayrollRunLine.employee))
+        .options(
+            selectinload(PayrollRun.lines).selectinload(PayrollRunLine.employee),
+            selectinload(PayrollRun.lines).selectinload(PayrollRunLine.variable_lines),
+        )
         .where(PayrollRun.company_id == company.id)
         .order_by(PayrollRun.year.desc(), PayrollRun.month.desc(), PayrollRun.id.desc())
     )
@@ -1361,6 +2027,7 @@ async def get_payroll_run(db: AsyncSession, company: Company, payroll_run_id: in
         .options(
             selectinload(PayrollRun.lines).selectinload(PayrollRunLine.employee),
             selectinload(PayrollRun.lines).selectinload(PayrollRunLine.employment),
+            selectinload(PayrollRun.lines).selectinload(PayrollRunLine.variable_lines),
         )
         .where(PayrollRun.id == payroll_run_id, PayrollRun.company_id == company.id)
     )
@@ -1379,6 +2046,16 @@ async def delete_payroll_run_draft(
             "en bokført eller reversert lønnskjøring kan ikke slettes. Bruk reversering for "
             "bokførte lønnskjøringer."
         )
+    linked_claims = list(
+        await db.scalars(
+            select(TravelClaim).where(
+                TravelClaim.company_id == company.id,
+                TravelClaim.payroll_run_id == run.id,
+            )
+        )
+    )
+    for claim in linked_claims:
+        claim.payroll_run_id = None
     await db.delete(run)
     await db.flush()
 
@@ -1405,16 +2082,46 @@ async def _ensure_payroll_journal(db: AsyncSession, company: Company) -> Journal
 async def _ensure_payroll_accounts(
     db: AsyncSession, company: Company, numbers: set[str]
 ) -> dict[str, Account]:
-    accounts: dict[str, Account] = {}
+    existing = list(
+        await db.scalars(
+            select(Account).where(
+                Account.company_id == company.id,
+                Account.account_number.in_(sorted(numbers)),
+            )
+        )
+    )
+    accounts: dict[str, Account] = {acc.account_number: acc for acc in existing}
     for number in sorted(numbers):
-        account = await kontoplan.ensure_seeded_account(db, company=company, number=number)
-        accounts[number] = account
+        if number in accounts:
+            continue
+        if number in KNOWN_ACCOUNTS:
+            accounts[number] = await kontoplan.ensure_seeded_account(
+                db, company=company, number=number
+            )
+        else:
+            raise InvalidPayrollDataError(f"kontoplanen mangler konto {number}")
     return accounts
 
 
 def _company_address(company: Company) -> str | None:
     parts = [p.strip() for p in (company.address_line, company.postal_code, company.city) if p]
     return ", ".join(parts) if parts else None
+
+
+def _to_payslip_variable_lines(
+    line: PayrollRunLine,
+) -> tuple[payslip_pdf.PayslipVariableLine, ...]:
+    return tuple(
+        payslip_pdf.PayslipVariableLine(
+            kind=vl.kind,
+            description=vl.description,
+            hours=vl.hours,
+            rate=vl.rate,
+            amount=vl.amount,
+            is_net_deduction=vl.is_net_deduction,
+        )
+        for vl in line.variable_lines
+    )
 
 
 async def post_payroll_run(
@@ -1437,6 +2144,24 @@ async def post_payroll_run(
         db, company, run.payday.year, on=run.payday
     )
     journal = await _ensure_payroll_journal(db, company)
+
+    linked_claims = list(
+        await db.scalars(
+            select(TravelClaim)
+            .options(selectinload(TravelClaim.items))
+            .where(
+                TravelClaim.company_id == company.id,
+                TravelClaim.payroll_run_id == run.id,
+            )
+            .order_by(TravelClaim.claim_number.asc(), TravelClaim.id.asc())
+        )
+    )
+    for claim in linked_claims:
+        if claim.payout_transaction_pk is not None or claim.status == ClaimStatus.UTBETALT.value:
+            raise PayrollRunConflictError(
+                f"reiseregning nr. {claim.claim_number} er allerede utbetalt og kan ikke bokføres "
+                "på nytt i lønn"
+            )
 
     # Reconstruct voucher lines directly from the persisted run lines so what was
     # reviewed in the draft is byte-for-byte what hits the general ledger.
@@ -1481,15 +2206,47 @@ async def post_payroll_run(
                 otp_basis=ln.otp_basis,
                 otp_amount=ln.otp_amount,
                 prior_year_accrued_aga_released=prior_aga_rel,
+                travel_tax_free=ln.travel_tax_free,
+                travel_taxable=ln.travel_taxable,
+                net_deduction=ln.net_deduction,
+                variable_lines=tuple(
+                    ComputedVariableLine(
+                        employee_id=vl.employee_id,
+                        kind=vl.kind,
+                        description=vl.description,
+                        hours=vl.hours,
+                        rate=vl.rate,
+                        amount=vl.amount,
+                        feriepenger_eligible=vl.feriepenger_eligible,
+                        is_net_deduction=vl.is_net_deduction,
+                    )
+                    for vl in ln.variable_lines
+                ),
             )
         )
 
+    travel_voucher_lines = await _build_travel_voucher_lines(
+        db, company=company, claims=linked_claims, payday=run.payday
+    )
     plan = _build_voucher_plan(
         period=run.period,
         lines=computed_for_voucher,
         is_june_settlement=run.is_june_settlement,
+        travel_voucher_lines=travel_voucher_lines,
     )
     accounts = await _ensure_payroll_accounts(db, company, {item.account_number for item in plan})
+
+    tax_code_map: dict[str, TaxCode] = {}
+    needed_tax_codes = sorted({item.tax_code for item in plan if item.tax_code is not None})
+    if needed_tax_codes:
+        tax_rows = list(
+            await db.scalars(
+                select(TaxCode)
+                .options(selectinload(TaxCode.rates))
+                .where(TaxCode.company_id == company.id, TaxCode.code.in_(needed_tax_codes))
+            )
+        )
+        tax_code_map = {t.code: t for t in tax_rows}
 
     tx_number = await ledger_service._next_voucher_number(db, journal.id, financial_year.year)
     now = utc_now()
@@ -1505,16 +2262,33 @@ async def post_payroll_run(
         source_document_id=f"LONN-{run.period}-{run.id}",
         created_by_user_id=user_id,
     )
-    voucher.lines = [
-        TransactionLine(
+    tx_lines: list[TransactionLine] = []
+    for idx, item in enumerate(plan, start=1):
+        tx_line = TransactionLine(
             record_id=str(idx),
             account=accounts[item.account_number],
             description=item.description,
             debit=item.debit,
             credit=item.credit,
         )
-        for idx, item in enumerate(plan, start=1)
-    ]
+        if (
+            item.tax_code is not None
+            and item.tax_rate is not None
+            and item.tax_basis is not None
+            and item.tax_amount is not None
+        ):
+            tax_obj = tax_code_map.get(item.tax_code)
+            if tax_obj is None:
+                raise InvalidPayrollDataError(f"selskapet har ingen mva-kode {item.tax_code}")
+            posting.set_tax_information(
+                tx_line,
+                tax_code=tax_obj,
+                rate=item.tax_rate,
+                basis=item.tax_basis,
+                amount=item.tax_amount,
+            )
+        tx_lines.append(tx_line)
+    voucher.lines = tx_lines
     posting.post(voucher, now=now)
     db.add(voucher)
     await db.flush()
@@ -1523,6 +2297,8 @@ async def post_payroll_run(
     run.transaction_pk = voucher.id
     run.posted_at = now
     run.posted_by_user_id = user_id
+    for claim in linked_claims:
+        claim.status = ClaimStatus.UTBETALT.value
     await db.flush()
 
     # Generate and archive payslip PDFs per employee (including YTD figures including this run).
@@ -1563,6 +2339,10 @@ async def post_payroll_run(
                 ytd_forskuddstrekk=emp_ytd.get("forskuddstrekk", ln.forskuddstrekk),
                 ytd_feriepenger_basis=emp_ytd.get("feriepenger_basis", ln.feriepenger_basis),
                 ytd_feriepenger_accrued=emp_ytd.get("feriepenger_accrued", ln.feriepenger_accrued),
+                variable_lines=_to_payslip_variable_lines(ln),
+                travel_tax_free=ln.travel_tax_free,
+                travel_taxable=ln.travel_taxable,
+                net_deduction=ln.net_deduction,
             )
         )
         key = await storage.save(
@@ -1631,6 +2411,24 @@ async def reverse_payroll_run(
     run.reversal_reason = cleaned_reason[:1000]
     run.reversed_at = now
     run.reversed_by_user_id = user_id
+
+    # Unlink any travel claims so they can be re-included in a corrected payroll run.
+    linked_claims = list(
+        await db.scalars(
+            select(TravelClaim).where(
+                TravelClaim.company_id == company.id,
+                TravelClaim.payroll_run_id == run.id,
+            )
+        )
+    )
+    for claim in linked_claims:
+        claim.payroll_run_id = None
+        claim.status = (
+            ClaimStatus.BOKFORT.value
+            if claim.transaction_pk is not None
+            else ClaimStatus.GODKJENT.value
+        )
+
     await db.flush()
     return await get_payroll_run(db, company, run.id)
 
@@ -1703,6 +2501,10 @@ async def get_payslip_pdf(
             ytd_forskuddstrekk=emp_ytd.get("forskuddstrekk", line.forskuddstrekk),
             ytd_feriepenger_basis=emp_ytd.get("feriepenger_basis", line.feriepenger_basis),
             ytd_feriepenger_accrued=emp_ytd.get("feriepenger_accrued", line.feriepenger_accrued),
+            variable_lines=_to_payslip_variable_lines(line),
+            travel_tax_free=line.travel_tax_free,
+            travel_taxable=line.travel_taxable,
+            net_deduction=line.net_deduction,
         )
     )
     return pdf_bytes, filename

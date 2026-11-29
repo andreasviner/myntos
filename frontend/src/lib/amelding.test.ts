@@ -4,6 +4,7 @@ import {
   ameldingStatusMeta,
   hasDiscrepancy,
   incomeDescriptionLabel,
+  incomeFordelLabel,
   reconciliationSourceLabel,
 } from './amelding';
 
@@ -36,6 +37,15 @@ describe('A-melding helpers', () => {
     expect(reconciliationSourceLabel('a07')).toContain('A07');
     expect(reconciliationSourceLabel('innsendte_ameldinger')).toContain('Myntos');
     expect(incomeDescriptionLabel('fastloenn')).toBe('Fastlønn');
+    expect(incomeDescriptionLabel('timeloenn')).toBe('Timelønn');
+    expect(incomeDescriptionLabel('overtidsgodtgjoerelse')).toBe('Overtidsgodtgjørelse');
+    expect(incomeDescriptionLabel('provisjon')).toBe('Provisjon');
+    expect(incomeDescriptionLabel('kilometergodtgjoerelseBil')).toBe('Kilometergodtgjørelse bil');
+    expect(incomeDescriptionLabel('reiseKostMedOvernatting')).toBe('Diett med overnatting');
+    expect(incomeDescriptionLabel('reiseKostUtenOvernatting')).toBe('Diett uten overnatting');
+    expect(incomeDescriptionLabel('reiseNattillegg')).toBe('Ulegitimert nattillegg');
     expect(incomeDescriptionLabel('trekkILoennForFerie')).toBe('Trekk i lønn for ferie');
+    expect(incomeFordelLabel('utgiftsgodtgjoerelse')).toBe('Utgiftsgodtgjørelse');
+    expect(incomeFordelLabel('kontantytelse')).toBe('Kontantytelse');
   });
 });

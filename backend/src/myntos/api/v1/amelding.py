@@ -116,6 +116,8 @@ class AmeldingInntektResponse(BaseModel):
     utloeser_arbeidsgiveravgift: bool
     inngaar_i_feriepengegrunnlag: bool
     trekkpliktig: bool
+    fordel: str = "kontantytelse"
+    antall: Decimal | None = None
 
 
 class AmeldingRecipientResponse(BaseModel):
@@ -150,6 +152,8 @@ class AmeldingPreviewResponse(BaseModel):
     submittable: bool
     inntektsmottakere: list[AmeldingRecipientResponse]
     arbeidsgiveravgift: list[AmeldingAgaLineResponse]
+    nav_refund_aga_basis: Decimal
+    nav_refund_aga_amount: Decimal
     total_gross: Decimal
     total_forskuddstrekk: Decimal
     total_aga_basis: Decimal
@@ -373,6 +377,8 @@ async def preview_amelding(
                         utloeser_arbeidsgiveravgift=inc.utloeser_arbeidsgiveravgift,
                         inngaar_i_feriepengegrunnlag=inc.inngaar_i_feriepengegrunnlag,
                         trekkpliktig=inc.trekkpliktig,
+                        fordel=inc.fordel,
+                        antall=inc.antall,
                     )
                     for inc in r.inntekter
                 ],
@@ -393,6 +399,8 @@ async def preview_amelding(
             )
             for a in payload.arbeidsgiveravgift
         ],
+        nav_refund_aga_basis=payload.nav_refund_aga_basis,
+        nav_refund_aga_amount=payload.nav_refund_aga_amount,
         total_gross=payload.total_gross,
         total_forskuddstrekk=payload.total_forskuddstrekk,
         total_aga_basis=payload.total_aga_basis,

@@ -1,6 +1,6 @@
 ---
 name: myntos-lonn
-description: Configure payroll settings, manage employees, employments (arbeidsforhold) and tax cards (skattekort), preview, create, post, and reverse monthly fixed-salary payroll runs (lønnskjøring), and download payslip PDFs (lønnsslipp) in Myntos. Use when the person asks about employees, salaries, skattekort, arbeidsgiveravgift (AGA), feriepenger, OTP, running payroll, June holiday pay settlement, half-tax in November/December, or payslips.
+description: Configure payroll settings, manage employees, employments (arbeidsforhold) and tax cards (skattekort), preview, create, post, and reverse monthly payroll runs (including hourly wages, overtime, bonuses, commissions, deductions, and approved AS travel claims), track NAV sykepenger/foreldrepenger refunds (1579/5800/5820), and download payslip PDFs (lønnsslipp) in Myntos. Use when the person asks about employees, salaries, hourly pay, overtime, skattekort, arbeidsgiveravgift (AGA), feriepenger, OTP, travel claims on payroll, NAV refunds, running payroll, June holiday pay settlement, half-tax in November/December, or payslips.
 ---
 
 # Lønn: fixed-salary payroll for Norwegian companies
@@ -92,39 +92,78 @@ Send a one-sentence `Myntos-Note` header on every write.
      `kildeskatt`, or `mangler`), `year`, and `tabellnummer` / `prosent` /
      `frikort_belop` / `frikort_brukt`.
 
-### 3. Preview, draft, post, reverse, and payslips
+### 3. Preview, draft, post, reverse, travel claims, variable lines, and payslips
 
-1. `POST /api/v1/companies/{company_id}/lonn/kjoringer/forhandsvis`: preview the
+1. `GET /api/v1/companies/{company_id}/lonn/reiseregninger-klare`: list approved
+   or booked unpaid AS travel claims ready to include in a payroll run (excludes
+   drafts, ENK kjørebok, claims already paid out via `/reise/{id}/utbetal`, and
+   claims already linked to a non-reversed payroll run). Check
+   `matched_employee_id` before including a claim.
+2. `POST /api/v1/companies/{company_id}/lonn/kjoringer/forhandsvis`: preview the
    calculation and planned balanced `LONN` voucher lines without saving (runs
    immediately for keys with `write` scope). Supports `year`, `month`, optional
-   `payday`, `is_june_settlement` (June only), `halv_skatt` (Nov/Dec only), and
+   `payday`, `is_june_settlement` (June only), `halv_skatt` (Nov/Dec only),
    per-employee `overrides` (`base_salary`, `bonus`, `other_taxable`,
-   `vacation_deduction`, `holiday_pay_payout`). **Show the figures, voucher
-   lines, and next-business-day forskuddstrekk due date to the person and wait
-   for a yes.**
-2. `POST /api/v1/companies/{company_id}/lonn/kjoringer`: save a draft
-   (`utkast`). May answer 202 `approval_pending`.
-3. `GET /api/v1/companies/{company_id}/lonn/kjoringer`: list payroll runs
+   `vacation_deduction`, `holiday_pay_payout`), `variable_lines` (`timelonn`,
+   `overtid`, `bonus`, `provisjon`, `tillegg`, `trekk` with exact `hours * rate`
+   or `amount`, `feriepenger_eligible`, and `is_net_deduction`), and
+   `travel_claim_ids` (already-booked claims clear `Dr 2910`; approved unbooked
+   claims book `Dr 7100/7140/7150/7160` + `2710` if VAT-registered; taxable
+   excess enters `forskuddstrekk`, `AGA`, and A-melding automatically). **Show
+   the figures, voucher lines, and next-business-day forskuddstrekk due date to
+   the person and wait for a yes.**
+3. `POST /api/v1/companies/{company_id}/lonn/kjoringer`: save a draft
+   (`utkast`), persisting `variable_lines` and linking `travel_claim_ids` so
+   included claims cannot be paid twice. May answer 202 `approval_pending`.
+4. `GET /api/v1/companies/{company_id}/lonn/kjoringer`: list payroll runs
    (optional `?year=2026`).
-4. `GET /api/v1/companies/{company_id}/lonn/kjoringer/{payroll_run_id}`: read
-   one run and its lines.
-5. `DELETE /api/v1/companies/{company_id}/lonn/kjoringer/{payroll_run_id}`:
-   delete an unposted `utkast` run (refused once posted).
-6. `POST /api/v1/companies/{company_id}/lonn/kjoringer/{payroll_run_id}/bokfor`:
+5. `GET /api/v1/companies/{company_id}/lonn/kjoringer/{payroll_run_id}`: read
+   one run, its lines, variable lines, and linked `travel_claims`.
+6. `DELETE /api/v1/companies/{company_id}/lonn/kjoringer/{payroll_run_id}`:
+   delete an unposted `utkast` run and unlink any attached travel claims
+   (refused once posted).
+7. `POST /api/v1/companies/{company_id}/lonn/kjoringer/{payroll_run_id}/bokfor`:
    post the immutable `LONN` voucher (`5000`, `5020`, `5400`, `5401`, `5940`,
-   `2600`, `2770`, `2780`, `2930`, `2940`, `2950`) and archive payslip PDFs.
-   Irreversible; needs `post` scope. May answer 202 `approval_pending`.
-7. `POST /api/v1/companies/{company_id}/lonn/kjoringer/{payroll_run_id}/reverser`:
-   reverse a posted run with `{"reason": "..."}` (min 5 chars). Needs `post`
-   scope. May answer 202 `approval_pending`.
-8. `GET /api/v1/companies/{company_id}/lonn/kjoringer/{payroll_run_id}/lonnsslipp/{payroll_line_id}/pdf`:
-   download an employee's payslip PDF (contains zero `fnr`, no password).
+   `2600`, `2770`, `2780`, `2930`, `2940`, `2950`, plus `2910` or travel
+   expense accounts when travel claims are included), mark linked travel claims
+   `utbetalt`, and archive payslip PDFs. Irreversible; needs `post` scope. May
+   answer 202 `approval_pending`.
+8. `POST /api/v1/companies/{company_id}/lonn/kjoringer/{payroll_run_id}/reverser`:
+   reverse a posted run with `{"reason": "..."}` (min 5 chars) and unlink any
+   included travel claims so they can be re-included in a corrected run. Needs
+   `post` scope. May answer 202 `approval_pending`.
+9. `GET /api/v1/companies/{company_id}/lonn/kjoringer/{payroll_run_id}/lonnsslipp/{payroll_line_id}/pdf`:
+   download an employee's payslip PDF (itemizes variable lines and travel
+   reimbursements; contains zero `fnr`, no password).
+
+### 4. NAV refunds (sykepenger, foreldrepenger, pleiepenger)
+
+1. `GET /api/v1/companies/{company_id}/lonn/nav-refusjon`: list NAV refund
+   claims (optional `?year=2026`) with `outstanding_receivable` (`1579`),
+   `received_ytd`, and `total_aga_reduction` (`2770`/`5400`). Needs `read`.
+2. `POST /api/v1/companies/{company_id}/lonn/nav-refusjon`: register and book a
+   NAV refund claim in journal `LONN` (`Dr 1579 / Cr 5800` for `sykepenger` or
+   `Cr 5820` for `foreldrepenger`/`pleiepenger`, plus `Dr 2770 / Cr 5400` for
+   the employer AGA reduction). Reduced AGA automatically feeds into A-melding
+   so A07 and ledger `2770` stay reconciled. Needs `post`; may answer 202
+   `approval_pending`.
+3. `POST /api/v1/companies/{company_id}/lonn/nav-refusjon/{claim_id}/utbetalt`:
+   book received NAV payout (`Dr 1920` or chosen bank account / `Cr 1579`) with
+   `{"paid_date": "YYYY-MM-DD", "payment_account_code": "1920"}`. Needs `post`;
+   may answer 202 `approval_pending`.
+4. `POST /api/v1/companies/{company_id}/lonn/nav-refusjon/{claim_id}/reverser`:
+   reverse a booked or paid NAV refund claim (reversing payout if any and
+   accrual/AGA voucher atomically) with `{"reason": "..."}` (min 5 chars).
+   Needs `post`; may answer 202 `approval_pending`.
 
 ## Refusals, and what to do about each
 
 | Status and code | Means | Do |
 | --- | --- | --- |
 | 403 `not_for_agent_keys` | Tried to set or change `bank_account` on an employee | Omit `bank_account` and ask the person to enter the employee's kontonummer on `/lonn/` |
+| 404 `nav_refund_not_found` | NAV refund claim id does not belong to this company | List `GET /api/v1/companies/{company_id}/lonn/nav-refusjon` |
+| 409 `nav_refund_state` | Tried to pay or reverse a NAV refund claim in the wrong state | Check current `status` on the claim |
+| 409 `payroll_run_conflict` | Travel claim is already paid out, already linked to another run, unapproved, or reversed | List `GET /api/v1/companies/{company_id}/lonn/reiseregninger-klare` for eligible claims |
 | 409 `duplicate_employee` | Employee with that `fnr` already exists on this company | Read `GET /api/v1/companies/{company_id}/lonn/ansatte?include_inactive=true` and update instead |
 | 409 `payroll_run_state` | Tried to delete a posted run, post a non-draft, or reverse an unposted/already reversed run | Use `POST …/reverser` for posted runs |
 | 409 `period_locked` / `closed_financial_year` | The month or year of `payday` is locked or closed | Ask an admin to unlock the month under «Periodelås og hendelseslogg» before posting or reversing |

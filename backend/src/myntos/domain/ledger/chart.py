@@ -90,13 +90,20 @@ SALARY_EXPENSE_ACCOUNT = "5000"
 HOLIDAY_PAY_EXPENSE_ACCOUNT = "5020"
 AGA_EXPENSE_ACCOUNT = "5400"
 AGA_HOLIDAY_PAY_EXPENSE_ACCOUNT = "5401"
+NAV_SICK_PAY_REFUND_ACCOUNT = "5800"
+NAV_PARENTAL_REFUND_ACCOUNT = "5820"
 OTP_EXPENSE_ACCOUNT = "5940"
+NAV_REFUND_RECEIVABLE_ACCOUNT = "1579"
 WITHHOLDING_TAX_ACCOUNT = "2600"
 AGA_PAYABLE_ACCOUNT = "2770"
 AGA_HOLIDAY_PAY_ACCRUED_ACCOUNT = "2780"
 SALARY_PAYABLE_ACCOUNT = "2930"
 HOLIDAY_PAY_PAYABLE_ACCOUNT = "2940"
 OTP_PAYABLE_ACCOUNT = "2950"
+
+# Supplier prepayment NS 4102 accounts (created on demand on first use).
+SUPPLIER_PREPAYMENT_ACCOUNT = "1480"
+SUPPLIER_PREPAYMENT_ALT_ACCOUNT = "1570"
 
 # The journal every cash-flow entry lands in. SAF-T wants entries grouped in
 # journals; one is enough until there is more than one source of vouchers.
@@ -240,6 +247,8 @@ SUPPLIER_CREDIT_NOTE_VOUCHER_TYPE = "leverandorkreditnota"
 # matched to a bank line.
 SUPPLIER_PAYMENT_VOUCHER_TYPE = "betaling_leverandor"
 SUPPLIER_PAYMENT_VOUCHER_LABEL = "Betaling av leverandørfaktura"
+SUPPLIER_PREPAYMENT_VOUCHER_TYPE = "forskuddsbetaling_leverandor"
+SUPPLIER_PREPAYMENT_APPLICATION_VOUCHER_TYPE = "avregning_leverandorforskudd"
 
 # Accruals (periodisering, myntos.domain.periodisering): spreading a prepaid
 # cost or deferred income across monthly periods. Kept in its own journal so
@@ -283,6 +292,8 @@ PAYROLL_JOURNAL_ID = "LONN"
 PAYROLL_JOURNAL_DESCRIPTION = "Lønnskjøringer"
 PAYROLL_JOURNAL_TYPE = "lonn"
 PAYROLL_VOUCHER_TYPE = "lonnskjoring"
+NAV_REFUND_ACCRUAL_VOUCHER_TYPE = "nav_refusjon_krav"
+NAV_REFUND_PAYOUT_VOUCHER_TYPE = "nav_refusjon_utbetaling"
 
 # Loans, amortization repayments, and AS dividends (myntos.domain.laan).
 # Kept in its own journal so drawdowns, repayments, dividend provisions,
@@ -1160,9 +1171,56 @@ LONN_ACCOUNTS: tuple[SeedAccount, ...] = (
         "kortsiktigGjeld",
         "2949",
     ),
+    SeedAccount(
+        NAV_REFUND_RECEIVABLE_ACCOUNT,
+        "Krav på refusjon fra NAV",
+        AccountType.EIENDEL,
+        "balanseverdiForOmloepsmiddel",
+        "1570",
+    ),
+    SeedAccount(
+        NAV_SICK_PAY_REFUND_ACCOUNT,
+        "Refusjon av sykepenger",
+        AccountType.KOSTNAD,
+        "loennskostnad",
+        "5000",
+    ),
+    SeedAccount(
+        NAV_PARENTAL_REFUND_ACCOUNT,
+        "Refusjon av foreldrepenger og andre NAV-ytelser",
+        AccountType.KOSTNAD,
+        "loennskostnad",
+        "5000",
+    ),
 )
 
 LONN_ACCOUNTS_BY_NUMBER: dict[str, SeedAccount] = {a.number: a for a in LONN_ACCOUNTS}
+
+# --- Supplier prepayment accounts (myntos.domain.leverandor.prepayments) ----------
+#
+# Created on demand when a company books a supplier advance payment on 1480
+# (default) or 1570. Skatteetaten's 2025-2026 SAF-T list maps both current
+# advance claims to balanseverdiForOmloepsmiddel/1570.
+SUPPLIER_PREPAYMENT_ACCOUNTS: tuple[SeedAccount, ...] = (
+    SeedAccount(
+        SUPPLIER_PREPAYMENT_ACCOUNT,
+        "Forskuddsbetaling til leverandører",
+        AccountType.EIENDEL,
+        "balanseverdiForOmloepsmiddel",
+        "1570",
+    ),
+    SeedAccount(
+        SUPPLIER_PREPAYMENT_ALT_ACCOUNT,
+        "Andre kortsiktige fordringer / forskudd leverandører",
+        AccountType.EIENDEL,
+        "balanseverdiForOmloepsmiddel",
+        "1570",
+    ),
+)
+
+SUPPLIER_PREPAYMENT_ACCOUNTS_BY_NUMBER: dict[str, SeedAccount] = {
+    a.number: a for a in SUPPLIER_PREPAYMENT_ACCOUNTS
+}
 
 # --- Loans and AS dividend accounts (myntos.domain.laan) -------------------------
 #
@@ -1461,6 +1519,7 @@ KNOWN_ACCOUNTS: dict[str, SeedAccount] = (
     | PERIODISERING_ACCOUNTS_BY_NUMBER
     | REISE_ACCOUNTS_BY_NUMBER
     | LONN_ACCOUNTS_BY_NUMBER
+    | SUPPLIER_PREPAYMENT_ACCOUNTS_BY_NUMBER
     | LAAN_ACCOUNTS_BY_NUMBER
     | OPPGJOR_ACCOUNTS_BY_NUMBER
     | SKATT_ACCOUNTS_BY_NUMBER

@@ -53,3 +53,11 @@ class SkattekortNotAvailableError(LonnError):
 
 class SkattekortRemoteError(LonnError):
     """Skatteetaten refused or failed a Skattekort til arbeidsgiver request."""
+
+
+class NavRefundNotFoundError(LonnError):
+    """No NAV refund claim with this id belongs to the company."""
+
+
+class NavRefundStateError(LonnError):
+    """The NAV refund claim is not in a state that permits the requested action."""

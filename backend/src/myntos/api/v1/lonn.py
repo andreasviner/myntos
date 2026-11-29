@@ -41,10 +41,11 @@ from myntos.domain.altinn import service as systemuser_service
 from myntos.domain.bilag.models import PDF_CONTENT_TYPE
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.identity.errors import NotForAgentKeysError
-from myntos.domain.lonn import aga, feriepenger, pii, service
+from myntos.domain.lonn import aga, feriepenger, nav_refund, pii, service
 from myntos.domain.lonn.models import (
     Employee,
     Employment,
+    NavRefundClaim,
     PayrollRun,
     PayrollRunLine,
     PayrollSettings,
@@ -214,6 +215,62 @@ class PayrollLineOverrideRequest(BaseModel):
     holiday_pay_payout: Decimal | None = None
 
 
+class PayrollVariableLineRequest(BaseModel):
+    employee_id: int
+    kind: str = Field(max_length=24)
+    description: str = Field(default="", max_length=255)
+    hours: Decimal | None = None
+    rate: Decimal | None = None
+    amount: Decimal | None = None
+    feriepenger_eligible: bool | None = None
+    is_net_deduction: bool = False
+
+
+class PayrollVariableLineResponse(BaseModel):
+    id: int | None = None
+    employee_id: int
+    kind: str
+    description: str
+    hours: Decimal | None
+    rate: Decimal | None
+    amount: Decimal
+    feriepenger_eligible: bool
+    is_net_deduction: bool
+
+
+class ReadyTravelClaimResponse(BaseModel):
+    id: int
+    claim_number: int
+    claim_type: str
+    status: str
+    employee_id: int | None
+    matched_employee_id: int | None
+    matched_employee_name: str | None
+    claimant_name: str
+    title: str
+    total_amount: Decimal
+    tax_free_amount: Decimal
+    taxable_amount: Decimal
+    km_total: Decimal
+    taxable_km_excess: Decimal
+    taxable_diett_excess: Decimal
+    is_booked: bool
+
+
+class LinkedTravelClaimResponse(BaseModel):
+    id: int
+    claim_number: int
+    claim_type: str
+    status: str
+    employee_id: int | None
+    claimant_name: str
+    title: str
+    total_amount: Decimal
+    tax_free_amount: Decimal
+    taxable_amount: Decimal
+    is_booked: bool
+
+
 class PayrollRunInputRequest(BaseModel):
     year: int = Field(ge=2020, le=2100)
     month: int = Field(ge=1, le=12)
@@ -221,6 +278,8 @@ class PayrollRunInputRequest(BaseModel):
     is_june_settlement: bool = False
     halv_skatt: bool = False
     overrides: list[PayrollLineOverrideRequest] = Field(default_factory=list)
+    variable_lines: list[PayrollVariableLineRequest] = Field(default_factory=list)
+    travel_claim_ids: list[int] = Field(default_factory=list)
 
 
 class PlannedVoucherLineResponse(BaseModel):
@@ -243,6 +302,9 @@ class PayrollPreviewLineResponse(BaseModel):
     other_taxable: Decimal
     vacation_deduction: Decimal
     holiday_pay_payout: Decimal
+    travel_tax_free: Decimal
+    travel_taxable: Decimal
+    net_deduction: Decimal
     gross_salary: Decimal
     forskuddstrekk: Decimal
     net_pay: Decimal
@@ -254,6 +316,7 @@ class PayrollPreviewLineResponse(BaseModel):
     aga_feriepenger_accrued: Decimal
     otp_basis: Decimal
     otp_amount: Decimal
+    variable_lines: list[PayrollVariableLineResponse]
 
 
 class PayrollPreviewResponse(BaseModel):
@@ -279,8 +342,12 @@ class PayrollPreviewResponse(BaseModel):
     total_feriepenger_accrued: Decimal
     total_aga_feriepenger_accrued: Decimal
     total_otp: Decimal
+    total_travel_tax_free: Decimal
+    total_travel_taxable: Decimal
+    total_net_deduction: Decimal
     lines: list[PayrollPreviewLineResponse]
     voucher_lines: list[PlannedVoucherLineResponse]
+    travel_claims: list[LinkedTravelClaimResponse]
     warnings: list[str]
 
 
@@ -298,6 +365,9 @@ class PayrollRunLineResponse(BaseModel):
     other_taxable: Decimal
     vacation_deduction: Decimal
     holiday_pay_payout: Decimal
+    travel_tax_free: Decimal
+    travel_taxable: Decimal
+    net_deduction: Decimal
     gross_salary: Decimal
     forskuddstrekk: Decimal
     net_pay: Decimal
@@ -310,6 +380,7 @@ class PayrollRunLineResponse(BaseModel):
     otp_basis: Decimal
     otp_amount: Decimal
     has_payslip_pdf: bool
+    variable_lines: list[PayrollVariableLineResponse]
 
 
 class PayrollRunResponse(BaseModel):
@@ -337,6 +408,9 @@ class PayrollRunResponse(BaseModel):
     total_feriepenger_accrued: Decimal
     total_aga_feriepenger_accrued: Decimal
     total_otp: Decimal
+    total_travel_tax_free: Decimal
+    total_travel_taxable: Decimal
+    total_net_deduction: Decimal
     transaction_pk: int | None
     reversal_transaction_pk: int | None
     reversal_reason: str | None
@@ -344,10 +418,66 @@ class PayrollRunResponse(BaseModel):
     posted_at: datetime | None
     reversed_at: datetime | None
     lines: list[PayrollRunLineResponse]
+    travel_claims: list[LinkedTravelClaimResponse]
 
 
 class ReversePayrollRunRequest(BaseModel):
     reason: str = Field(min_length=5, max_length=1000)
+
+
+class CreateNavRefundRequest(BaseModel):
+    employee_id: int
+    kind: str = Field(max_length=24)
+    period_from: date
+    period_to: date
+    refund_amount: Decimal
+    feriepenger_refund_amount: Decimal = Decimal("0.00")
+    aga_rate: Decimal | None = None
+    aga_refund_amount: Decimal | None = None
+    booked_date: date | None = None
+    reference: str | None = Field(default=None, max_length=128)
+    note: str | None = Field(default=None, max_length=500)
+
+
+class MarkNavRefundPaidRequest(BaseModel):
+    paid_date: date
+    payment_account_code: str = Field(default="1920", max_length=16)
+
+
+class ReverseNavRefundRequest(BaseModel):
+    reason: str = Field(min_length=5, max_length=4000)
+
+
+class NavRefundClaimResponse(BaseModel):
+    id: int
+    employee_id: int
+    employee_name: str
+    fnr_masked: str
+    kind: str
+    period_from: date
+    period_to: date
+    booked_date: date
+    paid_date: date | None
+    refund_amount: Decimal
+    feriepenger_refund_amount: Decimal
+    total_refund_amount: Decimal
+    aga_rate: Decimal
+    aga_refund_amount: Decimal
+    status: str
+    accrual_voucher_id: int | None
+    payout_voucher_id: int | None
+    reversed_by_voucher_id: int | None
+    payout_reversal_voucher_id: int | None
+    reference: str | None
+    note: str | None
+    created_at: datetime
+
+
+class NavRefundListResponse(BaseModel):
+    outstanding_receivable: Decimal
+    received_ytd: Decimal
+    total_aga_reduction: Decimal
+    claims: list[NavRefundClaimResponse]
 
 
 # --- Serializers ------------------------------------------------------------------------
@@ -400,6 +530,49 @@ def _employee_response(emp: Employee) -> EmployeeResponse:
     )
 
 
+def _linked_claim_response(item: service.LinkedTravelClaimInfo) -> LinkedTravelClaimResponse:
+    return LinkedTravelClaimResponse(
+        id=item.id,
+        claim_number=item.claim_number,
+        claim_type=item.claim_type,
+        status=item.status,
+        employee_id=item.employee_id,
+        claimant_name=item.claimant_name,
+        title=item.title,
+        total_amount=item.total_amount,
+        tax_free_amount=item.tax_free_amount,
+        taxable_amount=item.taxable_amount,
+        is_booked=item.is_booked,
+    )
+
+
+def _nav_refund_response(row: NavRefundClaim) -> NavRefundClaimResponse:
+    return NavRefundClaimResponse(
+        id=row.id,
+        employee_id=row.employee_id,
+        employee_name=row.employee.full_name if row.employee else "",
+        fnr_masked=row.employee.fnr_masked if row.employee else "****** *****",
+        kind=row.kind,
+        period_from=row.period_from,
+        period_to=row.period_to,
+        booked_date=row.booked_date,
+        paid_date=row.paid_date,
+        refund_amount=row.refund_amount,
+        feriepenger_refund_amount=row.feriepenger_refund_amount,
+        total_refund_amount=row.refund_amount + row.feriepenger_refund_amount,
+        aga_rate=row.aga_rate,
+        aga_refund_amount=row.aga_refund_amount,
+        status=row.status,
+        accrual_voucher_id=row.accrual_voucher_id,
+        payout_voucher_id=row.payout_voucher_id,
+        reversed_by_voucher_id=row.reversed_by_voucher_id,
+        payout_reversal_voucher_id=row.payout_reversal_voucher_id,
+        reference=row.reference,
+        note=row.note,
+        created_at=row.created_at,
+    )
+
+
 def _run_line_response(line: PayrollRunLine) -> PayrollRunLineResponse:
     return PayrollRunLineResponse(
         id=line.id,
@@ -415,6 +588,9 @@ def _run_line_response(line: PayrollRunLine) -> PayrollRunLineResponse:
         other_taxable=line.other_taxable,
         vacation_deduction=line.vacation_deduction,
         holiday_pay_payout=line.holiday_pay_payout,
+        travel_tax_free=line.travel_tax_free,
+        travel_taxable=line.travel_taxable,
+        net_deduction=line.net_deduction,
         gross_salary=line.gross_salary,
         forskuddstrekk=line.forskuddstrekk,
         net_pay=line.net_pay,
@@ -427,10 +603,28 @@ def _run_line_response(line: PayrollRunLine) -> PayrollRunLineResponse:
         otp_basis=line.otp_basis,
         otp_amount=line.otp_amount,
         has_payslip_pdf=line.payslip_storage_key is not None,
+        variable_lines=[
+            PayrollVariableLineResponse(
+                id=vl.id,
+                employee_id=vl.employee_id,
+                kind=vl.kind,
+                description=vl.description,
+                hours=vl.hours,
+                rate=vl.rate,
+                amount=vl.amount,
+                feriepenger_eligible=vl.feriepenger_eligible,
+                is_net_deduction=vl.is_net_deduction,
+            )
+            for vl in line.variable_lines
+        ],
     )
 
 
-def _run_response(run: PayrollRun) -> PayrollRunResponse:
+def _run_response(
+    run: PayrollRun,
+    *,
+    travel_claims: list[service.LinkedTravelClaimInfo] | None = None,
+) -> PayrollRunResponse:
     return PayrollRunResponse(
         id=run.id,
         year=run.year,
@@ -456,6 +650,9 @@ def _run_response(run: PayrollRun) -> PayrollRunResponse:
         total_feriepenger_accrued=run.total_feriepenger_accrued,
         total_aga_feriepenger_accrued=run.total_aga_feriepenger_accrued,
         total_otp=run.total_otp,
+        total_travel_tax_free=run.total_travel_tax_free,
+        total_travel_taxable=run.total_travel_taxable,
+        total_net_deduction=run.total_net_deduction,
         transaction_pk=run.transaction_pk,
         reversal_transaction_pk=run.reversal_transaction_pk,
         reversal_reason=run.reversal_reason,
@@ -463,6 +660,7 @@ def _run_response(run: PayrollRun) -> PayrollRunResponse:
         posted_at=run.posted_at,
         reversed_at=run.reversed_at,
         lines=[_run_line_response(ln) for ln in run.lines],
+        travel_claims=[_linked_claim_response(c) for c in (travel_claims or [])],
     )
 
 
@@ -505,6 +703,24 @@ def _to_overrides(items: list[PayrollLineOverrideRequest]) -> list[service.LineO
             other_taxable=item.other_taxable,
             vacation_deduction=item.vacation_deduction,
             holiday_pay_payout=item.holiday_pay_payout,
+        )
+        for item in items
+    ]
+
+
+def _to_variable_lines(
+    items: list[PayrollVariableLineRequest],
+) -> list[service.VariableLineInput]:
+    return [
+        service.VariableLineInput(
+            employee_id=item.employee_id,
+            kind=item.kind,
+            description=item.description,
+            hours=item.hours,
+            rate=item.rate,
+            amount=item.amount,
+            feriepenger_eligible=item.feriepenger_eligible,
+            is_net_deduction=item.is_net_deduction,
         )
         for item in items
     ]
@@ -831,7 +1047,45 @@ async def fetch_skattekort(
     )
 
 
-# --- Routes: payroll runs & payslips ----------------------------------------------------
+# --- Routes: payroll runs, ready travel claims, payslips & NAV refunds ------------------
+
+
+@router.get("/companies/{company_id}/lonn/reiseregninger-klare", openapi_extra=KEY_READ)
+async def list_ready_travel_claims(
+    context: CurrentCompany,
+    db: DbSession,
+) -> list[ReadyTravelClaimResponse]:
+    """List approved or booked unpaid AS travel claims ready to include in a payroll run.
+
+    Excludes drafts, ENK kjørebok entries, claims already paid out directly via
+    ``/reise/{id}/utbetal``, and claims already linked to a non-reversed payroll
+    run. Includes ``matched_employee_id`` (from explicit ``employee_id`` or unique
+    full-name match), total km, and taxable km/diett excess. Needs
+    ``ledger:read``; keys need ``read``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_READ)
+    items = await service.list_ready_travel_claims(db, context.company)
+    return [
+        ReadyTravelClaimResponse(
+            id=it.id,
+            claim_number=it.claim_number,
+            claim_type=it.claim_type,
+            status=it.status,
+            employee_id=it.employee_id,
+            matched_employee_id=it.matched_employee_id,
+            matched_employee_name=it.matched_employee_name,
+            claimant_name=it.claimant_name,
+            title=it.title,
+            total_amount=it.total_amount,
+            tax_free_amount=it.tax_free_amount,
+            taxable_amount=it.taxable_amount,
+            km_total=it.km_total,
+            taxable_km_excess=it.taxable_km_excess,
+            taxable_diett_excess=it.taxable_diett_excess,
+            is_booked=it.is_booked,
+        )
+        for it in items
+    ]
 
 
 @router.get("/companies/{company_id}/lonn/kjoringer", openapi_extra=KEY_READ)
@@ -843,13 +1097,14 @@ async def list_payroll_runs(
     """List the company's payroll runs (draft, posted, and reversed), newest first.
 
     Optionally filter by ``year``. Each run includes per-employee line totals,
-    statutory forskuddstrekk next-business-day due date, bimonthly AGA due date,
-    and Skatteetaten's payment account (``76940524802``). Needs ``ledger:read``;
-    keys need ``read``.
+    hourly/variable wage lines, linked travel claims, statutory forskuddstrekk
+    next-business-day due date, bimonthly AGA due date, and Skatteetaten's
+    payment account (``76940524802``). Needs ``ledger:read``; keys need ``read``.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
     rows = await service.list_payroll_runs(db, context.company, year=year)
-    return [_run_response(r) for r in rows]
+    claims_map = await service.travel_claims_by_run(db, context.company, [r.id for r in rows])
+    return [_run_response(r, travel_claims=claims_map.get(r.id, [])) for r in rows]
 
 
 @router.post(
@@ -866,10 +1121,11 @@ async def preview_payroll_run(
     Calculates 2026 forskuddstrekk (tabellkort/prosentkort/frikort/kildeskatt/50 %
     fallback, with optional ``halv_skatt`` in November/December), 2026 zone-based
     AGA (including zone 1a 850 000 kr fribeløp tracking), feriepenger accrual
-    (including 60+ 6G cap), OTP pension, optional June holiday-pay settlement
-    (``is_june_settlement=true``), and the exact debit/credit lines that would
-    hit journal ``LONN``. Stores nothing. Needs ``ledger:write``; agent keys run
-    this immediately with ``write`` scope (preview).
+    (including 60+ 6G cap), OTP pension, hourly/variable lines (``variable_lines``),
+    approved AS travel claims (``travel_claim_ids``), optional June holiday-pay
+    settlement (``is_june_settlement=true``), and the exact debit/credit lines
+    that would hit journal ``LONN``. Stores nothing. Needs ``ledger:write``;
+    agent keys run this immediately with ``write`` scope (preview).
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     prev = await service.preview_payroll_run(
@@ -881,6 +1137,8 @@ async def preview_payroll_run(
         is_june_settlement=payload.is_june_settlement,
         halv_skatt=payload.halv_skatt,
         overrides=_to_overrides(payload.overrides),
+        variable_lines=_to_variable_lines(payload.variable_lines),
+        travel_claim_ids=payload.travel_claim_ids,
     )
     return PayrollPreviewResponse(
         year=prev.year,
@@ -905,6 +1163,9 @@ async def preview_payroll_run(
         total_feriepenger_accrued=prev.total_feriepenger_accrued,
         total_aga_feriepenger_accrued=prev.total_aga_feriepenger_accrued,
         total_otp=prev.total_otp,
+        total_travel_tax_free=prev.total_travel_tax_free,
+        total_travel_taxable=prev.total_travel_taxable,
+        total_net_deduction=prev.total_net_deduction,
         lines=[
             PayrollPreviewLineResponse(
                 employee_id=ln.employee_id,
@@ -919,6 +1180,9 @@ async def preview_payroll_run(
                 other_taxable=ln.other_taxable,
                 vacation_deduction=ln.vacation_deduction,
                 holiday_pay_payout=ln.holiday_pay_payout,
+                travel_tax_free=ln.travel_tax_free,
+                travel_taxable=ln.travel_taxable,
+                net_deduction=ln.net_deduction,
                 gross_salary=ln.gross_salary,
                 forskuddstrekk=ln.forskuddstrekk,
                 net_pay=ln.net_pay,
@@ -930,6 +1194,20 @@ async def preview_payroll_run(
                 aga_feriepenger_accrued=ln.aga_feriepenger_accrued,
                 otp_basis=ln.otp_basis,
                 otp_amount=ln.otp_amount,
+                variable_lines=[
+                    PayrollVariableLineResponse(
+                        id=None,
+                        employee_id=vl.employee_id,
+                        kind=vl.kind,
+                        description=vl.description,
+                        hours=vl.hours,
+                        rate=vl.rate,
+                        amount=vl.amount,
+                        feriepenger_eligible=vl.feriepenger_eligible,
+                        is_net_deduction=vl.is_net_deduction,
+                    )
+                    for vl in ln.variable_lines
+                ],
             )
             for ln in prev.lines
         ],
@@ -942,6 +1220,7 @@ async def preview_payroll_run(
             )
             for vl in prev.voucher_lines
         ],
+        travel_claims=[_linked_claim_response(c) for c in prev.travel_claims],
         warnings=prev.warnings,
     )
 
@@ -959,8 +1238,10 @@ async def create_payroll_run(
 ) -> PayrollRunResponse:
     """Create a draft (``utkast``) payroll run without touching the general ledger.
 
-    Review the draft figures and then call ``POST …/bokfor`` to post the
-    immutable ``LONN`` voucher and archive employee payslip PDFs. Needs
+    Persists optional hourly/variable wage lines (``variable_lines``) and links
+    any selected approved AS travel claims (``travel_claim_ids``) so they cannot
+    be paid twice. Review the draft figures and then call ``POST …/bokfor`` to
+    post the immutable ``LONN`` voucher and archive employee payslip PDFs. Needs
     ``ledger:write``; keys need ``write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
@@ -974,22 +1255,26 @@ async def create_payroll_run(
         is_june_settlement=payload.is_june_settlement,
         halv_skatt=payload.halv_skatt,
         overrides=_to_overrides(payload.overrides),
+        variable_lines=_to_variable_lines(payload.variable_lines),
+        travel_claim_ids=payload.travel_claim_ids,
     )
-    return _run_response(run)
+    claims_map = await service.travel_claims_by_run(db, context.company, [run.id])
+    return _run_response(run, travel_claims=claims_map.get(run.id, []))
 
 
 @router.get("/companies/{company_id}/lonn/kjoringer/{payroll_run_id}", openapi_extra=KEY_READ)
 async def get_payroll_run(
     payroll_run_id: int, context: CurrentCompany, db: DbSession
 ) -> PayrollRunResponse:
-    """Read one payroll run and its per-employee lines.
+    """Read one payroll run, its per-employee lines, variable lines, and linked travel claims.
 
     Refusals: 404 ``payroll_run_not_found``. Needs ``ledger:read``; keys need
     ``read``.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
     run = await service.get_payroll_run(db, context.company, payroll_run_id)
-    return _run_response(run)
+    claims_map = await service.travel_claims_by_run(db, context.company, [run.id])
+    return _run_response(run, travel_claims=claims_map.get(run.id, []))
 
 
 @router.delete(
@@ -1000,7 +1285,7 @@ async def get_payroll_run(
 async def delete_payroll_run(
     payroll_run_id: int, context: CurrentCompany, db: DbSession
 ) -> Response:
-    """Delete an unposted ``utkast`` payroll run.
+    """Delete an unposted ``utkast`` payroll run and unlink any attached travel claims.
 
     Posted and reversed payroll runs are immutable and refuse deletion with 409
     ``payroll_run_state``; use ``POST …/reverser`` instead. Needs
@@ -1026,12 +1311,14 @@ async def post_payroll_run(
 ) -> PayrollRunResponse:
     """Post a draft payroll run to journal ``LONN`` and archive employee payslip PDFs.
 
-    Posts one balanced, VAT-free NS 4102 voucher dated on ``payday`` across
-    accounts ``5000``, ``5020``, ``5400``, ``5401``, ``5940``, ``2600``,
-    ``2770``, ``2780``, ``2930``, ``2940``, and ``2950`` (never ``1950``).
-    Checks financial-year openness and monthly period locks on ``payday``. Once
-    posted, the run is immutable and can only be undone via ``POST …/reverser``.
-    Needs ``ledger:write``; keys need ``post``.
+    Posts one balanced NS 4102 voucher dated on ``payday`` across accounts
+    ``5000``, ``5020``, ``5400``, ``5401``, ``5940``, ``2600``, ``2770``,
+    ``2780``, ``2930``, ``2940``, ``2950``, plus ``2910`` or travel expense
+    accounts (``7100/7140/7150/7160`` + ``2710``) when travel claims are
+    included (never ``1950``). Checks financial-year openness and monthly period
+    locks on ``payday``. Marks linked travel claims as ``utbetalt``. Once posted,
+    the run is immutable and can only be undone via ``POST …/reverser``. Needs
+    ``ledger:write``; keys need ``post``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     run = await service.post_payroll_run(
@@ -1041,7 +1328,8 @@ async def post_payroll_run(
         payroll_run_id=payroll_run_id,
         user_id=user.id,
     )
-    return _run_response(run)
+    claims_map = await service.travel_claims_by_run(db, context.company, [run.id])
+    return _run_response(run, travel_claims=claims_map.get(run.id, []))
 
 
 @router.post(
@@ -1058,8 +1346,9 @@ async def reverse_payroll_run(
     """Reverse a posted payroll run with a counter-voucher and written reason.
 
     Uses ``posting.build_reversal`` in journal ``LONN`` on the original posting
-    date, checks period locks, and records ``reason`` in ``VoucherExplanation``.
-    Never edits or deletes the original voucher. Refusals: 409
+    date, checks period locks, records ``reason`` in ``VoucherExplanation``, and
+    unlinks any attached travel claims so they can be included in a corrected
+    run. Never edits or deletes the original voucher. Refusals: 409
     ``payroll_run_state``, ``period_locked``, ``closed_financial_year``; 422
     ``invalid_payroll_data`` if ``reason`` is too short. Needs ``ledger:write``;
     keys need ``post``.
@@ -1072,7 +1361,8 @@ async def reverse_payroll_run(
         reason=payload.reason,
         user_id=user.id,
     )
-    return _run_response(run)
+    claims_map = await service.travel_claims_by_run(db, context.company, [run.id])
+    return _run_response(run, travel_claims=claims_map.get(run.id, []))
 
 
 @router.get(
@@ -1089,10 +1379,10 @@ async def download_payslip_pdf(
     """Download one employee's payslip PDF (lønnsslipp) for a posted payroll run.
 
     Meets arbeidsmiljøloven § 14-15 (5) (employer, employee, period, payday,
-    itemized earnings/deductions, feriepengegrunnlag, and YTD summary). Per
-    Norwegian GDPR rules, the PDF NEVER contains the employee's fødselsnummer
-    and is NEVER password-protected with fødselsnummer. Needs ``ledger:read``;
-    keys need ``read``.
+    itemized earnings/variable lines/travel reimbursements/deductions,
+    feriepengegrunnlag, and YTD summary). Per Norwegian GDPR rules, the PDF
+    NEVER contains the employee's fødselsnummer and is NEVER password-protected
+    with fødselsnummer. Needs ``ledger:read``; keys need ``read``.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
     pdf_bytes, filename = await service.get_payslip_pdf(
@@ -1110,3 +1400,134 @@ async def download_payslip_pdf(
             "Cache-Control": "private, no-store",
         },
     )
+
+
+# --- Routes: NAV sykepenger / foreldrepenger / pleiepenger refunds ----------------------
+
+
+@router.get("/companies/{company_id}/lonn/nav-refusjon", openapi_extra=KEY_READ)
+async def list_nav_refunds(
+    context: CurrentCompany,
+    db: DbSession,
+    year: Annotated[int | None, Query(ge=2020, le=2100)] = None,
+) -> NavRefundListResponse:
+    """List NAV refund claims (sykepenger, foreldrepenger, pleiepenger) with summary totals.
+
+    Optionally filter by ``year`` (based on ``booked_date``). Returns
+    ``outstanding_receivable`` (1579 balance on booked unpaid claims),
+    ``received_ytd`` (paid claims), ``total_aga_reduction`` (2770/5400 AGA
+    reductions on non-reversed claims), and all claims. Needs ``ledger:read``;
+    keys need ``read``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_READ)
+    claims, summary = await nav_refund.list_nav_refunds(db, context.company, year=year)
+    return NavRefundListResponse(
+        outstanding_receivable=summary.outstanding_receivable,
+        received_ytd=summary.received_ytd,
+        total_aga_reduction=summary.total_aga_reduction,
+        claims=[_nav_refund_response(c) for c in claims],
+    )
+
+
+@router.post(
+    "/companies/{company_id}/lonn/nav-refusjon",
+    status_code=status.HTTP_201_CREATED,
+    openapi_extra=key_post("registrere og bokføre krav om NAV-refusjon"),
+)
+async def create_nav_refund(
+    payload: CreateNavRefundRequest,
+    context: CurrentCompany,
+    user: CurrentUser,
+    db: DbSession,
+) -> NavRefundClaimResponse:
+    """Register and book a NAV refund claim in journal ``LONN``.
+
+    Posts ``Dr 1579 Krav på refusjon fra NAV`` / ``Cr 5800`` (sykepenger) or
+    ``Cr 5820`` (foreldrepenger / pleiepenger) for ``refund_amount +
+    feriepenger_refund_amount``, plus ``Dr 2770`` / ``Cr 5400`` for the employer
+    AGA reduction (computed automatically from the company's AGA zone when
+    ``aga_refund_amount`` is omitted). Enforces open financial year and period
+    locks on ``booked_date`` (defaults to ``period_to``). Refusals: 404
+    ``employee_not_found``; 409 ``period_locked``, ``closed_financial_year``;
+    422 ``invalid_payroll_data``, ``invalid_amount``. Needs ``ledger:write``;
+    keys need ``post``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    row = await nav_refund.create_nav_refund(
+        db,
+        company=context.company,
+        employee_id=payload.employee_id,
+        kind=payload.kind,
+        period_from=payload.period_from,
+        period_to=payload.period_to,
+        refund_amount=payload.refund_amount,
+        feriepenger_refund_amount=payload.feriepenger_refund_amount,
+        aga_rate=payload.aga_rate,
+        aga_refund_amount=payload.aga_refund_amount,
+        booked_date=payload.booked_date,
+        reference=payload.reference,
+        note=payload.note,
+        user_id=user.id,
+    )
+    return _nav_refund_response(row)
+
+
+@router.post(
+    "/companies/{company_id}/lonn/nav-refusjon/{claim_id}/utbetalt",
+    openapi_extra=key_post("bokføre mottatt NAV-refusjon"),
+)
+async def mark_nav_refund_paid(
+    claim_id: int,
+    payload: MarkNavRefundPaidRequest,
+    context: CurrentCompany,
+    user: CurrentUser,
+    db: DbSession,
+) -> NavRefundClaimResponse:
+    """Book a received NAV payout: ``Dr 1920`` (or chosen bank account) / ``Cr 1579``.
+
+    Enforces open financial year and period locks on ``paid_date``. Refusals:
+    404 ``nav_refund_not_found``; 409 ``nav_refund_state``, ``period_locked``,
+    ``closed_financial_year``; 422 ``invalid_payroll_data``. Needs
+    ``ledger:write``; keys need ``post``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    row = await nav_refund.mark_nav_refund_paid(
+        db,
+        company=context.company,
+        claim_id=claim_id,
+        paid_date=payload.paid_date,
+        payment_account_code=payload.payment_account_code,
+        user_id=user.id,
+    )
+    return _nav_refund_response(row)
+
+
+@router.post(
+    "/companies/{company_id}/lonn/nav-refusjon/{claim_id}/reverser",
+    openapi_extra=key_post("reversere NAV-refusjon"),
+)
+async def reverse_nav_refund(
+    claim_id: int,
+    payload: ReverseNavRefundRequest,
+    context: CurrentCompany,
+    user: CurrentUser,
+    db: DbSession,
+) -> NavRefundClaimResponse:
+    """Reverse a booked or paid NAV refund claim with counter-vouchers and a written reason.
+
+    Reverses both the payout voucher (if paid) and the accrual/AGA voucher via
+    ``posting.build_reversal`` in journal ``LONN``, enforcing period locks on
+    every affected posting date and storing ``reason`` in ``VoucherExplanation``.
+    Refusals: 404 ``nav_refund_not_found``; 409 ``nav_refund_state``,
+    ``period_locked``, ``closed_financial_year``; 422 ``invalid_payroll_data``.
+    Needs ``ledger:write``; keys need ``post``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    row = await nav_refund.reverse_nav_refund(
+        db,
+        company=context.company,
+        claim_id=claim_id,
+        reason=payload.reason,
+        user_id=user.id,
+    )
+    return _nav_refund_response(row)

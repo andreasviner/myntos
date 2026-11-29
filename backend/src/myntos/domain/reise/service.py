@@ -74,6 +74,8 @@ from myntos.domain.ledger.models import (
 )
 from myntos.domain.ledger.posting import ORE, ZERO
 from myntos.domain.ledger.service import PaymentMethod
+from myntos.domain.lonn.errors import EmployeeNotFoundError
+from myntos.domain.lonn.models import Employee
 from myntos.domain.reise import rates as rate_rules
 from myntos.domain.reise.errors import (
     ClaimNotApprovableError,
@@ -173,6 +175,7 @@ class ClaimInput:
     claimant_name: str
     title: str
     items: tuple[ClaimItemInput, ...]
+    employee_id: int | None = None
     purpose: str | None = None
     departure_at: datetime | None = None
     return_at: datetime | None = None
@@ -185,6 +188,8 @@ class ClaimUpdateInput:
     """Partial update payload for a draft travel claim."""
 
     claimant_name: str | None = None
+    employee_id: int | None = None
+    clear_employee_id: bool = False
     title: str | None = None
     purpose: str | None = None
     clear_purpose: bool = False
@@ -246,6 +251,8 @@ class ClaimView:
     claim_type: ClaimType
     status: ClaimStatus
     journal: str
+    employee_id: int | None
+    payroll_run_id: int | None
     claimant_name: str
     title: str
     purpose: str | None
@@ -702,6 +709,8 @@ async def _hydrate(
                 claim_type=ClaimType(claim.claim_type),
                 status=ClaimStatus(claim.status),
                 journal=REISE_JOURNAL_ID,
+                employee_id=claim.employee_id,
+                payroll_run_id=claim.payroll_run_id,
                 claimant_name=claim.claimant_name,
                 title=claim.title,
                 purpose=claim.purpose,
@@ -955,6 +964,19 @@ async def _next_claim_number(db: AsyncSession, company: Company) -> int:
     return int(highest or 0) + 1
 
 
+async def _resolve_employee_id(
+    db: AsyncSession, company: Company, employee_id: int | None
+) -> int | None:
+    if employee_id is None:
+        return None
+    found = await db.scalar(
+        select(Employee.id).where(Employee.id == employee_id, Employee.company_id == company.id)
+    )
+    if found is None:
+        raise EmployeeNotFoundError("finner ikke den ansatte i dette selskapet")
+    return int(found)
+
+
 async def create_claim(
     db: AsyncSession,
     *,
@@ -978,6 +1000,10 @@ async def create_claim(
     if not data.items:
         raise InvalidTravelClaimError("kravet må ha minst en linje")
 
+    resolved_employee_id = await _resolve_employee_id(db, company, data.employee_id)
+    if resolved_employee_id is not None and data.claim_type is ClaimType.KJOREBOK:
+        raise InvalidTravelClaimError("ENK kjørebok kan ikke kobles til en ansatt i lønn")
+
     accounts = await _company_accounts(db, company)
     built_items = [
         _build_item(
@@ -997,6 +1023,7 @@ async def create_claim(
         claim_number=await _next_claim_number(db, company),
         claim_type=data.claim_type.value,
         status=ClaimStatus.UTKAST.value,
+        employee_id=resolved_employee_id,
         claimant_name=claimant,
         title=title,
         purpose=purpose,
@@ -1036,6 +1063,12 @@ async def update_claim(
         )
         assert cleaned is not None  # noqa: S101
         claim.claimant_name = cleaned
+    if data.clear_employee_id:
+        claim.employee_id = None
+    elif data.employee_id is not None:
+        if ClaimType(claim.claim_type) is ClaimType.KJOREBOK:
+            raise InvalidTravelClaimError("ENK kjørebok kan ikke kobles til en ansatt i lønn")
+        claim.employee_id = await _resolve_employee_id(db, company, data.employee_id)
     if data.title is not None:
         cleaned = _clean_text(data.title, field="tittel", max_len=MAX_TITLE, required=True)
         assert cleaned is not None  # noqa: S101
@@ -1136,6 +1169,11 @@ async def update_claim(
 async def delete_claim(db: AsyncSession, *, company: Company, claim_id: int) -> None:
     """Delete an unposted claim (utkast or godkjent); refuse posted/paid/reversed."""
     claim = await get_claim_row(db, company=company, claim_id=claim_id)
+    if claim.payroll_run_id is not None:
+        raise ClaimNotDeletableError(
+            "kravet er koblet til en lønnskjøring og kan ikke slettes. Slett eller reverser "
+            "lønnskjøringen først"
+        )
     if claim.status not in (ClaimStatus.UTKAST.value, ClaimStatus.GODKJENT.value):
         raise ClaimNotDeletableError(
             "et bokført, utbetalt eller reversert krav kan ikke slettes (bokføringsloven). "
@@ -1270,6 +1308,10 @@ async def book_claim(
 ) -> tuple[TravelClaim, Transaction]:
     """Post a balanced double-entry voucher in the ``REISE`` journal for the claim."""
     claim = await get_claim_row(db, company=company, claim_id=claim_id)
+    if claim.payroll_run_id is not None:
+        raise ClaimNotBookableError(
+            "kravet er koblet til en lønnskjøring og bokføres sammen med lønnskjøringen"
+        )
     ctype = ClaimType(claim.claim_type)
 
     if ctype is ClaimType.KJOREBOK:
@@ -1438,6 +1480,11 @@ async def payout_claim(
 ) -> tuple[TravelClaim, Transaction]:
     """Record payout of a booked reiseregning or utlegg: Dr 2910 / Cr 1920 (or 1900)."""
     claim = await get_claim_row(db, company=company, claim_id=claim_id)
+    if claim.payroll_run_id is not None:
+        raise ClaimNotPayableError(
+            "kravet er koblet til en lønnskjøring og gjøres opp via lønnsutbetalingen (kan ikke "
+            "utbetales separat her for å unngå dobbeltutbetaling)"
+        )
     if ClaimType(claim.claim_type) is ClaimType.KJOREBOK:
         raise ClaimNotPayableError(
             "ENK kjørebok gjøres opp mot privatkonto (2060) ved bokføring og skal ikke "
@@ -1526,6 +1573,10 @@ async def reverse_claim(
         raise InvalidTravelClaimError(f"begrunnelsen kan være høyst {MAX_EXPLANATION} tegn")
 
     claim = await get_claim_row(db, company=company, claim_id=claim_id)
+    if claim.payroll_run_id is not None:
+        raise ClaimNotReversibleError(
+            "kravet er koblet til en lønnskjøring. Reverser lønnskjøringen under Lønn først"
+        )
     if claim.status not in (ClaimStatus.BOKFORT.value, ClaimStatus.UTBETALT.value):
         raise ClaimNotReversibleError("bare bokførte eller utbetalte krav kan reverseres")
     if claim.transaction_pk is None or claim.reversal_transaction_pk is not None:

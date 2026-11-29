@@ -16,7 +16,7 @@ from __future__ import annotations
 from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Numeric, String
+from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, ForeignKey, Numeric, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from myntos.core.clock import utc_now
@@ -67,3 +67,114 @@ class SupplierInvoice(Base):
 
     party: Mapped[Party] = relationship()
     transaction: Mapped[Transaction] = relationship()
+
+
+class SupplierPrepayment(Base):
+    """An advance payment made to a supplier on account 1480 or 1570.
+
+    Applied and remaining amounts are always derived from non-reversed
+    :class:`SupplierPrepaymentApplication` rows and ``reversed_by_voucher_id``,
+    never stored as mutable balances that could drift from the general ledger.
+    """
+
+    __tablename__ = "supplier_prepayment"
+    __table_args__ = (
+        CheckConstraint("amount > 0", name="pos_amount"),
+        CheckConstraint("prepayment_account_code IN ('1480', '1570')", name="prep_acct"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(
+        ForeignKey("company.id", ondelete="CASCADE", name="fk_supp_prep_company"),
+        nullable=False,
+        index=True,
+    )
+    party_id: Mapped[int] = mapped_column(
+        ForeignKey("party.id", ondelete="RESTRICT", name="fk_supp_prep_party"),
+        nullable=False,
+        index=True,
+    )
+    prepayment_account_code: Mapped[str] = mapped_column(String(32), nullable=False, default="1480")
+    payment_account_code: Mapped[str] = mapped_column(String(32), nullable=False, default="1920")
+    payment_date: Mapped[date] = mapped_column(Date, nullable=False)
+    amount: Mapped[Decimal] = mapped_column(Numeric(18, 2), nullable=False)
+    description: Mapped[str] = mapped_column(String(255), nullable=False)
+    reference: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    voucher_id: Mapped[int] = mapped_column(
+        ForeignKey("gl_transaction.id", ondelete="RESTRICT", name="fk_supp_prep_voucher"),
+        nullable=False,
+    )
+    reversed_by_voucher_id: Mapped[int | None] = mapped_column(
+        ForeignKey("gl_transaction.id", ondelete="SET NULL", name="fk_supp_prep_rev_voucher"),
+        nullable=True,
+    )
+    created_by_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("app_user.id", ondelete="SET NULL", name="fk_supp_prep_created_by"),
+        nullable=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, nullable=False
+    )
+
+    party: Mapped[Party] = relationship()
+    voucher: Mapped[Transaction] = relationship(foreign_keys=[voucher_id])
+    reversed_by_voucher: Mapped[Transaction | None] = relationship(
+        foreign_keys=[reversed_by_voucher_id]
+    )
+    applications: Mapped[list[SupplierPrepaymentApplication]] = relationship(
+        back_populates="prepayment",
+        cascade="all, delete-orphan",
+        order_by="SupplierPrepaymentApplication.applied_date, SupplierPrepaymentApplication.id",
+    )
+
+
+class SupplierPrepaymentApplication(Base):
+    """One settlement applying part or all of a :class:`SupplierPrepayment` to a 2400 invoice."""
+
+    __tablename__ = "supplier_prepayment_application"
+    __table_args__ = (CheckConstraint("applied_amount > 0", name="pos_applied"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(
+        ForeignKey("company.id", ondelete="CASCADE", name="fk_supp_prep_app_company"),
+        nullable=False,
+        index=True,
+    )
+    prepayment_id: Mapped[int] = mapped_column(
+        ForeignKey("supplier_prepayment.id", ondelete="CASCADE", name="fk_supp_prep_app_prep"),
+        nullable=False,
+        index=True,
+    )
+    supplier_invoice_id: Mapped[int] = mapped_column(
+        ForeignKey("supplier_invoice.id", ondelete="RESTRICT", name="fk_supp_prep_app_inv"),
+        nullable=False,
+        index=True,
+    )
+    applied_amount: Mapped[Decimal] = mapped_column(Numeric(18, 2), nullable=False)
+    applied_date: Mapped[date] = mapped_column(Date, nullable=False)
+    voucher_id: Mapped[int] = mapped_column(
+        ForeignKey("gl_transaction.id", ondelete="RESTRICT", name="fk_supp_prep_app_voucher"),
+        nullable=False,
+    )
+    reversed_by_voucher_id: Mapped[int | None] = mapped_column(
+        ForeignKey(
+            "gl_transaction.id",
+            ondelete="SET NULL",
+            name="fk_supp_prep_app_rev_voucher",
+        ),
+        nullable=True,
+    )
+    created_by_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("app_user.id", ondelete="SET NULL", name="fk_supp_prep_app_created_by"),
+        nullable=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, nullable=False
+    )
+
+    prepayment: Mapped[SupplierPrepayment] = relationship(back_populates="applications")
+    supplier_invoice: Mapped[SupplierInvoice] = relationship()
+    voucher: Mapped[Transaction] = relationship(foreign_keys=[voucher_id])
+    reversed_by_voucher: Mapped[Transaction | None] = relationship(
+        foreign_keys=[reversed_by_voucher_id]
+    )

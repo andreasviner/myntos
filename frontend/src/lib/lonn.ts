@@ -113,3 +113,49 @@ export function monthLabel(month: number): string {
 export function formatPeriodLabel(year: number, month: number): string {
   return `${monthLabel(month)} ${year}`;
 }
+
+export const VARIABLE_LINE_KIND_OPTIONS: ReadonlyArray<{
+  code: 'timelonn' | 'overtid' | 'bonus' | 'provisjon' | 'tillegg' | 'trekk';
+  label: string;
+  usesHoursRate: boolean;
+}> = [
+  { code: 'timelonn', label: 'Timelønn', usesHoursRate: true },
+  { code: 'overtid', label: 'Overtid', usesHoursRate: true },
+  { code: 'bonus', label: 'Bonus / gratiale', usesHoursRate: false },
+  { code: 'provisjon', label: 'Provisjon', usesHoursRate: false },
+  { code: 'tillegg', label: 'Tillegg (f.eks. ulempetillegg)', usesHoursRate: false },
+  { code: 'trekk', label: 'Trekk i lønn', usesHoursRate: false },
+];
+
+export function variableLineKindLabel(kind: string): string {
+  const found = VARIABLE_LINE_KIND_OPTIONS.find((item) => item.code === kind);
+  return found ? found.label : kind;
+}
+
+export const NAV_REFUND_KIND_OPTIONS: ReadonlyArray<{
+  code: 'sykepenger' | 'foreldrepenger' | 'pleiepenger';
+  label: string;
+  account: string;
+}> = [
+  { code: 'sykepenger', label: 'Sykepenger', account: '5800' },
+  { code: 'foreldrepenger', label: 'Foreldrepenger', account: '5820' },
+  { code: 'pleiepenger', label: 'Pleiepenger', account: '5820' },
+];
+
+export function navRefundKindLabel(kind: string): string {
+  const found = NAV_REFUND_KIND_OPTIONS.find((item) => item.code === kind);
+  return found ? found.label : kind;
+}
+
+export function navRefundStatusMeta(status: string): { label: string; tone: RunStatusTone } {
+  switch (status) {
+    case 'utbetalt':
+      return { label: 'Utbetalt fra NAV', tone: 'positive' };
+    case 'bokfort':
+      return { label: 'Bokført krav (1579)', tone: 'neutral' };
+    case 'reversert':
+      return { label: 'Reversert', tone: 'warning' };
+    default:
+      return { label: status, tone: 'neutral' };
+  }
+}

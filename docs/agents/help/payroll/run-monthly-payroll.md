@@ -41,22 +41,32 @@ the run with a written reason and creating a new run.
      i fjor)» to settle prior-year accrued holiday pay from account `2940`.
    - In November or December: tick «Halvt skattetrekk (november eller desember,
      gjelder ikke kildeskatt)» for half withholding tax.
-4. Click «Forhåndsvis lønnskjøring» to inspect per-employee gross salary,
-   forskuddstrekk, net pay, AGA, OTP, warnings, and the planned double-entry
-   voucher under «Planlagt lønnsbilag (journal LONN, uten mva)».
-5. Click «Opprett utkast» to save the run as a draft (`Utkast`).
-6. Review the draft card. To cancel an unposted draft, click «Slett utkast».
+4. Optionally add hourly wages, overtime, bonuses, commissions, supplements, or
+   deductions under «Variable lønnslinjer» («Legg til variabel linje»), and tick
+   any approved or booked employee travel claims under «Godkjente reiseregninger
+   klare for lønn» to include their reimbursement and taxable excess directly in
+   the run.
+5. Click «Forhåndsvis lønnskjøring» to inspect per-employee gross salary,
+   travel reimbursements, forskuddstrekk, net pay, AGA, OTP, warnings, and the
+   planned double-entry voucher under «Planlagt lønnsbilag (journal LONN)».
+6. Click «Opprett utkast» to save the run as a draft (`Utkast`).
+7. Review the draft card. To cancel an unposted draft, click «Slett utkast».
    When ready to post permanently to the general ledger, click «Bokfør
    lønnskjøring».
-7. Once posted (`Bokført`), click «Lønnsslipp PDF» beside each employee to
+8. Once posted (`Bokført`), click «Lønnsslipp PDF» beside each employee to
    download their payslip (arbeidsmiljøloven § 14-15 (5)).
-8. Pay net salary to each employee and pay forskuddstrekk directly to
+9. Pay net salary to each employee and pay forskuddstrekk directly to
    Skatteetaten (`7694 05 24802`) at latest the **next Norwegian business day
    after payday** using the KID from «A-melding». Never tag the Skatteetaten
    transfer with «Lønn» or «SALARY» in nettbanken, or the bank strips the KID.
-9. To correct a posted payroll run, click «Reverser lønnskjøring», enter a
-   written reason under «Skriftlig begrunnelse (lagres på motbilaget, minst 5
-   tegn)», and click «Bekreft reversering».
+10. To correct a posted payroll run, click «Reverser lønnskjøring», enter a
+    written reason under «Skriftlig begrunnelse (lagres på motbilaget, minst 5
+    tegn)», and click «Bekreft reversering». Any linked travel claims are
+    unlinked automatically so they can be included in a replacement run.
+11. To track sykepenger, foreldrepenger, or pleiepenger refunds from NAV,
+    scroll to «NAV-refusjon (sykepenger og foreldrepenger)», register and book
+    the claim (`1579` / `5800` or `5820`, plus AGA reduction `2770` / `5400`),
+    and click «Registrer utbetalt» when NAV pays out.
 
 ## If something stops them
 
