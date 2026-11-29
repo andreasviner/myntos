@@ -21,3 +21,15 @@ class SystemUserRemoteError(LedgerError):
 
 class InvalidSystemUserResourceError(LedgerError):
     """A requested Altinn resource is outside what Myntos declares in the system register."""
+
+
+class DialogNotFoundError(LedgerError):
+    """The requested Altinn dialog does not exist for this company."""
+
+
+class InvalidDialogQueryError(LedgerError):
+    """A query parameter for listing Altinn dialogs is invalid."""
+
+
+class DialogportenRemoteError(LedgerError):
+    """Altinn Dialogporten could not be reached or failed unexpectedly."""

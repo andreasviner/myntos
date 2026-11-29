@@ -35,6 +35,7 @@ Find the page in the table and follow the path.
 | The VAT return («Mva-melding») | «Oversikt» → «Mva-meldingen →» on the card «Merverdiavgift», or «Mva-melding» in the note at the bottom | `https://myntos.no/mva/` |
 | VAT adjustments | From the VAT return page | `https://myntos.no/mva-justeringer/` |
 | Every deadline of the coming year («Frister») | «Oversikt» → «Alle frister →» under «Neste frister», or «Frister» in the note at the bottom | `https://myntos.no/frister/` |
+| Altinn messages and Skatteetaten claims («Meldinger og krav») | The company's name at the top right → «Meldinger og krav», «Oversikt» → «Meldinger og krav» in the note at the bottom, or «Frister» → «Meldinger og krav →» | `https://myntos.no/meldinger/` |
 | SAF-T, the file Skatteetaten can ask for | «Oversikt» → «SAF-T» in the note at the bottom | `https://myntos.no/saft/` |
 | Bank reconciliation | «Oversikt» → «Bankavstemming» in the note at the bottom | `https://myntos.no/bank/` |
 | Supplier invoices and unpaid bills («Leverandørfakturaer») | «Oversikt» → «Leverandørfakturaer» in the note at the bottom, or from «Mottatt» and «Bankavstemming» | `https://myntos.no/leverandorfaktura/` |

@@ -138,25 +138,37 @@ registration and access, which cannot be done from a repository.
             document archiving, `/frister/` completion tracking, agent skill
             and help articles. Ready for TT02 smoke test after migration
             `b8e4c2a19d07` is applied.
-      - [ ] **Skatteetaten's own dates in `/frister/`** through the Frister
-            API, FEATURES.md 22. Skatteetaten's date wins over the computed
-            one, which stays as the answer for a company with no systembruker
-            or none filed through Myntos (skatteetaten.md)
-      - [ ] **Krav og betalinger**: what the company owes Skatteetaten, has
-            paid and has been repaid, for FEATURES.md 41, 43 and 45. Shown to
-            that company only, and only once it has filed through Myntos.
-            During Skatteetaten's pilot production answers for Lindeman
-            Technologies AS alone: build and try it on our own company, and
-            promise customers nothing until the pilot ends
+      - [x] **Skatteetaten's own dates in `/frister/`** through the Frister
+            API, FEATURES.md 22 (**built 2026-11-29**,
+            `integrations/skatteetaten/frister.py`, `domain/frister/service.py`,
+            `GET …/frister?fra_skatteetaten=true`, `/frister/`). Opt-in live
+            lookup via the company's Altinn 3 systembruker (`skatteetaten:frister`):
+            Skatteetaten's date wins over the computed one (`kilde: "skatteetaten"`
+            vs `"beregnet"`, recording `opprinnelig_frist` if moved), with
+            graceful fallback when no systembruker exists or access is missing
+            (skatteetaten.md)
+      - [x] **Krav og betalinger** (**built 2026-11-29**,
+            `integrations/skatteetaten/krav.py`, `domain/skatt/krav.py`,
+            `GET …/skatt/krav-og-betalinger`, `/meldinger/`): what the company
+            owes Skatteetaten, has paid and has been repaid with exact `Decimal`
+            totals, KID, account numbers and due dates, for FEATURES.md 41, 43
+            and 45. Shown strictly to that company via its Altinn 3
+            systembruker (`skatteetaten:kravogbetalinger`), with an honest
+            pilot notice and structured status while Skatteetaten's production
+            pilot restricts lookups to Lindeman Technologies AS
       - [ ] **Payroll and a-melding**, FEATURES.md 14: tax cards through
             `skattekorttilarbeidsgiver`, and the a-melding and its A07
             avstemmingsrapport through `innrapporteringamelding` (the A07 is
             also FEATURES.md 43). The largest of these, and it brings the
             a-melding deadline to `/frister/`
-      - [ ] **Skatteetaten's letters and the skatteoppgjør through
-            Dialogporten**, FEATURES.md 41. The same work as the Dialogporten
-            item under «Continuous». `formueinntekt/skattemelding` reaches the
-            dialogdokument service, by Skatteetaten's answer of 2026-11-19
+      - [x] **Skatteetaten's letters and the skatteoppgjør through
+            Dialogporten**, FEATURES.md 41 (**built 2026-11-29**,
+            `integrations/altinn/dialogporten.py`, `domain/altinn/dialoger.py`,
+            `GET …/altinn/dialoger` and `…/dialoger/{dialog_id}`, `/meldinger/`).
+            Lists company dialogs via `digdir:dialogporten` systembruker token
+            with strict UUID validation, `party` ownership checks, detail view
+            for transmissions/attachments, and deep-links to Altinn Arbeidsflate.
+            The same work as the Dialogporten item under «Continuous»
       - [ ] **The regnskapsfører's client list from Altinn**
             (`altinn:clientdelegations/myclients.read`, on production ID-porten
             `7af0f9b3` since 2026-11-21), FEATURES.md 23 and the
@@ -757,6 +769,8 @@ its current system, with its accountant checking the books and the year-end.
       - If the Maskinporten client or SAF-T exporter are ever extracted as
         standalone libraries, MIT/Apache-2.0 for those remains sensible — they
         carry no business value and adoption helps other Norwegian projects.
-- [ ] Dialogporten integration for receipts/correspondence (post-June-2026
-      Altinn pattern)
+- [x] Dialogporten integration for receipts/correspondence (post-June-2026
+      Altinn pattern; **built 2026-11-29**,
+      `integrations/altinn/dialogporten.py`, `domain/altinn/dialoger.py`,
+      `/meldinger/`)
 - [ ] Legal review of DISCLAIMER.md before offering any hosted service

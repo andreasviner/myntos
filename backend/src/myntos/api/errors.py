@@ -62,6 +62,9 @@ from myntos.auth.operator import NotTheOperatorError, OperatorError, OperatorPag
 from myntos.core.clock import as_utc
 from myntos.core.config import get_settings
 from myntos.domain.altinn.errors import (
+    DialogNotFoundError,
+    DialogportenRemoteError,
+    InvalidDialogQueryError,
     InvalidSystemUserResourceError,
     SystemUserNotApprovedError,
     SystemUserNotAvailableError,
@@ -335,6 +338,7 @@ from myntos.domain.periodisering.errors import (
 )
 from myntos.domain.server_errors.errors import ServerErrorLogError, ServerErrorNotFoundError
 from myntos.domain.server_errors.recorder import ROUTE_ATTRIBUTE
+from myntos.domain.skatt.krav import InvalidKravPeriodError
 from myntos.integrations.brreg import (
     BrregError,
     RegisterUnavailableError,
@@ -795,12 +799,16 @@ _STATUS_BY_ERROR: dict[type[Exception], int] = {
     KiTurnedOffError: status.HTTP_409_CONFLICT,
     KiPaymentProviderError: status.HTTP_502_BAD_GATEWAY,
     KiModelUnavailableError: status.HTTP_502_BAD_GATEWAY,
-    # --- Altinn 3 systembruker ---
+    # --- Altinn 3 systembruker, Dialogporten og Skatteetaten Krav og betalinger ---
     SystemUserNotAvailableError: status.HTTP_503_SERVICE_UNAVAILABLE,
     SystemUserRequestNotFoundError: status.HTTP_404_NOT_FOUND,
     SystemUserNotApprovedError: status.HTTP_409_CONFLICT,
     InvalidSystemUserResourceError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     SystemUserRemoteError: status.HTTP_502_BAD_GATEWAY,
+    DialogNotFoundError: status.HTTP_404_NOT_FOUND,
+    InvalidDialogQueryError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    DialogportenRemoteError: status.HTTP_502_BAD_GATEWAY,
+    InvalidKravPeriodError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     # --- Aksjeeierbok og aksjonærregisteroppgaven (RF-1086) ---
     ShareClassNotFoundError: status.HTTP_404_NOT_FOUND,
     ShareholderNotFoundError: status.HTTP_404_NOT_FOUND,

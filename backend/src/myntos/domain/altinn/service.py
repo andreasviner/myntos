@@ -38,6 +38,24 @@ async def latest_for_company(db: AsyncSession, company: Company) -> CompanySyste
     return row
 
 
+async def approved_for_company(db: AsyncSession, company: Company) -> CompanySystemUser | None:
+    """Newest approved system user for ``company`` regardless of specific resource.
+
+    Used by Altinn Dialogporten, where Altinn authorizes the list of dialogs
+    automatically against whichever resources the company approved.
+    """
+    row: CompanySystemUser | None = await db.scalar(
+        select(CompanySystemUser)
+        .where(
+            CompanySystemUser.company_id == company.id,
+            CompanySystemUser.status == "accepted",
+        )
+        .order_by(CompanySystemUser.id.desc())
+        .limit(1)
+    )
+    return row
+
+
 async def approved_for_resource(
     db: AsyncSession, company: Company, resource: str
 ) -> CompanySystemUser | None:

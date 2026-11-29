@@ -57,6 +57,7 @@ class Kind(enum.StrEnum):
     ARSREGNSKAP = "arsregnskap"
     AKSJONAERREGISTEROPPGAVE = "aksjonaerregisteroppgave"
     FORSKUDDSSKATT = "forskuddsskatt"
+    ANNEN_SKATTEFRIST = "annen_skattefrist"
 
 
 class Recipient(enum.StrEnum):

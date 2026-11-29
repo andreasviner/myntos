@@ -427,9 +427,15 @@ class Settings(BaseSettings):
     # --- Skatteetaten ---
     # Three separate hosts, because Skatteetaten splits them by auth plane and
     # the test names do not follow one pattern (docs/integrations/).
-    # Maskinporten plane — test: https://api-test.sits.no
+    # Maskinporten plane - test: https://api-test.sits.no
     #                      prod: https://api.skatteetaten.no
     skatteetaten_api_base_url: str | None = None
+    # Optional dedicated host overrides for Skatteetaten Frister and Krav og
+    # betalinger (e.g. https://frister.api.skatteetaten.no/v1 or
+    # https://kravogbetalinger.api.skatteetaten.no/v1). When unset, both fall
+    # back to {skatteetaten_api_base_url}/api/{frister|kravogbetalinger}/v1.
+    skatteetaten_frister_api_base_url: str | None = None
+    skatteetaten_krav_api_base_url: str | None = None
     # ID-porten plane (skattemelding) — test: https://idporten-api-test.sits.no
     #                                   prod: https://idporten.api.skatteetaten.no
     skatteetaten_idporten_api_base_url: str | None = None

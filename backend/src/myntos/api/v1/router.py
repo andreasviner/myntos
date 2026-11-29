@@ -29,6 +29,7 @@ from myntos.api.v1 import (
     landbruk_arsoppgjor,
     leverandorfaktura,
     manuelt_bilag,
+    meldinger,
     members,
     mottak,
     mva,
@@ -70,6 +71,7 @@ api_router.include_router(ki.router)
 api_router.include_router(enhetsregisteret.router)
 api_router.include_router(skatt.router)
 api_router.include_router(systembruker.router)
+api_router.include_router(meldinger.router)
 api_router.include_router(aksjonaer.router)
 api_router.include_router(aarsregnskap.router)
 api_router.include_router(mva.router)

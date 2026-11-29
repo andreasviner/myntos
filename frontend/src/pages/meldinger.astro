@@ -1,0 +1,986 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+---
+
+{/*
+    Meldinger fra Altinn (Dialogporten) og krav og betalinger fra Skatteetaten.
+
+    Begge henter data direkte for det aktive selskapet gjennom selskapets
+    godkjente Altinn 3-systembruker. Ingenting lagres mellom sidevisninger,
+    og all tekst fra Altinn og Skatteetaten skrives alltid med textContent
+    (aldri innerHTML). Se lib/meldinger.ts for ren visningslogikk og
+    desimalregning.
+*/}
+<BaseLayout
+  title="Meldinger og krav | Myntos"
+  description="Meldinger, kvitteringer og skatteoppgjør fra Altinn Dialogporten, samt krav og betalinger hos Skatteetaten."
+  width="wide"
+>
+  <header class="page-head">
+    <div>
+      <p class="eyebrow">Meldinger og krav</p>
+      <h1 data-session-company></h1>
+      <p class="muted orgnr" id="orgnr"></p>
+    </div>
+    <div class="head-links">
+      <a class="btn btn-ghost btn-small" href="/frister/">Frister</a>
+      <a class="btn btn-ghost btn-small" href="/organisasjon/#altinn">Altinn-tilkobling</a>
+    </div>
+  </header>
+
+  <p class="lead">
+    Meldinger, kvitteringer og skatteoppgjør fra Altinn (Dialogporten), samt oversikt over krav,
+    betalinger og tilgodebeløp hos Skatteetaten for dette selskapet.
+  </p>
+
+  <p class="status" id="page-status" hidden></p>
+  <div class="empty" id="loading">Henter meldinger og krav …</div>
+
+  <div id="meldinger-view" hidden>
+    {/* Del 1: Meldinger fra Altinn (Dialogporten) */}
+    <section class="section-block" aria-labelledby="dialoger-heading">
+      <div class="section-head">
+        <div>
+          <h2 id="dialoger-heading">Meldinger fra Altinn (Dialogporten)</h2>
+          <p class="muted section-sub">
+            Brev fra Skatteetaten, skatteoppgjør og kvitteringer for innsendt mva-melding,
+            skattemelding, RF-1086 og årsregnskap.
+          </p>
+        </div>
+        <div class="section-actions">
+          <a
+            class="btn btn-ghost btn-small"
+            id="altinn-inbox-link"
+            href="https://af.altinn.no"
+            target="_blank"
+            rel="noopener noreferrer"
+            hidden
+          >
+            Åpne innboks i Altinn ↗
+          </a>
+          <button type="button" class="btn btn-ghost btn-small" id="dialoger-refresh-btn">
+            Oppdater meldinger
+          </button>
+        </div>
+      </div>
+
+      <div class="notice setup-notice" id="dialoger-setup-notice" hidden>
+        <p id="dialoger-setup-text"></p>
+        <a class="btn btn-primary btn-small" href="/organisasjon/#altinn">
+          Sett opp Altinn-systembruker →
+        </a>
+      </div>
+
+      <p class="status" id="dialoger-status" hidden></p>
+
+      <div class="card" id="dialoger-card">
+        <form class="filter-bar" id="dialoger-filter-form" novalidate>
+          <label class="filter-field">
+            <span>Avsender</span>
+            <select id="filter-org">
+              <option value="">Alle avsendere</option>
+              <option value="skd">Skatteetaten</option>
+              <option value="brg">Brønnøysundregistrene</option>
+            </select>
+          </label>
+          <label class="filter-field">
+            <span>Status</span>
+            <select id="filter-status">
+              <option value="">Alle statuser</option>
+              <option value="New">Ny</option>
+              <option value="RequiresAttention">Krever handling</option>
+              <option value="InProgress">Pågår</option>
+              <option value="Completed">Fullført</option>
+            </select>
+          </label>
+          <label class="filter-field filter-search">
+            <span>Søk i meldinger</span>
+            <input id="filter-sok" type="search" placeholder="F.eks. skatteoppgjør eller mva" />
+          </label>
+          <button type="submit" class="btn btn-primary btn-small" id="filter-submit-btn">
+            Filtrer
+          </button>
+        </form>
+
+        <p class="meta-inline" id="dialoger-summary-line" hidden></p>
+
+        <div class="dialog-list" id="dialoger-list"></div>
+        <p class="empty" id="dialoger-empty" hidden>
+          Ingen meldinger funnet i Altinn for dette selskapet med gjeldende filter.
+        </p>
+
+        <div class="pager" id="dialoger-pager" hidden>
+          <button type="button" class="btn btn-ghost btn-small" id="dialoger-more-btn">
+            Last inn flere meldinger
+          </button>
+        </div>
+      </div>
+    </section>
+
+    {/* Del 2: Krav og betalinger hos Skatteetaten */}
+    <section class="section-block" aria-labelledby="krav-heading">
+      <div class="section-head">
+        <div>
+          <h2 id="krav-heading">Krav og betalinger (Skatteetaten)</h2>
+          <p class="muted section-sub">
+            Åpne krav med forfallsdato, KID og kontonummer, samt tilgodebeløp og betalinger siste
+            12 måneder.
+          </p>
+        </div>
+        <div class="section-actions">
+          <button type="button" class="btn btn-ghost btn-small" id="krav-refresh-btn">
+            Oppdater krav og betalinger
+          </button>
+        </div>
+      </div>
+
+      <p class="meta-note pilot-note" id="krav-pilot-note"></p>
+
+      <div class="notice setup-notice" id="krav-setup-notice" hidden>
+        <p id="krav-setup-text"></p>
+        <a class="btn btn-primary btn-small" id="krav-setup-link" href="/organisasjon/#altinn" hidden>
+          Sett opp Altinn-systembruker →
+        </a>
+      </div>
+
+      <p class="status" id="krav-status" hidden></p>
+
+      <div id="krav-data" hidden>
+        <div class="grid stats krav-stats">
+          <div class="card stat">
+            <p class="stat-label">Utestående</p>
+            <p class="stat-value" id="sum-utestaaende"></p>
+            <p class="stat-note" id="sum-forfalt-note" hidden></p>
+          </div>
+          <div class="card stat">
+            <p class="stat-label">Til gode</p>
+            <p class="stat-value amount-in" id="sum-tilgode"></p>
+          </div>
+          <div class="card stat">
+            <p class="stat-label">Innbetalt i perioden</p>
+            <p class="stat-value" id="sum-innbetalinger"></p>
+          </div>
+          <div class="card stat">
+            <p class="stat-label">Netto saldo</p>
+            <p class="stat-value" id="sum-netto"></p>
+            <p class="stat-note" id="krav-period-note"></p>
+          </div>
+        </div>
+
+        <div class="card sub-card">
+          <h3 class="card-title">Åpne krav</h3>
+          <div class="table-scroll">
+            <table class="data">
+              <thead>
+                <tr>
+                  <th>Forfall</th>
+                  <th>Hva</th>
+                  <th>KID og konto</th>
+                  <th class="num">Beløp</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody id="krav-rows"></tbody>
+            </table>
+          </div>
+          <p class="empty" id="krav-empty" hidden>Ingen åpne krav registrert hos Skatteetaten.</p>
+        </div>
+
+        <div class="card sub-card" id="tilgode-card" hidden>
+          <h3 class="card-title">Tilgodebeløp</h3>
+          <div class="table-scroll">
+            <table class="data">
+              <thead>
+                <tr>
+                  <th>Beskrivelse</th>
+                  <th>Periode</th>
+                  <th class="num">Beløp</th>
+                </tr>
+              </thead>
+              <tbody id="tilgode-rows"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card sub-card">
+          <h3 class="card-title">Betalinger</h3>
+          <div class="table-scroll">
+            <table class="data">
+              <thead>
+                <tr>
+                  <th>Dato</th>
+                  <th>Type</th>
+                  <th>Beskrivelse</th>
+                  <th>KID</th>
+                  <th class="num">Beløp</th>
+                </tr>
+              </thead>
+              <tbody id="betalinger-rows"></tbody>
+            </table>
+          </div>
+          <p class="empty" id="betalinger-empty" hidden>
+            Ingen registrerte inn- eller utbetalinger i perioden.
+          </p>
+        </div>
+      </div>
+    </section>
+  </div>
+</BaseLayout>
+
+<style>
+  .page-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-bottom: 1rem;
+  }
+  .page-head h1 {
+    margin: 0;
+    font-size: clamp(1.6rem, 1.2rem + 1.6vw, 2.2rem);
+  }
+  .head-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+  .orgnr {
+    margin: 0.2rem 0 0;
+  }
+  .eyebrow {
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: var(--muted);
+    margin: 0 0 0.4rem;
+  }
+  .section-block {
+    margin-top: 2rem;
+  }
+  .section-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 0.75rem;
+    margin-bottom: 0.85rem;
+  }
+  .section-head h2 {
+    margin: 0;
+  }
+  .section-sub {
+    margin: 0.25rem 0 0;
+    font-size: 0.92rem;
+  }
+  .section-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+  .notice {
+    margin: 0 0 1rem;
+    padding: 0.85rem 1rem;
+    border-radius: var(--radius-small);
+    background: var(--gold-soft);
+    color: var(--fg);
+  }
+  .setup-notice {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+  }
+  .setup-notice p {
+    margin: 0;
+    max-width: 44rem;
+  }
+  .pilot-note {
+    margin: 0 0 0.9rem;
+    font-size: 0.88rem;
+    color: var(--muted);
+  }
+  .filter-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 0.75rem;
+    margin-bottom: 1rem;
+  }
+  .filter-field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    font-size: 0.85rem;
+    color: var(--muted);
+  }
+  .filter-field select,
+  .filter-field input {
+    min-width: 11rem;
+  }
+  .filter-search {
+    flex: 1 1 14rem;
+  }
+  .meta-inline {
+    margin: 0 0 0.75rem;
+    font-size: 0.88rem;
+    color: var(--muted);
+  }
+  .pager {
+    margin-top: 1rem;
+    display: flex;
+    justify-content: center;
+  }
+  .krav-stats {
+    margin-bottom: 1rem;
+  }
+  .sub-card {
+    margin-top: 1rem;
+  }
+
+  /* Genererte dialograder og detaljer; :global() kreves for elementer fra createElement. */
+  #dialoger-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+  #dialoger-list :global(.dialog-item) {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    padding: 0.9rem 1rem;
+    background: var(--surface);
+  }
+  #dialoger-list :global(.dialog-item[data-unread='true']) {
+    border-color: var(--accent-line);
+    background: var(--bg-tint);
+  }
+  #dialoger-list :global(.dialog-top) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
+  }
+  #dialoger-list :global(.dialog-title) {
+    margin: 0;
+    font-size: 1rem;
+    font-weight: 600;
+    color: var(--fg-strong);
+  }
+  #dialoger-list :global(.dialog-meta) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem;
+    margin-top: 0.25rem;
+    font-size: 0.85rem;
+    color: var(--muted);
+  }
+  #dialoger-list :global(.dialog-badges) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem;
+  }
+  #dialoger-list :global(.dialog-summary) {
+    margin: 0.55rem 0 0;
+    font-size: 0.92rem;
+    color: var(--fg);
+  }
+  #dialoger-list :global(.dialog-actions-row) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem;
+    margin-top: 0.7rem;
+  }
+  #dialoger-list :global(.dialog-detail) {
+    margin-top: 0.85rem;
+    padding-top: 0.85rem;
+    border-top: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+  #dialoger-list :global(.dialog-extra-info) {
+    margin: 0;
+    font-size: 0.9rem;
+    color: var(--fg);
+  }
+  #dialoger-list :global(.tx-list) {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+  }
+  #dialoger-list :global(.tx-item) {
+    padding: 0.65rem 0.75rem;
+    border-radius: var(--radius-small);
+    background: var(--bg-tint);
+    border: 1px solid var(--border);
+  }
+  #dialoger-list :global(.tx-head) {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0.4rem;
+    font-size: 0.85rem;
+    color: var(--muted);
+  }
+  #dialoger-list :global(.tx-title) {
+    font-weight: 600;
+    color: var(--fg-strong);
+    margin: 0.2rem 0 0;
+  }
+  #dialoger-list :global(.tx-summary) {
+    margin: 0.2rem 0 0;
+    font-size: 0.88rem;
+  }
+  #dialoger-list :global(.att-list) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    margin-top: 0.4rem;
+  }
+  #dialoger-list :global(.badge[data-tone='attention']) {
+    background: var(--danger-bg);
+    color: var(--negative);
+  }
+  #dialoger-list :global(.badge[data-tone='unread']) {
+    background: var(--accent-soft);
+    color: var(--positive);
+  }
+  #dialoger-list :global(.badge[data-tone='done']) {
+    background: var(--bg-tint);
+    color: var(--muted);
+  }
+
+  /* Tabellrader generert for krav og betalinger. */
+  #krav-rows :global(.mono),
+  #betalinger-rows :global(.mono) {
+    font-family: var(--font-numeric);
+    font-size: 0.86rem;
+    white-space: nowrap;
+  }
+  #krav-rows :global(.sub-line) {
+    display: block;
+    font-size: 0.84rem;
+    color: var(--muted);
+    margin-top: 0.15rem;
+  }
+  #krav-rows :global(.badge[data-tone='over']) {
+    background: var(--danger-bg);
+    color: var(--negative);
+  }
+  #krav-rows :global(.badge[data-tone='done']) {
+    background: var(--accent-soft);
+    color: var(--positive);
+  }
+</style>
+
+<script>
+  import {
+    ApiError,
+    getAltinnDialog,
+    getKravOgBetalinger,
+    listAltinnDialoger,
+    type BetalingItem,
+    type Company,
+    type DialogDetail,
+    type DialogSummary,
+    type DialogerList,
+    type KravItem,
+    type KravOgBetalinger,
+    type TilgodeItem,
+  } from '../lib/api';
+  import { currentCompany, loadCompanies } from '../lib/company';
+  import { clearStatus, el, setStatus, show } from '../lib/dom';
+  import { isoDate, kroner, orgnummer, todayIso } from '../lib/format';
+  import {
+    dialogStatusLabel,
+    dialogStatusTone,
+    formatAccountNumber,
+    formatDialogResource,
+    isPositiveAmount,
+    isSafeExternalUrl,
+    kravStatusLabel,
+    kravStatusTone,
+    kravTotalAmount,
+    unreadCount,
+  } from '../lib/meldinger';
+  import { formatOsloDateTime } from '../lib/perioder';
+  import { loadSession, redirectToLogin } from '../lib/session';
+
+  const pageStatus = el<HTMLParagraphElement>('#page-status');
+  const dialogerStatus = el<HTMLParagraphElement>('#dialoger-status');
+  const kravStatus = el<HTMLParagraphElement>('#krav-status');
+
+  const filterForm = el<HTMLFormElement>('#dialoger-filter-form');
+  const filterOrg = el<HTMLSelectElement>('#filter-org');
+  const filterStatus = el<HTMLSelectElement>('#filter-status');
+  const filterSok = el<HTMLInputElement>('#filter-sok');
+  const dialogerRefreshBtn = el<HTMLButtonElement>('#dialoger-refresh-btn');
+  const dialogerMoreBtn = el<HTMLButtonElement>('#dialoger-more-btn');
+  const kravRefreshBtn = el<HTMLButtonElement>('#krav-refresh-btn');
+
+  let activeCompany: Company | null = null;
+  let loadedDialogs: DialogSummary[] = [];
+  let nextContinuationToken: string | null = null;
+
+  function textEl<K extends keyof HTMLElementTagNameMap>(
+    tag: K,
+    text: string,
+    className?: string,
+  ): HTMLElementTagNameMap[K] {
+    const node = document.createElement(tag);
+    if (className !== undefined) node.className = className;
+    node.textContent = text;
+    return node;
+  }
+
+  function externalLink(href: string, label: string, className?: string): HTMLAnchorElement {
+    const link = document.createElement('a');
+    link.href = href;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    if (className !== undefined) link.className = className;
+    link.textContent = label;
+    return link;
+  }
+
+  function renderDialogDetail(container: HTMLDivElement, detail: DialogDetail): void {
+    container.replaceChildren();
+
+    if (detail.additional_info !== null) {
+      container.append(textEl('p', detail.additional_info, 'dialog-extra-info'));
+    }
+
+    if (detail.transmissions.length > 0) {
+      const heading = textEl('strong', 'Meldinger i saken');
+      const list = document.createElement('ul');
+      list.className = 'tx-list';
+      for (const tx of detail.transmissions) {
+        const li = document.createElement('li');
+        li.className = 'tx-item';
+        const head = document.createElement('div');
+        head.className = 'tx-head';
+        head.append(
+          textEl('span', tx.sender_name ?? detail.sender_name),
+          textEl('span', tx.created_at !== null ? formatOsloDateTime(tx.created_at) : ''),
+        );
+        li.append(head, textEl('p', tx.title, 'tx-title'));
+        if (tx.summary !== null) {
+          li.append(textEl('p', tx.summary, 'tx-summary'));
+        }
+        if (tx.attachments.length > 0) {
+          const attWrap = document.createElement('div');
+          attWrap.className = 'att-list';
+          for (const att of tx.attachments) {
+            if (isSafeExternalUrl(att.url)) {
+              attWrap.append(
+                externalLink(att.url!, `${att.display_name} ↗`, 'btn btn-ghost btn-small'),
+              );
+            } else {
+              attWrap.append(textEl('span', att.display_name, 'badge'));
+            }
+          }
+          li.append(attWrap);
+        }
+        list.append(li);
+      }
+      container.append(heading, list);
+    }
+
+    if (detail.attachments.length > 0) {
+      const attWrap = document.createElement('div');
+      attWrap.className = 'att-list';
+      for (const att of detail.attachments) {
+        if (isSafeExternalUrl(att.url)) {
+          attWrap.append(
+            externalLink(att.url!, `${att.display_name} ↗`, 'btn btn-ghost btn-small'),
+          );
+        } else {
+          attWrap.append(textEl('span', att.display_name, 'badge'));
+        }
+      }
+      container.append(attWrap);
+    }
+
+    if (detail.gui_actions.length > 0) {
+      const actionsWrap = document.createElement('div');
+      actionsWrap.className = 'att-list';
+      for (const action of detail.gui_actions) {
+        if (isSafeExternalUrl(action.url)) {
+          actionsWrap.append(
+            externalLink(action.url, `${action.title} ↗`, 'btn btn-ghost btn-small'),
+          );
+        }
+      }
+      if (actionsWrap.childElementCount > 0) container.append(actionsWrap);
+    }
+
+    if (container.childElementCount === 0) {
+      container.append(
+        textEl(
+          'p',
+          'Ingen ekstra detaljer registrert i Dialogporten. Åpne meldingen i Altinn for full visning.',
+          'muted',
+        ),
+      );
+    }
+  }
+
+  function dialogCard(item: DialogSummary): HTMLElement {
+    const article = document.createElement('article');
+    article.className = 'dialog-item';
+    article.dataset.unread = String(item.is_unread || item.has_unopened_content);
+
+    const top = document.createElement('div');
+    top.className = 'dialog-top';
+
+    const left = document.createElement('div');
+    const title = textEl('h3', item.title, 'dialog-title');
+    const meta = document.createElement('div');
+    meta.className = 'dialog-meta';
+    const metaParts: string[] = [item.sender_name, formatDialogResource(item.service_resource)];
+    const when = item.updated_at ?? item.created_at;
+    if (when !== null) metaParts.push(formatOsloDateTime(when));
+    if (item.due_at !== null) metaParts.push(`Frist ${isoDate(item.due_at.slice(0, 10))}`);
+    meta.textContent = metaParts.join(' · ');
+    left.append(title, meta);
+
+    const badges = document.createElement('div');
+    badges.className = 'dialog-badges';
+    if (item.is_unread || item.has_unopened_content) {
+      const unread = textEl('span', 'Ulest', 'badge');
+      unread.dataset.tone = 'unread';
+      badges.append(unread);
+    }
+    const statusBadge = textEl('span', dialogStatusLabel(item.status), 'badge');
+    statusBadge.dataset.tone = dialogStatusTone(item.status, item.is_unread);
+    badges.append(statusBadge);
+
+    top.append(left, badges);
+    article.append(top);
+
+    if (item.summary !== null) {
+      article.append(textEl('p', item.summary, 'dialog-summary'));
+    }
+
+    const actions = document.createElement('div');
+    actions.className = 'dialog-actions-row';
+
+    const detailBox = document.createElement('div');
+    detailBox.className = 'dialog-detail';
+    detailBox.hidden = true;
+
+    const toggleBtn = document.createElement('button');
+    toggleBtn.type = 'button';
+    toggleBtn.className = 'btn btn-ghost btn-small';
+    toggleBtn.textContent = 'Vis detaljer';
+
+    let detailLoaded = false;
+    toggleBtn.addEventListener('click', () => {
+      if (!detailBox.hidden) {
+        detailBox.hidden = true;
+        toggleBtn.textContent = 'Vis detaljer';
+        return;
+      }
+      detailBox.hidden = false;
+      toggleBtn.textContent = 'Skjul detaljer';
+      if (detailLoaded || activeCompany === null) return;
+      toggleBtn.disabled = true;
+      detailBox.replaceChildren(textEl('p', 'Henter detaljer fra Altinn …', 'muted'));
+      void getAltinnDialog(activeCompany.id, item.dialog_id)
+        .then((detail) => {
+          detailLoaded = true;
+          renderDialogDetail(detailBox, detail);
+        })
+        .catch((error: unknown) => {
+          const msg =
+            error instanceof ApiError
+              ? error.message
+              : 'Klarte ikke å hente detaljer for meldingen.';
+          detailBox.replaceChildren(textEl('p', msg, 'muted'));
+        })
+        .finally(() => {
+          toggleBtn.disabled = false;
+        });
+    });
+
+    actions.append(toggleBtn);
+    if (isSafeExternalUrl(item.altinn_url)) {
+      actions.append(externalLink(item.altinn_url, 'Åpne i Altinn ↗'));
+    }
+
+    article.append(actions, detailBox);
+    return article;
+  }
+
+  function renderDialoger(data: DialogerList, append: boolean): void {
+    const inboxLink = el<HTMLAnchorElement>('#altinn-inbox-link');
+    if (isSafeExternalUrl(data.altinn_innboks_url)) {
+      inboxLink.href = data.altinn_innboks_url;
+      show(inboxLink, true);
+    }
+
+    const setupNotice = el('#dialoger-setup-notice');
+    const setupText = el('#dialoger-setup-text');
+    const card = el('#dialoger-card');
+
+    if (!data.tilgjengelig) {
+      if (data.status === 'mangler_systembruker') {
+        setupText.textContent = data.status_melding ?? '';
+        show(setupNotice, true);
+        clearStatus(dialogerStatus);
+      } else {
+        show(setupNotice, false);
+        setStatus(
+          dialogerStatus,
+          data.status_melding ?? 'Meldinger fra Altinn er ikke tilgjengelige nå.',
+        );
+      }
+      show(card, false);
+      return;
+    }
+
+    show(setupNotice, false);
+    clearStatus(dialogerStatus);
+    show(card, true);
+
+    loadedDialogs = append ? [...loadedDialogs, ...data.items] : [...data.items];
+    nextContinuationToken = data.has_next_page ? data.continuation_token : null;
+
+    const listNode = el('#dialoger-list');
+    listNode.replaceChildren(...loadedDialogs.map((item) => dialogCard(item)));
+    show(el('#dialoger-empty'), loadedDialogs.length === 0);
+    show(el('#dialoger-pager'), nextContinuationToken !== null);
+
+    const summaryLine = el('#dialoger-summary-line');
+    if (loadedDialogs.length > 0) {
+      const unread = unreadCount(loadedDialogs);
+      summaryLine.textContent =
+        unread > 0
+          ? `Viser ${loadedDialogs.length} meldinger (${unread} uleste).`
+          : `Viser ${loadedDialogs.length} meldinger.`;
+      show(summaryLine, true);
+    } else {
+      show(summaryLine, false);
+    }
+  }
+
+  function kravRow(item: KravItem, today: string): HTMLTableRowElement {
+    const tr = document.createElement('tr');
+
+    const dueTd = document.createElement('td');
+    dueTd.textContent = item.forfallsdato !== null ? isoDate(item.forfallsdato) : 'Ikke oppgitt';
+
+    const whatTd = document.createElement('td');
+    whatTd.append(item.beskrivelse);
+    const details: string[] = [];
+    if (item.periode !== null) details.push(`Periode ${item.periode}`);
+    if (isPositiveAmount(item.renter_belop)) {
+      details.push(`Renter ${kroner(item.renter_belop)}`);
+    }
+    if (isPositiveAmount(item.gebyr_belop)) {
+      details.push(`Gebyr ${kroner(item.gebyr_belop)}`);
+    }
+    if (details.length > 0) {
+      whatTd.append(textEl('span', details.join(' · '), 'sub-line'));
+    }
+
+    const payTd = document.createElement('td');
+    if (item.kid !== null) {
+      payTd.append(textEl('span', `KID ${item.kid}`, 'mono'));
+    }
+    const acct = formatAccountNumber(item.kontonummer);
+    if (acct !== '') {
+      payTd.append(textEl('span', `Konto ${acct}`, 'sub-line mono'));
+    }
+    if (item.kid === null && acct === '') {
+      payTd.textContent = 'Ikke oppgitt';
+    }
+
+    const amountTd = document.createElement('td');
+    amountTd.className = 'num';
+    amountTd.textContent = kroner(kravTotalAmount(item));
+
+    const statusTd = document.createElement('td');
+    const badge = textEl('span', kravStatusLabel(item, today), 'badge');
+    badge.dataset.tone = kravStatusTone(item, today);
+    statusTd.append(badge);
+
+    tr.append(dueTd, whatTd, payTd, amountTd, statusTd);
+    return tr;
+  }
+
+  function betalingRow(item: BetalingItem): HTMLTableRowElement {
+    const tr = document.createElement('tr');
+    const dateTd = textEl('td', item.dato !== null ? isoDate(item.dato) : 'Ikke oppgitt');
+    const typeTd = textEl('td', item.retning === 'utbetaling' ? 'Utbetaling' : 'Innbetaling');
+    const descTd = textEl('td', item.beskrivelse);
+    const kidTd = textEl('td', item.kid ?? '', 'mono');
+    const amountTd = textEl('td', kroner(item.belop), 'num');
+    tr.append(dateTd, typeTd, descTd, kidTd, amountTd);
+    return tr;
+  }
+
+  function tilgodeRow(item: TilgodeItem): HTMLTableRowElement {
+    const tr = document.createElement('tr');
+    tr.append(
+      textEl('td', item.beskrivelse),
+      textEl('td', item.periode ?? ''),
+      textEl('td', kroner(item.belop), 'num'),
+    );
+    return tr;
+  }
+
+  function renderKrav(data: KravOgBetalinger): void {
+    el('#krav-pilot-note').textContent = data.pilot_merknad;
+    const setupNotice = el('#krav-setup-notice');
+    const setupText = el('#krav-setup-text');
+    const setupLink = el('#krav-setup-link');
+    const dataBox = el('#krav-data');
+
+    if (!data.tilgjengelig) {
+      show(dataBox, false);
+      if (data.status === 'mangler_systembruker' || data.status === 'ingen_tilgang_pilot') {
+        setupText.textContent = data.status_melding ?? '';
+        show(setupNotice, true);
+        show(setupLink, data.status === 'mangler_systembruker');
+        clearStatus(kravStatus);
+      } else {
+        show(setupNotice, false);
+        setStatus(
+          kravStatus,
+          data.status_melding ?? 'Krav og betalinger fra Skatteetaten er ikke tilgjengelig nå.',
+        );
+      }
+      return;
+    }
+
+    show(setupNotice, false);
+    clearStatus(kravStatus);
+    show(dataBox, true);
+
+    el('#sum-utestaaende').textContent = kroner(data.sum_utestaaende);
+    const forfaltNote = el('#sum-forfalt-note');
+    if (isPositiveAmount(data.sum_forfalt)) {
+      forfaltNote.textContent = `Herav ${kroner(data.sum_forfalt)} forfalt`;
+      show(forfaltNote, true);
+    } else {
+      show(forfaltNote, false);
+    }
+    el('#sum-tilgode').textContent = kroner(data.sum_tilgode);
+    el('#sum-innbetalinger').textContent = kroner(data.sum_innbetalinger);
+    el('#sum-netto').textContent = kroner(data.netto_saldo);
+    el('#krav-period-note').textContent = `${isoDate(data.fra_dato)} til ${isoDate(data.til_dato)}`;
+
+    const today = todayIso();
+    el('#krav-rows').replaceChildren(...data.krav.map((item) => kravRow(item, today)));
+    show(el('#krav-empty'), data.krav.length === 0);
+
+    el('#tilgode-rows').replaceChildren(...data.tilgode.map((item) => tilgodeRow(item)));
+    show(el('#tilgode-card'), data.tilgode.length > 0);
+
+    el('#betalinger-rows').replaceChildren(...data.betalinger.map((item) => betalingRow(item)));
+    show(el('#betalinger-empty'), data.betalinger.length === 0);
+  }
+
+  async function fetchDialoger(append = false): Promise<void> {
+    if (activeCompany === null) return;
+    dialogerRefreshBtn.disabled = true;
+    dialogerMoreBtn.disabled = true;
+    clearStatus(dialogerStatus);
+    try {
+      const data = await listAltinnDialoger(activeCompany.id, {
+        org: filterOrg.value || undefined,
+        status: filterStatus.value || undefined,
+        sok: filterSok.value.trim() || undefined,
+        continuationToken: append ? (nextContinuationToken ?? undefined) : undefined,
+      });
+      renderDialoger(data, append);
+    } catch (error: unknown) {
+      setStatus(
+        dialogerStatus,
+        error instanceof ApiError ? error.message : 'Klarte ikke å hente meldinger fra Altinn.',
+      );
+    } finally {
+      dialogerRefreshBtn.disabled = false;
+      dialogerMoreBtn.disabled = false;
+    }
+  }
+
+  async function fetchKrav(): Promise<void> {
+    if (activeCompany === null) return;
+    kravRefreshBtn.disabled = true;
+    clearStatus(kravStatus);
+    try {
+      const data = await getKravOgBetalinger(activeCompany.id);
+      renderKrav(data);
+    } catch (error: unknown) {
+      setStatus(
+        kravStatus,
+        error instanceof ApiError
+          ? error.message
+          : 'Klarte ikke å hente krav og betalinger fra Skatteetaten.',
+      );
+    } finally {
+      kravRefreshBtn.disabled = false;
+    }
+  }
+
+  filterForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    void fetchDialoger(false);
+  });
+
+  dialogerRefreshBtn.addEventListener('click', () => {
+    void fetchDialoger(false);
+  });
+
+  dialogerMoreBtn.addEventListener('click', () => {
+    void fetchDialoger(true);
+  });
+
+  kravRefreshBtn.addEventListener('click', () => {
+    void fetchKrav();
+  });
+
+  void loadSession().then(async (session) => {
+    if (session === null) {
+      redirectToLogin();
+      return;
+    }
+    try {
+      const companies = await loadCompanies();
+      if (companies.length === 0) {
+        window.location.href = '/';
+        return;
+      }
+      const company = currentCompany(companies);
+      if (company === undefined) return;
+      activeCompany = company;
+      el('#orgnr').textContent = `Org.nr. ${orgnummer(company.orgnr)}`;
+
+      const [dialoger, krav] = await Promise.all([
+        listAltinnDialoger(company.id),
+        getKravOgBetalinger(company.id),
+      ]);
+      renderDialoger(dialoger, false);
+      renderKrav(krav);
+      show(el('#meldinger-view'), true);
+    } catch (error: unknown) {
+      setStatus(
+        pageStatus,
+        error instanceof ApiError ? error.message : 'Vi fikk ikke hentet meldinger og krav.',
+      );
+    } finally {
+      el('#loading').hidden = true;
+    }
+  });
+</script>

@@ -69,7 +69,8 @@ Everything below is one of two kinds, and which you need depends on how you meet
 - [Requests that wait for the person's approval, and asking the person to file](https://myntos.no/llms/skills/myntos-godkjenning.md)
 - [Which company, its register data and financial years](https://myntos.no/llms/skills/myntos-selskap.md)
 - [Myntos's own KI: the levels «Gratis», «Medium» and «Smart», the company's KI plan and weekly quota remaining (%), reading a picture into text, and the free background reading for «Analyse»](https://myntos.no/llms/skills/myntos-ki.md)
-- [The company's deadlines with Skatteetaten and Brønnøysund, and which are met](https://myntos.no/llms/skills/myntos-frister.md)
+- [The company's deadlines with Skatteetaten and Brønnøysund, optional live dates from Skatteetaten's Frister API, and which are met](https://myntos.no/llms/skills/myntos-frister.md)
+- [Altinn Dialogporten messages, receipts, and skatteoppgjør, plus live open claims (krav), payments, and refunds (tilgodebeløp) with Skatteetaten](https://myntos.no/llms/skills/myntos-meldinger.md)
 - [Payments in and out, receipts read by KI, payments split into lines, the bilag archive, corrections](https://myntos.no/llms/skills/myntos-kontantstrom.md)
 - [Every posted voucher, from every journal, and one account's movements with its balance](https://myntos.no/llms/skills/myntos-bilag.md)
 - [Statutory accounting reports and exports: resultatregnskap and balanse (year by year or custom period), saldobalanse, hovedbok, kunde- og leverandørspesifikasjon (open items and aging), and MVA-spesifikasjon, as JSON, PDF and Excel CSV](https://myntos.no/llms/skills/myntos-regnskap.md)
@@ -123,7 +124,9 @@ You have no access to the books here and must not ask for a password or a key. I
 
 ### The overview page
 
+- [Check claims and payments with Skatteetaten](https://myntos.no/llms/help/overview/check-skatteetaten-claims-and-payments.md)
 - [Find the pages that are not in the menu](https://myntos.no/llms/help/overview/find-the-pages-not-in-the-menu.md)
+- [Read messages and receipts from Altinn](https://myntos.no/llms/help/overview/read-altinn-messages.md)
 - [Read the overview](https://myntos.no/llms/help/overview/read-the-overview.md)
 - [See why the overview is empty](https://myntos.no/llms/help/overview/see-why-the-overview-is-empty.md)
 - [See your deadlines](https://myntos.no/llms/help/overview/see-your-deadlines.md)

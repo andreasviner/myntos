@@ -41,11 +41,15 @@ router = APIRouter(tags=["altinn"])
 logger = logging.getLogger(__name__)
 
 # Resources requested by default when a company connects Myntos in Altinn:
-# narrow to what Myntos actually calls through systembruker today so a customer
-# is never asked to approve unused privileges.
+# narrow to what Myntos actually calls through systembruker today (RF-1086,
+# RR-0002, Frister, Krav og betalinger, and skattemelding/Dialogporten) so a
+# customer approves the active set once rather than re-approving per feature.
 DEFAULT_RESOURCES: tuple[str, ...] = (
     systemregister.AKSJONAERREGISTER_RESOURCE,
     systemregister.AARSREGNSKAP_RESOURCE,
+    systemregister.FRISTER_RESOURCE,
+    systemregister.KRAV_OG_BETALINGER_RESOURCE,
+    systemregister.SKATTEMELDING_RESOURCE,
 )
 
 # Human-readable bokmål labels for the declared resources, shown on the page.

@@ -8,7 +8,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { Frist } from './api';
-import { distance, nextUp, placeFor, statusText, toneOf } from './frister';
+import { distance, nextUp, placeFor, sourceLabel, statusText, toneOf } from './frister';
 
 function frist(extra: Partial<Frist> = {}): Frist {
   return {
@@ -24,6 +24,8 @@ function frist(extra: Partial<Frist> = {}): Frist {
     note: null,
     termin: 5,
     naering: null,
+    kilde: 'beregnet',
+    opprinnelig_frist: null,
     ...extra,
   };
 }
@@ -49,7 +51,13 @@ describe('statusText and toneOf', () => {
     expect(statusText(frist({ kind: 'arsregnskap', done: true, done_by: 'regnskapsregisteret' }))).toBe(
       'Mottatt i Regnskapsregisteret',
     );
+    expect(statusText(frist({ done: true, done_by: 'skatteetaten' }))).toBe('Levert (Skatteetaten)');
     expect(statusText(frist({ done: false }))).toBe('Ikke sendt ennå');
+  });
+
+  it('distinguishes Skatteetaten dates from calculated dates', () => {
+    expect(sourceLabel(frist({ kilde: 'beregnet' }))).toBe('Beregnet');
+    expect(sourceLabel(frist({ kilde: 'skatteetaten' }))).toBe('Skatteetaten');
   });
 });
 

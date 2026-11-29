@@ -30,6 +30,7 @@ nothing at all.
 from __future__ import annotations
 
 import re
+import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import timedelta
@@ -43,7 +44,9 @@ from fastapi.testclient import TestClient
 from myntos.api.v1 import approvals as approvals_api
 from myntos.core.clock import utc_now
 from myntos.core.config import get_settings
+from myntos.domain.altinn import dialoger as dialoger_domain
 from myntos.integrations import ademico, loynd
+from myntos.integrations.altinn import dialogporten
 from myntos.main import create_app
 from tests.conftest import (
     agent_header,
@@ -59,6 +62,7 @@ from tests.conftest import (
     insert_ki_run,
     insert_mva_filing,
     insert_skattemelding_filing,
+    insert_system_user,
     is_send,
     register,
     write,
@@ -98,6 +102,45 @@ def access_point(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
+
+
+_STUB_DIALOGS: dict[str, dict[str, Any]] = {}
+
+
+class _BoundaryTokenProvider:
+    async def get_access_token(
+        self,
+        scopes: Any,
+        *,
+        consumer_org: str | None = None,
+        systemuser_org: str | None = None,
+        external_ref: str | None = None,
+    ) -> str:
+        del scopes, consumer_org, systemuser_org, external_ref
+        return "stub-dialogporten-token"
+
+
+@pytest.fixture(autouse=True)
+def dialogporten_stub(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """In-memory Dialogporten double so sibling dialog boundary checks run offline."""
+    _STUB_DIALOGS.clear()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        dialog_id = request.url.path.rsplit("/", maxsplit=1)[-1]
+        payload = _STUB_DIALOGS.get(dialog_id)
+        if payload is None:
+            return httpx.Response(404)
+        return httpx.Response(200, json=payload)
+
+    monkeypatch.setattr(dialoger_domain, "is_dialogporten_available", lambda _cfg=None: True)
+    monkeypatch.setattr(dialoger_domain, "get_token_provider", lambda: _BoundaryTokenProvider())
+    monkeypatch.setattr(
+        dialogporten,
+        "_client",
+        lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+    )
+    yield
+    _STUB_DIALOGS.clear()
 
 
 # --- The account, and the two sets of books in it ------------------------------------
@@ -1048,6 +1091,39 @@ def _an_accrual_schedule(client: TestClient, company_id: int) -> tuple[int, Call
     return schedule_id, readable
 
 
+def _a_dialog(client: TestClient, company_id: int) -> tuple[str, Callable[[], None]]:
+    """An Altinn Dialogporten message belonging to the sibling company."""
+    company_resp = client.get(f"/api/v1/companies/{company_id}")
+    assert company_resp.status_code == 200, company_resp.text
+    orgnr = str(company_resp.json()["orgnr"])
+    insert_system_user(client, company_id)
+
+    dialog_id = str(uuid.uuid4())
+    _STUB_DIALOGS[dialog_id] = {
+        "id": dialog_id,
+        "org": "skd",
+        "serviceResource": "urn:altinn:resource:app_skd_formueinntekt-skattemelding-v2",
+        "party": f"urn:altinn:organization:identifier-no:{orgnr}",
+        "status": "Completed",
+        "createdAt": "2026-11-01T10:00:00Z",
+        "updatedAt": "2026-11-01T10:05:00Z",
+        "content": {
+            "title": {"value": [{"languageCode": "nb", "value": "Hemmelig skatteoppgjør"}]},
+            "summary": {"value": [{"languageCode": "nb", "value": "Kun for eierselskapet."}]},
+        },
+        "transmissions": [],
+        "attachments": [],
+        "guiActions": [],
+    }
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/altinn/dialoger/{dialog_id}")
+        assert owner.status_code == 200, owner.text
+        assert owner.json()["dialog_id"] == dialog_id
+
+    return dialog_id, readable
+
+
 FACTORIES: dict[str, Callable[[TestClient, int], tuple[int | str, Callable[[], None]]]] = {
     "document_id": _a_document,
     "voucher_id": _a_voucher,
@@ -1114,6 +1190,8 @@ FACTORIES: dict[str, Callable[[TestClient, int], tuple[int | str, Callable[[], N
     "schedule_id": _an_accrual_schedule,
     # An archived payment reminder / inkassovarsel PDF belonging to the other client.
     "reminder_id": _a_reminder,
+    # An Altinn Dialogporten message belonging to the other client.
+    "dialog_id": _a_dialog,
 }
 
 # Two kinds of filing are both ``{filing_id}``: the MVA-melding's and the
@@ -1415,6 +1493,7 @@ REQUESTS: dict[tuple[str, str], dict[str, Any]] = {
     ("GET", f"{_COMPANIES}/aarsregnskap/innsendinger/{{aarsregnskap_filing_id}}/dokument"): {
         "params": {"type": "hovedskjema"}
     },
+    ("GET", f"{_COMPANIES}/altinn/dialoger/{{dialog_id}}"): {},
 }
 
 # Path parameters that name an entry in a fixed list in the code, the same for

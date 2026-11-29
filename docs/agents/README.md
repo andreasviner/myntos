@@ -64,7 +64,8 @@ search this folder for the old label.
 | `myntos-godkjenning` | Requests that wait for the person's approval, and asking the person to file |
 | `myntos-selskap` | Which company, its register data, its financial years, Enhetsregisteret lookups |
 | `myntos-ki` | Myntos's own KI: the levels a proposal is asked at, the company's KI plan and weekly quota remaining (%), reading a picture into text |
-| `myntos-frister` | The company's deadlines with Skatteetaten and Brønnøysund for the coming year, and which Myntos knows are met |
+| `myntos-frister` | The company's deadlines with Skatteetaten and Brønnøysund for the coming year, optional live dates from Skatteetaten's Frister API, and which Myntos knows are met |
+| `myntos-meldinger` | Altinn Dialogporten correspondence, receipts, and skatteoppgjør, plus Skatteetaten Krav og betalinger (open claims, payments, and refunds) |
 | `myntos-kontantstrom` | Payments in and out, proposals read off a bilag, the bilag archive, corrections |
 | `myntos-bilag` | Every posted voucher, from every journal; one account's movements with its balance |
 | `myntos-regnskap` | The accounts for every year: resultatregnskap and balanse, side by side |
@@ -221,7 +222,7 @@ features in the order a person does.
 | Area folder | Pages it explains | Matching skill |
 | --- | --- | --- |
 | `getting-started` | `/registrer/`, `/logg-inn/`, `/bekreft-epost/`, `/glemt-passord/`, `/nytt-passord/`, `/fullfor-registrering/`, `/invitasjon/`, `/nytt-selskap/`, `/kom-i-gang/` | – |
-| `overview` | `/`, `/frister/` | `myntos-selskap`, `myntos-frister` |
+| `overview` | `/`, `/frister/`, `/meldinger/` | `myntos-selskap`, `myntos-frister`, `myntos-meldinger` |
 | `payments` | `/kontantstrom/` | `myntos-kontantstrom` |
 | `vouchers` | `/bilag/` | `myntos-bilag` |
 | `reports` | `/regnskap/` | `myntos-regnskap` |

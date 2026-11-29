@@ -147,6 +147,8 @@ def test_settings() -> Iterator[None]:
         "MASKINPORTEN_JWK",
         "ALTINN_VENDOR_ORGNR",
         "SKATTEETATEN_API_BASE_URL",
+        "SKATTEETATEN_FRISTER_API_BASE_URL",
+        "SKATTEETATEN_KRAV_API_BASE_URL",
         "ADEMICO_USER",
         "ADEMICO_PASSWORD",
         "ADEMICO_TOKEN",
@@ -1265,4 +1267,51 @@ def insert_aarsregnskap_filing(
 
     portal = client.portal
     assert portal is not None, "insert_aarsregnskap_filing needs the client inside its with-block"
+    return portal.call(insert)
+
+
+def insert_system_user(
+    client: TestClient,
+    company_id: int,
+    *,
+    status: str = "accepted",
+    resources: tuple[str, ...] | None = None,
+    external_ref: str | None = None,
+) -> int:
+    """An Altinn 3 systembruker row written straight into the app's DB, and its id."""
+    from myntos.core.clock import utc_now
+    from myntos.domain.altinn.models import CompanySystemUser
+    from myntos.integrations.altinn import systemregister
+
+    override = client.app.dependency_overrides[get_session]  # type: ignore[attr-defined]
+    res_list = list(resources) if resources is not None else list(systemregister.SYSTEM_RESOURCES)
+    ref = external_ref or f"myntos-{company_id}-{uuid.uuid4().hex[:8]}"
+
+    async def insert() -> int:
+        sessions = override()
+        session = await sessions.__anext__()
+        now = utc_now()
+        row = CompanySystemUser(
+            company_id=company_id,
+            system_id="938193045_myntos",
+            external_ref=ref,
+            altinn_request_id=str(uuid.uuid4()),
+            status=status,
+            resources=res_list,
+            access_packages=[],
+            confirm_url=None,
+            requested_by_user_id=None,
+            requested_at=now,
+            checked_at=now,
+            approved_at=now if status == "accepted" else None,
+        )
+        session.add(row)
+        await session.flush()
+        row_id = int(row.id)
+        with contextlib.suppress(StopAsyncIteration):
+            await sessions.__anext__()
+        return row_id
+
+    portal = client.portal
+    assert portal is not None, "insert_system_user needs the client inside its with-block"
     return portal.call(insert)

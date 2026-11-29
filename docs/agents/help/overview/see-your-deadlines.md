@@ -39,18 +39,30 @@ it is registered for VAT, both on the company page.
    than three are over the deadline, the link says so: «Alle frister, 5 over
    fristen →».
 3. The table has a row per deadline, soonest first:
-   - «Frist»: the date, and how far off it is.
+   - «Frist»: the date, how far off it is, and «Opprinnelig …» if Skatteetaten
+     moved or extended the deadline.
    - «Hva»: what is due, such as «Mva-melding for 6. termin 2026
      (november-desember)», «Skattemeldingen for 2026» or «Forskuddsskatt for
      2026, 1. termin». Under some, a line in grey says what Myntos cannot do
      or know about it.
+   - «Kilde» (shown when Altinn systembruker is active for Frister): «Beregnet»
+     (computed from Norwegian law) or «Skatteetaten» (official date fetched
+     from Skatteetaten).
    - «Status»: «Over fristen», «Ikke sendt ennå», «Sendt fra Myntos», «Sendt
-     fra et annet program» or «Mottatt i Regnskapsregisteret». Empty means
-     Myntos cannot know, not that it is missed.
+     fra et annet program», «Mottatt i Regnskapsregisteret» or «Levert
+     (Skatteetaten)». Empty means Myntos cannot know, not that it is missed.
    - A link where the work is done in Myntos: «Til mva-meldingen →», «Til
-     aksjonærregisteroppgaven →» or «Til skattemeldingen →». Rows already met
-     have none.
-4. Met deadlines from the past are left out; a missed one stays at the top
+     aksjonærregisteroppgaven →», «Til årsregnskapet →» or «Til
+     skattemeldingen →». Rows already met have none.
+4. When the company has an approved Altinn systembruker covering Frister, click
+   «Hent frister fra Skatteetaten» at the top right to fetch the company's
+   official deadlines directly from Skatteetaten (including any granted
+   extensions). Skatteetaten's date overrides the calculated date and marks the
+   row «Skatteetaten». Without a systembruker, follow «Altinn-tilkobling» at
+   the bottom to set one up.
+5. Click «Meldinger og krav →» at the top right (or «Meldinger og krav» at the
+   bottom) to view Altinn messages and open claims with Skatteetaten.
+6. Met deadlines from the past are left out; a missed one stays at the top
    for a year.
 
 ## If something stops them
@@ -75,8 +87,8 @@ it is registered for VAT, both on the company page.
   Calendar, or Outlook from the «Abonner i kalender (.ics)» card below the
   table.
 - Not in the list: the a-melding (the 5th of every month for a company that
-  pays wages) and any deadline Skatteetaten has moved for this company. The
-  page says so at the bottom.
+  pays wages). Company-specific extensions from Skatteetaten appear once you
+  press «Hent frister fra Skatteetaten» with an approved Altinn systembruker.
 - The year in a row is the year the duty is about: «Skattemeldingen for
   2026» is due 31 May 2027.
 - An ENK's skattemelding and forskuddsskatt belong to the owner personally.
@@ -86,6 +98,8 @@ it is registered for VAT, both on the company page.
 
 ## Related
 
+- [Read messages and receipts from Altinn](https://myntos.no/llms/help/overview/read-altinn-messages.md)
+- [Check claims and payments with Skatteetaten](https://myntos.no/llms/help/overview/check-skatteetaten-claims-and-payments.md)
 - [Subscribe to deadlines in your calendar (.ics)](https://myntos.no/llms/help/overview/subscribe-to-deadlines-calendar.md)
 - [Read the overview](https://myntos.no/llms/help/overview/read-the-overview.md)
 - [Find the VAT deadline](https://myntos.no/llms/help/vat/find-the-vat-deadline.md)

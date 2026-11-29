@@ -486,18 +486,70 @@ for, because Samarbeidsportalen already showed it granted on 2026-11-03, and
   regnskapssystem may look up every test company in test, "selv om de i
   pilotperioden kun kan gjøre oppslag for egen virksomhet i Prod" (read
   2026-11-03). Read that as the vendor's own company until Skatteetaten says
-  otherwise, so a page that shows a customer its krav is not promised before
-  the pilot ends. Frister's documentation has no such note.
-- **`/frister/` does not use the Frister API yet** (built 2026-11-06,
-  `domain/frister/`). It works the dates out from the law, never later than
-  the law's, and says so on the page. When the API is reached through the
-  company's systembruker, Skatteetaten's date wins over the computed one,
-  because Skatteetaten knows what the law cannot: an extension granted to this
-  company, a holiday, a deadline Myntos has no rule for. The computed list
-  stays as the answer for a company with no systembruker, and for one that has
-  not filed through Myntos yet (the second condition above).
+  otherwise, so `/meldinger/` states the pilot restriction plainly and maps
+  403/404 responses to `ingen_tilgang_pilot` instead of leaking raw errors.
+  Frister's documentation has no such note.
+- **Frister API, Krav og betalinger, and Altinn Dialogporten are built
+  (2026-11-29).** Details below.
 - Which rettighetspakker the organization holds can be checked at
   rettighetspakke-innsyn.skatteetaten.no.
+
+### Frister API, Krav og betalinger, and Dialogporten (built 2026-11-29)
+
+All three integrations run statelessly on behalf of the active company using
+its approved Altinn 3 systembruker (`CompanySystemUser`, requested via
+`/organisasjon/#altinn` and `api/v1/systembruker.py`, whose default resource
+list includes `ske-aksjonaerregisteroppgave`, `ske-frister`,
+`ske-krav-og-betalinger`, and `app_skd_formueinntekt-skattemelding-v2`).
+
+- **Skatteetaten Frister API** (`integrations/skatteetaten/frister.py`,
+  `domain/frister/service.py`, `GET /api/v1/companies/{company_id}/frister?fra_skatteetaten=true`):
+  - Maskinporten scope: `skatteetaten:frister` (systembruker token for
+    `company.orgnr`).
+  - Default endpoint: `{SKATTEETATEN_API_BASE_URL}/api/frister/v1/regnskapssystem/{orgnr}`
+    with optional `SKATTEETATEN_FRISTER_API_BASE_URL` host/base override and
+    `fraDato` / `tilDato` query parameters.
+  - Default `GET .../frister` remains fast and offline-computed from Norwegian
+    law and public holidays (`kilde: "beregnet"`). Passing
+    `fra_skatteetaten=true` (triggered by «Hent frister fra Skatteetaten» on
+    `/frister/`) overlays Skatteetaten's official dates onto matching computed
+    deadlines (`kilde: "skatteetaten"`, keeping `opprinnelig_frist` if moved)
+    and adds unmatched company-specific deadlines as `annen_skattefrist`.
+    Missing configuration, missing systembruker, or upstream 403/404 fall back
+    gracefully to computed dates with a structured `skatteetaten_status`.
+- **Skatteetaten Krav og betalinger** (`integrations/skatteetaten/krav.py`,
+  `domain/skatt/krav.py`, `api/v1/meldinger.py`,
+  `GET /api/v1/companies/{company_id}/skatt/krav-og-betalinger`):
+  - Maskinporten scope: `skatteetaten:kravogbetalinger` (systembruker token for
+    `company.orgnr`).
+  - Default endpoint:
+    `{SKATTEETATEN_API_BASE_URL}/api/kravogbetalinger/v1/regnskapssystem/{orgnr}`
+    with optional `SKATTEETATEN_KRAV_API_BASE_URL` override and `fraDato` /
+    `tilDato` parameters (capped at 365 days per Skatteetaten's rule; wider
+    ranges return 422 `invalid_krav_period`).
+  - JSON numbers are parsed with `parse_float=Decimal` so every claim, payment,
+    refund, and interest amount stays `Decimal` end to end.
+  - Returns HTTP 200 with structured `status` (`ok`, `ikke_konfigurert`,
+    `mangler_systembruker`, `ingen_tilgang_pilot`, `utilgjengelig`) and
+    `pilot_merknad`, never leaking raw upstream responses or PII.
+- **Altinn Dialogporten** (`integrations/altinn/dialogporten.py`,
+  `domain/altinn/dialoger.py`, `api/v1/meldinger.py`,
+  `GET /api/v1/companies/{company_id}/altinn/dialoger` and
+  `GET /api/v1/companies/{company_id}/altinn/dialoger/{dialog_id}`):
+  - Maskinporten scope: `digdir:dialogporten` (direct Maskinporten
+    systembruker token for `company.orgnr`; Dialogporten accepts Maskinporten
+    systembruker tokens directly without Altinn token exchange).
+  - Endpoints: `{ALTINN_PLATFORM_URL}/dialogporten/api/v1/enduser/dialogs`
+    filtered by `party=urn:altinn:organization:identifier-no:{orgnr}`, plus
+    `/{dialogId}` for detail view (transmissions, GUI actions, attachments).
+  - Strict canonical UUID validation on `dialog_id` before any outbound call,
+    defense-in-depth `party` ownership check against `company.orgnr` on every
+    returned list item and detail dialog (mismatch returns 404), HTTPS-only
+    external URL filtering, and deep-links to Altinn Arbeidsflate
+    (`https://af.altinn.no/inbox/{id}` in production,
+    `https://af.tt02.altinn.no/inbox/{id}` on TT02).
+  - Surfaced on `/meldinger/` alongside «Krav og betalinger», with all external
+    text rendered via `textContent` only and zero raw upstream content logged.
 
 Left out on purpose:
 - **Sharing APIs that need hjemmel i lov** (aksjonær and aksjebeholdning,

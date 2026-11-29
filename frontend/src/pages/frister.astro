@@ -23,14 +23,22 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       <h1 data-session-company></h1>
       <p class="muted orgnr" id="orgnr"></p>
     </div>
+    <div class="head-actions">
+      <button type="button" class="btn btn-primary btn-small" id="ske-frister-btn" hidden>
+        Hent frister fra Skatteetaten
+      </button>
+      <a class="btn btn-ghost btn-small" href="/meldinger/">Meldinger og krav →</a>
+    </div>
   </header>
 
   <p class="lead">
     Fristene selskapet har hos Skatteetaten og Brønnøysundregistrene det neste året, og det Myntos
-    vet er gjort. Myntos regner ut datoene fra loven og innstillingene for selskapet.
+    vet er gjort. Myntos regner ut datoene fra loven og innstillingene for selskapet, og kan hente
+    selskapets egne frister direkte fra Skatteetaten når Altinn-systembruker er aktivert.
   </p>
 
   <p class="status" id="page-status" hidden></p>
+  <p class="status" id="ske-frister-status" hidden></p>
   <div class="empty" id="loading">Henter fristene …</div>
 
   <section id="content" hidden>
@@ -48,6 +56,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             <tr>
               <th>Frist</th>
               <th>Hva</th>
+              <th id="kilde-col-head" hidden>Kilde</th>
               <th>Status</th>
               <th><span class="visually-hidden">Hvor</span></th>
             </tr>
@@ -105,13 +114,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     </div>
 
     <p class="meta-note" id="register-note" hidden></p>
+    <p class="meta-note" id="ske-setup-hint" hidden>
+      Vil du hente eventuelle utsatte eller selskapsspesifikke frister direkte fra Skatteetaten?
+      Aktiver Altinn-systembruker under <a href="/organisasjon/#altinn">Altinn-tilkobling</a>.
+    </p>
     <p class="meta-note">
       {/* Det listen ikke har, sagt rett ut, så ingen tror den er hele bildet. */}
-      Ikke med her: a-meldingen, som har frist den 5. hver måned for selskaper som betaler lønn, og
-      frister Skatteetaten har flyttet for selskapet. Er forskuddsskatten for et år null, er det
-      ingenting å betale på de datoene. Faller en lovpålagt frist på helg eller norsk offentlig
-      helligdag (faste og bevegelige helligdager), flyttes datoen automatisk til neste norske
-      virkedag.
+      Ikke med her: a-meldingen, som har frist den 5. hver måned for selskaper som betaler lønn.
+      Er forskuddsskatten for et år null, er det ingenting å betale på de datoene. Faller en
+      lovpålagt frist på helg eller norsk offentlig helligdag (faste og bevegelige helligdager),
+      flyttes datoen automatisk til neste norske virkedag. Se også
+      <a href="/meldinger/">Meldinger og krav</a> for brev fra Altinn og krav hos Skatteetaten.
     </p>
   </section>
 </BaseLayout>
@@ -128,6 +141,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   .page-head h1 {
     margin: 0;
     font-size: clamp(1.6rem, 1.2rem + 1.6vw, 2.2rem);
+  }
+  .head-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
   }
   .orgnr {
     margin: 0.2rem 0 0;
@@ -174,6 +192,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   #rows :global(.badge[data-tone='done']) {
     background: var(--accent-soft);
     color: var(--positive);
+  }
+  #rows :global(.badge[data-source='skatteetaten']) {
+    background: var(--accent-soft);
+    color: var(--positive);
+  }
+  #rows :global(.badge[data-source='beregnet']) {
+    background: var(--bg-tint);
+    color: var(--muted);
   }
   #rows :global(tr[data-tone='done'] td) {
     color: var(--muted);
@@ -249,11 +275,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { clearStatus, el, setStatus, show } from '../lib/dom';
   import { isoDate, orgnummer } from '../lib/format';
-  import { distance, placeFor, statusText, toneOf } from '../lib/frister';
+  import { distance, placeFor, sourceLabel, statusText, toneOf } from '../lib/frister';
   import { formatOsloDateTime } from '../lib/perioder';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
 
   const pageStatus = el<HTMLParagraphElement>('#page-status');
+  const skeFristerStatus = el<HTMLParagraphElement>('#ske-frister-status');
+  const skeFristerBtn = el<HTMLButtonElement>('#ske-frister-btn');
+  const kildeColHead = el<HTMLTableCellElement>('#kilde-col-head');
   const calendarStatus = el<HTMLParagraphElement>('#calendar-status');
   const calendarBadge = el<HTMLSpanElement>('#calendar-badge');
   const calendarMeta = el<HTMLParagraphElement>('#calendar-meta');
@@ -273,17 +302,28 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     return node;
   }
 
-  function row(frist: Frist, today: string): HTMLTableRowElement {
+  function row(frist: Frist, today: string, showSource: boolean): HTMLTableRowElement {
     const tr = document.createElement('tr');
     tr.dataset.tone = toneOf(frist);
 
     const when = document.createElement('td');
     when.className = 'when';
     when.append(isoDate(frist.deadline), span('distance', distance(frist.deadline, today)));
+    if (frist.opprinnelig_frist !== null) {
+      when.append(span('distance', `Opprinnelig ${isoDate(frist.opprinnelig_frist)}`));
+    }
 
     const what = document.createElement('td');
     what.append(frist.label);
     if (frist.note !== null) what.append(span('note', frist.note));
+
+    const source = document.createElement('td');
+    source.hidden = !showSource;
+    if (showSource) {
+      const sourceBadge = span('badge', sourceLabel(frist));
+      sourceBadge.dataset.source = frist.kilde;
+      source.append(sourceBadge);
+    }
 
     const state = document.createElement('td');
     const text = statusText(frist);
@@ -304,13 +344,34 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       where.append(link);
     }
 
-    tr.append(when, what, state, where);
+    tr.append(when, what, source, state, where);
     return tr;
   }
 
   function render(found: Frister): void {
-    el('#rows').replaceChildren(...found.frister.map((frist) => row(frist, found.today)));
+    const showSource =
+      found.skatteetaten_systembruker_klar || found.skatteetaten_status === 'hentet';
+    kildeColHead.hidden = !showSource;
+    show(skeFristerBtn, found.skatteetaten_systembruker_klar);
+    show(el('#ske-setup-hint'), !found.skatteetaten_systembruker_klar);
+
+    el('#rows').replaceChildren(
+      ...found.frister.map((frist) => row(frist, found.today, showSource)),
+    );
     show(el('#none'), found.frister.length === 0);
+
+    if (found.skatteetaten_status === 'hentet') {
+      setStatus(
+        skeFristerStatus,
+        found.skatteetaten_melding ??
+          'Hentet offisielle frister fra Skatteetaten. Datoer fra Skatteetaten overstyrer beregnede lovfrister.',
+        'ok',
+      );
+    } else if (found.skatteetaten_melding !== null) {
+      setStatus(skeFristerStatus, found.skatteetaten_melding);
+    } else {
+      clearStatus(skeFristerStatus);
+    }
 
     const notCovered = el('#not-covered');
     notCovered.textContent = found.covers_yearly
@@ -435,6 +496,29 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       })
       .finally(() => {
         calendarRevokeBtn.disabled = false;
+      });
+  });
+
+  skeFristerBtn.addEventListener('click', () => {
+    if (activeCompany === null) return;
+    clearStatus(skeFristerStatus);
+    skeFristerBtn.disabled = true;
+    skeFristerBtn.textContent = 'Henter fra Skatteetaten …';
+    void getFrister(activeCompany.id, { fraSkatteetaten: true })
+      .then((found) => {
+        render(found);
+      })
+      .catch((error: unknown) => {
+        setStatus(
+          skeFristerStatus,
+          error instanceof ApiError
+            ? error.message
+            : 'Klarte ikke å hente frister fra Skatteetaten.',
+        );
+      })
+      .finally(() => {
+        skeFristerBtn.disabled = false;
+        skeFristerBtn.textContent = 'Hent frister fra Skatteetaten';
       });
   });
 

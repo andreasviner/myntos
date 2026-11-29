@@ -27,10 +27,16 @@ export function statusText(frist: Frist): string {
   if (frist.done === true) {
     if (frist.done_by === 'annet_program') return 'Sendt fra et annet program';
     if (frist.done_by === 'regnskapsregisteret') return 'Mottatt i Regnskapsregisteret';
+    if (frist.done_by === 'skatteetaten') return 'Levert (Skatteetaten)';
     return 'Sendt fra Myntos';
   }
   if (frist.done === false) return 'Ikke sendt ennå';
   return '';
+}
+
+/** Label showing whether the deadline date came from Skatteetaten or statutory calculation. */
+export function sourceLabel(frist: Frist): string {
+  return frist.kilde === 'skatteetaten' ? 'Skatteetaten' : 'Beregnet';
 }
 
 function utcDay(iso: string): number {

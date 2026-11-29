@@ -23,9 +23,10 @@ How the list is made, and why a deadline Myntos cannot see the answer to is
 from __future__ import annotations
 
 from datetime import date, datetime
+from typing import Annotated
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, HTTPException, Request, Response, status
+from fastapi import APIRouter, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel
 
 from myntos.api.deps import KEY_READ, CurrentCompany, CurrentUser, DbSession
@@ -69,6 +70,8 @@ class FristResponse(BaseModel):
     note: str | None
     termin: int | None
     naering: str | None
+    kilde: str
+    opprinnelig_frist: date | None
 
 
 class FristerResponse(BaseModel):
@@ -80,11 +83,18 @@ class FristerResponse(BaseModel):
     vat_registered: bool
     register_checked_at: datetime | None
     wound_up_on: date | None
+    skatteetaten_status: str
+    skatteetaten_melding: str | None
+    skatteetaten_systembruker_klar: bool
     frister: list[FristResponse]
 
 
 @router.get("/companies/{company_id}/frister", openapi_extra=KEY_READ)
-async def frister(context: CurrentCompany, db: DbSession) -> FristerResponse:
+async def frister(
+    context: CurrentCompany,
+    db: DbSession,
+    fra_skatteetaten: Annotated[bool, Query()] = False,
+) -> FristerResponse:
     """The company's deadlines with the authorities for the coming year, and which are met.
 
     A Norwegian company owes the state a handful of reports and payments on
@@ -93,18 +103,38 @@ async def frister(context: CurrentCompany, db: DbSession) -> FristerResponse:
     ``today`` (in Norway) to ``until``, a year later. Behind ``today`` it lists
     only what is known to be missed, for at most a year.
 
+    By default (``fra_skatteetaten=false``), Myntos computes every date locally
+    from Norwegian law and the company's settings without making any external
+    network call. Pass ``?fra_skatteetaten=true`` to also query Skatteetaten's
+    Frister API (``skatteetaten:frister``) through the company's approved Altinn
+    3 systembruker (``ske-frister``): when Skatteetaten returns a deadline for
+    a matching duty or period, Skatteetaten's official date wins over Myntos's
+    computed date (including extensions / utsatt frist) and marks the row with
+    ``kilde="skatteetaten"`` (with ``opprinnelig_frist`` when moved). Any extra
+    company-specific deadline Skatteetaten reports is included with
+    ``kind="annen_skattefrist"``. If the deployment is unconfigured, the
+    company lacks an approved systembruker, or Skatteetaten refuses or cannot
+    be reached, the route falls back cleanly to computed dates and explains why
+    in ``skatteetaten_status`` and ``skatteetaten_melding``.
+
     Each row of ``frister``:
 
     - ``kind``: what is due. ``mva_melding`` (the VAT return for one period,
       «termin»), ``skattemelding`` (the yearly tax return),
       ``arsregnskap`` (the annual accounts, to Brønnøysund's
       Regnskapsregisteret), ``aksjonaerregisteroppgave`` (the yearly report of
-      who owns the shares) or ``forskuddsskatt`` (a payment of advance tax).
+      who owns the shares), ``forskuddsskatt`` (a payment of advance tax), or
+      ``annen_skattefrist`` (an additional company-specific deadline reported
+      by Skatteetaten's Frister API).
     - ``label``: how a person reads it, in Norwegian. ``deadline``: the last
-      day. Deadlines falling on a weekend or an official Norwegian public
-      holiday (bevegelige og faste helligdager, lov om helligdager og
+      day. Statutory deadlines falling on a weekend or an official Norwegian
+      public holiday (bevegelige og faste helligdager, lov om helligdager og
       helligdagsfred) are automatically moved to the next Norwegian business
       day.
+    - ``kilde``: ``"beregnet"`` (computed from Norwegian law) or
+      ``"skatteetaten"`` (confirmed or supplied by Skatteetaten's Frister API).
+      ``opprinnelig_frist`` holds the original date when Skatteetaten moved or
+      extended the deadline.
     - ``year``: the year the duty is about (the income year, or the VAT
       period's year), not the year the date falls in. ``termin`` is the VAT
       period's number, which every ``/mva`` route takes with ``aar``; and for
@@ -112,18 +142,26 @@ async def frister(context: CurrentCompany, db: DbSession) -> FristerResponse:
       (``alminnelig`` or ``primaernaering``).
     - ``recipient``: ``skatteetaten`` or ``bronnoysund``.
     - ``files_from_myntos``: whether it can be filed from Myntos today: the
-      VAT return (``/mva``) and an AS's skattemelding (``/skattemelding``).
-      Everything else is done somewhere else; ``note`` says what to know.
+      VAT return (``/mva``), skattemelding for AS and ENK (``/skattemelding``),
+      aksjonærregisteroppgaven (``/aksjonaer``) and årsregnskap
+      (``/aarsregnskap``). Everything else is done somewhere else; ``note``
+      says what to know.
     - ``done``: ``true`` when Myntos knows it is met, and ``done_by`` says who
       says so: ``myntos`` (filed from Myntos), ``annet_program`` (the person
-      recorded that another program filed the VAT period) or
-      ``regnskapsregisteret`` (Brønnøysund lists the accounts as received).
+      recorded that another program filed the VAT period),
+      ``regnskapsregisteret`` (Brønnøysund lists the accounts as received), or
+      ``skatteetaten`` (Skatteetaten's Frister API reported it delivered).
       ``false`` when Myntos knows it is not: a VAT period inside the books with
       nothing filed, or accounts Brønnøysund had not received when it was last
       asked after the deadline. ``null`` when Myntos cannot know, which is
       most of them: a payment, or something filed from another program. Never
       treat ``null`` as missed.
     - ``is_overdue``: ``done`` is false and the deadline has passed.
+
+    ``skatteetaten_systembruker_klar`` is true when this deployment has Frister
+    configured and the company has an approved Altinn 3 systembruker covering
+    ``ske-frister``. ``skatteetaten_status`` is ``ikke_hentet``, ``hentet``,
+    ``ikke_konfigurert``, ``mangler_systembruker``, or ``utilgjengelig``.
 
     ``covers_yearly`` false means the company's ``organisation_form`` is one
     whose yearly deadlines Myntos does not list yet (only AS, ASA and ENK
@@ -135,13 +173,13 @@ async def frister(context: CurrentCompany, db: DbSession) -> FristerResponse:
     is not in the list.
 
     Not in the list: the a-melding (due monthly for a company that pays wages,
-    which Myntos does not know), and dates Skatteetaten has moved for this
-    company. Needs ``ledger:read``, which every role has; a key needs ``read``.
+    which Myntos does not know). Needs ``ledger:read``, which every role has;
+    a key needs ``read``.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
     company = context.company
     today = _today()
-    found = await service.for_company(db, company, today)
+    found = await service.for_company(db, company, today, hent_fra_skatteetaten=fra_skatteetaten)
     return FristerResponse(
         company_id=company.id,
         today=found.today,
@@ -151,6 +189,9 @@ async def frister(context: CurrentCompany, db: DbSession) -> FristerResponse:
         vat_registered=company.vat_registered,
         register_checked_at=found.register_checked_at,
         wound_up_on=found.wound_up_on,
+        skatteetaten_status=found.skatteetaten_status,
+        skatteetaten_melding=found.skatteetaten_melding,
+        skatteetaten_systembruker_klar=found.skatteetaten_systembruker_klar,
         frister=[
             FristResponse(
                 kind=frist.kind.value,
@@ -165,6 +206,8 @@ async def frister(context: CurrentCompany, db: DbSession) -> FristerResponse:
                 note=frist.note,
                 termin=frist.termin,
                 naering=frist.naering,
+                kilde=frist.kilde,
+                opprinnelig_frist=frist.opprinnelig_frist,
             )
             for frist in found.frister
         ],
