@@ -499,6 +499,30 @@ def _a_bank_line(client: TestClient, company_id: int) -> tuple[int, Callable[[],
     return line_id, readable
 
 
+def _a_bank_rule(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """A per-company bank rule whose edit/delete must never cross company boundaries."""
+    made = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/bank/regler",
+        json={
+            "name": "Kontohold søster",
+            "direction": "ut",
+            "match_text": "kontohold",
+            "type_code": "bankgebyr",
+        },
+    )
+    assert made.status_code == 201, made.text
+    rule_id = int(made.json()["id"])
+
+    def readable() -> None:
+        listed = client.get(f"/api/v1/companies/{company_id}/bank/regler")
+        assert listed.status_code == 200, listed.text
+        assert rule_id in {rule["id"] for rule in listed.json()}
+
+    return rule_id, readable
+
+
 def _an_account(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
     """An account somebody added to the other company's kontoplan.
 
@@ -1270,9 +1294,10 @@ FACTORIES: dict[str, Callable[[TestClient, int], tuple[int | str, Callable[[], N
     "user_id": _a_member,
     # What a company told Skatteetaten it owes, and the receipt for it.
     "filing_id": _a_filing,
-    # The bank's own statement of a client's account, and each movement on it.
+    # The bank's own statement of a client's account, each movement on it, and bank rules.
     "statement_id": _a_statement,
     "line_id": _a_bank_line,
+    "rule_id": _a_bank_rule,
     # The kontoplan: an account the sibling added, renamed or grouped here
     # would change what the other client's næringsspesifikasjon says.
     "account_id": _an_account,
@@ -1563,6 +1588,21 @@ REQUESTS: dict[tuple[str, str], dict[str, Any]] = {
     # so the sibling's invoice is still the 404.
     ("POST", f"{_COMPANIES}/bank/linjer/{{line_id}}/faktura/{{document_id}}"): {},
     ("POST", f"{_COMPANIES}/bank/linjer/{{line_id}}/leverandorfaktura/{{supplier_invoice_id}}"): {},
+    ("PATCH", f"{_COMPANIES}/bank/regler/{{rule_id}}"): {"json": {"name": "Rettet regel"}},
+    ("DELETE", f"{_COMPANIES}/bank/regler/{{rule_id}}"): {},
+    ("POST", f"{_COMPANIES}/bank/linjer/{{line_id}}/bokfor-regel"): {"json": {}},
+    ("POST", f"{_COMPANIES}/bank/linjer/{{line_id}}/flere-fakturaer"): {
+        "json": {"allocations": [{"document_id": 1, "amount": "49.00"}]}
+    },
+    ("POST", f"{_COMPANIES}/bank/linjer/{{line_id}}/sammensatt"): {
+        "json": {
+            "description": "Oppgjør",
+            "lines": [
+                {"type_code": "bankgebyr", "gross_amount": "25.00"},
+                {"type_code": "bankgebyr", "gross_amount": "24.00"},
+            ],
+        }
+    },
     ("GET", f"{_COMPANIES}/leverandorfakturaer/{{supplier_invoice_id}}"): {},
     ("POST", f"{_COMPANIES}/leverandorfakturaer/{{supplier_invoice_id}}/dokument"): {
         "files": {"file": ("faktura.pdf", PDF_BYTES, "application/pdf")}

@@ -1,6 +1,8 @@
-"""Bank statements: camt.053 import and reconciliation against the register.
+"""Bank statements: camt.053 import, bank rules, multi-match, and reconciliation.
 
-:mod:`.camt` reads the file, :mod:`.models` keeps it, :mod:`.matching` ranks
-the vouchers a line might be the booking of, and :mod:`.service` ties them to
-the database. See docs/integrations/bank.md for the format decisions.
+:mod:`.camt` reads the file, :mod:`.models` keeps statements, lines and rules,
+:mod:`.matching` ranks candidate vouchers and bills, :mod:`.rules` evaluates
+company posting rules, :mod:`.multi_match` settles multiple invoices from one
+bank line, and :mod:`.service` ties import, reconciliation and composite splits
+to the database. See docs/integrations/bank.md for the format decisions.
 """

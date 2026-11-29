@@ -32,6 +32,7 @@ from myntos.aksjonaer.errors import AksjonaerError
 from myntos.domain.analyse import jobs as analyse_jobs
 from myntos.domain.analyse.errors import AnalysisRunNotFoundError
 from myntos.domain.anlegg.register import get_asset
+from myntos.domain.bank.rules import get_rule as get_bank_rule
 from myntos.domain.bank.service import get_line
 from myntos.domain.faktura import recurring as recurring_service
 from myntos.domain.faktura.errors import FakturaError, ReminderNotFoundError
@@ -150,6 +151,11 @@ async def _bank_line(db: AsyncSession, company: Company, path: str, pk: int) -> 
     text = line.counterparty_name or line.remittance or "uten tekst"
     way = "inn" if line.direction == CashFlowDirection.INN else "ut"
     return f"Banklinjen {_dato(line.booking_date)}: {text}, {_kroner(line.amount)} kr {way}"
+
+
+async def _bank_rule(db: AsyncSession, company: Company, path: str, pk: int) -> str:
+    rule = await get_bank_rule(db, company=company, rule_pk=pk)
+    return f"Bankregelen «{rule.name}» ({rule.direction}, kategori {rule.type_code})"
 
 
 async def _dimension(db: AsyncSession, company: Company, path: str, pk: int) -> str:
@@ -318,6 +324,7 @@ _DESCRIBE: dict[str, Describe] = {
     "account_id": _account,
     "party_pk": _party,
     "line_id": _bank_line,
+    "rule_id": _bank_rule,
     "dimension_id": _dimension,
     "dimension_value_id": _dimension_value,
     "import_id": _import,
@@ -355,6 +362,7 @@ _GONE: dict[str, str] = {
     "account_id": "Kontoen",
     "party_pk": "Kunden eller leverandøren",
     "line_id": "Banklinjen",
+    "rule_id": "Bankregelen",
     "dimension_id": "Dimensjonen",
     "dimension_value_id": "Verdien",
     "import_id": "Opplastingen",

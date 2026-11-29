@@ -90,3 +90,19 @@ class BankMatchMismatchError(BankStatementError):
     account, or has been reversed. Confirming it anyway would mark the line
     reconciled against an entry that does not explain it.
     """
+
+
+class BankRuleNotFoundError(BankStatementError):
+    """No such bank rule on this company. Same answer for one next door."""
+
+
+class InvalidBankRuleError(BankStatementError):
+    """The bank rule definition is invalid or inconsistent.
+
+    Refuses empty match criteria, negative or inverted amount bounds, and a
+    rule direction that contradicts the chosen cash-flow category.
+    """
+
+
+class BankRuleNotMatchedError(BankStatementError):
+    """No active bank rule matches this bank line, or the named rule does not apply."""

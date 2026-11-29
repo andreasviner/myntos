@@ -352,7 +352,13 @@ registration and access, which cannot be done from a repository.
       (in full or in part) or from the bank line its KID names, crediting
       1500 with the invoice named on the line; never on the due date. See
       `domain/faktura/payments.py` — migration `6ad191291425`
-- [ ] PSD2 feed, foreign-currency accounts, one-to-many matches
+- [x] Bank rules (`bank_rule`, `domain/bank/rules.py`, starter templates,
+      explicit one-click and atomic batch confirmation) and 1-to-many invoice
+      settlement (`POST …/bank/linjer/{line_id}/flere-fakturaer`, settling
+      multiple open customer `1500` or supplier `2400` invoices in one balanced
+      voucher; 2026-11-29). Migration `e4b9a2f71c38`
+- [ ] PSD2 feed, foreign-currency accounts, matching one bank line to several
+      pre-existing vouchers
 
 ## Phase 1d — Fakturering og e-faktura (legal deadline: 2027-01-01)
 
@@ -748,8 +754,10 @@ its current system, with its accountant checking the books and the year-end.
       Migration `d8f3a1c57e24`
 - [ ] The decision on Landbrukets Dataflyt (about 325 000 kr a year;
       [integrations/landbrukets-dataflyt.md](integrations/landbrukets-dataflyt.md))
-- [ ] Bank import: split a bank line straight into a composite entry, rather
-      than registering the settlement first and matching it after
+- [x] Bank import: split a bank line straight into a composite entry
+      (`POST …/bank/linjer/{line_id}/sammensatt`, «Del opp i sammensatt bilag»
+      on `/bank/`, 2026-11-29), rather than registering the settlement first
+      and matching it after
 
 ## Continuous / before first public release
 

@@ -1668,6 +1668,8 @@ class CompositePart:
     #: milk to the milk production, the feed set off against it perhaps to the
     #: sheep.
     dimension_value_ids: tuple[int, ...] = ()
+    #: Optional per-line party override; defaults to the voucher's ``party_pk``.
+    party_pk: int | None = None
 
 
 async def record_composite(
@@ -1725,6 +1727,14 @@ async def record_composite(
         if party_pk is None
         else await parties.get_party(db, company=company, party_pk=party_pk)
     )
+    part_parties: list[Party | None] = []
+    for part in parts:
+        if part.party_pk is not None:
+            part_parties.append(
+                await parties.get_party(db, company=company, party_pk=part.party_pk)
+            )
+        else:
+            part_parties.append(party)
     chosen = [
         await dimensions.resolve(db, company=company, value_ids=part.dimension_value_ids)
         for part in parts
@@ -1739,10 +1749,12 @@ async def record_composite(
             description=(part.description or "").strip() or description,
             tax_code=part.tax_code,
             account_number=part.account_number,
-            party=party,
+            party=part_party,
             accounts=accounts,
         )
-        for entry_type, part, gross in zip(types, parts, grosses, strict=True)
+        for entry_type, part, gross, part_party in zip(
+            types, parts, grosses, part_parties, strict=True
+        )
     ]
     for trade, values in zip(trades, chosen, strict=True):
         _allocate(trade, values)
@@ -2102,16 +2114,37 @@ def describe(
     debit = payment.debit or ZERO
     credit = payment.credit or ZERO
     gross = debit if debit > ZERO else credit
-    net = (basis.debit or ZERO) if (basis.debit or ZERO) > ZERO else (basis.credit or ZERO)
-    if tax_only:
-        net = ZERO
-    # Read from the line rather than derived as gross - net, because the two
-    # disagree for an import: the VAT there is computed on top of what was paid
-    # instead of carved out of it, so gross equals net and the subtraction says
-    # zero for an amount that is really 6 777,12. The line carries the figure
-    # the posting actually used, which is true for both shapes.
-    stated = (basis.debit_tax_amount or ZERO) + (basis.credit_tax_amount or ZERO)
-    vat = stated if stated > ZERO else gross - net
+    is_settlement_voucher = transaction.voucher_type in {
+        INVOICE_PAYMENT_VOUCHER_TYPE,
+        SUPPLIER_PAYMENT_VOUCHER_TYPE,
+    }
+    if is_settlement_voucher:
+        # A 1-to-many invoice or supplier payment carries one bank line and N
+        # settlement lines on 1500/2400 with zero VAT. Reading only the first
+        # 1500/2400 line as ``net`` would mistake the remaining invoices for VAT.
+        net = gross
+        vat = ZERO
+        settlement_parties = [
+            line.party
+            for line in transaction.lines
+            if line.account.account_number not in PAYMENT_ACCOUNTS
+            and line.account.account_number not in VAT_ACCOUNTS
+            and line.party is not None
+        ]
+        distinct_party_ids = {p.id for p in settlement_parties}
+        resolved_party = settlement_parties[0] if len(distinct_party_ids) == 1 else None
+    else:
+        net = (basis.debit or ZERO) if (basis.debit or ZERO) > ZERO else (basis.credit or ZERO)
+        if tax_only:
+            net = ZERO
+        # Read from the line rather than derived as gross - net, because the two
+        # disagree for an import: the VAT there is computed on top of what was paid
+        # instead of carved out of it, so gross equals net and the subtraction says
+        # zero for an amount that is really 6 777,12. The line carries the figure
+        # the posting actually used, which is true for both shapes.
+        stated = (basis.debit_tax_amount or ZERO) + (basis.credit_tax_amount or ZERO)
+        vat = stated if stated > ZERO else gross - net
+        resolved_party = basis.party
 
     return CashFlowView(
         id=transaction.id,
@@ -2125,8 +2158,8 @@ def describe(
         account_number=basis.account.account_number,
         account_description=basis.account.description,
         tax_code=basis.tax_code.code if basis.tax_code is not None else None,
-        party_id=basis.party.id if basis.party is not None else None,
-        party_name=basis.party.name if basis.party is not None else None,
+        party_id=resolved_party.id if resolved_party is not None else None,
+        party_name=resolved_party.name if resolved_party is not None else None,
         payment_account=payment.account.account_number,
         description=transaction.description,
         is_reversal=transaction.reverses_transaction_pk is not None,

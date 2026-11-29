@@ -67,9 +67,9 @@ payment as «Salg med 25 % mva» or another sale under «Betaling».
   on the line:
   [Undo a voucher posted from a bank line](https://myntos.no/llms/help/bank/undo-a-voucher-posted-from-a-bank-line.md).
   The invoice is then owed that amount again.
-- One transfer that paid several invoices cannot be split from the bank page:
-  a line is matched to one voucher. Register each invoice's share on
-  «Faktura» with «Registrer innbetaling», and leave the line unreconciled.
+- If one transfer paid several open invoices at once, press «Fordel på flere
+  fakturaer» on the bank line instead:
+  [Match one bank line to multiple invoices](https://myntos.no/llms/help/bank/match-one-bank-line-to-multiple-invoices.md).
 
 ## Related
 

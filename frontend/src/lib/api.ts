@@ -4689,6 +4689,117 @@ export interface BankLine {
   } | null;
   /** Ranked open supplier invoices matching an outgoing bank line (KID, amount, name). */
   supplier_invoice_suggestions: BankSupplierInvoiceSuggestion[];
+  /** First matching active bank rule when no voucher or invoice match already won. */
+  rule_suggestion: BankRuleSuggestion | null;
+}
+
+export type BankRuleDirection = 'inn' | 'ut' | 'begge';
+
+export interface BankRuleSuggestion {
+  rule_id: number;
+  rule_name: string;
+  type_code: string;
+  type_label: string;
+  tax_code: string | null;
+  party_id: number | null;
+  party_name: string | null;
+  dimension_value_ids: number[];
+  description: string;
+}
+
+export interface BankRule {
+  id: number;
+  company_id: number;
+  name: string;
+  priority: number;
+  direction: BankRuleDirection;
+  match_text: string | null;
+  match_counterparty: string | null;
+  min_amount: string | null;
+  max_amount: string | null;
+  type_code: string;
+  type_label: string | null;
+  tax_code: string | null;
+  party_id: number | null;
+  party_name: string | null;
+  dimension_value_ids: number[];
+  description_template: string | null;
+  active: boolean;
+  created_at: string;
+}
+
+export interface StarterBankRulesResult {
+  company_id: number;
+  created: BankRule[];
+  skipped: number;
+  rules: BankRule[];
+}
+
+export interface BankRuleLineProposal {
+  line_id: number;
+  company_id: number;
+  booking_date: string;
+  amount: string;
+  direction: Direction;
+  counterparty_name: string | null;
+  remittance: string | null;
+  additional_info: string | null;
+  rule_suggestion: BankRuleSuggestion;
+}
+
+export interface CreateBankRulePayload {
+  name: string;
+  priority?: number;
+  direction: BankRuleDirection;
+  match_text?: string | null;
+  match_counterparty?: string | null;
+  min_amount?: string | null;
+  max_amount?: string | null;
+  type_code: string;
+  tax_code?: string | null;
+  party_id?: number | null;
+  dimension_value_ids?: number[];
+  description_template?: string | null;
+  active?: boolean;
+}
+
+export interface UpdateBankRulePayload {
+  name?: string;
+  priority?: number;
+  direction?: BankRuleDirection;
+  match_text?: string | null;
+  match_counterparty?: string | null;
+  min_amount?: string | null;
+  max_amount?: string | null;
+  type_code?: string;
+  tax_code?: string | null;
+  party_id?: number | null;
+  dimension_value_ids?: number[];
+  description_template?: string | null;
+  active?: boolean;
+}
+
+export interface MultiMatchInvoicesPayload {
+  allocations?: { document_id: number; amount: string }[];
+  supplier_allocations?: { supplier_invoice_id: number; amount: string }[];
+  description?: string | null;
+}
+
+export interface CompositeFromBankLineItemPayload {
+  type_code: string;
+  direction?: Direction | null;
+  gross_amount: string;
+  tax_code?: string | null;
+  account_number?: string | null;
+  party_id?: number | null;
+  dimension_value_ids?: number[];
+  description?: string | null;
+}
+
+export interface CompositeFromBankLinePayload {
+  description: string;
+  lines: CompositeFromBankLineItemPayload[];
+  party_id?: number | null;
 }
 
 export interface BankSupplierInvoiceSuggestion {
@@ -4743,7 +4854,13 @@ export const removeBankMatch = (companyId: number, lineId: number): Promise<Bank
 export const createFromBankLine = (
   companyId: number,
   lineId: number,
-  payload: { type_code: string; description: string; tax_code?: string | null; party_id?: number | null },
+  payload: {
+    type_code: string;
+    description: string;
+    tax_code?: string | null;
+    party_id?: number | null;
+    dimension_value_ids?: number[];
+  },
 ): Promise<BankLine> =>
   json<BankLine>(`/api/v1/companies/${companyId}/bank/linjer/${lineId}/bilag`, 'POST', payload);
 
@@ -4772,6 +4889,86 @@ export const settleSupplierInvoiceFromBankLine = (
   request<BankLine>(
     `/api/v1/companies/${companyId}/bank/linjer/${lineId}/leverandorfaktura/${supplierInvoiceId}`,
     { method: 'POST' },
+  );
+
+/** List per-company bank rules ordered by priority (lowest runs first). */
+export const listBankRules = (companyId: number): Promise<BankRule[]> =>
+  request<BankRule[]>(`/api/v1/companies/${companyId}/bank/regler`);
+
+/** Create a per-company bank rule. Rules only suggest postings until confirmed. */
+export const createBankRule = (
+  companyId: number,
+  payload: CreateBankRulePayload,
+): Promise<BankRule> =>
+  json<BankRule>(`/api/v1/companies/${companyId}/bank/regler`, 'POST', payload);
+
+/** Install starter bank rules (Bankgebyr, Kontohold, Renteinntekt, Rentekostnad) idempotently. */
+export const installStarterBankRules = (companyId: number): Promise<StarterBankRulesResult> =>
+  request<StarterBankRulesResult>(`/api/v1/companies/${companyId}/bank/regler/standard`, {
+    method: 'POST',
+  });
+
+/** Update a bank rule. Only supplied fields change. */
+export const updateBankRule = (
+  companyId: number,
+  ruleId: number,
+  payload: UpdateBankRulePayload,
+): Promise<BankRule> =>
+  json<BankRule>(`/api/v1/companies/${companyId}/bank/regler/${ruleId}`, 'PATCH', payload);
+
+/** Delete a bank rule. Never affects vouchers already posted from it. */
+export const deleteBankRule = (companyId: number, ruleId: number): Promise<void> =>
+  request<void>(`/api/v1/companies/${companyId}/bank/regler/${ruleId}`, {
+    method: 'DELETE',
+  });
+
+/** List unmatched bank lines with an active bank rule proposal. */
+export const listBankRuleProposals = (companyId: number): Promise<BankRuleLineProposal[]> =>
+  request<BankRuleLineProposal[]>(`/api/v1/companies/${companyId}/bank/regler/forslag`);
+
+/** Post one bank line using its matching (or explicitly chosen) bank rule. */
+export const applyBankRuleToLine = (
+  companyId: number,
+  lineId: number,
+  payload: { rule_id?: number | null; description?: string | null; tax_code?: string | null } = {},
+): Promise<BankLine> =>
+  json<BankLine>(
+    `/api/v1/companies/${companyId}/bank/linjer/${lineId}/bokfor-regel`,
+    'POST',
+    payload,
+  );
+
+/** Post multiple explicitly confirmed bank-rule proposals atomically. */
+export const applyBankRulesBatch = (
+  companyId: number,
+  items: { line_id: number; rule_id: number; description?: string | null }[],
+): Promise<BankLine[]> =>
+  json<BankLine[]>(`/api/v1/companies/${companyId}/bank/regler/bokfor-forslag`, 'POST', {
+    items,
+  });
+
+/** Settle multiple open customer or supplier invoices with one bank line in a single voucher. */
+export const settleMultipleInvoicesFromBankLine = (
+  companyId: number,
+  lineId: number,
+  payload: MultiMatchInvoicesPayload,
+): Promise<BankLine> =>
+  json<BankLine>(
+    `/api/v1/companies/${companyId}/bank/linjer/${lineId}/flere-fakturaer`,
+    'POST',
+    payload,
+  );
+
+/** Split one bank line directly into a composite multi-line voucher and reconcile it atomically. */
+export const createCompositeFromBankLine = (
+  companyId: number,
+  lineId: number,
+  payload: CompositeFromBankLinePayload,
+): Promise<BankLine> =>
+  json<BankLine>(
+    `/api/v1/companies/${companyId}/bank/linjer/${lineId}/sammensatt`,
+    'POST',
+    payload,
   );
 
 // --- Supplier invoices and accounts payable (leverandørreskontro) -------------------

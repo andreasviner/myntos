@@ -54,7 +54,8 @@ from myntos.domain.ledger.bankkonto import format_bank_account
 from myntos.domain.ledger.cashflow import CashFlowDirection
 from myntos.domain.ledger.chart import BANK_ACCOUNT
 from myntos.domain.ledger.models import Company, Journal, Transaction, TransactionLine
-from myntos.domain.ledger.service import PaymentMethod
+from myntos.domain.ledger.posting import ZERO
+from myntos.domain.ledger.service import CompositePart, PaymentMethod
 from myntos.domain.leverandor import service as leverandor_service
 from myntos.domain.leverandor.models import SupplierInvoice
 from myntos.storage.base import DocumentStorage
@@ -669,6 +670,7 @@ async def create_entry_from_line(
     description: str,
     tax_code: str | None,
     party_pk: int | None,
+    dimension_value_ids: Sequence[int] = (),
     created_by_user_id: int | None,
 ) -> tuple[BankStatementLine, Transaction]:
     """Post a voucher for an unexplained bank line, and link the two.
@@ -701,6 +703,70 @@ async def create_entry_from_line(
         gross_amount=line.amount,
         description=description,
         tax_code=tax_code,
+        payment_method=PaymentMethod.BANK,
+        party_pk=party_pk,
+        dimension_value_ids=dimension_value_ids,
+        created_by_user_id=created_by_user_id,
+    )
+    await _link(db, line, transaction, kind=MATCH_CREATED, user_id=created_by_user_id)
+    return line, transaction
+
+
+def _kroner(value: Decimal) -> str:
+    return f"{value.quantize(Decimal('0.01')):,.2f}".replace(",", " ").replace(".", ",")
+
+
+async def create_composite_from_line(
+    db: AsyncSession,
+    *,
+    company: Company,
+    line_pk: int,
+    description: str,
+    parts: Sequence[tuple[CompositePart, CashFlowDirection | None]],
+    party_pk: int | None,
+    created_by_user_id: int | None,
+) -> tuple[BankStatementLine, Transaction]:
+    """Split a bank statement line straight into a composite voucher and reconcile it.
+
+    Covers farm settlements (Tine, Fatland, Felleskjøpet) and payment-service
+    payouts (Vipps, Stripe) where several sales, fees, levies, or set-offs net
+    into one bank movement. Validates that the net signed cash effect of the
+    lines equals the bank line's signed amount to the exact øre, posts through
+    :func:`myntos.domain.ledger.service.record_composite` dated on
+    ``line.booking_date``, and links the bank line atomically as ``opprettet``.
+    """
+    line = await get_line(db, company=company, line_pk=line_pk)
+    if line.transaction_pk is not None:
+        raise BankLineAlreadyMatchedError("banklinjen er allerede avstemt")
+
+    net_signed = ZERO
+    built_parts: list[CompositePart] = []
+    for part, declared_direction in parts:
+        entry_type = cashflow.get_type(part.type_code)
+        if declared_direction is not None and declared_direction is not entry_type.direction:
+            raise BankMatchMismatchError(
+                f"retningen på linjen for «{entry_type.label}» stemmer ikke med kategorien "
+                f"({entry_type.direction.value})"
+            )
+        gross = ledger_service._check_gross(part.gross_amount)
+        net_signed += gross if entry_type.direction is CashFlowDirection.INN else -gross
+        built_parts.append(part)
+
+    expected_signed = line.amount if line.direction is CashFlowDirection.INN else -line.amount
+    if net_signed != expected_signed:
+        actual_dir = "inn" if net_signed >= ZERO else "ut"
+        raise BankMatchMismatchError(
+            f"nettobeløpet av linjene ({actual_dir} {_kroner(abs(net_signed))} kr) stemmer ikke "
+            f"med banklinjen ({line.direction.value} {_kroner(line.amount)} kr). Summen må gå opp "
+            "på øret"
+        )
+
+    transaction = await ledger_service.record_composite(
+        db,
+        company=company,
+        occurred_on=line.booking_date,
+        description=description,
+        parts=built_parts,
         payment_method=PaymentMethod.BANK,
         party_pk=party_pk,
         created_by_user_id=created_by_user_id,

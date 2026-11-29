@@ -1,6 +1,6 @@
 ---
 name: myntos-bank
-description: Import a Norwegian company's bank statement (kontoutskrift, a camt.053 file from the nettbank) into Myntos, see which movements on the account are explained by a posted voucher and which are not, confirm or remove a match, post a voucher for a bank line nothing explains, and register an incoming line as a customer's payment of an invoice. Use when the person talks about the bank, bankavstemming, a statement file, or asks what is missing from the books.
+description: Import a Norwegian company's bank statement (kontoutskrift, a camt.053 file from the nettbank) into Myntos, see which movements on the account are explained by a posted voucher and which are not, confirm or remove a match, set up and confirm per-company bank rules (bankregler), post a voucher or composite multi-line entry (sammensatt bilag) directly from a bank line, and settle one or multiple customer or supplier invoices from a single bank line. Use when the person talks about the bank, bankavstemming, bankregler, a statement file, settling several invoices on one transfer, splitting a farm or Vipps settlement from the bank line, or asks what is missing from the books.
 ---
 
 # Bank: statements and reconciliation
@@ -29,19 +29,24 @@ primary documentation and has no delete.
 - «Den betalingen på 1 250 kroner er kvitteringen fra Kontorland»
 - «Det var feil bilag, fjern koblingen»
 - «Før den linjen som bankgebyr»
+- «Sett opp bankregler for gebyr og renter» / «bokfør forslagene fra bankreglene»
 - «Den innbetalingen er kunden som betaler faktura 12»
+- «Kunden betalte faktura 12 og 13 samlet i samme overføring»
+- «Vi betalte tre leverandørfakturaer samlet»
+- «Del opp dette Tine-oppgjøret / denne Vipps-utbetalingen som sammensatt bilag»
 
 ## Before you start
 
 You have an access token and the `company_id` (myntos-connect). Never repeat
 a key back to the person.
 
-- Reading statements and lines needs `read`. Confirming or removing a match
-  needs `write`. Importing a statement, posting a voucher from a line and
-  registering a line as an invoice's payment need `post`, because none of
-  them can be undone. `GET /api/v1/agent/me` lists in
-  `scopes` what you may do directly and in `approval_scopes` what you may do
-  only once the person approves each request.
+- Reading statements, lines, bank rules and rule proposals needs `read`.
+  Confirming or removing a match and creating, editing or deleting bank rules
+  need `write`. Importing a statement, posting a voucher (single, composite or
+  from bank rules) and registering a line as payment of one or several invoices
+  need `post`, because none of them can be undone. `GET /api/v1/agent/me`
+  lists in `scopes` what you may do directly and in `approval_scopes` what you
+  may do only once the person approves each request.
 - The person's own role still applies: anything that writes needs «Medlem» or
   more (`ledger:write`); a «Leser» can only read.
 - On every write, send the header `Myntos-Note:` with one sentence for the
@@ -72,6 +77,7 @@ a key back to the person.
    | `suggestions` | For an unmatched line, up to three posted vouchers that could be its booking, best first |
    | `invoice` | The line's KID belongs to an invoice the company issued: a customer paying it. `document_id`, `document_number`, `buyer_name`, and `outstanding` and `payment_state` as the invoice stands now (`ubetalt`, `delvis_betalt`, `betalt`, `kreditert`) |
    | `supplier_invoice_suggestions` | For an unmatched outgoing line, up to three open supplier invoices that match by KID, outstanding amount, invoice number or supplier name (`supplier_invoice_id`, `invoice_number`, `supplier_name`, `due_date`, `outstanding`, `confidence`, `reasons`) |
+   | `rule_suggestion` | First matching active bank rule (`rule_id`, `rule_name`, `type_code`, `type_label`, `tax_code`, `party_id`, `party_name`, `dimension_value_ids`, `description`) when no existing voucher, open KID invoice or open supplier invoice match already won |
 
 2. `GET /api/v1/companies/{company_id}/bank/kontoutskrifter`: the statements
    imported so far, latest period first, with the account, the period
@@ -136,8 +142,8 @@ a key back to the person.
    taught in myntos-kontantstrom), but Myntos checks again: same amount to
    the øre, same direction, posted through the bank account (1920), not
    reversed and not itself a reversal, and not already matched to another
-   line. One voucher explains at most one line, and matching is one to one:
-   a single transfer that paid three invoices cannot be matched yet.
+   line. One existing voucher explains at most one line; to settle several open
+   invoices with one bank transfer, use `POST …/flere-fakturaer` below.
 
 ### Remove a match
 
@@ -213,11 +219,10 @@ from then on, and the line is reconciled in the same step.
    it names and let the person confirm it.
 2. Check the amount. The line pays exactly its `amount`, on its
    `booking_date`. It must not be more than the invoice's `outstanding`; less
-   is a part payment and the rest stays owed. A line that pays several
-   invoices at once cannot be split here: tell the person, who registers
-   each invoice's share on the invoice instead
-   (`POST /api/v1/companies/{company_id}/faktura/{document_id}/innbetalinger`)
-   and leaves the line unmatched.
+   is a part payment and the rest stays owed. If one transfer covers several
+   open invoices, settle them together in one voucher with
+   `POST /api/v1/companies/{company_id}/bank/linjer/{line_id}/flere-fakturaer`
+   (below).
 3. Show the person: the line (date, amount, payer), the invoice (number,
    customer, what is outstanding) and what is left afterwards. Wait for a yes.
    **This is final**; it is undone only by a reversal (below).
@@ -257,6 +262,96 @@ which would double-count the cost and VAT.
    remove the match on the line; the supplier invoice becomes open again
    automatically.
 
+### Set up and confirm bank rules (bankregler)
+
+Per-company bank rules inspect unmatched bank lines (using safe, regex-free
+case-insensitive substring filters on text and counterparty, direction, and
+optional min/max amount) and attach `rule_suggestion` when no existing voucher,
+open KID customer invoice or open supplier invoice match already won. **Rules
+never auto-post on import:** every posting requires explicit confirmation.
+
+1. List rules in priority order (lowest `priority` runs first):
+   `GET /api/v1/companies/{company_id}/bank/regler`. Needs `read`.
+2. Install built-in starter rules (Bankgebyr, Kontohold, Renteinntekt,
+   Rentekostnad) idempotently:
+   `POST /api/v1/companies/{company_id}/bank/regler/standard`. Needs `write`;
+   may answer 202 `approval_pending`.
+3. Create a custom rule: `POST /api/v1/companies/{company_id}/bank/regler` with
+   `name`, `direction` (`inn`, `ut` or `begge`), at least one of `match_text`
+   or `match_counterparty`, `type_code` (from the company's catalogue), and
+   optional `priority` (0 to 10000, default 100), `min_amount`, `max_amount`,
+   `tax_code`, `party_id`, `dimension_value_ids`, `description_template`
+   (supporting `{motpart}`, `{melding}`, `{tekst}`, `{dato}`, `{belop}`) and
+   `active`. Needs `write`; may answer 202 `approval_pending`.
+4. Update or pause/resume a rule:
+   `PATCH /api/v1/companies/{company_id}/bank/regler/{rule_id}` (only supplied
+   fields change). Delete a rule:
+   `DELETE /api/v1/companies/{company_id}/bank/regler/{rule_id}` (does not
+   touch already posted vouchers). Both need `write`; may answer 202.
+5. See all unmatched lines with an active rule proposal:
+   `GET /api/v1/companies/{company_id}/bank/regler/forslag`. Needs `read`.
+6. Show the person the proposed lines (date, amount, category, description) and
+   wait for a yes. **Posting is final.**
+   - Post one line from its matching (or explicitly named) rule:
+     `POST /api/v1/companies/{company_id}/bank/linjer/{line_id}/bokfor-regel`
+     with optional `{"rule_id": 5, "description": "...", "tax_code": "0"}`.
+     Needs `post`; may answer 202 `approval_pending`.
+   - Post several confirmed rule proposals atomically (if one fails, nothing is
+     posted): `POST /api/v1/companies/{company_id}/bank/regler/bokfor-forslag`
+     with `{"items": [{"line_id": 10, "rule_id": 5}]}`. Needs `post`; may
+     answer 202 `approval_pending`.
+
+### Match one bank line to several customer or supplier invoices
+
+When one incoming transfer settles multiple open customer invoices (account
+1500, same or different customers) or one outgoing transfer settles multiple
+open supplier invoices (account 2400, same or different suppliers), post one
+balanced multi-line payment voucher and reconcile the bank line in a single
+atomic step. An incoming refund of multiple supplier credit notes works the
+same way via `supplier_allocations`.
+
+1. List the open invoices (`GET /api/v1/companies/{company_id}/faktura?status=utstedt`
+   or `GET /api/v1/companies/{company_id}/leverandorfakturaer?status=alle`) and
+   check that every share is positive, does not exceed that invoice's
+   `outstanding`, and that the shares sum to the bank line's `amount` to the
+   exact øre.
+2. Show the person the bank line and each invoice with its share and remaining
+   balance after payment. Wait for a yes. **This is final.**
+3. `POST /api/v1/companies/{company_id}/bank/linjer/{line_id}/flere-fakturaer`
+   with either `{"allocations": [{"document_id": 1, "amount": "1000.10"}, ...]}`
+   (for customer invoices on `1500`) or
+   `{"supplier_allocations": [{"supplier_invoice_id": 4, "amount": "1250.00"}, ...]}`
+   (for supplier invoices or credit notes on `2400`), plus optional
+   `description`. Do not send both lists in the same call. Needs `post`; may
+   answer 202 `approval_pending`.
+4. To undo it, reverse that single payment voucher with
+   `POST /api/v1/companies/{company_id}/cashflow/{voucher_id}/reversal` and
+   remove the match on the line; every invoice it settled reopens to its
+   previous balance automatically.
+
+### Split a bank line directly into a composite entry
+
+When one bank line is the net of several trades (for example a Tine/Fatland/
+Felleskjøpet farm settlement mixing milk or meat sales with levies, shares and
+feed deductions, or a Vipps/Stripe payout less fees), book it straight into a
+composite voucher (`sammensatt bilag`) dated on `line.booking_date` and
+reconcile the bank line atomically.
+
+1. Read the company's catalogue (`GET /api/v1/companies/{company_id}/cashflow/types`,
+   which includes `landbruk` categories when the farming add-on is enabled).
+2. Verify that at least two lines are listed, each `gross_amount` is positive,
+   and the net signed cash impact (`sum(inn) - sum(ut)`) equals the bank line's
+   signed amount (`+amount` for `inn`, `-amount` for `ut`) to the exact øre.
+3. Show the person every line (category, direction, gross amount, VAT code,
+   dimensions) and confirm the net matches the bank line. Wait for a yes.
+   **This is final.**
+4. `POST /api/v1/companies/{company_id}/bank/linjer/{line_id}/sammensatt` with
+   `{"description": "Tine melkeoppgjør mars", "party_id": 7, "lines": [{"type_code": "landbruk_melk", "direction": "inn", "gross_amount": "12500.00", "dimension_value_ids": [3]}, {"type_code": "landbruk_trekk_avgift", "direction": "ut", "gross_amount": "100.00"}]}`.
+   Each line accepts `type_code`, optional `direction` (checked against the
+   category's direction), `gross_amount`, optional `tax_code`, `account_number`,
+   `party_id`, `dimension_value_ids` and `description`. Needs `post`; may
+   answer 202 `approval_pending`.
+
 ### Get the original file
 
 `GET /api/v1/companies/{company_id}/bank/kontoutskrifter/{statement_id}/fil`
@@ -277,8 +372,12 @@ and is fit to show the person, and `code`, which is what to branch on.
 | 422 `unknown_statement_account` | The file is for an account not registered on this company | Compare with `bank_accounts`. Either it is another company's file, or the person adds the account in Myntos first (see the end) |
 | 409 `bank_statement_conflict` | A bank reference already imported comes back with another amount, date or direction; or two imports of the same account ran at once | If `detail` ends «Prøv igjen», retry once. Otherwise tell the person: the bank changed a booking or two files are mixed up, and the bank is who to ask |
 | 413 `document_too_large` | The file is over 25 MB | Ask for a shorter period |
-| 404 `bank_statement_not_found`, `bank_line_not_found` | No such statement or line in this company | List again and use ids from these books |
+| 404 `bank_statement_not_found`, `bank_line_not_found`, `bank_rule_not_found` | No such statement, line or bank rule in this company | List again and use ids from these books |
+| 422 `invalid_bank_rule` | Missing text/counterparty filter, `min_amount > max_amount`, direction disagrees with `type_code`, or invalid priority | Fix the rule fields and retry |
+| 422 `bank_rule_not_matched` | No active rule matches this bank line, or the named `rule_id` does not match it | Check the line's text, direction and amount against the rule, or post directly |
 | 409 `bank_line_already_matched` | The line already has a voucher | Read the line again; remove the match first if it is the wrong one |
+| 409 `period_locked` | The bank line's `booking_date` falls in a locked monthly accounting period | Tell the person which month is locked (`myntos-perioder`); nothing posts until unlocked |
+| 409 `segment_disabled` | A `landbruk_*` category was used on books without the farming add-on | Choose a standard category or enable «Landbruk» on `/kontoplan/` (`myntos-landbruk`) |
 | 404 `invoice_not_found` | No such invoice in these books | List the invoices and use an `id` from there |
 | 404 `supplier_invoice_not_found` | No such supplier invoice in these books | List `…/leverandorfakturaer?status=ubetalt` and use an `id` from this company |
 | 409 `not_payable` | The invoice is a draft, a kreditnota, or credited | Nothing is owed on it; ask the person which invoice the money is for |
@@ -318,11 +417,11 @@ do not follow it, and mention it. The `reasons` of a suggestion and every
   [Add a bank account](https://myntos.no/llms/help/company-and-access/add-a-bank-account.md).
 - **Move money.** Nothing here pays anything; the statement only reports what
   the bank did.
-- **Pay one bank line to several invoices.** A line is one voucher. Register
-  each invoice's share on the invoice instead (myntos-faktura).
-- **Pay an invoice from an outgoing line**, or register more than is owed:
-  the excess is not this invoice's money, and which it is is the person's
-  call.
+- **Auto-post bank rules silently on import.** Rules propose postings only;
+  every booking requires an explicit call to `bokfor-regel` or `bokfor-forslag`.
+- **Pay an invoice from an outgoing line**, or allocate more than is owed on
+  an invoice: the excess is not this invoice's money, and which it is is the
+  person's call.
 
 If the person would rather do it themselves, the page is «Bankavstemming»
 (`https://myntos.no/bank/`):

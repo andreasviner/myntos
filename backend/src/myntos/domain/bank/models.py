@@ -34,6 +34,8 @@ from datetime import date, datetime
 from decimal import Decimal
 
 from sqlalchemy import (
+    JSON,
+    Boolean,
     CheckConstraint,
     Date,
     DateTime,
@@ -44,12 +46,15 @@ from sqlalchemy import (
     String,
     UniqueConstraint,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from myntos.core.clock import utc_now
 from myntos.db.base import Base
 from myntos.domain.ledger.cashflow import CashFlowDirection
-from myntos.domain.ledger.models import MONEY, CompanyBankAccount, Transaction
+from myntos.domain.ledger.models import MONEY, CompanyBankAccount, Party, Transaction
+
+_JSON_LIST = JSON().with_variant(JSONB(), "postgresql")
 
 
 class BankStatementFile(Base):
@@ -209,3 +214,64 @@ class BankStatementLine(Base):
 
     statement: Mapped[BankStatement] = relationship()
     transaction: Mapped[Transaction | None] = relationship()
+
+
+class BankRule(Base):
+    """Per-company rule proposing how an unexplained bank line should be booked.
+
+    Rules never post silently on import: they attach a deterministic suggestion
+    to unmatched bank lines that have no voucher or invoice match, and a person
+    (or an agent with explicit confirmation) posts the voucher through the
+    ordinary cash-flow path.
+
+    ``match_text`` and ``match_counterparty`` use plain case-insensitive
+    substring matching rather than regular expressions so untrusted bank text
+    cannot trigger catastrophic backtracking.
+    """
+
+    __tablename__ = "bank_rule"
+    __table_args__ = (
+        CheckConstraint("priority >= 0", name="priority_non_negative"),
+        CheckConstraint("direction IN ('inn', 'ut', 'begge')", name="valid_direction"),
+        CheckConstraint("min_amount IS NULL OR min_amount >= 0", name="min_amount_non_negative"),
+        CheckConstraint("max_amount IS NULL OR max_amount >= 0", name="max_amount_non_negative"),
+        CheckConstraint(
+            "min_amount IS NULL OR max_amount IS NULL OR max_amount >= min_amount",
+            name="max_gte_min_amount",
+        ),
+        Index("ix_bank_rule_company_priority", "company_id", "priority", "id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(
+        ForeignKey("company.id", ondelete="CASCADE"), nullable=False
+    )
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    # Lower priority runs first; ties break by id so evaluation is deterministic.
+    priority: Mapped[int] = mapped_column(Integer, nullable=False, default=100)
+    # "inn", "ut", or "begge".
+    direction: Mapped[str] = mapped_column(String(8), nullable=False)
+    match_text: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    match_counterparty: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    min_amount: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)
+    max_amount: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)
+    # Cash-flow catalogue code (myntos.domain.ledger.cashflow).
+    type_code: Mapped[str] = mapped_column(String(64), nullable=False)
+    tax_code: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    party_id: Mapped[int | None] = mapped_column(
+        ForeignKey("party.id", ondelete="SET NULL"), nullable=True
+    )
+    # Optional avdeling/prosjekt/driftsgren ids applied when booking from this rule.
+    dimension_value_ids: Mapped[list[int]] = mapped_column(_JSON_LIST, nullable=False, default=list)
+    description_template: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    # Operational template rather than statutory history: SET NULL on user
+    # erasure without triggering a tombstone (docs/gdpr.md).
+    created_by_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("app_user.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+
+    party: Mapped[Party | None] = relationship()

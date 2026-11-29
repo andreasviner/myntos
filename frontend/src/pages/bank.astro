@@ -4,7 +4,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
 <BaseLayout
   title="Bank | Myntos"
-  description="Importer kontoutskriften fra banken og avstem den mot det som er ført."
+  description="Importer kontoutskriften fra banken, bruk bankregler og avstem mot bilag og fakturaer."
   width="wide"
 >
   <header class="page-head">
@@ -17,13 +17,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     </div>
     <div class="head-actions">
       <a class="btn btn-ghost" href="/leverandorfaktura/">Leverandørfakturaer</a>
+      <a class="btn btn-ghost" href="/faktura/">Fakturaer</a>
     </div>
   </header>
 
   <p class="lead">
     Last ned kontoutskriften som ISO 20022-fil (camt.053) fra nettbanken og last den opp her. Hver
     bevegelse på kontoen settes ved siden av bilagene som allerede er ført, så du ser hva som er
-    forklart og hva som mangler. Ingenting som er ført, blir endret.
+    forklart og hva som mangler. Ingenting bokføres automatisk uten at du bekrefter det.
   </p>
 
   <p class="status" id="page-status" hidden></p>
@@ -64,9 +65,122 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         </select>
       </label>
     </div>
+    <div class="batch-bar" id="batch-rules-bar" hidden>
+      <span id="batch-rules-summary"></span>
+      <button class="btn btn-primary btn-small" type="button" id="batch-rules-submit">
+        Bokfør alle forslag
+      </button>
+    </div>
     <p class="status" id="lines-status" hidden></p>
     <ul class="lines" id="lines"></ul>
     <p class="empty" id="lines-empty" hidden></p>
+  </section>
+
+  <section class="card" id="rules-card" hidden>
+    <div class="lines-head">
+      <div>
+        <h2 class="card-title">Bankregler</h2>
+        <p class="muted section-sub">
+          Regler foreslår kategori, mva-kode og tekst for uavstemte banklinjer som ikke alt har et
+          bilags- eller fakturatreff. Ingenting bokføres før du godkjenner forslaget.
+        </p>
+      </div>
+      <div class="head-actions" id="rules-actions" hidden>
+        <button class="btn btn-ghost btn-small" type="button" id="rules-starter-btn">
+          Legg til standardregler
+        </button>
+        <button class="btn btn-primary btn-small" type="button" id="rules-new-btn">
+          Ny bankregel
+        </button>
+      </div>
+    </div>
+
+    <p class="status" id="rules-status" hidden></p>
+
+    <form class="rule-form" id="rule-form" hidden novalidate>
+      <h3 class="rule-form-title" id="rule-form-title">Ny bankregel</h3>
+      <div class="rule-grid">
+        <label class="field">
+          <span>Navn</span>
+          <input type="text" id="rule-name" maxlength="120" required placeholder="F.eks. Bankgebyr" />
+        </label>
+        <label class="field">
+          <span>Prioritet</span>
+          <input type="number" id="rule-priority" min="0" max="10000" value="100" required />
+          <span class="field-hint">Lavest tall prøves først.</span>
+        </label>
+        <label class="field">
+          <span>Retning</span>
+          <select id="rule-direction">
+            <option value="ut">Ut fra konto</option>
+            <option value="inn">Inn på konto</option>
+            <option value="begge">Inn og ut</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Kategori</span>
+          <select id="rule-type" required></select>
+        </label>
+        <label class="field">
+          <span>Tekst inneholder</span>
+          <input type="text" id="rule-match-text" maxlength="200" placeholder="F.eks. gebyr" />
+          <span class="field-hint">Sjekkes mot melding, motpart og tilleggstekst.</span>
+        </label>
+        <label class="field">
+          <span>Motpart inneholder</span>
+          <input type="text" id="rule-match-counterparty" maxlength="200" placeholder="F.eks. DNB" />
+        </label>
+        <label class="field">
+          <span>Minstebeløp (kr, valgfritt)</span>
+          <input type="text" id="rule-min-amount" inputmode="decimal" placeholder="0,00" />
+        </label>
+        <label class="field">
+          <span>Maksbeløp (kr, valgfritt)</span>
+          <input type="text" id="rule-max-amount" inputmode="decimal" placeholder="500,00" />
+        </label>
+        <label class="field">
+          <span>Mva-kode (valgfritt)</span>
+          <select id="rule-tax-code"></select>
+        </label>
+        <label class="field">
+          <span>Motpart (valgfritt)</span>
+          <select id="rule-party"></select>
+        </label>
+      </div>
+
+      <label class="field">
+        <span>Beskrivelsesmal (valgfritt)</span>
+        <input
+          type="text"
+          id="rule-desc-template"
+          maxlength="255"
+          placeholder="F.eks. Bankgebyr {motpart}"
+        />
+        <span class="field-hint">
+          Valgfrie plassholdere: <code>{'{motpart}'}</code>, <code>{'{melding}'}</code>,
+          <code>{'{tekst}'}</code>, <code>{'{dato}'}</code> og <code>{'{belop}'}</code>.
+        </span>
+      </label>
+
+      <div id="rule-dimensions" class="rule-grid" hidden></div>
+
+      <label class="check-field">
+        <input type="checkbox" id="rule-active" checked />
+        <span>Aktiv regel (foreslås på uavstemte linjer)</span>
+      </label>
+
+      <div class="form-actions">
+        <button class="btn btn-primary btn-small" type="submit" id="rule-submit">Lagre bankregel</button>
+        <button class="btn btn-ghost btn-small" type="button" id="rule-cancel">Avbryt</button>
+      </div>
+      <p class="status" id="rule-form-status" hidden></p>
+    </form>
+
+    <ul class="rules-list" id="rules-list"></ul>
+    <p class="empty" id="rules-empty" hidden>
+      Ingen bankregler ennå. Bruk «Legg til standardregler» for å komme raskt i gang med bankgebyr
+      og renter, eller opprett din egen regel.
+    </p>
   </section>
 
   <section class="card" id="statements-card" hidden>
@@ -87,6 +201,105 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       </table>
     </div>
   </section>
+
+  {/* Dialog for å fordele en banklinje på flere åpne kunde- eller leverandørfakturaer. */}
+  <dialog class="bank-dialog" id="multi-match-dialog" aria-labelledby="multi-match-title">
+    <div class="dialog-head">
+      <div>
+        <h3 id="multi-match-title">Fordel på flere fakturaer</h3>
+        <p class="muted dialog-sub" id="multi-match-line-info"></p>
+      </div>
+      <button class="dialog-close" type="button" id="multi-match-close" aria-label="Lukk">×</button>
+    </div>
+
+    <div class="mode-switch" id="multi-match-mode-wrap" hidden>
+      <label class="field">
+        <span>Hva skal gjøres opp?</span>
+        <select id="multi-match-mode">
+          <option value="customer">Kundefakturaer (konto 1500)</option>
+          <option value="supplier">Leverandørkreditnotaer (konto 2400)</option>
+        </select>
+      </label>
+    </div>
+
+    <p class="empty" id="multi-match-loading" hidden>Henter åpne fakturaer …</p>
+    <p class="empty" id="multi-match-empty" hidden></p>
+
+    <div class="alloc-list" id="multi-match-list"></div>
+
+    <div class="tally-bar" id="multi-match-tally" hidden>
+      <div><span class="muted">Banklinje:</span> <strong id="multi-target"></strong></div>
+      <div><span class="muted">Fordelt:</span> <strong id="multi-allocated"></strong></div>
+      <div><span class="muted">Gjenstår:</span> <strong id="multi-remaining"></strong></div>
+    </div>
+
+    <label class="field" id="multi-match-desc-wrap" hidden>
+      <span>Beskrivelse (valgfritt)</span>
+      <input type="text" id="multi-match-desc" maxlength="255" placeholder="Standardtekst brukes hvis tomt" />
+    </label>
+
+    <p class="status" id="multi-match-status" hidden></p>
+
+    <div class="dialog-actions">
+      <button class="btn btn-ghost" type="button" id="multi-match-cancel">Avbryt</button>
+      <button class="btn btn-primary" type="button" id="multi-match-submit" disabled>
+        Bokfør fordeling
+      </button>
+    </div>
+  </dialog>
+
+  {/* Dialog for å dele opp en banklinje direkte i et sammensatt bilag. */}
+  <dialog class="bank-dialog bank-dialog-wide" id="composite-dialog" aria-labelledby="composite-title">
+    <div class="dialog-head">
+      <div>
+        <h3 id="composite-title">Del opp i sammensatt bilag</h3>
+        <p class="muted dialog-sub" id="composite-line-info"></p>
+      </div>
+      <button class="dialog-close" type="button" id="composite-close" aria-label="Lukk">×</button>
+    </div>
+
+    <p class="field-hint dialog-hint">
+      Passer for oppgjør som blander inntekter og trekk på samme overføring, som melke- eller
+      slakteoppgjør (Tine, Fatland, Felleskjøpet) eller utbetalinger fra Vipps og Stripe etter
+      gebyr. Netto av linjene må stemme med banklinjen på øret.
+    </p>
+
+    <form id="composite-form" novalidate>
+      <div class="rule-grid">
+        <label class="field">
+          <span>Beskrivelse</span>
+          <input type="text" id="composite-desc" maxlength="255" required />
+        </label>
+        <label class="field">
+          <span>Motpart for hele bilaget (valgfritt)</span>
+          <select id="composite-party"></select>
+        </label>
+      </div>
+
+      <div class="comp-rows" id="composite-rows"></div>
+
+      <div class="comp-add-row">
+        <button class="btn btn-ghost btn-small" type="button" id="composite-add-row">
+          Legg til linje
+        </button>
+      </div>
+
+      <div class="tally-bar" id="composite-tally">
+        <div><span class="muted">Banklinje:</span> <strong id="comp-target"></strong></div>
+        <div><span class="muted">Netto av linjene:</span> <strong id="comp-net"></strong></div>
+        <div><span class="muted">Differanse:</span> <strong id="comp-diff"></strong></div>
+      </div>
+
+      <p class="status" id="composite-status" hidden></p>
+
+      <div class="dialog-actions">
+        <button class="btn btn-ghost" type="button" id="composite-cancel">Avbryt</button>
+        <button class="btn btn-primary" type="submit" id="composite-submit" disabled>
+          Bokfør sammensatt bilag
+        </button>
+      </div>
+    </form>
+  </dialog>
 </BaseLayout>
 
 <style>
@@ -110,13 +323,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   .orgnr {
     margin: 0.2rem 0 0;
   }
+  .section-sub {
+    margin: 0.25rem 0 0;
+    font-size: 0.92rem;
+    max-width: 48rem;
+  }
   .card + .card {
     margin-top: 1.25rem;
   }
   .lines-head {
     display: flex;
     flex-wrap: wrap;
-    align-items: baseline;
+    align-items: flex-start;
     justify-content: space-between;
     gap: 0.75rem;
   }
@@ -125,49 +343,64 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     align-items: center;
     gap: 0.5rem;
   }
-  .lines {
+  .batch-bar:not([hidden]) {
+    margin-top: 0.75rem;
+    padding: 0.65rem 0.9rem;
+    border: 1px solid var(--accent-line);
+    background: var(--accent-soft);
+    border-radius: var(--radius-small);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
+  }
+  .lines,
+  .rules-list {
     list-style: none;
     margin: 0.75rem 0 0;
     padding: 0;
   }
-  .line {
-    border-top: 1px solid var(--border, rgba(127, 127, 127, 0.25));
+
+  /* Dynamiske rader laget med document.createElement må forankres med :global(). */
+  #lines :global(.line) {
+    border-top: 1px solid var(--border);
     padding: 0.85rem 0;
   }
-  .line-top {
+  #lines :global(.line-top) {
     display: flex;
     flex-wrap: wrap;
     justify-content: space-between;
     gap: 0.5rem 1rem;
   }
-  .line-what {
+  #lines :global(.line-what) {
     min-width: 0;
     overflow-wrap: anywhere;
   }
-  .line-amount {
+  #lines :global(.line-amount) {
     font-variant-numeric: tabular-nums;
     font-weight: 600;
     white-space: nowrap;
   }
-  .line-meta {
+  #lines :global(.line-meta) {
     font-size: 0.88rem;
   }
-  .match {
+  #lines :global(.match) {
     margin-top: 0.5rem;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 0.5rem 1rem;
   }
-  .warning {
+  #lines :global(.warning) {
     color: var(--negative);
   }
-  .suggestions {
+  #lines :global(.suggestions) {
     list-style: none;
     margin: 0.5rem 0 0;
     padding: 0;
   }
-  .suggestion {
+  #lines :global(.suggestion) {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -175,18 +408,265 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     gap: 0.4rem 1rem;
     padding: 0.4rem 0;
   }
-  .suggestion-reasons {
+  #lines :global(.suggestion-reasons) {
     font-size: 0.85rem;
   }
-  .create-form {
-    margin-top: 0.5rem;
+  #lines :global(.rule-proposal) {
+    margin-top: 0.55rem;
+    padding: 0.55rem 0.75rem;
+    border: 1px solid var(--accent-line);
+    background: var(--accent-soft);
+    border-radius: var(--radius-small);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
+  }
+  #lines :global(.rule-badge) {
+    display: inline-block;
+    font-size: 0.75rem;
+    font-weight: 600;
+    padding: 0.1rem 0.45rem;
+    border-radius: var(--radius-pill);
+    background: var(--surface);
+    border: 1px solid var(--accent-line);
+    margin-right: 0.45rem;
+  }
+  #lines :global(.line-actions) {
+    margin-top: 0.55rem;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+  }
+  #lines :global(.create-form:not([hidden])) {
+    margin-top: 0.65rem;
+    padding: 0.75rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--bg-tint);
+    display: grid;
+    gap: 0.55rem;
+    max-width: 36rem;
+  }
+
+  /* Bankregler-panel */
+  .rule-form:not([hidden]) {
+    margin-top: 0.9rem;
+    padding: 1rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--bg-tint);
+    display: grid;
+    gap: 0.8rem;
+  }
+  .rule-form-title {
+    margin: 0;
+    font-size: 1.05rem;
+  }
+  .rule-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+    gap: 0.75rem;
+  }
+  .check-field {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.94rem;
+  }
+  .form-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+  #rules-list :global(.rule-row) {
+    border-top: 1px solid var(--border);
+    padding: 0.75rem 0;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 0.5rem 1rem;
+  }
+  #rules-list :global(.rule-row-paused) {
+    opacity: 0.65;
+  }
+  #rules-list :global(.rule-head) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem;
+  }
+  #rules-list :global(.rule-pill) {
+    font-size: 0.76rem;
+    padding: 0.1rem 0.5rem;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--border);
+    color: var(--muted);
+  }
+  #rules-list :global(.rule-pill-active) {
+    border-color: var(--accent-line);
+    background: var(--accent-soft);
+    color: var(--fg-strong);
+  }
+  #rules-list :global(.rule-meta) {
+    margin-top: 0.25rem;
+    font-size: 0.88rem;
+  }
+  #rules-list :global(.rule-buttons) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+  }
+
+  /* Dialoger for 1-til-mange og sammensatt bilag */
+  .bank-dialog {
+    width: min(44rem, calc(100vw - 2rem));
+    max-height: calc(100vh - 2rem);
+    padding: 1.35rem 1.45rem 1.45rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+    color: inherit;
+    overflow-y: auto;
+    box-shadow: var(--shadow-lifted);
+  }
+  .bank-dialog-wide {
+    width: min(56rem, calc(100vw - 2rem));
+  }
+  .bank-dialog::backdrop {
+    background: rgb(0 0 0 / 0.45);
+  }
+  .dialog-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-bottom: 0.6rem;
+  }
+  .dialog-head h3 {
+    margin: 0;
+  }
+  .dialog-sub {
+    margin: 0.2rem 0 0;
+    font-size: 0.9rem;
+  }
+  .dialog-hint {
+    margin: 0 0 0.85rem;
+  }
+  .dialog-close {
+    flex: none;
+    border: 0;
+    background: none;
+    color: var(--muted);
+    font-size: 1.5rem;
+    line-height: 1;
+    cursor: pointer;
+  }
+  .mode-switch:not([hidden]) {
+    margin-bottom: 0.75rem;
+  }
+  .alloc-list {
     display: grid;
     gap: 0.5rem;
-    max-width: 34rem;
+    margin: 0.75rem 0;
+  }
+  #multi-match-list :global(.alloc-row) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) 9.5rem;
+    align-items: center;
+    gap: 0.5rem 0.75rem;
+    padding: 0.6rem 0.75rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+  }
+  #multi-match-list :global(.alloc-row-selected) {
+    border-color: var(--accent-line);
+    background: var(--accent-soft);
+  }
+  #multi-match-list :global(.alloc-info) {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  #multi-match-list :global(.alloc-meta) {
+    font-size: 0.85rem;
+  }
+  #multi-match-list :global(.alloc-amount) {
+    width: 100%;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+  .comp-rows {
+    display: grid;
+    gap: 0.65rem;
+    margin: 0.85rem 0;
+  }
+  #composite-rows :global(.comp-row) {
+    padding: 0.75rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--bg-tint);
+    display: grid;
+    gap: 0.6rem;
+  }
+  #composite-rows :global(.comp-row-grid) {
+    display: grid;
+    grid-template-columns: minmax(13rem, 2fr) minmax(8rem, 1fr) minmax(11rem, 1.5fr);
+    gap: 0.6rem;
+  }
+  #composite-rows :global(.comp-row-foot) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 0.6rem;
+  }
+  #composite-rows :global(.comp-desc-field) {
+    flex: 1 1 14rem;
+  }
+  .comp-add-row {
+    margin-bottom: 0.75rem;
+  }
+  .tally-bar:not([hidden]) {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0.5rem 1.25rem;
+    padding: 0.7rem 0.9rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--bg-tint);
+    margin: 0.75rem 0;
+    font-variant-numeric: tabular-nums;
+  }
+  .tally-ok {
+    color: var(--positive);
+  }
+  .tally-err {
+    color: var(--negative);
+  }
+  .dialog-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0.5rem;
+    margin-top: 1rem;
   }
   .num {
     text-align: right;
     font-variant-numeric: tabular-nums;
+  }
+  @media (max-width: 640px) {
+    #multi-match-list :global(.alloc-row) {
+      grid-template-columns: auto minmax(0, 1fr);
+    }
+    #multi-match-list :global(.alloc-amount) {
+      grid-column: 1 / -1;
+    }
+    #composite-rows :global(.comp-row-grid) {
+      grid-template-columns: 1fr;
+    }
   }
 </style>
 
@@ -194,33 +674,70 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   import {
     ApiError,
     UNKNOWN_STATEMENT_ACCOUNT,
+    applyBankRuleToLine,
+    applyBankRulesBatch,
     bankStatementFileUrl,
     confirmBankMatch,
+    createBankRule,
+    createCompositeFromBankLine,
     createFromBankLine,
-    getCatalogue,
+    deleteBankRule,
+    getCompanyCatalogue,
     importBankStatement,
+    installStarterBankRules,
     listBankLines,
+    listBankRules,
     listBankStatements,
+    listDimensions,
+    listFaktura,
+    listParties,
+    listSupplierInvoices,
     removeBankMatch,
     settleInvoiceFromBankLine,
+    settleMultipleInvoicesFromBankLine,
     settleSupplierInvoiceFromBankLine,
+    updateBankRule,
     type BankLine,
     type BankLineFilter,
+    type BankRule,
+    type BankRuleDirection,
     type BankStatement,
-    type Catalogue,
+    type CashFlowType,
     type Company,
+    type CompanyCatalogue,
+    type CompositeFromBankLineItemPayload,
+    type Dimension,
+    type Faktura,
+    type Party,
+    type SupplierInvoice,
   } from '../lib/api';
+  import {
+    fromOre,
+    ruleCriteriaParts,
+    suggestAllocation,
+    summariseAllocations,
+    summariseComposite,
+    toOre,
+    validateRuleDraft,
+  } from '../lib/bank-rules';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
   import { isoDate, kontonummer, kroner, orgnummer } from '../lib/format';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
+  import { fillTaxSelect, narrowTaxSelect } from '../lib/taxcodes';
 
   const pageStatus = el<HTMLParagraphElement>('#page-status');
   const linesStatus = el<HTMLParagraphElement>('#lines-status');
+  const rulesStatus = el<HTMLParagraphElement>('#rules-status');
+  const ruleFormStatus = el<HTMLParagraphElement>('#rule-form-status');
   const filter = el<HTMLSelectElement>('#filter');
 
   let company: Company;
-  let catalogue: Catalogue | null = null;
+  let catalogue: CompanyCatalogue | null = null;
+  let parties: Party[] = [];
+  let dimensions: Dimension[] = [];
+  let currentLines: BankLine[] = [];
+  let editingRuleId: number | null = null;
 
   // Spurt der det tegnes, aldri tatt vare på: selskapet på skjermen kan flytte seg.
   const mayWrite = (): boolean => canInCompany(company, 'ledger:write');
@@ -244,6 +761,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     return (line.direction === 'ut' ? '−' : '+') + kroner(line.amount);
   }
 
+  function signedFromDecimal(decimalStr: string): string {
+    if (decimalStr.startsWith('-')) return '−' + kroner(decimalStr.slice(1));
+    return (decimalStr === '0.00' ? '' : '+') + kroner(decimalStr);
+  }
+
   function describe(line: BankLine): string {
     return line.counterparty_name ?? line.remittance ?? line.additional_info ?? 'Uten tekst fra banken';
   }
@@ -255,6 +777,101 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       .join(' – ')
       .slice(0, 255);
   }
+
+  function findEntryType(code: string): CashFlowType | undefined {
+    return catalogue?.types.find((entry) => entry.code === code);
+  }
+
+  function populatePartySelect(select: HTMLSelectElement, emptyLabel: string): void {
+    select.replaceChildren();
+    const none = node('option', emptyLabel);
+    none.value = '';
+    select.append(none);
+    for (const party of parties) {
+      const role = party.party_type === 'kunde' ? 'kunde' : 'leverandør';
+      const opt = node('option', `${party.name} (${role})`);
+      opt.value = String(party.id);
+      select.append(opt);
+    }
+  }
+
+  function populateTaxSelectWithDefault(select: HTMLSelectElement, defaultLabel: string): void {
+    fillTaxSelect(select, catalogue?.tax_codes ?? []);
+    const fallback = node('option', defaultLabel);
+    fallback.value = '';
+    select.prepend(fallback);
+    select.value = '';
+  }
+
+  function populateGroupedTypeSelect(select: HTMLSelectElement, directionFilter: BankRuleDirection): void {
+    select.replaceChildren();
+    const types = catalogue?.types ?? [];
+    if (directionFilter !== 'begge') {
+      for (const entry of types) {
+        if (entry.direction !== directionFilter) continue;
+        const opt = node('option', entry.label);
+        opt.value = entry.code;
+        select.append(opt);
+      }
+      return;
+    }
+    const groups: { dir: 'inn' | 'ut'; label: string }[] = [
+      { dir: 'inn', label: 'Inn på konto (inntekt og innbetaling)' },
+      { dir: 'ut', label: 'Ut fra konto (kostnad og trekk)' },
+    ];
+    for (const group of groups) {
+      const matches = types.filter((entry) => entry.direction === group.dir);
+      if (matches.length === 0) continue;
+      const optgroup = node('optgroup');
+      optgroup.label = group.label;
+      for (const entry of matches) {
+        const opt = node('option', entry.label);
+        opt.value = entry.code;
+        optgroup.append(opt);
+      }
+      select.append(optgroup);
+    }
+  }
+
+  function activeDimensions(): Dimension[] {
+    return dimensions.filter(
+      (dim) => dim.is_active && dim.values.some((val) => val.is_active),
+    );
+  }
+
+  function renderDimensionPickers(container: HTMLElement, selectedIds: readonly number[]): void {
+    container.replaceChildren();
+    const active = activeDimensions();
+    show(container, active.length > 0);
+    const chosen = new Set(selectedIds);
+    for (const dim of active) {
+      const label = node('label', undefined, 'field');
+      const select = node('select');
+      select.dataset.dimensionId = String(dim.id);
+      const none = node('option', dim.without_label || 'Ingen');
+      none.value = '';
+      select.append(none);
+      for (const val of dim.values) {
+        if (!val.is_active) continue;
+        const opt = node('option', `${val.value} – ${val.description}`);
+        opt.value = String(val.id);
+        if (chosen.has(val.id)) opt.selected = true;
+        select.append(opt);
+      }
+      label.append(node('span', `${dim.description} (valgfritt)`), select);
+      container.append(label);
+    }
+  }
+
+  function readDimensionPickers(container: HTMLElement): number[] {
+    const ids: number[] = [];
+    for (const select of container.querySelectorAll<HTMLSelectElement>('select[data-dimension-id]')) {
+      if (select.value !== '') ids.push(Number(select.value));
+    }
+    return ids;
+  }
+
+  // --- Avstemming, forslag og bokføring per banklinje ---------------------------------
 
   function matchedRow(line: BankLine): HTMLElement {
     const row = node('div', undefined, 'match');
@@ -314,10 +931,68 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     return list;
   }
 
-  function createForm(line: BankLine): HTMLElement {
+  function ruleSuggestionRow(line: BankLine): HTMLElement | null {
+    const suggestion = line.rule_suggestion;
+    if (suggestion === null) return null;
+    const box = node('div', undefined, 'rule-proposal');
+    const info = node('div');
+    const head = node('div');
+    head.append(
+      node('span', 'Regelforslag', 'rule-badge'),
+      node('strong', suggestion.rule_name),
+      document.createTextNode(` · ${suggestion.type_label}`),
+    );
+    const details = [`«${suggestion.description}»`];
+    if (suggestion.tax_code) details.push(`mva-kode ${suggestion.tax_code}`);
+    if (suggestion.party_name) details.push(suggestion.party_name);
+    info.append(head, node('div', details.join(' · '), 'muted suggestion-reasons'));
+    box.append(info);
+
+    if (mayWrite()) {
+      const apply = node('button', 'Bokfør forslag', 'btn btn-primary btn-small');
+      apply.type = 'button';
+      apply.addEventListener('click', () => {
+        const confirmed = window.confirm(
+          `Bokføre ${signed(line)} fra ${isoDate(line.booking_date)} etter regelen «${suggestion.rule_name}»?\n\n` +
+            `Kategori: ${suggestion.type_label}\n` +
+            `Beskrivelse: ${suggestion.description}\n\n` +
+            'Det føres et bilag på bankens dato og beløp, og linjen blir avstemt mot det.',
+        );
+        if (!confirmed) return;
+        apply.disabled = true;
+        applyBankRuleToLine(company.id, line.id, { rule_id: suggestion.rule_id })
+          .then(() => refreshLines())
+          .catch((error: unknown) => {
+            apply.disabled = false;
+            setStatus(linesStatus, message(error, 'Vi fikk ikke bokført forslaget.'));
+          });
+      });
+      box.append(apply);
+    }
+    return box;
+  }
+
+  function createActionControls(line: BankLine): HTMLElement {
     const wrapper = node('div');
+    const actions = node('div', undefined, 'line-actions');
+
     const open = node('button', 'Før som nytt bilag', 'btn btn-ghost btn-small');
     open.type = 'button';
+
+    const multi = node('button', 'Fordel på flere fakturaer', 'btn btn-ghost btn-small');
+    multi.type = 'button';
+    multi.addEventListener('click', () => {
+      void openMultiMatchDialog(line);
+    });
+
+    const composite = node('button', 'Del opp i sammensatt bilag', 'btn btn-ghost btn-small');
+    composite.type = 'button';
+    composite.addEventListener('click', () => {
+      openCompositeDialog(line);
+    });
+
+    actions.append(open, multi, composite);
+
     const form = node('form', undefined, 'create-form');
     form.noValidate = true;
     form.hidden = true;
@@ -377,7 +1052,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           setStatus(status, message(error, 'Vi fikk ikke ført bilaget.'));
         });
     });
-    wrapper.append(open, form);
+
+    wrapper.append(actions, form);
     return wrapper;
   }
 
@@ -393,8 +1069,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       case 'delvis_betalt':
         return `${which} Den er delvis betalt, og det står ${kroner(invoice.outstanding)} igjen.`;
       case 'betalt':
-        // Typisk registrert for hånd på fakturaen før kontoutskriften kom: da er
-        // bilaget allerede der, og linjen skal avstemmes mot det, ikke føres på nytt.
         return `${which} Den er betalt fra før. Er det denne innbetalingen, bekrefter du bilaget den ble ført på.`;
       case 'kreditert':
         return `${which} Den er kreditert, så kunden skylder ingenting på den.`;
@@ -403,14 +1077,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     }
   }
 
-  /**
-   * «Før som innbetaling på faktura»: linjen ført som kundens betaling.
-   *
-   * Bare for penger inn til en faktura som fortsatt skyldes. Om beløpet går
-   * opp i det som står igjen, avgjør serveren med Decimal, ikke siden med et
-   * flyttall; en linje som betaler mer enn det som står igjen, avvises med
-   * grunnen og blir stående uavstemt.
-   */
   function invoiceSettle(line: BankLine): HTMLElement | null {
     const invoice = line.invoice;
     if (invoice === null || line.direction !== 'inn' || !mayWrite()) return null;
@@ -439,7 +1105,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     return row;
   }
 
-  /** Foreslåtte ubetalte leverandørfakturaer som kan gjøres opp direkte fra en utbetalingslinje. */
   function supplierInvoiceSuggestionList(line: BankLine): HTMLElement | null {
     if (line.direction !== 'ut' || line.supplier_invoice_suggestions.length === 0) return null;
     const list = node('ul', undefined, 'suggestions');
@@ -492,6 +1157,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const meta = [isoDate(line.booking_date)];
     if (line.remittance && line.counterparty_name) meta.push(line.remittance);
     if (line.kid) meta.push(`KID ${line.kid}`);
+    if (line.additional_info && line.additional_info !== describe(line)) {
+      meta.push(line.additional_info);
+    }
     what.append(node('div', meta.join(' · '), 'muted line-meta'));
     if (line.invoice !== null) what.append(node('div', invoiceNote(line), 'muted line-meta'));
     const amount = node('span', signed(line), `line-amount ${line.direction === 'inn' ? 'amount-in' : 'amount-out'}`);
@@ -508,19 +1176,85 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     if (supplierSuggestions !== null) item.append(supplierSuggestions);
     if (line.suggestions.length > 0) {
       item.append(suggestionList(line));
-    } else if (supplierSuggestions === null && invoice === null) {
+    }
+    const ruleProposal = ruleSuggestionRow(line);
+    if (ruleProposal !== null) item.append(ruleProposal);
+    if (
+      line.suggestions.length === 0 &&
+      supplierSuggestions === null &&
+      invoice === null &&
+      ruleProposal === null
+    ) {
       item.append(node('p', 'Ingen ført betaling har samme beløp i nærheten av datoen.', 'muted line-meta'));
     }
-    if (mayWrite()) item.append(createForm(line));
+    if (mayWrite()) item.append(createActionControls(line));
     return item;
   }
+
+  function updateBatchRulesBar(): void {
+    const proposed = currentLines.filter(
+      (line) => line.voucher_id === null && line.rule_suggestion !== null,
+    );
+    const bar = el('#batch-rules-bar');
+    if (!mayWrite() || proposed.length === 0) {
+      show(bar, false);
+      return;
+    }
+    el('#batch-rules-summary').textContent =
+      proposed.length === 1
+        ? '1 uavstemt linje har regelforslag klar til bekreftelse.'
+        : `${proposed.length} uavstemte linjer har regelforslag klare til bekreftelse.`;
+    show(bar, true);
+  }
+
+  el<HTMLButtonElement>('#batch-rules-submit').addEventListener('click', () => {
+    const proposed = currentLines.filter(
+      (line): line is BankLine & { rule_suggestion: NonNullable<BankLine['rule_suggestion']> } =>
+        line.voucher_id === null && line.rule_suggestion !== null,
+    );
+    if (proposed.length === 0) return;
+    const preview = proposed
+      .slice(0, 8)
+      .map(
+        (line) =>
+          `• ${isoDate(line.booking_date)} ${signed(line)}: ${line.rule_suggestion.type_label} (${line.rule_suggestion.rule_name})`,
+      )
+      .join('\n');
+    const extra = proposed.length > 8 ? `\n… og ${proposed.length - 8} flere.` : '';
+    const confirmed = window.confirm(
+      `Bokføre ${proposed.length} banklinjer etter regelforslagene?\n\n` +
+        `${preview}${extra}\n\n` +
+        'Hver linje føres som eget bilag på bankens dato og beløp, og avstemmes automatisk. ' +
+        'Hvis en linje feiler, avbrytes hele gruppen.',
+    );
+    if (!confirmed) return;
+    const btn = el<HTMLButtonElement>('#batch-rules-submit');
+    btn.disabled = true;
+    setStatus(linesStatus, '');
+    applyBankRulesBatch(
+      company.id,
+      proposed.map((line) => ({ line_id: line.id, rule_id: line.rule_suggestion.rule_id })),
+    )
+      .then(async (posted) => {
+        setStatus(linesStatus, `Bokførte ${posted.length} banklinjer etter bankreglene.`, 'ok');
+        await refreshLines();
+      })
+      .catch((error: unknown) => {
+        setStatus(linesStatus, message(error, 'Vi fikk ikke bokført forslagene.'));
+      })
+      .finally(() => {
+        btn.disabled = false;
+      });
+  });
 
   async function refreshLines(): Promise<void> {
     setStatus(linesStatus, '');
     const chosen = filter.value as BankLineFilter;
     try {
       const lines = await listBankLines(company.id, chosen);
+      currentLines = lines;
       el('#lines').replaceChildren(...lines.map(lineItem));
+      updateBatchRulesBar();
       const empty = el<HTMLParagraphElement>('#lines-empty');
       empty.textContent =
         chosen === 'uavstemt'
@@ -531,6 +1265,682 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       setStatus(linesStatus, message(error, 'Vi fikk ikke hentet bevegelsene.'));
     }
   }
+
+  // --- Bankregler (opprett, rediger, slett, standardregler) ---------------------------
+
+  const ruleForm = el<HTMLFormElement>('#rule-form');
+  const ruleDirectionEl = el<HTMLSelectElement>('#rule-direction');
+  const ruleTypeEl = el<HTMLSelectElement>('#rule-type');
+  const ruleTaxEl = el<HTMLSelectElement>('#rule-tax-code');
+  const rulePartyEl = el<HTMLSelectElement>('#rule-party');
+  const ruleDimsEl = el<HTMLDivElement>('#rule-dimensions');
+
+  function syncRuleTypeAndTax(keepType?: string, keepTax?: string): void {
+    const dir = ruleDirectionEl.value as BankRuleDirection;
+    const currentType = keepType ?? ruleTypeEl.value;
+    populateGroupedTypeSelect(ruleTypeEl, dir);
+    if (currentType && Array.from(ruleTypeEl.options).some((opt) => opt.value === currentType)) {
+      ruleTypeEl.value = currentType;
+    }
+    const entry = findEntryType(ruleTypeEl.value);
+    narrowTaxSelect(ruleTaxEl, entry?.books_as ?? null);
+    if (keepTax !== undefined) {
+      ruleTaxEl.value = keepTax;
+    }
+  }
+
+  ruleDirectionEl.addEventListener('change', () => syncRuleTypeAndTax());
+  ruleTypeEl.addEventListener('change', () => {
+    const entry = findEntryType(ruleTypeEl.value);
+    narrowTaxSelect(ruleTaxEl, entry?.books_as ?? null);
+  });
+
+  function openRuleForm(rule: BankRule | null): void {
+    editingRuleId = rule?.id ?? null;
+    setStatus(ruleFormStatus, '');
+    el('#rule-form-title').textContent = rule === null ? 'Ny bankregel' : `Rediger «${rule.name}»`;
+    el('#rule-submit').textContent = rule === null ? 'Lagre bankregel' : 'Oppdater bankregel';
+
+    el<HTMLInputElement>('#rule-name').value = rule?.name ?? '';
+    el<HTMLInputElement>('#rule-priority').value = String(rule?.priority ?? 100);
+    ruleDirectionEl.value = rule?.direction ?? 'ut';
+    populateTaxSelectWithDefault(ruleTaxEl, 'Standard for kategorien');
+    populatePartySelect(rulePartyEl, 'Ingen fast motpart');
+    syncRuleTypeAndTax(rule?.type_code, rule?.tax_code ?? '');
+    el<HTMLInputElement>('#rule-match-text').value = rule?.match_text ?? '';
+    el<HTMLInputElement>('#rule-match-counterparty').value = rule?.match_counterparty ?? '';
+    el<HTMLInputElement>('#rule-min-amount').value =
+      rule?.min_amount !== null && rule?.min_amount !== undefined ? rule.min_amount.replace('.', ',') : '';
+    el<HTMLInputElement>('#rule-max-amount').value =
+      rule?.max_amount !== null && rule?.max_amount !== undefined ? rule.max_amount.replace('.', ',') : '';
+    rulePartyEl.value = rule?.party_id !== null && rule?.party_id !== undefined ? String(rule.party_id) : '';
+    el<HTMLInputElement>('#rule-desc-template').value = rule?.description_template ?? '';
+    el<HTMLInputElement>('#rule-active').checked = rule?.active ?? true;
+    renderDimensionPickers(ruleDimsEl, rule?.dimension_value_ids ?? []);
+
+    show(ruleForm, true);
+    el<HTMLInputElement>('#rule-name').focus();
+  }
+
+  function closeRuleForm(): void {
+    editingRuleId = null;
+    show(ruleForm, false);
+    setStatus(ruleFormStatus, '');
+  }
+
+  el<HTMLButtonElement>('#rules-new-btn').addEventListener('click', () => {
+    if (!ruleForm.hidden && editingRuleId === null) {
+      closeRuleForm();
+    } else {
+      openRuleForm(null);
+    }
+  });
+
+  el<HTMLButtonElement>('#rule-cancel').addEventListener('click', () => closeRuleForm());
+
+  el<HTMLButtonElement>('#rules-starter-btn').addEventListener('click', () => {
+    const btn = el<HTMLButtonElement>('#rules-starter-btn');
+    btn.disabled = true;
+    setStatus(rulesStatus, '');
+    installStarterBankRules(company.id)
+      .then(async (result) => {
+        const createdCount = result.created.length;
+        const msg =
+          createdCount === 0
+            ? 'Alle standardreglene finnes allerede for dette selskapet.'
+            : `La til ${createdCount} standardregler` +
+              (result.skipped > 0 ? ` (${result.skipped} fantes fra før).` : '.');
+        setStatus(rulesStatus, msg, 'ok');
+        await Promise.all([refreshRules(), refreshLines()]);
+      })
+      .catch((error: unknown) => {
+        setStatus(rulesStatus, message(error, 'Vi fikk ikke lagt til standardreglene.'));
+      })
+      .finally(() => {
+        btn.disabled = false;
+      });
+  });
+
+  ruleForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    setStatus(ruleFormStatus, '');
+    const name = el<HTMLInputElement>('#rule-name').value.trim();
+    const priority = Number.parseInt(el<HTMLInputElement>('#rule-priority').value, 10);
+    const direction = ruleDirectionEl.value as BankRuleDirection;
+    const typeCode = ruleTypeEl.value;
+    const matchText = el<HTMLInputElement>('#rule-match-text').value.trim();
+    const matchCounterparty = el<HTMLInputElement>('#rule-match-counterparty').value.trim();
+    const minRaw = el<HTMLInputElement>('#rule-min-amount').value;
+    const maxRaw = el<HTMLInputElement>('#rule-max-amount').value;
+    const taxCode = ruleTaxEl.value || null;
+    const partyId = rulePartyEl.value === '' ? null : Number(rulePartyEl.value);
+    const descTemplate = el<HTMLInputElement>('#rule-desc-template').value.trim() || null;
+    const active = el<HTMLInputElement>('#rule-active').checked;
+    const dimensionValueIds = readDimensionPickers(ruleDimsEl);
+
+    if (!Number.isInteger(priority) || priority < 0 || priority > 10000) {
+      setStatus(ruleFormStatus, 'Prioritet må være et heltall mellom 0 og 10 000.');
+      return;
+    }
+
+    const entry = findEntryType(typeCode);
+    const check = validateRuleDraft({
+      name,
+      matchText,
+      matchCounterparty,
+      minAmount: minRaw,
+      maxAmount: maxRaw,
+      typeCode,
+      typeDirection: entry?.direction ?? null,
+      ruleDirection: direction,
+    });
+    if (check.error !== null) {
+      setStatus(ruleFormStatus, check.error);
+      return;
+    }
+
+    const payload = {
+      name,
+      priority,
+      direction,
+      match_text: matchText || null,
+      match_counterparty: matchCounterparty || null,
+      min_amount: check.minAmount,
+      max_amount: check.maxAmount,
+      type_code: typeCode,
+      tax_code: taxCode,
+      party_id: partyId,
+      dimension_value_ids: dimensionValueIds,
+      description_template: descTemplate,
+      active,
+    };
+
+    const submit = el<HTMLButtonElement>('#rule-submit');
+    submit.disabled = true;
+    const saving =
+      editingRuleId === null
+        ? createBankRule(company.id, payload)
+        : updateBankRule(company.id, editingRuleId, payload);
+
+    saving
+      .then(async (saved) => {
+        const verb = editingRuleId === null ? 'Opprettet' : 'Oppdaterte';
+        closeRuleForm();
+        setStatus(rulesStatus, `${verb} bankregelen «${saved.name}».`, 'ok');
+        await Promise.all([refreshRules(), refreshLines()]);
+      })
+      .catch((error: unknown) => {
+        setStatus(ruleFormStatus, message(error, 'Vi fikk ikke lagret bankregelen.'));
+      })
+      .finally(() => {
+        submit.disabled = false;
+      });
+  });
+
+  function ruleRow(rule: BankRule): HTMLLIElement {
+    const item = node('li', undefined, `rule-row${rule.active ? '' : ' rule-row-paused'}`);
+    const body = node('div');
+    const head = node('div', undefined, 'rule-head');
+    head.append(
+      node('strong', rule.name),
+      node('span', `Prioritet ${rule.priority}`, 'rule-pill'),
+      node(
+        'span',
+        rule.active ? 'Aktiv' : 'Pauset',
+        `rule-pill${rule.active ? ' rule-pill-active' : ''}`,
+      ),
+    );
+    const criteria = ruleCriteriaParts(rule, kroner).join(' · ');
+    const targetParts = [`Foreslår: ${rule.type_label ?? rule.type_code}`];
+    if (rule.tax_code) targetParts.push(`mva-kode ${rule.tax_code}`);
+    if (rule.party_name) targetParts.push(rule.party_name);
+    if (rule.description_template) targetParts.push(`mal «${rule.description_template}»`);
+    body.append(
+      head,
+      node('div', criteria, 'muted rule-meta'),
+      node('div', targetParts.join(' · '), 'rule-meta'),
+    );
+    item.append(body);
+
+    if (mayWrite()) {
+      const buttons = node('div', undefined, 'rule-buttons');
+
+      const edit = node('button', 'Rediger', 'btn btn-ghost btn-small');
+      edit.type = 'button';
+      edit.addEventListener('click', () => openRuleForm(rule));
+
+      const toggle = node('button', rule.active ? 'Paus' : 'Aktiver', 'btn btn-ghost btn-small');
+      toggle.type = 'button';
+      toggle.addEventListener('click', () => {
+        toggle.disabled = true;
+        updateBankRule(company.id, rule.id, { active: !rule.active })
+          .then(() => Promise.all([refreshRules(), refreshLines()]))
+          .catch((error: unknown) => {
+            toggle.disabled = false;
+            setStatus(rulesStatus, message(error, 'Vi fikk ikke endret bankregelen.'));
+          });
+      });
+
+      const del = node('button', 'Slett', 'btn btn-ghost btn-small');
+      del.type = 'button';
+      del.addEventListener('click', () => {
+        const confirmed = window.confirm(
+          `Slette bankregelen «${rule.name}»?\n\n` +
+            'Bilag som allerede er ført fra denne regelen, blir ikke påvirket.',
+        );
+        if (!confirmed) return;
+        del.disabled = true;
+        deleteBankRule(company.id, rule.id)
+          .then(async () => {
+            if (editingRuleId === rule.id) closeRuleForm();
+            await Promise.all([refreshRules(), refreshLines()]);
+          })
+          .catch((error: unknown) => {
+            del.disabled = false;
+            setStatus(rulesStatus, message(error, 'Vi fikk ikke slettet bankregelen.'));
+          });
+      });
+
+      buttons.append(edit, toggle, del);
+      item.append(buttons);
+    }
+    return item;
+  }
+
+  async function refreshRules(): Promise<void> {
+    try {
+      const rules = await listBankRules(company.id);
+      el('#rules-list').replaceChildren(...rules.map(ruleRow));
+      show(el('#rules-empty'), rules.length === 0);
+    } catch (error: unknown) {
+      setStatus(rulesStatus, message(error, 'Vi fikk ikke hentet bankreglene.'));
+    }
+  }
+
+  // --- Dialog 1: Fordel en banklinje på flere fakturaer --------------------------------
+
+  const multiDialog = el<HTMLDialogElement>('#multi-match-dialog');
+  const multiListEl = el<HTMLDivElement>('#multi-match-list');
+  const multiModeWrap = el<HTMLDivElement>('#multi-match-mode-wrap');
+  const multiModeSelect = el<HTMLSelectElement>('#multi-match-mode');
+  const multiStatus = el<HTMLParagraphElement>('#multi-match-status');
+  const multiSubmitBtn = el<HTMLButtonElement>('#multi-match-submit');
+
+  interface MultiMatchCandidate {
+    id: number;
+    label: string;
+    meta: string;
+    outstanding: string;
+  }
+
+  let multiLine: BankLine | null = null;
+  let multiCustomerCandidates: MultiMatchCandidate[] = [];
+  let multiSupplierCandidates: MultiMatchCandidate[] = [];
+
+  function activeMultiMode(): 'customer' | 'supplier' {
+    if (multiLine?.direction === 'ut') return 'supplier';
+    return multiModeSelect.value === 'supplier' ? 'supplier' : 'customer';
+  }
+
+  function activeMultiCandidates(): MultiMatchCandidate[] {
+    return activeMultiMode() === 'customer' ? multiCustomerCandidates : multiSupplierCandidates;
+  }
+
+  function updateMultiTally(): void {
+    if (multiLine === null) return;
+    const selectedRows: { amount: string; outstanding: string }[] = [];
+    for (const row of multiListEl.querySelectorAll<HTMLElement>('.alloc-row')) {
+      const cb = row.querySelector<HTMLInputElement>('input[type="checkbox"]');
+      const input = row.querySelector<HTMLInputElement>('input.alloc-amount');
+      if (!cb || !input) continue;
+      row.classList.toggle('alloc-row-selected', cb.checked);
+      input.disabled = !cb.checked;
+      if (cb.checked) {
+        selectedRows.push({ amount: input.value, outstanding: row.dataset.outstanding ?? '0' });
+      }
+    }
+    const summary = summariseAllocations(multiLine.amount, selectedRows);
+    el('#multi-target').textContent = kroner(multiLine.amount);
+    el('#multi-allocated').textContent = kroner(summary.allocatedDecimal);
+    const remEl = el('#multi-remaining');
+    remEl.textContent = signedFromDecimal(summary.remainingDecimal);
+    remEl.classList.toggle('tally-ok', summary.isExact);
+    remEl.classList.toggle('tally-err', !summary.isExact && selectedRows.length > 0);
+    multiSubmitBtn.disabled = !summary.isExact;
+    if (summary.overOutstandingCount > 0) {
+      setStatus(multiStatus, 'Ett eller flere beløp er høyere enn utestående på fakturaen.');
+    } else if (multiStatus.textContent === 'Ett eller flere beløp er høyere enn utestående på fakturaen.') {
+      setStatus(multiStatus, '');
+    }
+  }
+
+  function renderMultiCandidates(): void {
+    const candidates = activeMultiCandidates();
+    multiListEl.replaceChildren();
+    const emptyEl = el<HTMLParagraphElement>('#multi-match-empty');
+    if (candidates.length === 0) {
+      emptyEl.textContent =
+        activeMultiMode() === 'customer'
+          ? 'Ingen ubetalte kundefakturaer å fordele på.'
+          : multiLine?.direction === 'inn'
+            ? 'Ingen åpne leverandørkreditnotaer å fordele på.'
+            : 'Ingen ubetalte leverandørfakturaer å fordele på.';
+      show(emptyEl, true);
+      show(el('#multi-match-tally'), false);
+      show(el('#multi-match-desc-wrap'), false);
+      multiSubmitBtn.disabled = true;
+      return;
+    }
+
+    show(emptyEl, false);
+    show(el('#multi-match-tally'), true);
+    show(el('#multi-match-desc-wrap'), true);
+
+    for (const candidate of candidates) {
+      const row = node('div', undefined, 'alloc-row');
+      row.dataset.id = String(candidate.id);
+      row.dataset.outstanding = candidate.outstanding;
+
+      const cb = node('input');
+      cb.type = 'checkbox';
+      cb.ariaLabel = candidate.label;
+
+      const info = node('div', undefined, 'alloc-info');
+      info.append(
+        node('div', candidate.label),
+        node('div', candidate.meta, 'muted alloc-meta'),
+      );
+
+      const amount = node('input', undefined, 'alloc-amount');
+      amount.type = 'text';
+      amount.inputMode = 'decimal';
+      amount.placeholder = '0,00';
+      amount.disabled = true;
+
+      cb.addEventListener('change', () => {
+        if (cb.checked && amount.value.trim() === '' && multiLine !== null) {
+          const currentRows: { amount: string; outstanding: string }[] = [];
+          for (const other of multiListEl.querySelectorAll<HTMLElement>('.alloc-row')) {
+            if (other === row) continue;
+            const ocb = other.querySelector<HTMLInputElement>('input[type="checkbox"]');
+            const oin = other.querySelector<HTMLInputElement>('input.alloc-amount');
+            if (ocb?.checked && oin) {
+              currentRows.push({ amount: oin.value, outstanding: other.dataset.outstanding ?? '0' });
+            }
+          }
+          const currentSummary = summariseAllocations(multiLine.amount, currentRows);
+          amount.value = suggestAllocation(candidate.outstanding, currentSummary.remainingOre);
+        }
+        updateMultiTally();
+        if (cb.checked) amount.focus();
+      });
+
+      amount.addEventListener('input', () => updateMultiTally());
+
+      row.append(cb, info, amount);
+      multiListEl.append(row);
+    }
+    updateMultiTally();
+  }
+
+  async function openMultiMatchDialog(line: BankLine): Promise<void> {
+    multiLine = line;
+    multiCustomerCandidates = [];
+    multiSupplierCandidates = [];
+    el('#multi-match-line-info').textContent =
+      `${describe(line)} · ${isoDate(line.booking_date)} · ${signed(line)}`;
+    el<HTMLInputElement>('#multi-match-desc').value = '';
+    setStatus(multiStatus, '');
+    multiListEl.replaceChildren();
+    show(multiModeWrap, false);
+    show(el('#multi-match-empty'), false);
+    show(el('#multi-match-tally'), false);
+    show(el('#multi-match-desc-wrap'), false);
+    show(el('#multi-match-loading'), true);
+    multiSubmitBtn.disabled = true;
+    multiDialog.showModal();
+
+    try {
+      if (line.direction === 'inn') {
+        const [fakturaer, supplierRes] = await Promise.all([
+          listFaktura(company.id, 200),
+          listSupplierInvoices(company.id, 'alle'),
+        ]);
+        multiCustomerCandidates = fakturaer
+          .filter(
+            (doc: Faktura) =>
+              doc.status === 'utstedt' &&
+              doc.document_type === 'faktura' &&
+              (doc.payment_state === 'ubetalt' || doc.payment_state === 'delvis_betalt') &&
+              (toOre(doc.outstanding ?? '0') ?? 0) > 0,
+          )
+          .map((doc: Faktura) => ({
+            id: doc.id,
+            label: `Faktura ${doc.document_number ?? doc.id} – ${doc.buyer_name}`,
+            meta:
+              `Utestående ${kroner(doc.outstanding ?? doc.gross_total)}` +
+              (doc.due_date ? ` · forfall ${isoDate(doc.due_date)}` : ''),
+            outstanding: doc.outstanding ?? doc.gross_total,
+          }));
+        multiSupplierCandidates = supplierRes.items
+          .filter(
+            (inv: SupplierInvoice) =>
+              inv.is_credit_note &&
+              inv.payment_state !== 'betalt' &&
+              inv.payment_state !== 'reversert' &&
+              (toOre(inv.outstanding) ?? 0) > 0,
+          )
+          .map((inv: SupplierInvoice) => ({
+            id: inv.id,
+            label: `Kreditnota ${inv.invoice_number} – ${inv.supplier_name}`,
+            meta: `Utestående ${kroner(inv.outstanding)} · dato ${isoDate(inv.invoice_date)}`,
+            outstanding: inv.outstanding,
+          }));
+        multiModeSelect.value = 'customer';
+        show(multiModeWrap, multiSupplierCandidates.length > 0);
+      } else {
+        const supplierRes = await listSupplierInvoices(company.id, 'alle');
+        multiSupplierCandidates = supplierRes.items
+          .filter(
+            (inv: SupplierInvoice) =>
+              !inv.is_credit_note &&
+              inv.payment_state !== 'betalt' &&
+              inv.payment_state !== 'reversert' &&
+              (toOre(inv.outstanding) ?? 0) > 0,
+          )
+          .map((inv: SupplierInvoice) => ({
+            id: inv.id,
+            label: `Leverandørfaktura ${inv.invoice_number} – ${inv.supplier_name}`,
+            meta: `Utestående ${kroner(inv.outstanding)} · forfall ${isoDate(inv.due_date)}`,
+            outstanding: inv.outstanding,
+          }));
+      }
+      renderMultiCandidates();
+    } catch (error: unknown) {
+      setStatus(multiStatus, message(error, 'Vi fikk ikke hentet åpne fakturaer.'));
+    } finally {
+      show(el('#multi-match-loading'), false);
+    }
+  }
+
+  multiModeSelect.addEventListener('change', () => renderMultiCandidates());
+  el('#multi-match-close').addEventListener('click', () => multiDialog.close());
+  el('#multi-match-cancel').addEventListener('click', () => multiDialog.close());
+
+  multiSubmitBtn.addEventListener('click', () => {
+    if (multiLine === null) return;
+    const mode = activeMultiMode();
+    const chosen: { id: number; amount: string }[] = [];
+    for (const row of multiListEl.querySelectorAll<HTMLElement>('.alloc-row')) {
+      const cb = row.querySelector<HTMLInputElement>('input[type="checkbox"]');
+      const input = row.querySelector<HTMLInputElement>('input.alloc-amount');
+      if (!cb?.checked || !input) continue;
+      const ore = toOre(input.value);
+      if (ore === null || ore <= 0) return;
+      chosen.push({ id: Number(row.dataset.id), amount: fromOre(ore) });
+    }
+    if (chosen.length === 0) return;
+
+    const desc = el<HTMLInputElement>('#multi-match-desc').value.trim() || null;
+    const payload =
+      mode === 'customer'
+        ? {
+            allocations: chosen.map((c) => ({ document_id: c.id, amount: c.amount })),
+            description: desc,
+          }
+        : {
+            supplier_allocations: chosen.map((c) => ({
+              supplier_invoice_id: c.id,
+              amount: c.amount,
+            })),
+            description: desc,
+          };
+
+    multiSubmitBtn.disabled = true;
+    setStatus(multiStatus, '');
+    settleMultipleInvoicesFromBankLine(company.id, multiLine.id, payload)
+      .then(async () => {
+        multiDialog.close();
+        setStatus(linesStatus, 'Fordelingen ble bokført som ett samlet betalingsbilag.', 'ok');
+        await refreshLines();
+      })
+      .catch((error: unknown) => {
+        multiSubmitBtn.disabled = false;
+        setStatus(multiStatus, message(error, 'Vi fikk ikke bokført fordelingen.'));
+      });
+  });
+
+  // --- Dialog 2: Del opp en banklinje i sammensatt bilag ------------------------------
+
+  const compositeDialog = el<HTMLDialogElement>('#composite-dialog');
+  const compositeRowsEl = el<HTMLDivElement>('#composite-rows');
+  const compositeStatus = el<HTMLParagraphElement>('#composite-status');
+  const compositeSubmitBtn = el<HTMLButtonElement>('#composite-submit');
+  const compositePartyEl = el<HTMLSelectElement>('#composite-party');
+
+  let compositeLine: BankLine | null = null;
+
+  function updateCompositeTally(): void {
+    if (compositeLine === null) return;
+    const rows = Array.from(compositeRowsEl.querySelectorAll<HTMLElement>('.comp-row'));
+    const inputs = rows.map((row) => {
+      const typeCode = row.querySelector<HTMLSelectElement>('.comp-type')?.value ?? '';
+      const entry = findEntryType(typeCode);
+      const amount = row.querySelector<HTMLInputElement>('.comp-amount')?.value ?? '';
+      return { direction: entry?.direction ?? null, grossAmount: amount };
+    });
+    const summary = summariseComposite(compositeLine.amount, compositeLine.direction, inputs);
+    el('#comp-target').textContent = signed(compositeLine);
+    el('#comp-net').textContent = signedFromDecimal(summary.netDecimal);
+    const diffEl = el('#comp-diff');
+    diffEl.textContent =
+      summary.isExact ? '0,00 kr (går opp)' : signedFromDecimal(summary.diffDecimal);
+    diffEl.classList.toggle('tally-ok', summary.isExact);
+    diffEl.classList.toggle('tally-err', !summary.isExact);
+    compositeSubmitBtn.disabled = !summary.isExact;
+
+    // Tillat bare fjerning så lenge det blir minst 2 linjer igjen.
+    for (const btn of compositeRowsEl.querySelectorAll<HTMLButtonElement>('.comp-remove')) {
+      btn.disabled = rows.length <= 2;
+    }
+  }
+
+  function addCompositeRow(defaultDirection?: 'inn' | 'ut'): void {
+    const row = node('div', undefined, 'comp-row');
+    const grid = node('div', undefined, 'comp-row-grid');
+
+    const typeField = node('label', undefined, 'field');
+    const typeSelect = node('select', undefined, 'comp-type');
+    populateGroupedTypeSelect(typeSelect, 'begge');
+    if (defaultDirection !== undefined) {
+      const firstMatch = catalogue?.types.find((entry) => entry.direction === defaultDirection);
+      if (firstMatch) typeSelect.value = firstMatch.code;
+    }
+    typeField.append(node('span', 'Kategori'), typeSelect);
+
+    const amountField = node('label', undefined, 'field');
+    const amountInput = node('input', undefined, 'comp-amount');
+    amountInput.type = 'text';
+    amountInput.inputMode = 'decimal';
+    amountInput.placeholder = '0,00';
+    amountField.append(node('span', 'Brutto beløp (kr)'), amountInput);
+
+    const taxField = node('label', undefined, 'field');
+    const taxSelect = node('select', undefined, 'comp-tax');
+    populateTaxSelectWithDefault(taxSelect, 'Standard for kategorien');
+    const syncTax = (): void => {
+      const entry = findEntryType(typeSelect.value);
+      narrowTaxSelect(taxSelect, entry?.books_as ?? null);
+    };
+    syncTax();
+    taxField.append(node('span', 'Mva-kode (valgfritt)'), taxSelect);
+
+    typeSelect.addEventListener('change', () => {
+      syncTax();
+      updateCompositeTally();
+    });
+    amountInput.addEventListener('input', () => updateCompositeTally());
+
+    grid.append(typeField, amountField, taxField);
+    row.append(grid);
+
+    const dimsWrap = node('div', undefined, 'rule-grid comp-dims');
+    renderDimensionPickers(dimsWrap, []);
+    if (!dimsWrap.hidden) row.append(dimsWrap);
+
+    const foot = node('div', undefined, 'comp-row-foot');
+    const descField = node('label', undefined, 'field comp-desc-field');
+    const descInput = node('input', undefined, 'comp-desc');
+    descInput.type = 'text';
+    descInput.maxLength = 255;
+    descInput.placeholder = 'Valgfri linjetekst';
+    descField.append(node('span', 'Linjetekst (valgfritt)'), descInput);
+
+    const remove = node('button', 'Fjern linje', 'btn btn-ghost btn-small comp-remove');
+    remove.type = 'button';
+    remove.addEventListener('click', () => {
+      row.remove();
+      updateCompositeTally();
+    });
+    foot.append(descField, remove);
+    row.append(foot);
+
+    compositeRowsEl.append(row);
+    updateCompositeTally();
+  }
+
+  function openCompositeDialog(line: BankLine): void {
+    compositeLine = line;
+    el('#composite-line-info').textContent =
+      `${describe(line)} · ${isoDate(line.booking_date)} · ${signed(line)}`;
+    el<HTMLInputElement>('#composite-desc').value = proposedDescription(line) || 'Sammensatt bilag';
+    populatePartySelect(compositePartyEl, 'Ingen fast motpart');
+    setStatus(compositeStatus, '');
+    compositeRowsEl.replaceChildren();
+    addCompositeRow(line.direction);
+    addCompositeRow(line.direction === 'inn' ? 'ut' : 'ut');
+    compositeDialog.showModal();
+  }
+
+  el('#composite-add-row').addEventListener('click', () => {
+    addCompositeRow(compositeLine?.direction ?? 'ut');
+  });
+  el('#composite-close').addEventListener('click', () => compositeDialog.close());
+  el('#composite-cancel').addEventListener('click', () => compositeDialog.close());
+
+  el<HTMLFormElement>('#composite-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (compositeLine === null) return;
+    setStatus(compositeStatus, '');
+
+    const description = el<HTMLInputElement>('#composite-desc').value.trim();
+    if (description === '') {
+      setStatus(compositeStatus, 'Skriv en beskrivelse for det sammensatte bilaget.');
+      return;
+    }
+
+    const lines: CompositeFromBankLineItemPayload[] = [];
+    for (const row of compositeRowsEl.querySelectorAll<HTMLElement>('.comp-row')) {
+      const typeCode = row.querySelector<HTMLSelectElement>('.comp-type')?.value ?? '';
+      const entry = findEntryType(typeCode);
+      const ore = toOre(row.querySelector<HTMLInputElement>('.comp-amount')?.value ?? '');
+      if (!entry || ore === null || ore <= 0) {
+        setStatus(compositeStatus, 'Hver linje må ha en gyldig kategori og et positivt beløp.');
+        return;
+      }
+      const taxCode = row.querySelector<HTMLSelectElement>('.comp-tax')?.value || null;
+      const lineDesc = row.querySelector<HTMLInputElement>('.comp-desc')?.value.trim() || null;
+      const dimsWrap = row.querySelector<HTMLElement>('.comp-dims');
+      const dimIds = dimsWrap ? readDimensionPickers(dimsWrap) : [];
+      lines.push({
+        type_code: typeCode,
+        direction: entry.direction,
+        gross_amount: fromOre(ore),
+        tax_code: taxCode,
+        description: lineDesc,
+        dimension_value_ids: dimIds,
+      });
+    }
+
+    const partyId = compositePartyEl.value === '' ? null : Number(compositePartyEl.value);
+    compositeSubmitBtn.disabled = true;
+    createCompositeFromBankLine(company.id, compositeLine.id, {
+      description,
+      party_id: partyId,
+      lines,
+    })
+      .then(async () => {
+        compositeDialog.close();
+        setStatus(linesStatus, 'Det sammensatte bilaget ble bokført og avstemt mot banklinjen.', 'ok');
+        await refreshLines();
+      })
+      .catch((error: unknown) => {
+        compositeSubmitBtn.disabled = false;
+        setStatus(compositeStatus, message(error, 'Vi fikk ikke bokført det sammensatte bilaget.'));
+      });
+  });
+
+  // --- Kontoutskrifter og import ------------------------------------------------------
 
   function statementRow(statement: BankStatement): HTMLTableRowElement {
     const row = node('tr');
@@ -613,10 +2023,21 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       if (current === undefined) return;
       company = current;
       el('#orgnr').textContent = `Org.nr. ${orgnummer(company.orgnr)}`;
-      if (mayWrite()) catalogue = await getCatalogue();
+      if (mayWrite()) {
+        const [loadedCatalogue, loadedParties, loadedDimensions] = await Promise.all([
+          getCompanyCatalogue(company.id),
+          listParties(company.id),
+          listDimensions(company.id),
+        ]);
+        catalogue = loadedCatalogue;
+        parties = loadedParties;
+        dimensions = loadedDimensions;
+      }
       show(el('#import-card'), mayWrite());
       show(el('#lines-card'), true);
-      await Promise.all([refreshLines(), refreshStatements()]);
+      show(el('#rules-card'), true);
+      show(el('#rules-actions'), mayWrite());
+      await Promise.all([refreshLines(), refreshStatements(), refreshRules()]);
     } catch (error: unknown) {
       setStatus(pageStatus, message(error, 'Vi fikk ikke hentet selskapet.'));
     } finally {

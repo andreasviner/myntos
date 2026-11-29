@@ -53,7 +53,7 @@ from myntos.aarsregnskap.models import AarsregnskapDraft, AarsregnskapFiling
 from myntos.aksjonaer.models import AksjonaerFiling, ShareClass, ShareEvent
 from myntos.core.clock import utc_now
 from myntos.domain.arsoppgjor.models import FinancialYearEvent
-from myntos.domain.bank.models import BankStatementFile, BankStatementLine
+from myntos.domain.bank.models import BankRule, BankStatementFile, BankStatementLine
 from myntos.domain.bilag.models import Attachment
 from myntos.domain.data_sharing.models import DataSharingChoice, DataSharingLevel
 from myntos.domain.faktura.models import InvoiceReminder, RecurringInvoice, SalesDocument
@@ -438,9 +438,9 @@ async def erase_account(db: AsyncSession, user: User) -> ErasurePlan:
         .values(content=None)
     )
 
-    # Recurring invoice templates and commercial quotes are not statutory
-    # vouchers: detach creator attribution on erasure (including for tombstones
-    # where ON DELETE SET NULL would not run).
+    # Recurring invoice templates, commercial quotes, and bank rules are not
+    # statutory history: detach creator attribution on erasure (including for
+    # tombstones where ON DELETE SET NULL would not run).
     await db.execute(
         update(RecurringInvoice)
         .where(RecurringInvoice.created_by_user_id == user_id)
@@ -448,6 +448,11 @@ async def erase_account(db: AsyncSession, user: User) -> ErasurePlan:
     )
     await db.execute(
         update(Quote).where(Quote.created_by_user_id == user_id).values(created_by_user_id=None)
+    )
+    await db.execute(
+        update(BankRule)
+        .where(BankRule.created_by_user_id == user_id)
+        .values(created_by_user_id=None)
     )
 
     # Everything that is the person rather than the books. Sessions go

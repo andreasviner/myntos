@@ -1,0 +1,235 @@
+import { describe, expect, it } from 'vitest';
+import {
+  fromOre,
+  ruleCriteriaParts,
+  ruleDirectionLabel,
+  suggestAllocation,
+  summariseAllocations,
+  summariseComposite,
+  toInputAmount,
+  toOre,
+  validateRuleDraft,
+} from './bank-rules';
+
+describe('toOre and fromOre', () => {
+  it('parses Norwegian and English decimal strings without float drift', () => {
+    expect(toOre('1 234,56')).toBe(123456);
+    expect(toOre('0,10')).toBe(10);
+    expect(toOre('0,20')).toBe(20);
+    expect(toOre('1250.5')).toBe(125050);
+    expect(toOre('500')).toBe(50000);
+    expect(toOre('-49,95')).toBe(-4995);
+    expect(toOre('−49,95')).toBe(-4995);
+    expect(toOre('0')).toBe(0);
+    expect(toOre('-0,00')).toBe(0);
+  });
+
+  it('rejects empty, malformed, or 3-decimal amounts', () => {
+    expect(toOre('')).toBeNull();
+    expect(toOre('   ')).toBeNull();
+    expect(toOre('abc')).toBeNull();
+    expect(toOre('12,345')).toBeNull();
+    expect(toOre('12,34,56')).toBeNull();
+  });
+
+  it('formats øre back into dot-decimal API strings and comma input strings', () => {
+    expect(fromOre(123456)).toBe('1234.56');
+    expect(fromOre(5)).toBe('0.05');
+    expect(fromOre(0)).toBe('0.00');
+    expect(fromOre(-50)).toBe('-0.50');
+    expect(toInputAmount(123456)).toBe('1234,56');
+  });
+});
+
+describe('summariseAllocations (1-to-many invoice settlement)', () => {
+  it('reaches exact zero difference for multiple invoices down to the øre', () => {
+    const result = summariseAllocations('3000.30', [
+      { amount: '1 000,10', outstanding: '1000.10' },
+      { amount: '2 000,20', outstanding: '2500.00' },
+    ]);
+    expect(result.isExact).toBe(true);
+    expect(result.hasInvalid).toBe(false);
+    expect(result.allocatedDecimal).toBe('3000.30');
+    expect(result.remainingDecimal).toBe('0.00');
+    expect(result.overOutstandingCount).toBe(0);
+  });
+
+  it('detects under-allocation and over-allocation', () => {
+    const under = summariseAllocations('1000.00', [{ amount: '600,00', outstanding: '600.00' }]);
+    expect(under.isExact).toBe(false);
+    expect(under.remainingOre).toBe(40000);
+    expect(under.remainingDecimal).toBe('400.00');
+
+    const over = summariseAllocations('1000.00', [
+      { amount: '700,00', outstanding: '700.00' },
+      { amount: '400,00', outstanding: '400.00' },
+    ]);
+    expect(over.isExact).toBe(false);
+    expect(over.remainingOre).toBe(-10000);
+    expect(over.remainingDecimal).toBe('-100.00');
+  });
+
+  it('flags an allocation exceeding an invoice open balance even if the total matches', () => {
+    const result = summariseAllocations('1000.00', [
+      { amount: '600,00', outstanding: '500.00' },
+      { amount: '400,00', outstanding: '500.00' },
+    ]);
+    expect(result.remainingOre).toBe(0);
+    expect(result.hasInvalid).toBe(true);
+    expect(result.overOutstandingCount).toBe(1);
+    expect(result.isExact).toBe(false);
+  });
+
+  it('requires at least one valid positive allocation', () => {
+    expect(summariseAllocations('500.00', []).isExact).toBe(false);
+    const zero = summariseAllocations('500.00', [{ amount: '0', outstanding: '500.00' }]);
+    expect(zero.hasInvalid).toBe(true);
+    expect(zero.isExact).toBe(false);
+  });
+
+  it('suggests the lesser of invoice outstanding and remaining bank line', () => {
+    expect(suggestAllocation('1200.00', 80000)).toBe('800,00');
+    expect(suggestAllocation('450.50', 80000)).toBe('450,50');
+    expect(suggestAllocation('450.50', 0)).toBe('450,50');
+  });
+});
+
+describe('summariseComposite (bank-line-to-composite split)', () => {
+  it('balances a farm milk settlement mixing inn and ut lines to the exact øre', () => {
+    const summary = summariseComposite('6800.00', 'inn', [
+      { direction: 'inn', grossAmount: '12 500,00' },
+      { direction: 'ut', grossAmount: '100,00' },
+      { direction: 'ut', grossAmount: '600,00' },
+      { direction: 'ut', grossAmount: '5 000,00' },
+    ]);
+    expect(summary.isExact).toBe(true);
+    expect(summary.hasInvalid).toBe(false);
+    expect(summary.netSignedOre).toBe(680000);
+    expect(summary.diffOre).toBe(0);
+    expect(summary.netDecimal).toBe('6800.00');
+  });
+
+  it('balances a Vipps/Stripe payout less card fee with øre precision', () => {
+    const summary = summariseComposite('1228.12', 'inn', [
+      { direction: 'inn', grossAmount: '1250,00' },
+      { direction: 'ut', grossAmount: '21,88' },
+    ]);
+    expect(summary.isExact).toBe(true);
+    expect(summary.diffOre).toBe(0);
+  });
+
+  it('balances an outgoing bank line split across two expense lines', () => {
+    const summary = summariseComposite('1500.00', 'ut', [
+      { direction: 'ut', grossAmount: '1000,00' },
+      { direction: 'ut', grossAmount: '500,00' },
+    ]);
+    expect(summary.isExact).toBe(true);
+    expect(summary.targetSignedOre).toBe(-150000);
+    expect(summary.netSignedOre).toBe(-150000);
+  });
+
+  it('refuses fewer than 2 lines or wrong sign', () => {
+    const single = summariseComposite('1000.00', 'inn', [
+      { direction: 'inn', grossAmount: '1000,00' },
+    ]);
+    expect(single.isExact).toBe(false);
+
+    const wrongSide = summariseComposite('1000.00', 'ut', [
+      { direction: 'inn', grossAmount: '1500,00' },
+      { direction: 'ut', grossAmount: '500,00' },
+    ]);
+    expect(wrongSide.isExact).toBe(false);
+    expect(wrongSide.diffOre).toBe(-200000);
+  });
+});
+
+describe('rule helpers and validation', () => {
+  it('formats direction labels and matching criteria parts', () => {
+    expect(ruleDirectionLabel('inn')).toBe('Inn på konto');
+    expect(ruleDirectionLabel('ut')).toBe('Ut fra konto');
+    expect(ruleDirectionLabel('begge')).toBe('Inn og ut');
+
+    const parts = ruleCriteriaParts(
+      {
+        direction: 'ut',
+        match_text: 'gebyr',
+        match_counterparty: 'DNB',
+        min_amount: '10.00',
+        max_amount: '500.00',
+      },
+      (v) => `${v} kr`,
+    );
+    expect(parts).toEqual([
+      'Ut fra konto',
+      'tekst inneholder «gebyr»',
+      'motpart inneholder «DNB»',
+      'beløp 10.00 kr til 500.00 kr',
+    ]);
+  });
+
+  it('validates bank rule drafts against backend invariants', () => {
+    expect(
+      validateRuleDraft({
+        name: '',
+        matchText: 'gebyr',
+        matchCounterparty: '',
+        minAmount: '',
+        maxAmount: '',
+        typeCode: 'bankgebyr',
+        typeDirection: 'ut',
+        ruleDirection: 'ut',
+      }).error,
+    ).toMatch(/navn/i);
+
+    expect(
+      validateRuleDraft({
+        name: 'Gebyr',
+        matchText: '',
+        matchCounterparty: '',
+        minAmount: '',
+        maxAmount: '',
+        typeCode: 'bankgebyr',
+        typeDirection: 'ut',
+        ruleDirection: 'ut',
+      }).error,
+    ).toMatch(/tekstfilter/i);
+
+    expect(
+      validateRuleDraft({
+        name: 'Gebyr',
+        matchText: 'gebyr',
+        matchCounterparty: '',
+        minAmount: '',
+        maxAmount: '',
+        typeCode: 'bankgebyr',
+        typeDirection: 'ut',
+        ruleDirection: 'inn',
+      }).error,
+    ).toMatch(/motsatt vei/i);
+
+    expect(
+      validateRuleDraft({
+        name: 'Gebyr',
+        matchText: 'gebyr',
+        matchCounterparty: '',
+        minAmount: '500,00',
+        maxAmount: '100,00',
+        typeCode: 'bankgebyr',
+        typeDirection: 'ut',
+        ruleDirection: 'ut',
+      }).error,
+    ).toMatch(/større enn maksbeløpet/i);
+
+    const ok = validateRuleDraft({
+      name: 'Bankgebyr',
+      matchText: 'gebyr',
+      matchCounterparty: '',
+      minAmount: '1,50',
+      maxAmount: '250,00',
+      typeCode: 'bankgebyr',
+      typeDirection: 'ut',
+      ruleDirection: 'ut',
+    });
+    expect(ok).toEqual({ error: null, minAmount: '1.50', maxAmount: '250.00' });
+  });
+});

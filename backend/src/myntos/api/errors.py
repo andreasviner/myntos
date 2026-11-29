@@ -109,8 +109,11 @@ from myntos.domain.bank.errors import (
     BankLineAlreadyMatchedError,
     BankLineNotFoundError,
     BankMatchMismatchError,
+    BankRuleNotFoundError,
+    BankRuleNotMatchedError,
     BankStatementConflictError,
     BankStatementNotFoundError,
+    InvalidBankRuleError,
     InvalidBankStatementError,
     UnbalancedBankStatementError,
     UnknownStatementAccountError,
@@ -635,6 +638,7 @@ _STATUS_BY_ERROR: dict[type[Exception], int] = {
     # reason every other sub-resource gives.
     BankStatementNotFoundError: status.HTTP_404_NOT_FOUND,
     BankLineNotFoundError: status.HTTP_404_NOT_FOUND,
+    BankRuleNotFoundError: status.HTTP_404_NOT_FOUND,
     # 422: the file is well-formed HTTP and refused for what it says. Each has
     # its own code, because the page answers each one differently: an unknown
     # account links to /organisasjon/#selskap, an unbalanced file asks for a
@@ -644,6 +648,8 @@ _STATUS_BY_ERROR: dict[type[Exception], int] = {
     UnsupportedStatementCurrencyError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     UnknownStatementAccountError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     BankMatchMismatchError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    InvalidBankRuleError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    BankRuleNotMatchedError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     # 409: refused by what is already stored, not by the request itself.
     BankStatementConflictError: status.HTTP_409_CONFLICT,
     BankLineAlreadyMatchedError: status.HTTP_409_CONFLICT,

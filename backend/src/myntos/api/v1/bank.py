@@ -31,11 +31,20 @@ from myntos.api.deps import (
 )
 from myntos.api.files import file_response
 from myntos.domain.bank import matching
+from myntos.domain.bank import multi_match as bank_multi_match
+from myntos.domain.bank import rules as bank_rules
 from myntos.domain.bank import service as bank_service
-from myntos.domain.bank.models import BankStatement, BankStatementLine
+from myntos.domain.bank.models import BankRule, BankStatement, BankStatementLine
+from myntos.domain.bank.multi_match import (
+    MAX_ALLOCATIONS,
+    CustomerInvoiceAllocation,
+    SupplierInvoiceAllocation,
+)
+from myntos.domain.bank.rules import MAX_BATCH_APPLY, MAX_PRIORITY, RuleDirection, RuleSuggestion
 from myntos.domain.faktura.payments import PaymentState
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.ledger.cashflow import CASH_FLOW_TYPES, CashFlowDirection
+from myntos.domain.ledger.service import MAX_COMPOSITE_PARTS, CompositePart
 from myntos.domain.leverandor.service import SupplierPaymentState
 
 router = APIRouter(tags=["bank"])
@@ -109,6 +118,20 @@ class SupplierInvoiceSuggestionResponse(BaseModel):
     reasons: list[str]
 
 
+class RuleSuggestionResponse(BaseModel):
+    """Posting proposal from a matching active company bank rule (bankregel)."""
+
+    rule_id: int
+    rule_name: str
+    type_code: str
+    type_label: str
+    tax_code: str | None
+    party_id: int | None
+    party_name: str | None
+    dimension_value_ids: list[int] = []
+    description: str
+
+
 class LineResponse(BaseModel):
     id: int
     company_id: int
@@ -135,6 +158,134 @@ class LineResponse(BaseModel):
     suggestions: list[SuggestionResponse]
     invoice: InvoiceHintResponse | None
     supplier_invoice_suggestions: list[SupplierInvoiceSuggestionResponse] = []
+    rule_suggestion: RuleSuggestionResponse | None = None
+
+
+class BankRuleResponse(BaseModel):
+    id: int
+    company_id: int
+    name: str
+    priority: int
+    direction: RuleDirection
+    match_text: str | None
+    match_counterparty: str | None
+    min_amount: Decimal | None
+    max_amount: Decimal | None
+    type_code: str
+    type_label: str | None
+    tax_code: str | None
+    party_id: int | None
+    party_name: str | None
+    dimension_value_ids: list[int]
+    description_template: str | None
+    active: bool
+    created_at: datetime
+
+
+class StarterRulesResultResponse(BaseModel):
+    company_id: int
+    created: list[BankRuleResponse]
+    skipped: int
+    rules: list[BankRuleResponse]
+
+
+class BankRuleLineProposalResponse(BaseModel):
+    line_id: int
+    company_id: int
+    booking_date: date
+    amount: Decimal
+    direction: CashFlowDirection
+    counterparty_name: str | None
+    remittance: str | None
+    additional_info: str | None
+    rule_suggestion: RuleSuggestionResponse
+
+
+class CreateBankRuleRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    priority: int = Field(default=100, ge=0, le=MAX_PRIORITY)
+    direction: RuleDirection
+    match_text: str | None = Field(default=None, max_length=200)
+    match_counterparty: str | None = Field(default=None, max_length=200)
+    min_amount: Decimal | None = Field(default=None, ge=0)
+    max_amount: Decimal | None = Field(default=None, ge=0)
+    type_code: str = Field(min_length=1, max_length=64)
+    tax_code: str | None = Field(default=None, max_length=32)
+    party_id: int | None = None
+    dimension_value_ids: list[int] = Field(default_factory=list, max_length=9)
+    description_template: str | None = Field(default=None, max_length=255)
+    active: bool = True
+
+
+class UpdateBankRuleRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    priority: int | None = Field(default=None, ge=0, le=MAX_PRIORITY)
+    direction: RuleDirection | None = None
+    match_text: str | None = Field(default=None, max_length=200)
+    match_counterparty: str | None = Field(default=None, max_length=200)
+    min_amount: Decimal | None = Field(default=None, ge=0)
+    max_amount: Decimal | None = Field(default=None, ge=0)
+    type_code: str | None = Field(default=None, min_length=1, max_length=64)
+    tax_code: str | None = Field(default=None, max_length=32)
+    party_id: int | None = None
+    dimension_value_ids: list[int] | None = Field(default=None, max_length=9)
+    description_template: str | None = Field(default=None, max_length=255)
+    active: bool | None = None
+
+
+class ApplyBankRuleRequest(BaseModel):
+    rule_id: int | None = None
+    description: str | None = Field(default=None, max_length=255)
+    tax_code: str | None = Field(default=None, max_length=32)
+
+
+class BatchApplyRuleItemRequest(BaseModel):
+    line_id: int
+    rule_id: int
+    description: str | None = Field(default=None, max_length=255)
+
+
+class BatchApplyBankRulesRequest(BaseModel):
+    items: list[BatchApplyRuleItemRequest] = Field(min_length=1, max_length=MAX_BATCH_APPLY)
+
+
+class CustomerAllocationRequest(BaseModel):
+    document_id: int
+    amount: Decimal = Field(gt=0)
+
+
+class SupplierAllocationRequest(BaseModel):
+    supplier_invoice_id: int
+    amount: Decimal = Field(gt=0)
+
+
+class MultiMatchInvoicesRequest(BaseModel):
+    allocations: list[CustomerAllocationRequest] = Field(
+        default_factory=list, max_length=MAX_ALLOCATIONS
+    )
+    supplier_allocations: list[SupplierAllocationRequest] = Field(
+        default_factory=list, max_length=MAX_ALLOCATIONS
+    )
+    description: str | None = Field(default=None, max_length=255)
+
+
+class CompositeFromLineItemRequest(BaseModel):
+    """One trade line in a composite entry booked straight from a bank line."""
+
+    type_code: str = Field(min_length=1, max_length=64)
+    direction: CashFlowDirection | None = None
+    gross_amount: Decimal = Field(gt=0)
+    tax_code: str | None = Field(default=None, max_length=32)
+    account_number: str | None = Field(default=None, max_length=32)
+    party_id: int | None = None
+    dimension_value_ids: list[int] = Field(default_factory=list, max_length=9)
+    description: str | None = Field(default=None, max_length=255)
+
+
+class CreateCompositeFromLineRequest(BaseModel):
+    description: str = Field(min_length=1, max_length=255)
+    lines: list[CompositeFromLineItemRequest] = Field(min_length=2, max_length=MAX_COMPOSITE_PARTS)
+    party_id: int | None = None
 
 
 class ConfirmMatchRequest(BaseModel):
@@ -153,6 +304,7 @@ class CreateFromLineRequest(BaseModel):
     description: str = Field(min_length=1, max_length=255)
     tax_code: str | None = Field(default=None, max_length=32)
     party_id: int | None = None
+    dimension_value_ids: list[int] = Field(default_factory=list, max_length=9)
 
 
 def _statement_response(statement: BankStatement) -> StatementResponse:
@@ -211,6 +363,45 @@ def _supplier_suggestion_response(
     )
 
 
+def _rule_suggestion_response(suggestion: RuleSuggestion) -> RuleSuggestionResponse:
+    return RuleSuggestionResponse(
+        rule_id=suggestion.rule_id,
+        rule_name=suggestion.rule_name,
+        type_code=suggestion.type_code,
+        type_label=suggestion.type_label,
+        tax_code=suggestion.tax_code,
+        party_id=suggestion.party_id,
+        party_name=suggestion.party_name,
+        dimension_value_ids=list(suggestion.dimension_value_ids),
+        description=suggestion.description,
+    )
+
+
+def _rule_response(rule: BankRule) -> BankRuleResponse:
+    entry_type = CASH_FLOW_TYPES.get(rule.type_code)
+    party = rule.__dict__.get("party")
+    return BankRuleResponse(
+        id=rule.id,
+        company_id=rule.company_id,
+        name=rule.name,
+        priority=rule.priority,
+        direction=RuleDirection(rule.direction),
+        match_text=rule.match_text,
+        match_counterparty=rule.match_counterparty,
+        min_amount=rule.min_amount,
+        max_amount=rule.max_amount,
+        type_code=rule.type_code,
+        type_label=entry_type.label if entry_type is not None else None,
+        tax_code=rule.tax_code,
+        party_id=rule.party_id,
+        party_name=party.name if party is not None else None,
+        dimension_value_ids=[int(v) for v in (rule.dimension_value_ids or [])],
+        description_template=rule.description_template,
+        active=rule.active,
+        created_at=rule.created_at,
+    )
+
+
 def _line_response(
     line: BankStatementLine,
     *,
@@ -218,6 +409,7 @@ def _line_response(
     reversed_vouchers: set[int] | None = None,
     invoices: dict[str, bank_service.InvoiceHint] | None = None,
     supplier_suggestions: list[matching.SupplierInvoiceSuggestion] | None = None,
+    rule_suggestion: RuleSuggestion | None = None,
 ) -> LineResponse:
     hint = (invoices or {}).get(line.kid) if line.kid else None
     return LineResponse(
@@ -256,6 +448,9 @@ def _line_response(
         supplier_invoice_suggestions=[
             _supplier_suggestion_response(s) for s in supplier_suggestions or []
         ],
+        rule_suggestion=(
+            _rule_suggestion_response(rule_suggestion) if rule_suggestion is not None else None
+        ),
     )
 
 
@@ -379,6 +574,14 @@ async def list_lines(
     supplier_suggestions = await bank_service.suggest_supplier_invoices(
         db, company=context.company, lines=lines
     )
+    rule_suggestions = await bank_rules.suggest_rules(
+        db,
+        company=context.company,
+        lines=lines,
+        voucher_suggestions=suggestions,
+        invoices=invoices,
+        supplier_suggestions=supplier_suggestions,
+    )
     return [
         _line_response(
             line,
@@ -386,6 +589,7 @@ async def list_lines(
             reversed_vouchers=reversed_,
             invoices=invoices,
             supplier_suggestions=supplier_suggestions.get(line.id),
+            rule_suggestion=rule_suggestions.get(line.id),
         )
         for line in lines
     ]
@@ -423,13 +627,26 @@ async def remove_match(line_id: int, context: CurrentCompany, db: DbSession) -> 
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     line = await bank_service.remove_match(db, company=context.company, line_pk=line_id)
     suggestions = await bank_service.suggest(db, company=context.company, lines=[line])
+    invoices = await bank_service.invoices_by_kid(
+        db, company=context.company, kids=[line.kid] if line.kid else []
+    )
     supplier_suggestions = await bank_service.suggest_supplier_invoices(
         db, company=context.company, lines=[line]
+    )
+    rule_suggestions = await bank_rules.suggest_rules(
+        db,
+        company=context.company,
+        lines=[line],
+        voucher_suggestions=suggestions,
+        invoices=invoices,
+        supplier_suggestions=supplier_suggestions,
     )
     return _line_response(
         line,
         suggestions=suggestions.get(line.id),
+        invoices=invoices,
         supplier_suggestions=supplier_suggestions.get(line.id),
+        rule_suggestion=rule_suggestions.get(line.id),
     )
 
 
@@ -455,6 +672,7 @@ async def create_from_line(
         description=payload.description,
         tax_code=payload.tax_code,
         party_pk=payload.party_id,
+        dimension_value_ids=payload.dimension_value_ids,
         # From the session, never the payload, for the reason record_entry gives.
         created_by_user_id=user.id,
     )
@@ -555,6 +773,478 @@ async def settle_supplier_invoice_from_line(
         company=context.company,
         line_pk=line_id,
         supplier_invoice_pk=supplier_invoice_id,
+        created_by_user_id=user.id,
+    )
+    return _line_response(line)
+
+
+# --- Bank rules (bankregler) ---------------------------------------------------------
+
+
+@router.get("/companies/{company_id}/bank/regler", openapi_extra=KEY_READ)
+async def list_rules(
+    context: CurrentCompany,
+    db: DbSession,
+    active_only: bool = Query(default=False),
+) -> list[BankRuleResponse]:
+    """List this company's bank rules (bankregler), ordered by priority ascending.
+
+    A bank rule matches unexplained bank statement lines using safe, regex-free
+    case-insensitive substring filters (``match_text``, ``match_counterparty``),
+    direction (``inn``, ``ut``, or ``begge``), and optional ``min_amount`` /
+    ``max_amount`` bounds in NOK (decimal strings). Rules propose a cash-flow
+    category (``type_code``), optional VAT code override, optional customer or
+    supplier (``party_id``), optional dimensions (``dimension_value_ids``), and
+    a default description template.
+
+    Rules never post vouchers silently on import. They attach a
+    ``rule_suggestion`` to unmatched lines in ``GET .../bank/linjer`` and
+    ``GET .../bank/regler/forslag`` whenever no voucher or open invoice match
+    already wins. Pass ``active_only=true`` to omit paused rules. Needs
+    ``ledger:read``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_READ)
+    rules = await bank_rules.list_rules(db, company=context.company, active_only=active_only)
+    return [_rule_response(rule) for rule in rules]
+
+
+@router.post(
+    "/companies/{company_id}/bank/regler",
+    status_code=status.HTTP_201_CREATED,
+    openapi_extra=key_write("opprette en bankregel"),
+)
+async def create_rule(
+    payload: CreateBankRuleRequest,
+    context: CurrentCompany,
+    db: DbSession,
+    user: CurrentUser,
+) -> BankRuleResponse:
+    """Create a per-company bank rule (bankregel) for posting suggestions.
+
+    Specify a ``name``, ``direction`` (``inn``, ``ut``, or ``begge``), at least
+    one safe substring filter (``match_text`` matching remittance, counterparty
+    and bank info, and/or ``match_counterparty``), optional ``min_amount`` and
+    ``max_amount`` bounds as decimal strings, ``priority`` (lower runs first,
+    default 100), and the target cash-flow ``type_code`` from
+    ``GET .../cashflow/types``. Optional ``tax_code``, ``party_id``,
+    ``dimension_value_ids`` and ``description_template`` (supporting safe
+    placeholders ``{motpart}``, ``{tekst}``, ``{dato}`` and ``{belop}``)
+    further tailor the proposal.
+
+    Refuses missing text filters or inconsistent bounds/directions (422
+    ``invalid_bank_rule``), unknown category or VAT code (422
+    ``unknown_cash_flow_type``, ``unknown_tax_code``), disabled farming add-on
+    (409 ``segment_not_enabled``), and party or dimension ids outside this
+    company (404 ``party_not_found``, ``dimension_not_found``). Needs
+    ``ledger:write`` (Medlem or above).
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    rule = await bank_rules.create_rule(
+        db,
+        company=context.company,
+        name=payload.name,
+        priority=payload.priority,
+        direction=payload.direction,
+        match_text=payload.match_text,
+        match_counterparty=payload.match_counterparty,
+        min_amount=payload.min_amount,
+        max_amount=payload.max_amount,
+        type_code=payload.type_code,
+        tax_code=payload.tax_code,
+        party_pk=payload.party_id,
+        dimension_value_ids=payload.dimension_value_ids,
+        description_template=payload.description_template,
+        active=payload.active,
+        created_by_user_id=user.id,
+    )
+    return _rule_response(rule)
+
+
+@router.post(
+    "/companies/{company_id}/bank/regler/standard",
+    status_code=status.HTTP_201_CREATED,
+    openapi_extra=key_write("legge til standard bankregler"),
+)
+async def install_starter_rules(
+    context: CurrentCompany,
+    db: DbSession,
+    user: CurrentUser,
+) -> StarterRulesResultResponse:
+    """Add built-in Norwegian starter bank rules (standard bankregler) with one click.
+
+    Adds four common rules idempotently: «Bankgebyr» (``gebyr`` ->
+    ``bankgebyr``), «Kontohold» (``kontohold`` -> ``bankgebyr``),
+    «Renteinntekt» (``rente`` inn -> ``renteinntekt``), and «Rentekostnad»
+    (``rente`` ut -> ``rentekostnad``). Any template that already exists on this
+    company is skipped rather than duplicated. Returns the newly created rules,
+    the skipped count, and the company's full rule list. Needs ``ledger:write``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    created, skipped = await bank_rules.install_starter_rules(
+        db, company=context.company, created_by_user_id=user.id
+    )
+    all_rules = await bank_rules.list_rules(db, company=context.company)
+    return StarterRulesResultResponse(
+        company_id=context.company.id,
+        created=[_rule_response(r) for r in created],
+        skipped=skipped,
+        rules=[_rule_response(r) for r in all_rules],
+    )
+
+
+@router.get("/companies/{company_id}/bank/regler/forslag", openapi_extra=KEY_READ)
+async def list_rule_proposals(
+    context: CurrentCompany,
+    db: DbSession,
+    limit: int = Query(default=200, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+) -> list[BankRuleLineProposalResponse]:
+    """List unmatched bank lines that match an active bank rule (regelforslag).
+
+    Evaluates active rules in priority order over unmatched bank lines that do
+    not already have a voucher suggestion, an open customer invoice KID match,
+    or an open supplier invoice suggestion. Nothing is posted here: show the
+    proposals to the user and confirm via
+    ``POST .../bank/linjer/{line_id}/bokfor-regel`` or
+    ``POST .../bank/regler/bokfor-forslag``. Needs ``ledger:read``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_READ)
+    lines = await bank_service.list_lines(
+        db, company=context.company, matched=False, limit=limit, offset=offset
+    )
+    suggestions = await bank_service.suggest(db, company=context.company, lines=lines)
+    invoices = await bank_service.invoices_by_kid(
+        db, company=context.company, kids=[line.kid for line in lines if line.kid]
+    )
+    supplier_suggestions = await bank_service.suggest_supplier_invoices(
+        db, company=context.company, lines=lines
+    )
+    rule_suggestions = await bank_rules.suggest_rules(
+        db,
+        company=context.company,
+        lines=lines,
+        voucher_suggestions=suggestions,
+        invoices=invoices,
+        supplier_suggestions=supplier_suggestions,
+    )
+    return [
+        BankRuleLineProposalResponse(
+            line_id=line.id,
+            company_id=line.company_id,
+            booking_date=line.booking_date,
+            amount=line.amount,
+            direction=line.direction,
+            counterparty_name=line.counterparty_name,
+            remittance=line.remittance,
+            additional_info=line.additional_info,
+            rule_suggestion=_rule_suggestion_response(rule_suggestions[line.id]),
+        )
+        for line in lines
+        if line.id in rule_suggestions
+    ]
+
+
+@router.post(
+    "/companies/{company_id}/bank/regler/bokfor-forslag",
+    status_code=status.HTTP_201_CREATED,
+    openapi_extra=key_post("bokføre valgte banklinjer etter bankregler"),
+)
+async def batch_apply_rule_proposals(
+    payload: BatchApplyBankRulesRequest,
+    context: CurrentCompany,
+    db: DbSession,
+    user: CurrentUser,
+) -> list[LineResponse]:
+    """Atomically post and reconcile an explicitly confirmed batch of rule proposals.
+
+    Accepts ``items: [{line_id, rule_id, description?}]`` naming the exact bank
+    lines and rules the user reviewed and confirmed. Every voucher is posted
+    through ``record_cash_flow`` on each line's ``booking_date`` (obeying period
+    locks, closed years, VAT registration and account status) and linked as
+    ``opprettet``. If any line or rule fails validation, nothing in the batch is
+    posted.
+
+    Refuses empty or duplicate lists (422 ``invalid_bank_rule``), already
+    matched lines (409 ``bank_line_already_matched``), non-matching or inactive
+    rules (422 ``bank_rule_not_matched``), locked periods or closed years (409
+    ``period_locked``, ``closed_financial_year``), and ids outside this company
+    (404 ``bank_line_not_found``, ``bank_rule_not_found``). Irreversible; needs
+    ``ledger:write`` and the ``post`` agent scope.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    booked = await bank_rules.apply_rules_batch(
+        db,
+        company=context.company,
+        items=[(item.line_id, item.rule_id, item.description) for item in payload.items],
+        created_by_user_id=user.id,
+    )
+    return [_line_response(line) for line in booked]
+
+
+@router.patch(
+    "/companies/{company_id}/bank/regler/{rule_id}",
+    openapi_extra=key_write("endre en bankregel"),
+)
+async def update_rule(
+    rule_id: int,
+    payload: UpdateBankRuleRequest,
+    context: CurrentCompany,
+    db: DbSession,
+) -> BankRuleResponse:
+    """Update a bank rule (bankregel) in place. Omitted fields stay unchanged.
+
+    Pass explicit ``null`` on optional fields (``match_text``,
+    ``match_counterparty``, ``min_amount``, ``max_amount``, ``tax_code``,
+    ``party_id``, ``description_template``) to clear them. Existing vouchers
+    already posted from the rule are never modified.
+
+    Refuses another company's rule id (404 ``bank_rule_not_found``), invalid
+    rule fields (422 ``invalid_bank_rule``), and foreign party or dimension ids
+    (404 ``party_not_found``, ``dimension_not_found``). Needs ``ledger:write``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    fields = payload.model_fields_set
+    rule = await bank_rules.update_rule(
+        db,
+        company=context.company,
+        rule_pk=rule_id,
+        name=payload.name if "name" in fields and payload.name is not None else bank_rules.UNSET,
+        priority=(
+            payload.priority
+            if "priority" in fields and payload.priority is not None
+            else bank_rules.UNSET
+        ),
+        direction=(
+            payload.direction
+            if "direction" in fields and payload.direction is not None
+            else bank_rules.UNSET
+        ),
+        match_text=payload.match_text if "match_text" in fields else bank_rules.UNSET,
+        match_counterparty=(
+            payload.match_counterparty if "match_counterparty" in fields else bank_rules.UNSET
+        ),
+        min_amount=payload.min_amount if "min_amount" in fields else bank_rules.UNSET,
+        max_amount=payload.max_amount if "max_amount" in fields else bank_rules.UNSET,
+        type_code=(
+            payload.type_code
+            if "type_code" in fields and payload.type_code is not None
+            else bank_rules.UNSET
+        ),
+        tax_code=payload.tax_code if "tax_code" in fields else bank_rules.UNSET,
+        party_pk=payload.party_id if "party_id" in fields else bank_rules.UNSET,
+        dimension_value_ids=(
+            payload.dimension_value_ids
+            if "dimension_value_ids" in fields and payload.dimension_value_ids is not None
+            else bank_rules.UNSET
+        ),
+        description_template=(
+            payload.description_template if "description_template" in fields else bank_rules.UNSET
+        ),
+        active=(
+            payload.active
+            if "active" in fields and payload.active is not None
+            else bank_rules.UNSET
+        ),
+    )
+    return _rule_response(rule)
+
+
+@router.delete(
+    "/companies/{company_id}/bank/regler/{rule_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    openapi_extra=key_write("slette en bankregel"),
+)
+async def delete_rule(
+    rule_id: int,
+    context: CurrentCompany,
+    db: DbSession,
+) -> Response:
+    """Delete a bank rule (bankregel). Posted vouchers are never affected.
+
+    Refuses ids outside this company with 404 ``bank_rule_not_found``. Needs
+    ``ledger:write``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    await bank_rules.delete_rule(db, company=context.company, rule_pk=rule_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/companies/{company_id}/bank/linjer/{line_id}/bokfor-regel",
+    status_code=status.HTTP_201_CREATED,
+    openapi_extra=key_post("bokføre banklinje etter bankregel"),
+)
+async def apply_rule_to_line(
+    line_id: int,
+    context: CurrentCompany,
+    db: DbSession,
+    user: CurrentUser,
+    payload: ApplyBankRuleRequest | None = None,
+) -> LineResponse:
+    """Book an unmatched bank line using a matching bank rule and reconcile atomically.
+
+    Posts one cash-flow voucher through ``record_cash_flow`` dated on the bank
+    line's ``booking_date`` for the exact bank amount, using the rule's
+    ``type_code``, ``tax_code``, ``party_id``, ``dimension_value_ids``, and
+    rendered description, and links the bank line as ``opprettet`` in the same
+    transaction. Pass ``rule_id`` to apply a specific active matching rule, or
+    omit the body to use the highest-priority active rule matching the line.
+    Optional ``description`` and ``tax_code`` override the rule's defaults for
+    this posting.
+
+    Obeys period locks (409 ``period_locked``) and closed financial years (409
+    ``closed_financial_year``). Refuses already reconciled lines (409
+    ``bank_line_already_matched``), lines with no matching rule or an inactive
+    rule (422 ``bank_rule_not_matched``), and ids outside this company (404
+    ``bank_line_not_found``, ``bank_rule_not_found``). Irreversible; undo via
+    voucher reversal. Needs ``ledger:write`` and the ``post`` agent scope.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    body = payload or ApplyBankRuleRequest()
+    line, _, _ = await bank_rules.apply_rule_to_line(
+        db,
+        company=context.company,
+        line_pk=line_id,
+        rule_pk=body.rule_id,
+        description=body.description,
+        tax_code=body.tax_code,
+        created_by_user_id=user.id,
+    )
+    return _line_response(line)
+
+
+# --- 1-to-many invoice settlement (flere fakturaer på en banklinje) -----------------
+
+
+@router.post(
+    "/companies/{company_id}/bank/linjer/{line_id}/flere-fakturaer",
+    status_code=status.HTTP_201_CREATED,
+    openapi_extra=key_post("bokføre en banklinje mot flere fakturaer"),
+)
+async def settle_multiple_invoices_from_line(
+    line_id: int,
+    payload: MultiMatchInvoicesRequest,
+    context: CurrentCompany,
+    db: DbSession,
+    user: CurrentUser,
+) -> LineResponse:
+    """Match one bank statement line across multiple open customer or supplier invoices.
+
+    Posts **one balanced multi-line voucher** dated on ``line.booking_date`` in
+    journal ``KONTANT`` and reconciles the bank line atomically as
+    ``opprettet``:
+
+    - For an incoming bank line (``inn``): send ``allocations`` with
+      ``[{document_id, amount}]``. Posts debit ``1920`` Bank for the full bank
+      line amount and one credit line on ``1500`` Kundefordringer per invoice
+      carrying that invoice's ``party_id`` and ``settles_document_pk``.
+    - For an outgoing bank line (``ut``): send ``supplier_allocations`` with
+      ``[{supplier_invoice_id, amount}]``. Posts one debit line on ``2400``
+      Leverandørgjeld per supplier bill carrying that supplier's ``party_id``
+      and ``settles_supplier_invoice_pk``, and credit ``1920`` Bank for the full
+      bank line amount (reversed for incoming supplier credit-note refunds).
+
+    The sum of all allocated amounts (decimal strings, whole øre) must equal the
+    bank line's amount to the exact øre, and each allocation must be positive
+    and no greater than what remains open on that invoice.
+
+    Refuses empty or mixed allocations, duplicate invoice ids, wrong direction,
+    or sum mismatch (422 ``bank_match_mismatch``), already matched lines (409
+    ``bank_line_already_matched``), draft/credited/written-off/reversed or
+    already paid invoices (409 ``not_payable``,
+    ``supplier_invoice_not_payable``), overpayment on any invoice (422
+    ``payment_exceeds_outstanding``), future booking date (422
+    ``payment_in_future``), locked periods or closed years (409
+    ``period_locked``, ``closed_financial_year``), and ids outside this company
+    (404 ``bank_line_not_found``, ``invoice_not_found``,
+    ``supplier_invoice_not_found``). Irreversible; reversing the posted voucher
+    automatically reopens every settled invoice. Needs ``ledger:write``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    line, _ = await bank_multi_match.settle_multiple_invoices_from_line(
+        db,
+        company=context.company,
+        line_pk=line_id,
+        customer_allocations=[
+            CustomerInvoiceAllocation(document_id=a.document_id, amount=a.amount)
+            for a in payload.allocations
+        ],
+        supplier_allocations=[
+            SupplierInvoiceAllocation(supplier_invoice_id=a.supplier_invoice_id, amount=a.amount)
+            for a in payload.supplier_allocations
+        ],
+        description=payload.description,
+        created_by_user_id=user.id,
+    )
+    invoices = await bank_service.invoices_by_kid(
+        db, company=context.company, kids=[line.kid] if line.kid else []
+    )
+    return _line_response(line, invoices=invoices)
+
+
+# --- Bank-line-to-composite split (sammensatt bilag fra banklinje) ------------------
+
+
+@router.post(
+    "/companies/{company_id}/bank/linjer/{line_id}/sammensatt",
+    status_code=status.HTTP_201_CREATED,
+    openapi_extra=key_post("bokføre banklinje som sammensatt bilag"),
+)
+async def create_composite_from_line(
+    line_id: int,
+    payload: CreateCompositeFromLineRequest,
+    context: CurrentCompany,
+    db: DbSession,
+    user: CurrentUser,
+) -> LineResponse:
+    """Split a bank statement line straight into a composite entry (sammensatt bilag).
+
+    Built for farm settlements (Tine, Fatland, Felleskjøpet: milk or slaughter
+    income less levies, cooperative share and set-off feed) and payment-service
+    payouts (Vipps, Stripe: gross sales less processing fee), where several
+    trades with different accounts or VAT rates net to one bank line.
+
+    Send at least two ``lines``, each with ``type_code``, positive
+    ``gross_amount`` (decimal string), and optional ``direction``, ``tax_code``,
+    ``account_number``, ``party_id``, ``dimension_value_ids``, and
+    ``description``. The net signed cash effect of all lines (sum of ``inn``
+    lines minus sum of ``ut`` lines) must equal the bank line's signed amount
+    to the exact øre. Posts one immutable ``sammensatt`` voucher via
+    ``record_composite`` dated on ``line.booking_date`` and reconciles the bank
+    line as ``opprettet`` in one atomic transaction.
+
+    Refuses already matched lines (409 ``bank_line_already_matched``), net sum
+    or line direction mismatch (422 ``bank_match_mismatch``), unknown category
+    or VAT code (422 ``unknown_cash_flow_type``, ``unknown_tax_code``,
+    ``tax_code_not_allowed``), disabled farming add-on (409
+    ``segment_not_enabled``), locked periods or closed years (409
+    ``period_locked``, ``closed_financial_year``), and ids outside this company
+    (404 ``bank_line_not_found``, ``party_not_found``, ``dimension_not_found``).
+    Irreversible; undo via voucher reversal. Needs ``ledger:write``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    parts = [
+        (
+            CompositePart(
+                type_code=item.type_code,
+                gross_amount=item.gross_amount,
+                tax_code=item.tax_code,
+                account_number=item.account_number,
+                description=item.description,
+                dimension_value_ids=tuple(item.dimension_value_ids),
+                party_pk=item.party_id,
+            ),
+            item.direction,
+        )
+        for item in payload.lines
+    ]
+    line, _ = await bank_service.create_composite_from_line(
+        db,
+        company=context.company,
+        line_pk=line_id,
+        description=payload.description,
+        parts=parts,
+        party_pk=payload.party_id,
         created_by_user_id=user.id,
     )
     return _line_response(line)

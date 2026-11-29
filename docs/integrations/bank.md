@@ -7,8 +7,10 @@ beside the vouchers already posted, so every movement of money is either
 explained by an entry in the books or visibly not.
 
 Code: `backend/src/myntos/domain/bank/` (`camt.py` the parser, `matching.py`
-the ranking, `service.py` the database), `api/v1/bank.py`, `/bank/` in the
-frontend. Built 2026-10-09.
+the ranking, `rules.py` per-company bank rules, `multi_match.py` 1-to-many
+invoice settlement, `service.py` the database and composite splits),
+`api/v1/bank.py`, `/bank/` in the frontend. Built 2026-10-09; bank rules,
+1-to-many invoice settlement and bank-line-to-composite split added 2026-11-29.
 
 ## The format
 
@@ -177,10 +179,42 @@ anything (`not_payable`) and a line larger than what is left
 (`payment_exceeds_outstanding`), which stays unmatched; the excess is the
 customer's money or another invoice's, and which is the person's call. Both
 ids are looked up in the caller's company before either is judged, so another
-company's invoice is "not found" whatever state the line is in. The same
-payment registered by hand on `/faktura/` before the statement arrived is a
-voucher like any other, and the line is confirmed against it (`bekreftet`)
+company's invoice is "not found" whatever state the line is in. The same payment registered by hand on `/faktura/` before the statement arrived
+is a voucher like any other, and the line is confirmed against it (`bekreftet`)
 rather than settled a second time.
+
+**Bank rules (`domain/bank/rules.py`, migration `e4b9a2f71c38`, since
+2026-11-29).** Per-company rules (`bank_rule`) match unmatched lines in
+ascending `priority` order using regex-free case-insensitive substring filters
+(`match_text`, `match_counterparty`), direction (`inn`, `ut`, `begge`) and
+optional `min_amount`/`max_amount`. Built-in starter templates (Bankgebyr,
+Kontohold, Renteinntekt, Rentekostnad) can be added idempotently via
+`POST .../bank/regler/standard`. Matching rules attach `rule_suggestion` only
+when no existing voucher suggestion, open KID customer invoice or open supplier
+invoice suggestion already won. Rules never auto-post on import: the user
+explicitly confirms one line (`POST .../linjer/{line_id}/bokfor-regel`) or a
+batch (`POST .../bank/regler/bokfor-forslag`, atomic all-or-nothing), posting
+through `record_cash_flow` on `line.booking_date` and obeying period locks.
+
+**1-to-many invoice settlement (`domain/bank/multi_match.py`, since
+2026-11-29).** `POST .../linjer/{line_id}/flere-fakturaer` settles multiple
+open customer invoices on `1500` from an incoming bank line (or multiple open
+supplier invoices on `2400` from an outgoing bank line, or supplier credit-note
+refunds on `2400` from an incoming line) in one balanced multi-line voucher:
+one `1920` bank line plus N `1500`/`2400` lines each carrying its own
+`party_id` and `settles_document_pk` / `settles_supplier_invoice_pk`. Every
+allocation is checked to be positive and `<= outstanding`, and the shares must
+sum to `line.amount` to the exact øre. Reversing that single voucher reopens
+every settled invoice atomically, and `statutory.subledger()` reconciles to
+`1500`/`2400` to the exact øre.
+
+**Bank line to composite entry (`POST .../linjer/{line_id}/sammensatt`, since
+2026-11-29).** Books a single bank movement (such as a Tine/Fatland/Felleskjøpet
+farm settlement or a Vipps/Stripe payout less fees) directly into a composite
+multi-line voucher via `ledger_service.record_composite` dated on
+`line.booking_date`, after verifying that the net signed cash impact of the
+lines equals the bank line's signed amount to the exact øre, and links the bank
+line `opprettet` atomically.
 
 ## Not done
 
@@ -190,10 +224,10 @@ rather than settled a second time.
   the dedup key are written so a PSD2 feed can produce `ParsedEntry` values and
   reuse everything after it. Not started.
 - Foreign-currency accounts and entries.
-- One bank line settling several vouchers, or one voucher split across lines
-  (a batch payment of three invoices). Matching is one to one; a transfer that
-  paid three invoices is registered on each invoice by hand and the line is
-  left unmatched.
+- Matching one bank line against several *pre-existing* manual vouchers, or
+  splitting one existing voucher across multiple bank lines (many-to-one).
+  Settling multiple open customer or supplier invoices from one bank line in a
+  single voucher is supported via `POST .../flere-fakturaer`.
 - Comparing the statement's closing balance with the ledger's 1920 balance:
   every bank account posts to 1920 today, so per-account balances are not in
   the books to compare against.
