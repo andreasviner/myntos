@@ -37,6 +37,7 @@ from myntos.api.v1 import (
     organizations,
     parties,
     peppol,
+    periodisering,
     regnskap,
     saft,
     saft_import,
@@ -82,6 +83,7 @@ api_router.include_router(account.router)
 api_router.include_router(bank.router)
 api_router.include_router(arsoppgjor.router)
 api_router.include_router(manuelt_bilag.router)
+api_router.include_router(periodisering.router)
 api_router.include_router(anlegg.router)
 api_router.include_router(kontoplan.router)
 api_router.include_router(dimensjoner.router)

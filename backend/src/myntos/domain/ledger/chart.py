@@ -193,6 +193,17 @@ SUPPLIER_CREDIT_NOTE_VOUCHER_TYPE = "leverandorkreditnota"
 SUPPLIER_PAYMENT_VOUCHER_TYPE = "betaling_leverandor"
 SUPPLIER_PAYMENT_VOUCHER_LABEL = "Betaling av leverandørfaktura"
 
+# Accruals (periodisering, myntos.domain.periodisering): spreading a prepaid
+# cost or deferred income across monthly periods. Kept in its own journal so
+# schedules and reversals are managed together on /periodisering/ and never
+# confused with bank payments. "period" is six characters, inside SAF-T's
+# nine-character limit for Journal/Type.
+ACCRUAL_JOURNAL_ID = "PERIOD"
+ACCRUAL_JOURNAL_DESCRIPTION = "Periodisering"
+ACCRUAL_JOURNAL_TYPE = "period"
+ACCRUAL_DEFERRAL_VOUCHER_TYPE = "periodisering_avsetning"
+ACCRUAL_RELEASE_VOUCHER_TYPE = "periodisering_resultat"
+
 # VAT code meaning "no VAT treatment" — the default for wages, interest,
 # insurance and everything else outside the VAT system. Excluded from the
 # MVA-melding by NON_REPORTABLE_STANDARD_TAX_CODES.
@@ -846,6 +857,41 @@ ANLEGG_ACCOUNTS: tuple[SeedAccount, ...] = (
 
 ANLEGG_ACCOUNTS_BY_NUMBER: dict[str, SeedAccount] = {a.number: a for a in ANLEGG_ACCOUNTS}
 
+# --- Accrual balance accounts (myntos.domain.periodisering) ----------------------
+#
+# Created on demand the first time an accrual schedule uses one of these default
+# balance accounts, rather than seeded into every brand-new company. Skatteetaten's
+# 2025-2026 grouping list has no separate 1700 post, so NS 4102 1700 maps to
+# 1570 ("Andre kortsiktige krav/fordringer"), while 2900 and 2970 have their own
+# posts under kortsiktigGjeld. Every pair is verified against myntos.saft.codes.
+PERIODISERING_ACCOUNTS: tuple[SeedAccount, ...] = (
+    SeedAccount(
+        "1700",
+        "Forskuddsbetalte kostnader",
+        AccountType.EIENDEL,
+        "balanseverdiForOmloepsmiddel",
+        "1570",
+    ),
+    SeedAccount(
+        "2900",
+        "Forskudd fra kunder",
+        AccountType.GJELD,
+        "kortsiktigGjeld",
+        "2900",
+    ),
+    SeedAccount(
+        "2970",
+        "Uopptjent inntekt",
+        AccountType.GJELD,
+        "kortsiktigGjeld",
+        "2970",
+    ),
+)
+
+PERIODISERING_ACCOUNTS_BY_NUMBER: dict[str, SeedAccount] = {
+    a.number: a for a in PERIODISERING_ACCOUNTS
+}
+
 #: Every account Myntos itself knows how to create: the starter chart, and the
 #: add-ons'. What :func:`myntos.domain.ledger.kontoplan.ensure_seeded_account`
 #: and the catalogue check read, so a category can point at an add-on account,
@@ -854,7 +900,10 @@ ANLEGG_ACCOUNTS_BY_NUMBER: dict[str, SeedAccount] = {a.number: a for a in ANLEGG
 #: starter chart (``ACCOUNTS_BY_NUMBER``): a hairdresser adding a 4575 should
 #: not be steered by a farm's avløserlag.
 KNOWN_ACCOUNTS: dict[str, SeedAccount] = (
-    ACCOUNTS_BY_NUMBER | LANDBRUK_ACCOUNTS_BY_NUMBER | ANLEGG_ACCOUNTS_BY_NUMBER
+    ACCOUNTS_BY_NUMBER
+    | LANDBRUK_ACCOUNTS_BY_NUMBER
+    | ANLEGG_ACCOUNTS_BY_NUMBER
+    | PERIODISERING_ACCOUNTS_BY_NUMBER
 )
 
 # Internal code == standard code. Keeping them equal costs nothing and removes

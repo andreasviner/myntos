@@ -7701,3 +7701,218 @@ export const aarsregnskapDocumentUrl = (
   documentType: string,
 ): string =>
   `${API_BASE_URL}/api/v1/companies/${companyId}/aarsregnskap/innsendinger/${filingId}/dokument?type=${encodeURIComponent(documentType)}`;
+
+// --- Periodisering (accruals) ----------------------------------------------------
+
+export type AccrualKind = 'forskuddsbetalt_kostnad' | 'forskuddsfakturert_inntekt';
+export type AccrualStatus = 'aktiv' | 'fullfort' | 'avbrutt' | 'reversert';
+export type InstallmentStatus = 'planlagt' | 'bokfort' | 'avbrutt' | 'reversert';
+
+export interface AccrualPreviewPayload {
+  kind: AccrualKind;
+  description: string;
+  total_amount: string;
+  result_account_number: string;
+  balance_account_number?: string | null;
+  start_month: string;
+  months: number;
+  for_omklassifisering?: boolean;
+  reclassification_date?: string | null;
+  source_transaction_id?: number | null;
+  party_id?: number | null;
+  dimension_value_ids?: number[];
+  note?: string | null;
+}
+
+export interface AccrualCreatePayload extends AccrualPreviewPayload {
+  bokfor_forfalte?: boolean;
+}
+
+export interface PlannedInstallment {
+  installment_no: number;
+  period_year: number;
+  period_month: number;
+  posting_date: string;
+  amount: string;
+}
+
+export interface PreviewWarning {
+  code: string;
+  blocking: boolean;
+  message: string;
+}
+
+export interface ReclassificationPreview {
+  posting_date: string;
+  debit_account_number: string;
+  debit_account_description: string;
+  credit_account_number: string;
+  credit_account_description: string;
+  amount: string;
+}
+
+export interface AccrualPreview {
+  company_id: number;
+  kind: AccrualKind;
+  description: string;
+  note: string | null;
+  total_amount: string;
+  result_account_number: string;
+  result_account_description: string;
+  balance_account_number: string;
+  balance_account_description: string;
+  will_create_balance_account: boolean;
+  start_year: number;
+  start_month: number;
+  months: number;
+  for_omklassifisering: boolean;
+  reclassification: ReclassificationPreview | null;
+  source_transaction_id: number | null;
+  source_voucher_no: string | null;
+  party_id: number | null;
+  party_name: string | null;
+  dimension_value_ids: number[];
+  installments: PlannedInstallment[];
+  warnings: PreviewWarning[];
+  postable: boolean;
+}
+
+export interface AccrualInstallment {
+  id: number;
+  installment_no: number;
+  period_year: number;
+  period_month: number;
+  posting_date: string;
+  amount: string;
+  status: InstallmentStatus;
+  transaction_id: number | null;
+  voucher_no: string | null;
+  reversal_transaction_id: number | null;
+  reversal_voucher_no: string | null;
+  posted_at: string | null;
+  reversed_at: string | null;
+}
+
+export interface AccrualSchedule {
+  company_id: number;
+  id: number;
+  journal: string;
+  kind: AccrualKind;
+  status: AccrualStatus;
+  description: string;
+  note: string | null;
+  total_amount: string;
+  result_account_number: string;
+  result_account_description: string | null;
+  balance_account_number: string;
+  balance_account_description: string | null;
+  start_year: number;
+  start_month: number;
+  months: number;
+  for_omklassifisering: boolean;
+  reclassification_date: string | null;
+  reclassification_transaction_id: number | null;
+  reclassification_voucher_no: string | null;
+  reclassification_reversal_transaction_id: number | null;
+  reclassification_reversal_voucher_no: string | null;
+  source_transaction_id: number | null;
+  source_voucher_no: string | null;
+  party_id: number | null;
+  party_name: string | null;
+  dimension_value_ids: number[];
+  posted_count: number;
+  remaining_count: number;
+  cancelled_count: number;
+  reversed_count: number;
+  due_count: number;
+  posted_amount: string;
+  remaining_amount: string;
+  cancelled_at: string | null;
+  cancel_reason: string | null;
+  created_by_id: number | null;
+  created_by_name: string | null;
+  created_at: string;
+  installments: AccrualInstallment[];
+}
+
+export interface AccrualListResponse {
+  company_id: number;
+  journal: string;
+  default_balance_accounts: Record<string, string>;
+  schedules: AccrualSchedule[];
+}
+
+export interface AccrualPostResponse {
+  schedule: AccrualSchedule;
+  posted_voucher_ids: number[];
+  posted_voucher_nos: string[];
+}
+
+export interface AccrualReversalResponse {
+  schedule: AccrualSchedule;
+  reversal_voucher_ids: number[];
+  reversal_voucher_nos: string[];
+}
+
+export const previewPeriodisering = (
+  companyId: number,
+  payload: AccrualPreviewPayload,
+): Promise<AccrualPreview> =>
+  json<AccrualPreview>(`/api/v1/companies/${companyId}/periodisering/forhandsvis`, 'POST', payload);
+
+export const listPeriodisering = (
+  companyId: number,
+  status?: AccrualStatus,
+): Promise<AccrualListResponse> => {
+  const query = status ? `?status=${encodeURIComponent(status)}` : '';
+  return request<AccrualListResponse>(`/api/v1/companies/${companyId}/periodisering${query}`);
+};
+
+export const getPeriodisering = (
+  companyId: number,
+  scheduleId: number,
+): Promise<AccrualSchedule> =>
+  request<AccrualSchedule>(`/api/v1/companies/${companyId}/periodisering/${scheduleId}`);
+
+export const createPeriodisering = (
+  companyId: number,
+  payload: AccrualCreatePayload,
+): Promise<AccrualSchedule> =>
+  json<AccrualSchedule>(`/api/v1/companies/${companyId}/periodisering`, 'POST', payload);
+
+export const postPeriodiseringInstallments = (
+  companyId: number,
+  scheduleId: number,
+  payload: { up_to_date?: string | null; installment_ids?: number[] | null } = {},
+): Promise<AccrualPostResponse> =>
+  json<AccrualPostResponse>(
+    `/api/v1/companies/${companyId}/periodisering/${scheduleId}/bokfor`,
+    'POST',
+    payload,
+  );
+
+export const cancelPeriodisering = (
+  companyId: number,
+  scheduleId: number,
+  payload: { reason?: string | null } = {},
+): Promise<AccrualSchedule> =>
+  json<AccrualSchedule>(
+    `/api/v1/companies/${companyId}/periodisering/${scheduleId}/avbryt`,
+    'POST',
+    payload,
+  );
+
+export const reversePeriodisering = (
+  companyId: number,
+  scheduleId: number,
+  payload: {
+    explanation: string;
+    installment_ids?: number[] | null;
+    include_reclassification?: boolean | null;
+  },
+): Promise<AccrualReversalResponse> =>
+  json<AccrualReversalResponse>(
+    `/api/v1/companies/${companyId}/periodisering/${scheduleId}/reverser`,
+    'POST',
+    payload,
+  );

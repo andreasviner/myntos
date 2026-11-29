@@ -41,6 +41,7 @@ from myntos.domain.ki import models as ki_models  # noqa: F401
 from myntos.domain.ledger import models  # noqa: F401
 from myntos.domain.leverandor import models as leverandor_models  # noqa: F401
 from myntos.domain.mva import models as mva_models  # noqa: F401
+from myntos.domain.periodisering import models as periodisering_models  # noqa: F401
 from myntos.domain.server_errors import models as server_error_models  # noqa: F401
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]

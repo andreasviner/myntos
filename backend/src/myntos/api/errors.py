@@ -317,6 +317,13 @@ from myntos.domain.peppol.errors import (
     SendUncertainError,
     TransmissionNotFoundError,
 )
+from myntos.domain.periodisering.errors import (
+    AccrualNotCancellableError,
+    AccrualNothingToPostError,
+    AccrualNothingToReverseError,
+    AccrualScheduleNotFoundError,
+    InvalidAccrualError,
+)
 from myntos.domain.server_errors.errors import ServerErrorLogError, ServerErrorNotFoundError
 from myntos.domain.server_errors.recorder import ROUTE_ATTRIBUTE
 from myntos.integrations.brreg import (
@@ -733,6 +740,12 @@ _STATUS_BY_ERROR: dict[type[Exception], int] = {
     DepreciationExistsError: status.HTTP_409_CONFLICT,
     NoDepreciationError: status.HTTP_409_CONFLICT,
     LaterYearDepreciatedError: status.HTTP_409_CONFLICT,
+    # --- Periodisering (accruals) ---
+    AccrualScheduleNotFoundError: status.HTTP_404_NOT_FOUND,
+    InvalidAccrualError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    AccrualNothingToPostError: status.HTTP_409_CONFLICT,
+    AccrualNotCancellableError: status.HTTP_409_CONFLICT,
+    AccrualNothingToReverseError: status.HTTP_409_CONFLICT,
     # --- Enhetsregisteret ---
     UnitNotFoundError: status.HTTP_404_NOT_FOUND,
     UnitDeletedError: status.HTTP_410_GONE,

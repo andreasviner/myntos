@@ -99,6 +99,7 @@ from myntos.domain.leverandor.models import SupplierInvoice
 from myntos.domain.mottak.models import IncomingMailDocument
 from myntos.domain.mva.models import MvaFiling, MvaFilingElsewhere
 from myntos.domain.peppol.models import PeppolIncomingDocument
+from myntos.domain.periodisering.models import AccrualSchedule
 from myntos.skattemelding.models import SkattemeldingFiling
 
 # The address a tombstone is left with. ``.invalid`` is reserved (RFC 2606), so
@@ -191,6 +192,8 @@ async def has_books(db: AsyncSession, company_id: int) -> bool:
         # Annual accounts (regnskapsloven § 3-1) and RR-0002 filings are statutory records.
         exists().where(AarsregnskapDraft.company_id == company_id),
         exists().where(AarsregnskapFiling.company_id == company_id),
+        # Accrual schedules document planned and posted periodisering allocations.
+        exists().where(AccrualSchedule.company_id == company_id),
     )
     for check in checks:
         if await db.scalar(select(check)):
@@ -254,6 +257,8 @@ async def is_named_by_records(db: AsyncSession, user_id: int) -> bool:
                 AarsregnskapFiling.signed_by_user_id == user_id,
             )
         ),
+        # Who created an accrual schedule (periodiseringsplan).
+        exists().where(AccrualSchedule.created_by_user_id == user_id),
     )
     for check in checks:
         if await db.scalar(select(check)):

@@ -970,6 +970,32 @@ def _a_supplier_invoice(client: TestClient, company_id: int) -> tuple[int, Calla
     return supplier_invoice_id, readable
 
 
+def _an_accrual_schedule(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """An accrual schedule (periodiseringsplan) belonging to the sibling company."""
+    created = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/periodisering",
+        json={
+            "kind": "forskuddsbetalt_kostnad",
+            "description": "Hemmelig forsikring",
+            "total_amount": "12000.00",
+            "result_account_number": "7500",
+            "start_month": f"{THIS_YEAR}-01",
+            "months": 12,
+            "for_omklassifisering": True,
+        },
+    )
+    assert created.status_code == 201, created.text
+    schedule_id = int(created.json()["id"])
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/periodisering/{schedule_id}")
+        assert owner.status_code == 200, owner.text
+
+    return schedule_id, readable
+
+
 FACTORIES: dict[str, Callable[[TestClient, int], tuple[int | str, Callable[[], None]]]] = {
     "document_id": _a_document,
     "voucher_id": _a_voucher,
@@ -1032,6 +1058,8 @@ FACTORIES: dict[str, Callable[[TestClient, int], tuple[int | str, Callable[[], N
     "aarsregnskap_filing_id": _an_aarsregnskap_filing,
     # An unpaid supplier invoice (leverandørfaktura) belonging to the other client.
     "supplier_invoice_id": _a_supplier_invoice,
+    # An accrual schedule (periodiseringsplan) belonging to the other client.
+    "schedule_id": _an_accrual_schedule,
 }
 
 # Two kinds of filing are both ``{filing_id}``: the MVA-melding's and the
@@ -1153,6 +1181,14 @@ REQUESTS: dict[tuple[str, str], dict[str, Any]] = {
     ("PUT", f"{_COMPANIES}/manuelt-bilag/{{voucher_id}}"): {"json": _MANUAL_BODY},
     ("POST", f"{_COMPANIES}/manuelt-bilag/{{voucher_id}}/reversering"): {
         "json": {"explanation": "Ført to ganger ved en feil."}
+    },
+    ("GET", f"{_COMPANIES}/periodisering/{{schedule_id}}"): {},
+    ("POST", f"{_COMPANIES}/periodisering/{{schedule_id}}/bokfor"): {"json": {}},
+    ("POST", f"{_COMPANIES}/periodisering/{{schedule_id}}/avbryt"): {
+        "json": {"reason": "Avtale avsluttet."}
+    },
+    ("POST", f"{_COMPANIES}/periodisering/{{schedule_id}}/reverser"): {
+        "json": {"explanation": "Periodiseringen ble opprettet på feil konto."}
     },
     ("GET", f"{_COMPANIES}/dokument/{{attachment_id}}"): {},
     # The fixture attachment is a PDF, which has no thumbnail, so the owner gets

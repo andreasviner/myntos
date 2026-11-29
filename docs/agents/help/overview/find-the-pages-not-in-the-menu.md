@@ -44,6 +44,7 @@ Find the page in the table and follow the path.
 | Opening balance typed in or from a saldobalanse | «Oversikt» → «Inngående balanse» in the note at the bottom | `https://myntos.no/inngaende-balanse/` |
 | The result per avdeling, prosjekt or driftsgren («Avdelinger») | «Oversikt» → «Avdelinger» in the note at the bottom, or «Kontoplan» → «Avdelinger» in the text at the top | `https://myntos.no/avdelinger/` |
 | Fixed assets and the year's depreciation («Anlegg og avskrivning») | «Oversikt» → «Anlegg og avskrivning» in the note at the bottom, or «Årsavslutning» → «Anlegg og avskrivning» in the text at the top | `https://myntos.no/anlegg/` |
+| Monthly accruals («Periodisering») | The company's name at the top right → «Periodisering», «Oversikt» → «Periodisering» in the note at the bottom, or «Årsavslutning» → «Periodisering» in the text at the top | `https://myntos.no/periodisering/` |
 | Closing a year | «Oversikt» → «Årsavslutning» in the note at the bottom | `https://myntos.no/arsavslutning/` |
 | Tax return («Skattemelding») | «Oversikt» → «Skattemelding» in the note at the bottom, or from «Frister» | `https://myntos.no/skattemelding/` |
 | Shareholder register and RF-1086 («Aksjonærregisteroppgave») | «Oversikt» → «Aksjonærregisteroppgave» in the note at the bottom, or from «Frister» | `https://myntos.no/aksjonaer/` |

@@ -80,6 +80,7 @@ search this folder for the old label.
 | `myntos-inngaende-balanse` | The opening balance |
 | `myntos-tidligere-program` | The previous program's books from its SAF-T files, read and posted on the server, earlier years too; and the two programs compared |
 | `myntos-manuelt-bilag` | Manual vouchers: year-end adjustments and corrections typed as debit and credit |
+| `myntos-periodisering` | Monthly accruals (periodisering): spread prepaid costs and deferred income across months, post due installments, cancel or reverse |
 | `myntos-anlegg` | The fixed asset register, the saldo per group and the year's depreciation |
 | `myntos-arsavslutning` | Closing and reopening a financial year |
 | `myntos-skattemelding` | An aksjeselskap's (AS) or enkeltpersonforetak's (ENK) tax return and næringsspesifikasjon from a closed year; asking the person to file it |
@@ -227,7 +228,7 @@ features in the order a person does.
 | `customers-and-suppliers` | `/parter/` | `myntos-parter` |
 | `bank` | `/bank/` | `myntos-bank` |
 | `vat` | `/mva/`, `/mva-justeringer/` | `myntos-mva`, `myntos-mva-justering` |
-| `opening-balance-and-year-end` | `/inngaende-balanse/`, `/tidligere-program/`, `/manuelt-bilag/`, `/anlegg/`, `/arsavslutning/` | `myntos-inngaende-balanse`, `myntos-tidligere-program`, `myntos-manuelt-bilag`, `myntos-anlegg`, `myntos-arsavslutning` |
+| `opening-balance-and-year-end` | `/inngaende-balanse/`, `/tidligere-program/`, `/manuelt-bilag/`, `/periodisering/`, `/anlegg/`, `/arsavslutning/` | `myntos-inngaende-balanse`, `myntos-tidligere-program`, `myntos-manuelt-bilag`, `myntos-periodisering`, `myntos-anlegg`, `myntos-arsavslutning` |
 | `tax-return` | `/skattemelding/` | `myntos-skattemelding` |
 | `shareholders` | `/aksjonaer/`, and the «Altinn-tilkobling (systembruker)» card on `/organisasjon/` | `myntos-aksjonaer` |
 | `annual-accounts` | `/aarsregnskap/` | `myntos-aarsregnskap` |

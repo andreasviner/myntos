@@ -47,6 +47,7 @@ from myntos.domain.ledger import (
 from myntos.domain.ledger.bankkonto import format_bank_account, validate_bank_account
 from myntos.domain.ledger.cashflow import CashFlowDirection
 from myntos.domain.ledger.chart import (
+    ACCRUAL_JOURNAL_ID,
     BANK_ACCOUNT,
     CASH_ACCOUNT,
     CASH_JOURNAL_DESCRIPTION,
@@ -1880,6 +1881,10 @@ async def reverse_cash_flow(
         raise CannotReverseHereError(
             "leverandørfakturaer reverseres under Leverandørfakturaer, ikke fra registeret"
         )
+    if journal_code == ACCRUAL_JOURNAL_ID:
+        raise CannotReverseHereError(
+            "periodiseringsbilag reverseres under Periodisering, med en begrunnelse"
+        )
     already = await db.scalar(
         select(Transaction.id).where(Transaction.reverses_transaction_pk == original.id)
     )
@@ -2199,6 +2204,7 @@ async def list_cash_flows(
                 MANUAL_JOURNAL_ID,
                 DEPRECIATION_JOURNAL_ID,
                 PURCHASE_JOURNAL_ID,
+                ACCRUAL_JOURNAL_ID,
             )
         ),
     )

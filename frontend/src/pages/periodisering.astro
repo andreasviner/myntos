@@ -1,0 +1,1270 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+---
+
+<BaseLayout
+  title="Periodisering | Myntos"
+  description="Fordel forskuddsbetalte kostnader og forskuddsfakturert inntekt over måneder med balanserte bilag."
+  width="wide"
+>
+  <header class="page-head">
+    <div>
+      <p class="eyebrow">Periodisering</p>
+      {/* Selskapet er overskriften: periodiseringsplanene hører til ett bestemt regnskap. */}
+      <h1 data-session-company></h1>
+      <p class="muted orgnr" id="orgnr"></p>
+    </div>
+  </header>
+
+  <p class="lead">
+    Fordel forskuddsbetalte kostnader (som årsforsikring eller husleie betalt på forskudd) og
+    forskuddsfakturert inntekt (som årsabonnementer) jevnt over månedene de gjelder for. Hver
+    månedlig termin blir et eget, balansert bilag datert den 1. i måneden i journalen
+    <code>PERIOD</code>.
+  </p>
+
+  {/* Merverdiavgift periodiseres aldri etter norsk lov, så beløpet her er alltid netto. */}
+  <p class="card-hint vat-note">
+    <strong>Merverdiavgift (mva):</strong> Etter merverdiavgiftsloven blir hele mva-beløpet stående
+    i terminen til det opprinnelige kjøps- eller salgsbilaget. Oppgi alltid
+    <strong>nettobeløpet uten mva</strong> når du oppretter en periodiseringsplan.
+  </p>
+
+  <p class="status" id="page-status" hidden></p>
+  <div class="empty" id="loading">Henter …</div>
+
+  {/* Ny periodiseringsplan: skjema med direkte forhåndsvisning før noe bokføres. */}
+  <section class="card" id="create-card" hidden>
+    <h2 class="card-title">Ny periodiseringsplan</h2>
+    <p class="card-hint" id="readonly-hint" hidden>
+      Du har lesetilgang til dette regnskapet. Det er medlemmer med skrivetilgang som oppretter og
+      bokfører periodiseringer.
+    </p>
+
+    <form id="accrual-form" novalidate hidden>
+      <div class="form-grid">
+        <label class="field">
+          <span>Type</span>
+          <select id="p-kind">
+            <option value="forskuddsbetalt_kostnad">Forskuddsbetalt kostnad</option>
+            <option value="forskuddsfakturert_inntekt">Forskuddsfakturert inntekt</option>
+          </select>
+        </label>
+
+        <label class="field span-2">
+          <span>Beskrivelse</span>
+          <input
+            type="text"
+            id="p-description"
+            maxlength="255"
+            placeholder="For eksempel Årsforsikring 2026 eller Husleie Q1"
+          />
+        </label>
+
+        <label class="field">
+          <span>Nettobeløp (eks. mva)</span>
+          <input type="text" id="p-amount" inputmode="decimal" placeholder="12 000,00" />
+          <span class="field-hint">Eventuell avrundingsdifferanse på øre legges på siste termin.</span>
+        </label>
+
+        <label class="field">
+          <span id="p-result-label">Kostnadskonto</span>
+          <select id="p-result-account"></select>
+        </label>
+
+        <label class="field">
+          <span>Balansekonto</span>
+          <select id="p-balance-account"></select>
+          <span class="field-hint" id="p-balance-hint">
+            Standardkonto opprettes automatisk hvis den mangler i kontoplanen.
+          </span>
+        </label>
+
+        <label class="field">
+          <span>Startmåned</span>
+          <input type="month" id="p-start-month" />
+        </label>
+
+        <label class="field">
+          <span>Antall måneder (2 til 60)</span>
+          <input type="number" id="p-months" min="2" max="60" value="12" />
+        </label>
+
+        <label class="field" id="p-reclass-date-field">
+          <span>Omklassifiseringsdato (valgfri)</span>
+          <input type="date" id="p-reclass-date" />
+          <span class="field-hint">
+            Tomt felt bruker datoen på kildebilaget, eller den 1. i startmåneden.
+          </span>
+        </label>
+      </div>
+
+      <div class="checks">
+        <label class="check">
+          <input type="checkbox" id="p-reclass" checked />
+          <span>
+            Før omklassifiseringsbilag (flytt beløpet fra resultatkontoen til balansekontoen først)
+          </span>
+        </label>
+        <label class="check">
+          <input type="checkbox" id="p-post-due" />
+          <span>Bokfør forfalte terminer med en gang (til og med i dag)</span>
+        </label>
+      </div>
+
+      <details class="optional-details">
+        <summary>Valgfrie koblinger og notat</summary>
+        <div class="form-grid optional-grid">
+          <label class="field">
+            <span>Motpart (kunde eller leverandør)</span>
+            <select id="p-party">
+              <option value="">Ingen</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Kildebilag-ID (valgfritt)</span>
+            <input type="number" id="p-source-tx" min="1" placeholder="Intern bilags-ID" />
+            <span class="field-hint">Kobler planen til opprinnelig kjøps- eller salgsbilag.</span>
+          </label>
+          <div class="field span-2" id="p-dimensions-wrap" hidden>
+            <span>Dimensjoner (avdeling, prosjekt, driftsgren)</span>
+            <div class="dim-grid" id="p-dimensions"></div>
+          </div>
+          <label class="field span-2">
+            <span>Notat / begrunnelse</span>
+            <textarea
+              id="p-note"
+              rows="2"
+              maxlength="1000"
+              placeholder="Polisenummer, avtaleperiode eller beregningsgrunnlag"
+            ></textarea>
+          </label>
+        </div>
+      </details>
+
+      <div class="actions">
+        <button type="button" class="btn btn-ghost" id="btn-preview">Forhåndsvis plan</button>
+        <button type="submit" class="btn btn-primary" id="btn-create">
+          Opprett periodiseringsplan
+        </button>
+      </div>
+      <p class="status" id="form-status" hidden></p>
+    </form>
+
+    <div class="preview-box" id="preview-box" hidden aria-live="polite">
+      <h3 class="sub">Forhåndsvisning</h3>
+      <ul class="warnings" id="preview-warnings" hidden></ul>
+      <p class="preview-reclass" id="preview-reclass" hidden></p>
+      <div class="table-scroll">
+        <table class="lines" id="preview-table">
+          <thead>
+            <tr>
+              <th>Termin</th>
+              <th>Periode</th>
+              <th>Bokføringsdato</th>
+              <th class="num">Beløp</th>
+            </tr>
+          </thead>
+          <tbody id="preview-body"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  {/* Oversikt over eksisterende periodiseringsplaner med handlinger og terminliste. */}
+  <section class="card" id="schedules-card" hidden>
+    <div class="card-head">
+      <h2 class="card-title">Periodiseringsplaner</h2>
+      <div class="filter-tabs" id="status-filters" role="group" aria-label="Filtrer etter status">
+        <button type="button" class="btn btn-ghost btn-small" data-filter="" aria-pressed="true">
+          Alle
+        </button>
+        <button
+          type="button"
+          class="btn btn-ghost btn-small"
+          data-filter="aktiv"
+          aria-pressed="false"
+        >
+          Aktive
+        </button>
+        <button
+          type="button"
+          class="btn btn-ghost btn-small"
+          data-filter="fullfort"
+          aria-pressed="false"
+        >
+          Fullførte
+        </button>
+        <button
+          type="button"
+          class="btn btn-ghost btn-small"
+          data-filter="avbrutt"
+          aria-pressed="false"
+        >
+          Avbrutte
+        </button>
+        <button
+          type="button"
+          class="btn btn-ghost btn-small"
+          data-filter="reversert"
+          aria-pressed="false"
+        >
+          Reverserte
+        </button>
+      </div>
+    </div>
+
+    <p class="status" id="list-status" hidden></p>
+    <p class="empty" id="no-schedules" hidden>Ingen periodiseringsplaner funnet.</p>
+    <div id="schedules-list"></div>
+  </section>
+</BaseLayout>
+
+<style>
+  .page-head {
+    margin-bottom: 1rem;
+  }
+  .page-head h1 {
+    margin: 0;
+    font-size: clamp(1.6rem, 1.2rem + 1.6vw, 2.2rem);
+  }
+  .orgnr {
+    margin: 0.2rem 0 0;
+  }
+  .lead {
+    max-width: 52rem;
+  }
+  .vat-note {
+    max-width: 52rem;
+    padding: 0.7rem 0.9rem;
+    border-left: 3px solid var(--accent);
+    background: var(--surface-2);
+    border-radius: var(--radius-small);
+    margin: 0.75rem 0 1.25rem;
+  }
+  .card + .card {
+    margin-top: 1.2rem;
+  }
+  .card-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.75rem;
+    margin-bottom: 0.75rem;
+  }
+  .form-grid {
+    display: grid;
+    gap: 0.25rem 1rem;
+    grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+    align-items: start;
+  }
+  .span-2 {
+    grid-column: span 2;
+  }
+  @media (max-width: 44rem) {
+    .span-2 {
+      grid-column: auto;
+    }
+  }
+  .checks {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+    margin: 0.6rem 0 0.8rem;
+  }
+  .check {
+    display: flex;
+    gap: 0.5rem;
+    align-items: flex-start;
+    cursor: pointer;
+    width: fit-content;
+  }
+  .check input {
+    margin-top: 0.2rem;
+  }
+  .optional-details {
+    margin: 0.6rem 0 0.9rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    padding: 0.6rem 0.85rem;
+  }
+  .optional-details summary {
+    cursor: pointer;
+    font-weight: 600;
+    color: var(--fg-strong);
+  }
+  .optional-grid {
+    margin-top: 0.75rem;
+  }
+  .dim-grid {
+    display: grid;
+    gap: 0.5rem 0.9rem;
+    grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+    margin-top: 0.25rem;
+  }
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 0.6rem;
+  }
+  .sub {
+    font-size: 1rem;
+    margin: 1rem 0 0.5rem;
+  }
+  .preview-box {
+    margin-top: 1.1rem;
+    padding-top: 0.9rem;
+    border-top: 1px solid var(--border);
+  }
+  .preview-reclass {
+    margin: 0.5rem 0 0.75rem;
+    padding: 0.55rem 0.8rem;
+    background: var(--surface-2);
+    border-radius: var(--radius-small);
+    font-size: 0.92rem;
+  }
+  .warnings {
+    margin: 0.5rem 0 0.75rem;
+    padding-left: 1.2rem;
+  }
+  .warnings :global(li.blocking) {
+    color: var(--negative);
+    font-weight: 600;
+  }
+  .warnings :global(li.note) {
+    color: var(--muted);
+  }
+  .filter-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+  }
+  .filter-tabs button[aria-pressed='true'] {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    color: var(--fg-strong);
+  }
+
+  /* Tabell og plan-kort bygges av skriptet og nås derfor med :global(). */
+  .lines,
+  #schedules-list :global(.lines) {
+    width: 100%;
+    border-collapse: collapse;
+    font-variant-numeric: tabular-nums;
+  }
+  .lines :global(th),
+  .lines :global(td),
+  #schedules-list :global(.lines th),
+  #schedules-list :global(.lines td) {
+    text-align: left;
+    padding: 0.38rem 0.55rem;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+  .lines :global(.num),
+  #schedules-list :global(.lines .num) {
+    text-align: right;
+    white-space: nowrap;
+  }
+  #schedules-list :global(.schedule-item) {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    padding: 0.9rem 1rem;
+    background: var(--surface);
+  }
+  #schedules-list :global(.schedule-item + .schedule-item) {
+    margin-top: 0.85rem;
+  }
+  #schedules-list :global(.schedule-top) {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 0.75rem;
+  }
+  #schedules-list :global(.schedule-title) {
+    margin: 0;
+    font-size: 1.05rem;
+    color: var(--fg-strong);
+  }
+  #schedules-list :global(.badges) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    margin-top: 0.3rem;
+    align-items: center;
+  }
+  #schedules-list :global(.badge) {
+    display: inline-block;
+    padding: 0.08rem 0.55rem;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--border-strong);
+    font-size: 0.76rem;
+    font-weight: 650;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  #schedules-list :global(.badge[data-tone='ok']) {
+    border-color: var(--positive);
+    color: var(--positive);
+  }
+  #schedules-list :global(.badge[data-tone='warn']) {
+    border-color: var(--gold);
+    background: var(--gold-soft);
+    color: var(--fg-strong);
+  }
+  #schedules-list :global(.badge[data-tone='danger']) {
+    border-color: var(--danger-line);
+    background: var(--danger-bg);
+    color: var(--danger-fg);
+  }
+  #schedules-list :global(.schedule-meta) {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+    gap: 0.5rem 1rem;
+    margin: 0.7rem 0;
+    padding: 0.6rem 0.75rem;
+    background: var(--surface-2);
+    border-radius: var(--radius-small);
+    font-size: 0.9rem;
+    font-variant-numeric: tabular-nums;
+  }
+  #schedules-list :global(.meta-label) {
+    display: block;
+    font-size: 0.76rem;
+    color: var(--muted);
+  }
+  #schedules-list :global(.schedule-note) {
+    margin: 0.4rem 0;
+    font-size: 0.9rem;
+    color: var(--muted);
+  }
+  #schedules-list :global(.schedule-actions) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    margin: 0.65rem 0;
+  }
+  #schedules-list :global(.inline-panel) {
+    margin: 0.65rem 0;
+    padding: 0.75rem 0.85rem;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+  }
+  #schedules-list :global(.installments-details) {
+    margin-top: 0.65rem;
+  }
+  #schedules-list :global(.installments-details summary) {
+    cursor: pointer;
+    font-weight: 600;
+    font-size: 0.92rem;
+    color: var(--fg-strong);
+    margin-bottom: 0.45rem;
+  }
+  #schedules-list :global(.row-actions) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+  }
+</style>
+
+<script>
+  import {
+    ApiError,
+    cancelPeriodisering,
+    createPeriodisering,
+    getKontoplan,
+    listDimensions,
+    listFinancialYears,
+    listParties,
+    listPeriodisering,
+    postPeriodiseringInstallments,
+    previewPeriodisering,
+    reversePeriodisering,
+    type AccrualKind,
+    type AccrualPreview,
+    type AccrualPreviewPayload,
+    type AccrualSchedule,
+    type AccrualStatus,
+    type Company,
+    type Dimension,
+    type LedgerAccount,
+    type Party,
+  } from '../lib/api';
+  import { normaliseAmount } from '../lib/amount';
+  import { currentCompany, loadCompanies } from '../lib/company';
+  import { clearStatus, el, setStatus, show } from '../lib/dom';
+  import { isoDate, kroner, orgnummer, todayIso } from '../lib/format';
+  import {
+    accrualKindLabel,
+    accrualStatusLabel,
+    accrualStatusTone,
+    canCancelSchedule,
+    canReverseSchedule,
+    currentYearMonth,
+    defaultBalanceAccountFor,
+    eligibleBalanceAccounts,
+    eligibleResultAccounts,
+    formatPeriodMonth,
+    installmentStatusLabel,
+    voucherUrl,
+  } from '../lib/periodisering';
+  import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
+
+  const pageStatus = el<HTMLParagraphElement>('#page-status');
+  const formStatus = el<HTMLParagraphElement>('#form-status');
+  const listStatus = el<HTMLParagraphElement>('#list-status');
+
+  const kindSelect = el<HTMLSelectElement>('#p-kind');
+  const descInput = el<HTMLInputElement>('#p-description');
+  const amountInput = el<HTMLInputElement>('#p-amount');
+  const resultSelect = el<HTMLSelectElement>('#p-result-account');
+  const resultLabel = el<HTMLSpanElement>('#p-result-label');
+  const balanceSelect = el<HTMLSelectElement>('#p-balance-account');
+  const startMonthInput = el<HTMLInputElement>('#p-start-month');
+  const monthsInput = el<HTMLInputElement>('#p-months');
+  const reclassCheck = el<HTMLInputElement>('#p-reclass');
+  const reclassDateInput = el<HTMLInputElement>('#p-reclass-date');
+  const reclassDateField = el<HTMLLabelElement>('#p-reclass-date-field');
+  const postDueCheck = el<HTMLInputElement>('#p-post-due');
+  const partySelect = el<HTMLSelectElement>('#p-party');
+  const sourceTxInput = el<HTMLInputElement>('#p-source-tx');
+  const noteInput = el<HTMLTextAreaElement>('#p-note');
+
+  let company: Company;
+  let accounts: LedgerAccount[] = [];
+  let partiesList: Party[] = [];
+  let dimensionsList: Dimension[] = [];
+  let schedules: AccrualSchedule[] = [];
+  let activeFilter: AccrualStatus | '' = '';
+
+  /** Spurt der det tegnes, aldri lagret i en variabel: selskapet kan endres. */
+  const mayWrite = (): boolean => canInCompany(company, 'ledger:write');
+
+  function message(error: unknown, fallback: string): string {
+    return error instanceof ApiError ? error.message : fallback;
+  }
+
+  function cell(text: string, numeric = false): HTMLTableCellElement {
+    const td = document.createElement('td');
+    td.textContent = text;
+    if (numeric) td.className = 'num';
+    return td;
+  }
+
+  function selectedKind(): AccrualKind {
+    return kindSelect.value === 'forskuddsfakturert_inntekt'
+      ? 'forskuddsfakturert_inntekt'
+      : 'forskuddsbetalt_kostnad';
+  }
+
+  // --- Skjema og forhåndsvisning ------------------------------------------------
+
+  function populateAccountSelects(): void {
+    const kind = selectedKind();
+    resultLabel.textContent =
+      kind === 'forskuddsbetalt_kostnad' ? 'Kostnadskonto' : 'Inntektskonto';
+
+    const results = eligibleResultAccounts(accounts, kind);
+    const prevResult = resultSelect.value;
+    resultSelect.replaceChildren(
+      ...results.map((acc) => {
+        const opt = document.createElement('option');
+        opt.value = acc.number;
+        opt.textContent = `${acc.number} ${acc.description}`;
+        return opt;
+      }),
+    );
+    if (results.some((a) => a.number === prevResult)) {
+      resultSelect.value = prevResult;
+    } else if (kind === 'forskuddsbetalt_kostnad' && results.some((a) => a.number === '7500')) {
+      resultSelect.value = '7500';
+    } else if (kind === 'forskuddsfakturert_inntekt' && results.some((a) => a.number === '3000')) {
+      resultSelect.value = '3000';
+    }
+
+    const balances = eligibleBalanceAccounts(accounts, kind);
+    balanceSelect.replaceChildren(
+      ...balances.map((optData) => {
+        const opt = document.createElement('option');
+        opt.value = optData.number;
+        opt.textContent = optData.autoCreate
+          ? `${optData.number} ${optData.description} (opprettes automatisk)`
+          : `${optData.number} ${optData.description}`;
+        return opt;
+      }),
+    );
+    balanceSelect.value = defaultBalanceAccountFor(kind);
+  }
+
+  function populatePartiesAndDimensions(): void {
+    const placeholder = document.createElement('option');
+    placeholder.value = '';
+    placeholder.textContent = 'Ingen';
+    partySelect.replaceChildren(
+      placeholder,
+      ...partiesList.map((p) => {
+        const opt = document.createElement('option');
+        opt.value = String(p.id);
+        opt.textContent = p.name;
+        return opt;
+      }),
+    );
+
+    const activeDims = dimensionsList.filter(
+      (d) => d.is_active && d.values.some((v) => v.is_active),
+    );
+    show(el('#p-dimensions-wrap'), activeDims.length > 0);
+    el('#p-dimensions').replaceChildren(
+      ...activeDims.map((dim) => {
+        const label = document.createElement('label');
+        label.className = 'field';
+        const span = document.createElement('span');
+        span.textContent = dim.description;
+        const sel = document.createElement('select');
+        sel.dataset.dimensionId = String(dim.id);
+        const none = document.createElement('option');
+        none.value = '';
+        none.textContent = dim.without_label;
+        sel.append(none);
+        for (const val of dim.values.filter((v) => v.is_active)) {
+          const opt = document.createElement('option');
+          opt.value = String(val.id);
+          opt.textContent = `${val.value} ${val.description}`;
+          sel.append(opt);
+        }
+        label.append(span, sel);
+        return label;
+      }),
+    );
+  }
+
+  function buildPayload(): AccrualPreviewPayload | null {
+    clearStatus(formStatus);
+    const description = descInput.value.trim();
+    if (!description) {
+      setStatus(formStatus, 'Skriv en beskrivelse for periodiseringen.');
+      return null;
+    }
+    const amount = normaliseAmount(amountInput.value);
+    if (amount === null || Number(amount) <= 0) {
+      setStatus(formStatus, 'Oppgi et gyldig nettobeløp større enn null (for eksempel 12 000,00).');
+      return null;
+    }
+    const startMonth = startMonthInput.value.trim();
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(startMonth)) {
+      setStatus(formStatus, 'Velg startmåned (ÅÅÅÅ-MM).');
+      return null;
+    }
+    const months = Number.parseInt(monthsInput.value, 10);
+    if (!Number.isInteger(months) || months < 2 || months > 60) {
+      setStatus(formStatus, 'Antall måneder må være mellom 2 og 60.');
+      return null;
+    }
+    if (!resultSelect.value) {
+      setStatus(formStatus, 'Velg en resultatkonto.');
+      return null;
+    }
+
+    const dimValues: number[] = [];
+    for (const sel of el('#p-dimensions').querySelectorAll<HTMLSelectElement>('select')) {
+      if (sel.value) dimValues.push(Number(sel.value));
+    }
+
+    const rawSource = sourceTxInput.value.trim();
+    let sourceId: number | null = null;
+    if (rawSource) {
+      const parsed = Number.parseInt(rawSource, 10);
+      if (!Number.isInteger(parsed) || parsed <= 0) {
+        setStatus(formStatus, 'Kildebilag-ID må være et positivt heltall.');
+        return null;
+      }
+      sourceId = parsed;
+    }
+
+    return {
+      kind: selectedKind(),
+      description,
+      total_amount: amount,
+      result_account_number: resultSelect.value,
+      balance_account_number: balanceSelect.value || null,
+      start_month: startMonth,
+      months,
+      for_omklassifisering: reclassCheck.checked,
+      reclassification_date: reclassCheck.checked && reclassDateInput.value ? reclassDateInput.value : null,
+      source_transaction_id: sourceId,
+      party_id: partySelect.value ? Number(partySelect.value) : null,
+      dimension_value_ids: dimValues,
+      note: noteInput.value.trim() || null,
+    };
+  }
+
+  function renderPreview(preview: AccrualPreview): void {
+    const warningsList = el<HTMLUListElement>('#preview-warnings');
+    warningsList.replaceChildren(
+      ...preview.warnings.map((w) => {
+        const li = document.createElement('li');
+        li.textContent = w.message;
+        li.className = w.blocking ? 'blocking' : 'note';
+        return li;
+      }),
+    );
+    show(warningsList, preview.warnings.length > 0);
+
+    const reclassEl = el<HTMLParagraphElement>('#preview-reclass');
+    if (preview.reclassification !== null) {
+      const r = preview.reclassification;
+      reclassEl.textContent =
+        `Omklassifisering ${isoDate(r.posting_date)}: Debet ${r.debit_account_number} ` +
+        `${r.debit_account_description} / Kredit ${r.credit_account_number} ` +
+        `${r.credit_account_description}, ${kroner(r.amount)}.`;
+      show(reclassEl, true);
+    } else {
+      reclassEl.textContent = '';
+      show(reclassEl, false);
+    }
+
+    el('#preview-body').replaceChildren(
+      ...preview.installments.map((item) => {
+        const tr = document.createElement('tr');
+        tr.append(
+          cell(`${item.installment_no} av ${preview.months}`),
+          cell(formatPeriodMonth(item.period_year, item.period_month)),
+          cell(isoDate(item.posting_date)),
+          cell(kroner(item.amount), true),
+        );
+        return tr;
+      }),
+    );
+    show(el('#preview-box'), true);
+  }
+
+  async function runPreview(): Promise<void> {
+    const payload = buildPayload();
+    if (payload === null) return;
+    const btn = el<HTMLButtonElement>('#btn-preview');
+    btn.disabled = true;
+    try {
+      const preview = await previewPeriodisering(company.id, payload);
+      renderPreview(preview);
+    } catch (error) {
+      show(el('#preview-box'), false);
+      setStatus(formStatus, message(error, 'Kunne ikke forhåndsvise planen.'));
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function submitCreate(event: Event): Promise<void> {
+    event.preventDefault();
+    const payload = buildPayload();
+    if (payload === null) return;
+    const btn = el<HTMLButtonElement>('#btn-create');
+    btn.disabled = true;
+    try {
+      const created = await createPeriodisering(company.id, {
+        ...payload,
+        bokfor_forfalte: postDueCheck.checked,
+      });
+      setStatus(
+        formStatus,
+        `Periodiseringsplanen «${created.description}» er opprettet` +
+          (created.posted_count > 0 ? ` og ${created.posted_count} forfalte terminer ble bokført.` : '.'),
+        'ok',
+      );
+      descInput.value = '';
+      amountInput.value = '';
+      reclassDateInput.value = '';
+      sourceTxInput.value = '';
+      noteInput.value = '';
+      postDueCheck.checked = false;
+      show(el('#preview-box'), false);
+      await refreshData();
+    } catch (error) {
+      setStatus(formStatus, message(error, 'Kunne ikke opprette periodiseringsplanen.'));
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  // --- Liste over planer og handlinger -----------------------------------------
+
+  function voucherLink(year: number, voucherNo: string): HTMLAnchorElement {
+    const a = document.createElement('a');
+    a.href = voucherUrl(year, voucherNo);
+    a.textContent = voucherNo;
+    return a;
+  }
+
+  function metaItem(label: string, value: string | Node): HTMLDivElement {
+    const div = document.createElement('div');
+    const lbl = document.createElement('span');
+    lbl.className = 'meta-label';
+    lbl.textContent = label;
+    div.append(lbl);
+    if (typeof value === 'string') {
+      const val = document.createElement('span');
+      val.textContent = value;
+      div.append(val);
+    } else {
+      div.append(value);
+    }
+    return div;
+  }
+
+  function renderSchedules(): void {
+    const container = el<HTMLDivElement>('#schedules-list');
+    const visible =
+      activeFilter === '' ? schedules : schedules.filter((s) => s.status === activeFilter);
+    show(el('#no-schedules'), visible.length === 0);
+
+    container.replaceChildren(
+      ...visible.map((sched) => {
+        const card = document.createElement('article');
+        card.className = 'schedule-item';
+
+        // Topplinje: beskrivelse, type og status.
+        const top = document.createElement('div');
+        top.className = 'schedule-top';
+        const headingWrap = document.createElement('div');
+        const h3 = document.createElement('h3');
+        h3.className = 'schedule-title';
+        h3.textContent = sched.description;
+
+        const badges = document.createElement('div');
+        badges.className = 'badges';
+        const statusBadge = document.createElement('span');
+        statusBadge.className = 'badge';
+        statusBadge.dataset.tone = accrualStatusTone(sched.status);
+        statusBadge.textContent = accrualStatusLabel(sched.status);
+
+        const kindBadge = document.createElement('span');
+        kindBadge.className = 'badge';
+        kindBadge.textContent = accrualKindLabel(sched.kind);
+
+        badges.append(statusBadge, kindBadge);
+        if (sched.party_name) {
+          const partyBadge = document.createElement('span');
+          partyBadge.className = 'badge';
+          partyBadge.textContent = sched.party_name;
+          badges.append(partyBadge);
+        }
+        headingWrap.append(h3, badges);
+        top.append(headingWrap);
+        card.append(top);
+
+        // Nøkkeltall for planen.
+        const meta = document.createElement('div');
+        meta.className = 'schedule-meta';
+        meta.append(
+          metaItem('Totalt nettobeløp', kroner(sched.total_amount)),
+          metaItem(
+            'Resultatkonto / balansekonto',
+            `${sched.result_account_number} / ${sched.balance_account_number}`,
+          ),
+          metaItem(
+            'Periode',
+            `${formatPeriodMonth(sched.start_year, sched.start_month)} (${sched.months} mnd)`,
+          ),
+          metaItem(
+            'Bokført',
+            `${sched.posted_count} av ${sched.months} (${kroner(sched.posted_amount)})`,
+          ),
+          metaItem(
+            'Gjenstår',
+            `${sched.remaining_count} (${kroner(sched.remaining_amount)})`,
+          ),
+        );
+
+        if (sched.reclassification_voucher_no && sched.reclassification_date) {
+          const reclassYear = Number(sched.reclassification_date.slice(0, 4));
+          const span = document.createElement('span');
+          span.append(voucherLink(reclassYear, sched.reclassification_voucher_no));
+          if (sched.reclassification_reversal_voucher_no) {
+            span.append(' (reversert: ');
+            span.append(voucherLink(reclassYear, sched.reclassification_reversal_voucher_no));
+            span.append(')');
+          }
+          meta.append(metaItem('Omklassifiseringsbilag', span));
+        }
+        card.append(meta);
+
+        if (sched.note) {
+          const noteP = document.createElement('p');
+          noteP.className = 'schedule-note';
+          noteP.textContent = sched.note;
+          card.append(noteP);
+        }
+        if (sched.cancel_reason) {
+          const reasonP = document.createElement('p');
+          reasonP.className = 'schedule-note';
+          reasonP.textContent = `Årsak til avbrudd: ${sched.cancel_reason}`;
+          card.append(reasonP);
+        }
+
+        // Inline panel for avbrytelse eller tilbakeføring, så brukeren slipper browser-prompt.
+        const inlinePanel = document.createElement('div');
+        inlinePanel.className = 'inline-panel';
+        inlinePanel.hidden = true;
+
+        const openCancelPanel = (): void => {
+          inlinePanel.replaceChildren();
+          const field = document.createElement('label');
+          field.className = 'field';
+          const lbl = document.createElement('span');
+          lbl.textContent = 'Årsak til at gjenværende terminer avbrytes (valgfri)';
+          const input = document.createElement('input');
+          input.type = 'text';
+          input.maxLength = 500;
+          input.placeholder = 'For eksempel Oppsagt avtale';
+          field.append(lbl, input);
+
+          const row = document.createElement('div');
+          row.className = 'actions';
+          const confirmBtn = document.createElement('button');
+          confirmBtn.type = 'button';
+          confirmBtn.className = 'btn btn-primary btn-small';
+          confirmBtn.textContent = 'Bekreft avbrytelse';
+          confirmBtn.addEventListener('click', async () => {
+            confirmBtn.disabled = true;
+            clearStatus(listStatus);
+            try {
+              await cancelPeriodisering(company.id, sched.id, {
+                reason: input.value.trim() || null,
+              });
+              setStatus(
+                listStatus,
+                `Gjenværende terminer for «${sched.description}» ble avbrutt. Bokførte bilag er urørt.`,
+                'ok',
+              );
+              await refreshSchedulesOnly();
+            } catch (error) {
+              setStatus(listStatus, message(error, 'Kunne ikke avbryte planen.'));
+              confirmBtn.disabled = false;
+            }
+          });
+          const closeBtn = document.createElement('button');
+          closeBtn.type = 'button';
+          closeBtn.className = 'btn btn-ghost btn-small';
+          closeBtn.textContent = 'Lukk';
+          closeBtn.addEventListener('click', () => {
+            inlinePanel.hidden = true;
+          });
+          row.append(confirmBtn, closeBtn);
+          inlinePanel.append(field, row);
+          inlinePanel.hidden = false;
+        };
+
+        const openReversePanel = (installmentIds?: number[], headingText?: string): void => {
+          inlinePanel.replaceChildren();
+          const field = document.createElement('label');
+          field.className = 'field';
+          const lbl = document.createElement('span');
+          lbl.textContent =
+            headingText ??
+            'Begrunnelse for tilbakeføring (minst 10 tegn, bokføringsforskriften § 5-12)';
+          const area = document.createElement('textarea');
+          area.rows = 2;
+          area.maxLength = 4000;
+          area.placeholder = 'Skriv hvorfor bilagene tilbakeføres';
+          field.append(lbl, area);
+
+          const row = document.createElement('div');
+          row.className = 'actions';
+          const confirmBtn = document.createElement('button');
+          confirmBtn.type = 'button';
+          confirmBtn.className = 'btn btn-primary btn-small';
+          confirmBtn.textContent = 'Bekreft tilbakeføring';
+          confirmBtn.addEventListener('click', async () => {
+            const explanation = area.value.trim();
+            if (explanation.length < 10) {
+              setStatus(listStatus, 'Begrunnelsen må være minst 10 tegn.');
+              return;
+            }
+            confirmBtn.disabled = true;
+            clearStatus(listStatus);
+            try {
+              const res = await reversePeriodisering(company.id, sched.id, {
+                explanation,
+                installment_ids: installmentIds ?? null,
+              });
+              setStatus(
+                listStatus,
+                `Tilbakeførte ${res.reversal_voucher_nos.length} bilag (${res.reversal_voucher_nos.join(', ')}).`,
+                'ok',
+              );
+              await refreshSchedulesOnly();
+            } catch (error) {
+              setStatus(listStatus, message(error, 'Kunne ikke tilbakeføre bilagene.'));
+              confirmBtn.disabled = false;
+            }
+          });
+          const closeBtn = document.createElement('button');
+          closeBtn.type = 'button';
+          closeBtn.className = 'btn btn-ghost btn-small';
+          closeBtn.textContent = 'Lukk';
+          closeBtn.addEventListener('click', () => {
+            inlinePanel.hidden = true;
+          });
+          row.append(confirmBtn, closeBtn);
+          inlinePanel.append(field, row);
+          inlinePanel.hidden = false;
+        };
+
+        // Handlingsknapper vises bare for brukere med ledger:write.
+        if (mayWrite()) {
+          const actions = document.createElement('div');
+          actions.className = 'schedule-actions';
+
+          if (sched.due_count > 0) {
+            const postDueBtn = document.createElement('button');
+            postDueBtn.type = 'button';
+            postDueBtn.className = 'btn btn-primary btn-small';
+            postDueBtn.textContent = `Bokfør forfalte (${sched.due_count})`;
+            postDueBtn.addEventListener('click', async () => {
+              postDueBtn.disabled = true;
+              clearStatus(listStatus);
+              try {
+                const res = await postPeriodiseringInstallments(company.id, sched.id, {});
+                setStatus(
+                  listStatus,
+                  `Bokførte ${res.posted_voucher_nos.length} bilag (${res.posted_voucher_nos.join(', ')}).`,
+                  'ok',
+                );
+                await refreshSchedulesOnly();
+              } catch (error) {
+                setStatus(listStatus, message(error, 'Kunne ikke bokføre forfalte terminer.'));
+                postDueBtn.disabled = false;
+              }
+            });
+            actions.append(postDueBtn);
+          }
+
+          if (canCancelSchedule(sched)) {
+            const cancelBtn = document.createElement('button');
+            cancelBtn.type = 'button';
+            cancelBtn.className = 'btn btn-ghost btn-small';
+            cancelBtn.textContent = 'Avbryt gjenværende';
+            cancelBtn.addEventListener('click', openCancelPanel);
+            actions.append(cancelBtn);
+          }
+
+          if (canReverseSchedule(sched)) {
+            const revBtn = document.createElement('button');
+            revBtn.type = 'button';
+            revBtn.className = 'btn btn-ghost btn-small';
+            revBtn.textContent = 'Tilbakefør';
+            revBtn.addEventListener('click', () => openReversePanel());
+            actions.append(revBtn);
+          }
+
+          if (actions.childElementCount > 0) {
+            card.append(actions);
+          }
+          card.append(inlinePanel);
+        }
+
+        // Terminoversikt med lenker til bilagsjournalen.
+        const details = document.createElement('details');
+        details.className = 'installments-details';
+        const summary = document.createElement('summary');
+        summary.textContent = `Vis terminer (${sched.installments.length})`;
+        details.append(summary);
+
+        const scroll = document.createElement('div');
+        scroll.className = 'table-scroll';
+        const table = document.createElement('table');
+        table.className = 'lines';
+        const thead = document.createElement('thead');
+        const htr = document.createElement('tr');
+        for (const [text, isNum] of [
+          ['Termin', false],
+          ['Periode', false],
+          ['Dato', false],
+          ['Beløp', true],
+          ['Status', false],
+          ['Bilag', false],
+          ['', false],
+        ] as const) {
+          const th = document.createElement('th');
+          th.textContent = text;
+          if (isNum) th.className = 'num';
+          htr.append(th);
+        }
+        thead.append(htr);
+
+        const tbody = document.createElement('tbody');
+        for (const inst of sched.installments) {
+          const tr = document.createElement('tr');
+          const voucherCell = document.createElement('td');
+          if (inst.voucher_no) {
+            voucherCell.append(voucherLink(inst.period_year, inst.voucher_no));
+            if (inst.reversal_voucher_no) {
+              voucherCell.append(' / rev. ');
+              voucherCell.append(voucherLink(inst.period_year, inst.reversal_voucher_no));
+            }
+          } else {
+            voucherCell.textContent = '-';
+          }
+
+          const actionCell = document.createElement('td');
+          if (mayWrite()) {
+            const wrap = document.createElement('div');
+            wrap.className = 'row-actions';
+            if (inst.status === 'planlagt') {
+              const postOneBtn = document.createElement('button');
+              postOneBtn.type = 'button';
+              postOneBtn.className = 'btn btn-ghost btn-small';
+              postOneBtn.textContent = 'Bokfør';
+              postOneBtn.addEventListener('click', async () => {
+                postOneBtn.disabled = true;
+                clearStatus(listStatus);
+                try {
+                  const res = await postPeriodiseringInstallments(company.id, sched.id, {
+                    installment_ids: [inst.id],
+                  });
+                  setStatus(
+                    listStatus,
+                    `Termin ${inst.installment_no} ble bokført som bilag ${res.posted_voucher_nos[0] ?? ''}.`,
+                    'ok',
+                  );
+                  await refreshSchedulesOnly();
+                } catch (error) {
+                  setStatus(listStatus, message(error, 'Kunne ikke bokføre terminen.'));
+                  postOneBtn.disabled = false;
+                }
+              });
+              wrap.append(postOneBtn);
+            } else if (inst.status === 'bokfort') {
+              const revOneBtn = document.createElement('button');
+              revOneBtn.type = 'button';
+              revOneBtn.className = 'btn btn-ghost btn-small';
+              revOneBtn.textContent = 'Tilbakefør termin';
+              revOneBtn.addEventListener('click', () => {
+                openReversePanel(
+                  [inst.id],
+                  `Begrunnelse for å tilbakeføre termin ${inst.installment_no} (${formatPeriodMonth(inst.period_year, inst.period_month)}), minst 10 tegn`,
+                );
+                inlinePanel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+              });
+              wrap.append(revOneBtn);
+            }
+            actionCell.append(wrap);
+          }
+
+          tr.append(
+            cell(`${inst.installment_no}`),
+            cell(formatPeriodMonth(inst.period_year, inst.period_month)),
+            cell(isoDate(inst.posting_date)),
+            cell(kroner(inst.amount), true),
+            cell(installmentStatusLabel(inst.status)),
+            voucherCell,
+            actionCell,
+          );
+          tbody.append(tr);
+        }
+
+        table.append(thead, tbody);
+        scroll.append(table);
+        details.append(scroll);
+        card.append(details);
+        return card;
+      }),
+    );
+  }
+
+  async function refreshSchedulesOnly(): Promise<void> {
+    const listed = await listPeriodisering(company.id);
+    schedules = listed.schedules;
+    renderSchedules();
+  }
+
+  async function refreshData(): Promise<void> {
+    const currentYear = Number(todayIso().slice(0, 4));
+    const [listed, yearsRes, partiesRes, dimsRes] = await Promise.all([
+      listPeriodisering(company.id),
+      listFinancialYears(company.id),
+      listParties(company.id),
+      listDimensions(company.id),
+    ]);
+    // Velger nyeste regnskapsår for selskapet dersom inneværende år ikke er åpnet ennå.
+    const chartYear =
+      yearsRes.find((y) => y.year === currentYear)?.year ??
+      yearsRes[0]?.year ??
+      currentYear;
+    const kontoplan = await getKontoplan(company.id, chartYear);
+    schedules = listed.schedules;
+    accounts = kontoplan.accounts;
+    partiesList = partiesRes;
+    dimensionsList = dimsRes;
+
+    populateAccountSelects();
+    populatePartiesAndDimensions();
+    renderSchedules();
+  }
+
+  // --- Oppstart og hendelser ----------------------------------------------------
+
+  kindSelect.addEventListener('change', () => {
+    populateAccountSelects();
+    show(el('#preview-box'), false);
+  });
+
+  reclassCheck.addEventListener('change', () => {
+    show(reclassDateField, reclassCheck.checked);
+    show(el('#preview-box'), false);
+  });
+
+  el('#btn-preview').addEventListener('click', () => {
+    void runPreview();
+  });
+
+  el('#accrual-form').addEventListener('submit', (event) => {
+    void submitCreate(event);
+  });
+
+  for (const btn of el('#status-filters').querySelectorAll<HTMLButtonElement>('button')) {
+    btn.addEventListener('click', () => {
+      activeFilter = (btn.dataset.filter ?? '') as AccrualStatus | '';
+      for (const other of el('#status-filters').querySelectorAll<HTMLButtonElement>('button')) {
+        other.setAttribute('aria-pressed', other === btn ? 'true' : 'false');
+      }
+      renderSchedules();
+    });
+  }
+
+  async function mount(): Promise<void> {
+    const session = await loadSession();
+    if (session === null) {
+      redirectToLogin();
+      return;
+    }
+    const companies = await loadCompanies();
+    const active = currentCompany(companies);
+    if (active === undefined) {
+      show(el('#loading'), false);
+      setStatus(pageStatus, 'Opprett et selskap før du bruker periodisering.');
+      return;
+    }
+    company = active;
+    el('#orgnr').textContent = `Org.nr. ${orgnummer(company.orgnr)}`;
+    startMonthInput.value = currentYearMonth(todayIso());
+
+    try {
+      await refreshData();
+      show(el('#loading'), false);
+      show(el('#create-card'), true);
+      show(el('#accrual-form'), mayWrite());
+      show(el('#readonly-hint'), !mayWrite());
+      show(el('#schedules-card'), true);
+    } catch (error) {
+      show(el('#loading'), false);
+      setStatus(pageStatus, message(error, 'Kunne ikke hente periodiseringsplaner.'));
+    }
+  }
+
+  void mount();
+</script>

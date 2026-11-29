@@ -55,6 +55,7 @@ from myntos.domain.mva.periods import PeriodType
 from myntos.domain.peppol import service as peppol_service
 from myntos.domain.peppol.errors import PeppolError
 from myntos.domain.peppol.models import IncomingDocumentType
+from myntos.domain.periodisering import service as periodisering_service
 from myntos.saft.jobs import ImportNotFoundError
 from myntos.saft.models import ImportPurpose, SaftImport
 from myntos.skattemelding import service as skattemelding_service
@@ -238,6 +239,15 @@ async def _supplier_invoice(db: AsyncSession, company: Company, path: str, pk: i
     )
 
 
+async def _accrual_schedule(db: AsyncSession, company: Company, path: str, pk: int) -> str:
+    schedule = await periodisering_service.get_schedule_row(db, company=company, schedule_id=pk)
+    return (
+        f"Periodiseringsplanen «{schedule.description}» "
+        f"({_kroner(schedule.total_amount)} kr over {schedule.months} måneder fra "
+        f"{schedule.start_year}-{schedule.start_month:02d})"
+    )
+
+
 _DESCRIBE: dict[str, Describe] = {
     "voucher_id": _voucher,
     "document_id": _document,
@@ -259,6 +269,7 @@ _DESCRIBE: dict[str, Describe] = {
     "event_id": _share_event,
     "aksjonaer_filing_id": _aksjonaer_filing,
     "aarsregnskap_filing_id": _aarsregnskap_filing,
+    "schedule_id": _accrual_schedule,
 }
 
 # Records with no lookup of their own above, named so the person at least
@@ -290,6 +301,7 @@ _GONE: dict[str, str] = {
     "event_id": "Aksjehendelsen",
     "aksjonaer_filing_id": "Aksjonærregisteroppgaven",
     "aarsregnskap_filing_id": "Årsregnskapet",
+    "schedule_id": "Periodiseringsplanen",
 }
 
 
