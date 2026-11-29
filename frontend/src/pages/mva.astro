@@ -60,10 +60,20 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         <select id="category" hidden></select>
         <span id="category-text"></span>
       </div>
+      <div class="setting" id="vat-until-setting">
+        <label class="setting-label" for="vat-registered-until">Mva-registrert til og med</label>
+        <span id="vat-until-controls" hidden>
+          <input type="date" id="vat-registered-until" />
+          <button type="button" class="btn btn-ghost btn-small" id="vat-until-clear" hidden>Fjern dato</button>
+        </span>
+        <span id="vat-until-text"></span>
+      </div>
       <p class="card-hint setting-hint">
         Annenhver måned er det vanlige. Månedlig og årlig termin får man etter søknad hos
         Skatteetaten. Selskaper som ikke er mva-registrert, men kjøper fjernleverbare tjenester fra
-        utlandet (mval § 3-30), velger «Omvendt avgiftsplikt» med kvartalsvis rapportering.
+        utlandet (mval § 3-30), velger «Omvendt avgiftsplikt» med kvartalsvis rapportering. Ved
+        utmelding av Merverdiavgiftsregisteret kan du sette utmeldingsdato slik at korreksjoner på
+        datoer til og med denne dagen beholder mva-kodene.
       </p>
       <p class="status" id="settings-status" hidden></p>
     </div>
@@ -634,6 +644,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     removeSecondMvaMelding,
     setSecondMvaMelding,
     submitMvaFiling,
+    updateCompany,
     updateMvaSettings,
     withdrawMvaFiledElsewhere,
     type Company,
@@ -669,6 +680,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const submitStatus = el<HTMLParagraphElement>('#submit-status');
   const periodTypeSelect = el<HTMLSelectElement>('#period-type');
   const categorySelect = el<HTMLSelectElement>('#category');
+  const vatUntilInput = el<HTMLInputElement>('#vat-registered-until');
+  const vatUntilClear = el<HTMLButtonElement>('#vat-until-clear');
   const checkForm = el<HTMLFormElement>('#check-form');
   const checkButton = el<HTMLButtonElement>('#check');
   const confirmBox = el<HTMLInputElement>('#confirm');
@@ -785,6 +798,34 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     show(el('#period-type-text'), !manage);
     show(categorySelect, manage && settings.categories.length > 1);
     show(el('#category-text'), !(manage && settings.categories.length > 1));
+    vatUntilInput.value = company.vat_registered_until ?? '';
+    show(el('#vat-until-controls'), manage);
+    show(vatUntilClear, manage && company.vat_registered_until !== null);
+    show(el('#vat-until-text'), !manage);
+    el('#vat-until-text').textContent =
+      company.vat_registered_until === null ? 'Ingen sluttdato' : isoDate(company.vat_registered_until);
+  }
+
+  function saveVatUntil(value: string | null): void {
+    vatUntilInput.disabled = true;
+    vatUntilClear.disabled = true;
+    void updateCompany(company.id, { vat_registered_until: value })
+      .then(async (updated) => {
+        company = updated;
+        setStatus(settingsStatus, value === null ? 'Utmeldingsdato fjernet.' : 'Utmeldingsdato lagret.', 'ok');
+        await refresh();
+      })
+      .catch((error: unknown) => {
+        vatUntilInput.value = company.vat_registered_until ?? '';
+        setStatus(
+          settingsStatus,
+          error instanceof ApiError ? error.message : 'Vi fikk ikke lagret utmeldingsdatoen.',
+        );
+      })
+      .finally(() => {
+        vatUntilInput.disabled = false;
+        vatUntilClear.disabled = false;
+      });
   }
 
   function saveSettings(payload: { period_type?: string; category?: string }): void {
@@ -911,6 +952,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   periodTypeSelect.addEventListener('change', () => saveSettings({ period_type: periodTypeSelect.value }));
   categorySelect.addEventListener('change', () => saveSettings({ category: categorySelect.value }));
+  vatUntilInput.addEventListener('change', () => saveVatUntil(vatUntilInput.value === '' ? null : vatUntilInput.value));
+  vatUntilClear.addEventListener('click', () => saveVatUntil(null));
 
   // --- Terminene ---------------------------------------------------------------
 
@@ -940,7 +983,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     el('#year').textContent = String(overview.year);
     el('#lookup-year').textContent = String(overview.year);
     const isOmvendt = overview.settings.category === 'omvendtAvgiftsplikt';
-    show(el('#not-registered'), !overview.vat_registered && !isOmvendt);
+    const hasHistoricalVat = company.vat_registered_until !== null;
+    show(el('#not-registered'), !overview.vat_registered && !isOmvendt && !hasHistoricalVat);
     renderSettings(overview.settings);
     renderSecond(overview.settings);
     naeringer = overview.naeringer;

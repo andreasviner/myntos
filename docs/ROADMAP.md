@@ -347,8 +347,10 @@ registration and access, which cannot be done from a repository.
       year. VAT registration with an effective date, read on each entry's own
       date; an unregistered company books gross to cost — migration
       `c5a2e7d94b13`
-- [ ] `vat_registered_until`, so a company that deregisters keeps its deduction
-      codes for corrections dated while it was registered
+- [x] `vat_registered_until`, so a company that deregisters keeps its deduction
+      codes for corrections dated while it was registered (built 2026-11-29,
+      migration `a410f3c8b201`, `domain/ledger/vatstatus.py`, `PATCH /companies/{id}`,
+      and «Mva-registrert til og med» on `/mva/`)
 - [x] Customers and suppliers (SAF-T `Party`) with balance accounts derived from
       the type, optional on an entry, carried on the basis line and preserved
       through a reversal — `myntos.domain.ledger.parties`, `/parter/`
@@ -375,8 +377,10 @@ registration and access, which cannot be done from a repository.
       with Skatteetaten SAF-T groupings, period-lock enforcement, MVA-melding
       integration, and immutable `BILAG` vouchers reversible through normal
       voucher reversal
-- [ ] PSD2 feed, foreign-currency accounts, matching one bank line to several
-      pre-existing vouchers
+- [x] Matching one bank line to several pre-existing vouchers
+      (`POST …/bank/linjer/{line_id}/flere-bilag`, `GET …/bank/uavstemte-bilag`,
+      migration `a410f3c8b201`, «Koble til flere bilag» on `/bank/`, 2026-11-29)
+- [ ] PSD2 feed, foreign-currency accounts
 
 ## Phase 1d — Fakturering og e-faktura (legal deadline: 2027-01-01)
 
@@ -486,8 +490,9 @@ and full digital bokføring from 2030-01-01. See docs/integrations/efaktura.md.
       bilag archive. Production activation requires setting
       `INBOUND_EMAIL_WEBHOOK_SECRET` and deploying the Email Worker + catch-all
       rule
-- [ ] Unique filenames per melding and the other Altinn attachment rules, when
-      bilag start travelling with a submission
+- [x] Unique filenames per melding and Altinn 3 attachment validation rules
+      (`integrations/altinn/attachments.py`, wired into MVA, skattemelding and
+      årsregnskap uploads, 2026-11-29)
 
 ## Phase 3 — SAF-T Financial export (legal requirement)
 
@@ -502,11 +507,14 @@ and full digital bokføring from 2030-01-01. See docs/integrations/efaktura.md.
       lock and a logged reopening. SAF-T takes opening balances from them —
       migration `c3f9a2d71e58`
 - [x] **AS dividends (`8920`/`2800` provision and `2800`/`1920` payout) and loan register (`/laan/`), built 2026-11-29** (`domain/laan/`, `api/v1/laan.py`, migration `f2a8c4e71b90`, skill `myntos-laan`, FEATURES.md #42): `ordinaert`, `tilleggsutbytte` and `ekstraordinaert` dividend resolutions with immutable `LAAN` vouchers, partial/full payouts, reversals, ENK refusal (`2060` pointer), and `plan_closing` handling for `8920`, alongside bank/shareholder loan amortization schedules (`annuitet`/`serie`/`avdragsfritt`), drawdowns and instalments
+- [x] Deferred tax (`utsatt skatt` `1070`/`2120`/`8320`, 22 % temporary-difference
+      closing lines in `arsavslutning`, migration `c430d6e1a403`) and archiving
+      the old system's saldobalanse as an append-only PDF bilag on the `IB`
+      voucher (`domain/arsoppgjor/saldobalanse_pdf.py`, 2026-11-29)
 - [ ] An accountant's review of the disposition rules, and of leaving the
-      opening voucher out of SAF-T's entries. Deferred tax, and archiving the
-      old system's saldobalanse as a bilag
-- [ ] `Owners` in MasterFiles (from Enhetsregisteret's roles or the
-      aksjonærregister), once there is a reason to store them
+      opening voucher out of SAF-T's entries
+- [x] `Owners` in MasterFiles sourced from `aksjeeierbok` (zero natural-person
+      fødselsnummer, validated against SAF-T v1.30 and v1.40 XSDs, 2026-11-29)
 - [x] Deleting a company (`/slett-selskap/`): SAF-T for every year first,
       empty books deleted at once, books with entries locked until 31 December
       five years after their last year (bokføringsloven § 13) and purged the
@@ -592,10 +600,13 @@ and full digital bokføring from 2030-01-01. See docs/integrations/efaktura.md.
 - [x] `spesifikasjon` in the ledger (`/mva-justeringer/`): uttak, tap på krav,
       justering and tilbakeføring, shaped as in Skatteetaten's
       eksempelMedAlleTilfeller.xml and validated against the XSD
-- [ ] The Maskinporten lookups: `mvaregisteravgiftssubjekt` (is the company
-      registered) and `mvameldinginnsendingstatus` (what is due, per client)
-- [ ] The other meldingskategorier: `omvendtAvgiftsplikt` (unregistered
-      businesses buying services from abroad) first, `kompensasjon` if asked
+- [x] The Maskinporten lookups: `mvaregisteravgiftssubjekt` (`GET …/mva/registerstatus`)
+      and `mvameldinginnsendingstatus` (`GET …/mva/innsendingsstatus`),
+      `integrations/skatteetaten/mva_lookup.py` and `/mva/` (2026-11-29)
+- [x] `omvendtAvgiftsplikt` meldingskategori for non-VAT-registered companies
+      buying foreign services (mval § 3-30, quarterly terms, reverse-charge
+      output VAT validated against Skatteetaten's MVA XSD, 2026-11-29);
+      `kompensasjon` if asked
 - [x] Public holidays in deadlines (**built 2026-11-29**, `core/holidays.py` with
       fixed and Computus Easter-based Norwegian public holidays under lov om
       helligdager og helligdagsfred, wired via `next_norwegian_business_day`
@@ -632,10 +643,14 @@ and full digital bokføring from 2030-01-01. See docs/integrations/efaktura.md.
       skattemelding merge on owner's fødselsnummer preserving all personal items
       untouched, and default `ikkeKomplett` hand-off to skatteetaten.no (or
       `komplett`). Pending live TT02 ENK smoke test
-- [ ] Real estate and shares in the formue (their formue value, not their book
-      value), farm special cards (`jordbrukskonto`, `skogOgToemmerkonto`), saldo
-      groups beyond a-j, PDF attachments, and the async job API for
-      næringsspesifikasjoner over 10 MB
+- [x] Real estate and shares `formue` values (distinct from book value) +
+      securities register (`/verdipapirer/`, `domain/verdipapirer/`, migration
+      `c430d6e1a403`), farm special cards (`jordbrukskonto`,
+      `skogOgToemmerkonto`), saldo groups beyond a-j (`c2` nullutslipp 30 %,
+      linear and non-depreciable assets), PDF attachments (`skattemelding-vedlegg`
+      via `integrations/altinn/attachments.py`), and Skatteetaten >10 MB async
+      validation job API (`POST …/kontroll` HTTP 202 + `GET …/validering-jobb/{job_id}`,
+      2026-11-29)
 - [ ] The revisor path once in TT02, with a synthetic AS that has one
 - [ ] Regnskapsfører/multi-client: `consumer_org` delegation now; Altinn 3
       systembruker is built (phase 0b above). Altinn 2 shut down 2026-06-19,
