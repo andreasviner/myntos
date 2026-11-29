@@ -43,6 +43,7 @@ from myntos.domain.faktura.models import DocumentType, InvoiceReminder, InvoiceS
 from myntos.domain.faktura.service import get_document
 from myntos.domain.ki import chat as ki_chat
 from myntos.domain.ki.errors import KiError
+from myntos.domain.laan import service as laan_service
 from myntos.domain.ledger.cashflow import CashFlowDirection
 from myntos.domain.ledger.dimensions import get_dimension, get_value
 from myntos.domain.ledger.errors import LedgerError
@@ -379,6 +380,40 @@ async def _attestering_request(db: AsyncSession, company: Company, path: str, pk
     )
 
 
+async def _loan(db: AsyncSession, company: Company, path: str, pk: int) -> str:
+    loan = await laan_service.get_loan_row(db, company=company, loan_id=pk)
+    return (
+        f"Lånet «{loan.name}» hos {loan.lender_name} "
+        f"(konto {loan.liability_account_number}, hovedstol {_kroner(loan.principal_amount)} kr)"
+    )
+
+
+async def _loan_event(db: AsyncSession, company: Company, path: str, pk: int) -> str:
+    event = await laan_service.get_loan_event_row(db, company=company, loan_event_id=pk)
+    labels = {
+        "utbetaling": "Låneutbetalingen",
+        "termin": "Låneterminen",
+        "ekstra_avdrag": "Det ekstra avdraget",
+    }
+    label = labels.get(event.event_type, "Lånehendelsen")
+    return f"{label} {_dato(event.event_date)} ({_kroner(event.total_amount)} kr)"
+
+
+async def _dividend(db: AsyncSession, company: Company, path: str, pk: int) -> str:
+    decision = await laan_service.get_dividend_row(db, company=company, dividend_id=pk)
+    return (
+        f"Utbyttevedtaket for {decision.fiscal_year} ({decision.kind}, "
+        f"{_kroner(decision.total_amount)} kr)"
+    )
+
+
+async def _dividend_payout(db: AsyncSession, company: Company, path: str, pk: int) -> str:
+    payout = await laan_service.get_dividend_payout_row(
+        db, company=company, dividend_payout_id=pk
+    )
+    return f"Utbytteutbetalingen {_dato(payout.paid_on)} ({_kroner(payout.amount)} kr)"
+
+
 _DESCRIBE: dict[str, Describe] = {
     "voucher_id": _voucher,
     "document_id": _document,
@@ -416,6 +451,10 @@ _DESCRIBE: dict[str, Describe] = {
     "amelding_id": _amelding,
     "attestering_rule_id": _attestering_rule,
     "attestering_request_id": _attestering_request,
+    "loan_id": _loan,
+    "loan_event_id": _loan_event,
+    "dividend_id": _dividend,
+    "dividend_payout_id": _dividend_payout,
 }
 
 # Records with no lookup of their own above, named so the person at least
@@ -464,6 +503,10 @@ _GONE: dict[str, str] = {
     "amelding_id": "A-meldingen",
     "attestering_rule_id": "Attesteringsregelen",
     "attestering_request_id": "Attesteringsforespørselen",
+    "loan_id": "Lånet",
+    "loan_event_id": "Lånehendelsen",
+    "dividend_id": "Utbyttevedtaket",
+    "dividend_payout_id": "Utbytteutbetalingen",
 }
 
 

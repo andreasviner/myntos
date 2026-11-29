@@ -284,6 +284,31 @@ PAYROLL_JOURNAL_DESCRIPTION = "Lønnskjøringer"
 PAYROLL_JOURNAL_TYPE = "lonn"
 PAYROLL_VOUCHER_TYPE = "lonnskjoring"
 
+# Loans, amortization repayments, and AS dividends (myntos.domain.laan).
+# Kept in its own journal so drawdowns, repayments, dividend provisions,
+# dividend payouts, and their reversals stay tied to their loan/dividend
+# records and are never accidentally reversed from the cashflow register.
+# "laan" is four characters, inside SAF-T's nine-character Journal/Type limit.
+LAAN_JOURNAL_ID = "LAAN"
+LAAN_JOURNAL_DESCRIPTION = "Lån og utbytte"
+LAAN_JOURNAL_TYPE = "laan"
+LOAN_DRAWDOWN_VOUCHER_TYPE = "laan_utbetaling"
+LOAN_INSTALMENT_VOUCHER_TYPE = "laan_termin"
+LOAN_EXTRA_REPAYMENT_VOUCHER_TYPE = "laan_ekstra_avdrag"
+DIVIDEND_PROVISION_VOUCHER_TYPE = "utbytte_avsetning"
+DIVIDEND_PAYOUT_VOUCHER_TYPE = "utbytte_utbetaling"
+
+# Accounts used by loans and AS dividends (myntos.domain.laan).
+BANK_LOAN_ACCOUNT = "2220"
+MORTGAGE_LOAN_ACCOUNT = "2240"
+SHAREHOLDER_LOAN_ACCOUNT = "2255"
+OTHER_LONG_TERM_LOAN_ACCOUNT = "2290"
+SHORT_TERM_LOAN_ACCOUNT = "2380"
+DIVIDEND_PAYABLE_ACCOUNT = "2800"
+BANK_FEE_ACCOUNT = "7770"
+INTEREST_EXPENSE_ACCOUNT = "8150"
+DIVIDEND_DISPOSITION_ACCOUNT = "8920"
+
 # VAT code meaning "no VAT treatment" — the default for wages, interest,
 # insurance and everything else outside the VAT system. Excluded from the
 # MVA-melding by NON_REPORTABLE_STANDARD_TAX_CODES.
@@ -1098,16 +1123,70 @@ LONN_ACCOUNTS: tuple[SeedAccount, ...] = (
 
 LONN_ACCOUNTS_BY_NUMBER: dict[str, SeedAccount] = {a.number: a for a in LONN_ACCOUNTS}
 
+# --- Loans and AS dividend accounts (myntos.domain.laan) -------------------------
+#
+# Created on demand the first time a company books a loan or an AS dividend
+# decision on one of these NS 4102 accounts, rather than seeded into every new
+# company. 2220, 7770, and 8150 are already in STANDARD_ACCOUNTS. Every
+# GroupingCategory/GroupingCode pair is verified against Skatteetaten's
+# 2025-2026 SAF-T list (:mod:`myntos.saft.codes`).
+LAAN_ACCOUNTS: tuple[SeedAccount, ...] = (
+    SeedAccount(
+        MORTGAGE_LOAN_ACCOUNT,
+        "Pantelån",
+        AccountType.GJELD,
+        "langsiktigGjeld",
+        "2220",
+    ),
+    SeedAccount(
+        SHAREHOLDER_LOAN_ACCOUNT,
+        "Gjeld til eiere og styremedlemmer",
+        AccountType.GJELD,
+        "langsiktigGjeld",
+        "2250",
+    ),
+    SeedAccount(
+        OTHER_LONG_TERM_LOAN_ACCOUNT,
+        "Annen langsiktig gjeld",
+        AccountType.GJELD,
+        "langsiktigGjeld",
+        "2290",
+    ),
+    SeedAccount(
+        SHORT_TERM_LOAN_ACCOUNT,
+        "Kortsiktig gjeld til kredittinstitusjoner",
+        AccountType.GJELD,
+        "kortsiktigGjeld",
+        "2380",
+    ),
+    SeedAccount(
+        DIVIDEND_PAYABLE_ACCOUNT,
+        "Avsatt utbytte",
+        AccountType.GJELD,
+        "kortsiktigGjeld",
+        "2800",
+    ),
+    SeedAccount(
+        DIVIDEND_DISPOSITION_ACCOUNT,
+        "Avsatt utbytte",
+        AccountType.KOSTNAD,
+        "resultatDisponeringForSAF-T",
+        "8800",
+    ),
+)
+
+LAAN_ACCOUNTS_BY_NUMBER: dict[str, SeedAccount] = {a.number: a for a in LAAN_ACCOUNTS}
+
 # --- Common NS 4102 accounts referenced by Kontohjelp and /kontoplan/ ------------
 #
 # Never seeded into a brand-new company (STANDARD_ACCOUNTS stays minimal so the
 # starter chart does not overwhelm a small business), yet well-known NS 4102
 # numbers that Norwegian companies regularly add on /kontoplan/ and look up in
-# Kontohjelp (dividend 8920/2800, advance corporate tax 2540, representation
-# 7350/7360, employee gifts 5900, overtime meals 5910, freight 6100, leasing
-# 6400/6440, courses 6860, postage 6940, non-deductible fines 7798, etc.).
-# Keeping them in KNOWN_ACCOUNTS gives both Kontohjelp and kontoplan.default_grouping
-# the exact Skatteetaten 2025-2026 grouping pair without altering any seeded chart.
+# Kontohjelp (advance corporate tax 2540, representation 7350/7360, employee
+# gifts 5900, overtime meals 5910, freight 6100, leasing 6400/6440, courses
+# 6860, postage 6940, non-deductible fines 7798, etc.). Keeping them in
+# KNOWN_ACCOUNTS gives both Kontohjelp and kontoplan.default_grouping the exact
+# Skatteetaten 2025-2026 grouping pair without altering any seeded chart.
 EXTENDED_NS4102_ACCOUNTS: tuple[SeedAccount, ...] = (
     SeedAccount(
         "1280",
@@ -1122,13 +1201,6 @@ EXTENDED_NS4102_ACCOUNTS: tuple[SeedAccount, ...] = (
         AccountType.GJELD,
         "kortsiktigGjeld",
         "2500",
-    ),
-    SeedAccount(
-        "2800",
-        "Avsatt utbytte",
-        AccountType.GJELD,
-        "kortsiktigGjeld",
-        "2800",
     ),
     SeedAccount(
         "5900",
@@ -1298,13 +1370,6 @@ EXTENDED_NS4102_ACCOUNTS: tuple[SeedAccount, ...] = (
         "annenDriftskostnad",
         "7700",
     ),
-    SeedAccount(
-        "8920",
-        "Avsatt utbytte",
-        AccountType.KOSTNAD,
-        "resultatDisponeringForSAF-T",
-        "8800",
-    ),
 )
 
 EXTENDED_NS4102_ACCOUNTS_BY_NUMBER: dict[str, SeedAccount] = {
@@ -1325,6 +1390,7 @@ KNOWN_ACCOUNTS: dict[str, SeedAccount] = (
     | PERIODISERING_ACCOUNTS_BY_NUMBER
     | REISE_ACCOUNTS_BY_NUMBER
     | LONN_ACCOUNTS_BY_NUMBER
+    | LAAN_ACCOUNTS_BY_NUMBER
     | EXTENDED_NS4102_ACCOUNTS_BY_NUMBER
 )
 

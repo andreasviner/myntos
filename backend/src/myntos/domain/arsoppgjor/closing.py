@@ -81,6 +81,7 @@ from myntos.domain.ledger.chart import (
     CLOSING_JOURNAL_DESCRIPTION,
     CLOSING_JOURNAL_ID,
     CLOSING_JOURNAL_TYPE,
+    DIVIDEND_DISPOSITION_ACCOUNT,
     IMPORT_JOURNAL_ID,
 )
 from myntos.domain.ledger.errors import ChartIncompleteError
@@ -418,6 +419,7 @@ async def plan_closing(
     already = ZERO
     imported_tax = ZERO
     imported_disposed = ZERO
+    dividend_disposed = ZERO
     for number, net in this_year.items():
         kind = types.get(number)
         if kind is None or kind.is_balance_account:
@@ -429,6 +431,12 @@ async def plan_closing(
                 imported_tax += booked
             else:
                 imported_disposed += booked
+        elif number == DIVIDEND_DISPOSITION_ACCOUNT:
+            # Dividend provisions booked on 8920 (myntos.domain.laan) are equity
+            # dispositions rather than operating/finance costs. Leave
+            # result_before_tax untouched and dispose only the remaining result
+            # onto 8960/2050 (or draw excess dividend from 2050).
+            dividend_disposed += net
         elif kind is AccountType.INNTEKT:
             revenue -= net
         else:
@@ -461,9 +469,10 @@ async def plan_closing(
             )
         )
     result_before_tax = revenue - costs
-    # What is left to dispose: after the tax stated here and the tax and
-    # disposition the old program already booked.
-    result = result_before_tax - tax - imported_tax - imported_disposed
+    # What is left to dispose: after the tax stated here, any tax/disposition
+    # the old program already booked, and any AS dividend already provisioned
+    # on 8920 for the year.
+    result = result_before_tax - tax - imported_tax - imported_disposed - dividend_disposed
 
     cumulative = await _net_by_account(db, company, up_to=year)
     free_equity = -cumulative.get(SHARE_EQUITY, ZERO)

@@ -11271,3 +11271,315 @@ export const getCashForecast = (
 /** Download URL for the Norwegian Excel CSV cash flow forecast. */
 export const cashForecastCsvUrl = (companyId: number, options?: CashForecastOptions): string =>
   `${API_BASE_URL}/api/v1/companies/${companyId}/likviditet/csv${cashForecastQuery(options)}`;
+
+// --- Loans, amortization schedules, and AS dividends (laan og utbytte) -------
+
+export type LoanType = 'banklan' | 'aksjonaerlan' | 'annet';
+export type RepaymentType = 'annuitet' | 'serie' | 'avdragsfritt';
+export type LoanStatus = 'aktiv' | 'nedbetalt' | 'avsluttet';
+export type LoanEventType = 'utbetaling' | 'termin' | 'ekstra_avdrag';
+export type DividendKind = 'ordinaert' | 'tilleggsutbytte' | 'ekstraordinaert';
+export type DividendStatus = 'utkast' | 'avsatt' | 'delvis_utbetalt' | 'utbetalt' | 'reversert';
+
+export interface NextInstalmentSuggestion {
+  period_no: number;
+  due_date: string;
+  opening_balance: string;
+  principal: string;
+  interest: string;
+  fee: string;
+  total_payment: string;
+  closing_balance: string;
+}
+
+export interface LoanScheduleRow {
+  period_no: number;
+  due_date: string;
+  opening_balance: string;
+  principal: string;
+  interest: string;
+  fee: string;
+  total_payment: string;
+  closing_balance: string;
+}
+
+export interface LoanEvent {
+  id: number;
+  loan_id: number;
+  event_type: LoanEventType;
+  event_date: string;
+  principal_amount: string;
+  interest_amount: string;
+  fee_amount: string;
+  total_amount: string;
+  transaction_id: number | null;
+  voucher_no: string | null;
+  reversal_transaction_id: number | null;
+  reversal_voucher_no: string | null;
+  reversed: boolean;
+  created_by_id: number | null;
+  created_by_name: string | null;
+  created_at: string;
+}
+
+export interface CompanyLoan {
+  company_id: number;
+  id: number;
+  journal: string;
+  name: string;
+  lender_name: string;
+  party_id: number | null;
+  party_name: string | null;
+  loan_type: LoanType;
+  liability_account_number: string;
+  principal_amount: string;
+  annual_interest_rate: string;
+  term_months: number;
+  repayment_type: RepaymentType;
+  start_date: string;
+  first_payment_date: string;
+  monthly_fee: string;
+  status: LoanStatus;
+  notes: string | null;
+  drawdown_transaction_id: number | null;
+  drawdown_voucher_no: string | null;
+  drawdown_booked: boolean;
+  principal_repaid: string;
+  interest_paid: string;
+  fees_paid: string;
+  remaining_principal: string;
+  posted_termin_count: number;
+  next_instalment: NextInstalmentSuggestion | null;
+  created_by_id: number | null;
+  created_by_name: string | null;
+  created_at: string;
+  events: LoanEvent[];
+}
+
+export interface LoanListResponse {
+  company_id: number;
+  journal: string;
+  loans: CompanyLoan[];
+}
+
+export interface LoanScheduleResponse {
+  company_id: number;
+  loan_id: number;
+  loan_name: string;
+  repayment_type: RepaymentType;
+  principal_amount: string;
+  annual_interest_rate: string;
+  term_months: number;
+  monthly_fee: string;
+  total_principal: string;
+  total_interest: string;
+  total_fees: string;
+  total_payments: string;
+  remaining_principal: string;
+  next_instalment: NextInstalmentSuggestion | null;
+  rows: LoanScheduleRow[];
+}
+
+export interface LoanActionResponse {
+  company_id: number;
+  loan: CompanyLoan;
+  event: LoanEvent;
+  voucher_id: number;
+  voucher_no: string;
+}
+
+export interface CreateLoanPayload {
+  name: string;
+  lender_name: string;
+  loan_type: LoanType;
+  liability_account_number?: string | null;
+  party_id?: number | null;
+  principal_amount: string;
+  annual_interest_rate: string;
+  term_months: number;
+  repayment_type: RepaymentType;
+  start_date: string;
+  first_payment_date: string;
+  monthly_fee?: string;
+  notes?: string | null;
+}
+
+export interface BookDrawdownPayload {
+  event_date?: string | null;
+  payment_account?: string;
+  description?: string | null;
+}
+
+export interface BookInstalmentPayload {
+  event_date?: string | null;
+  principal_amount: string;
+  interest_amount: string;
+  fee_amount?: string;
+  event_type?: 'termin' | 'ekstra_avdrag';
+  payment_account?: string;
+  description?: string | null;
+}
+
+export interface DividendPayout {
+  id: number;
+  decision_id: number;
+  paid_on: string;
+  amount: string;
+  payment_account: string;
+  transaction_id: number | null;
+  voucher_no: string | null;
+  reversal_transaction_id: number | null;
+  reversal_voucher_no: string | null;
+  reversed: boolean;
+  created_by_id: number | null;
+  created_by_name: string | null;
+  created_at: string;
+}
+
+export interface DividendDecision {
+  company_id: number;
+  id: number;
+  journal: string;
+  fiscal_year: number;
+  decision_date: string;
+  kind: DividendKind;
+  total_amount: string;
+  paid_amount: string;
+  remaining_amount: string;
+  status: DividendStatus;
+  provision_transaction_id: number | null;
+  provision_voucher_no: string | null;
+  provision_reversal_id: number | null;
+  provision_reversal_voucher_no: string | null;
+  notes: string | null;
+  created_by_id: number | null;
+  created_by_name: string | null;
+  created_at: string;
+  payouts: DividendPayout[];
+}
+
+export interface DividendListResponse {
+  company_id: number;
+  journal: string;
+  is_enk: boolean;
+  dividends: DividendDecision[];
+}
+
+export interface DividendActionResponse {
+  company_id: number;
+  dividend: DividendDecision;
+  voucher_id: number;
+  voucher_no: string;
+}
+
+export interface CreateDividendPayload {
+  fiscal_year: number;
+  decision_date: string;
+  kind: DividendKind;
+  total_amount: string;
+  notes?: string | null;
+}
+
+export const listLoans = (companyId: number): Promise<LoanListResponse> =>
+  request<LoanListResponse>(`/api/v1/companies/${companyId}/laan`);
+
+export const getLoan = (companyId: number, loanId: number): Promise<CompanyLoan> =>
+  request<CompanyLoan>(`/api/v1/companies/${companyId}/laan/${loanId}`);
+
+export const createLoan = (companyId: number, payload: CreateLoanPayload): Promise<CompanyLoan> =>
+  json<CompanyLoan>(`/api/v1/companies/${companyId}/laan`, 'POST', payload);
+
+export const deleteLoan = (companyId: number, loanId: number): Promise<void> =>
+  request<void>(`/api/v1/companies/${companyId}/laan/${loanId}`, { method: 'DELETE' });
+
+export const getLoanSchedule = (
+  companyId: number,
+  loanId: number,
+): Promise<LoanScheduleResponse> =>
+  request<LoanScheduleResponse>(`/api/v1/companies/${companyId}/laan/${loanId}/plan`);
+
+export const bookLoanDrawdown = (
+  companyId: number,
+  loanId: number,
+  payload: BookDrawdownPayload = {},
+): Promise<LoanActionResponse> =>
+  json<LoanActionResponse>(`/api/v1/companies/${companyId}/laan/${loanId}/utbetaling`, 'POST', payload);
+
+export const bookLoanInstalment = (
+  companyId: number,
+  loanId: number,
+  payload: BookInstalmentPayload,
+): Promise<LoanActionResponse> =>
+  json<LoanActionResponse>(`/api/v1/companies/${companyId}/laan/${loanId}/termin`, 'POST', payload);
+
+export const reverseLoanEvent = (
+  companyId: number,
+  loanId: number,
+  loanEventId: number,
+  explanation: string,
+): Promise<LoanActionResponse> =>
+  json<LoanActionResponse>(
+    `/api/v1/companies/${companyId}/laan/${loanId}/hendelser/${loanEventId}/reverser`,
+    'POST',
+    { explanation },
+  );
+
+export const listDividends = (companyId: number): Promise<DividendListResponse> =>
+  request<DividendListResponse>(`/api/v1/companies/${companyId}/utbytte`);
+
+export const getDividend = (companyId: number, dividendId: number): Promise<DividendDecision> =>
+  request<DividendDecision>(`/api/v1/companies/${companyId}/utbytte/${dividendId}`);
+
+export const createDividend = (
+  companyId: number,
+  payload: CreateDividendPayload,
+): Promise<DividendDecision> =>
+  json<DividendDecision>(`/api/v1/companies/${companyId}/utbytte`, 'POST', payload);
+
+export const deleteDividend = (companyId: number, dividendId: number): Promise<void> =>
+  request<void>(`/api/v1/companies/${companyId}/utbytte/${dividendId}`, { method: 'DELETE' });
+
+export const bookDividendProvision = (
+  companyId: number,
+  dividendId: number,
+  postingDate?: string | null,
+): Promise<DividendActionResponse> =>
+  json<DividendActionResponse>(
+    `/api/v1/companies/${companyId}/utbytte/${dividendId}/avsett`,
+    'POST',
+    postingDate ? { posting_date: postingDate } : {},
+  );
+
+export const bookDividendPayout = (
+  companyId: number,
+  dividendId: number,
+  payload: { paid_on?: string | null; amount: string; payment_account?: string },
+): Promise<DividendActionResponse> =>
+  json<DividendActionResponse>(
+    `/api/v1/companies/${companyId}/utbytte/${dividendId}/utbetal`,
+    'POST',
+    payload,
+  );
+
+export const reverseDividendProvision = (
+  companyId: number,
+  dividendId: number,
+  explanation: string,
+): Promise<DividendActionResponse> =>
+  json<DividendActionResponse>(
+    `/api/v1/companies/${companyId}/utbytte/${dividendId}/reverser`,
+    'POST',
+    { explanation },
+  );
+
+export const reverseDividendPayout = (
+  companyId: number,
+  dividendId: number,
+  dividendPayoutId: number,
+  explanation: string,
+): Promise<DividendActionResponse> =>
+  json<DividendActionResponse>(
+    `/api/v1/companies/${companyId}/utbytte/${dividendId}/utbetalinger/${dividendPayoutId}/reverser`,
+    'POST',
+    { explanation },
+  );

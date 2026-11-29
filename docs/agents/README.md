@@ -89,6 +89,7 @@ search this folder for the old label.
 | `myntos-tidligere-program` | The previous program's books from its SAF-T files, read and posted on the server, earlier years too; and the two programs compared |
 | `myntos-manuelt-bilag` | Manual vouchers: year-end adjustments and corrections typed as debit and credit |
 | `myntos-periodisering` | Monthly accruals (periodisering): spread prepaid costs and deferred income across months, post due installments, cancel or reverse |
+| `myntos-laan` | Loans, exact Decimal amortization schedules (annuitet, serie, avdragsfritt), drawdown and instalment booking, and AS dividend provisions (`8920`/`2800`) and payouts (`2800`/`1920`) |
 | `myntos-reise` | Travel claims (reiseregning), employee outlays (utlegg), and ENK kjørebok with 2026 Norwegian statutory rates, 6 000 km cap, PDFs, and double-entry booking |
 | `myntos-anlegg` | The fixed asset register, the saldo per group and the year's depreciation |
 | `myntos-arsavslutning` | Closing and reopening a financial year |
@@ -242,7 +243,7 @@ features in the order a person does.
 | `customers-and-suppliers` | `/parter/` | `myntos-parter` |
 | `bank` | `/bank/` | `myntos-bank` |
 | `vat` | `/mva/`, `/mva-justeringer/` | `myntos-mva`, `myntos-mva-justering` |
-| `opening-balance-and-year-end` | `/inngaende-balanse/`, `/tidligere-program/`, `/manuelt-bilag/`, `/periodisering/`, `/anlegg/`, `/arsavslutning/` | `myntos-inngaende-balanse`, `myntos-tidligere-program`, `myntos-manuelt-bilag`, `myntos-periodisering`, `myntos-anlegg`, `myntos-arsavslutning` |
+| `opening-balance-and-year-end` | `/inngaende-balanse/`, `/tidligere-program/`, `/manuelt-bilag/`, `/periodisering/`, `/laan/`, `/anlegg/`, `/arsavslutning/` | `myntos-inngaende-balanse`, `myntos-tidligere-program`, `myntos-manuelt-bilag`, `myntos-periodisering`, `myntos-laan`, `myntos-anlegg`, `myntos-arsavslutning` |
 | `tax-return` | `/skattemelding/` | `myntos-skattemelding` |
 | `shareholders` | `/aksjonaer/`, and the «Altinn-tilkobling (systembruker)» card on `/organisasjon/` | `myntos-aksjonaer` |
 | `annual-accounts` | `/aarsregnskap/` | `myntos-aarsregnskap` |

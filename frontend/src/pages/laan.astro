@@ -1,0 +1,1899 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+---
+
+<BaseLayout
+  title="Lån og utbytte | Myntos"
+  description="Hold oversikt over banklån og aksjonærlån med nøyaktig nedbetalingsplan, bokfør utbetaling og terminer, og før avsetning og utbetaling av utbytte for AS."
+  width="wide"
+>
+  <header class="page-head">
+    <div>
+      <p class="eyebrow">Lån og utbytte</p>
+      {/* Selskapet er overskriften: lån og utbytte hører til et bestemt regnskap. */}
+      <h1 data-session-company></h1>
+      <p class="muted orgnr" id="orgnr"></p>
+    </div>
+  </header>
+
+  <p class="lead">
+    Registrer bedriftslån med automatisk nedbetalingsplan (annuitetslån, serielån eller avdragsfritt)
+    og bokfør utbetaling, avdrag, renter og termingebyr i journalen <code>LAAN</code>. For
+    aksjeselskap kan du også føre avsetning til utbytte (<code>8920</code>/<code>2800</code>) og
+    utbetaling (<code>2800</code>/<code>1920</code>) med full reverseringsstøtte.
+  </p>
+
+  <p class="status" id="page-status" hidden></p>
+  <div class="empty" id="loading">Henter …</div>
+
+  {/* Hovedfaner: Lån og nedbetaling vs. Utbytte (AS). */}
+  <div class="main-tabs" id="main-tabs" role="tablist" aria-label="Velg seksjon" hidden>
+    <button
+      type="button"
+      class="btn btn-ghost tab-btn"
+      id="tab-laan"
+      role="tab"
+      aria-selected="true"
+    >
+      Lån og nedbetaling
+    </button>
+    <button
+      type="button"
+      class="btn btn-ghost tab-btn"
+      id="tab-utbytte"
+      role="tab"
+      aria-selected="false"
+    >
+      Utbytte (AS)
+    </button>
+  </div>
+
+  {/* Fane 1: Lån og nedbetaling */}
+  <div id="panel-laan" hidden>
+    <section class="card" id="loan-create-card">
+      <h2 class="card-title">Registrer nytt lån</h2>
+      <p class="card-hint" id="loan-readonly-hint" hidden>
+        Du har lesetilgang til dette regnskapet. Medlemmer med skrivetilgang kan registrere lån og
+        bokføre utbetalinger og terminer.
+      </p>
+
+      <form id="loan-form" novalidate hidden>
+        <div class="form-grid">
+          <label class="field span-2">
+            <span>Navn på lån</span>
+            <input
+              type="text"
+              id="l-name"
+              maxlength="200"
+              placeholder="For eksempel Driftslån bank eller Aksjonærlån 2026"
+              required
+            />
+          </label>
+
+          <label class="field">
+            <span>Långiver</span>
+            <input
+              type="text"
+              id="l-lender"
+              maxlength="200"
+              placeholder="For eksempel DNB, SpareBank 1 eller eier"
+              required
+            />
+          </label>
+
+          <label class="field">
+            <span>Lånetype</span>
+            <select id="l-type">
+              <option value="banklan">Banklån</option>
+              <option value="aksjonaerlan">Aksjonærlån</option>
+              <option value="annet">Annet lån</option>
+            </select>
+          </label>
+
+          <label class="field">
+            <span>Gjeldskonto</span>
+            <select id="l-account"></select>
+            <span class="field-hint">
+              Standardkonto (2220, 2240, 2255, 2290 eller 2380) opprettes automatisk ved behov.
+            </span>
+          </label>
+
+          <label class="field">
+            <span>Nedbetalingstype</span>
+            <select id="l-repayment">
+              <option value="annuitet">Annuitetslån (fast terminbeløp)</option>
+              <option value="serie">Serielån (fast avdrag)</option>
+              <option value="avdragsfritt">Avdragsfritt (kun renter til forfall)</option>
+            </select>
+          </label>
+
+          <label class="field">
+            <span>Hovedstol (kr)</span>
+            <input type="text" id="l-principal" inputmode="decimal" placeholder="250 000,00" />
+          </label>
+
+          <label class="field">
+            <span>Nominell årsrente (%)</span>
+            <input type="text" id="l-rate" inputmode="decimal" placeholder="5,75" value="5,75" />
+          </label>
+
+          <label class="field">
+            <span>Løpetid (måneder)</span>
+            <input type="number" id="l-months" min="1" max="600" value="36" />
+          </label>
+
+          <label class="field">
+            <span>Termingebyr (kr per mnd)</span>
+            <input type="text" id="l-fee" inputmode="decimal" value="0,00" placeholder="50,00" />
+          </label>
+
+          <label class="field">
+            <span>Startdato</span>
+            <input type="date" id="l-start-date" />
+          </label>
+
+          <label class="field">
+            <span>Første forfallsdato</span>
+            <input type="date" id="l-first-payment" />
+          </label>
+
+          <label class="field">
+            <span>Motpart (valgfritt)</span>
+            <select id="l-party">
+              <option value="">Ingen motpart valgt</option>
+            </select>
+          </label>
+
+          <label class="field span-2">
+            <span>Notat / lånenummer (valgfritt)</span>
+            <input
+              type="text"
+              id="l-notes"
+              maxlength="1000"
+              placeholder="Avtalenummer, sikkerhet eller betingelser"
+            />
+          </label>
+        </div>
+
+        <p class="field-hint">
+          Registreringen lager ingen bilag ennå. Etter opprettelse kan du trykke «Bokfør utbetaling»
+          for nye lån, eller gå rett på «Bokfør neste termin» hvis lånet allerede ligger i inngående
+          balanse.
+        </p>
+
+        <div class="actions">
+          <button type="submit" class="btn btn-primary" id="btn-create-loan">Registrer lån</button>
+        </div>
+        <p class="status" id="loan-form-status" hidden></p>
+      </form>
+    </section>
+
+    <section class="card" id="loans-card">
+      <div class="card-head">
+        <h2 class="card-title">Registrerte lån</h2>
+      </div>
+      <p class="status" id="loans-list-status" hidden></p>
+      <p class="empty" id="no-loans" hidden>Ingen lån registrert ennå.</p>
+      <div id="loans-list"></div>
+    </section>
+  </div>
+
+  {/* Fane 2: Utbytte (AS) */}
+  <div id="panel-utbytte" hidden>
+    <section class="card enk-notice" id="enk-dividend-note" hidden>
+      <h2 class="card-title">Utbytte gjelder aksjeselskap (AS)</h2>
+      <p>
+        Dette regnskapet er registrert som enkeltpersonforetak (ENK). Et enkeltpersonforetak deler
+        ikke ut aksjeutbytte over konto <code>8920</code> og <code>2800</code>. I stedet fører du
+        penger du tar ut til deg selv som privatuttak mot konto <code>2060 Privatkonto</code>.
+      </p>
+      <div class="actions">
+        <a class="btn btn-primary" href="/private-uttak/">Gå til Private uttak</a>
+        <a class="btn btn-ghost" href="/kontantstrom/">Før privatuttak under Betaling</a>
+      </div>
+    </section>
+
+    <section class="card" id="dividend-create-card" hidden>
+      <h2 class="card-title">Nytt utbyttevedtak (AS)</h2>
+      <p class="card-hint">
+        Registrer generalforsamlingens vedtak om ordinært utbytte, tilleggsutbytte eller
+        ekstraordinært utbytte. Deretter bokfører du avsetningen (<code>Debet 8920 / Kredit 2800</code>)
+        og registrerer full eller delvis utbetaling (<code>Debet 2800 / Kredit 1920</code>).
+      </p>
+      <p class="card-hint" id="dividend-readonly-hint" hidden>
+        Du har lesetilgang til dette regnskapet. Medlemmer med skrivetilgang kan registrere og
+        bokføre utbytte.
+      </p>
+
+      <form id="dividend-form" novalidate hidden>
+        <div class="form-grid">
+          <label class="field">
+            <span>Regnskapsår</span>
+            <input type="number" id="d-year" min="2000" max="2100" />
+          </label>
+
+          <label class="field">
+            <span>Vedtaksdato</span>
+            <input type="date" id="d-date" />
+          </label>
+
+          <label class="field">
+            <span>Type utbytte</span>
+            <select id="d-kind">
+              <option value="ordinaert">Ordinært utbytte</option>
+              <option value="tilleggsutbytte">Tilleggsutbytte</option>
+              <option value="ekstraordinaert">Ekstraordinært utbytte</option>
+            </select>
+          </label>
+
+          <label class="field">
+            <span>Samlet utbyttebeløp (kr)</span>
+            <input type="text" id="d-amount" inputmode="decimal" placeholder="100 000,00" />
+          </label>
+
+          <label class="field span-2">
+            <span>Notat / generalforsamlingsprotokoll (valgfritt)</span>
+            <input
+              type="text"
+              id="d-notes"
+              maxlength="1000"
+              placeholder="For eksempel Generalforsamling 15.05.2026 sak 4"
+            />
+          </label>
+        </div>
+
+        <div class="actions">
+          <button type="submit" class="btn btn-primary" id="btn-create-dividend">
+            Registrer utbyttevedtak
+          </button>
+        </div>
+        <p class="status" id="dividend-form-status" hidden></p>
+      </form>
+    </section>
+
+    <section class="card" id="dividends-card" hidden>
+      <div class="card-head">
+        <h2 class="card-title">Utbyttevedtak og utbetalinger</h2>
+      </div>
+      <p class="status" id="dividends-list-status" hidden></p>
+      <p class="empty" id="no-dividends" hidden>Ingen utbyttevedtak registrert ennå.</p>
+      <div id="dividends-list"></div>
+    </section>
+  </div>
+</BaseLayout>
+
+<style>
+  .page-head {
+    margin-bottom: 1rem;
+  }
+  .page-head h1 {
+    margin: 0;
+    font-size: clamp(1.6rem, 1.2rem + 1.6vw, 2.2rem);
+  }
+  .orgnr {
+    margin: 0.2rem 0 0;
+  }
+  .lead {
+    max-width: 56rem;
+  }
+  .main-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    margin: 1rem 0 1.25rem;
+  }
+  .tab-btn[aria-selected='true'] {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    color: var(--fg-strong);
+    font-weight: 600;
+  }
+  .card + .card {
+    margin-top: 1.2rem;
+  }
+  .card-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.75rem;
+    margin-bottom: 0.75rem;
+  }
+  .form-grid {
+    display: grid;
+    gap: 0.35rem 1rem;
+    grid-template-columns: repeat(auto-fit, minmax(13.5rem, 1fr));
+    align-items: start;
+  }
+  .span-2 {
+    grid-column: span 2;
+  }
+  @media (max-width: 44rem) {
+    .span-2 {
+      grid-column: auto;
+    }
+  }
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 0.7rem;
+  }
+  .enk-notice {
+    border-left: 3px solid var(--accent);
+  }
+
+  /* Dynamisk opprettede kort, tabeller og inline-skjemaer nås med :global(). */
+  #loans-list :global(.item-card),
+  #dividends-list :global(.item-card) {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    padding: 1rem;
+    background: var(--surface);
+  }
+  #loans-list :global(.item-card + .item-card),
+  #dividends-list :global(.item-card + .item-card) {
+    margin-top: 0.9rem;
+  }
+  #loans-list :global(.item-top),
+  #dividends-list :global(.item-top) {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 0.75rem;
+  }
+  #loans-list :global(.item-title),
+  #dividends-list :global(.item-title) {
+    margin: 0;
+    font-size: 1.08rem;
+    color: var(--fg-strong);
+  }
+  #loans-list :global(.badges),
+  #dividends-list :global(.badges) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    margin-top: 0.3rem;
+    align-items: center;
+  }
+  #loans-list :global(.badge),
+  #dividends-list :global(.badge) {
+    display: inline-block;
+    font-size: 0.78rem;
+    font-weight: 600;
+    padding: 0.14rem 0.5rem;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--fg);
+  }
+  #loans-list :global(.badge[data-tone='ok']),
+  #dividends-list :global(.badge[data-tone='ok']) {
+    color: var(--positive);
+    border-color: var(--positive);
+  }
+  #loans-list :global(.badge[data-tone='warn']),
+  #dividends-list :global(.badge[data-tone='warn']) {
+    color: var(--accent);
+    border-color: var(--accent);
+  }
+  #loans-list :global(.badge[data-tone='danger']),
+  #dividends-list :global(.badge[data-tone='danger']) {
+    color: var(--negative);
+    border-color: var(--negative);
+  }
+  #loans-list :global(.metrics),
+  #dividends-list :global(.metrics) {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr));
+    gap: 0.6rem;
+    margin: 0.85rem 0;
+    padding: 0.7rem 0.85rem;
+    background: var(--surface-2);
+    border-radius: var(--radius-small);
+  }
+  #loans-list :global(.metric-label),
+  #dividends-list :global(.metric-label) {
+    display: block;
+    font-size: 0.78rem;
+    color: var(--muted);
+  }
+  #loans-list :global(.metric-val),
+  #dividends-list :global(.metric-val) {
+    display: block;
+    font-weight: 600;
+    color: var(--fg-strong);
+    font-variant-numeric: tabular-nums;
+  }
+  #loans-list :global(.item-actions),
+  #dividends-list :global(.item-actions) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    margin: 0.65rem 0;
+  }
+  #loans-list :global(.inline-box),
+  #dividends-list :global(.inline-box) {
+    margin: 0.75rem 0;
+    padding: 0.8rem 0.9rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+  }
+  #loans-list :global(.inline-title),
+  #dividends-list :global(.inline-title) {
+    margin: 0 0 0.55rem;
+    font-size: 0.95rem;
+    color: var(--fg-strong);
+  }
+  #loans-list :global(.inline-grid),
+  #dividends-list :global(.inline-grid) {
+    display: grid;
+    gap: 0.35rem 0.85rem;
+    grid-template-columns: repeat(auto-fit, minmax(10.5rem, 1fr));
+    align-items: end;
+  }
+  #loans-list :global(.sub-heading),
+  #dividends-list :global(.sub-heading) {
+    font-size: 0.92rem;
+    margin: 0.95rem 0 0.4rem;
+    color: var(--fg-strong);
+  }
+  #loans-list :global(.table-scroll),
+  #dividends-list :global(.table-scroll) {
+    overflow-x: auto;
+  }
+  #loans-list :global(.lines),
+  #dividends-list :global(.lines) {
+    width: 100%;
+    border-collapse: collapse;
+    font-variant-numeric: tabular-nums;
+    font-size: 0.9rem;
+  }
+  #loans-list :global(.lines th),
+  #loans-list :global(.lines td),
+  #dividends-list :global(.lines th),
+  #dividends-list :global(.lines td) {
+    text-align: left;
+    padding: 0.36rem 0.5rem;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+  #loans-list :global(.lines .num),
+  #dividends-list :global(.lines .num) {
+    text-align: right;
+    white-space: nowrap;
+  }
+  #loans-list :global(.row-reversed),
+  #dividends-list :global(.row-reversed) {
+    color: var(--muted);
+    text-decoration: line-through;
+  }
+  #loans-list :global(.schedule-summary) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1rem;
+    margin: 0.5rem 0 0.65rem;
+    font-size: 0.9rem;
+    color: var(--muted);
+  }
+  #loans-list :global(.item-note),
+  #dividends-list :global(.item-note) {
+    margin: 0.4rem 0 0;
+    font-size: 0.88rem;
+    color: var(--muted);
+  }
+</style>
+
+<script>
+  import { normaliseAmount } from '../lib/amount';
+  import {
+    ApiError,
+    bookDividendPayout,
+    bookDividendProvision,
+    bookLoanDrawdown,
+    bookLoanInstalment,
+    createDividend,
+    createLoan,
+    deleteDividend,
+    deleteLoan,
+    getKontoplan,
+    getLoanSchedule,
+    listDividends,
+    listFinancialYears,
+    listLoans,
+    listParties,
+    reverseDividendPayout,
+    reverseDividendProvision,
+    reverseLoanEvent,
+    type Company,
+    type CompanyLoan,
+    type DividendDecision,
+    type DividendKind,
+    type LedgerAccount,
+    type LoanScheduleResponse,
+    type LoanType,
+    type Party,
+    type RepaymentType,
+  } from '../lib/api';
+  import { currentCompany as pickCompany, loadCompanies } from '../lib/company';
+  import { clearStatus, el, setStatus, show } from '../lib/dom';
+  import { isoDate, kroner, orgnummer, todayIso } from '../lib/format';
+  import {
+    canBookDrawdown,
+    canBookInstalment,
+    canDeleteDividend,
+    canDeleteLoan,
+    canReverseDividendProvision,
+    defaultLiabilityAccountFor,
+    defaultProvisionDate,
+    dividendKindLabel,
+    dividendStatusLabel,
+    dividendStatusTone,
+    eligibleLoanAccounts,
+    formatInterestRate,
+    initialTabFromHash,
+    loanEventTypeLabel,
+    loanStatusLabel,
+    loanStatusTone,
+    loanTypeLabel,
+    loanVoucherUrl,
+    repaymentTypeLabel,
+  } from '../lib/laan';
+  import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
+
+  const loadingEl = el<HTMLDivElement>('#loading');
+  const pageStatus = el<HTMLParagraphElement>('#page-status');
+  const orgnrEl = el<HTMLParagraphElement>('#orgnr');
+  const mainTabs = el<HTMLDivElement>('#main-tabs');
+  const tabLaanBtn = el<HTMLButtonElement>('#tab-laan');
+  const tabUtbytteBtn = el<HTMLButtonElement>('#tab-utbytte');
+  const panelLaan = el<HTMLDivElement>('#panel-laan');
+  const panelUtbytte = el<HTMLDivElement>('#panel-utbytte');
+
+  const loanForm = el<HTMLFormElement>('#loan-form');
+  const loanReadonlyHint = el<HTMLParagraphElement>('#loan-readonly-hint');
+  const loanFormStatus = el<HTMLParagraphElement>('#loan-form-status');
+  const loansListStatus = el<HTMLParagraphElement>('#loans-list-status');
+  const noLoansEl = el<HTMLParagraphElement>('#no-loans');
+  const loansListEl = el<HTMLDivElement>('#loans-list');
+
+  const loanNameInput = el<HTMLInputElement>('#l-name');
+  const loanLenderInput = el<HTMLInputElement>('#l-lender');
+  const loanTypeSelect = el<HTMLSelectElement>('#l-type');
+  const loanAccountSelect = el<HTMLSelectElement>('#l-account');
+  const loanRepaymentSelect = el<HTMLSelectElement>('#l-repayment');
+  const loanPrincipalInput = el<HTMLInputElement>('#l-principal');
+  const loanRateInput = el<HTMLInputElement>('#l-rate');
+  const loanMonthsInput = el<HTMLInputElement>('#l-months');
+  const loanFeeInput = el<HTMLInputElement>('#l-fee');
+  const loanStartInput = el<HTMLInputElement>('#l-start-date');
+  const loanFirstPaymentInput = el<HTMLInputElement>('#l-first-payment');
+  const loanPartySelect = el<HTMLSelectElement>('#l-party');
+  const loanNotesInput = el<HTMLInputElement>('#l-notes');
+  const btnCreateLoan = el<HTMLButtonElement>('#btn-create-loan');
+
+  const enkDividendNote = el<HTMLElement>('#enk-dividend-note');
+  const dividendCreateCard = el<HTMLElement>('#dividend-create-card');
+  const dividendForm = el<HTMLFormElement>('#dividend-form');
+  const dividendReadonlyHint = el<HTMLParagraphElement>('#dividend-readonly-hint');
+  const dividendFormStatus = el<HTMLParagraphElement>('#dividend-form-status');
+  const dividendsCard = el<HTMLElement>('#dividends-card');
+  const dividendsListStatus = el<HTMLParagraphElement>('#dividends-list-status');
+  const noDividendsEl = el<HTMLParagraphElement>('#no-dividends');
+  const dividendsListEl = el<HTMLDivElement>('#dividends-list');
+
+  const divYearInput = el<HTMLInputElement>('#d-year');
+  const divDateInput = el<HTMLInputElement>('#d-date');
+  const divKindSelect = el<HTMLSelectElement>('#d-kind');
+  const divAmountInput = el<HTMLInputElement>('#d-amount');
+  const divNotesInput = el<HTMLInputElement>('#d-notes');
+  const btnCreateDividend = el<HTMLButtonElement>('#btn-create-dividend');
+
+  let currentCompany: Company | null = null;
+  let chartAccounts: LedgerAccount[] = [];
+  let companyParties: Party[] = [];
+  let loansData: CompanyLoan[] = [];
+  let dividendsData: DividendDecision[] = [];
+  let isEnkCompany = false;
+  let activeTab: 'laan' | 'utbytte' = initialTabFromHash(window.location.hash);
+  const loadedSchedules = new Map<number, LoanScheduleResponse>();
+
+  /** Spør alltid gjeldende selskap om skrivetilgang når grensesnittet tegnes. */
+  function mayWrite(): boolean {
+    return currentCompany !== null && canInCompany(currentCompany, 'ledger:write');
+  }
+
+  function errorMessage(err: unknown, fallback: string): string {
+    return err instanceof ApiError ? err.message : fallback;
+  }
+
+  function addMonthIso(iso: string): string {
+    const parts = iso.split('-').map(Number);
+    const y = parts[0] ?? new Date().getFullYear();
+    const m = parts[1] ?? 1;
+    const d = parts[2] ?? 1;
+    const nextMonth = m === 12 ? 1 : m + 1;
+    const nextYear = m === 12 ? y + 1 : y;
+    const maxDay = new Date(nextYear, nextMonth, 0).getDate();
+    const day = Math.min(d, maxDay);
+    return `${nextYear}-${String(nextMonth).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  }
+
+  function setTab(tab: 'laan' | 'utbytte'): void {
+    activeTab = tab;
+    tabLaanBtn.setAttribute('aria-selected', tab === 'laan' ? 'true' : 'false');
+    tabUtbytteBtn.setAttribute('aria-selected', tab === 'utbytte' ? 'true' : 'false');
+    show(panelLaan, tab === 'laan');
+    show(panelUtbytte, tab === 'utbytte');
+    const desiredHash = tab === 'utbytte' ? '#utbytte' : '';
+    if (window.location.hash !== desiredHash) {
+      history.replaceState(null, '', desiredHash || window.location.pathname);
+    }
+  }
+
+  function populateAccountAndPartySelects(): void {
+    const options = eligibleLoanAccounts(chartAccounts);
+    loanAccountSelect.replaceChildren();
+    for (const opt of options) {
+      const option = document.createElement('option');
+      option.value = opt.number;
+      option.textContent = `${opt.number} ${opt.description}${opt.autoCreate ? ' (opprettes automatisk)' : ''}`;
+      loanAccountSelect.append(option);
+    }
+    const defaultAcc = defaultLiabilityAccountFor(loanTypeSelect.value as LoanType);
+    if (options.some((o) => o.number === defaultAcc)) {
+      loanAccountSelect.value = defaultAcc;
+    }
+
+    loanPartySelect.replaceChildren();
+    const emptyOpt = document.createElement('option');
+    emptyOpt.value = '';
+    emptyOpt.textContent = 'Ingen motpart valgt';
+    loanPartySelect.append(emptyOpt);
+    for (const party of companyParties) {
+      const opt = document.createElement('option');
+      opt.value = String(party.id);
+      opt.textContent = party.name;
+      loanPartySelect.append(opt);
+    }
+  }
+
+  function createMetric(label: string, value: string): HTMLDivElement {
+    const wrap = document.createElement('div');
+    const l = document.createElement('span');
+    l.className = 'metric-label';
+    l.textContent = label;
+    const v = document.createElement('span');
+    v.className = 'metric-val';
+    v.textContent = value;
+    wrap.append(l, v);
+    return wrap;
+  }
+
+  function createBadge(text: string, tone?: 'ok' | 'warn' | 'muted' | 'danger'): HTMLSpanElement {
+    const badge = document.createElement('span');
+    badge.className = 'badge';
+    if (tone) badge.dataset.tone = tone;
+    badge.textContent = text;
+    return badge;
+  }
+
+  function buildScheduleTable(schedule: LoanScheduleResponse): HTMLDivElement {
+    const box = document.createElement('div');
+    box.className = 'inline-box';
+
+    const title = document.createElement('h4');
+    title.className = 'inline-title';
+    title.textContent = `Nedbetalingsplan (${repaymentTypeLabel(schedule.repayment_type)}, ${schedule.term_months} terminer)`;
+
+    const summary = document.createElement('div');
+    summary.className = 'schedule-summary';
+    const items = [
+      `Sum avdrag: ${kroner(schedule.total_principal)}`,
+      `Sum renter: ${kroner(schedule.total_interest)}`,
+      `Sum gebyr: ${kroner(schedule.total_fees)}`,
+      `Totalt å betale: ${kroner(schedule.total_payments)}`,
+    ];
+    for (const text of items) {
+      const span = document.createElement('span');
+      span.textContent = text;
+      summary.append(span);
+    }
+
+    const scroll = document.createElement('div');
+    scroll.className = 'table-scroll';
+    const table = document.createElement('table');
+    table.className = 'lines';
+    const thead = document.createElement('thead');
+    const headRow = document.createElement('tr');
+    for (const [label, isNum] of [
+      ['Termin', false],
+      ['Forfall', false],
+      ['Inngående', true],
+      ['Avdrag', true],
+      ['Renter', true],
+      ['Gebyr', true],
+      ['Sum termin', true],
+      ['Restgjeld', true],
+    ] as const) {
+      const th = document.createElement('th');
+      th.textContent = label;
+      if (isNum) th.className = 'num';
+      headRow.append(th);
+    }
+    thead.append(headRow);
+
+    const tbody = document.createElement('tbody');
+    for (const row of schedule.rows) {
+      const tr = document.createElement('tr');
+      const cells: Array<[string, boolean]> = [
+        [String(row.period_no), false],
+        [isoDate(row.due_date), false],
+        [kroner(row.opening_balance), true],
+        [kroner(row.principal), true],
+        [kroner(row.interest), true],
+        [kroner(row.fee), true],
+        [kroner(row.total_payment), true],
+        [kroner(row.closing_balance), true],
+      ];
+      for (const [text, isNum] of cells) {
+        const td = document.createElement('td');
+        td.textContent = text;
+        if (isNum) td.className = 'num';
+        tr.append(td);
+      }
+      tbody.append(tr);
+    }
+    table.append(thead, tbody);
+    scroll.append(table);
+    box.append(title, summary, scroll);
+    return box;
+  }
+
+  function renderLoans(): void {
+    const writable = mayWrite();
+    show(loanForm, writable);
+    show(loanReadonlyHint, !writable);
+
+    loansListEl.replaceChildren();
+    show(noLoansEl, loansData.length === 0);
+
+    for (const loan of loansData) {
+      const card = document.createElement('article');
+      card.className = 'item-card';
+
+      const top = document.createElement('div');
+      top.className = 'item-top';
+
+      const left = document.createElement('div');
+      const title = document.createElement('h3');
+      title.className = 'item-title';
+      title.textContent = `${loan.name} (${loan.lender_name})`;
+
+      const badges = document.createElement('div');
+      badges.className = 'badges';
+      badges.append(
+        createBadge(loanStatusLabel(loan.status), loanStatusTone(loan.status)),
+        createBadge(loanTypeLabel(loan.loan_type)),
+        createBadge(repaymentTypeLabel(loan.repayment_type)),
+        createBadge(`Konto ${loan.liability_account_number}`),
+        createBadge(`${formatInterestRate(loan.annual_interest_rate)} / ${loan.term_months} mnd`),
+      );
+      left.append(title, badges);
+      if (loan.notes) {
+        const note = document.createElement('p');
+        note.className = 'item-note';
+        note.textContent = loan.notes;
+        left.append(note);
+      }
+
+      top.append(left);
+      card.append(top);
+
+      const metrics = document.createElement('div');
+      metrics.className = 'metrics';
+      metrics.append(
+        createMetric('Opprinnelig hovedstol', kroner(loan.principal_amount)),
+        createMetric('Gjenstående hovedstol', kroner(loan.remaining_principal)),
+        createMetric('Nedbetalt avdrag', kroner(loan.principal_repaid)),
+        createMetric('Betalte renter', kroner(loan.interest_paid)),
+        createMetric('Betalte gebyrer', kroner(loan.fees_paid)),
+      );
+      card.append(metrics);
+
+      const actionBar = document.createElement('div');
+      actionBar.className = 'item-actions';
+
+      const drawdownSlot = document.createElement('div');
+      drawdownSlot.hidden = true;
+      const instalmentSlot = document.createElement('div');
+      instalmentSlot.hidden = true;
+      const scheduleSlot = document.createElement('div');
+      scheduleSlot.hidden = !loadedSchedules.has(loan.id);
+      if (loadedSchedules.has(loan.id)) {
+        scheduleSlot.append(buildScheduleTable(loadedSchedules.get(loan.id)!));
+      }
+
+      if (writable && canBookDrawdown(loan)) {
+        const btnDrawdown = document.createElement('button');
+        btnDrawdown.type = 'button';
+        btnDrawdown.className = 'btn btn-primary btn-small';
+        btnDrawdown.textContent = 'Bokfør utbetaling';
+        btnDrawdown.addEventListener('click', () => {
+          show(instalmentSlot, false);
+          if (!drawdownSlot.hidden) {
+            show(drawdownSlot, false);
+            return;
+          }
+          drawdownSlot.replaceChildren(buildDrawdownBox(loan, drawdownSlot));
+          show(drawdownSlot, true);
+        });
+        actionBar.append(btnDrawdown);
+      }
+
+      if (writable && canBookInstalment(loan)) {
+        const btnNext = document.createElement('button');
+        btnNext.type = 'button';
+        btnNext.className = 'btn btn-primary btn-small';
+        btnNext.textContent = 'Bokfør neste termin';
+        btnNext.addEventListener('click', () => {
+          show(drawdownSlot, false);
+          if (!instalmentSlot.hidden) {
+            show(instalmentSlot, false);
+            return;
+          }
+          instalmentSlot.replaceChildren(buildInstalmentBox(loan, instalmentSlot));
+          show(instalmentSlot, true);
+        });
+        actionBar.append(btnNext);
+      }
+
+      const btnSchedule = document.createElement('button');
+      btnSchedule.type = 'button';
+      btnSchedule.className = 'btn btn-ghost btn-small';
+      btnSchedule.textContent = loadedSchedules.has(loan.id)
+        ? 'Skjul nedbetalingsplan'
+        : 'Vis nedbetalingsplan';
+      btnSchedule.addEventListener('click', async () => {
+        if (!scheduleSlot.hidden) {
+          loadedSchedules.delete(loan.id);
+          show(scheduleSlot, false);
+          btnSchedule.textContent = 'Vis nedbetalingsplan';
+          return;
+        }
+        if (!currentCompany) return;
+        btnSchedule.disabled = true;
+        btnSchedule.textContent = 'Beregner plan …';
+        clearStatus(loansListStatus);
+        try {
+          const schedule = await getLoanSchedule(currentCompany.id, loan.id);
+          loadedSchedules.set(loan.id, schedule);
+          scheduleSlot.replaceChildren(buildScheduleTable(schedule));
+          show(scheduleSlot, true);
+          btnSchedule.textContent = 'Skjul nedbetalingsplan';
+        } catch (err) {
+          setStatus(loansListStatus, errorMessage(err, 'Kunne ikke hente nedbetalingsplanen.'));
+          btnSchedule.textContent = 'Vis nedbetalingsplan';
+        } finally {
+          btnSchedule.disabled = false;
+        }
+      });
+      actionBar.append(btnSchedule);
+
+      if (writable && canDeleteLoan(loan)) {
+        const btnDel = document.createElement('button');
+        btnDel.type = 'button';
+        btnDel.className = 'btn btn-ghost btn-small';
+        btnDel.textContent = 'Slett lån';
+        btnDel.addEventListener('click', async () => {
+          if (!currentCompany) return;
+          if (!window.confirm(`Slette lånet «${loan.name}»?`)) return;
+          btnDel.disabled = true;
+          clearStatus(loansListStatus);
+          try {
+            await deleteLoan(currentCompany.id, loan.id);
+            loadedSchedules.delete(loan.id);
+            await refreshAll();
+            setStatus(loansListStatus, `Lånet «${loan.name}» ble slettet.`, 'ok');
+          } catch (err) {
+            setStatus(loansListStatus, errorMessage(err, 'Kunne ikke slette lånet.'));
+            btnDel.disabled = false;
+          }
+        });
+        actionBar.append(btnDel);
+      }
+
+      card.append(actionBar, drawdownSlot, instalmentSlot, scheduleSlot);
+
+      if (loan.events.length > 0) {
+        const h4 = document.createElement('h4');
+        h4.className = 'sub-heading';
+        h4.textContent = 'Bokførte hendelser';
+        card.append(h4, buildLoanEventsTable(loan, writable));
+      }
+
+      loansListEl.append(card);
+    }
+  }
+
+  function buildDrawdownBox(loan: CompanyLoan, slot: HTMLElement): HTMLFormElement {
+    const form = document.createElement('form');
+    form.className = 'inline-box';
+    form.noValidate = true;
+
+    const title = document.createElement('h4');
+    title.className = 'inline-title';
+    title.textContent = `Bokfør låneutbetaling (${kroner(loan.principal_amount)} mot konto ${loan.liability_account_number})`;
+
+    const grid = document.createElement('div');
+    grid.className = 'inline-grid';
+
+    const dateLabel = document.createElement('label');
+    dateLabel.className = 'field';
+    const dateSpan = document.createElement('span');
+    dateSpan.textContent = 'Utbetalingsdato';
+    const dateInput = document.createElement('input');
+    dateInput.type = 'date';
+    dateInput.value = loan.start_date;
+    dateLabel.append(dateSpan, dateInput);
+
+    const bankLabel = document.createElement('label');
+    bankLabel.className = 'field';
+    const bankSpan = document.createElement('span');
+    bankSpan.textContent = 'Bankkonto';
+    const bankInput = document.createElement('input');
+    bankInput.type = 'text';
+    bankInput.value = '1920';
+    bankLabel.append(bankSpan, bankInput);
+
+    grid.append(dateLabel, bankLabel);
+
+    const statusEl = document.createElement('p');
+    statusEl.className = 'status';
+    statusEl.hidden = true;
+
+    const actions = document.createElement('div');
+    actions.className = 'actions';
+    const submitBtn = document.createElement('button');
+    submitBtn.type = 'submit';
+    submitBtn.className = 'btn btn-primary btn-small';
+    submitBtn.textContent = 'Bekreft utbetaling';
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'btn btn-ghost btn-small';
+    cancelBtn.textContent = 'Avbryt';
+    cancelBtn.addEventListener('click', () => show(slot, false));
+    actions.append(submitBtn, cancelBtn);
+
+    form.append(title, grid, actions, statusEl);
+    form.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      if (!currentCompany) return;
+      clearStatus(statusEl);
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Bokfører utbetaling …';
+      try {
+        const res = await bookLoanDrawdown(currentCompany.id, loan.id, {
+          event_date: dateInput.value || loan.start_date,
+          payment_account: bankInput.value.trim() || '1920',
+        });
+        show(slot, false);
+        await refreshAll();
+        setStatus(
+          loansListStatus,
+          `Låneutbetaling bokført som bilag ${res.voucher_no} i journalen LAAN.`,
+          'ok',
+        );
+      } catch (err) {
+        setStatus(statusEl, errorMessage(err, 'Kunne ikke bokføre utbetalingen.'));
+        submitBtn.disabled = false;
+        submitBtn.textContent = 'Bekreft utbetaling';
+      }
+    });
+    return form;
+  }
+
+  function buildInstalmentBox(loan: CompanyLoan, slot: HTMLElement): HTMLFormElement {
+    const form = document.createElement('form');
+    form.className = 'inline-box';
+    form.noValidate = true;
+
+    const next = loan.next_instalment;
+    const title = document.createElement('h4');
+    title.className = 'inline-title';
+    title.textContent = next
+      ? `Bokfør termin nr. ${next.period_no} (forhåndsutfylt fra nedbetalingsplanen)`
+      : 'Bokfør terminbetaling eller ekstra avdrag';
+
+    const grid = document.createElement('div');
+    grid.className = 'inline-grid';
+
+    const dateLabel = document.createElement('label');
+    dateLabel.className = 'field';
+    const dateSpan = document.createElement('span');
+    dateSpan.textContent = 'Betalingsdato';
+    const dateInput = document.createElement('input');
+    dateInput.type = 'date';
+    dateInput.value = next ? next.due_date : todayIso();
+    dateLabel.append(dateSpan, dateInput);
+
+    const typeLabel = document.createElement('label');
+    typeLabel.className = 'field';
+    const typeSpan = document.createElement('span');
+    typeSpan.textContent = 'Type';
+    const typeSelect = document.createElement('select');
+    const optTermin = document.createElement('option');
+    optTermin.value = 'termin';
+    optTermin.textContent = 'Ordinær termin';
+    const optExtra = document.createElement('option');
+    optExtra.value = 'ekstra_avdrag';
+    optExtra.textContent = 'Ekstra avdrag';
+    typeSelect.append(optTermin, optExtra);
+    typeLabel.append(typeSpan, typeSelect);
+
+    const principalLabel = document.createElement('label');
+    principalLabel.className = 'field';
+    const principalSpan = document.createElement('span');
+    principalSpan.textContent = `Avdrag (konto ${loan.liability_account_number})`;
+    const principalInput = document.createElement('input');
+    principalInput.type = 'text';
+    principalInput.inputMode = 'decimal';
+    principalInput.value = next ? next.principal.replace('.', ',') : '0,00';
+    principalLabel.append(principalSpan, principalInput);
+
+    const interestLabel = document.createElement('label');
+    interestLabel.className = 'field';
+    const interestSpan = document.createElement('span');
+    interestSpan.textContent = 'Renter (konto 8150)';
+    const interestInput = document.createElement('input');
+    interestInput.type = 'text';
+    interestInput.inputMode = 'decimal';
+    interestInput.value = next ? next.interest.replace('.', ',') : '0,00';
+    interestLabel.append(interestSpan, interestInput);
+
+    const feeLabel = document.createElement('label');
+    feeLabel.className = 'field';
+    const feeSpan = document.createElement('span');
+    feeSpan.textContent = 'Gebyr (konto 7770)';
+    const feeInput = document.createElement('input');
+    feeInput.type = 'text';
+    feeInput.inputMode = 'decimal';
+    feeInput.value = next ? next.fee.replace('.', ',') : loan.monthly_fee.replace('.', ',');
+    feeLabel.append(feeSpan, feeInput);
+
+    const bankLabel = document.createElement('label');
+    bankLabel.className = 'field';
+    const bankSpan = document.createElement('span');
+    bankSpan.textContent = 'Betalingskonto';
+    const bankInput = document.createElement('input');
+    bankInput.type = 'text';
+    bankInput.value = '1920';
+    bankLabel.append(bankSpan, bankInput);
+
+    grid.append(dateLabel, typeLabel, principalLabel, interestLabel, feeLabel, bankLabel);
+
+    const statusEl = document.createElement('p');
+    statusEl.className = 'status';
+    statusEl.hidden = true;
+
+    const actions = document.createElement('div');
+    actions.className = 'actions';
+    const submitBtn = document.createElement('button');
+    submitBtn.type = 'submit';
+    submitBtn.className = 'btn btn-primary btn-small';
+    submitBtn.textContent = 'Bokfør betaling';
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'btn btn-ghost btn-small';
+    cancelBtn.textContent = 'Avbryt';
+    cancelBtn.addEventListener('click', () => show(slot, false));
+    actions.append(submitBtn, cancelBtn);
+
+    form.append(title, grid, actions, statusEl);
+    form.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      if (!currentCompany) return;
+      clearStatus(statusEl);
+      const principal = normaliseAmount(principalInput.value, 2);
+      const interest = normaliseAmount(interestInput.value, 2);
+      const fee = normaliseAmount(feeInput.value, 2);
+      if (principal === null || interest === null || fee === null) {
+        setStatus(statusEl, 'Sjekk at avdrag, renter og gebyr er gyldige beløp med maks to desimaler.');
+        return;
+      }
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Bokfører termin …';
+      try {
+        const res = await bookLoanInstalment(currentCompany.id, loan.id, {
+          event_date: dateInput.value || todayIso(),
+          event_type: typeSelect.value as 'termin' | 'ekstra_avdrag',
+          principal_amount: principal,
+          interest_amount: interest,
+          fee_amount: fee,
+          payment_account: bankInput.value.trim() || '1920',
+        });
+        show(slot, false);
+        loadedSchedules.delete(loan.id);
+        await refreshAll();
+        setStatus(
+          loansListStatus,
+          `Terminbetaling bokført som bilag ${res.voucher_no} i journalen LAAN.`,
+          'ok',
+        );
+      } catch (err) {
+        setStatus(statusEl, errorMessage(err, 'Kunne ikke bokføre terminbetalingen.'));
+        submitBtn.disabled = false;
+        submitBtn.textContent = 'Bokfør betaling';
+      }
+    });
+    return form;
+  }
+
+  function buildLoanEventsTable(loan: CompanyLoan, writable: boolean): HTMLDivElement {
+    const wrap = document.createElement('div');
+    const scroll = document.createElement('div');
+    scroll.className = 'table-scroll';
+    const table = document.createElement('table');
+    table.className = 'lines';
+
+    const thead = document.createElement('thead');
+    const hr = document.createElement('tr');
+    for (const [label, isNum] of [
+      ['Dato', false],
+      ['Hendelse', false],
+      ['Avdrag', true],
+      ['Renter', true],
+      ['Gebyr', true],
+      ['Sum', true],
+      ['Bilag', false],
+      ['Handling', false],
+    ] as const) {
+      const th = document.createElement('th');
+      th.textContent = label;
+      if (isNum) th.className = 'num';
+      hr.append(th);
+    }
+    thead.append(hr);
+
+    const reverseSlot = document.createElement('div');
+    reverseSlot.hidden = true;
+
+    const tbody = document.createElement('tbody');
+    for (const event of loan.events) {
+      const tr = document.createElement('tr');
+      if (event.reversed) tr.className = 'row-reversed';
+
+      const cells: Array<[string, boolean]> = [
+        [isoDate(event.event_date), false],
+        [loanEventTypeLabel(event.event_type), false],
+        [kroner(event.principal_amount), true],
+        [kroner(event.interest_amount), true],
+        [kroner(event.fee_amount), true],
+        [kroner(event.total_amount), true],
+      ];
+      for (const [text, isNum] of cells) {
+        const td = document.createElement('td');
+        td.textContent = text;
+        if (isNum) td.className = 'num';
+        tr.append(td);
+      }
+
+      const tdVoucher = document.createElement('td');
+      if (event.voucher_no) {
+        const a = document.createElement('a');
+        a.href = loanVoucherUrl(event.event_date, event.voucher_no);
+        a.textContent = event.voucher_no;
+        tdVoucher.append(a);
+      }
+      if (event.reversal_voucher_no) {
+        const revSpan = document.createElement('span');
+        revSpan.textContent = ` (rev. ${event.reversal_voucher_no})`;
+        tdVoucher.append(revSpan);
+      }
+      tr.append(tdVoucher);
+
+      const tdAction = document.createElement('td');
+      if (event.reversed) {
+        tdAction.textContent = 'Reversert';
+      } else if (writable) {
+        const btnRev = document.createElement('button');
+        btnRev.type = 'button';
+        btnRev.className = 'btn btn-ghost btn-small';
+        btnRev.textContent = 'Reverser';
+        btnRev.addEventListener('click', () => {
+          reverseSlot.replaceChildren(
+            buildReverseBox(
+              `Reverser ${loanEventTypeLabel(event.event_type).toLowerCase()} (${isoDate(event.event_date)})`,
+              reverseSlot,
+              async (explanation) => {
+                if (!currentCompany) return;
+                const res = await reverseLoanEvent(currentCompany.id, loan.id, event.id, explanation);
+                loadedSchedules.delete(loan.id);
+                await refreshAll();
+                setStatus(
+                  loansListStatus,
+                  `Hendelsen ble reversert med bilag ${res.voucher_no}.`,
+                  'ok',
+                );
+              },
+            ),
+          );
+          show(reverseSlot, true);
+        });
+        tdAction.append(btnRev);
+      }
+      tr.append(tdAction);
+      tbody.append(tr);
+    }
+
+    table.append(thead, tbody);
+    scroll.append(table);
+    wrap.append(scroll, reverseSlot);
+    return wrap;
+  }
+
+  function buildReverseBox(
+    heading: string,
+    slot: HTMLElement,
+    onConfirm: (explanation: string) => Promise<void>,
+  ): HTMLFormElement {
+    const form = document.createElement('form');
+    form.className = 'inline-box';
+    form.noValidate = true;
+
+    const title = document.createElement('h4');
+    title.className = 'inline-title';
+    title.textContent = heading;
+
+    const field = document.createElement('label');
+    field.className = 'field';
+    const labelSpan = document.createElement('span');
+    labelSpan.textContent = 'Begrunnelse for reversering (minst 10 tegn, bokføringsforskriften § 5-12)';
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.maxLength = 4000;
+    input.placeholder = 'Forklar kort hvorfor bilaget må reverseres';
+    field.append(labelSpan, input);
+
+    const statusEl = document.createElement('p');
+    statusEl.className = 'status';
+    statusEl.hidden = true;
+
+    const actions = document.createElement('div');
+    actions.className = 'actions';
+    const submitBtn = document.createElement('button');
+    submitBtn.type = 'submit';
+    submitBtn.className = 'btn btn-primary btn-small';
+    submitBtn.textContent = 'Bekreft reversering';
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'btn btn-ghost btn-small';
+    cancelBtn.textContent = 'Avbryt';
+    cancelBtn.addEventListener('click', () => show(slot, false));
+    actions.append(submitBtn, cancelBtn);
+
+    form.append(title, field, actions, statusEl);
+    form.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      clearStatus(statusEl);
+      const reason = input.value.trim();
+      if (reason.length < 10) {
+        setStatus(statusEl, 'Begrunnelsen må være minst 10 tegn.');
+        return;
+      }
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Reverserer …';
+      try {
+        await onConfirm(reason);
+        show(slot, false);
+      } catch (err) {
+        setStatus(statusEl, errorMessage(err, 'Kunne ikke reversere bilaget.'));
+        submitBtn.disabled = false;
+        submitBtn.textContent = 'Bekreft reversering';
+      }
+    });
+    return form;
+  }
+
+  function renderDividends(): void {
+    const writable = mayWrite();
+    show(enkDividendNote, isEnkCompany);
+    show(dividendCreateCard, !isEnkCompany);
+    show(dividendsCard, !isEnkCompany);
+    if (isEnkCompany) return;
+
+    show(dividendForm, writable);
+    show(dividendReadonlyHint, !writable);
+
+    dividendsListEl.replaceChildren();
+    show(noDividendsEl, dividendsData.length === 0);
+
+    for (const decision of dividendsData) {
+      const card = document.createElement('article');
+      card.className = 'item-card';
+
+      const top = document.createElement('div');
+      top.className = 'item-top';
+      const left = document.createElement('div');
+      const title = document.createElement('h3');
+      title.className = 'item-title';
+      title.textContent = `${dividendKindLabel(decision.kind)} ${decision.fiscal_year}`;
+
+      const badges = document.createElement('div');
+      badges.className = 'badges';
+      badges.append(
+        createBadge(dividendStatusLabel(decision.status), dividendStatusTone(decision.status)),
+        createBadge(`Vedtatt ${isoDate(decision.decision_date)}`),
+      );
+      if (decision.provision_voucher_no) {
+        const provBadge = createBadge(`Avsetning: ${decision.provision_voucher_no}`);
+        badges.append(provBadge);
+      }
+      left.append(title, badges);
+      if (decision.notes) {
+        const note = document.createElement('p');
+        note.className = 'item-note';
+        note.textContent = decision.notes;
+        left.append(note);
+      }
+      top.append(left);
+      card.append(top);
+
+      const metrics = document.createElement('div');
+      metrics.className = 'metrics';
+      metrics.append(
+        createMetric('Vedtatt utbytte', kroner(decision.total_amount)),
+        createMetric('Utbetalt', kroner(decision.paid_amount)),
+        createMetric('Gjenstående ubetalt', kroner(decision.remaining_amount)),
+      );
+      card.append(metrics);
+
+      const actionBar = document.createElement('div');
+      actionBar.className = 'item-actions';
+
+      const provisionSlot = document.createElement('div');
+      provisionSlot.hidden = true;
+      const payoutSlot = document.createElement('div');
+      payoutSlot.hidden = true;
+      const reverseSlot = document.createElement('div');
+      reverseSlot.hidden = true;
+
+      if (writable && decision.status === 'utkast') {
+        const btnProv = document.createElement('button');
+        btnProv.type = 'button';
+        btnProv.className = 'btn btn-primary btn-small';
+        btnProv.textContent = 'Bokfør avsetning (8920/2800)';
+        btnProv.addEventListener('click', () => {
+          if (!provisionSlot.hidden) {
+            show(provisionSlot, false);
+            return;
+          }
+          provisionSlot.replaceChildren(buildProvisionBox(decision, provisionSlot));
+          show(provisionSlot, true);
+        });
+        actionBar.append(btnProv);
+      }
+
+      if (
+        writable &&
+        (decision.status === 'avsatt' || decision.status === 'delvis_utbetalt') &&
+        Number(decision.remaining_amount) > 0
+      ) {
+        const btnPay = document.createElement('button');
+        btnPay.type = 'button';
+        btnPay.className = 'btn btn-primary btn-small';
+        btnPay.textContent = 'Bokfør utbetaling (2800/1920)';
+        btnPay.addEventListener('click', () => {
+          if (!payoutSlot.hidden) {
+            show(payoutSlot, false);
+            return;
+          }
+          payoutSlot.replaceChildren(buildDividendPayoutBox(decision, payoutSlot));
+          show(payoutSlot, true);
+        });
+        actionBar.append(btnPay);
+      }
+
+      if (writable && canReverseDividendProvision(decision)) {
+        const btnRevProv = document.createElement('button');
+        btnRevProv.type = 'button';
+        btnRevProv.className = 'btn btn-ghost btn-small';
+        btnRevProv.textContent = 'Reverser avsetning';
+        btnRevProv.addEventListener('click', () => {
+          reverseSlot.replaceChildren(
+            buildReverseBox(
+              `Reverser utbytteavsetning (${dividendKindLabel(decision.kind)} ${decision.fiscal_year})`,
+              reverseSlot,
+              async (explanation) => {
+                if (!currentCompany) return;
+                const res = await reverseDividendProvision(
+                  currentCompany.id,
+                  decision.id,
+                  explanation,
+                );
+                await refreshAll();
+                setStatus(
+                  dividendsListStatus,
+                  `Utbytteavsetningen ble reversert med bilag ${res.voucher_no}.`,
+                  'ok',
+                );
+              },
+            ),
+          );
+          show(reverseSlot, true);
+        });
+        actionBar.append(btnRevProv);
+      }
+
+      if (writable && canDeleteDividend(decision)) {
+        const btnDel = document.createElement('button');
+        btnDel.type = 'button';
+        btnDel.className = 'btn btn-ghost btn-small';
+        btnDel.textContent = 'Slett utkast';
+        btnDel.addEventListener('click', async () => {
+          if (!currentCompany) return;
+          if (!window.confirm('Slette dette utkastet til utbyttevedtak?')) return;
+          btnDel.disabled = true;
+          clearStatus(dividendsListStatus);
+          try {
+            await deleteDividend(currentCompany.id, decision.id);
+            await refreshAll();
+            setStatus(dividendsListStatus, 'Utkastet til utbyttevedtak ble slettet.', 'ok');
+          } catch (err) {
+            setStatus(dividendsListStatus, errorMessage(err, 'Kunne ikke slette utkastet.'));
+            btnDel.disabled = false;
+          }
+        });
+        actionBar.append(btnDel);
+      }
+
+      card.append(actionBar, provisionSlot, payoutSlot, reverseSlot);
+
+      if (decision.payouts.length > 0) {
+        const h4 = document.createElement('h4');
+        h4.className = 'sub-heading';
+        h4.textContent = 'Utbetalingshistorikk';
+        card.append(h4, buildDividendPayoutsTable(decision, writable));
+      }
+
+      dividendsListEl.append(card);
+    }
+  }
+
+  function buildProvisionBox(decision: DividendDecision, slot: HTMLElement): HTMLFormElement {
+    const form = document.createElement('form');
+    form.className = 'inline-box';
+    form.noValidate = true;
+
+    const title = document.createElement('h4');
+    title.className = 'inline-title';
+    title.textContent = `Bokfør avsetning til utbytte (${kroner(decision.total_amount)}: Debet 8920 / Kredit 2800)`;
+
+    const grid = document.createElement('div');
+    grid.className = 'inline-grid';
+
+    const dateLabel = document.createElement('label');
+    dateLabel.className = 'field';
+    const dateSpan = document.createElement('span');
+    dateSpan.textContent = 'Bokføringsdato';
+    const dateInput = document.createElement('input');
+    dateInput.type = 'date';
+    dateInput.value = defaultProvisionDate(decision);
+    dateLabel.append(dateSpan, dateInput);
+    grid.append(dateLabel);
+
+    const statusEl = document.createElement('p');
+    statusEl.className = 'status';
+    statusEl.hidden = true;
+
+    const actions = document.createElement('div');
+    actions.className = 'actions';
+    const submitBtn = document.createElement('button');
+    submitBtn.type = 'submit';
+    submitBtn.className = 'btn btn-primary btn-small';
+    submitBtn.textContent = 'Bekreft avsetning';
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'btn btn-ghost btn-small';
+    cancelBtn.textContent = 'Avbryt';
+    cancelBtn.addEventListener('click', () => show(slot, false));
+    actions.append(submitBtn, cancelBtn);
+
+    form.append(title, grid, actions, statusEl);
+    form.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      if (!currentCompany) return;
+      clearStatus(statusEl);
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Bokfører avsetning …';
+      try {
+        const res = await bookDividendProvision(
+          currentCompany.id,
+          decision.id,
+          dateInput.value || null,
+        );
+        show(slot, false);
+        await refreshAll();
+        setStatus(
+          dividendsListStatus,
+          `Utbytteavsetning bokført som bilag ${res.voucher_no} i journalen LAAN.`,
+          'ok',
+        );
+      } catch (err) {
+        setStatus(statusEl, errorMessage(err, 'Kunne ikke bokføre avsetningen.'));
+        submitBtn.disabled = false;
+        submitBtn.textContent = 'Bekreft avsetning';
+      }
+    });
+    return form;
+  }
+
+  function buildDividendPayoutBox(decision: DividendDecision, slot: HTMLElement): HTMLFormElement {
+    const form = document.createElement('form');
+    form.className = 'inline-box';
+    form.noValidate = true;
+
+    const title = document.createElement('h4');
+    title.className = 'inline-title';
+    title.textContent = `Bokfør utbetaling av utbytte (gjenstående ${kroner(decision.remaining_amount)})`;
+
+    const grid = document.createElement('div');
+    grid.className = 'inline-grid';
+
+    const dateLabel = document.createElement('label');
+    dateLabel.className = 'field';
+    const dateSpan = document.createElement('span');
+    dateSpan.textContent = 'Utbetalingsdato';
+    const dateInput = document.createElement('input');
+    dateInput.type = 'date';
+    dateInput.value = todayIso();
+    dateLabel.append(dateSpan, dateInput);
+
+    const amtLabel = document.createElement('label');
+    amtLabel.className = 'field';
+    const amtSpan = document.createElement('span');
+    amtSpan.textContent = 'Beløp (kr)';
+    const amtInput = document.createElement('input');
+    amtInput.type = 'text';
+    amtInput.inputMode = 'decimal';
+    amtInput.value = decision.remaining_amount.replace('.', ',');
+    amtLabel.append(amtSpan, amtInput);
+
+    const bankLabel = document.createElement('label');
+    bankLabel.className = 'field';
+    const bankSpan = document.createElement('span');
+    bankSpan.textContent = 'Betalingskonto';
+    const bankInput = document.createElement('input');
+    bankInput.type = 'text';
+    bankInput.value = '1920';
+    bankLabel.append(bankSpan, bankInput);
+
+    grid.append(dateLabel, amtLabel, bankLabel);
+
+    const statusEl = document.createElement('p');
+    statusEl.className = 'status';
+    statusEl.hidden = true;
+
+    const actions = document.createElement('div');
+    actions.className = 'actions';
+    const submitBtn = document.createElement('button');
+    submitBtn.type = 'submit';
+    submitBtn.className = 'btn btn-primary btn-small';
+    submitBtn.textContent = 'Bekreft utbetaling';
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'btn btn-ghost btn-small';
+    cancelBtn.textContent = 'Avbryt';
+    cancelBtn.addEventListener('click', () => show(slot, false));
+    actions.append(submitBtn, cancelBtn);
+
+    form.append(title, grid, actions, statusEl);
+    form.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      if (!currentCompany) return;
+      clearStatus(statusEl);
+      const amount = normaliseAmount(amtInput.value, 2);
+      if (amount === null || Number(amount) <= 0) {
+        setStatus(statusEl, 'Oppgi et gyldig utbetalingsbeløp større enn null.');
+        return;
+      }
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Bokfører utbetaling …';
+      try {
+        const res = await bookDividendPayout(currentCompany.id, decision.id, {
+          paid_on: dateInput.value || todayIso(),
+          amount,
+          payment_account: bankInput.value.trim() || '1920',
+        });
+        show(slot, false);
+        await refreshAll();
+        setStatus(
+          dividendsListStatus,
+          `Utbytteutbetaling bokført som bilag ${res.voucher_no} i journalen LAAN.`,
+          'ok',
+        );
+      } catch (err) {
+        setStatus(statusEl, errorMessage(err, 'Kunne ikke bokføre utbetalingen.'));
+        submitBtn.disabled = false;
+        submitBtn.textContent = 'Bekreft utbetaling';
+      }
+    });
+    return form;
+  }
+
+  function buildDividendPayoutsTable(decision: DividendDecision, writable: boolean): HTMLDivElement {
+    const wrap = document.createElement('div');
+    const scroll = document.createElement('div');
+    scroll.className = 'table-scroll';
+    const table = document.createElement('table');
+    table.className = 'lines';
+
+    const thead = document.createElement('thead');
+    const hr = document.createElement('tr');
+    for (const [label, isNum] of [
+      ['Utbetalt dato', false],
+      ['Beløp', true],
+      ['Konto', false],
+      ['Bilag', false],
+      ['Handling', false],
+    ] as const) {
+      const th = document.createElement('th');
+      th.textContent = label;
+      if (isNum) th.className = 'num';
+      hr.append(th);
+    }
+    thead.append(hr);
+
+    const reverseSlot = document.createElement('div');
+    reverseSlot.hidden = true;
+
+    const tbody = document.createElement('tbody');
+    for (const payout of decision.payouts) {
+      const tr = document.createElement('tr');
+      if (payout.reversed) tr.className = 'row-reversed';
+
+      const tdDate = document.createElement('td');
+      tdDate.textContent = isoDate(payout.paid_on);
+      const tdAmt = document.createElement('td');
+      tdAmt.className = 'num';
+      tdAmt.textContent = kroner(payout.amount);
+      const tdAcc = document.createElement('td');
+      tdAcc.textContent = payout.payment_account;
+
+      const tdVoucher = document.createElement('td');
+      if (payout.voucher_no) {
+        const a = document.createElement('a');
+        a.href = loanVoucherUrl(payout.paid_on, payout.voucher_no);
+        a.textContent = payout.voucher_no;
+        tdVoucher.append(a);
+      }
+      if (payout.reversal_voucher_no) {
+        const span = document.createElement('span');
+        span.textContent = ` (rev. ${payout.reversal_voucher_no})`;
+        tdVoucher.append(span);
+      }
+
+      const tdAction = document.createElement('td');
+      if (payout.reversed) {
+        tdAction.textContent = 'Reversert';
+      } else if (writable) {
+        const btnRev = document.createElement('button');
+        btnRev.type = 'button';
+        btnRev.className = 'btn btn-ghost btn-small';
+        btnRev.textContent = 'Reverser utbetaling';
+        btnRev.addEventListener('click', () => {
+          reverseSlot.replaceChildren(
+            buildReverseBox(
+              `Reverser utbytteutbetaling (${isoDate(payout.paid_on)}, ${kroner(payout.amount)})`,
+              reverseSlot,
+              async (explanation) => {
+                if (!currentCompany) return;
+                const res = await reverseDividendPayout(
+                  currentCompany.id,
+                  decision.id,
+                  payout.id,
+                  explanation,
+                );
+                await refreshAll();
+                setStatus(
+                  dividendsListStatus,
+                  `Utbytteutbetalingen ble reversert med bilag ${res.voucher_no}.`,
+                  'ok',
+                );
+              },
+            ),
+          );
+          show(reverseSlot, true);
+        });
+        tdAction.append(btnRev);
+      }
+
+      tr.append(tdDate, tdAmt, tdAcc, tdVoucher, tdAction);
+      tbody.append(tr);
+    }
+
+    table.append(thead, tbody);
+    scroll.append(table);
+    wrap.append(scroll, reverseSlot);
+    return wrap;
+  }
+
+  async function refreshAll(): Promise<void> {
+    if (!currentCompany) return;
+    const [loansRes, divRes] = await Promise.all([
+      listLoans(currentCompany.id),
+      listDividends(currentCompany.id),
+    ]);
+    loansData = loansRes.loans;
+    dividendsData = divRes.dividends;
+    isEnkCompany = divRes.is_enk;
+    renderLoans();
+    renderDividends();
+  }
+
+  loanTypeSelect.addEventListener('change', () => {
+    const suggested = defaultLiabilityAccountFor(loanTypeSelect.value as LoanType);
+    if ([...loanAccountSelect.options].some((opt) => opt.value === suggested)) {
+      loanAccountSelect.value = suggested;
+    }
+  });
+
+  tabLaanBtn.addEventListener('click', () => setTab('laan'));
+  tabUtbytteBtn.addEventListener('click', () => setTab('utbytte'));
+
+  loanForm.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    if (!currentCompany) return;
+    clearStatus(loanFormStatus);
+
+    const principal = normaliseAmount(loanPrincipalInput.value, 2);
+    const rate = normaliseAmount(loanRateInput.value, 4);
+    const fee = normaliseAmount(loanFeeInput.value, 2);
+    const termMonths = Number.parseInt(loanMonthsInput.value, 10);
+
+    if (!loanNameInput.value.trim() || !loanLenderInput.value.trim()) {
+      setStatus(loanFormStatus, 'Oppgi både lånenavn og långiver.');
+      return;
+    }
+    if (principal === null || Number(principal) <= 0) {
+      setStatus(loanFormStatus, 'Oppgi en gyldig hovedstol større enn null.');
+      return;
+    }
+    if (rate === null || Number(rate) < 0) {
+      setStatus(loanFormStatus, 'Oppgi en gyldig nominell årsrente (for eksempel 5,75).');
+      return;
+    }
+    if (fee === null || Number(fee) < 0) {
+      setStatus(loanFormStatus, 'Oppgi et gyldig termingebyr (0 eller høyere).');
+      return;
+    }
+    if (!Number.isFinite(termMonths) || termMonths < 1 || termMonths > 600) {
+      setStatus(loanFormStatus, 'Løpetiden må være mellom 1 og 600 måneder.');
+      return;
+    }
+
+    btnCreateLoan.disabled = true;
+    btnCreateLoan.textContent = 'Lagrer lån …';
+    try {
+      await createLoan(currentCompany.id, {
+        name: loanNameInput.value.trim(),
+        lender_name: loanLenderInput.value.trim(),
+        loan_type: loanTypeSelect.value as LoanType,
+        liability_account_number: loanAccountSelect.value || null,
+        party_id: loanPartySelect.value ? Number(loanPartySelect.value) : null,
+        principal_amount: principal,
+        annual_interest_rate: rate,
+        term_months: termMonths,
+        repayment_type: loanRepaymentSelect.value as RepaymentType,
+        start_date: loanStartInput.value || todayIso(),
+        first_payment_date: loanFirstPaymentInput.value || addMonthIso(loanStartInput.value || todayIso()),
+        monthly_fee: fee,
+        notes: loanNotesInput.value.trim() || null,
+      });
+      loanNameInput.value = '';
+      loanLenderInput.value = '';
+      loanPrincipalInput.value = '';
+      loanNotesInput.value = '';
+      setStatus(loanFormStatus, 'Lånet er registrert i oversikten.', 'ok');
+      await refreshAll();
+    } catch (err) {
+      setStatus(loanFormStatus, errorMessage(err, 'Kunne ikke registrere lånet.'));
+    } finally {
+      btnCreateLoan.disabled = false;
+      btnCreateLoan.textContent = 'Registrer lån';
+    }
+  });
+
+  dividendForm.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    if (!currentCompany) return;
+    clearStatus(dividendFormStatus);
+
+    const year = Number.parseInt(divYearInput.value, 10);
+    const amount = normaliseAmount(divAmountInput.value, 2);
+    if (!Number.isFinite(year) || year < 2000 || year > 2100) {
+      setStatus(dividendFormStatus, 'Oppgi et gyldig regnskapsår.');
+      return;
+    }
+    if (amount === null || Number(amount) <= 0) {
+      setStatus(dividendFormStatus, 'Oppgi et gyldig utbyttebeløp større enn null.');
+      return;
+    }
+
+    btnCreateDividend.disabled = true;
+    btnCreateDividend.textContent = 'Lagrer vedtak …';
+    try {
+      await createDividend(currentCompany.id, {
+        fiscal_year: year,
+        decision_date: divDateInput.value || todayIso(),
+        kind: divKindSelect.value as DividendKind,
+        total_amount: amount,
+        notes: divNotesInput.value.trim() || null,
+      });
+      divAmountInput.value = '';
+      divNotesInput.value = '';
+      setStatus(dividendFormStatus, 'Utbyttevedtaket er registrert som utkast.', 'ok');
+      await refreshAll();
+    } catch (err) {
+      setStatus(dividendFormStatus, errorMessage(err, 'Kunne ikke registrere utbyttevedtaket.'));
+    } finally {
+      btnCreateDividend.disabled = false;
+      btnCreateDividend.textContent = 'Registrer utbyttevedtak';
+    }
+  });
+
+  async function init(): Promise<void> {
+    const today = todayIso();
+    loanStartInput.value = today;
+    loanFirstPaymentInput.value = addMonthIso(today);
+    divYearInput.value = String(new Date().getFullYear());
+    divDateInput.value = today;
+
+    try {
+      const session = await loadSession();
+      if (session === null) {
+        redirectToLogin();
+        return;
+      }
+      const companies = await loadCompanies();
+      const active = pickCompany(companies);
+      if (active === undefined) {
+        window.location.href = '/nytt-selskap/';
+        return;
+      }
+      currentCompany = active;
+      for (const slot of document.querySelectorAll<HTMLElement>('[data-session-company]')) {
+        slot.textContent = active.name;
+      }
+      orgnrEl.textContent = `Org.nr. ${orgnummer(active.orgnr)}`;
+
+      const [yearsRes, partiesRes] = await Promise.all([
+        listFinancialYears(active.id).catch(() => []),
+        listParties(active.id).catch(() => []),
+      ]);
+      const currentYear = new Date().getFullYear();
+      const chartYear =
+        yearsRes.find((y) => y.year === currentYear)?.year ?? yearsRes[0]?.year ?? currentYear;
+      const chartRes = await getKontoplan(active.id, chartYear).catch(() => null);
+      chartAccounts = chartRes?.accounts ?? [];
+      companyParties = partiesRes;
+      populateAccountAndPartySelects();
+
+      await refreshAll();
+      show(loadingEl, false);
+      show(mainTabs, true);
+      setTab(activeTab);
+    } catch (err) {
+      show(loadingEl, false);
+      if (err instanceof ApiError && err.isUnauthenticated) {
+        redirectToLogin();
+        return;
+      }
+      setStatus(pageStatus, errorMessage(err, 'Kunne ikke laste lån og utbytte.'));
+    }
+  }
+
+  void init();
+</script>

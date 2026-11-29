@@ -263,6 +263,15 @@ from myntos.domain.ki.errors import (
     KiSubscriptionNotFoundError,
     KiTurnedOffError,
 )
+from myntos.domain.laan.errors import (
+    DividendNotFoundError,
+    DividendPayoutNotFoundError,
+    DividendStateError,
+    InvalidLoanDataError,
+    LoanEventNotFoundError,
+    LoanNotFoundError,
+    LoanStateError,
+)
 from myntos.domain.ledger.dimensions import (
     DimensionInUseError,
     DimensionNotFoundError,
@@ -913,6 +922,14 @@ _STATUS_BY_ERROR: dict[type[Exception], int] = {
     AccrualNothingToPostError: status.HTTP_409_CONFLICT,
     AccrualNotCancellableError: status.HTTP_409_CONFLICT,
     AccrualNothingToReverseError: status.HTTP_409_CONFLICT,
+    # --- Lån og utbytte ---
+    LoanNotFoundError: status.HTTP_404_NOT_FOUND,
+    LoanEventNotFoundError: status.HTTP_404_NOT_FOUND,
+    DividendNotFoundError: status.HTTP_404_NOT_FOUND,
+    DividendPayoutNotFoundError: status.HTTP_404_NOT_FOUND,
+    LoanStateError: status.HTTP_409_CONFLICT,
+    DividendStateError: status.HTTP_409_CONFLICT,
+    InvalidLoanDataError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     # --- Reise, utlegg og kjørebok ---
     TravelClaimNotFoundError: status.HTTP_404_NOT_FOUND,
     InvalidTravelClaimError: status.HTTP_422_UNPROCESSABLE_CONTENT,

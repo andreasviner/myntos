@@ -91,6 +91,12 @@ from myntos.domain.identity.service import _unique_slug, normalise_email
 # Models only, never services, for the reason identity.service gives for
 # importing Company: whether an account may go is a question about which books
 # still point at it, so this module has to be able to name those tables.
+from myntos.domain.laan.models import (
+    CompanyLoan,
+    CompanyLoanEvent,
+    DividendDecision,
+    DividendPayout,
+)
 from myntos.domain.ledger.models import (
     Account,
     AccountGrouping,
@@ -218,6 +224,11 @@ async def has_books(db: AsyncSession, company_id: int) -> bool:
         exists().where(Employee.company_id == company_id),
         exists().where(PayrollRun.company_id == company_id),
         exists().where(AmeldingSubmission.company_id == company_id),
+        # Registered company loans, loan events, and AS dividend decisions/payouts.
+        exists().where(CompanyLoan.company_id == company_id),
+        exists().where(CompanyLoanEvent.company_id == company_id),
+        exists().where(DividendDecision.company_id == company_id),
+        exists().where(DividendPayout.company_id == company_id),
     )
     for check in checks:
         if await db.scalar(select(check)):
@@ -316,6 +327,11 @@ async def is_named_by_records(db: AsyncSession, user_id: int) -> bool:
                 AmeldingSubmission.submitted_by_user_id == user_id,
             )
         ),
+        # Who registered a loan, posted a loan event, or recorded/paid out an AS dividend.
+        exists().where(CompanyLoan.created_by_user_id == user_id),
+        exists().where(CompanyLoanEvent.created_by_user_id == user_id),
+        exists().where(DividendDecision.created_by_user_id == user_id),
+        exists().where(DividendPayout.created_by_user_id == user_id),
     )
     for check in checks:
         if await db.scalar(select(check)):

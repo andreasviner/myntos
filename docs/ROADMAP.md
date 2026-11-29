@@ -492,9 +492,10 @@ and full digital bokføring from 2030-01-01. See docs/integrations/efaktura.md.
       CSV) and årsavslutning (`/arsavslutning/`) for AS and ENK, with a year
       lock and a logged reopening. SAF-T takes opening balances from them —
       migration `c3f9a2d71e58`
+- [x] **AS dividends (`8920`/`2800` provision and `2800`/`1920` payout) and loan register (`/laan/`), built 2026-11-29** (`domain/laan/`, `api/v1/laan.py`, migration `f2a8c4e71b90`, skill `myntos-laan`, FEATURES.md #42): `ordinaert`, `tilleggsutbytte` and `ekstraordinaert` dividend resolutions with immutable `LAAN` vouchers, partial/full payouts, reversals, ENK refusal (`2060` pointer), and `plan_closing` handling for `8920`, alongside bank/shareholder loan amortization schedules (`annuitet`/`serie`/`avdragsfritt`), drawdowns and instalments
 - [ ] An accountant's review of the disposition rules, and of leaving the
-      opening voucher out of SAF-T's entries. Dividends (8920/2800), deferred
-      tax, and archiving the old system's saldobalanse as a bilag
+      opening voucher out of SAF-T's entries. Deferred tax, and archiving the
+      old system's saldobalanse as a bilag
 - [ ] `Owners` in MasterFiles (from Enhetsregisteret's roles or the
       aksjonærregister), once there is a reason to store them
 - [x] Deleting a company (`/slett-selskap/`): SAF-T for every year first,

@@ -31,6 +31,7 @@ from myntos.domain.feedback import models as _feedback_models  # noqa: F401
 from myntos.domain.frister import models as _frister_models  # noqa: F401
 from myntos.domain.identity import models as _identity_models  # noqa: F401
 from myntos.domain.ki import models as _ki_models  # noqa: F401
+from myntos.domain.laan import models as _laan_models  # noqa: F401
 from myntos.domain.ledger import models as _ledger_models  # noqa: F401
 from myntos.domain.leverandor import models as _leverandor_models  # noqa: F401
 from myntos.domain.lonn import models as _lonn_models  # noqa: F401

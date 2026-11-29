@@ -1593,6 +1593,106 @@ def _an_attestering_request(client: TestClient, company_id: int) -> tuple[int, C
     return request_id, readable
 
 
+def _a_loan(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """A registered company loan belonging to the other client."""
+    made = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/laan",
+        json={
+            "name": "Hemmelig banklån",
+            "lender_name": "Nordea",
+            "loan_type": "banklan",
+            "principal_amount": "120000.00",
+            "annual_interest_rate": "5.5000",
+            "term_months": 24,
+            "repayment_type": "annuitet",
+            "start_date": f"{THIS_YEAR}-01-15",
+            "first_payment_date": f"{THIS_YEAR}-02-15",
+            "monthly_fee": "50.00",
+        },
+    )
+    assert made.status_code == 201, made.text
+    loan_id = int(made.json()["id"])
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/laan/{loan_id}")
+        assert owner.status_code == 200, owner.text
+
+    return loan_id, readable
+
+
+def _a_loan_event(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """A posted drawdown event on a loan belonging to the other client."""
+    loan_id, _ = _a_loan(client, company_id)
+    booked = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/laan/{loan_id}/utbetaling",
+        json={"event_date": f"{THIS_YEAR}-01-15"},
+    )
+    assert booked.status_code == 201, booked.text
+    event_id = int(booked.json()["event"]["id"])
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/laan/{loan_id}")
+        assert owner.status_code == 200, owner.text
+        assert event_id in {ev["id"] for ev in owner.json()["events"]}
+
+    return event_id, readable
+
+
+def _a_dividend(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """A draft AS dividend decision belonging to the other client."""
+    made = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/utbytte",
+        json={
+            "fiscal_year": THIS_YEAR,
+            "decision_date": f"{THIS_YEAR}-05-15",
+            "kind": "ordinaert",
+            "total_amount": "50000.00",
+            "notes": "Generalforsamling søster",
+        },
+    )
+    assert made.status_code == 201, made.text
+    dividend_id = int(made.json()["id"])
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/utbytte/{dividend_id}")
+        assert owner.status_code == 200, owner.text
+
+    return dividend_id, readable
+
+
+def _a_dividend_payout(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """A booked AS dividend payout belonging to the other client."""
+    dividend_id, _ = _a_dividend(client, company_id)
+    prov = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/utbytte/{dividend_id}/avsett",
+        json={"posting_date": f"{THIS_YEAR}-05-15"},
+    )
+    assert prov.status_code == 201, prov.text
+    paid = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/utbytte/{dividend_id}/utbetal",
+        json={"paid_on": f"{THIS_YEAR}-06-01", "amount": "25000.00"},
+    )
+    assert paid.status_code == 201, paid.text
+    payout_id = int(paid.json()["dividend"]["payouts"][0]["id"])
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/utbytte/{dividend_id}")
+        assert owner.status_code == 200, owner.text
+        assert payout_id in {p["id"] for p in owner.json()["payouts"]}
+
+    return payout_id, readable
+
+
 FACTORIES: dict[str, Callable[[TestClient, int], tuple[int | str, Callable[[], None]]]] = {
     "document_id": _a_document,
     "voucher_id": _a_voucher,
@@ -1685,6 +1785,11 @@ FACTORIES: dict[str, Callable[[TestClient, int], tuple[int | str, Callable[[], N
     # Purchase/expense approval rules and requests belonging to the other client.
     "attestering_rule_id": _an_attestering_rule,
     "attestering_request_id": _an_attestering_request,
+    # Company loans, loan events, and AS dividends belonging to the other client.
+    "loan_id": _a_loan,
+    "loan_event_id": _a_loan_event,
+    "dividend_id": _a_dividend,
+    "dividend_payout_id": _a_dividend_payout,
 }
 
 # Two kinds of filing are both ``{filing_id}``: the MVA-melding's and the
@@ -2083,6 +2188,40 @@ REQUESTS: dict[tuple[str, str], dict[str, Any]] = {
         "json": {"comment": "Mangler vedlegg"}
     },
     ("POST", f"{_COMPANIES}/attestering/foresporsler/{{attestering_request_id}}/trekk"): {},
+    ("GET", f"{_COMPANIES}/laan/{{loan_id}}"): {},
+    ("DELETE", f"{_COMPANIES}/laan/{{loan_id}}"): {},
+    ("GET", f"{_COMPANIES}/laan/{{loan_id}}/plan"): {},
+    ("POST", f"{_COMPANIES}/laan/{{loan_id}}/utbetaling"): {
+        "json": {"event_date": f"{THIS_YEAR}-01-15"}
+    },
+    ("POST", f"{_COMPANIES}/laan/{{loan_id}}/termin"): {
+        "json": {
+            "event_date": f"{THIS_YEAR}-02-15",
+            "principal_amount": "4500.00",
+            "interest_amount": "550.00",
+            "fee_amount": "50.00",
+        }
+    },
+    ("POST", f"{_COMPANIES}/laan/{{loan_id}}/hendelser/{{loan_event_id}}/reverser"): {
+        "json": {"explanation": "Reverseres fordi terminen ble ført feil."}
+    },
+    ("GET", f"{_COMPANIES}/utbytte/{{dividend_id}}"): {},
+    ("DELETE", f"{_COMPANIES}/utbytte/{{dividend_id}}"): {},
+    ("POST", f"{_COMPANIES}/utbytte/{{dividend_id}}/avsett"): {
+        "json": {"posting_date": f"{THIS_YEAR}-05-15"}
+    },
+    ("POST", f"{_COMPANIES}/utbytte/{{dividend_id}}/utbetal"): {
+        "json": {"paid_on": f"{THIS_YEAR}-06-01", "amount": "10000.00"}
+    },
+    ("POST", f"{_COMPANIES}/utbytte/{{dividend_id}}/reverser"): {
+        "json": {"explanation": "Utbyttevedtaket ble omgjort av generalforsamlingen."}
+    },
+    (
+        "POST",
+        f"{_COMPANIES}/utbytte/{{dividend_id}}/utbetalinger/{{dividend_payout_id}}/reverser",
+    ): {
+        "json": {"explanation": "Utbetalingen ble ført med feil beløp."}
+    },
 }
 
 # Path parameters that name an entry in a fixed list in the code, the same for
