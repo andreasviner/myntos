@@ -719,6 +719,8 @@ export interface Company {
   verified: boolean;
   /** When ownership was confirmed. ISO 8601, or null while unconfirmed. */
   verified_at: string | null;
+  /** Whether the company has an uploaded invoice logo for PDFs. */
+  has_logo?: boolean;
 
   /**
    * What these books cost, and therefore what they may use.
@@ -1561,6 +1563,7 @@ export interface Party {
   address_line: string | null;
   postal_code: string | null;
   city: string | null;
+  invoice_language?: InvoiceLanguage | null;
   balance_account_id: number;
 }
 
@@ -2645,6 +2648,8 @@ export const fetchThumbnail = async (
 
 export type DocumentType = 'faktura' | 'kreditnota';
 export type InvoiceStatus = 'utkast' | 'utstedt';
+export type InvoiceLanguage = 'nb' | 'en';
+export type RecurringInterval = 'maanedlig' | 'kvartalsvis' | 'halvaarlig' | 'aarlig';
 
 /** Whether a finding stops the document from being issued, or is only worth knowing. */
 export type Severity = 'blokkerende' | 'advarsel';
@@ -2699,6 +2704,7 @@ export interface InvoiceLine {
   discount_percent: string;
   tax_code: string;
   tax_rate_percent: string;
+  income_account_number?: string;
   net_amount: string;
   vat_amount: string;
 }
@@ -2756,9 +2762,14 @@ export interface Faktura {
   payment_reference_auto: boolean;
   note: string | null;
   reverse_charge: boolean;
+  document_discount_percent?: string;
+  document_discount_amount?: string;
+  language?: InvoiceLanguage;
 
   lines: InvoiceLine[];
   subtotals: TaxSubtotal[];
+  line_total?: string;
+  allowance_total?: string;
   net_total: string;
   vat_total: string;
   gross_total: string;
@@ -2770,6 +2781,9 @@ export interface Faktura {
   voucher_id: number | null;
   credits_document_id: number | null;
   credited_by_document_id: number | null;
+  credited_by_document_ids?: number[];
+  credited_amount?: string;
+  remaining_creditable?: string | null;
   has_ehf: boolean;
   /** The latest send of the EHF over Peppol, as last stored; null if never sent. */
   ehf_sending: EhfSending | null;
@@ -2947,6 +2961,7 @@ export interface LinePayload {
   tax_code: string;
   unit_code?: string;
   discount_percent?: string;
+  income_account_number?: string | null;
 }
 
 export interface FakturaPayload {
@@ -2971,13 +2986,103 @@ export interface FakturaPayload {
   payment_reference_auto?: boolean;
   /**
    * Which account to be paid into. Omitted leaves it alone, and a draft that
-   * has never named one follows the company's primary — so the form only has to
-   * send this where there is more than one account to choose between.
+   * has never named one follows the company's primary.
    */
   bank_account_id?: number | null;
   note?: string | null;
   reverse_charge?: boolean;
+  document_discount_percent?: string;
+  document_discount_amount?: string;
+  language?: InvoiceLanguage;
   lines?: LinePayload[];
+}
+
+export interface CreditNotePayload {
+  note?: string | null;
+  lines?: LinePayload[] | null;
+  document_discount_percent?: string | null;
+  document_discount_amount?: string | null;
+}
+
+export interface LogoStatus {
+  has_logo: boolean;
+  content_type: string | null;
+  width_px: number | null;
+  height_px: number | null;
+}
+
+export interface Product {
+  id: number;
+  product_number: string;
+  name: string;
+  description: string | null;
+  unit: string;
+  unit_code: string;
+  unit_price: string;
+  cost_price: string | null;
+  tax_code: string;
+  sales_account_number: string;
+  active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ProductPayload {
+  product_number?: string | null;
+  name?: string;
+  description?: string | null;
+  unit?: string;
+  unit_price?: string;
+  cost_price?: string | null;
+  tax_code?: string;
+  sales_account_number?: string | null;
+  active?: boolean;
+}
+
+export interface RecurringInvoice {
+  id: number;
+  party_id: number;
+  party_name: string;
+  title: string;
+  interval: RecurringInterval;
+  next_issue_date: string;
+  end_date: string | null;
+  payment_terms_days: number;
+  language: InvoiceLanguage;
+  delivery_place: string | null;
+  buyer_reference: string | null;
+  order_reference: string | null;
+  note: string | null;
+  document_discount_percent: string;
+  document_discount_amount: string;
+  lines: LinePayload[];
+  active: boolean;
+  last_generated_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface RecurringInvoicePayload {
+  party_id?: number;
+  title?: string;
+  interval?: RecurringInterval;
+  next_issue_date?: string;
+  end_date?: string | null;
+  payment_terms_days?: number;
+  language?: InvoiceLanguage;
+  delivery_place?: string | null;
+  buyer_reference?: string | null;
+  order_reference?: string | null;
+  note?: string | null;
+  document_discount_percent?: string;
+  document_discount_amount?: string;
+  lines?: LinePayload[];
+  active?: boolean;
+}
+
+export interface GeneratedRecurringResult {
+  draft: Faktura;
+  template: RecurringInvoice;
 }
 
 /** One line a model proposed, in the same shape `LinePayload` takes back. */
@@ -3121,11 +3226,134 @@ export const issueFaktura = (companyId: number, documentId: number): Promise<Fak
 export const creditFaktura = (
   companyId: number,
   documentId: number,
-  note?: string | null,
-): Promise<Faktura> =>
-  json<Faktura>(`/api/v1/companies/${companyId}/faktura/${documentId}/kreditnota`, 'POST', {
-    note: note ?? null,
+  noteOrPayload?: string | CreditNotePayload | null,
+): Promise<Faktura> => {
+  const body: CreditNotePayload =
+    typeof noteOrPayload === 'string' || noteOrPayload === null || noteOrPayload === undefined
+      ? { note: noteOrPayload ?? null }
+      : noteOrPayload;
+  return json<Faktura>(
+    `/api/v1/companies/${companyId}/faktura/${documentId}/kreditnota`,
+    'POST',
+    body,
+  );
+};
+
+// --- Invoice logo ---------------------------------------------------------------
+
+export const fetchFakturaLogo = async (companyId: number): Promise<Blob | null> => {
+  const path = `/api/v1/companies/${companyId}/faktura/logo`;
+  const active = activeCompanyId();
+  if (active !== null && companyId !== active) return null;
+  try {
+    const response = await fetch(`${API_BASE_URL}${path}`, { credentials: 'include' });
+    if (!response.ok) return null;
+    const contentType = response.headers.get('content-type') ?? '';
+    if (!contentType.toLowerCase().startsWith('image/')) return null;
+    return await response.blob();
+  } catch {
+    return null;
+  }
+};
+
+export const uploadFakturaLogo = (companyId: number, file: File): Promise<LogoStatus> => {
+  const form = new FormData();
+  form.append('file', file);
+  return request<LogoStatus>(`/api/v1/companies/${companyId}/faktura/logo`, {
+    method: 'PUT',
+    body: form,
   });
+};
+
+export const deleteFakturaLogo = (companyId: number): Promise<void> =>
+  request<void>(`/api/v1/companies/${companyId}/faktura/logo`, {
+    method: 'DELETE',
+  });
+
+// --- Products register (produktregister) ----------------------------------------
+
+export const listProducts = (
+  companyId: number,
+  options?: { activeOnly?: boolean; search?: string },
+): Promise<Product[]> => {
+  const params = new URLSearchParams();
+  if (options?.activeOnly) params.set('active_only', 'true');
+  if (options?.search && options.search.trim()) params.set('sok', options.search.trim());
+  const qs = params.toString();
+  return request<Product[]>(`/api/v1/companies/${companyId}/produkter${qs ? `?${qs}` : ''}`);
+};
+
+export const createProduct = (
+  companyId: number,
+  payload: ProductPayload & { name: string; unit_price: string },
+): Promise<Product> => json<Product>(`/api/v1/companies/${companyId}/produkter`, 'POST', payload);
+
+export const updateProduct = (
+  companyId: number,
+  productId: number,
+  payload: ProductPayload,
+): Promise<Product> =>
+  json<Product>(`/api/v1/companies/${companyId}/produkter/${productId}`, 'PATCH', payload);
+
+export const deleteProduct = (companyId: number, productId: number): Promise<void> =>
+  request<void>(`/api/v1/companies/${companyId}/produkter/${productId}`, {
+    method: 'DELETE',
+  });
+
+// --- Recurring invoice templates (faste fakturaer) ------------------------------
+
+export const listRecurringInvoices = (
+  companyId: number,
+  activeOnly = false,
+): Promise<RecurringInvoice[]> => {
+  const qs = activeOnly ? '?active_only=true' : '';
+  return request<RecurringInvoice[]>(`/api/v1/companies/${companyId}/faste-fakturaer${qs}`);
+};
+
+export const createRecurringInvoice = (
+  companyId: number,
+  payload: RecurringInvoicePayload & {
+    party_id: number;
+    title: string;
+    interval: RecurringInterval;
+    next_issue_date: string;
+    lines: LinePayload[];
+  },
+): Promise<RecurringInvoice> =>
+  json<RecurringInvoice>(`/api/v1/companies/${companyId}/faste-fakturaer`, 'POST', payload);
+
+export const updateRecurringInvoice = (
+  companyId: number,
+  recurringId: number,
+  payload: RecurringInvoicePayload,
+): Promise<RecurringInvoice> =>
+  json<RecurringInvoice>(
+    `/api/v1/companies/${companyId}/faste-fakturaer/${recurringId}`,
+    'PATCH',
+    payload,
+  );
+
+export const deleteRecurringInvoice = (companyId: number, recurringId: number): Promise<void> =>
+  request<void>(`/api/v1/companies/${companyId}/faste-fakturaer/${recurringId}`, {
+    method: 'DELETE',
+  });
+
+export const generateRecurringDraft = (
+  companyId: number,
+  recurringId: number,
+): Promise<GeneratedRecurringResult> =>
+  request<GeneratedRecurringResult>(
+    `/api/v1/companies/${companyId}/faste-fakturaer/${recurringId}/generer`,
+    { method: 'POST' },
+  );
+
+export const generateDueRecurringDrafts = (
+  companyId: number,
+): Promise<GeneratedRecurringResult[]> =>
+  request<GeneratedRecurringResult[]>(
+    `/api/v1/companies/${companyId}/faste-fakturaer/generer-forfalte`,
+    { method: 'POST' },
+  );
 
 /**
  * The customer paid, in full or in part, on `paid_on`. Final: undone only by

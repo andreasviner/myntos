@@ -50,7 +50,7 @@ from myntos.core.clock import utc_now
 from myntos.domain.bank.models import BankStatementFile
 from myntos.domain.bilag.models import Attachment
 from myntos.domain.data_sharing.models import DataSharingChoice, DataSharingLevel
-from myntos.domain.faktura.models import InvoiceReminder, SalesDocument
+from myntos.domain.faktura.models import InvoiceReminder, RecurringInvoice, SalesDocument
 from myntos.domain.frister.models import CompanyCalendarFeed
 from myntos.domain.identity.erasure import has_books
 from myntos.domain.identity.errors import (
@@ -214,7 +214,12 @@ async def plan_closure(
 
 
 async def close_company(
-    db: AsyncSession, company: Company, *, user_id: int, today: date | None = None
+    db: AsyncSession,
+    company: Company,
+    *,
+    user_id: int,
+    today: date | None = None,
+    storage: DocumentStorage | None = None,
 ) -> ClosurePlan:
     """Delete ``company`` from Myntos: at once when empty, after its retention otherwise.
 
@@ -238,10 +243,13 @@ async def close_company(
     await db.flush()
 
     if plan.outcome is ClosureOutcome.DELETED:
+        logo_key = company.logo_storage_key
         # The database cascades take the seeded chart, VAT codes, bank
-        # accounts, register snapshot, memberships, keys and invitations.
+        # accounts, register snapshot, products, memberships, keys and invitations.
         await db.execute(delete(Company).where(Company.id == company.id))
         db.expunge(company)
+        if logo_key and storage is not None:
+            await storage.delete(logo_key)
         return plan
 
     company.closed_at = utc_now()
@@ -286,6 +294,13 @@ async def close_company(
     # Closed books stop serving their public iCal deadline subscription URL.
     await db.execute(
         delete(CompanyCalendarFeed).where(CompanyCalendarFeed.company_id == company.id)
+    )
+    # Closed books pause any active recurring invoice templates.
+    await db.execute(
+        update(RecurringInvoice)
+        .where(RecurringInvoice.company_id == company.id, RecurringInvoice.active.is_(True))
+        .values(active=False)
+        .execution_options(synchronize_session="fetch")
     )
     # Closed books must never renew or receive another monthly KI invoice.
     await db.execute(
@@ -489,6 +504,14 @@ async def _stored_keys(db: AsyncSession, company_id: int) -> list[str]:
     keys += await db.scalars(
         select(InvoiceReminder.pdf_storage_key).where(InvoiceReminder.company_id == company_id)
     )
+    # Optional uploaded company logo stored for invoice PDFs.
+    logo_key = await db.scalar(
+        select(Company.logo_storage_key).where(
+            Company.id == company_id, Company.logo_storage_key.is_not(None)
+        )
+    )
+    if logo_key:
+        keys.append(logo_key)
     keys = list(dict.fromkeys(keys))
     # A thumbnail may or may not have been made; deleting one that was not is
     # nothing (DocumentStorage.delete).
@@ -544,6 +567,8 @@ async def _delete_books(db: AsyncSession, company_id: int) -> None:
             Transaction.journal_id.in_(select(Journal.id).where(Journal.company_id == company_id))
         )
     )
+    # Recurring templates reference Party via RESTRICT, so they go before Party.
+    await db.execute(delete(RecurringInvoice).where(RecurringInvoice.company_id == company_id))
     await db.execute(delete(Party).where(Party.company_id == company_id))
     organization_id = await db.scalar(
         select(Company.organization_id).where(Company.id == company_id)

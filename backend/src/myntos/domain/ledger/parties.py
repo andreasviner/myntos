@@ -23,6 +23,8 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from myntos.domain.faktura.errors import InvalidLanguageError
+from myntos.domain.faktura.models import SUPPORTED_LANGUAGES
 from myntos.domain.ledger.chart import PAYABLES_ACCOUNT, RECEIVABLES_ACCOUNT
 from myntos.domain.ledger.errors import (
     ChartIncompleteError,
@@ -96,6 +98,17 @@ async def get_party(db: AsyncSession, *, company: Company, party_pk: int) -> Par
     return party
 
 
+def _check_invoice_language(language: str | None) -> str | None:
+    if language is None:
+        return None
+    cleaned = language.strip().lower()
+    if not cleaned:
+        return None
+    if cleaned not in SUPPORTED_LANGUAGES:
+        raise InvalidLanguageError("støttede fakturaspråk er 'nb' (norsk) og 'en' (engelsk)")
+    return cleaned
+
+
 async def create_party(
     db: AsyncSession,
     *,
@@ -108,6 +121,7 @@ async def create_party(
     postal_code: str | None = None,
     city: str | None = None,
     country: str = "NO",
+    invoice_language: str | None = None,
 ) -> Party:
     """Register a customer or a supplier."""
     balance_account = await _balance_account(db, company, party_type)
@@ -123,6 +137,7 @@ async def create_party(
         postal_code=postal_code,
         city=city,
         country=country,
+        invoice_language=_check_invoice_language(invoice_language),
         balance_account_id=balance_account.id,
     )
     db.add(party)
@@ -143,11 +158,13 @@ async def update_party(
     address_line: str | None = None,
     postal_code: str | None = None,
     city: str | None = None,
+    invoice_language: str | None = None,
+    update_invoice_language: bool = False,
 ) -> Party:
     """Correct a party's details.
 
     The number and the type are not editable. Both are referenced by posted
-    vouchers, and SAF-T exports them per financial year — changing either would
+    vouchers, and SAF-T exports them per financial year: changing either would
     silently rewrite what past filings said.
     """
     party = await get_party(db, company=company, party_pk=party_pk)
@@ -156,5 +173,7 @@ async def update_party(
     party.address_line = address_line
     party.postal_code = postal_code
     party.city = city
+    if update_invoice_language:
+        party.invoice_language = _check_invoice_language(invoice_language)
     await db.flush()
     return party

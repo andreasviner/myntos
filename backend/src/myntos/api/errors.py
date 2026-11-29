@@ -130,20 +130,27 @@ from myntos.domain.budsjett.errors import (
 )
 from myntos.domain.faktura.errors import (
     AlreadyCreditedError,
+    CreditExceedsInvoiceError,
     EhfNotAvailableError,
     FakturaError,
+    InvalidDiscountError,
+    InvalidLanguageError,
     InvalidLineError,
+    InvalidLogoError,
+    InvalidRecurringInvoiceError,
     InvalidReminderError,
     InvalidWriteOffError,
     InvoiceNotCompliantError,
     InvoiceNotDraftError,
     InvoiceNotFoundError,
     InvoiceNotWritableOffError,
+    LogoNotFoundError,
     NotACustomerError,
     NotCreditableError,
     NotPayableError,
     PaymentExceedsOutstandingError,
     PaymentInFutureError,
+    RecurringInvoiceNotFoundError,
     ReminderNotAllowedError,
     ReminderNotFoundError,
     UnsupportedCurrencyError,
@@ -343,6 +350,12 @@ from myntos.domain.periodisering.errors import (
     AccrualScheduleNotFoundError,
     InvalidAccrualError,
 )
+from myntos.domain.produkter.errors import (
+    DuplicateProductError,
+    InvalidProductError,
+    ProductNotFoundError,
+    ProduktError,
+)
 from myntos.domain.server_errors.errors import ServerErrorLogError, ServerErrorNotFoundError
 from myntos.domain.server_errors.recorder import ROUTE_ATTRIBUTE
 from myntos.domain.skatt.krav import InvalidKravPeriodError
@@ -381,6 +394,7 @@ HandledError = (
     IdentityError
     | LedgerError
     | FakturaError
+    | ProduktError
     | LeverandorError
     | PeppolError
     | MottakError
@@ -674,9 +688,20 @@ _STATUS_BY_ERROR: dict[type[Exception], int] = {
     # /faktura/{id}/kontroll rather than parsing this one.
     InvoiceNotCompliantError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     InvalidLineError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    InvalidDiscountError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    InvalidLanguageError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    CreditExceedsInvoiceError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    LogoNotFoundError: status.HTTP_404_NOT_FOUND,
+    InvalidLogoError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    RecurringInvoiceNotFoundError: status.HTTP_404_NOT_FOUND,
+    InvalidRecurringInvoiceError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     NotACustomerError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     UnsupportedCurrencyError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     UnsupportedSalesTaxCodeError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    # --- Produktregister ---
+    ProductNotFoundError: status.HTTP_404_NOT_FOUND,
+    DuplicateProductError: status.HTTP_409_CONFLICT,
+    InvalidProductError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     # --- Leverandørfakturaer (leverandørreskontro) ---
     SupplierInvoiceNotFoundError: status.HTTP_404_NOT_FOUND,
     NotASupplierError: status.HTTP_422_UNPROCESSABLE_CONTENT,

@@ -400,3 +400,123 @@ def test_a_buyer_without_an_orgnr_is_unroutable_and_stays_refused(client: TestCl
     assert [v.field for v in refused] == ["buyer_orgnr"]
     before = compliance.blocking(compliance.check(document, today=date(2026, 8, 16)))
     assert before == []
+
+
+def test_a_hundred_percent_discounted_line_alongside_a_paid_line_validates(
+    client: TestClient,
+) -> None:
+    """100 % line discount produces a zero-net line allowance that EN 16931 accepts."""
+    company = signed_in_company(client)
+    _, xml = issued_ehf(
+        client,
+        company,
+        lines=[
+            line("Rådgivning", "3", "2000.00", quantity="2"),
+            line("Oppstartsrabatt (inkludert)", "3", "1500.00", discount_percent="100"),
+        ],
+    )
+    assert "<cbc:MultiplierFactorNumeric>100</cbc:MultiplierFactorNumeric>" in xml
+    assert_valid(xml)
+
+
+def test_document_percentage_discount_across_mixed_vat_buckets_validates(
+    client: TestClient,
+) -> None:
+    """Document-level percentage discount across S(25%), S(15%), S(12%), Z(0%) and G(export)."""
+    company = signed_in_company(client)
+    _, xml = issued_ehf(
+        client,
+        company,
+        document_discount_percent="12.5",
+        lines=[
+            line("Rådgivning", "3", "1000.00", quantity="3"),
+            line("Matvarer", "31", "333.33", quantity="3"),
+            line("Persontransport", "33", "250.00", discount_percent="10"),
+            line("Aviser", "5", "100.00"),
+            line("Eksport", "52", "400.00"),
+        ],
+    )
+    assert "<cbc:AllowanceTotalAmount" in xml
+    assert_valid(xml)
+
+
+def test_document_fixed_amount_discount_across_mixed_vat_buckets_validates(
+    client: TestClient,
+) -> None:
+    """Fixed NOK document discount splits proportionally across VAT buckets without drift."""
+    company = signed_in_company(client)
+    _, xml = issued_ehf(
+        client,
+        company,
+        document_discount_amount="333.33",
+        lines=[
+            line("Konsulenttimer", "3", "1250.00", quantity="4", discount_percent="5"),
+            line("Matlevering", "31", "450.00", quantity="2"),
+            line("Fagbøker", "5", "299.00", quantity="3"),
+        ],
+    )
+    assert '<cbc:AllowanceTotalAmount currencyID="NOK">333.33</cbc:AllowanceTotalAmount>' in xml
+    assert_valid(xml)
+
+
+def test_partial_kreditnota_with_custom_lines_and_billing_reference_validates(
+    client: TestClient,
+) -> None:
+    """Partial credit note carries BillingReference and passes UBL + CEN + Peppol."""
+    company = signed_in_company(client)
+    invoice_id, _ = issued_ehf(
+        client,
+        company,
+        lines=[
+            line("Rådgivning", "3", "1000.00", quantity="5"),
+            line("Matvarer", "31", "200.00", quantity="2"),
+        ],
+    )
+    response = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/faktura/{invoice_id}/kreditnota",
+        json={
+            "note": "Delkreditering for 2 timer",
+            "lines": [
+                line("Rådgivning (delkreditert)", "3", "1000.00", quantity="2"),
+            ],
+        },
+    )
+    assert response.status_code == 201, response.text
+
+    xml = ehf_of(client, company["id"], response.json()["id"])
+    assert "<cac:BillingReference>" in xml
+    assert_valid(xml)
+
+
+def test_partial_kreditnota_with_document_discount_validates(client: TestClient) -> None:
+    """A partial credit note with its own document allowance validates end to end."""
+    company = signed_in_company(client)
+    invoice_id, _ = issued_ehf(
+        client,
+        company,
+        document_discount_percent="10",
+        lines=[
+            line("Lisens", "3", "5000.00", quantity="2"),
+            line("Kurs", "5", "1000.00", quantity="1"),
+        ],
+    )
+    response = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/faktura/{invoice_id}/kreditnota",
+        json={
+            "note": "Delkreditering med rabatt",
+            "document_discount_percent": "10",
+            "lines": [
+                line("Lisens", "3", "5000.00", quantity="1"),
+            ],
+        },
+    )
+    assert response.status_code == 201, response.text
+
+    xml = ehf_of(client, company["id"], response.json()["id"])
+    assert "<cac:BillingReference>" in xml
+    assert "<cbc:AllowanceTotalAmount" in xml
+    assert_valid(xml)

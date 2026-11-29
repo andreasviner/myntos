@@ -51,7 +51,7 @@ from myntos.domain.faktura.errors import (
     PaymentInFutureError,
 )
 from myntos.domain.faktura.models import SalesDocument
-from myntos.domain.faktura.service import credited_by, get_document
+from myntos.domain.faktura.service import credit_summaries, get_document
 from myntos.domain.faktura.totals import totals
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.chart import (
@@ -125,6 +125,7 @@ class Settlement:
     payments: tuple[InvoicePayment, ...]
     reminder_charges: Decimal = ZERO
     written_off: Decimal = ZERO
+    credited: Decimal = ZERO
     write_off_voucher_id: int | None = None
     write_off_voucher_no: str | None = None
     write_off_date: date | None = None
@@ -144,26 +145,30 @@ async def settlements(
     company: Company,
     documents: Sequence[SalesDocument],
     credited: Mapping[int, int] | None = None,
+    credited_amounts: Mapping[int, Decimal] | None = None,
 ) -> dict[int, Settlement]:
     """``{invoice id: what it has been paid}`` for the issued fakturaer given.
 
-    Drafts and kreditnotaer get no entry: neither is owed anything. Two
-    queries for the whole page whatever its length. ``credited`` is
-    :func:`~myntos.domain.faktura.service.credited_by` for the same documents,
-    passed by a caller that already has it; fetched here otherwise.
-
-    Every voucher that names an invoice counts towards what is paid, the
-    reversals included, so a payment and its reversal net to nothing. The
-    payments listed are only the ones that still stand: a payment reversed,
-    and the reversal itself, are history the register shows, not money the
-    invoice has had.
+    Drafts and kreditnotaer get no entry: neither is owed anything. Partial
+    credit notes reduce ``outstanding`` directly, while full crediting (single
+    or cumulative) marks the invoice ``kreditert``.
     """
     payable = [document for document in documents if _is_payable_kind(document)]
     if not payable:
         return {}
     ids = [document.id for document in payable]
-    if credited is None:
-        credited = await credited_by(db, ids)
+    resolved_credited: dict[int, Decimal]
+    if credited_amounts is not None:
+        resolved_credited = dict(credited_amounts)
+    else:
+        summaries = await credit_summaries(db, ids)
+        resolved_credited = {
+            doc_id: summary.credited_amount for doc_id, summary in summaries.items()
+        }
+        if credited is not None:
+            for doc in payable:
+                if doc.id in credited and doc.id not in resolved_credited:
+                    resolved_credited[doc.id] = totals(doc).payable
     rows = (
         await db.execute(
             select(
@@ -246,18 +251,19 @@ async def settlements(
         charges = reminder_charges.get(document.id, ZERO)
         received = paid.get(document.id, ZERO)
         loss = written_off.get(document.id, ZERO)
+        credited_amt = resolved_credited.get(document.id, ZERO)
         meta = write_off_meta.get(document.id)
-        if document.id in credited:
+        if credited_amt >= total and total > ZERO:
             state = PaymentState.KREDITERT
             outstanding = -received
         else:
-            outstanding = total + charges - received - loss
+            outstanding = total - credited_amt + charges - received - loss
             if loss > ZERO and outstanding <= ZERO:
                 state = PaymentState.TAPSFORT
-            elif received == ZERO and loss == ZERO:
-                state = PaymentState.UBETALT
             elif outstanding <= ZERO:
                 state = PaymentState.BETALT
+            elif received == ZERO and loss == ZERO:
+                state = PaymentState.UBETALT
             else:
                 state = PaymentState.DELVIS_BETALT
         found[document.id] = Settlement(
@@ -267,6 +273,7 @@ async def settlements(
             payments=tuple(listed.get(document.id, ())),
             reminder_charges=charges,
             written_off=loss,
+            credited=credited_amt,
             write_off_voucher_id=meta[0] if meta is not None else None,
             write_off_voucher_no=meta[1] if meta is not None else None,
             write_off_date=meta[2] if meta is not None else None,

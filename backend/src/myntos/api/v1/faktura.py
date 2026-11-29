@@ -33,12 +33,12 @@ independently of this endpoint.
 """
 
 import logging
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Query, Response, status
+from fastapi import APIRouter, File, Query, Response, UploadFile, status
 from pydantic import BaseModel, Field
 
 from myntos.api.deps import (
@@ -55,27 +55,33 @@ from myntos.api.deps import (
 from myntos.api.files import file_response
 from myntos.api.v1.ki import ki_request
 from myntos.api.v1.peppol import TransmissionResponse, transmission_response
-from myntos.core.clock import utc_now
+from myntos.core.clock import as_utc, utc_now
 from myntos.domain.faktura import compliance, drafting, kid
+from myntos.domain.faktura import logo as logo_service
 from myntos.domain.faktura import payments as faktura_payments
 from myntos.domain.faktura import pdf as faktura_pdf
+from myntos.domain.faktura import recurring as recurring_service
 from myntos.domain.faktura import service as faktura_service
 from myntos.domain.faktura.catalogue import SALES_TAX_OPTIONS, UNITS
 from myntos.domain.faktura.errors import EhfNotAvailableError
 from myntos.domain.faktura.models import (
+    DEFAULT_LANGUAGE,
     DEFAULT_PAYMENT_TERM_DAYS,
     DEFAULT_UNIT_CODE,
     DocumentType,
     InvoiceStatus,
+    RecurringInterval,
+    RecurringInvoice,
     SalesDocument,
     SalesDocumentLine,
 )
-from myntos.domain.faktura.service import LineInput
+from myntos.domain.faktura.service import CreditSummary, LineInput
 from myntos.domain.faktura.totals import totals
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.ledger import parties as party_service
 from myntos.domain.ledger.chart import TAX_CODES_BY_CODE
 from myntos.domain.ledger.models import Company, PartyType
+from myntos.domain.ledger.posting import ZERO
 from myntos.domain.ledger.service import PaymentMethod
 from myntos.domain.peppol import service as peppol_service
 from myntos.domain.peppol.models import PeppolTransmission
@@ -135,9 +141,10 @@ class LinePayload(BaseModel):
     unit_price: Decimal = Field(ge=0)
     tax_code: str = Field(min_length=1, max_length=32)
     unit_code: str = Field(default=DEFAULT_UNIT_CODE, max_length=8)
-    # A percentage on the wire, a fraction in the ledger — converted here so the
-    # form can speak the language the user types in.
-    discount_percent: Decimal = Field(default=Decimal(0), ge=0, lt=100)
+    # A percentage on the wire (0..100), a fraction in the ledger.
+    discount_percent: Decimal = Field(default=Decimal(0), ge=0, le=100)
+    # Optional custom revenue account (e.g. from the products register).
+    income_account_number: str | None = Field(default=None, max_length=32)
 
     def to_input(self) -> LineInput:
         return LineInput(
@@ -147,6 +154,7 @@ class LinePayload(BaseModel):
             tax_code=self.tax_code,
             unit_code=self.unit_code,
             discount_rate=self.discount_percent / 100,
+            income_account_number=self.income_account_number,
         )
 
 
@@ -159,6 +167,7 @@ class LineResponse(BaseModel):
     discount_percent: Decimal
     tax_code: str
     tax_rate_percent: Decimal
+    income_account_number: str
     net_amount: Decimal
     vat_amount: Decimal
 
@@ -230,15 +239,20 @@ class FakturaResponse(BaseModel):
     payment_reference_auto: bool
     note: str | None
     reverse_charge: bool
+    document_discount_percent: Decimal = Decimal("0")
+    document_discount_amount: Decimal = Decimal("0.00")
+    language: str = DEFAULT_LANGUAGE
 
     lines: list[LineResponse]
     subtotals: list[TaxSubtotalResponse]
+    line_total: Decimal = Decimal("0.00")
+    allowance_total: Decimal = Decimal("0.00")
     net_total: Decimal
     vat_total: Decimal
     gross_total: Decimal
 
-    # The markings the document itself carries — "Foretaksregisteret", the
-    # omvendt-avgiftsplikt sentence. Returned so the interface shows the same
+    # The markings the document itself carries ("Foretaksregisteret", the
+    # omvendt-avgiftsplikt sentence). Returned so the interface shows the same
     # text the PDF and the XML do.
     markings: list[str]
     # Everything still unmet. Empty on an issued document by construction.
@@ -247,6 +261,9 @@ class FakturaResponse(BaseModel):
     voucher_id: int | None
     credits_document_id: int | None
     credited_by_document_id: int | None
+    credited_by_document_ids: list[int] = Field(default_factory=list)
+    credited_amount: Decimal = Decimal("0.00")
+    remaining_creditable: Decimal | None = None
     has_ehf: bool
     # The latest time the EHF was sent over Peppol, as last stored; null when
     # it never was. GET …/forsendelse asks the access point for news.
@@ -295,18 +312,16 @@ class CreateFakturaRequest(BaseModel):
     bank_account_id: int | None = None
     note: str | None = Field(default=None, max_length=1000)
     reverse_charge: bool = False
+    document_discount_percent: Decimal = Field(default=Decimal(0), ge=0, le=100)
+    document_discount_amount: Decimal = Field(default=Decimal(0), ge=0)
+    language: str | None = Field(default=None, max_length=8)
     lines: list[LinePayload] = Field(default_factory=list)
 
 
 class UpdateFakturaRequest(BaseModel):
     """The same fields as on create, but every one is optional.
 
-    Written out rather than inherited from :class:`CreateFakturaRequest`: three
-    fields have to change type from ``bool``/``list`` to their nullable form, and
-    overriding a parent's field type in Pydantic is the kind of subtlety that
-    reads as a mistake even when it works.
-
-    ``None`` means "leave it alone" throughout — including ``lines``, where
+    ``None`` means "leave it alone" throughout, including ``lines``, where
     sending ``[]`` deliberately clears them and omitting the key does not.
     """
 
@@ -322,19 +337,96 @@ class UpdateFakturaRequest(BaseModel):
     due_date: date | None = None
     buyer_reference: str | None = Field(default=None, max_length=128)
     order_reference: str | None = Field(default=None, max_length=128)
-    # An empty string is the way to clear a KID: ``None`` means "leave it
-    # alone" everywhere in this model, which would otherwise make a payment
-    # reference impossible to remove once set.
+    # An empty string is the way to clear a KID: ``None`` means "leave it alone".
     payment_reference: str | None = Field(default=None, max_length=32)
     payment_reference_auto: bool | None = None
     bank_account_id: int | None = None
     note: str | None = Field(default=None, max_length=1000)
     reverse_charge: bool | None = None
+    document_discount_percent: Decimal | None = Field(default=None, ge=0, le=100)
+    document_discount_amount: Decimal | None = Field(default=None, ge=0)
+    language: str | None = Field(default=None, max_length=8)
     lines: list[LinePayload] | None = None
 
 
 class CreditNoteRequest(BaseModel):
     note: str | None = Field(default=None, max_length=1000)
+    # Omit ``lines`` for a 1-click full credit note mirroring the invoice.
+    # Supply ``lines`` to issue a partial credit note (bounded by remaining creditable gross).
+    lines: list[LinePayload] | None = None
+    document_discount_percent: Decimal | None = Field(default=None, ge=0, le=100)
+    document_discount_amount: Decimal | None = Field(default=None, ge=0)
+
+
+class LogoResponse(BaseModel):
+    has_logo: bool
+    content_type: str | None = None
+    width_px: int | None = None
+    height_px: int | None = None
+
+
+class RecurringInvoiceResponse(BaseModel):
+    id: int
+    party_id: int
+    party_name: str
+    title: str
+    interval: RecurringInterval
+    next_issue_date: date
+    end_date: date | None
+    payment_terms_days: int
+    language: str
+    delivery_place: str | None
+    buyer_reference: str | None
+    order_reference: str | None
+    note: str | None
+    document_discount_percent: Decimal
+    document_discount_amount: Decimal
+    lines: list[LinePayload]
+    active: bool
+    last_generated_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class CreateRecurringInvoiceRequest(BaseModel):
+    party_id: int
+    title: str = Field(min_length=1, max_length=255)
+    interval: RecurringInterval
+    next_issue_date: date
+    end_date: date | None = None
+    payment_terms_days: int = Field(default=DEFAULT_PAYMENT_TERM_DAYS, ge=0, le=365)
+    language: str | None = Field(default=None, max_length=8)
+    delivery_place: str | None = Field(default=None, max_length=255)
+    buyer_reference: str | None = Field(default=None, max_length=128)
+    order_reference: str | None = Field(default=None, max_length=128)
+    note: str | None = Field(default=None, max_length=1000)
+    document_discount_percent: Decimal = Field(default=Decimal(0), ge=0, le=100)
+    document_discount_amount: Decimal = Field(default=Decimal(0), ge=0)
+    lines: list[LinePayload] = Field(min_length=1)
+    active: bool = True
+
+
+class UpdateRecurringInvoiceRequest(BaseModel):
+    party_id: int | None = None
+    title: str | None = Field(default=None, min_length=1, max_length=255)
+    interval: RecurringInterval | None = None
+    next_issue_date: date | None = None
+    end_date: date | None = None
+    payment_terms_days: int | None = Field(default=None, ge=0, le=365)
+    language: str | None = Field(default=None, max_length=8)
+    delivery_place: str | None = Field(default=None, max_length=255)
+    buyer_reference: str | None = Field(default=None, max_length=128)
+    order_reference: str | None = Field(default=None, max_length=128)
+    note: str | None = Field(default=None, max_length=1000)
+    document_discount_percent: Decimal | None = Field(default=None, ge=0, le=100)
+    document_discount_amount: Decimal | None = Field(default=None, ge=0)
+    lines: list[LinePayload] | None = Field(default=None, min_length=1)
+    active: bool | None = None
+
+
+class GenerateRecurringResponse(BaseModel):
+    draft: FakturaResponse
+    template: RecurringInvoiceResponse
 
 
 class RegisterPaymentRequest(BaseModel):
@@ -483,8 +575,48 @@ def _line_response(line: SalesDocumentLine) -> LineResponse:
         discount_percent=line.discount_rate * 100,
         tax_code=line.tax_code,
         tax_rate_percent=line.tax_rate * 100,
+        income_account_number=line.income_account_number,
         net_amount=line.net_amount,
         vat_amount=line.vat_amount,
+    )
+
+
+def _recurring_response(template: RecurringInvoice) -> RecurringInvoiceResponse:
+    parsed = recurring_service.parse_lines(template.lines_json)
+    return RecurringInvoiceResponse(
+        id=template.id,
+        party_id=template.party_id,
+        party_name=template.party.name,
+        title=template.title,
+        interval=template.interval,
+        next_issue_date=template.next_issue_date,
+        end_date=template.end_date,
+        payment_terms_days=template.payment_terms_days,
+        language=template.language,
+        delivery_place=template.delivery_place,
+        buyer_reference=template.buyer_reference,
+        order_reference=template.order_reference,
+        note=template.note,
+        document_discount_percent=template.document_discount_rate * 100,
+        document_discount_amount=template.document_discount_amount,
+        lines=[
+            LinePayload(
+                description=item.description,
+                quantity=item.quantity,
+                unit_price=item.unit_price,
+                tax_code=item.tax_code,
+                unit_code=item.unit_code,
+                discount_percent=item.discount_rate * 100,
+                income_account_number=item.income_account_number,
+            )
+            for item in parsed
+        ],
+        active=template.active,
+        last_generated_at=(
+            None if template.last_generated_at is None else as_utc(template.last_generated_at)
+        ),
+        created_at=as_utc(template.created_at),
+        updated_at=as_utc(template.updated_at),
     )
 
 
@@ -504,6 +636,7 @@ def _faktura_response(
     document: SalesDocument,
     *,
     credited_by: int | None = None,
+    credit_summary: CreditSummary | None = None,
     sending: PeppolTransmission | None = None,
     settlement: faktura_payments.Settlement | None = None,
     today: date | None = None,
@@ -522,6 +655,14 @@ def _faktura_response(
             today=today or utc_now().date(),
             peppol_setup_required=peppol_setup_required,
         )
+    )
+    credit_ids = list(credit_summary.document_ids) if credit_summary is not None else []
+    latest_credit = credit_ids[-1] if credit_ids else credited_by
+    credited_amount = credit_summary.credited_amount if credit_summary is not None else ZERO
+    remaining_creditable = (
+        max(ZERO, computed.payable - credited_amount)
+        if document.is_issued and not document.is_credit_note
+        else None
     )
     return FakturaResponse(
         id=document.id,
@@ -552,6 +693,9 @@ def _faktura_response(
         payment_reference_auto=document.payment_reference_auto,
         note=document.note,
         reverse_charge=document.reverse_charge,
+        document_discount_percent=document.document_discount_rate * 100,
+        document_discount_amount=document.document_discount_amount,
+        language=document.language or DEFAULT_LANGUAGE,
         lines=[_line_response(line) for line in document.lines],
         subtotals=[
             TaxSubtotalResponse(
@@ -563,6 +707,8 @@ def _faktura_response(
             )
             for subtotal in computed.subtotals
         ],
+        line_total=computed.line_total,
+        allowance_total=computed.allowance_total,
         net_total=computed.tax_exclusive,
         vat_total=computed.tax_total,
         gross_total=computed.payable,
@@ -573,7 +719,10 @@ def _faktura_response(
         ],
         voucher_id=document.transaction_pk,
         credits_document_id=document.credits_document_pk,
-        credited_by_document_id=credited_by,
+        credited_by_document_id=latest_credit,
+        credited_by_document_ids=credit_ids,
+        credited_amount=credited_amount,
+        remaining_creditable=remaining_creditable,
         has_ehf=document.ehf_xml is not None,
         ehf_sending=None if sending is None else transmission_response(sending),
         payment_state=None if settlement is None else settlement.state,
@@ -668,18 +817,21 @@ async def list_faktura(
     documents = await faktura_service.list_documents(
         db, company=context.company, status=status_filter, limit=limit, offset=offset
     )
-    credited = await faktura_service.credited_by(db, [d.id for d in documents])
+    summaries = await faktura_service.credit_summaries(db, [d.id for d in documents])
     sent = await peppol_service.latest_transmissions(
         db, company=context.company, document_pks=[d.id for d in documents]
     )
     settled = await faktura_payments.settlements(
-        db, company=context.company, documents=documents, credited=credited
+        db,
+        company=context.company,
+        documents=documents,
+        credited_amounts={doc_id: s.credited_amount for doc_id, s in summaries.items()},
     )
     setup_required = await _peppol_setup_required(db, context.company)
     return [
         _faktura_response(
             document,
-            credited_by=credited.get(document.id),
+            credit_summary=summaries.get(document.id),
             sending=sent.get(document.id),
             settlement=settled.get(document.id),
             peppol_setup_required=setup_required,
@@ -718,10 +870,82 @@ async def create_faktura(
         bank_account_pk=payload.bank_account_id,
         note=payload.note,
         reverse_charge=payload.reverse_charge,
+        document_discount_rate=payload.document_discount_percent / 100,
+        document_discount_amount=payload.document_discount_amount,
+        language=payload.language,
         lines=[line.to_input() for line in payload.lines],
     )
     setup_required = await _peppol_setup_required(db, context.company)
     return _faktura_response(document, peppol_setup_required=setup_required)
+
+
+@router.get("/companies/{company_id}/faktura/logo", openapi_extra=KEY_READ)
+async def get_faktura_logo(context: CurrentCompany, storage: Storage) -> Response:
+    """Return the company's uploaded invoice logo image (JPEG), or 404 when none is set.
+
+    Registered before ``/faktura/{document_id}`` so the literal ``logo`` segment
+    never collides with the integer document id parameter. Requires ``ledger:read``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_READ)
+    raw, content_type = await logo_service.get_logo_bytes(storage, company=context.company)
+    return file_response(
+        raw,
+        media_type=content_type,
+        filename="firmalogo.jpg",
+        disposition="inline",
+        fallback="firmalogo.jpg",
+    )
+
+
+@router.put(
+    "/companies/{company_id}/faktura/logo",
+    openapi_extra=key_write("laste opp firmalogo for faktura"),
+)
+async def upload_faktura_logo(
+    context: CurrentCompany,
+    db: DbSession,
+    storage: Storage,
+    file: Annotated[UploadFile, File()],
+) -> LogoResponse:
+    """Upload or replace the company logo embedded on invoice and credit-note PDFs.
+
+    Accepts PNG or JPEG up to 512 KB (verified by magic bytes and decoded in an
+    isolated child process). Transparent PNGs are composited onto white, EXIF
+    metadata is stripped, and the result is stored as a normalised baseline JPEG
+    so the pure-Python PDF renderer embeds it cleanly. Replaces any prior logo.
+
+    Refusals: 422 ``invalid_logo`` when empty, larger than 512 KB, or not a valid
+    PNG/JPEG image. Requires ``ledger:write``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    content = await file.read(logo_service.MAX_LOGO_BYTES + 1)
+    uploaded = await logo_service.upload_logo(db, storage, company=context.company, content=content)
+    return LogoResponse(
+        has_logo=True,
+        content_type=logo_service.LOGO_CONTENT_TYPE,
+        width_px=uploaded.width_px,
+        height_px=uploaded.height_px,
+    )
+
+
+@router.delete(
+    "/companies/{company_id}/faktura/logo",
+    status_code=status.HTTP_204_NO_CONTENT,
+    openapi_extra=key_write("fjerne firmalogo for faktura"),
+)
+async def delete_faktura_logo(
+    context: CurrentCompany,
+    db: DbSession,
+    storage: Storage,
+) -> None:
+    """Remove the company's uploaded invoice logo from both database and storage.
+
+    Future rendered PDFs will omit the logo; PDFs already archived in the bilag
+    archive keep the bytes they were issued with. Refusals: 404 ``logo_not_found``
+    when the company has no logo uploaded. Requires ``ledger:write``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    await logo_service.delete_logo(db, storage, company=context.company)
 
 
 @router.get("/companies/{company_id}/faktura/neste-nummer", openapi_extra=KEY_READ)
@@ -1042,17 +1266,20 @@ async def get_faktura(document_id: int, context: CurrentCompany, db: DbSession) 
     document = await faktura_service.get_document(
         db, company=context.company, document_pk=document_id
     )
-    credited = await faktura_service.credited_by(db, [document.id])
+    summaries = await faktura_service.credit_summaries(db, [document.id])
     sent = await peppol_service.latest_transmissions(
         db, company=context.company, document_pks=[document.id]
     )
     settled = await faktura_payments.settlements(
-        db, company=context.company, documents=[document], credited=credited
+        db,
+        company=context.company,
+        documents=[document],
+        credited_amounts={doc_id: s.credited_amount for doc_id, s in summaries.items()},
     )
     setup_required = await _peppol_setup_required(db, context.company)
     return _faktura_response(
         document,
-        credited_by=credited.get(document.id),
+        credit_summary=summaries.get(document.id),
         sending=sent.get(document.id),
         settlement=settled.get(document.id),
         peppol_setup_required=setup_required,
@@ -1092,6 +1319,13 @@ async def update_faktura(
         bank_account_pk=payload.bank_account_id,
         note=payload.note,
         reverse_charge=payload.reverse_charge,
+        document_discount_rate=(
+            None
+            if payload.document_discount_percent is None
+            else payload.document_discount_percent / 100
+        ),
+        document_discount_amount=payload.document_discount_amount,
+        language=payload.language,
         lines=None if payload.lines is None else [line.to_input() for line in payload.lines],
     )
     setup_required = await _peppol_setup_required(db, context.company)
@@ -1164,10 +1398,13 @@ async def issue_faktura(
         peppol_setup_required=setup_required,
     )
     # Unpaid, and said so, rather than null like a draft.
+    summaries = await faktura_service.credit_summaries(db, [document.id])
     settlement = await faktura_payments.settlement_of(
         db, company=context.company, document=document
     )
-    return _faktura_response(document, settlement=settlement)
+    return _faktura_response(
+        document, credit_summary=summaries.get(document.id), settlement=settlement
+    )
 
 
 @router.post(
@@ -1183,11 +1420,19 @@ async def credit_faktura(
     db: DbSession,
     storage: Storage,
 ) -> FakturaResponse:
-    """Reverse an issued faktura with a kreditnota (§ 5-2-7).
+    """Credit an issued faktura in full or in part with a kreditnota (§ 5-2-7).
+
+    Omit ``lines`` for a 1-click full credit note mirroring the invoice. Pass
+    custom ``lines`` (and optional ``document_discount_percent`` or
+    ``document_discount_amount``) to issue a partial credit note as long as the
+    cumulative gross credited across all credit notes for this invoice never
+    exceeds the original invoice's total.
 
     Issued immediately rather than left as a draft: a correction the seller has
     already agreed to, sitting unissued, leaves the books showing revenue that
-    is not owed.
+    is not owed. Refusals: 409 ``already_credited`` when nothing remains
+    creditable; 422 ``credit_exceeds_invoice`` when the requested credit exceeds
+    ``remaining_creditable``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     document = await faktura_service.credit_note(
@@ -1196,6 +1441,13 @@ async def credit_faktura(
         company=context.company,
         document_pk=document_id,
         note=payload.note,
+        lines=None if payload.lines is None else [line.to_input() for line in payload.lines],
+        document_discount_rate=(
+            None
+            if payload.document_discount_percent is None
+            else payload.document_discount_percent / 100
+        ),
+        document_discount_amount=payload.document_discount_amount,
         user_id=user.id,
     )
     return _faktura_response(document)
@@ -1254,10 +1506,13 @@ async def register_payment(
         payment_method=payload.payment_method,
         created_by_user_id=user.id,
     )
+    summaries = await faktura_service.credit_summaries(db, [document.id])
     settlement = await faktura_payments.settlement_of(
         db, company=context.company, document=document
     )
-    return _faktura_response(document, settlement=settlement)
+    return _faktura_response(
+        document, credit_summary=summaries.get(document.id), settlement=settlement
+    )
 
 
 @router.get(
@@ -1293,22 +1548,259 @@ async def download_ehf(document_id: int, context: CurrentCompany, db: DbSession)
     "/companies/{company_id}/faktura/{document_id}/pdf",
     openapi_extra=KEY_READ | FAKTURA_INTEGRATION,
 )
-async def download_pdf(document_id: int, context: CurrentCompany, db: DbSession) -> Response:
+async def download_pdf(
+    document_id: int,
+    context: CurrentCompany,
+    db: DbSession,
+    storage: Storage,
+) -> Response:
     """The readable copy.
 
     Rendered on demand rather than served from the archive: for an issued
-    document the inputs are frozen, so the output is the same bytes the archive
-    holds, and for a draft this is the preview that lets someone see the invoice
-    before committing to it.
+    document the inputs are frozen, and for a draft this is the preview that
+    lets someone see the invoice before committing to it. Embeds the company's
+    uploaded logo when one is configured.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
     document = await faktura_service.get_document(
         db, company=context.company, document_pk=document_id
     )
+    logo = await logo_service.load_logo(storage, company=context.company)
     return file_response(
-        faktura_pdf.render(document),
+        faktura_pdf.render(document, logo=logo),
         media_type="application/pdf",
         filename=faktura_pdf.filename_for(document),
         disposition="attachment",
         fallback="faktura.pdf",
+    )
+
+
+# --- Recurring invoice templates (faste fakturaer / abonnement) ----------------------
+
+
+@router.get("/companies/{company_id}/faste-fakturaer", openapi_extra=KEY_READ)
+async def list_faste_fakturaer(
+    context: CurrentCompany,
+    db: DbSession,
+    active_only: Annotated[bool, Query()] = False,
+) -> list[RecurringInvoiceResponse]:
+    """List the company's recurring invoice templates (faste fakturaer / abonnement).
+
+    Active templates sort first by ``next_issue_date`` so upcoming billing runs
+    appear at the top. Generating from a template always creates a normal draft
+    invoice (``utkast``) and never auto-issues or sends over Peppol.
+
+    Requires ``ledger:read``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_READ)
+    templates = await recurring_service.list_recurring(
+        db, company=context.company, active_only=active_only
+    )
+    return [_recurring_response(item) for item in templates]
+
+
+@router.post(
+    "/companies/{company_id}/faste-fakturaer",
+    status_code=status.HTTP_201_CREATED,
+    openapi_extra=key_write("opprette en fast faktura"),
+)
+async def create_fast_faktura(
+    payload: CreateRecurringInvoiceRequest,
+    context: CurrentCompany,
+    user: CurrentUser,
+    db: DbSession,
+) -> RecurringInvoiceResponse:
+    """Create a recurring invoice template for a registered customer.
+
+    ``interval`` is one of ``maanedlig`` (monthly), ``kvartalsvis`` (quarterly),
+    ``halvaarlig`` (semi-annual), or ``aarlig`` (annual). ``lines`` uses the
+    same line shape as ``POST …/faktura``. When ``language`` is omitted, the
+    customer's default ``invoice_language`` (or ``nb``) is used.
+
+    Does not issue any invoice or post anything to the ledger. Call
+    ``POST …/faste-fakturaer/{recurring_id}/generer`` or
+    ``POST …/faste-fakturaer/generer-forfalte`` to create editable drafts.
+
+    Refusals: 404 ``party_not_found`` when ``party_id`` is not in this company;
+    422 ``not_a_customer``, ``invalid_recurring_invoice``, ``invalid_line``,
+    ``invalid_discount``, or ``invalid_language``. Requires ``ledger:write``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    template = await recurring_service.create_recurring(
+        db,
+        company=context.company,
+        party_id=payload.party_id,
+        title=payload.title,
+        interval=payload.interval,
+        next_issue_date=payload.next_issue_date,
+        end_date=payload.end_date,
+        payment_terms_days=payload.payment_terms_days,
+        language=payload.language,
+        delivery_place=payload.delivery_place,
+        buyer_reference=payload.buyer_reference,
+        order_reference=payload.order_reference,
+        note=payload.note,
+        document_discount_rate=payload.document_discount_percent / 100,
+        document_discount_amount=payload.document_discount_amount,
+        lines=[line.to_input() for line in payload.lines],
+        active=payload.active,
+        created_by_user_id=user.id,
+    )
+    return _recurring_response(template)
+
+
+@router.post(
+    "/companies/{company_id}/faste-fakturaer/generer-forfalte",
+    status_code=status.HTTP_201_CREATED,
+    openapi_extra=key_write("opprette fakturautkast for forfalte faste fakturaer"),
+)
+async def generate_due_faste_fakturaer(
+    context: CurrentCompany,
+    db: DbSession,
+) -> list[GenerateRecurringResponse]:
+    """Create draft invoices for every active recurring template due on or before today.
+
+    Registered before ``/faste-fakturaer/{recurring_id}`` so the literal segment
+    never collides with the integer id parameter. Each generated document is an
+    ordinary editable ``utkast`` (never auto-issued or transmitted over Peppol),
+    and each template's ``next_issue_date`` advances by one interval (auto-pausing
+    when the new date passes ``end_date``).
+
+    Returns an empty list when no active templates are due today. Requires
+    ``ledger:write``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    generated = await recurring_service.generate_due_drafts(db, company=context.company)
+    setup_required = await _peppol_setup_required(db, context.company)
+    return [
+        GenerateRecurringResponse(
+            draft=_faktura_response(draft, peppol_setup_required=setup_required),
+            template=_recurring_response(template),
+        )
+        for draft, template in generated
+    ]
+
+
+@router.patch(
+    "/companies/{company_id}/faste-fakturaer/{recurring_id}",
+    openapi_extra=key_write("endre en fast faktura"),
+)
+async def update_fast_faktura(
+    recurring_id: int,
+    payload: UpdateRecurringInvoiceRequest,
+    context: CurrentCompany,
+    db: DbSession,
+) -> RecurringInvoiceResponse:
+    """Update fields on an existing recurring invoice template, or pause/resume it.
+
+    Only fields present in the request body are updated. Previously generated
+    drafts and issued invoices are unaffected.
+
+    Refusals: 404 ``recurring_invoice_not_found`` when the id is not in this
+    company; 422 on invalid dates, lines, discount, or language. Requires
+    ``ledger:write``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    fields = payload.model_fields_set
+    template = await recurring_service.update_recurring(
+        db,
+        company=context.company,
+        recurring_id=recurring_id,
+        party_id=payload.party_id
+        if "party_id" in fields and payload.party_id is not None
+        else recurring_service.UNSET,
+        title=payload.title
+        if "title" in fields and payload.title is not None
+        else recurring_service.UNSET,
+        interval=payload.interval
+        if "interval" in fields and payload.interval is not None
+        else recurring_service.UNSET,
+        next_issue_date=payload.next_issue_date
+        if "next_issue_date" in fields and payload.next_issue_date is not None
+        else recurring_service.UNSET,
+        end_date=payload.end_date if "end_date" in fields else recurring_service.UNSET,
+        payment_terms_days=payload.payment_terms_days
+        if "payment_terms_days" in fields and payload.payment_terms_days is not None
+        else recurring_service.UNSET,
+        language=payload.language
+        if "language" in fields and payload.language is not None
+        else recurring_service.UNSET,
+        delivery_place=payload.delivery_place
+        if "delivery_place" in fields
+        else recurring_service.UNSET,
+        buyer_reference=payload.buyer_reference
+        if "buyer_reference" in fields
+        else recurring_service.UNSET,
+        order_reference=payload.order_reference
+        if "order_reference" in fields
+        else recurring_service.UNSET,
+        note=payload.note if "note" in fields else recurring_service.UNSET,
+        document_discount_rate=(
+            payload.document_discount_percent / 100
+            if "document_discount_percent" in fields
+            and payload.document_discount_percent is not None
+            else recurring_service.UNSET
+        ),
+        document_discount_amount=(
+            payload.document_discount_amount
+            if "document_discount_amount" in fields and payload.document_discount_amount is not None
+            else recurring_service.UNSET
+        ),
+        lines=(
+            [line.to_input() for line in payload.lines]
+            if "lines" in fields and payload.lines is not None
+            else recurring_service.UNSET
+        ),
+        active=payload.active
+        if "active" in fields and payload.active is not None
+        else recurring_service.UNSET,
+    )
+    return _recurring_response(template)
+
+
+@router.delete(
+    "/companies/{company_id}/faste-fakturaer/{recurring_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    openapi_extra=key_write("slette en fast faktura"),
+)
+async def delete_fast_faktura(recurring_id: int, context: CurrentCompany, db: DbSession) -> None:
+    """Delete a recurring invoice template without affecting already-created drafts or invoices.
+
+    Refusals: 404 ``recurring_invoice_not_found`` when the id is not in this
+    company. Requires ``ledger:write``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    await recurring_service.delete_recurring(db, company=context.company, recurring_id=recurring_id)
+
+
+@router.post(
+    "/companies/{company_id}/faste-fakturaer/{recurring_id}/generer",
+    status_code=status.HTTP_201_CREATED,
+    openapi_extra=key_write("opprette fakturautkast fra fast faktura"),
+)
+async def generate_fast_faktura(
+    recurring_id: int,
+    context: CurrentCompany,
+    db: DbSession,
+) -> GenerateRecurringResponse:
+    """Generate one editable draft invoice from ``recurring_id`` and advance its schedule.
+
+    Always creates a normal ``utkast`` invoice (never auto-issues or sends over
+    Peppol) with ``delivery_date`` set to the template's ``next_issue_date`` and
+    ``due_date`` offset by ``payment_terms_days``. Advances ``next_issue_date``
+    by one interval and automatically deactivates the template if the next date
+    exceeds ``end_date``.
+
+    Refusals: 404 ``recurring_invoice_not_found`` when the id is not in this
+    company; 422 ``invalid_recurring_invoice`` when the template is paused or
+    past its ``end_date``. Requires ``ledger:write``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    draft, template = await recurring_service.generate_draft(
+        db, company=context.company, recurring_id=recurring_id
+    )
+    setup_required = await _peppol_setup_required(db, context.company)
+    return GenerateRecurringResponse(
+        draft=_faktura_response(draft, peppol_setup_required=setup_required),
+        template=_recurring_response(template),
     )

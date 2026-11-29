@@ -57,13 +57,17 @@ businesses. Anyone else gets the PDF, which the person downloads and sends.
 4. Under «Levering og betaling», check «Leveringsdato» (today is filled in),
    «Forfallsdato» (14 days ahead is filled in) and «Leveringssted» (the
    company's own town is filled in). Fill in «Deres referanse» if the customer
-   gave one; public sector customers require it.
+   gave one; public sector customers require it. Here you can also choose
+   «Språk på faktura-PDF» («Norsk (bokmål)» or «Engelsk (English)») and add a
+   document-wide «Fakturarabatt» (either «Prosent (%)» or «Beløp eks. mva (kr)»).
 5. Under «Linjer», describe each thing sold, one row per line under the
    headings «Beskrivelse», «Antall», «Enhet», «Pris», «Mva» and «Rabatt %»:
    what it is («Hva er solgt?»), how many, the unit, the price **without
-   VAT**, the VAT rate and any discount. «Beløp» at the end of the row is the
-   line's sum before VAT. On a phone each line is a box with the same labels
-   over its fields. «Legg til linje» adds another line, «Fjern» removes one. The sums «Sum eks.
+   VAT**, the VAT rate and any line discount (0 to 100 %). «Beløp» at the end
+   of the row is the line's sum before VAT. On a phone each line is a box with
+   the same labels over its fields. «Legg til linje» adds a blank line, the
+   product dropdown next to it adds a saved item from «Produktregister», and
+   «Fjern» removes a line. The sums «Fakturarabatt» (when used), «Sum eks.
    mva», «Merverdiavgift» and «Å betale» update as they type.
 6. Press «Se over fakturaen». The draft is saved and the review opens. It
    shows what the customer will receive («Kjøper», «Levert», «Forfall», «Å
@@ -130,6 +134,9 @@ businesses. Anyone else gets the PDF, which the person downloads and sends.
 - [Let KI fill in the invoice from the customer's e-mail](https://myntos.no/llms/help/invoices/fill-in-an-invoice-with-ki.md)
 - [Let KI write the lines](https://myntos.no/llms/help/invoices/add-lines-with-ki.md)
 - [Copy the lines from a previous invoice](https://myntos.no/llms/help/invoices/copy-lines-from-a-previous-invoice.md)
+- [Manage products and services](https://myntos.no/llms/help/invoices/manage-products.md)
+- [Set up recurring invoices](https://myntos.no/llms/help/invoices/set-up-recurring-invoices.md)
+- [Add a company logo to invoices](https://myntos.no/llms/help/invoices/add-a-company-logo-to-invoices.md)
 - [Choose the VAT rate on a line](https://myntos.no/llms/help/invoices/choose-the-vat-rate-on-a-line.md)
 - [Use a KID on an invoice](https://myntos.no/llms/help/invoices/use-a-kid-on-an-invoice.md)
 - An agent with a key can do this through the API:

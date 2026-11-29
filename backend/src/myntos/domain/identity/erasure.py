@@ -56,7 +56,7 @@ from myntos.domain.arsoppgjor.models import FinancialYearEvent
 from myntos.domain.bank.models import BankStatementFile, BankStatementLine
 from myntos.domain.bilag.models import Attachment
 from myntos.domain.data_sharing.models import DataSharingChoice, DataSharingLevel
-from myntos.domain.faktura.models import InvoiceReminder, SalesDocument
+from myntos.domain.faktura.models import InvoiceReminder, RecurringInvoice, SalesDocument
 from myntos.domain.identity.errors import ErasureBlockedError
 from myntos.domain.identity.models import (
     AgentApproval,
@@ -197,6 +197,8 @@ async def has_books(db: AsyncSession, company_id: int) -> bool:
         exists().where(AarsregnskapFiling.company_id == company_id),
         # Accrual schedules document planned and posted periodisering allocations.
         exists().where(AccrualSchedule.company_id == company_id),
+        # Recurring invoice templates reference a customer party and billing terms.
+        exists().where(RecurringInvoice.company_id == company_id),
     )
     for check in checks:
         if await db.scalar(select(check)):
@@ -423,6 +425,15 @@ async def erase_account(db: AsyncSession, user: User) -> ErasurePlan:
             )
         )
         .values(content=None)
+    )
+
+    # Recurring invoice templates are operational configuration rather than
+    # statutory history: detach creator attribution on erasure (including for
+    # tombstones where ON DELETE SET NULL would not run).
+    await db.execute(
+        update(RecurringInvoice)
+        .where(RecurringInvoice.created_by_user_id == user_id)
+        .values(created_by_user_id=None)
     )
 
     # Everything that is the person rather than the books. Sessions go

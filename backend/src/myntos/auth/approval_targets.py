@@ -33,6 +33,7 @@ from myntos.domain.analyse import jobs as analyse_jobs
 from myntos.domain.analyse.errors import AnalysisRunNotFoundError
 from myntos.domain.anlegg.register import get_asset
 from myntos.domain.bank.service import get_line
+from myntos.domain.faktura import recurring as recurring_service
 from myntos.domain.faktura.errors import FakturaError, ReminderNotFoundError
 from myntos.domain.faktura.models import DocumentType, InvoiceReminder, InvoiceStatus, ReminderKind
 from myntos.domain.faktura.service import get_document
@@ -56,6 +57,8 @@ from myntos.domain.peppol import service as peppol_service
 from myntos.domain.peppol.errors import PeppolError
 from myntos.domain.peppol.models import IncomingDocumentType
 from myntos.domain.periodisering import service as periodisering_service
+from myntos.domain.produkter import service as produkt_service
+from myntos.domain.produkter.errors import ProduktError
 from myntos.saft.jobs import ImportNotFoundError
 from myntos.saft.models import ImportPurpose, SaftImport
 from myntos.skattemelding import service as skattemelding_service
@@ -264,10 +267,25 @@ async def _accrual_schedule(db: AsyncSession, company: Company, path: str, pk: i
     )
 
 
+async def _product(db: AsyncSession, company: Company, path: str, pk: int) -> str:
+    product = await produkt_service.get_product(db, company=company, product_id=pk)
+    return f"Produktet {product.product_number} «{product.name}» ({_kroner(product.unit_price)} kr)"
+
+
+async def _recurring_invoice(db: AsyncSession, company: Company, path: str, pk: int) -> str:
+    template = await recurring_service.get_recurring(db, company=company, recurring_id=pk)
+    return (
+        f"Den faste fakturaen «{template.title}» til {template.party.name} "
+        f"(neste {_dato(template.next_issue_date)})"
+    )
+
+
 _DESCRIBE: dict[str, Describe] = {
     "voucher_id": _voucher,
     "document_id": _document,
     "reminder_id": _reminder,
+    "product_id": _product,
+    "recurring_id": _recurring_invoice,
     "supplier_invoice_id": _supplier_invoice,
     "filing_id": _filing,
     "asset_id": _asset,
@@ -301,6 +319,8 @@ _GONE: dict[str, str] = {
     "voucher_id": "Bilaget",
     "document_id": "Fakturaen",
     "reminder_id": "Purringen",
+    "product_id": "Produktet",
+    "recurring_id": "Den faste fakturaen",
     "supplier_invoice_id": "Leverandørfakturaen",
     "filing_id": "Meldingen",
     "asset_id": "Driftsmidlet",
@@ -364,6 +384,7 @@ async def describe(
             LedgerError,
             AksjonaerError,
             FakturaError,
+            ProduktError,
             LeverandorError,
             PeppolError,
             MottakError,

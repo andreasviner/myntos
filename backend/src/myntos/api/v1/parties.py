@@ -37,6 +37,7 @@ class PartyResponse(BaseModel):
     address_line: str | None
     postal_code: str | None
     city: str | None
+    invoice_language: str | None = None
     balance_account_id: int
 
 
@@ -50,6 +51,7 @@ class CreatePartyRequest(BaseModel):
     address_line: str | None = Field(default=None, max_length=255)
     postal_code: str | None = Field(default=None, max_length=16)
     city: str | None = Field(default=None, max_length=128)
+    invoice_language: str | None = Field(default=None, max_length=8)
 
 
 class UpdatePartyRequest(BaseModel):
@@ -58,6 +60,7 @@ class UpdatePartyRequest(BaseModel):
     address_line: str | None = Field(default=None, max_length=255)
     postal_code: str | None = Field(default=None, max_length=16)
     city: str | None = Field(default=None, max_length=128)
+    invoice_language: str | None = Field(default=None, max_length=8)
 
 
 def _party_response(party: Party) -> PartyResponse:
@@ -70,6 +73,7 @@ def _party_response(party: Party) -> PartyResponse:
         address_line=party.address_line,
         postal_code=party.postal_code,
         city=party.city,
+        invoice_language=party.invoice_language,
         balance_account_id=party.balance_account_id,
     )
 
@@ -138,6 +142,7 @@ async def create_party(
         address_line=payload.address_line,
         postal_code=payload.postal_code,
         city=payload.city,
+        invoice_language=payload.invoice_language,
     )
     return _party_response(party)
 
@@ -174,5 +179,7 @@ async def update_party(
         address_line=payload.address_line,
         postal_code=payload.postal_code,
         city=payload.city,
+        invoice_language=payload.invoice_language,
+        update_invoice_language="invoice_language" in payload.model_fields_set,
     )
     return _party_response(party)

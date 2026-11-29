@@ -47,7 +47,12 @@ from __future__ import annotations
 import xml.etree.ElementTree as ET
 from decimal import Decimal
 
-from myntos.domain.faktura.models import DocumentType, SalesDocument, SalesDocumentLine
+from myntos.domain.faktura.models import (
+    DEFAULT_LANGUAGE,
+    DocumentType,
+    SalesDocument,
+    SalesDocumentLine,
+)
 from myntos.domain.faktura.totals import DocumentTotals, TaxSubtotal, totals
 from myntos.domain.faktura.vat import VatCategory, category_for, percent
 from myntos.domain.ledger.posting import ZERO, quantize_money
@@ -309,12 +314,47 @@ def _tax_total(parent: ET.Element, computed: DocumentTotals, currency: str) -> N
         _tax_category(element, subtotal)
 
 
+def _document_allowances(
+    parent: ET.Element, document: SalesDocument, computed: DocumentTotals, currency: str
+) -> None:
+    """Document-level ``cac:AllowanceCharge`` entries, one per VAT category bucket.
+
+    Placed after ``cac:PaymentTerms`` and before ``cac:TaxTotal`` per the UBL 2.1
+    sequence for both ``Invoice`` and ``CreditNote``.
+    """
+    is_en = (document.language or DEFAULT_LANGUAGE) == "en"
+    reason = "Invoice discount" if is_en else "Fakturarabatt"
+    for item in computed.allowances:
+        allowance = _sub(parent, _cac("AllowanceCharge"))
+        _sub(allowance, _cbc("ChargeIndicator"), "false")
+        # UNCL 5189 code 95 = Discount.
+        _sub(allowance, _cbc("AllowanceChargeReasonCode"), "95")
+        _sub(allowance, _cbc("AllowanceChargeReason"), reason)
+        if item.percent_factor is not None:
+            _sub(allowance, _cbc("MultiplierFactorNumeric"), _plain(item.percent_factor))
+        _sub(allowance, _cbc("Amount"), _money(item.amount), currencyID=currency)
+        if item.base_amount is not None:
+            _sub(allowance, _cbc("BaseAmount"), _money(item.base_amount), currencyID=currency)
+        tax_cat = _sub(allowance, _cac("TaxCategory"))
+        _sub(tax_cat, _cbc("ID"), item.category.value)
+        if item.category is not VatCategory.OUT_OF_SCOPE:
+            _sub(tax_cat, _cbc("Percent"), _plain(item.tax_percent))
+        _sub(_sub(tax_cat, _cac("TaxScheme")), _cbc("ID"), VAT_SCHEME)
+
+
 def _monetary_total(parent: ET.Element, computed: DocumentTotals, currency: str) -> None:
-    """``cac:LegalMonetaryTotal`` — the foot of the document."""
+    """``cac:LegalMonetaryTotal`` -- the foot of the document."""
     total = _sub(parent, _cac("LegalMonetaryTotal"))
     _sub(total, _cbc("LineExtensionAmount"), _money(computed.line_total), currencyID=currency)
     _sub(total, _cbc("TaxExclusiveAmount"), _money(computed.tax_exclusive), currencyID=currency)
     _sub(total, _cbc("TaxInclusiveAmount"), _money(computed.tax_inclusive), currencyID=currency)
+    if computed.allowance_total > ZERO:
+        _sub(
+            total,
+            _cbc("AllowanceTotalAmount"),
+            _money(computed.allowance_total),
+            currencyID=currency,
+        )
     _sub(total, _cbc("PayableAmount"), _money(computed.payable), currencyID=currency)
 
 
@@ -338,12 +378,17 @@ def _line(
     extended = quantize_money(line.quantity * line.unit_price)
     discount = extended - line.net_amount
     if discount > ZERO:
+        is_en = (document.language or DEFAULT_LANGUAGE) == "en"
         allowance = _sub(element, _cac("AllowanceCharge"))
         # false = allowance (a deduction); true would be a charge.
         _sub(allowance, _cbc("ChargeIndicator"), "false")
         # BR-42: an allowance needs a reason or a reason code.
-        _sub(allowance, _cbc("AllowanceChargeReason"), "Rabatt")
+        _sub(allowance, _cbc("AllowanceChargeReason"), "Discount" if is_en else "Rabatt")
+        if line.discount_rate > ZERO:
+            _sub(allowance, _cbc("MultiplierFactorNumeric"), _plain(percent(line.discount_rate)))
         _sub(allowance, _cbc("Amount"), _money(discount), currencyID=currency)
+        if line.discount_rate > ZERO and extended > ZERO:
+            _sub(allowance, _cbc("BaseAmount"), _money(extended), currencyID=currency)
 
     item = _sub(element, _cac("Item"))
     _sub(item, _cbc("Name"), line.description)
@@ -494,6 +539,7 @@ def build(document: SalesDocument, credited: SalesDocument | None = None) -> ET.
     _payment(root, document)
 
     computed = totals(document)
+    _document_allowances(root, document, computed, currency)
     _tax_total(root, computed, currency)
     _monetary_total(root, computed, currency)
     for line in document.lines:

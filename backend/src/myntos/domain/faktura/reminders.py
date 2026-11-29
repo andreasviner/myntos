@@ -359,7 +359,7 @@ def _check_money_precision(value: Decimal, *, field_name: str) -> Decimal:
 
 def _remaining_principal(invoice_total: Decimal, settlement: Settlement) -> Decimal:
     """Unpaid portion of the original invoice principal (never includes fees/interest)."""
-    unpaid_invoice = max(ZERO, invoice_total - settlement.paid)
+    unpaid_invoice = max(ZERO, invoice_total - settlement.credited - settlement.paid)
     return max(ZERO, min(settlement.outstanding, unpaid_invoice))
 
 

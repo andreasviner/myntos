@@ -67,10 +67,15 @@ QUANTITY = Numeric(24, 6)
 # "EA" (each) is the honest default for "one of something".
 DEFAULT_UNIT_CODE = "EA"
 
-# Payment terms default. Not a legal figure — § 5-1-1 nr. 5 only requires that a
-# forfallsdato be stated, not what it is — but a default has to be something, and
+# Payment terms default. Not a legal figure -- § 5-1-1 nr. 5 only requires that a
+# forfallsdato be stated, not what it is -- but a default has to be something, and
 # 14 days is the ordinary Norwegian business term.
 DEFAULT_PAYMENT_TERM_DAYS = 14
+
+# Supported invoice PDF/document languages. Norwegian § 5-1 legal markings
+# (orgnr MVA, Foretaksregisteret, reverse-charge wording) stay intact in all.
+SUPPORTED_LANGUAGES: frozenset[str] = frozenset({"nb", "en"})
+DEFAULT_LANGUAGE = "nb"
 
 
 class DocumentType(enum.StrEnum):
@@ -120,11 +125,19 @@ class SalesDocument(Base):
         # impossibility. A constraint here would turn that warning into a crash
         # and leave the sale undocumented, which is the worse breach.
         # myntos.domain.faktura.compliance warns about it instead.
-        # One kreditnota per faktura, for the same reason a voucher may be
-        # reversed once: crediting twice would halve the revenue a second time.
-        # An index rather than a constraint so SQLite can add it without a table
-        # rebuild — see migration 5c81ea2d4f16.
-        Index("uq_sales_document_credits", "credits_document_pk", unique=True),
+        # Multiple partial credit notes may reference the same invoice, bounded
+        # in the domain service so cumulative credited gross never exceeds the
+        # original invoice's payable total. Indexed non-uniquely for fast lookup.
+        Index("ix_sales_document_credits", "credits_document_pk"),
+        CheckConstraint(
+            "document_discount_rate >= 0 AND document_discount_rate <= 1",
+            name="document_discount_rate_range",
+        ),
+        CheckConstraint(
+            "document_discount_amount >= 0",
+            name="document_discount_amount_non_negative",
+        ),
+        CheckConstraint("language IN ('nb', 'en')", name="language_is_valid"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -236,6 +249,14 @@ class SalesDocument(Base):
     # the supply, and a document that mixed reverse-charged and ordinary lines
     # could not carry the prescribed marking unambiguously.
     reverse_charge: Mapped[bool] = mapped_column(Boolean, default=False)
+
+    # Optional document-level discount (mutually exclusive: percentage fraction
+    # 0..1 applied uniformly across VAT buckets, or fixed net NOK amount ex VAT
+    # allocated proportionally across VAT buckets).
+    document_discount_rate: Mapped[Decimal] = mapped_column(RATE, default=Decimal("0.000000"))
+    document_discount_amount: Mapped[Decimal] = mapped_column(MONEY, default=Decimal("0.00"))
+    # Presentation language for PDF rendering ("nb" Bokmal or "en" English).
+    language: Mapped[str] = mapped_column(String(8), default=DEFAULT_LANGUAGE)
 
     # --- Links out --------------------------------------------------------------
     # The posted voucher. Set at issue: an invoice is revenue and a receivable at
@@ -418,3 +439,75 @@ class InvoiceReminder(Base):
 
     sales_document: Mapped[SalesDocument] = relationship()
     transaction: Mapped[Transaction | None] = relationship()
+
+
+class RecurringInterval(enum.StrEnum):
+    """Cadence for a recurring invoice template (fast faktura / abonnement)."""
+
+    MAANEDLIG = "maanedlig"
+    KVARTALSVIS = "kvartalsvis"
+    HALVAARLIG = "halvaarlig"
+    AARLIG = "aarlig"
+
+
+class RecurringInvoice(Base):
+    """A template that generates draft sales invoices on a recurring schedule.
+
+    Generating from a template always creates a normal ``utkast`` SalesDocument
+    and advances ``next_issue_date``; it never auto-issues or sends over Peppol
+    without explicit human review.
+    """
+
+    __tablename__ = "recurring_invoice"
+    __table_args__ = (
+        CheckConstraint(
+            "payment_terms_days >= 0 AND payment_terms_days <= 365",
+            name="payment_terms_days_range",
+        ),
+        CheckConstraint(
+            "document_discount_rate >= 0 AND document_discount_rate <= 1",
+            name="document_discount_rate_range",
+        ),
+        CheckConstraint(
+            "document_discount_amount >= 0",
+            name="document_discount_amount_non_negative",
+        ),
+        CheckConstraint("language IN ('nb', 'en')", name="language_is_valid"),
+        Index("ix_recurring_invoice_company_due", "company_id", "active", "next_issue_date"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("company.id", ondelete="CASCADE"))
+    party_id: Mapped[int] = mapped_column(ForeignKey("party.id", ondelete="RESTRICT"))
+    title: Mapped[str] = mapped_column(String(255))
+    interval: Mapped[RecurringInterval] = mapped_column(
+        Enum(
+            RecurringInterval,
+            name="recurring_invoice_interval",
+            values_callable=lambda e: [m.value for m in e],
+        )
+    )
+    next_issue_date: Mapped[date] = mapped_column(Date)
+    end_date: Mapped[date | None] = mapped_column(Date)
+    payment_terms_days: Mapped[int] = mapped_column(Integer, default=DEFAULT_PAYMENT_TERM_DAYS)
+    language: Mapped[str] = mapped_column(String(8), default=DEFAULT_LANGUAGE)
+    delivery_place: Mapped[str | None] = mapped_column(String(255))
+    buyer_reference: Mapped[str | None] = mapped_column(String(128))
+    order_reference: Mapped[str | None] = mapped_column(String(128))
+    note: Mapped[str | None] = mapped_column(String(1000))
+    document_discount_rate: Mapped[Decimal] = mapped_column(RATE, default=Decimal("0.000000"))
+    document_discount_amount: Mapped[Decimal] = mapped_column(MONEY, default=Decimal("0.00"))
+    # JSON array of validated Decimal-string line definitions.
+    lines_json: Mapped[str] = mapped_column(Text)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    last_generated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_by_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("app_user.id", ondelete="SET NULL")
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, onupdate=utc_now
+    )
+
+    company: Mapped[Company] = relationship()
+    party: Mapped[Party] = relationship()

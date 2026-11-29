@@ -235,9 +235,74 @@ def test_a_discount_becomes_a_line_allowance_against_the_full_price() -> None:
     assert find(line, "cac:Price/cbc:PriceAmount").text == "1000.0000"
     allowance = find(line, "cac:AllowanceCharge")
     assert find(allowance, "cbc:ChargeIndicator").text == "false"
+    assert find(allowance, "cbc:MultiplierFactorNumeric").text == "10"
     assert find(allowance, "cbc:Amount").text == "200.00"
+    assert find(allowance, "cbc:BaseAmount").text == "2000.00"
     # BR-42: an allowance needs a reason.
     assert find(allowance, "cbc:AllowanceChargeReason").text
+
+
+def test_document_percentage_discount_emits_allowances_per_vat_bucket_in_ubl_order() -> None:
+    """Document discounts emit cac:AllowanceCharge between PaymentTerms and TaxTotal."""
+    document = issued(
+        document_discount_rate=Decimal("0.10"),
+        lines=[
+            make_line(1, unit_price="1000.00", tax_code="3"),
+            make_line(2, unit_price="500.00", tax_code="31"),
+        ],
+    )
+    root = parse(ehf.render(document))
+    names = local_names(root)
+    assert names.index("AllowanceCharge") < names.index("TaxTotal")
+    if "PaymentMeans" in names:
+        assert names.index("PaymentMeans") < names.index("AllowanceCharge")
+
+    allowances = root.findall("cac:AllowanceCharge", {"cac": CAC})
+    assert len(allowances) == 2
+    by_rate = {
+        find(a, "cac:TaxCategory/cbc:Percent").text: (
+            find(a, "cbc:ChargeIndicator").text,
+            find(a, "cbc:AllowanceChargeReasonCode").text,
+            find(a, "cbc:MultiplierFactorNumeric").text,
+            find(a, "cbc:Amount").text,
+            find(a, "cbc:BaseAmount").text,
+        )
+        for a in allowances
+    }
+    assert by_rate == {
+        "25": ("false", "95", "10", "100.00", "1000.00"),
+        "15": ("false", "95", "10", "50.00", "500.00"),
+    }
+
+    total = find(root, "cac:LegalMonetaryTotal")
+    assert find(total, "cbc:LineExtensionAmount").text == "1500.00"
+    assert find(total, "cbc:AllowanceTotalAmount").text == "150.00"
+    assert find(total, "cbc:TaxExclusiveAmount").text == "1350.00"
+    assert find(total, "cbc:TaxInclusiveAmount").text == "1642.50"
+    assert find(total, "cbc:PayableAmount").text == "1642.50"
+
+
+def test_document_fixed_discount_splits_deterministically_across_vat_buckets() -> None:
+    """Fixed NOK discounts split proportionally across VAT categories to the exact ore."""
+    document = issued(
+        document_discount_amount=Decimal("100.00"),
+        lines=[
+            make_line(1, unit_price="1000.00", tax_code="3"),
+            make_line(2, unit_price="1000.00", tax_code="31"),
+            make_line(3, unit_price="1000.00", tax_code="5"),
+        ],
+    )
+    root = parse(ehf.render(document))
+    allowances = root.findall("cac:AllowanceCharge", {"cac": CAC})
+    assert len(allowances) == 3
+    amounts = [Decimal(find(a, "cbc:Amount").text or "0") for a in allowances]
+    assert sum(amounts) == Decimal("100.00")
+    # Fixed amount allowances omit MultiplierFactorNumeric and BaseAmount (Peppol R041/R042).
+    assert all(a.find(f"{{{CBC}}}MultiplierFactorNumeric") is None for a in allowances)
+    assert all(a.find(f"{{{CBC}}}BaseAmount") is None for a in allowances)
+    total = find(root, "cac:LegalMonetaryTotal")
+    assert find(total, "cbc:AllowanceTotalAmount").text == "100.00"
+    assert find(total, "cbc:TaxExclusiveAmount").text == "2900.00"
 
 
 def test_reverse_charge_marks_every_line_and_charges_nothing() -> None:

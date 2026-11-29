@@ -365,6 +365,12 @@ class Company(Base):
     # The last day the books are kept. Set with ``closed_at`` and cleared with it.
     retain_until: Mapped[date | None] = mapped_column(Date)
 
+    # Optional company logo rendered on invoice and credit-note PDFs. Stored as
+    # a normalised JPEG in DocumentStorage; cleaned up on replacement, removal,
+    # and company retention purge.
+    logo_storage_key: Mapped[str | None] = mapped_column(String(255))
+    logo_content_type: Mapped[str | None] = mapped_column(String(64))
+
     @property
     def is_verified(self) -> bool:
         return self.verified_at is not None
@@ -763,6 +769,9 @@ class Party(Base):
     postal_code: Mapped[str | None] = mapped_column(String(16))
     city: Mapped[str | None] = mapped_column(String(128))
     country: Mapped[str] = mapped_column(String(2), default="NO")
+    # Default language for invoices addressed to this customer ("nb" or "en").
+    # NULL means follow the document default ("nb").
+    invoice_language: Mapped[str | None] = mapped_column(String(8))
     balance_account_id: Mapped[int] = mapped_column(ForeignKey("account.id", ondelete="RESTRICT"))
 
     balance_account: Mapped[Account] = relationship()

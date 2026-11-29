@@ -45,9 +45,13 @@ from sqlalchemy.orm import selectinload
 from myntos.core.clock import utc_now
 from myntos.domain.bilag import service as bilag_service
 from myntos.domain.faktura import compliance, ehf, kid, pdf
+from myntos.domain.faktura import logo as logo_service
 from myntos.domain.faktura.catalogue import SALES_TAX_OPTIONS_BY_CODE, UNIT_CODES
 from myntos.domain.faktura.errors import (
     AlreadyCreditedError,
+    CreditExceedsInvoiceError,
+    InvalidDiscountError,
+    InvalidLanguageError,
     InvalidLineError,
     InvoiceNotCompliantError,
     InvoiceNotDraftError,
@@ -57,15 +61,17 @@ from myntos.domain.faktura.errors import (
     UnsupportedCurrencyError,
 )
 from myntos.domain.faktura.models import (
+    DEFAULT_LANGUAGE,
     DEFAULT_PAYMENT_TERM_DAYS,
     DEFAULT_UNIT_CODE,
+    SUPPORTED_LANGUAGES,
     DocumentSeries,
     DocumentType,
     InvoiceStatus,
     SalesDocument,
     SalesDocumentLine,
 )
-from myntos.domain.faktura.totals import DocumentTotals, line_net, totals
+from myntos.domain.faktura.totals import DocumentTotals, allocate_amount, line_net, totals
 from myntos.domain.faktura.vat import VatCategory, category_for
 from myntos.domain.ledger import parties as party_service
 from myntos.domain.ledger import posting
@@ -80,6 +86,7 @@ from myntos.domain.ledger.chart import (
 from myntos.domain.ledger.errors import ChartIncompleteError, UnknownTaxCodeError
 from myntos.domain.ledger.models import (
     Account,
+    AccountType,
     Company,
     CompanyBankAccount,
     Journal,
@@ -92,10 +99,12 @@ from myntos.domain.ledger.models import (
 from myntos.domain.ledger.posting import ZERO
 from myntos.storage.base import DocumentStorage
 
-# A quantity may be fractional but not unbounded — six decimals is what the
+# A quantity may be fractional but not unbounded -- six decimals is what the
 # column holds, and more than that is a typo rather than a measurement.
 _QUANTITY_EXPONENT = -6
 _PRICE_EXPONENT = -4
+_RATE_EXPONENT = -6
+_MONEY_EXPONENT = -2
 
 
 @dataclass(frozen=True)
@@ -108,6 +117,15 @@ class LineInput:
     tax_code: str
     unit_code: str = DEFAULT_UNIT_CODE
     discount_rate: Decimal = ZERO
+    income_account_number: str | None = None
+
+
+@dataclass(frozen=True)
+class CreditSummary:
+    """Credit notes issued against a single sales invoice."""
+
+    document_ids: tuple[int, ...]
+    credited_amount: Decimal
 
 
 # --- Reading -----------------------------------------------------------------------
@@ -157,14 +175,40 @@ async def list_documents(
     return list(result)
 
 
+async def credit_summaries(
+    db: AsyncSession, document_pks: Sequence[int]
+) -> dict[int, CreditSummary]:
+    """``{invoice id: CreditSummary}`` across all credit notes referencing ``document_pks``."""
+    if not document_pks:
+        return {}
+    notes = list(
+        await db.scalars(
+            _document_query()
+            .where(SalesDocument.credits_document_pk.in_(document_pks))
+            .order_by(SalesDocument.id)
+        )
+    )
+    grouped: dict[int, list[SalesDocument]] = {}
+    for note in notes:
+        if note.credits_document_pk is not None:
+            grouped.setdefault(note.credits_document_pk, []).append(note)
+    return {
+        invoice_id: CreditSummary(
+            document_ids=tuple(note.id for note in cn_list),
+            credited_amount=sum((totals(note).payable for note in cn_list), start=ZERO),
+        )
+        for invoice_id, cn_list in grouped.items()
+    }
+
+
 async def credited_by(db: AsyncSession, document_pks: Sequence[int]) -> dict[int, int]:
-    """``{invoice id: credit note id}`` for the given documents."""
+    """``{invoice id: latest credit note id}`` for the given documents."""
     if not document_pks:
         return {}
     rows = await db.execute(
-        select(SalesDocument.credits_document_pk, SalesDocument.id).where(
-            SalesDocument.credits_document_pk.in_(document_pks)
-        )
+        select(SalesDocument.credits_document_pk, SalesDocument.id)
+        .where(SalesDocument.credits_document_pk.in_(document_pks))
+        .order_by(SalesDocument.id)
     )
     return {credited: note for credited, note in rows if credited is not None}
 
@@ -260,6 +304,57 @@ async def _rate_for(db: AsyncSession, company: Company, tax_code: str, on: date)
     return posting.rate_on(tax, on)
 
 
+def _validate_language(language: str) -> str:
+    cleaned = language.strip().lower()
+    if cleaned not in SUPPORTED_LANGUAGES:
+        raise InvalidLanguageError("støttede fakturaspråk er 'nb' (norsk) og 'en' (engelsk)")
+    return cleaned
+
+
+def _validate_document_discount(
+    rate: Decimal,
+    amount: Decimal,
+    *,
+    lines: Sequence[SalesDocumentLine] | None = None,
+) -> tuple[Decimal, Decimal]:
+    checked_rate = _check_decimal(rate, field="fakturarabatt (%)", min_exponent=_RATE_EXPONENT)
+    checked_amount = _check_decimal(
+        amount, field="fakturarabatt (kr)", min_exponent=_MONEY_EXPONENT
+    )
+    if not ZERO <= checked_rate <= Decimal(1):
+        raise InvalidDiscountError("fakturarabatt i prosent må være mellom 0 og 100")
+    if checked_amount < ZERO:
+        raise InvalidDiscountError("fakturarabatt i kroner kan ikke være negativ")
+    if checked_rate > ZERO and checked_amount > ZERO:
+        raise InvalidDiscountError(
+            "velg enten prosentrabatt eller beløpsrabatt på fakturaen, ikke begge deler"
+        )
+    if checked_amount > ZERO and lines:
+        positive_line_sum = sum(
+            (line.net_amount for line in lines if line.net_amount > ZERO), start=ZERO
+        )
+        if checked_amount > positive_line_sum:
+            raise InvalidDiscountError(
+                "fakturarabatten i kroner kan ikke være større enn linjesummen eks. mva"
+            )
+    return checked_rate, checked_amount
+
+
+async def _validate_income_account(db: AsyncSession, company: Company, account_number: str) -> str:
+    cleaned = account_number.strip()
+    account = await db.scalar(
+        select(Account).where(
+            Account.company_id == company.id,
+            Account.account_number == cleaned,
+        )
+    )
+    if account is None:
+        raise InvalidLineError(f"salgskonto {cleaned} finnes ikke i selskapets kontoplan")
+    if account.account_type is not AccountType.INNTEKT:
+        raise InvalidLineError(f"konto {cleaned} er ikke en inntektskonto (klasse 3)")
+    return cleaned
+
+
 async def _build_lines(
     db: AsyncSession,
     company: Company,
@@ -271,7 +366,7 @@ async def _build_lines(
 
     ``priced_on`` decides which VAT rate is snapshotted. It is the delivery date
     when there is one, because that is when the supply happened and therefore
-    which rate applies — not the date somebody happened to type the invoice.
+    which rate applies -- not the date somebody happened to type the invoice.
     """
     lines: list[SalesDocumentLine] = []
     for index, item in enumerate(inputs, start=1):
@@ -288,11 +383,18 @@ async def _build_lines(
         unit_price = _check_decimal(item.unit_price, field="pris", min_exponent=_PRICE_EXPONENT)
         if unit_price < ZERO:
             raise InvalidLineError("prisen kan ikke være negativ")
-        if not ZERO <= item.discount_rate < Decimal(1):
+        discount_rate = _check_decimal(
+            item.discount_rate, field="rabatt", min_exponent=_RATE_EXPONENT
+        )
+        if not ZERO <= discount_rate <= Decimal(1):
             raise InvalidLineError("rabatten må være mellom 0 og 100 prosent")
 
+        income_account = option.income_account
+        if item.income_account_number is not None and item.income_account_number.strip():
+            income_account = await _validate_income_account(db, company, item.income_account_number)
+
         rate = await _rate_for(db, company, item.tax_code, priced_on)
-        net = line_net(quantity=quantity, unit_price=unit_price, discount_rate=item.discount_rate)
+        net = line_net(quantity=quantity, unit_price=unit_price, discount_rate=discount_rate)
         lines.append(
             SalesDocumentLine(
                 line_no=index,
@@ -300,14 +402,14 @@ async def _build_lines(
                 quantity=quantity,
                 unit_code=item.unit_code,
                 unit_price=unit_price,
-                discount_rate=item.discount_rate,
+                discount_rate=discount_rate,
                 tax_code=item.tax_code,
                 tax_rate=rate,
-                income_account_number=option.income_account,
+                income_account_number=income_account,
                 net_amount=net,
                 # Per line, for display and for the ledger's per-code grouping.
                 # The document's VAT total is computed from the § 5-1-5 groups,
-                # not by adding these up — see myntos.domain.faktura.totals.
+                # not by adding these up -- see myntos.domain.faktura.totals.
                 vat_amount=posting.compute_tax(net, rate),
             )
         )
@@ -335,22 +437,39 @@ async def create_draft(
     bank_account_pk: int | None = None,
     note: str | None = None,
     reverse_charge: bool = False,
+    document_discount_rate: Decimal = ZERO,
+    document_discount_amount: Decimal = ZERO,
+    language: str | None = None,
     lines: Sequence[LineInput] = (),
     today: date | None = None,
 ) -> SalesDocument:
     """Start a new faktura.
 
     The buyer comes either from a registered customer (``party_pk``) or typed in.
-    Both are legitimate: a recurring customer belongs in the party register and
-    in the SAF-T kundereskontro, while a one-off consumer sale does not, and
-    forcing every walk-in into the register would fill it with names nobody
-    wants to see again.
-
-    ``bank_account_pk`` says which of the company's accounts this one is paid
-    into. Omitted means the primary, which is the answer for every company that
-    has one account and the sensible default for the rest.
+    When ``language`` is omitted and ``party_pk`` names a customer with a default
+    ``invoice_language``, that default is carried onto the draft.
     """
     now = today or utc_now().date()
+    chosen_party: Party | None = None
+    if party_pk is not None:
+        chosen_party = await party_service.get_party(db, company=company, party_pk=party_pk)
+        if chosen_party.party_type is not PartyType.KUNDE:
+            raise NotACustomerError("en faktura kan bare stiles til en kunde")
+
+    resolved_language = _validate_language(
+        language
+        if language is not None
+        else (
+            chosen_party.invoice_language
+            if chosen_party is not None and chosen_party.invoice_language
+            else DEFAULT_LANGUAGE
+        )
+    )
+    built_lines = await _build_lines(db, company, lines, priced_on=delivery_date or now)
+    checked_doc_rate, checked_doc_amount = _validate_document_discount(
+        document_discount_rate, document_discount_amount, lines=built_lines
+    )
+
     document = SalesDocument(
         company_id=company.id,
         document_type=DocumentType.FAKTURA,
@@ -362,38 +481,34 @@ async def create_draft(
         due_date=due_date or now + timedelta(days=DEFAULT_PAYMENT_TERM_DAYS),
         buyer_reference=buyer_reference,
         order_reference=order_reference,
-        # A manual reference and an automatic one are mutually exclusive. The
-        # flag wins here — on a new draft it was either passed deliberately or
-        # left at its default, and issue would overwrite the typed one anyway.
+        # A manual reference and an automatic one are mutually exclusive.
         payment_reference=None if payment_reference_auto else (payment_reference or None),
         payment_reference_auto=payment_reference_auto,
         note=note,
         reverse_charge=reverse_charge,
+        document_discount_rate=checked_doc_rate,
+        document_discount_amount=checked_doc_amount,
+        language=resolved_language,
         # Snapshot placeholders; overwritten immediately below.
         seller_name=company.name,
         seller_orgnr=company.orgnr,
     )
     if bank_account_pk is not None:
-        # Looked up with the company, so a neighbouring company's account id in
-        # the payload is a 404 rather than a number on this company's invoice.
         chosen = await ledger_service.get_bank_account(
             db, company=company, bank_account_pk=bank_account_pk
         )
         document.bank_account_id = chosen.id
     _snapshot_seller(document, company)
 
-    if party_pk is not None:
-        party = await party_service.get_party(db, company=company, party_pk=party_pk)
-        if party.party_type is not PartyType.KUNDE:
-            raise NotACustomerError("en faktura kan bare stiles til en kunde")
-        _snapshot_buyer(document, party)
+    if chosen_party is not None:
+        _snapshot_buyer(document, chosen_party)
     else:
         document.buyer_orgnr = buyer_orgnr
         document.buyer_address_line = buyer_address_line
         document.buyer_postal_code = buyer_postal_code
         document.buyer_city = buyer_city
 
-    document.lines = await _build_lines(db, company, lines, priced_on=delivery_date or now)
+    document.lines = built_lines
     db.add(document)
     await db.flush()
     return document
@@ -421,24 +536,15 @@ async def update_draft(
     bank_account_pk: int | None = None,
     note: str | None = None,
     reverse_charge: bool | None = None,
+    document_discount_rate: Decimal | None = None,
+    document_discount_amount: Decimal | None = None,
+    language: str | None = None,
     lines: Sequence[LineInput] | None = None,
     today: date | None = None,
 ) -> SalesDocument:
-    """Change a draft. Refuses once the document has been issued.
-
-    The seller is re-snapshotted along the way. Without it a draft would keep the
-    company as it stood when the draft was started, and the compliance findings
-    the caller gets back would describe that — so someone who added the missing
-    kontonummer, came back to the draft and saved it would still be told the
-    company has none, with no way to clear the finding. Issue re-snapshots too,
-    so this only makes the answer *before* issue agree with the answer at it.
-    """
+    """Change a draft. Refuses once the document has been issued."""
     document = await get_document(db, company=company, document_pk=document_pk)
     _assert_draft(document)
-    # Before the snapshot, which resolves the choice into the number that gets
-    # printed. Omitted means "leave it alone" as everywhere else here, so a form
-    # that does not offer the picker — a company with one account — cannot move
-    # the invoice off the account it was drafted against.
     if bank_account_pk is not None:
         chosen = await ledger_service.get_bank_account(
             db, company=company, bank_account_pk=bank_account_pk
@@ -471,26 +577,21 @@ async def update_draft(
         document.buyer_reference = buyer_reference
     if order_reference is not None:
         document.order_reference = order_reference
-    # The two KID fields are read together, and in this order. Supplying a
-    # reference is by itself a decision to use that one — an empty string being
-    # the way to say "none at all", since ``None`` means "leave it alone" here
-    # and would otherwise make a KID impossible to remove once set. An explicit
-    # ``payment_reference_auto`` is then the last word, so a caller that asks for
-    # the automatic one gets it and gets the stale value cleared with it.
     if payment_reference is not None:
         document.payment_reference = payment_reference.strip() or None
         document.payment_reference_auto = False
     if payment_reference_auto is not None:
         document.payment_reference_auto = payment_reference_auto
         if payment_reference_auto:
-            # Cleared rather than kept: issue is about to overwrite it, and until
-            # then the form would be showing a number the invoice will not carry.
             document.payment_reference = None
     if note is not None:
         document.note = note
     if reverse_charge is not None:
         document.reverse_charge = reverse_charge
+    if language is not None:
+        document.language = _validate_language(language)
 
+    next_lines: list[SalesDocumentLine] = list(document.lines)
     if lines is not None:
         replacement = await _build_lines(
             db,
@@ -498,14 +599,28 @@ async def update_draft(
             lines,
             priced_on=document.delivery_date or today or utc_now().date(),
         )
-        # Clear and flush *before* attaching the replacements. Line numbers are
-        # unique per document and the new set starts at 1 again, so a single
-        # flush would try to insert line 1 while the old line 1 is still there —
-        # SQLAlchemy has no reason to order the deletes first, and the unique
-        # constraint fires.
+        next_lines = replacement
+
+    next_rate = (
+        document_discount_rate
+        if document_discount_rate is not None
+        else document.document_discount_rate
+    )
+    next_amount = (
+        document_discount_amount
+        if document_discount_amount is not None
+        else document.document_discount_amount
+    )
+    checked_rate, checked_amount = _validate_document_discount(
+        next_rate, next_amount, lines=next_lines
+    )
+    document.document_discount_rate = checked_rate
+    document.document_discount_amount = checked_amount
+
+    if lines is not None:
         document.lines.clear()
         await db.flush()
-        document.lines = replacement
+        document.lines = next_lines
     await db.flush()
     return document
 
@@ -615,79 +730,112 @@ async def _build_voucher(
     voucher_no: str,
     financial_year: int,
     created_by_user_id: int | None = None,
+    is_credit: bool = False,
 ) -> Transaction:
-    """The double entry behind an issued invoice.
+    """The double entry behind an issued invoice or partial credit note.
 
-    Debit kundefordringer with the gross, credit each income account with its net,
-    credit utgående merverdiavgift with the tax. Tax information sits on the
-    income lines — the basis lines — never on the VAT line, which is the classic
-    SAF-T exporter bug (see :func:`~myntos.domain.ledger.posting.apply_tax`).
+    For an invoice: debit 1500 kundefordringer with gross, credit each revenue
+    account with its net (after document allowance), credit 2700 utgående mva
+    with the tax. For a credit note (``is_credit=True``): the exact mirror
+    (credit 1500, debit each revenue account with debit tax information, debit
+    2700) so MVA-melding and kundereskontro net to the exact øre.
 
-    Income lines are grouped by VAT code rather than left one-per-invoice-line.
-    The code determines the account, the rate and the presentation category all
-    at once, so grouping by it produces exactly the partition § 5-1-5 asks the
-    document to show — and that is what makes the ledger's VAT agree with the
-    document's by construction rather than by coincidence.
+    Lines are grouped by the exact EN 16931 VAT breakdown bucket used in
+    :func:`myntos.domain.faktura.totals.totals`, then split across
+    ``(tax_code, income_account_number)`` via :func:`allocate_amount` so
+    voucher net and VAT totals agree with ``computed`` to the exact øre even
+    with document-level discounts and custom product revenue accounts.
     """
-    assert document.issue_date is not None  # noqa: S101 - set by issue() before this
-    grouped: dict[str, list[SalesDocumentLine]] = {}
+    assert document.issue_date is not None  # noqa: S101 - set before this
+    bucket_lines: dict[tuple[str, Decimal], list[SalesDocumentLine]] = {}
+    all_tax_codes: set[str] = set()
     for line in document.lines:
-        grouped.setdefault(line.tax_code, []).append(line)
+        treatment = category_for(line.tax_code, reverse_charge=document.reverse_charge)
+        rate = line.tax_rate if treatment.category is VatCategory.STANDARD else ZERO
+        bucket_lines.setdefault((treatment.category.value, rate), []).append(line)
+        all_tax_codes.add(line.tax_code)
 
     numbers = {RECEIVABLES_ACCOUNT, OUTPUT_VAT_ACCOUNT} | {
         line.income_account_number for line in document.lines
     }
     accounts = await _accounts(db, company, numbers)
-    tax_codes = await _tax_codes(db, company, set(grouped))
+    tax_codes = await _tax_codes(db, company, all_tax_codes)
 
     party = document.party
-    label = f"Faktura {document.document_number}"
+    kind_label = "Kreditnota" if is_credit else "Faktura"
+    label = f"{kind_label} {document.document_number}"
 
     receivable = TransactionLine(
         record_id="1",
         account=accounts[RECEIVABLES_ACCOUNT],
         party=party,
         description=f"{label}, {document.buyer_name}",
-        debit=computed.payable,
-        credit=ZERO,
+        debit=ZERO if is_credit else computed.payable,
+        credit=computed.payable if is_credit else ZERO,
     )
     lines = [receivable]
 
+    allowance_by_bucket = {
+        (item.category.value, item.rate): item.amount for item in computed.allowances
+    }
     vat_total = ZERO
-    for index, (tax_code, group) in enumerate(sorted(grouped.items()), start=2):
-        net = sum((line.net_amount for line in group), start=ZERO)
-        treatment = category_for(tax_code, reverse_charge=document.reverse_charge)
-        # The rate actually charged: a reverse-charged or exempt supply carries
-        # none even where the underlying goods would attract one.
-        rate = group[0].tax_rate if treatment.category is VatCategory.STANDARD else ZERO
-        vat = posting.compute_tax(net, rate)
-        vat_total += vat
-        income = TransactionLine(
-            record_id=str(index),
-            account=accounts[group[0].income_account_number],
-            party=party,
-            description=label,
-            debit=ZERO,
-            credit=net,
-        )
-        posting.set_tax_information(
-            income, tax_code=tax_codes[tax_code], rate=rate, basis=net, amount=vat
-        )
-        lines.append(income)
+    next_record_id = 2
+
+    for subtotal in computed.subtotals:
+        bucket_key = (subtotal.category.value, subtotal.rate)
+        group = bucket_lines.get(bucket_key, [])
+        if not group:
+            continue
+
+        subgroups: dict[tuple[str, str], Decimal] = {}
+        for line in group:
+            sg_key = (line.tax_code, line.income_account_number)
+            subgroups[sg_key] = subgroups.get(sg_key, ZERO) + line.net_amount
+
+        ordered_sg = sorted(subgroups.items())
+        sg_bases = [basis for _, basis in ordered_sg]
+        bucket_allowance = allowance_by_bucket.get(bucket_key, ZERO)
+        sg_allowances = allocate_amount(bucket_allowance, sg_bases, caps=sg_bases)
+        sg_nets = [basis - allow for basis, allow in zip(sg_bases, sg_allowances, strict=True)]
+        sg_vats = allocate_amount(subtotal.tax_amount, sg_nets)
+
+        for (tax_code, account_number), net, vat in zip(
+            [k for k, _ in ordered_sg], sg_nets, sg_vats, strict=True
+        ):
+            if net == ZERO:
+                continue
+            vat_total += vat
+            income = TransactionLine(
+                record_id=str(next_record_id),
+                account=accounts[account_number],
+                party=party,
+                description=label,
+                debit=net if is_credit else ZERO,
+                credit=ZERO if is_credit else net,
+            )
+            posting.set_tax_information(
+                income,
+                tax_code=tax_codes[tax_code],
+                rate=subtotal.rate,
+                basis=net,
+                amount=vat,
+            )
+            lines.append(income)
+            next_record_id += 1
 
     if vat_total != computed.tax_total:  # pragma: no cover - guards a partition bug
         raise posting.PostingError(
             f"merverdiavgiften i bilaget ({vat_total}) er ikke den samme som på "
-            f"fakturaen ({computed.tax_total})"
+            f"dokumentet ({computed.tax_total})"
         )
     if vat_total > ZERO:
         lines.append(
             TransactionLine(
-                record_id=str(len(lines) + 1),
+                record_id=str(next_record_id),
                 account=accounts[OUTPUT_VAT_ACCOUNT],
                 description=f"Utgående mva, {label}",
-                debit=ZERO,
-                credit=vat_total,
+                debit=vat_total if is_credit else ZERO,
+                credit=ZERO if is_credit else vat_total,
             )
         )
 
@@ -700,11 +848,8 @@ async def _build_voucher(
         gl_posting_date=document.issue_date,
         description=f"{label}, {document.buyer_name}",
         voucher_type=document.document_type.value,
-        # SAF-T SourceDocumentID: the invoice number this entry documents.
+        # SAF-T SourceDocumentID: the invoice/credit note number this entry documents.
         source_document_id=document.document_number,
-        # Whoever issued the faktura entered this voucher too — it is the same
-        # button. Carried through from issue() rather than left empty, so the
-        # register attributes an invoice the same way it attributes a payment.
         created_by_user_id=created_by_user_id,
     )
     transaction.lines = lines
@@ -845,12 +990,13 @@ async def _archive_pdf(
     ``document.transaction``: that relationship is lazy, and touching a lazy
     relationship on an async session raises rather than loading it.
     """
+    logo = await logo_service.load_logo(storage, company=company)
     await bilag_service.attach_document(
         db,
         storage,
         company=company,
         transaction=transaction,
-        content=pdf.render(document),
+        content=pdf.render(document, logo=logo),
         filename=pdf.filename_for(document),
         uploaded_by_user_id=user_id,
     )
@@ -866,22 +1012,31 @@ async def credit_note(
     company: Company,
     document_pk: int,
     note: str | None = None,
+    lines: Sequence[LineInput] | None = None,
+    document_discount_rate: Decimal | None = None,
+    document_discount_amount: Decimal | None = None,
     user_id: int | None = None,
     today: date | None = None,
     now: datetime | None = None,
 ) -> SalesDocument:
-    """Reverse an issued faktura with a kreditnota (§ 5-2-7).
+    """Credit an issued faktura in full or in part with a kreditnota (§ 5-2-7).
 
-    The credit note is issued immediately — it is not a draft. A half-written
-    correction sitting next to the invoice it corrects would leave the books
-    showing revenue the seller has already agreed is not owed.
+    When ``lines`` is omitted, issues a 1-click full credit note mirroring the
+    original invoice and reversing its voucher through
+    :func:`~myntos.domain.ledger.posting.build_reversal` (keeping
+    ``reverses_transaction_pk`` set).
 
-    The ledger side goes through
-    :func:`~myntos.domain.ledger.posting.build_reversal` rather than being
-    assembled again from the lines. That keeps ``reverses_transaction_pk`` set,
-    which is what makes the correction legible to an auditor and stops the same
-    invoice being credited twice at the ledger level as well as at this one.
+    When ``lines`` is supplied, issues a partial (or custom-line) credit note
+    provided the cumulative gross credited across all credit notes for this
+    invoice never exceeds the original invoice's payable total. The partial
+    credit note posts a balanced ``SALG`` voucher crediting 1500 and debiting
+    revenue + output VAT to the exact øre.
     """
+    await db.execute(
+        select(SalesDocument.id)
+        .where(SalesDocument.id == document_pk, SalesDocument.company_id == company.id)
+        .with_for_update()
+    )
     original = await get_document(db, company=company, document_pk=document_pk)
     if original.is_credit_note:
         raise NotCreditableError("en kreditnota kan ikke krediteres")
@@ -889,14 +1044,61 @@ async def credit_note(
         raise NotCreditableError(
             "fakturaen er ikke utstedt ennå; et utkast slettes i stedet for å krediteres"
         )
-    existing = await db.scalar(
-        select(SalesDocument.id).where(SalesDocument.credits_document_pk == original.id)
+
+    existing_credits = list(
+        await db.scalars(_document_query().where(SalesDocument.credits_document_pk == original.id))
     )
-    if existing is not None:
+    original_total = totals(original).payable
+    credited_so_far = sum((totals(cn).payable for cn in existing_credits), start=ZERO)
+    remaining_creditable = original_total - credited_so_far
+    if remaining_creditable <= ZERO:
         raise AlreadyCreditedError("fakturaen er allerede kreditert")
 
     issue_date = today or utc_now().date()
     issued_at = now or utc_now()
+    is_partial_custom = lines is not None
+
+    if not is_partial_custom:
+        if existing_credits:
+            raise CreditExceedsInvoiceError(
+                f"faktura {original.document_number} er allerede delvis kreditert med "
+                f"{credited_so_far:.2f} kr; oppgi egne linjer for å kreditere restbeløpet på "
+                f"{remaining_creditable:.2f} kr"
+            )
+        credit_lines = [
+            SalesDocumentLine(
+                line_no=line.line_no,
+                description=line.description,
+                quantity=line.quantity,
+                unit_code=line.unit_code,
+                unit_price=line.unit_price,
+                discount_rate=line.discount_rate,
+                tax_code=line.tax_code,
+                tax_rate=line.tax_rate,
+                income_account_number=line.income_account_number,
+                net_amount=line.net_amount,
+                vat_amount=line.vat_amount,
+            )
+            for line in original.lines
+        ]
+        credit_doc_rate = original.document_discount_rate
+        credit_doc_amount = original.document_discount_amount
+    else:
+        if not lines:
+            raise InvalidLineError("kreditnotaen må ha minst en linje")
+        priced_on = original.delivery_date or original.issue_date or issue_date
+        credit_lines = await _build_lines(db, company, lines, priced_on=priced_on)
+        credit_doc_rate, credit_doc_amount = _validate_document_discount(
+            document_discount_rate if document_discount_rate is not None else ZERO,
+            document_discount_amount if document_discount_amount is not None else ZERO,
+            lines=credit_lines,
+        )
+
+    default_note = (
+        f"Credit note for invoice {original.document_number}"
+        if original.language == "en"
+        else f"Kreditering av faktura {original.document_number}"
+    )
 
     credit = SalesDocument(
         company_id=company.id,
@@ -930,53 +1132,66 @@ async def credit_note(
         currency_code=original.currency_code,
         buyer_reference=original.buyer_reference,
         order_reference=original.order_reference,
-        # No KID, and none assigned. A kreditnota is not paid — it reverses
-        # something that was — so a payment reference on it would invite the
-        # customer's bank to reconcile a payment against a reversal. The invoice
-        # it credits keeps its own.
         payment_reference_auto=False,
         reverse_charge=original.reverse_charge,
-        note=note or f"Kreditering av faktura {original.document_number}",
+        document_discount_rate=credit_doc_rate,
+        document_discount_amount=credit_doc_amount,
+        language=original.language,
+        note=note or default_note,
     )
-    # The same lines, at the same prices and rates. A credit note that recomputed
-    # them would use today's rate on a supply that was taxed at last year's.
-    credit.lines = [
-        SalesDocumentLine(
-            line_no=line.line_no,
-            description=line.description,
-            quantity=line.quantity,
-            unit_code=line.unit_code,
-            unit_price=line.unit_price,
-            discount_rate=line.discount_rate,
-            tax_code=line.tax_code,
-            tax_rate=line.tax_rate,
-            income_account_number=line.income_account_number,
-            net_amount=line.net_amount,
-            vat_amount=line.vat_amount,
+    credit.lines = credit_lines
+
+    credit_computed = totals(credit)
+    if credit_computed.payable <= ZERO:
+        raise InvalidLineError("kreditnotaen må ha et beløp større enn null")
+    if not original.seller_vat_registered and credit_computed.tax_total > ZERO:
+        raise InvalidLineError(
+            "selskapet var ikke mva-registrert på fakturaen og kan ikke kreditere merverdiavgift"
         )
-        for line in original.lines
-    ]
+    if credit_computed.payable > remaining_creditable:
+        raise CreditExceedsInvoiceError(
+            f"kreditnotaen ({credit_computed.payable:.2f} kr) overstiger gjenstående "
+            f"krediterbart beløp ({remaining_creditable:.2f} kr) på faktura "
+            f"{original.document_number}"
+        )
+
     db.add(credit)
     await db.flush()
 
-    # Always set in practice — a document only reaches "utstedt" through issue(),
-    # which posts a voucher — but the column is nullable, so the credit note is
-    # still produced rather than crashing if it somehow is not.
     if original.transaction_pk is not None:
-        reversal = await _reverse_voucher(
-            db,
-            company=company,
-            original_pk=original.transaction_pk,
-            on=issue_date,
-            created_by_user_id=user_id,
-        )
-        posting.post(reversal, now=issued_at)
-        db.add(reversal)
+        if not is_partial_custom:
+            voucher = await _reverse_voucher(
+                db,
+                company=company,
+                original_pk=original.transaction_pk,
+                on=issue_date,
+                created_by_user_id=user_id,
+            )
+        else:
+            financial_year = await ledger_service.ensure_financial_year(
+                db, company, issue_date.year, on=issue_date
+            )
+            journal = await _sales_journal(db, company)
+            # Ensure credit.party is attached for voucher creation without lazy-loading.
+            credit.party = original.party
+            voucher = await _build_voucher(
+                db,
+                company=company,
+                document=credit,
+                computed=credit_computed,
+                journal=journal,
+                voucher_no=await _voucher_number(db, journal, financial_year.year),
+                financial_year=financial_year.year,
+                created_by_user_id=user_id,
+                is_credit=True,
+            )
+        posting.post(voucher, now=issued_at)
+        db.add(voucher)
         await db.flush()
-        credit.transaction_pk = reversal.id
+        credit.transaction_pk = voucher.id
         credit.ehf_xml = ehf.render(credit, original)
         await _archive_pdf(
-            db, storage, company=company, document=credit, transaction=reversal, user_id=user_id
+            db, storage, company=company, document=credit, transaction=voucher, user_id=user_id
         )
     else:  # pragma: no cover - unreachable through the public API
         credit.ehf_xml = ehf.render(credit, original)

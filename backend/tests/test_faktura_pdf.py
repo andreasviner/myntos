@@ -347,3 +347,100 @@ def test_filename_names_the_document_type_and_number() -> None:
     credit = issued()
     credit.document_type = DocumentType.KREDITNOTA
     assert pdf.filename_for(credit) == "kreditnota-1.pdf"
+
+
+def test_english_invoice_and_credit_note_keep_norwegian_legal_markings() -> None:
+    """language='en' translates labels while keeping Norwegian § 5-1 legal disclosures."""
+    doc = issued(
+        language="en",
+        seller_in_foretaksregisteret=True,
+        reverse_charge=True,
+        lines=[make_line(unit_price="1000.00", discount_rate="0.10")],
+    )
+    raw = pdf.render(doc)
+    streams = content_streams(raw)
+
+    assert b"(INVOICE)" in streams
+    assert b"(Invoice no.)" in streams
+    assert b"(Issue date)" in streams
+    assert b"(Due date)" in streams
+    assert b"(Description)" in streams
+    assert b"(Qty)" in streams
+    assert b"(Unit price)" in streams
+    assert b"(Discount 10 %)" in streams
+    assert b"(Total due)" in streams
+    assert b"Account number " in streams
+    # Mandatory Norwegian legal markings stay intact.
+    assert b"Org.nr. 910000004 MVA" in streams
+    assert b"Foretaksregisteret" in streams
+    assert REVERSE_CHARGE_MARKING.encode("cp1252") in streams
+
+    credit = issued(language="en")
+    credit.document_type = DocumentType.KREDITNOTA
+    credit_streams = content_streams(pdf.render(credit))
+    assert b"(CREDIT NOTE)" in credit_streams
+    assert b"(Total credited)" in credit_streams
+    assert pdf.filename_for(doc) == "invoice-1.pdf"
+    assert pdf.filename_for(credit) == "credit-note-1.pdf"
+
+
+def test_document_discount_row_is_rendered_and_paginates_cleanly() -> None:
+    """Document-level discount prints above VAT breakdown in both languages."""
+    nb_doc = issued(
+        document_discount_rate=Decimal("0.10"),
+        lines=[make_line(1, unit_price="1000.00", tax_code="3")],
+    )
+    nb_streams = content_streams(pdf.render(nb_doc))
+    assert rb"Fakturarabatt \(10 %\)" in nb_streams
+    assert b"-100,00" in nb_streams
+    assert b"1 125,00" in nb_streams
+
+    en_doc = issued(
+        language="en",
+        document_discount_amount=Decimal("250.00"),
+        lines=[make_line(1, unit_price="1000.00", tax_code="3")],
+    )
+    en_streams = content_streams(pdf.render(en_doc))
+    assert b"Invoice discount" in en_streams
+    assert b"-250,00" in en_streams
+
+
+def test_embedded_company_logo_produces_valid_xref_and_stream_lengths() -> None:
+    """Embedding a JPEG XObject keeps every xref offset and stream length exact."""
+    from io import BytesIO
+
+    from PIL import Image
+
+    from myntos.domain.faktura.logo import LogoImage
+
+    buf = BytesIO()
+    Image.new("RGB", (180, 60), color=(24, 64, 128)).save(buf, format="JPEG", quality=85)
+    jpeg = buf.getvalue()
+    logo = LogoImage(jpeg_bytes=jpeg, width_px=180, height_px=60)
+
+    raw = pdf.render(issued(), logo=logo)
+    assert raw.startswith(b"%PDF-1.4")
+    assert raw.rstrip().endswith(b"%%EOF")
+    assert b"/Subtype /Image" in raw
+    assert b"/Filter /DCTDecode" in raw
+    assert b"/Im1 Do" in raw
+
+    # Verify every xref entry points at its exact object header.
+    startxref = int(raw.rsplit(b"startxref", maxsplit=1)[1].split(b"%%EOF")[0].strip())
+    assert raw[startxref : startxref + 4] == b"xref"
+    entries = XREF_ENTRY.findall(raw[startxref:])
+    assert entries[0][2] == b"f"
+    for number, (offset, _generation, kind) in enumerate(entries[1:], start=1):
+        assert kind == b"n"
+        assert raw[int(offset) :].startswith(b"%d 0 obj" % number), f"object {number}"
+    size = int(re.search(rb"/Size (\d+)", raw).group(1))  # type: ignore[union-attr]
+    assert size == len(entries)
+
+    # Verify both content streams and the JPEG XObject stream match their /Length.
+    for declared, stream in re.findall(
+        rb"/Length (\d+)[^\n]*>>\nstream\n(.*?)\nendstream", raw, re.DOTALL
+    ):
+        assert len(stream) == int(declared)
+
+    # Deterministic bytes across repeated renders.
+    assert pdf.render(issued(), logo=logo) == raw

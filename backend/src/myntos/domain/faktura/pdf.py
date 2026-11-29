@@ -11,6 +11,8 @@ layout in Helvetica, which is a few hundred lines of byte assembly, against a
 dependency that would have to be trusted with a legally required document and
 kept patched for the next decade. The base-14 fonts are guaranteed present in
 every conforming reader, so nothing is embedded and the output is a few kilobytes.
+An optional company logo is embedded as a pure-Python ``/DCTDecode`` Image
+XObject from a pre-normalised baseline RGB JPEG.
 
 Two details that are easy to get wrong:
 
@@ -30,12 +32,21 @@ from __future__ import annotations
 import unicodedata
 from dataclasses import dataclass, field
 from decimal import Decimal
+from typing import TYPE_CHECKING
 
 from myntos.domain.faktura.compliance import describe_markings
-from myntos.domain.faktura.models import DocumentType, SalesDocument, SalesDocumentLine
+from myntos.domain.faktura.models import (
+    DEFAULT_LANGUAGE,
+    DocumentType,
+    SalesDocument,
+    SalesDocumentLine,
+)
 from myntos.domain.faktura.totals import DocumentTotals, totals
 from myntos.domain.faktura.vat import VatCategory, percent
 from myntos.domain.ledger.posting import ZERO
+
+if TYPE_CHECKING:
+    from myntos.domain.faktura.logo import LogoImage
 
 # A4 in PostScript points.
 PAGE_WIDTH = 595
@@ -45,10 +56,14 @@ MARGIN = 48
 REGULAR = "F1"
 BOLD = "F2"
 
+# Max drawn logo box in the top-left header, in PostScript points.
+_LOGO_MAX_WIDTH = 132.0
+_LOGO_MAX_HEIGHT = 36.0
+
 # Helvetica advance widths, in 1/1000 em, for the printable ASCII range. Used to
 # right-align amounts and to truncate descriptions to their column. Helvetica-Bold
-# differs on letters but *not* on digits, space, comma or period — every character
-# a right-aligned amount is made of — so one table serves both.
+# differs on letters but *not* on digits, space, comma or period -- every character
+# a right-aligned amount is made of -- so one table serves both.
 # fmt: off
 # Laid out sixteen to a row so the index of a value is countable by eye; the
 # formatter would otherwise put each of the ninety-five on its own line.
@@ -61,16 +76,97 @@ _ASCII_WIDTHS = (
     556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584,
 )
 # Outside ASCII: the Norwegian letters, the accented ones a customer name may
-# carry, and the two dashes and the section sign that this system's own prose
-# uses. Every one of them exists in cp1252, so none reaches the transliteration
-# path in _encode().
+# carry, and the dashes and section sign that cp1252 encodes directly.
 _EXTRA_WIDTHS = {
     "æ": 889, "ø": 611, "å": 556, "Æ": 1000, "Ø": 778, "Å": 667,
     "é": 556, "è": 556, "ü": 556, "ä": 556, "ö": 556, "§": 556,
-    "–": 556, "—": 1000,  # noqa: RUF001  en dash, em dash
+    "\u2013": 556, "\u2014": 1000,
 }
 # fmt: on
 _FALLBACK_WIDTH = 556
+
+
+_LABELS: dict[str, dict[str, str]] = {
+    "nb": {
+        "invoice": "FAKTURA",
+        "credit_note": "KREDITNOTA",
+        "number": "Nr.",
+        "credit_number": "Nr.",
+        "draft": "utkast",
+        "issue_date": "Fakturadato",
+        "delivery_date": "Leveringsdato",
+        "due_date": "Forfall",
+        "page": "Side",
+        "page_sep": "av",
+        "bill_to": "Faktureres til",
+        "buyer_ref": "Deres referanse",
+        "order_ref": "Ordrenummer",
+        "delivery_place": "Leveringssted",
+        "col_desc": "Beskrivelse",
+        "col_qty": "Antall",
+        "col_unit": "Enhet",
+        "col_price": "Pris",
+        "col_vat": "Mva",
+        "col_amount": "Beløp NOK",
+        "line_discount": "Rabatt",
+        "basis": "Grunnlag",
+        "vat": "Merverdiavgift",
+        "subtotal_lines": "Sum linjer eks. mva",
+        "doc_discount": "Fakturarabatt",
+        "net_total": "Sum eks. mva",
+        "payable": "Å betale",
+        "credited": "Krediteres",
+        "currency_suffix": "kr",
+        "account": "Kontonummer",
+        "kid": "KID",
+        "due": "Forfall",
+        "reverse_charge_short": "OA",
+    },
+    "en": {
+        "invoice": "INVOICE",
+        "credit_note": "CREDIT NOTE",
+        "number": "Invoice no.",
+        "credit_number": "Credit note no.",
+        "draft": "draft",
+        "issue_date": "Issue date",
+        "delivery_date": "Delivery date",
+        "due_date": "Due date",
+        "page": "Page",
+        "page_sep": "of",
+        "bill_to": "Bill to",
+        "buyer_ref": "Your reference",
+        "order_ref": "Order number",
+        "delivery_place": "Delivery place",
+        "col_desc": "Description",
+        "col_qty": "Qty",
+        "col_unit": "Unit",
+        "col_price": "Unit price",
+        "col_vat": "VAT",
+        "col_amount": "Amount NOK",
+        "line_discount": "Discount",
+        "basis": "Taxable amount",
+        "vat": "VAT",
+        "subtotal_lines": "Subtotal excl. VAT",
+        "doc_discount": "Invoice discount",
+        "net_total": "Total excl. VAT",
+        "payable": "Total due",
+        "credited": "Total credited",
+        "currency_suffix": "NOK",
+        "account": "Account number",
+        "kid": "KID",
+        "due": "Due date",
+        "reverse_charge_short": "RC",
+    },
+}
+
+
+def _lang(document: SalesDocument) -> str:
+    language = getattr(document, "language", None) or DEFAULT_LANGUAGE
+    return language if language in _LABELS else DEFAULT_LANGUAGE
+
+
+def _labels(document: SalesDocument) -> dict[str, str]:
+    return _LABELS[_lang(document)]
 
 
 def _char_width(character: str) -> int:
@@ -98,8 +194,8 @@ def truncate(text: str, size: float, limit: float) -> str:
 def _split_token(token: str, size: float, limit: float) -> list[str]:
     """Break a single whitespace-free token that is wider than ``limit``.
 
-    Prefers breaking after a hyphen or slash — Norwegian cost-centre and project
-    references often carry no spaces — and falls back to a character cut so
+    Prefers breaking after a hyphen or slash -- Norwegian cost-centre and project
+    references often carry no spaces -- and falls back to a character cut so
     nothing is dropped or overruns its column.
     """
     chunks: list[str] = []
@@ -152,15 +248,7 @@ def wrap(text: str, size: float, limit: float) -> list[str]:
 
 
 # Letters that carry a stroke or a bar rather than a detachable accent. NFKD
-# does not decompose these — ``ł`` has no canonical "l plus combining stroke"
-# form — so decomposition alone leaves them to become "?". Polish, Croatian,
-# Vietnamese and Turkish names are ordinary on a Norwegian customer list, and a
-# question mark in the middle of somebody's name on a legal document is not an
-# acceptable answer.
-#
-# The per-entry noqa markers below are unavoidable: RUF001 flags characters that
-# look like ASCII and are not, which is the exact membership criterion for this
-# table. The rule is working; the finding is the point.
+# does not decompose these, so decomposition alone leaves them to become "?".
 _TRANSLITERATIONS = str.maketrans(
     {
         "ł": "l",
@@ -189,16 +277,7 @@ _TRANSLITERATIONS = str.maketrans(
 
 
 def _encode(text: str) -> bytes:
-    """Text as WinAnsi bytes, transliterating anything cp1252 cannot hold.
-
-    Three passes, in decreasing fidelity. Most text encodes directly. What does
-    not goes through NFKD, which turns ``ā`` into ``a`` plus a combining macron
-    that is then dropped. What survives *that* is looked up in
-    ``_TRANSLITERATIONS``, which covers the letters NFKD leaves alone. Only a
-    character in none of the three becomes ``?``.
-
-    Norwegian letters never reach any of it: æ, ø and å are in cp1252.
-    """
+    """Text as WinAnsi bytes, transliterating anything cp1252 cannot hold."""
     try:
         return text.encode("cp1252")
     except UnicodeEncodeError:
@@ -236,7 +315,7 @@ class _Page:
         )
 
     def right(self, x: float, y: float, value: str, *, size: float = 9, bold: bool = False) -> None:
-        """Draw ``value`` ending at ``x`` — the only way a column of amounts lines up."""
+        """Draw ``value`` ending at ``x`` so numeric columns align cleanly."""
         self.text(x - text_width(value, size), y, value, size=size, bold=bold)
 
     def line(
@@ -245,6 +324,13 @@ class _Page:
         self.operators.append(
             b"q %s G %s w %s %s m %s %s l S Q"
             % (_number(grey), _number(width), _number(x1), _number(y), _number(x2), _number(y))
+        )
+
+    def image(self, x: float, y: float, width: float, height: float, *, name: str = "Im1") -> None:
+        """Draw an XObject image with lower-left corner at ``(x, y)``."""
+        self.operators.append(
+            b"q %s 0 0 %s %s %s cm /%s Do Q"
+            % (_number(width), _number(height), _number(x), _number(y), name.encode("ascii"))
         )
 
     def render(self) -> bytes:
@@ -259,15 +345,22 @@ def _number(value: float) -> bytes:
     return (text or "0").encode("ascii")
 
 
-def _build_pdf(pages: list[_Page]) -> bytes:
-    """Assemble pages into a PDF file, with a correct cross-reference table.
+def _logo_box(logo: LogoImage) -> tuple[float, float]:
+    """Scale logo pixel dimensions to fit inside ``_LOGO_MAX_WIDTH x _LOGO_MAX_HEIGHT`` pt."""
+    scale = min(_LOGO_MAX_WIDTH / logo.width_px, _LOGO_MAX_HEIGHT / logo.height_px, 1.0)
+    return logo.width_px * scale, logo.height_px * scale
+
+
+def _build_pdf(pages: list[_Page], *, logo: LogoImage | None = None) -> bytes:
+    """Assemble pages (and optional logo Image XObject) into a PDF file.
 
     Object numbering is fixed: 1 catalog, 2 page tree, 3 and 4 the two fonts,
-    then a (page, contents) pair per page. Fixing it keeps the xref construction
-    a single pass instead of a fixup pass over placeholders.
+    optionally 5 for the logo Image XObject, then a (page, contents) pair per
+    page. Fixing it keeps xref construction a single pass.
     """
     objects: dict[int, bytes] = {}
-    page_ids = [5 + index * 2 for index in range(len(pages))]
+    first_page_id = 6 if logo is not None else 5
+    page_ids = [first_page_id + index * 2 for index in range(len(pages))]
 
     objects[1] = b"<< /Type /Catalog /Pages 2 0 R >>"
     kids = b" ".join(b"%d 0 R" % page_id for page_id in page_ids)
@@ -279,17 +372,28 @@ def _build_pdf(pages: list[_Page]) -> bytes:
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>"
     )
 
+    xobject_clause = b""
+    if logo is not None:
+        objects[5] = (
+            b"<< /Type /XObject /Subtype /Image /Width %d /Height %d "
+            b"/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode "
+            b"/Length %d >>\nstream\n%s\nendstream"
+            % (logo.width_px, logo.height_px, len(logo.jpeg_bytes), logo.jpeg_bytes)
+        )
+        xobject_clause = b" /XObject << /Im1 5 0 R >>"
+
     for index, page in enumerate(pages):
         page_id = page_ids[index]
         contents_id = page_id + 1
         objects[page_id] = (
             b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %d %d] "
-            b"/Resources << /Font << /%s 3 0 R /%s 4 0 R >> >> /Contents %d 0 R >>"
+            b"/Resources << /Font << /%s 3 0 R /%s 4 0 R >>%s >> /Contents %d 0 R >>"
             % (
                 PAGE_WIDTH,
                 PAGE_HEIGHT,
                 REGULAR.encode("ascii"),
                 BOLD.encode("ascii"),
+                xobject_clause,
                 contents_id,
             )
         )
@@ -319,16 +423,10 @@ def _build_pdf(pages: list[_Page]) -> bytes:
 
 
 def _kroner(amount: Decimal) -> str:
-    """``12345.6`` → ``12 345,60`` — Norwegian, and without a currency symbol.
-
-    The currency is stated once in the column heading rather than on every row;
-    repeating "kr" down a column is noise that also makes the digits harder to
-    scan.
-    """
+    """``12345.6`` -> ``12 345,60`` without repeating a currency symbol on every row."""
     quantized = amount.quantize(Decimal("0.01"))
-    # An ASCII hyphen, not the typographic U+2212 MINUS SIGN: cp1252 has no
-    # code point for the latter, so it would be transliterated on its way into
-    # the content stream and a negative amount would print as a positive one.
+    # An ASCII hyphen, not U+2212 MINUS SIGN: cp1252 has no code point for the
+    # latter, so it would be transliterated and a negative amount would break.
     sign = "-" if quantized < 0 else ""
     whole, _, fraction = f"{abs(quantized):.2f}".partition(".")
     grouped = ""
@@ -355,18 +453,32 @@ COLUMNS = {
 }
 
 
-def _header(page: _Page, document: SalesDocument, *, page_no: int, page_count: int) -> float:
-    """The seller block, the title block and the buyer block. Returns the next y."""
+def _header(
+    page: _Page,
+    document: SalesDocument,
+    *,
+    page_no: int,
+    page_count: int,
+    logo: LogoImage | None = None,
+) -> float:
+    """The seller block, optional logo, title block and buyer block. Returns the next y."""
+    labels = _labels(document)
     top = PAGE_HEIGHT - MARGIN
     right = PAGE_WIDTH - MARGIN
 
-    title = "KREDITNOTA" if document.is_credit_note else "FAKTURA"
-    page.text(MARGIN, top - 4, document.seller_name, size=15, bold=True)
+    title = labels["credit_note"] if document.is_credit_note else labels["invoice"]
     page.right(right, top - 4, title, size=15, bold=True)
 
-    # Annotated: the page geometry constants are ints, but text_width() and the
-    # half-point line spacings below make every later assignment a float.
-    y: float = top - 22
+    seller_top = float(top - 4)
+    if logo is not None:
+        draw_w, draw_h = _logo_box(logo)
+        page.image(MARGIN, top - draw_h, draw_w, draw_h)
+        seller_top = top - draw_h - 14
+
+    page.text(MARGIN, seller_top, document.seller_name, size=15, bold=True)
+
+    # Annotated: page geometry constants are ints, while text spacing yields floats.
+    y: float = seller_top - 18
     for value in (
         document.seller_address_line,
         " ".join(filter(None, (document.seller_postal_code, document.seller_city))),
@@ -376,6 +488,7 @@ def _header(page: _Page, document: SalesDocument, *, page_no: int, page_count: i
             y -= 11
 
     # § 5-1-2: the orgnr, with "MVA" after it when the seller is registered.
+    # Kept in Norwegian legal form regardless of document language.
     suffix = " MVA" if document.seller_vat_registered else ""
     page.text(MARGIN, y, f"Org.nr. {document.seller_orgnr}{suffix}", size=8.5)
     y -= 11
@@ -385,24 +498,25 @@ def _header(page: _Page, document: SalesDocument, *, page_no: int, page_count: i
             y -= 11
 
     # The title block, right-aligned against the seller block.
-    meta = [("Nr.", document.document_number or "utkast")]
+    number_label = labels["credit_number"] if document.is_credit_note else labels["number"]
+    meta = [(number_label, document.document_number or labels["draft"])]
     if document.issue_date is not None:
-        meta.append(("Fakturadato", document.issue_date.isoformat()))
+        meta.append((labels["issue_date"], document.issue_date.isoformat()))
     if document.delivery_date is not None:
-        meta.append(("Leveringsdato", document.delivery_date.isoformat()))
+        meta.append((labels["delivery_date"], document.delivery_date.isoformat()))
     if document.due_date is not None and not document.is_credit_note:
-        meta.append(("Forfall", document.due_date.isoformat()))
+        meta.append((labels["due_date"], document.due_date.isoformat()))
     if page_count > 1:
-        meta.append(("Side", f"{page_no} av {page_count}"))
+        meta.append((labels["page"], f"{page_no} {labels['page_sep']} {page_count}"))
 
     meta_y: float = top - 24
     for label, value in meta:
         page.right(right - 90, meta_y, label, size=8.5)
-        page.right(right, meta_y, value, size=8.5, bold=label == "Nr.")
+        page.right(right, meta_y, value, size=8.5, bold=label == number_label)
         meta_y -= 12
 
     y = min(y, meta_y) - 14
-    page.text(MARGIN, y, "Faktureres til", size=7.5)
+    page.text(MARGIN, y, labels["bill_to"], size=7.5)
     y -= 13
     buyer_y = y
     page.text(MARGIN, y, document.buyer_name, size=10, bold=True)
@@ -418,14 +532,12 @@ def _header(page: _Page, document: SalesDocument, *, page_no: int, page_count: i
 
     details = []
     if document.buyer_reference:
-        details.append(("Deres referanse", document.buyer_reference))
+        details.append((labels["buyer_ref"], document.buyer_reference))
     if document.order_reference:
-        details.append(("Ordrenummer", document.order_reference))
+        details.append((labels["order_ref"], document.order_reference))
     if document.delivery_place:
-        details.append(("Leveringssted", document.delivery_place))
-    # Top-aligned with the buyer block rather than computed upwards from its
-    # bottom: wrapped values grow downwards and push the line table with them,
-    # and can never climb up into the date block above.
+        details.append((labels["delivery_place"], document.delivery_place))
+    # Top-aligned with the buyer block so wrapped values grow downwards.
     detail_y = buyer_y
     for label, value in details:
         wrapped = wrap(value, 8.5, 130)
@@ -441,46 +553,74 @@ def _header(page: _Page, document: SalesDocument, *, page_no: int, page_count: i
     return min(y, detail_y) - 16
 
 
-def _table_head(page: _Page, y: float) -> float:
-    page.text(COLUMNS["description"], y, "Beskrivelse", size=7.5, bold=True)
-    page.right(COLUMNS["quantity"], y, "Antall", size=7.5, bold=True)
-    page.text(COLUMNS["unit"], y, "Enhet", size=7.5, bold=True)
-    page.right(COLUMNS["price"], y, "Pris", size=7.5, bold=True)
-    page.right(COLUMNS["vat"], y, "Mva", size=7.5, bold=True)
-    page.right(COLUMNS["amount"], y, "Beløp NOK", size=7.5, bold=True)
+def _table_head(page: _Page, document: SalesDocument, y: float) -> float:
+    labels = _labels(document)
+    page.text(COLUMNS["description"], y, labels["col_desc"], size=7.5, bold=True)
+    page.right(COLUMNS["quantity"], y, labels["col_qty"], size=7.5, bold=True)
+    page.text(COLUMNS["unit"], y, labels["col_unit"], size=7.5, bold=True)
+    page.right(COLUMNS["price"], y, labels["col_price"], size=7.5, bold=True)
+    page.right(COLUMNS["vat"], y, labels["col_vat"], size=7.5, bold=True)
+    page.right(COLUMNS["amount"], y, labels["col_amount"], size=7.5, bold=True)
     page.line(MARGIN, y - 5, PAGE_WIDTH - MARGIN)
     return y - 17
 
 
 def _foot(page: _Page, document: SalesDocument, computed: DocumentTotals, y: float) -> None:
-    """The § 5-1-5 breakdown, the totals, and how to pay."""
+    """The § 5-1-5 breakdown, optional document discount, totals, and payment line."""
+    labels = _labels(document)
+    lang = _lang(document)
     right = PAGE_WIDTH - MARGIN
     page.line(MARGIN, y + 10, right)
     y -= 2
 
     # § 5-1-5: avgiftspliktig, avgiftsfritt and unntatt omsetning each shown and
     # summed for itself, and each rate separately.
-    page.right(COLUMNS["price"], y, "Grunnlag", size=7.5)
-    page.right(right, y, "Merverdiavgift", size=7.5)
+    page.right(COLUMNS["price"], y, labels["basis"], size=7.5)
+    page.right(right, y, labels["vat"], size=7.5)
     y -= 13
     for subtotal in computed.subtotals:
-        page.text(MARGIN, y, _subtotal_label(subtotal.category, subtotal.percent), size=8.5)
+        page.text(
+            MARGIN, y, _subtotal_label(subtotal.category, subtotal.percent, lang=lang), size=8.5
+        )
         page.right(COLUMNS["price"], y, _kroner(subtotal.taxable_amount), size=8.5)
         page.right(right, y, _kroner(subtotal.tax_amount), size=8.5)
         y -= 12
 
     y -= 4
     page.line(MARGIN + 300, y + 8, right)
-    page.text(MARGIN + 300, y - 4, "Sum eks. mva", size=9)
-    page.right(right, y - 4, _kroner(computed.tax_exclusive), size=9)
-    page.text(MARGIN + 300, y - 18, "Merverdiavgift", size=9)
-    page.right(right, y - 18, _kroner(computed.tax_total), size=9)
-    page.line(MARGIN + 300, y - 24, right)
-    label = "Å betale" if not document.is_credit_note else "Krediteres"
-    page.text(MARGIN + 300, y - 38, label, size=11, bold=True)
-    page.right(right, y - 38, f"{_kroner(computed.payable)} kr", size=11, bold=True)
+    cursor_y = y - 4
+    if computed.allowance_total > ZERO:
+        page.text(MARGIN + 300, cursor_y, labels["subtotal_lines"], size=9)
+        page.right(right, cursor_y, _kroner(computed.line_total), size=9)
+        cursor_y -= 14
+        doc_rate = getattr(document, "document_discount_rate", None) or ZERO
+        discount_label = (
+            f"{labels['doc_discount']} ({percent(doc_rate)} %)"
+            if doc_rate > ZERO
+            else labels["doc_discount"]
+        )
+        page.text(MARGIN + 300, cursor_y, discount_label, size=9)
+        page.right(right, cursor_y, f"-{_kroner(computed.allowance_total)}", size=9)
+        cursor_y -= 14
 
-    y -= 62
+    page.text(MARGIN + 300, cursor_y, labels["net_total"], size=9)
+    page.right(right, cursor_y, _kroner(computed.tax_exclusive), size=9)
+    cursor_y -= 14
+    page.text(MARGIN + 300, cursor_y, labels["vat"], size=9)
+    page.right(right, cursor_y, _kroner(computed.tax_total), size=9)
+    page.line(MARGIN + 300, cursor_y - 6, right)
+    cursor_y -= 20
+    total_label = labels["payable"] if not document.is_credit_note else labels["credited"]
+    page.text(MARGIN + 300, cursor_y, total_label, size=11, bold=True)
+    page.right(
+        right,
+        cursor_y,
+        f"{_kroner(computed.payable)} {labels['currency_suffix']}",
+        size=11,
+        bold=True,
+    )
+
+    y = cursor_y - 24
     for reason in _exemption_reasons(computed):
         page.text(MARGIN, y, reason, size=7.5)
         y -= 10
@@ -498,11 +638,11 @@ def _foot(page: _Page, document: SalesDocument, computed: DocumentTotals, y: flo
         return
     payment = []
     if document.seller_bank_account:
-        payment.append(f"Kontonummer {document.seller_bank_account}")
+        payment.append(f"{labels['account']} {document.seller_bank_account}")
     if document.payment_reference:
-        payment.append(f"KID {document.payment_reference}")
+        payment.append(f"{labels['kid']} {document.payment_reference}")
     if document.due_date is not None:
-        payment.append(f"Forfall {document.due_date.isoformat()}")
+        payment.append(f"{labels['due']} {document.due_date.isoformat()}")
     if payment:
         y -= 6
         page.text(MARGIN, y, "   ".join(payment), size=9, bold=True)
@@ -514,7 +654,18 @@ def _note_lines(document: SalesDocument) -> list[str]:
     return wrap(document.note, 8.5, PAGE_WIDTH - 2 * MARGIN)
 
 
-def _subtotal_label(category: VatCategory, rate_percent: Decimal) -> str:
+def _subtotal_label(category: VatCategory, rate_percent: Decimal, *, lang: str = "nb") -> str:
+    if lang == "en":
+        if category is VatCategory.STANDARD:
+            return f"Standard VAT, {rate_percent} %"
+        return {
+            VatCategory.ZERO_RATED: "Zero-rated (0 %)",
+            VatCategory.EXEMPT: "VAT exempt",
+            VatCategory.EXPORT: "Export (0 %)",
+            VatCategory.REVERSE_CHARGE: "Reverse charge",
+            VatCategory.OUT_OF_SCOPE: "Outside VAT scope",
+            VatCategory.EEA_SUPPLY: "Intra-EEA supply",
+        }[category]
     if category is VatCategory.STANDARD:
         return f"Avgiftspliktig omsetning, {rate_percent} %"
     return {
@@ -536,14 +687,13 @@ def _exemption_reasons(computed: DocumentTotals) -> list[str]:
     return seen
 
 
-# How much vertical room the foot needs. Lines stop above it and continue on a
-# new page rather than being drawn over the totals. The base height already
-# budgets for one note line; further wrapped lines lift the foot so the payment
-# line underneath cannot be pushed into the bottom margin.
 def _foot_height(document: SalesDocument, computed: DocumentTotals) -> float:
+    """How much vertical room the foot needs so lines never collide with totals."""
     extra_note_lines = max(0, len(_note_lines(document)) - 1)
+    discount_rows = 28 if computed.allowance_total > ZERO else 0
     return (
         150
+        + discount_rows
         + 12 * len(computed.subtotals)
         + 10 * len(_exemption_reasons(computed))
         + 11 * extra_note_lines
@@ -555,20 +705,14 @@ def _row_height(line: SalesDocumentLine) -> float:
     return 14 + (10 if line.discount_rate > ZERO else 0)
 
 
-def _paginate(document: SalesDocument, computed: DocumentTotals) -> list[list[SalesDocumentLine]]:
-    """Split the lines across pages.
-
-    Done as its own pass because the page *count* has to be known before the
-    first header is drawn — a header that said "Side 1 av 1" and was later
-    corrected would mean either rendering twice or editing operators after the
-    fact, and editing them means matching on their bytes.
-
-    The last page has to hold the foot as well, so the final chunk is measured
-    against a higher floor. A page break can therefore happen even when the
-    remaining lines would have fitted the page but not the totals under them.
-    """
+def _paginate(
+    document: SalesDocument, computed: DocumentTotals, *, logo: LogoImage | None = None
+) -> list[list[SalesDocumentLine]]:
+    """Split lines across pages so total page count is known before drawing page 1."""
     probe = _Page()
-    start = _table_head(probe, _header(probe, document, page_no=1, page_count=2))
+    start = _table_head(
+        probe, document, _header(probe, document, page_no=1, page_count=2, logo=logo)
+    )
     foot_height = _foot_height(document, computed)
     line_floor = MARGIN + 24
     foot_floor = MARGIN + foot_height
@@ -579,8 +723,6 @@ def _paginate(document: SalesDocument, computed: DocumentTotals) -> list[list[Sa
     while remaining:
         line = remaining[0]
         height = _row_height(line)
-        # The floor is the taller one only when this is the last line left,
-        # since only then does the foot land on this page.
         floor = foot_floor if len(remaining) == 1 else line_floor
         if y - height < floor and pages[-1]:
             pages.append([])
@@ -590,29 +732,31 @@ def _paginate(document: SalesDocument, computed: DocumentTotals) -> list[list[Sa
         remaining.pop(0)
         y -= height
 
-    # An empty document still gets one page, and a full last page still needs
-    # somewhere to put the totals.
     if y - foot_height < MARGIN and pages[-1]:
         pages.append([])
     return pages
 
 
-def render(document: SalesDocument) -> bytes:
-    """``document`` as PDF bytes.
+def render(document: SalesDocument, *, logo: LogoImage | None = None) -> bytes:
+    """``document`` as PDF bytes, optionally with an embedded company logo.
 
-    Works on a draft as well as an issued document — a draft simply prints
-    "utkast" where the number goes, which is what makes a preview possible before
-    anything is numbered or posted.
+    Works on a draft as well as an issued document: a draft simply prints
+    "utkast" (or "draft" in English) where the number goes.
     """
     computed = totals(document)
-    chunks = _paginate(document, computed)
+    labels = _labels(document)
+    chunks = _paginate(document, computed, logo=logo)
     foot_height = _foot_height(document, computed)
     pages: list[_Page] = []
 
     for index, chunk in enumerate(chunks):
         page = _Page()
         pages.append(page)
-        y = _table_head(page, _header(page, document, page_no=index + 1, page_count=len(chunks)))
+        y = _table_head(
+            page,
+            document,
+            _header(page, document, page_no=index + 1, page_count=len(chunks), logo=logo),
+        )
         for line in chunk:
             description = truncate(line.description, 9, COLUMNS["quantity"] - MARGIN - 34)
             page.text(COLUMNS["description"], y, description, size=9)
@@ -626,29 +770,27 @@ def render(document: SalesDocument) -> bytes:
                 page.text(
                     COLUMNS["description"] + 8,
                     y + 3,
-                    f"Rabatt {percent(line.discount_rate)} %",
+                    f"{labels['line_discount']} {percent(line.discount_rate)} %",
                     size=7.5,
                 )
                 y -= 10
         if index == len(chunks) - 1:
             _foot(page, document, computed, min(y, MARGIN + foot_height))
 
-    return _build_pdf(pages)
+    return _build_pdf(pages, logo=logo)
 
 
 def _vat_label(document: SalesDocument, rate: Decimal) -> str:
-    """The rate as it appears in the line's Mva column.
-
-    "OA" for omvendt avgiftsplikt: the column has room for two characters, and
-    the full marking is printed under the seller block where § 5-1-1 nr. 7 wants
-    it anyway.
-    """
+    """The rate as it appears in the line's VAT column."""
     if document.reverse_charge:
-        return "OA"
+        return _labels(document)["reverse_charge_short"]
     return f"{percent(rate)} %"
 
 
 def filename_for(document: SalesDocument) -> str:
     """What the archived and downloaded file is called."""
+    if _lang(document) == "en":
+        kind = "credit-note" if document.document_type is DocumentType.KREDITNOTA else "invoice"
+        return f"{kind}-{document.document_number or 'draft'}.pdf"
     kind = "kreditnota" if document.document_type is DocumentType.KREDITNOTA else "faktura"
     return f"{kind}-{document.document_number or 'utkast'}.pdf"

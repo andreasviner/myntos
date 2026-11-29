@@ -1,0 +1,590 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+---
+
+<BaseLayout
+  title="Produktregister | Myntos"
+  description="Registrer varer og tjenester med fast pris, enhet, mva-kode og salgskonto for raskere fakturering."
+  width="wide"
+>
+  <header class="page-head">
+    <div>
+      <p class="eyebrow" id="company-name">Produktregister</p>
+      <h1>Varer og tjenester</h1>
+    </div>
+    <div class="head-actions">
+      <a class="btn btn-ghost" href="/faktura/">Til faktura</a>
+    </div>
+  </header>
+
+  <p class="lead">
+    Legg inn varer og tjenester du fakturerer ofte. Når du velger et produkt på en fakturalinje,
+    fylles beskrivelse, enhet, pris eks. mva, mva-kode og salgskonto inn automatisk.
+  </p>
+
+  <p class="status" id="page-status" hidden></p>
+  <div class="empty" id="loading">Henter …</div>
+
+  <div class="split" id="content" hidden>
+    <div class="card form-card" id="form-card">
+      <h2 class="card-title" id="form-title">Nytt produkt</h2>
+      <p class="status" id="form-status" hidden></p>
+      <form id="product-form">
+        <div class="field-row">
+          <label class="field">
+            <span>Produktnr. <span class="muted">(valgfritt)</span></span>
+            <input type="text" name="product_number" maxlength="64" placeholder="Auto (1001 …)" />
+          </label>
+          <label class="field">
+            <span>Enhet</span>
+            <select name="unit" id="product-unit"></select>
+          </label>
+        </div>
+
+        <label class="field">
+          <span>Navn</span>
+          <input type="text" name="name" required maxlength="255" placeholder="F.eks. Konsulenttime" />
+        </label>
+
+        <label class="field">
+          <span>Beskrivelse <span class="muted">(valgfritt)</span></span>
+          <textarea name="description" rows="2" maxlength="2000" placeholder="Kort forklaring som tas med på fakturalinjen"></textarea>
+        </label>
+
+        <div class="field-row">
+          <label class="field">
+            <span>Pris eks. mva (kr)</span>
+            <input type="text" name="unit_price" inputmode="decimal" required placeholder="1250,00" />
+          </label>
+          <label class="field">
+            <span>Kostpris eks. mva <span class="muted">(valgfritt)</span></span>
+            <input type="text" name="cost_price" inputmode="decimal" placeholder="0,00" />
+          </label>
+        </div>
+
+        <div class="field-row">
+          <label class="field">
+            <span>Mva-kode</span>
+            <select name="tax_code" id="product-tax"></select>
+          </label>
+          <label class="field">
+            <span>Salgskonto</span>
+            <input type="text" name="sales_account_number" maxlength="32" value="3000" placeholder="3000" />
+          </label>
+        </div>
+
+        <label class="check-field" id="active-row" hidden>
+          <input type="checkbox" name="active" checked />
+          <span>Aktivt produkt (synlig i fakturaskjemaet)</span>
+        </label>
+
+        <div class="form-actions">
+          <button class="btn btn-primary" type="submit" id="product-submit">Lagre produkt</button>
+          <button class="btn btn-ghost" type="button" id="product-cancel" hidden>Avbryt</button>
+        </div>
+      </form>
+      <p class="card-hint numbering">
+        Endringer eller sletting i produktregisteret påvirker aldri allerede utstedte fakturaer.
+      </p>
+    </div>
+
+    <div class="card readonly-note" id="readonly" hidden>
+      <h2 class="card-title">Du har lesetilgang</h2>
+      <p class="card-hint">Rollen din lar deg se produktregisteret, men ikke endre det.</p>
+    </div>
+
+    <div>
+      <div class="card">
+        <div class="filter-bar">
+          <input
+            type="search"
+            id="search-input"
+            class="search-input"
+            placeholder="Søk etter nr., navn eller beskrivelse …"
+            aria-label="Søk i produkter"
+          />
+          <label class="check-inline">
+            <input type="checkbox" id="show-inactive" />
+            <span>Vis deaktiverte</span>
+          </label>
+        </div>
+
+        <div class="table-scroll">
+          <table class="data" id="products-table">
+            <thead>
+              <tr>
+                <th>Nr.</th>
+                <th>Produkt</th>
+                <th>Enhet</th>
+                <th class="num">Pris eks. mva</th>
+                <th class="num">Dekning</th>
+                <th>Mva / konto</th>
+                <th>Status</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="products-body"></tbody>
+          </table>
+        </div>
+        <p class="empty" id="products-empty" hidden>
+          Ingen produkter funnet. Legg til ditt første produkt i skjemaet til venstre.
+        </p>
+      </div>
+    </div>
+  </div>
+</BaseLayout>
+
+<style>
+  .page-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-bottom: 1rem;
+  }
+  .page-head h1 {
+    margin: 0;
+    font-size: clamp(1.6rem, 1.2rem + 1.6vw, 2.2rem);
+  }
+  .head-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.6rem;
+  }
+  .eyebrow {
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: var(--muted);
+    margin: 0 0 0.4rem;
+  }
+  .split {
+    display: grid;
+    gap: 1.5rem;
+    align-items: start;
+    grid-template-columns: minmax(19rem, 23rem) minmax(0, 1fr);
+    margin-top: 1.5rem;
+  }
+  @media (max-width: 62rem) {
+    .split {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  .check-field {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin: 0.75rem 0 1rem;
+    font-size: 0.92rem;
+    cursor: pointer;
+  }
+  .form-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+    margin-top: 1rem;
+  }
+  .numbering {
+    margin-top: 1rem;
+  }
+  .filter-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    margin-bottom: 1rem;
+  }
+  .search-input {
+    flex: 1 1 14rem;
+    min-width: 12rem;
+  }
+  .check-inline {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    font-size: 0.9rem;
+    color: var(--muted);
+    cursor: pointer;
+  }
+  .num {
+    text-align: right;
+  }
+
+  /* Genererte rader må styles med :global for å unngå Astro-scope-mangel. */
+  #products-table :global(.prod-name) {
+    font-weight: 600;
+  }
+  #products-table :global(.prod-desc) {
+    display: block;
+    font-size: 0.84rem;
+    color: var(--muted);
+    margin-top: 0.15rem;
+  }
+  #products-table :global(.prod-inactive) {
+    opacity: 0.65;
+  }
+  #products-table :global(.prod-actions) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    justify-content: flex-end;
+  }
+  #products-table :global(.badge-inactive) {
+    background: var(--surface-alt);
+    color: var(--muted);
+  }
+</style>
+
+<script>
+  import {
+    ApiError,
+    createProduct,
+    deleteProduct,
+    getFakturaCatalogue,
+    listProducts,
+    updateProduct,
+    type Company,
+    type FakturaCatalogue,
+    type Product,
+  } from '../lib/api';
+  import { normaliseAmount } from '../lib/amount';
+  import { currentCompany, loadCompanies } from '../lib/company';
+  import { el, setStatus, show } from '../lib/dom';
+  import { kroner } from '../lib/format';
+  import { PRODUCT_UNITS, filterProducts, productMargin } from '../lib/produkter';
+  import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
+
+  const pageStatus = el<HTMLParagraphElement>('#page-status');
+  const formStatus = el<HTMLParagraphElement>('#form-status');
+  const formTitle = el<HTMLHeadingElement>('#form-title');
+  const form = el<HTMLFormElement>('#product-form');
+  const submitBtn = el<HTMLButtonElement>('#product-submit');
+  const cancelBtn = el<HTMLButtonElement>('#product-cancel');
+  const activeRow = el<HTMLLabelElement>('#active-row');
+  const unitSelect = el<HTMLSelectElement>('#product-unit');
+  const taxSelect = el<HTMLSelectElement>('#product-tax');
+  const searchInput = el<HTMLInputElement>('#search-input');
+  const showInactiveBox = el<HTMLInputElement>('#show-inactive');
+  const tbody = el<HTMLTableSectionElement>('#products-body');
+  const emptyNotice = el<HTMLParagraphElement>('#products-empty');
+
+  let company: Company;
+  let catalogue: FakturaCatalogue;
+  let mayWrite = false;
+  let allProducts: Product[] = [];
+  let editingId: number | null = null;
+
+  function formInput(name: string): HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement {
+    const control = form.elements.namedItem(name);
+    if (
+      control instanceof HTMLInputElement ||
+      control instanceof HTMLTextAreaElement ||
+      control instanceof HTMLSelectElement
+    ) {
+      return control;
+    }
+    throw new Error(`Mangler felt ${name}`);
+  }
+
+  function populateSelects(): void {
+    unitSelect.replaceChildren();
+    for (const unit of PRODUCT_UNITS) {
+      const opt = document.createElement('option');
+      opt.value = unit.value;
+      opt.textContent = unit.label;
+      unitSelect.append(opt);
+    }
+
+    taxSelect.replaceChildren();
+    for (const option of catalogue.tax_options) {
+      const opt = document.createElement('option');
+      opt.value = option.tax_code;
+      opt.textContent = `${option.tax_code} - ${option.label}`;
+      taxSelect.append(opt);
+    }
+
+    const defaultCode = company.vat_registered ? '3' : '0';
+    taxSelect.value = defaultCode;
+    syncDefaultSalesAccount();
+  }
+
+  function syncDefaultSalesAccount(): void {
+    const selected = catalogue.tax_options.find((o) => o.tax_code === taxSelect.value);
+    if (selected && editingId === null) {
+      formInput('sales_account_number').value = selected.income_account;
+    }
+  }
+
+  taxSelect.addEventListener('change', syncDefaultSalesAccount);
+
+  function resetForm(): void {
+    editingId = null;
+    form.reset();
+    formTitle.textContent = 'Nytt produkt';
+    submitBtn.textContent = 'Lagre produkt';
+    cancelBtn.hidden = true;
+    activeRow.hidden = true;
+    taxSelect.value = company.vat_registered ? '3' : '0';
+    syncDefaultSalesAccount();
+    setStatus(formStatus, '');
+  }
+
+  function startEdit(product: Product): void {
+    editingId = product.id;
+    formTitle.textContent = `Rediger produkt ${product.product_number}`;
+    submitBtn.textContent = 'Oppdater produkt';
+    cancelBtn.hidden = false;
+    activeRow.hidden = false;
+
+    formInput('product_number').value = product.product_number;
+    formInput('name').value = product.name;
+    formInput('description').value = product.description ?? '';
+    if (!Array.from(unitSelect.options).some((opt) => opt.value === product.unit)) {
+      const custom = document.createElement('option');
+      custom.value = product.unit;
+      custom.textContent = product.unit;
+      unitSelect.append(custom);
+    }
+    unitSelect.value = product.unit;
+    formInput('unit_price').value = product.unit_price.replace('.', ',');
+    formInput('cost_price').value = product.cost_price ? product.cost_price.replace('.', ',') : '';
+    taxSelect.value = product.tax_code;
+    formInput('sales_account_number').value = product.sales_account_number;
+    const activeInput = formInput('active');
+    if (activeInput instanceof HTMLInputElement) {
+      activeInput.checked = product.active;
+    }
+    setStatus(formStatus, '');
+    form.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+
+  cancelBtn.addEventListener('click', resetForm);
+
+  function renderTable(): void {
+    const visible = filterProducts(allProducts, searchInput.value, showInactiveBox.checked);
+    tbody.replaceChildren();
+
+    for (const product of visible) {
+      const row = document.createElement('tr');
+      if (!product.active) row.className = 'prod-inactive';
+
+      const numCell = document.createElement('td');
+      numCell.textContent = product.product_number;
+
+      const nameCell = document.createElement('td');
+      const nameSpan = document.createElement('span');
+      nameSpan.className = 'prod-name';
+      nameSpan.textContent = product.name;
+      nameCell.append(nameSpan);
+      if (product.description) {
+        const desc = document.createElement('span');
+        desc.className = 'prod-desc';
+        desc.textContent = product.description;
+        nameCell.append(desc);
+      }
+
+      const unitCell = document.createElement('td');
+      unitCell.textContent = product.unit;
+
+      const priceCell = document.createElement('td');
+      priceCell.className = 'num';
+      priceCell.textContent = kroner(product.unit_price);
+
+      const marginCell = document.createElement('td');
+      marginCell.className = 'num';
+      const margin = productMargin(product.unit_price, product.cost_price);
+      if (margin === null) {
+        marginCell.textContent = '-';
+      } else {
+        const pct = margin.marginPercent !== null ? ` (${String(margin.marginPercent).replace('.', ',')} %)` : '';
+        marginCell.textContent = `${kroner(margin.marginNok.toFixed(2))}${pct}`;
+      }
+
+      const taxCell = document.createElement('td');
+      const taxOpt = catalogue.tax_options.find((o) => o.tax_code === product.tax_code);
+      const rateText = taxOpt ? `${Number(taxOpt.rate_percent)} %` : product.tax_code;
+      taxCell.textContent = `${rateText} / ${product.sales_account_number}`;
+
+      const statusCell = document.createElement('td');
+      const badge = document.createElement('span');
+      badge.className = product.active ? 'badge' : 'badge badge-inactive';
+      badge.textContent = product.active ? 'Aktiv' : 'Deaktivert';
+      statusCell.append(badge);
+
+      const actionCell = document.createElement('td');
+      if (mayWrite) {
+        const wrap = document.createElement('div');
+        wrap.className = 'prod-actions';
+
+        const editBtn = document.createElement('button');
+        editBtn.type = 'button';
+        editBtn.className = 'btn-link';
+        editBtn.textContent = 'Rediger';
+        editBtn.addEventListener('click', () => startEdit(product));
+
+        const toggleBtn = document.createElement('button');
+        toggleBtn.type = 'button';
+        toggleBtn.className = 'btn-link';
+        toggleBtn.textContent = product.active ? 'Deaktiver' : 'Aktiver';
+        toggleBtn.addEventListener('click', () => {
+          void toggleActive(product);
+        });
+
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'btn-link';
+        delBtn.textContent = 'Slett';
+        delBtn.addEventListener('click', () => {
+          void removeProduct(product);
+        });
+
+        wrap.append(editBtn, toggleBtn, delBtn);
+        actionCell.append(wrap);
+      }
+
+      row.append(numCell, nameCell, unitCell, priceCell, marginCell, taxCell, statusCell, actionCell);
+      tbody.append(row);
+    }
+
+    show(emptyNotice, visible.length === 0);
+  }
+
+  async function refresh(): Promise<void> {
+    allProducts = await listProducts(company.id);
+    renderTable();
+  }
+
+  async function toggleActive(product: Product): Promise<void> {
+    try {
+      await updateProduct(company.id, product.id, { active: !product.active });
+      await refresh();
+    } catch (error: unknown) {
+      setStatus(pageStatus, error instanceof ApiError ? error.message : 'Kunne ikke oppdatere produktet.');
+    }
+  }
+
+  async function removeProduct(product: Product): Promise<void> {
+    if (!window.confirm(`Slette produktet «${product.name}» (${product.product_number})?`)) return;
+    try {
+      await deleteProduct(company.id, product.id);
+      if (editingId === product.id) resetForm();
+      await refresh();
+    } catch (error: unknown) {
+      setStatus(pageStatus, error instanceof ApiError ? error.message : 'Kunne ikke slette produktet.');
+    }
+  }
+
+  searchInput.addEventListener('input', renderTable);
+  showInactiveBox.addEventListener('change', renderTable);
+
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    setStatus(formStatus, '');
+    const data = new FormData(form);
+    const name = String(data.get('name') ?? '').trim();
+    const rawPrice = String(data.get('unit_price') ?? '').trim();
+    const parsedPrice = normaliseAmount(rawPrice);
+    if (parsedPrice === null || parsedPrice.startsWith('-')) {
+      setStatus(formStatus, 'Skriv en gyldig enhetspris eks. mva (for eksempel 1250,00).');
+      return;
+    }
+    const rawCost = String(data.get('cost_price') ?? '').trim();
+    let parsedCost: string | null = null;
+    if (rawCost !== '') {
+      parsedCost = normaliseAmount(rawCost);
+      if (parsedCost === null || parsedCost.startsWith('-')) {
+        setStatus(formStatus, 'Skriv en gyldig kostpris eller la feltet stå tomt.');
+        return;
+      }
+    }
+
+    const rawNumber = String(data.get('product_number') ?? '').trim();
+    const rawDesc = String(data.get('description') ?? '').trim();
+    const rawAccount = String(data.get('sales_account_number') ?? '').trim();
+    const unit = String(data.get('unit') ?? 'stk').trim();
+    const taxCode = String(data.get('tax_code') ?? '3').trim();
+    const activeInput = formInput('active');
+    const active = activeInput instanceof HTMLInputElement ? activeInput.checked : true;
+
+    submitBtn.disabled = true;
+    const action =
+      editingId === null
+        ? createProduct(company.id, {
+            product_number: rawNumber || null,
+            name,
+            description: rawDesc || null,
+            unit,
+            unit_price: parsedPrice,
+            cost_price: parsedCost,
+            tax_code: taxCode,
+            sales_account_number: rawAccount || null,
+          })
+        : updateProduct(company.id, editingId, {
+            product_number: rawNumber || undefined,
+            name,
+            description: rawDesc || null,
+            unit,
+            unit_price: parsedPrice,
+            cost_price: parsedCost,
+            tax_code: taxCode,
+            sales_account_number: rawAccount || undefined,
+            active,
+          });
+
+    void action
+      .then(async (saved) => {
+        const wasEdit = editingId !== null;
+        resetForm();
+        setStatus(
+          formStatus,
+          wasEdit
+            ? `Oppdaterte ${saved.name} (${saved.product_number}).`
+            : `${saved.name} er lagret som produkt nr. ${saved.product_number}.`,
+          'ok',
+        );
+        await refresh();
+      })
+      .catch((error: unknown) => {
+        setStatus(formStatus, error instanceof ApiError ? error.message : 'Kunne ikke lagre produktet.');
+      })
+      .finally(() => {
+        submitBtn.disabled = false;
+      });
+  });
+
+  void loadSession().then(async (session) => {
+    if (session === null) {
+      redirectToLogin();
+      return;
+    }
+    try {
+      const companies = await loadCompanies();
+      if (companies.length === 0) {
+        window.location.href = '/';
+        return;
+      }
+      const current = currentCompany(companies);
+      if (current === undefined) return;
+      company = current;
+
+      el('#company-name').textContent = company.name;
+      mayWrite = canInCompany(company, 'ledger:write');
+      show(el('#form-card'), mayWrite);
+      show(el('#readonly'), !mayWrite);
+
+      catalogue = await getFakturaCatalogue();
+      populateSelects();
+      await refresh();
+
+      el('#loading').hidden = true;
+      el('#content').hidden = false;
+    } catch (error: unknown) {
+      el('#loading').hidden = true;
+      setStatus(pageStatus, error instanceof ApiError ? error.message : 'Kunne ikke hente produkter.');
+    }
+  });
+</script>

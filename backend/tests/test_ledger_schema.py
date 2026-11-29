@@ -44,6 +44,7 @@ from myntos.domain.ledger import models  # noqa: F401
 from myntos.domain.leverandor import models as leverandor_models  # noqa: F401
 from myntos.domain.mva import models as mva_models  # noqa: F401
 from myntos.domain.periodisering import models as periodisering_models  # noqa: F401
+from myntos.domain.produkter import models as produkter_models  # noqa: F401
 from myntos.domain.server_errors import models as server_error_models  # noqa: F401
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
@@ -895,4 +896,53 @@ def test_the_ki_nok_value_migration_backfills_known_plans_and_refuses_to_guess_s
             sa.text("SELECT cost_nok FROM ki_chat_message WHERE id = 1")
         ).scalar()
         assert Decimal(str(msg_cost)) == Decimal("0.000000")
+    engine.dispose()
+
+
+def test_invoicing_suite_v2_migration_roundtrips_upgrade_and_downgrade() -> None:
+    """Migration ``d8a3f5c21e70`` upgrades and downgrades cleanly on SQLite."""
+    engine = sa.create_engine("sqlite://")
+    with engine.begin() as connection:
+        config = Config(str(BACKEND_ROOT / "alembic.ini"))
+        config.set_main_option("script_location", str(BACKEND_ROOT / "migrations"))
+        script = ScriptDirectory.from_config(config)
+        context = MigrationContext.configure(connection, opts={"target_metadata": Base.metadata})
+        revisions = list(reversed(list(script.walk_revisions())))
+        target = next(item for item in revisions if item.revision == "d8a3f5c21e70")
+
+        with Operations.context(context):
+            for revision in revisions:
+                revision.module.upgrade()
+                if revision is target:
+                    break
+
+        upgraded = _reflect(connection)
+        assert "product" in upgraded
+        assert "recurring_invoice" in upgraded
+        assert {"logo_storage_key", "logo_content_type"} <= upgraded["company"]["columns"]
+        assert "invoice_language" in upgraded["party"]["columns"]
+        assert {
+            "document_discount_rate",
+            "document_discount_amount",
+            "language",
+        } <= upgraded["sales_document"]["columns"]
+
+        with Operations.context(context):
+            target.module.downgrade()
+
+        downgraded = _reflect(connection)
+        assert "product" not in downgraded
+        assert "recurring_invoice" not in downgraded
+        assert "logo_storage_key" not in downgraded["company"]["columns"]
+        assert "invoice_language" not in downgraded["party"]["columns"]
+        assert "document_discount_rate" not in downgraded["sales_document"]["columns"]
+        assert "language" not in downgraded["sales_document"]["columns"]
+
+        with Operations.context(context):
+            target.module.upgrade()
+
+        reupgraded = _reflect(connection)
+        assert reupgraded["sales_document"] == upgraded["sales_document"]
+        assert reupgraded["product"] == upgraded["product"]
+        assert reupgraded["recurring_invoice"] == upgraded["recurring_invoice"]
     engine.dispose()

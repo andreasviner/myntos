@@ -213,16 +213,23 @@ with one computation instead of two that could disagree.
 - **§ 5-2-2**: issue *snarest mulig og senest en måned etter levering*. Past the
   deadline this system **warns** and issues anyway: the document is late either
   way, and refusing would leave the sale undocumented, which is the worse breach.
-- **§ 5-2-7**: a sales document being replaced is reversed by a **kreditnota**.
-  There is therefore no edit and no delete path for an issued document. The
-  credit note is issued immediately (never a draft), copies the original's lines
-  at the original's rates, and its ledger side goes through the ledger's own
-  `posting.build_reversal` so `reverses_transaction_pk` is set and the correction
-  is legible to SAF-T and to an auditor.
-
-Crediting is **all-or-nothing**. Partial credit notes are not implemented; a
-partial correction would need its own lines, and pretending a full reversal
-covers it would leave the paper and the ledger disagreeing.
+- **§ 5-2-7**: a sales document being replaced or adjusted is corrected by a
+  **kreditnota**. There is therefore no edit and no delete path for an issued
+  document. The credit note is issued immediately (never a draft) and carries a
+  `BillingReference` back to the original invoice:
+  - **Full kreditnota (1-click default):** when no custom lines are supplied and
+    no credit note has been issued for the invoice yet, copies the original's
+    lines and document discount at the original's rates and reverses through
+    `posting.build_reversal` (`reverses_transaction_pk` set).
+  - **Partial kreditnota (`delkreditnota`):** custom `lines` (subset of lines,
+    smaller quantities, or reduced prices, with optional document discount) post
+    a mirrored `SALG` voucher debiting revenue and output VAT and crediting
+    account `1500` (`settles_document_pk` linked via `credits_document_pk`).
+    Multiple partial credit notes are permitted against one invoice as long as
+    the cumulative credited gross total never exceeds the original invoice's
+    payable total (`remaining_creditable`). `payments.settlements()` deducts
+    issued credit notes from open receivables automatically and transitions the
+    invoice to `kreditert` once credited in full.
 
 ## EHF / Peppol BIS Billing 3.0
 
@@ -298,8 +305,12 @@ way, against vendored schemas with the official examples as a control
 ([saf-t.md](saf-t.md#what-myntos-does-built-2026-10-09), **Tests**).
 
 Shapes covered: every rate and zero category on one invoice, zero-rated alone,
-fractional quantities with a four-decimal price and a discount, reverse charge,
-a kreditnota referencing its invoice, payment means with and without KID, a
+fractional quantities with a four-decimal price and a discount (including 100 %
+line discounts), document-level percentage discounts and fixed NOK discounts
+allocated proportionally across mixed VAT buckets (`cac:AllowanceCharge` with
+reason code `95` and `cbc:AllowanceTotalAmount`), reverse charge, full and
+partial kreditnota referencing the original invoice via `BillingReference`
+(with and without document discounts), payment means with and without KID, a
 seller outside the VAT register, a seller in Foretaksregisteret, and the
 buyer-without-orgnr case above.
 
@@ -341,12 +352,32 @@ file to download, to be handed to whatever channel the business already uses.
 
 `myntos.domain.faktura.pdf` writes the readable copy with no PDF library: a
 fixed layout in the base-14 Helvetica, which every conforming reader has, so
-nothing is embedded. It is filed into the append-only bilag archive at issue,
+no fonts are embedded. It is filed into the append-only bilag archive at issue,
 because bokføringsloven § 13 wants the document readable for five years and XML
 is not what a person opens in 2031.
 
-Text is **WinAnsi (cp1252)**, not UTF-8 — a base-14 Type1 font maps single
+Text is **WinAnsi (cp1252)**, not UTF-8: a base-14 Type1 font maps single
 bytes, and UTF-8 produces mojibake on exactly æ, ø and å.
+
+- **Languages (`nb` and `en`)**: `SalesDocument.language` defaults to `"nb"`
+  (and inherits `Party.invoice_language` when set on a customer). Setting
+  `"en"` renders clean English headings, column headers, totals and payment
+  instructions while retaining mandatory Norwegian § 5-1 legal disclosures
+  (`Org.nr. … MVA`, `Foretaksregisteret`, reverse-charge wording).
+- **Company logo (`domain/faktura/logo.py`)**: an optional PNG or JPEG logo
+  (capped at 512 KB, magic-byte validated and normalised to baseline RGB JPEG
+  in an isolated child process) is stored in `DocumentStorage` and embedded as
+  a pure-Python PDF Image XObject (`/DCTDecode`, `/DeviceRGB`) in the top-left
+  header of newly rendered and archived PDFs.
+
+## Recurring invoice templates
+
+`myntos.domain.faktura.recurring` manages `RecurringInvoice` templates
+(`maanedlig`, `kvartalsvis`, `halvaarlig`, `aarlig`) with `Decimal`-string line
+specs. Generating from a template (`POST .../faste-fakturaer/{id}/generer` or
+batch `POST .../faste-fakturaer/generer-forfalte`) always creates a normal
+draft `SalesDocument` and advances `next_issue_date` cleanly (auto-pausing once
+past `end_date`). It never silently issues or transmits over Peppol.
 
 ## Reminders, statutory default interest, and bad-debt write-offs
 
@@ -382,16 +413,16 @@ extend issued sales invoices with Norwegian receivables follow-up:
 
 ## Known gaps
 
-- **Peppol transmission is built but unproven** ([peppol.md](peppol.md),
-  «Before the first customer»): no invoice has yet gone to a real access
-  point. Receiving is not built.
+- **External customer readiness for Ademico PROD** ([peppol.md](peppol.md),
+  «Before the first external customer»): first send and webhook receive succeeded
+  in PROD, pending signed DPA and customer notice.
 - **NOK only.** Foreign currency needs the § 5-1-1 nr. 6 NOK restatement of VAT
   and a `TaxCurrencyCode` + second `TaxTotal` in the XML.
-- **No partial kreditnota.**
 - **The KID-avtale is not modelled** (above), so the generated KID may not match
   the format the seller's bank agreed. A seller in that position types their own.
-- **No document-level discounts or charges**; `tax_exclusive` is kept distinct
-  from `line_total` in `DocumentTotals` so adding them is not a schema change.
+- **Document-level charges (surcharges)** are not modelled; line-level discounts
+  (0 to 100 %) and document-level discounts (percentage or fixed NOK ex VAT) are
+  supported and Schematron-validated.
 - **A buyer without a Norwegian orgnr cannot be addressed in Peppol** (above).
   Foreign buyers need their own Peppol participant id (another EAS scheme) on
   the party before their EHF can validate or be sent.

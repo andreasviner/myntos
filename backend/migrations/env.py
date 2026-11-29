@@ -35,6 +35,7 @@ from myntos.domain.mottak import models as _mottak_models  # noqa: F401
 from myntos.domain.mva import models as _mva_models  # noqa: F401
 from myntos.domain.peppol import models as _peppol_models  # noqa: F401
 from myntos.domain.periodisering import models as _periodisering_models  # noqa: F401
+from myntos.domain.produkter import models as _produkter_models  # noqa: F401
 from myntos.domain.server_errors import models as _server_error_models  # noqa: F401
 from myntos.saft import models as _saft_models  # noqa: F401
 from myntos.skattemelding import models as _skattemelding_models  # noqa: F401

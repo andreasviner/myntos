@@ -1,32 +1,36 @@
-"""Line arithmetic and the VAT breakdown § 5-1-5 asks for.
+"""Line arithmetic, document discounts, and the VAT breakdown § 5-1-5 asks for.
 
-Pure functions over the models — no session, no I/O — so the arithmetic that
+Pure functions over the models -- no session, no I/O -- so the arithmetic that
 decides what a customer is billed is testable on its own and cannot differ
 between the PDF, the XML and the ledger posting. All three call this.
 
 The breakdown is the point. § 5-1-5 requires avgiftspliktig, avgiftsfritt and
 unntatt omsetning to appear **each for itself and summed separately**, and the
-same where different rates are used. That is one grouping — by VAT category and
-rate — and it happens to be exactly the ``TaxSubtotal`` structure EN 16931 wants,
+same where different rates are used. That is one grouping -- by VAT category and
+rate -- and it happens to be exactly the ``TaxSubtotal`` structure EN 16931 wants,
 so the Norwegian regulation and the European standard are satisfied by the same
 computation rather than by two that could disagree.
 
+Document-level discounts (either a percentage fraction or a fixed net NOK amount
+ex VAT) are allocated across VAT breakdown buckets before computing VAT, so each
+bucket's ``TaxableAmount`` equals ``sum(line.net_amount) - bucket_allowance``,
+matching EN 16931 BR-S-08/BR-CO-11/BR-CO-13/BR-CO-14/BR-CO-15 and Peppol BIS
+Billing 3.0 to the exact øre.
+
 Rounding follows the ledger's rule (:mod:`myntos.domain.ledger.posting`): half
 away from zero, at øre. VAT is computed **per breakdown group, from the summed
-basis**, not per line and then added up. Summing individually-rounded lines
-drifts by an øre against ``basis * rate`` often enough to matter, and the
-recipient's validator checks the group, not the lines.
+basis**, not per line and then added up.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import ROUND_DOWN, Decimal
 
 from myntos.domain.faktura.models import SalesDocument, SalesDocumentLine
 from myntos.domain.faktura.vat import VatCategory, VatTreatment, category_for, percent
-from myntos.domain.ledger.posting import ZERO, quantize_money
+from myntos.domain.ledger.posting import ORE, ZERO, quantize_money
 
 
 @dataclass(frozen=True)
@@ -46,19 +50,41 @@ class TaxSubtotal:
 
 
 @dataclass(frozen=True)
+class DocumentAllowance:
+    """One document-level discount bucket per VAT category and rate.
+
+    Emitted as a document-level ``cac:AllowanceCharge`` (``ChargeIndicator=false``)
+    in UBL 2.1 / EHF. ``base_amount`` and ``percent_factor`` are populated only
+    for percentage document discounts so PEPPOL-EN16931-R040 holds cleanly.
+    """
+
+    category: VatCategory
+    rate: Decimal
+    amount: Decimal
+    base_amount: Decimal | None = None
+    percent_factor: Decimal | None = None
+
+    @property
+    def tax_percent(self) -> Decimal:
+        """The VAT category rate as a percentage."""
+        return percent(self.rate)
+
+
+@dataclass(frozen=True)
 class DocumentTotals:
     """What the foot of the document says."""
 
     # Sum of the line net amounts (EN 16931 BT-106).
     line_total: Decimal
-    # Net of VAT (BT-109). Equal to line_total until document-level discounts
-    # exist; kept distinct because the two are different fields in the standard
-    # and conflating them now would make adding a discount a schema change.
+    # Net of VAT after document-level allowances (BT-109).
     tax_exclusive: Decimal
     tax_total: Decimal
     tax_inclusive: Decimal
     payable: Decimal
     subtotals: list[TaxSubtotal]
+    # Sum of document-level allowances ex VAT (EN 16931 BT-107).
+    allowance_total: Decimal = ZERO
+    allowances: tuple[DocumentAllowance, ...] = ()
 
 
 def line_net(*, quantity: Decimal, unit_price: Decimal, discount_rate: Decimal = ZERO) -> Decimal:
@@ -72,17 +98,88 @@ def line_net(*, quantity: Decimal, unit_price: Decimal, discount_rate: Decimal =
     return quantize_money(gross_of_discount * (Decimal(1) - discount_rate))
 
 
+def allocate_amount(
+    total_to_allocate: Decimal,
+    weights: Sequence[Decimal],
+    *,
+    caps: Sequence[Decimal] | None = None,
+) -> list[Decimal]:
+    """Deterministically distribute ``total_to_allocate`` across ``weights`` in whole øre.
+
+    Uses largest-remainder allocation over positive weights so that:
+    - every share is non-negative and never exceeds its cap (when ``caps`` is given),
+    - ``sum(shares) == total_to_allocate`` to the exact øre whenever
+      ``total_to_allocate <= sum(positive caps)``.
+    """
+    n = len(weights)
+    if n == 0 or total_to_allocate <= ZERO:
+        return [ZERO] * n
+
+    effective_caps = list(caps) if caps is not None else [total_to_allocate] * n
+    positive_weight = sum((w for w in weights if w > ZERO), start=ZERO)
+    if positive_weight <= ZERO:
+        return [ZERO] * n
+
+    max_allocatable = sum(
+        (max(ZERO, c) for w, c in zip(weights, effective_caps, strict=True) if w > ZERO),
+        start=ZERO,
+    )
+    target = min(quantize_money(total_to_allocate), quantize_money(max_allocatable))
+    if target <= ZERO:
+        return [ZERO] * n
+
+    floors: list[Decimal] = []
+    remainders: list[tuple[Decimal, int]] = []
+    for idx, (weight, cap) in enumerate(zip(weights, effective_caps, strict=True)):
+        if weight <= ZERO or cap <= ZERO:
+            floors.append(ZERO)
+            remainders.append((Decimal(-1), idx))
+            continue
+        exact = target * weight / positive_weight
+        floored = min(exact.quantize(ORE, rounding=ROUND_DOWN), cap)
+        floors.append(floored)
+        remainders.append((exact - floored, idx))
+
+    allocated = sum(floors, start=ZERO)
+    remaining_ore = int((target - allocated) / ORE)
+    if remaining_ore > 0:
+        # Sort by highest fractional remainder first; tie-break by earliest index
+        # so the distribution is identical across runs and Python processes.
+        order = sorted(remainders, key=lambda pair: (-pair[0], pair[1]))
+        idx_cursor = 0
+        while remaining_ore > 0 and idx_cursor < len(order):
+            made_progress = False
+            for _rem, idx in order:
+                if remaining_ore <= 0:
+                    break
+                if weights[idx] > ZERO and floors[idx] + ORE <= effective_caps[idx]:
+                    floors[idx] += ORE
+                    remaining_ore -= 1
+                    made_progress = True
+            if not made_progress:
+                break
+            idx_cursor += 1
+    return floors
+
+
 def _treatment(document: SalesDocument, line: SalesDocumentLine) -> VatTreatment:
     return category_for(line.tax_code, reverse_charge=document.reverse_charge)
 
 
-def breakdown(document: SalesDocument, lines: Iterable[SalesDocumentLine]) -> list[TaxSubtotal]:
-    """Group the lines by VAT category and rate, and sum each group.
+def _document_discount_rate(document: SalesDocument) -> Decimal:
+    rate = getattr(document, "document_discount_rate", None)
+    return rate if rate is not None else ZERO
 
-    Ordered by category then rate so the same document always produces the same
-    breakdown in the same order — the XML is stored and compared, and a set-order
-    that varied per process would make two identical invoices look different.
-    """
+
+def _document_discount_amount(document: SalesDocument) -> Decimal:
+    amount = getattr(document, "document_discount_amount", None)
+    return amount if amount is not None else ZERO
+
+
+def _breakdown_with_allowances(
+    document: SalesDocument, lines: Iterable[SalesDocumentLine]
+) -> tuple[list[TaxSubtotal], list[DocumentAllowance]]:
+    """Compute sorted VAT subtotals and matching document-level allowances."""
     groups: dict[tuple[str, Decimal], list[SalesDocumentLine]] = {}
     reasons: dict[tuple[str, Decimal], str | None] = {}
     for line in lines:
@@ -95,21 +192,60 @@ def breakdown(document: SalesDocument, lines: Iterable[SalesDocumentLine]) -> li
         groups.setdefault(key, []).append(line)
         reasons[key] = treatment.reason
 
-    subtotals = []
-    for (category, rate), grouped in groups.items():
-        basis = sum((line.net_amount for line in grouped), start=ZERO)
+    ordered_keys = sorted(groups.keys(), key=lambda pair: (pair[0], pair[1]))
+    bases = [sum((line.net_amount for line in groups[key]), start=ZERO) for key in ordered_keys]
+
+    doc_rate = _document_discount_rate(document)
+    doc_amount = _document_discount_amount(document)
+
+    bucket_allowances: list[Decimal]
+    if doc_rate > ZERO:
+        bucket_allowances = [
+            quantize_money(basis * doc_rate) if basis > ZERO else ZERO for basis in bases
+        ]
+    elif doc_amount > ZERO:
+        bucket_allowances = allocate_amount(doc_amount, bases, caps=bases)
+    else:
+        bucket_allowances = [ZERO] * len(ordered_keys)
+
+    subtotals: list[TaxSubtotal] = []
+    allowances: list[DocumentAllowance] = []
+    for key, basis, allowance_amt in zip(ordered_keys, bases, bucket_allowances, strict=True):
+        category_code, rate = key
+        category = VatCategory(category_code)
+        taxable = basis - allowance_amt
         subtotals.append(
             TaxSubtotal(
-                category=VatCategory(category),
+                category=category,
                 rate=rate,
-                reason=reasons[(category, rate)],
-                taxable_amount=basis,
-                # From the summed basis, not from the lines' own vat_amount —
-                # see the module docstring.
-                tax_amount=quantize_money(basis * rate),
+                reason=reasons[key],
+                taxable_amount=taxable,
+                # From the summed net taxable basis after document allowance,
+                # not from the lines' own vat_amount.
+                tax_amount=quantize_money(taxable * rate),
             )
         )
-    return sorted(subtotals, key=lambda s: (s.category.value, s.rate))
+        if allowance_amt > ZERO:
+            allowances.append(
+                DocumentAllowance(
+                    category=category,
+                    rate=rate,
+                    amount=allowance_amt,
+                    base_amount=basis if doc_rate > ZERO else None,
+                    percent_factor=percent(doc_rate) if doc_rate > ZERO else None,
+                )
+            )
+    return subtotals, allowances
+
+
+def breakdown(document: SalesDocument, lines: Iterable[SalesDocumentLine]) -> list[TaxSubtotal]:
+    """Group the lines by VAT category and rate, apply any document discount, and sum each group.
+
+    Ordered by category then rate so the same document always produces the same
+    breakdown in the same order.
+    """
+    subtotals, _ = _breakdown_with_allowances(document, lines)
+    return subtotals
 
 
 def totals(
@@ -118,13 +254,18 @@ def totals(
     """Everything the foot of the document and the ledger posting need."""
     rows = list(lines if lines is not None else document.lines)
     line_total = sum((line.net_amount for line in rows), start=ZERO)
-    subtotals = breakdown(document, rows)
+    subtotals, allowances = _breakdown_with_allowances(document, rows)
+    allowance_total = sum((item.amount for item in allowances), start=ZERO)
+    tax_exclusive = line_total - allowance_total
     tax_total = sum((subtotal.tax_amount for subtotal in subtotals), start=ZERO)
+    tax_inclusive = tax_exclusive + tax_total
     return DocumentTotals(
         line_total=line_total,
-        tax_exclusive=line_total,
+        tax_exclusive=tax_exclusive,
         tax_total=tax_total,
-        tax_inclusive=line_total + tax_total,
-        payable=line_total + tax_total,
+        tax_inclusive=tax_inclusive,
+        payable=tax_inclusive,
         subtotals=subtotals,
+        allowance_total=allowance_total,
+        allowances=tuple(allowances),
     )

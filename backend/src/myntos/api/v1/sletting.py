@@ -19,7 +19,7 @@ from datetime import date, datetime
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
-from myntos.api.deps import CurrentCompany, CurrentSession, CurrentUser, DbSession
+from myntos.api.deps import CurrentCompany, CurrentSession, CurrentUser, DbSession, Storage
 from myntos.api.v1.companies import CompanyResponse, _company_response
 from myntos.core.clock import as_utc
 from myntos.domain.identity import closure, service
@@ -171,6 +171,7 @@ async def close_company(
     user: CurrentUser,
     session: CurrentSession,
     db: DbSession,
+    storage: Storage,
 ) -> CloseResponse:
     """Delete the company from Myntos: at once when empty, after its retention otherwise.
 
@@ -210,5 +211,5 @@ async def close_company(
         action="slette selskapet",
         or_recent_login=True,
     )
-    plan = await closure.close_company(db, context.company, user_id=user.id)
+    plan = await closure.close_company(db, context.company, user_id=user.id, storage=storage)
     return CloseResponse(outcome=plan.outcome.value, retain_until=plan.retain_until)

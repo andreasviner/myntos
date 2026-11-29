@@ -599,3 +599,117 @@ def test_the_purge_leaves_open_books_alone_however_old(
     record(client, company["id"], type_code="varekjop", gross_amount="100.00")
     assert purge(database_url, tmp_path / "bilag", date(THIS_YEAR + 50, 1, 1)) == []
     assert scalar(database, "SELECT count(*) FROM company WHERE id = :c", c=company["id"]) == 1
+
+
+def _sample_logo_png() -> bytes:
+    from io import BytesIO
+
+    from PIL import Image
+
+    buf = BytesIO()
+    Image.new("RGB", (120, 40), color=(30, 90, 160)).save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def test_empty_company_deletion_removes_uploaded_logo_immediately(
+    client: TestClient, database: sa.Engine, tmp_path: Path
+) -> None:
+    """An empty company with a logo deletes its stored logo object on immediate close."""
+    company = books_of(client)
+    uploaded = write(
+        client,
+        "PUT",
+        f"/api/v1/companies/{company['id']}/faktura/logo",
+        files={"file": ("logo.png", _sample_logo_png(), "image/png")},
+    )
+    assert uploaded.status_code == 200, uploaded.text
+    storage_root = tmp_path / "bilag"
+    assert [path for path in storage_root.rglob("*") if path.is_file()]
+
+    response = close(client, company["id"])
+    assert response.status_code == 200, response.text
+    assert response.json()["outcome"] == "deleted"
+    assert [path for path in storage_root.rglob("*") if path.is_file()] == []
+
+
+def test_company_closure_pauses_recurring_templates_and_purge_cleans_logo_products_and_templates(
+    client: TestClient, database: sa.Engine, database_url: str, tmp_path: Path
+) -> None:
+    """Closing pauses recurring templates; retention purge deletes logo, products and templates."""
+    session = register(client, KARI, full_name="Kari Nordmann")
+    company = make_company(client, session["memberships"][0]["organization_id"])
+
+    # Upload logo, add a product, add a customer and a recurring template.
+    uploaded = write(
+        client,
+        "PUT",
+        f"/api/v1/companies/{company['id']}/faktura/logo",
+        files={"file": ("logo.png", _sample_logo_png(), "image/png")},
+    )
+    assert uploaded.status_code == 200, uploaded.text
+
+    prod = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/produkter",
+        json={
+            "product_number": "P-1",
+            "name": "Konsulenttime",
+            "unit": "time",
+            "unit_price": "1200.00",
+            "tax_code": "3",
+        },
+    )
+    assert prod.status_code == 201, prod.text
+
+    customer = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/parties",
+        json={"party_type": "kunde", "name": "Abonnent AS", "orgnr": "910000012"},
+    )
+    assert customer.status_code == 201, customer.text
+
+    rec = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/faste-fakturaer",
+        json={
+            "party_id": customer.json()["id"],
+            "title": "Månedlig avtale",
+            "interval": "maanedlig",
+            "next_issue_date": f"{THIS_YEAR}-06-01",
+            "payment_terms_days": 14,
+            "lines": [
+                {
+                    "description": "Fast oppfølging",
+                    "quantity": "1",
+                    "unit_code": "MON",
+                    "unit_price": "3000.00",
+                    "tax_code": "3",
+                }
+            ],
+        },
+    )
+    assert rec.status_code == 201, rec.text
+
+    # Recurring template counts as books, so closure locks until retention end.
+    closed = close(client, company["id"])
+    assert closed.status_code == 200, closed.text
+    assert closed.json()["outcome"] == "kept"
+
+    # Active recurring templates are paused on closure.
+    active = scalar(
+        database,
+        "SELECT active FROM recurring_invoice WHERE id = :rid",
+        rid=rec.json()["id"],
+    )
+    assert not active
+
+    # Past retention: logo file, product, recurring_invoice, party and company all go cleanly.
+    storage_root = tmp_path / "bilag"
+    assert [path for path in storage_root.rglob("*") if path.is_file()]
+    assert purge(database_url, storage_root, KEPT_UNTIL + timedelta(days=1)) == [company["id"]]
+    for table in ("company", "product", "recurring_invoice", "party"):
+        assert scalar(database, f"SELECT count(*) FROM {table}") == 0  # noqa: S608
+    assert [path for path in storage_root.rglob("*") if path.is_file()] == []

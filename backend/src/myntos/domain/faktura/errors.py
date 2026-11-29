@@ -163,3 +163,31 @@ class InvoiceNotWritableOffError(FakturaError):
 
 class InvalidWriteOffError(FakturaError):
     """The bad-debt write-off parameters are invalid (for instance a future date)."""
+
+
+class CreditExceedsInvoiceError(FakturaError):
+    """The requested credit note exceeds what remains uncredited on the invoice."""
+
+
+class InvalidDiscountError(FakturaError):
+    """A line or document discount is out of range or combines percentage and fixed amount."""
+
+
+class InvalidLanguageError(FakturaError):
+    """The invoice language is not one of the supported values ('nb' or 'en')."""
+
+
+class LogoNotFoundError(FakturaError):
+    """The company has no invoice logo uploaded."""
+
+
+class InvalidLogoError(FakturaError):
+    """The uploaded logo is empty, too large, corrupt, or not a JPEG/PNG image."""
+
+
+class RecurringInvoiceNotFoundError(FakturaError):
+    """No recurring invoice template with that id exists in this company."""
+
+
+class InvalidRecurringInvoiceError(FakturaError):
+    """The recurring invoice template data failed validation."""

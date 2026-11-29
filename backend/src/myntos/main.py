@@ -49,6 +49,7 @@ from myntos.domain.leverandor.errors import LeverandorError
 from myntos.domain.mottak import parser as mottak_parser
 from myntos.domain.mottak.errors import MottakError
 from myntos.domain.peppol.errors import PeppolError
+from myntos.domain.produkter.errors import ProduktError
 from myntos.domain.server_errors import recorder
 from myntos.domain.server_errors import service as server_error_service
 from myntos.domain.server_errors.errors import ServerErrorLogError
@@ -344,6 +345,7 @@ def create_app() -> FastAPI:
     app.add_exception_handler(IdentityError, domain_error_handler)
     app.add_exception_handler(LedgerError, domain_error_handler)
     app.add_exception_handler(FakturaError, domain_error_handler)
+    app.add_exception_handler(ProduktError, domain_error_handler)
     app.add_exception_handler(LeverandorError, domain_error_handler)
     app.add_exception_handler(PeppolError, domain_error_handler)
     app.add_exception_handler(MottakError, domain_error_handler)

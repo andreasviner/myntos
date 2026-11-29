@@ -132,11 +132,8 @@ class CompanyResponse(BaseModel):
     # /companies/{id}/arsavslutning/opplosning; nothing may be posted after it,
     # and its year's skattemelding is a forhåndsfastsetting.
     wound_up_on: date | None = None
-    # What *this* caller may do with *these* books. Access is per company
-    # (myntos.domain.identity.models.CompanyMembership), so the role travels
-    # with the company rather than with the session: one person can own their
-    # own books and merely read a client's. The frontend decides what to offer
-    # from this and never from a role name.
+    # True when the company has uploaded an invoice logo (GET/PUT/DELETE …/faktura/logo).
+    has_logo: bool = False
     role: str
     permissions: list[str]
 
@@ -251,6 +248,7 @@ def _company_response(company: Company, membership: CompanyMembership) -> Compan
         verified_at=None if company.verified_at is None else as_utc(company.verified_at),
         plan=company.plan,
         wound_up_on=company.wound_up_on,
+        has_logo=company.logo_storage_key is not None,
         role=membership.role.value,
         permissions=sorted(permission.value for permission in permissions_for(membership.role)),
     )

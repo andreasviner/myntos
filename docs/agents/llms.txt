@@ -76,7 +76,8 @@ Everything below is one of two kinds, and which you need depends on how you meet
 - [Statutory accounting reports and exports: resultatregnskap and balanse (year by year or custom period), saldobalanse, hovedbok, kunde- og leverandørspesifikasjon (open items and aging), and MVA-spesifikasjon, as JSON, PDF and Excel CSV](https://myntos.no/llms/skills/myntos-regnskap.md)
 - [Budgets and budget vs. actual (budsjett): annual and monthly budgets per P&L account or NS 4102 group, seeding from prior year (+/- %), live variance comparison with charts, and PDF/CSV export](https://myntos.no/llms/skills/myntos-budsjett.md)
 - [Analyse: income, costs and result before tax for any period, against the same dates a year earlier, with charts per month, account, customer, supplier, recurring costs and (with KI on) what the money was for, plus «Dyp KI-analyse» deep reports and «KI-revisor» accounting reviews](https://myntos.no/llms/skills/myntos-analyse.md)
-- [Sales invoices and credit notes, and sending them as EHF over Peppol](https://myntos.no/llms/skills/myntos-faktura.md)
+- [Sales invoices, full and partial credit notes, discounts, English PDFs, company logo, recurring templates, and sending as EHF over Peppol](https://myntos.no/llms/skills/myntos-faktura.md)
+- [Products and services register (produktregister): reusable items with net price, cost price, unit, VAT code and sales account](https://myntos.no/llms/skills/myntos-produkter.md)
 - [Invoice reminders (betalingspåminnelse, purring, inkassovarsel), statutory default interest (forsinkelsesrente), and bad-debt write-offs (tap på fordring, 7830)](https://myntos.no/llms/skills/myntos-purring.md)
 - [Supplier invoices and accounts payable (leverandørreskontro): unpaid bills and credit notes on 2400, due dates, partial and full payments, reversals](https://myntos.no/llms/skills/myntos-leverandorfaktura.md)
 - [A server's integration key: making, issuing and sending invoices on its own, with no approval](https://myntos.no/llms/skills/myntos-integrasjon.md)
@@ -178,6 +179,7 @@ You have no access to the books here and must not ask for a password or a key. I
 
 ### Faktura: sales invoices
 
+- [Add a company logo to invoices](https://myntos.no/llms/help/invoices/add-a-company-logo-to-invoices.md)
 - [Let KI write the lines](https://myntos.no/llms/help/invoices/add-lines-with-ki.md)
 - [Change a draft invoice](https://myntos.no/llms/help/invoices/change-a-draft-invoice.md)
 - [Choose the account an invoice is paid to](https://myntos.no/llms/help/invoices/choose-the-account-an-invoice-is-paid-to.md)
@@ -191,6 +193,7 @@ You have no access to the books here and must not ask for a password or a key. I
 - [Let KI fill in the invoice from the customer's e-mail](https://myntos.no/llms/help/invoices/fill-in-an-invoice-with-ki.md)
 - [Fix an invoice that cannot be issued](https://myntos.no/llms/help/invoices/fix-an-invoice-that-cannot-be-issued.md)
 - [Issue an invoice](https://myntos.no/llms/help/invoices/issue-an-invoice.md)
+- [Manage products and services](https://myntos.no/llms/help/invoices/manage-products.md)
 - [Pay a supplier invoice](https://myntos.no/llms/help/invoices/pay-a-supplier-invoice.md)
 - [Receive and book an e-invoice](https://myntos.no/llms/help/invoices/receive-and-book-an-e-invoice.md)
 - [Receive invoices by e-mail](https://myntos.no/llms/help/invoices/receive-invoices-by-email.md)
@@ -199,6 +202,7 @@ You have no access to the books here and must not ask for a password or a key. I
 - [Reverse a supplier invoice](https://myntos.no/llms/help/invoices/reverse-a-supplier-invoice.md)
 - [Send an invoice to the customer](https://myntos.no/llms/help/invoices/send-an-invoice-to-the-customer.md)
 - [Send a payment reminder or inkassovarsel](https://myntos.no/llms/help/invoices/send-a-payment-reminder.md)
+- [Set up recurring invoices](https://myntos.no/llms/help/invoices/set-up-recurring-invoices.md)
 - [How invoice numbers work](https://myntos.no/llms/help/invoices/understand-invoice-numbers.md)
 - [Use a KID on an invoice](https://myntos.no/llms/help/invoices/use-a-kid-on-an-invoice.md)
 - [Write off an unpaid invoice (tap på fordring)](https://myntos.no/llms/help/invoices/write-off-an-unpaid-invoice.md)

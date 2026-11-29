@@ -1124,6 +1124,76 @@ def _a_dialog(client: TestClient, company_id: int) -> tuple[str, Callable[[], No
     return dialog_id, readable
 
 
+def _a_product(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """A product in the sibling company's product register."""
+    created = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/produkter",
+        json={
+            "name": "Hemmelig konsulenttime",
+            "unit": "time",
+            "unit_price": "1500.00",
+            "tax_code": "3",
+        },
+    )
+    assert created.status_code == 201, created.text
+    product_id = int(created.json()["id"])
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/produkter")
+        assert owner.status_code == 200, owner.text
+        assert any(item["id"] == product_id for item in owner.json())
+
+    return product_id, readable
+
+
+def _a_recurring_invoice(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """A recurring invoice template belonging to the sibling company."""
+    customer = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/parties",
+        json={
+            "party_type": "kunde",
+            "name": "Hemmelig Abonnent AS",
+            "orgnr": CUSTOMER_ORGNR,
+        },
+    )
+    assert customer.status_code == 201, customer.text
+    party_id = int(customer.json()["id"])
+
+    created = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/faste-fakturaer",
+        json={
+            "party_id": party_id,
+            "title": "Månedlig driftsavtale",
+            "interval": "maanedlig",
+            "next_issue_date": f"{THIS_YEAR}-05-01",
+            "lines": [
+                {
+                    "description": "Fast driftsavtale",
+                    "quantity": "1",
+                    "unit_code": "MON",
+                    "unit_price": "5000.00",
+                    "tax_code": "3",
+                }
+            ],
+        },
+    )
+    assert created.status_code == 201, created.text
+    recurring_id = int(created.json()["id"])
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/faste-fakturaer")
+        assert owner.status_code == 200, owner.text
+        assert any(item["id"] == recurring_id for item in owner.json())
+
+    return recurring_id, readable
+
+
 FACTORIES: dict[str, Callable[[TestClient, int], tuple[int | str, Callable[[], None]]]] = {
     "document_id": _a_document,
     "voucher_id": _a_voucher,
@@ -1192,6 +1262,10 @@ FACTORIES: dict[str, Callable[[TestClient, int], tuple[int | str, Callable[[], N
     "reminder_id": _a_reminder,
     # An Altinn Dialogporten message belonging to the other client.
     "dialog_id": _a_dialog,
+    # A product in the other client's products register.
+    "product_id": _a_product,
+    # A recurring invoice template belonging to the other client.
+    "recurring_id": _a_recurring_invoice,
 }
 
 # Two kinds of filing are both ``{filing_id}``: the MVA-melding's and the
@@ -1357,6 +1431,13 @@ REQUESTS: dict[tuple[str, str], dict[str, Any]] = {
     ("POST", f"{_COMPANIES}/faktura/{{document_id}}/tapsfor"): {
         "json": {"reclaim_vat": True, "reason": "Konkurs"}
     },
+    ("PATCH", f"{_COMPANIES}/produkter/{{product_id}}"): {"json": {"name": "Rettet produkt"}},
+    ("DELETE", f"{_COMPANIES}/produkter/{{product_id}}"): {},
+    ("PATCH", f"{_COMPANIES}/faste-fakturaer/{{recurring_id}}"): {
+        "json": {"title": "Rettet abonnement"}
+    },
+    ("DELETE", f"{_COMPANIES}/faste-fakturaer/{{recurring_id}}"): {},
+    ("POST", f"{_COMPANIES}/faste-fakturaer/{{recurring_id}}/generer"): {},
     ("PATCH", f"{_COMPANIES}/parties/{{party_pk}}"): {"json": _PARTY_BODY},
     ("PATCH", f"{_COMPANIES}/bankkontoer/{{bank_account_id}}"): {"json": _BANK_ACCOUNT_BODY},
     ("DELETE", f"{_COMPANIES}/bankkontoer/{{bank_account_id}}"): {},

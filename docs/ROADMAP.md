@@ -416,7 +416,12 @@ and full digital bokføring from 2030-01-01. See docs/integrations/efaktura.md.
 - [ ] Foreign-currency invoicing: needs the § 5-1-1 nr. 6 restatement of VAT in
       NOK plus `TaxCurrencyCode` and a second `TaxTotal` in the XML. Refused
       outright until then, rather than issued without it
-- [ ] Partial kreditnota, document-level discounts, and recurring invoices
+- [x] **Invoicing Suite v2 (2026-11-29, migration `d8a3f5c21e70`):**
+      - Products register (`domain/produkter/`, `api/v1/produkter.py`, `/produkter/`) with product numbers, units, net/cost prices, SAF-T VAT codes, custom sales accounts, and invoice line quick-picker (FEATURES.md #24)
+      - Line discounts (0..100 %) and document-level discounts (percentage or fixed NOK ex VAT allocated proportionally per VAT bucket), emitting UBL 2.1 `cac:AllowanceCharge` + `AllowanceTotalAmount` validated against XSD, CEN EN 16931 and Peppol BIS Billing 3.0 Schematron, matching voucher and PDF totals to the exact øre (FEATURES.md #27)
+      - Partial kreditnota (`delkreditnota`): multiple credit notes per invoice up to cumulative remaining creditable gross total, reducing open receivables in `payments.settlements()` and carrying EHF `BillingReference` (FEATURES.md #27)
+      - English invoice and credit-note PDFs (`language: "nb" | "en"`, optional customer default `Party.invoice_language`) keeping mandatory Norwegian § 5-1 legal disclosures, plus optional company logo (`PUT`/`DELETE .../faktura/logo`, sandboxed Pillow RGB JPEG normalisation, pure-Python PDF `/DCTDecode` Image XObject) (FEATURES.md #27)
+      - Recurring invoice templates (`RecurringInvoice`, `/faste-fakturaer`, `maanedlig`/`kvartalsvis`/`halvaarlig`/`aarlig`) that generate normal drafts (`generer` / `generer-forfalte`) and never auto-issue or send over Peppol silently (FEATURES.md #25)
 - [x] Validate generated EHF against the UBL 2.1 XSD, CEN EN 16931 1.3.16 and
       Peppol BIS Billing 3.0.21 Schematron in the test suite, with the official
       examples as a control. Every document Myntos produced failed at least one

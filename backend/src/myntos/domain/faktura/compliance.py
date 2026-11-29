@@ -470,7 +470,7 @@ def _check_vat(document: SalesDocument, lines: list[SalesDocumentLine]) -> list[
                 )
             )
 
-    if computed.payable == ZERO and not document.is_credit_note:
+    if computed.payable <= ZERO and not document.is_credit_note:
         found.append(
             Violation(
                 rule="bokføringsforskriften § 5-1-1 nr. 5",

@@ -15,10 +15,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     </div>
     <div class="head-actions">
       {/* En faktura kommer fra ett bestemt selskap, og det er selskapet som
-          står som selger på den. Hvilket, svarer selskapsvelgeren i toppen på,
-          og den står på hver side — å oppdage at utkastet gjaldt feil selskap
-          etter at det er utstedt kan bare rettes med kreditnota, så spørsmålet
-          skal ha ett svar og ikke to som kan bli uenige. */}
+          står som selger på den. Hvilket, svarer selskapsvelgeren i toppen på. */}
+      <a class="btn btn-ghost" href="/produkter/">Produkter</a>
       <a class="btn btn-ghost" href="/parter/">Kunder og leverandører</a>
     </div>
   </header>
@@ -58,6 +56,40 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       faktura med seks linjer var lengre enn skjermen. En linje i et
       salgsdokument er én rad, og slik står den her også. */}
   <div id="content" hidden>
+    <div class="faktura-tabs" role="tablist" aria-label="Fakturaseksjoner">
+      <button
+        type="button"
+        role="tab"
+        class="faktura-tab"
+        id="tab-fakturaer"
+        aria-selected="true"
+        data-faktura-tab="fakturaer"
+      >
+        Fakturaer
+      </button>
+      <button
+        type="button"
+        role="tab"
+        class="faktura-tab"
+        id="tab-faste"
+        aria-selected="false"
+        data-faktura-tab="faste"
+      >
+        Faste fakturaer <span class="tab-badge" id="recurring-due-badge" hidden></span>
+      </button>
+      <button
+        type="button"
+        role="tab"
+        class="faktura-tab"
+        id="tab-logo"
+        aria-selected="false"
+        data-faktura-tab="logo"
+      >
+        Firmalogo
+      </button>
+    </div>
+
+    <div id="faktura-workspace" class="workspace-stack">
     <div class="card readonly-note" id="readonly" hidden>
       <h2 class="card-title">Du har lesetilgang</h2>
       <p class="card-hint">Rollen din lar deg se fakturaene, men ikke skrive eller utstede.</p>
@@ -275,6 +307,35 @@ import BaseLayout from '../layouts/BaseLayout.astro';
                   <span>Omvendt avgiftsplikt (kjøper beregner mva)</span>
                 </label>
                 <label class="field">
+                  <span>Språk på faktura-PDF</span>
+                  <select name="language">
+                    <option value="nb">Norsk (bokmål)</option>
+                    <option value="en">Engelsk (English)</option>
+                  </select>
+                  <span class="field-hint">
+                    Norske lovkrav (org.nr., MVA, Foretaksregisteret) beholdes på engelsk PDF.
+                  </span>
+                </label>
+                <div class="field-row">
+                  <label class="field">
+                    <span>Fakturarabatt</span>
+                    <select name="document_discount_mode">
+                      <option value="none">Ingen</option>
+                      <option value="percent">Prosent (%)</option>
+                      <option value="amount">Beløp eks. mva (kr)</option>
+                    </select>
+                  </label>
+                  <label class="field" id="doc-discount-value-wrap" hidden>
+                    <span id="doc-discount-value-label">Rabatt</span>
+                    <input
+                      type="text"
+                      name="document_discount_value"
+                      inputmode="decimal"
+                      placeholder="0"
+                    />
+                  </label>
+                </div>
+                <label class="field">
                   <span>Fritekst på fakturaen</span>
                   <input type="text" name="note" maxlength="1000" />
                 </label>
@@ -333,6 +394,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             <button type="button" class="btn btn-ghost btn-small" id="add-line">
               Legg til linje
             </button>
+            <select
+              id="product-picker"
+              class="product-picker"
+              aria-label="Legg til linje fra produktregisteret"
+              hidden
+            ></select>
             <button type="button" class="btn btn-ghost btn-small" id="copy-previous" hidden
             ></button>
           </div>
@@ -342,6 +409,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           <p class="card-hint" id="issue-hint"></p>
           <div class="form-foot-end">
             <div class="totals" id="form-totals" hidden>
+              <div id="total-allowance-row" hidden>
+                <span>Fakturarabatt</span><strong id="total-allowance">-</strong>
+              </div>
               <div><span>Sum eks. mva</span><strong id="total-net">-</strong></div>
               <div><span>Merverdiavgift</span><strong id="total-vat">-</strong></div>
               <div class="grand"><span>Å betale</span><strong id="total-gross">-</strong></div>
@@ -652,6 +722,63 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       </div>
     </div>
 
+    {/* Kreditnota: full reversering (1 klikk) eller delkreditnota med egne linjer. */}
+    <div class="card" id="credit-card" hidden>
+      <h2 class="card-title" id="credit-title">Kreditnota</h2>
+      <p class="status" id="credit-status" hidden></p>
+      <dl class="summary" id="credit-summary"></dl>
+
+      <form id="credit-form" novalidate>
+        <div class="credit-mode-group" role="radiogroup" aria-label="Type kreditnota">
+          <label class="check">
+            <input type="radio" name="credit_mode" value="full" id="credit-mode-full" checked />
+            <span>Full kreditnota (reverser hele fakturaen)</span>
+          </label>
+          <label class="check">
+            <input type="radio" name="credit_mode" value="partial" id="credit-mode-partial" />
+            <span>Delkreditnota (velg linjer, antall eller beløp)</span>
+          </label>
+        </div>
+
+        <div id="credit-partial-box" hidden>
+          <p class="card-hint">
+            Juster antall eller enhetspris på linjene som skal krediteres, eller fjern linjer som
+            skal bli stående. Samlet kreditert beløp kan ikke overstige gjenstående krediterbart
+            beløp.
+          </p>
+          <div class="table-scroll">
+            <table class="data" id="credit-lines-table">
+              <thead>
+                <tr>
+                  <th>Beskrivelse</th>
+                  <th class="num">Antall</th>
+                  <th class="num">Pris eks. mva</th>
+                  <th>Mva</th>
+                  <th class="num">Rabatt %</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody id="credit-lines-body"></tbody>
+            </table>
+          </div>
+          <p class="card-hint" id="credit-partial-preview"></p>
+        </div>
+
+        <label class="field">
+          <span>Merknad på kreditnotaen <span class="muted">(valgfritt)</span></span>
+          <input type="text" name="credit_note" id="credit-note" maxlength="1000" />
+        </label>
+        <p class="notice" id="credit-ehf-notice" hidden></p>
+
+        <div class="form-actions">
+          <button class="btn btn-primary" type="submit" id="credit-submit">
+            Utsted kreditnota
+          </button>
+          <button class="btn btn-ghost" type="button" data-credit-close>Avbryt</button>
+        </div>
+      </form>
+    </div>
+
     <div class="card">
       <h2 class="card-title">Fakturaer</h2>
       <div class="table-scroll">
@@ -678,6 +805,193 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       <h2 class="card-title">Om e-faktura</h2>
       <p class="card-hint" id="efaktura-note"></p>
     </div>
+    </div>
+
+    {/* Faste fakturaer / abonnement: maler som oppretter vanlige utkast uten automatisk utsendelse. */}
+    <section id="recurring-section" class="workspace-stack" hidden>
+      <div class="card">
+        <div class="section-head">
+          <div>
+            <h2 class="card-title">Faste fakturaer og abonnement</h2>
+            <p class="card-hint">
+              Opprett maler for faste fakturaer (månedlig, kvartalsvis, halvårlig eller årlig).
+              Generering lager alltid vanlige fakturautkast som du ser over før utstedelse og
+              sending over Peppol.
+            </p>
+          </div>
+          <div class="form-actions" id="recurring-top-actions" hidden>
+            <button type="button" class="btn btn-primary" id="recurring-generate-due">
+              Opprett forfalte utkast
+            </button>
+          </div>
+        </div>
+        <p class="status" id="recurring-status" hidden></p>
+
+        <div class="table-scroll">
+          <table class="data" id="recurring-table">
+            <thead>
+              <tr>
+                <th>Tittel</th>
+                <th>Kunde</th>
+                <th>Intervall</th>
+                <th>Neste dato</th>
+                <th>Språk</th>
+                <th>Status</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="recurring-body"></tbody>
+          </table>
+        </div>
+        <p class="empty" id="recurring-empty" hidden>
+          Ingen faste fakturaer ennå. Opprett din første mal nedenfor.
+        </p>
+      </div>
+
+      <div class="card" id="recurring-form-card" hidden>
+        <h2 class="card-title" id="recurring-form-title">Ny fast faktura</h2>
+        <p class="status" id="recurring-form-status" hidden></p>
+        <form id="recurring-form" novalidate>
+          <div class="field-row">
+            <label class="field">
+              <span>Tittel</span>
+              <input
+                type="text"
+                name="title"
+                required
+                maxlength="255"
+                placeholder="F.eks. Månedlig driftsavtale"
+              />
+            </label>
+            <label class="field">
+              <span>Kunde</span>
+              <select name="party_id" id="recurring-party" required></select>
+            </label>
+          </div>
+
+          <div class="field-row">
+            <label class="field">
+              <span>Intervall</span>
+              <select name="interval">
+                <option value="maanedlig">Månedlig</option>
+                <option value="kvartalsvis">Kvartalsvis</option>
+                <option value="halvaarlig">Halvårlig</option>
+                <option value="aarlig">Årlig</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Neste fakturadato</span>
+              <input type="date" name="next_issue_date" required />
+            </label>
+            <label class="field">
+              <span>Sluttdato <span class="muted">(valgfritt)</span></span>
+              <input type="date" name="end_date" />
+            </label>
+          </div>
+
+          <div class="field-row">
+            <label class="field">
+              <span>Betalingsfrist (dager)</span>
+              <input type="number" name="payment_terms_days" min="0" max="365" value="14" required />
+            </label>
+            <label class="field">
+              <span>Språk på faktura-PDF</span>
+              <select name="language">
+                <option value="nb">Norsk (bokmål)</option>
+                <option value="en">Engelsk (English)</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Leveringssted <span class="muted">(valgfritt)</span></span>
+              <input type="text" name="delivery_place" maxlength="255" placeholder="Selskapets poststed" />
+            </label>
+          </div>
+
+          <div class="field-row">
+            <label class="field">
+              <span>Deres referanse <span class="muted">(valgfritt)</span></span>
+              <input type="text" name="buyer_reference" maxlength="128" />
+            </label>
+            <label class="field">
+              <span>Fritekst <span class="muted">(valgfritt)</span></span>
+              <input type="text" name="note" maxlength="1000" />
+            </label>
+          </div>
+
+          <div class="recurring-lines-wrap">
+            <h3 class="findings-title">Linjer i malen</h3>
+            <div class="table-scroll">
+              <table class="data" id="recurring-lines-table">
+                <thead>
+                  <tr>
+                    <th>Beskrivelse</th>
+                    <th class="num">Antall</th>
+                    <th>Enhet</th>
+                    <th class="num">Pris eks. mva</th>
+                    <th>Mva</th>
+                    <th class="num">Rabatt %</th>
+                    <th></th>
+                  </tr>
+                </thead>
+                <tbody id="recurring-lines-body"></tbody>
+              </table>
+            </div>
+            <div class="line-actions">
+              <button type="button" class="btn btn-ghost btn-small" id="recurring-add-line">
+                Legg til linje
+              </button>
+              <select
+                id="recurring-product-picker"
+                class="product-picker"
+                aria-label="Legg til linje fra produktregisteret i fast faktura"
+                hidden
+              ></select>
+            </div>
+          </div>
+
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary" id="recurring-submit">
+              Lagre fast faktura
+            </button>
+            <button type="button" class="btn btn-ghost" id="recurring-cancel" hidden>
+              Avbryt
+            </button>
+          </div>
+        </form>
+      </div>
+    </section>
+
+    {/* Firmalogo som vises øverst til venstre på faktura- og kreditnota-PDF. */}
+    <section id="logo-section" class="workspace-stack" hidden>
+      <div class="card">
+        <h2 class="card-title">Firmalogo på faktura-PDF</h2>
+        <p class="card-hint">
+          Last opp en PNG- eller JPEG-fil (maks 512 KB). Logoen normaliseres automatisk og vises
+          øverst til venstre på alle nye fakturaer og kreditnotaer som skrives ut eller arkiveres.
+        </p>
+        <p class="status" id="logo-status" hidden></p>
+
+        <div class="logo-preview-box" id="logo-preview-box" hidden>
+          <img id="logo-preview-img" alt="Gjeldende firmalogo" />
+        </div>
+        <p class="card-hint" id="logo-empty-hint">Ingen firmalogo er lastet opp ennå.</p>
+
+        <form id="logo-form" hidden>
+          <label class="field">
+            <span>Velg bildefil (PNG eller JPEG, maks 512 KB)</span>
+            <input type="file" id="logo-file" accept="image/png,image/jpeg" />
+          </label>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary" id="logo-upload-btn">
+              Last opp firmalogo
+            </button>
+            <button type="button" class="btn btn-ghost" id="logo-delete-btn" hidden>
+              Fjern logo
+            </button>
+          </div>
+        </form>
+      </div>
+    </section>
   </div>
 </BaseLayout>
 
@@ -716,11 +1030,114 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   #content {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: 1.5rem;
+    gap: 1.25rem;
     margin-top: 1.5rem;
   }
-  #content > .card {
+  .workspace-stack {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1.5rem;
+  }
+  .workspace-stack[hidden] {
+    display: none;
+  }
+  .workspace-stack > .card {
     margin-top: 0;
+  }
+  .faktura-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 0.5rem;
+  }
+  .faktura-tab {
+    appearance: none;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: var(--radius-small);
+    padding: 0.45rem 0.9rem;
+    font: inherit;
+    font-weight: 600;
+    color: var(--muted);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+  }
+  .faktura-tab:hover {
+    color: var(--ink);
+    background: var(--surface-alt);
+  }
+  .faktura-tab[aria-selected='true'] {
+    color: var(--accent-fg);
+    background: var(--accent);
+    border-color: var(--accent);
+  }
+  .tab-badge {
+    display: inline-block;
+    font-size: 0.75rem;
+    font-weight: 700;
+    padding: 0.05rem 0.4rem;
+    border-radius: 999px;
+    background: var(--warn-bg);
+    color: var(--warn-ink);
+  }
+  .product-picker {
+    max-width: 18rem;
+    font-size: 0.9rem;
+    padding: 0.35rem 0.6rem;
+  }
+  .section-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-bottom: 0.75rem;
+  }
+  .credit-mode-group {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1rem;
+    margin: 0.75rem 0 1rem;
+  }
+  .recurring-lines-wrap {
+    margin: 1rem 0;
+  }
+  .logo-preview-box {
+    margin: 1rem 0;
+    padding: 1rem;
+    border: 1px dashed var(--border-strong);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .logo-preview-box[hidden] {
+    display: none;
+  }
+  .logo-preview-box img {
+    max-width: 240px;
+    max-height: 96px;
+    object-fit: contain;
+    display: block;
+  }
+  #credit-lines-table :global(input),
+  #recurring-lines-table :global(input),
+  #recurring-lines-table :global(select) {
+    width: 100%;
+    min-width: 4.5rem;
+  }
+  #recurring-table :global(.rec-actions) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    justify-content: flex-end;
+  }
+  #recurring-table :global(.rec-inactive) {
+    opacity: 0.65;
   }
   /* The buyer and the terms side by side once there is room, and the terms in
      two columns of their own, delivery and payment. The terms are twice as long
@@ -1302,13 +1719,19 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     createFaktura,
     createInvoiceReminder,
     createParty,
+    createRecurringInvoice,
     creditFaktura,
     deleteFaktura,
+    deleteFakturaLogo,
+    deleteRecurringInvoice,
     draftFaktura,
     draftFakturaLines,
     fakturaEhfUrl,
     fakturaPdfUrl,
+    fetchFakturaLogo,
     fetchFakturaPdf,
+    generateDueRecurringDrafts,
+    generateRecurringDraft,
     getFakturaCatalogue,
     getForsendelse,
     getInvoiceReminders,
@@ -1318,6 +1741,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     issueFaktura,
     listFaktura,
     listParties,
+    listProducts,
+    listRecurringInvoices,
     lookupUnit,
     previewInvoiceReminder,
     registerInvoicePayment,
@@ -1326,15 +1751,21 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     reverseCashFlow,
     sendFaktura,
     updateFaktura,
+    updateRecurringInvoice,
+    uploadFakturaLogo,
     writeOffInvoice,
     type Company,
     type EhfSending,
     type Faktura,
     type FakturaCatalogue,
+    type InvoiceLanguage,
     type LinePayload,
     type Party,
     type PaymentState,
     type PeppolStanding,
+    type Product,
+    type RecurringInterval,
+    type RecurringInvoice,
     type ReminderKind,
     type ReminderOverview,
     type ReminderPreviewResponse,
@@ -1342,6 +1773,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type RegisteredUnit,
     type Violation,
   } from '../lib/api';
+  import {
+    INTERVAL_LABELS,
+    LANGUAGE_LABELS,
+    formatDocumentDiscount,
+    productToInvoiceLine,
+  } from '../lib/produkter';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { normaliseAmount } from '../lib/amount';
   import { el, setStatus, show } from '../lib/dom';
@@ -1469,6 +1906,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     row.className = 'line';
     row.dataset.line = String(index);
     if (source !== undefined) row.dataset.source = source;
+    if (preset?.income_account_number) {
+      row.dataset.incomeAccount = preset.income_account_number;
+    }
 
     // The number is what the review's findings name («linje 2 mangler …»), so
     // it stays on screen. «Linje» is spelled out on a phone, where each line is
@@ -1646,12 +2086,37 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       tax_code: value(row, 'tax_code'),
       unit_code: value(row, 'unit_code'),
       discount_percent: value(row, 'discount_percent') || '0',
+      income_account_number: row.dataset.incomeAccount || null,
     }));
   }
 
   function value(root: ParentNode, name: string): string {
     const node = root.querySelector<HTMLInputElement | HTMLSelectElement>(`[name="${name}"]`);
     return (node?.value ?? '').trim();
+  }
+
+  function syncDocumentDiscountUI(): void {
+    const mode = value(form, 'document_discount_mode') || 'none';
+    const wrap = el('#doc-discount-value-wrap');
+    const label = el('#doc-discount-value-label');
+    show(wrap, mode !== 'none');
+    label.textContent = mode === 'percent' ? 'Prosentrabatt (%)' : 'Rabatt eks. mva (kr)';
+    recalculate();
+  }
+
+  function documentDiscountPayload(): {
+    document_discount_percent: string;
+    document_discount_amount: string;
+  } {
+    const mode = value(form, 'document_discount_mode') || 'none';
+    const raw = value(form, 'document_discount_value').replace(',', '.');
+    if (mode === 'percent' && raw !== '') {
+      return { document_discount_percent: raw, document_discount_amount: '0.00' };
+    }
+    if (mode === 'amount' && raw !== '') {
+      return { document_discount_percent: '0', document_discount_amount: raw };
+    }
+    return { document_discount_percent: '0', document_discount_amount: '0.00' };
   }
 
   /**
@@ -1663,19 +2128,47 @@ import BaseLayout from '../layouts/BaseLayout.astro';
    * before saving, which is why nothing here is ever sent anywhere.
    */
   function recalculate(): void {
-    let net = 0;
-    let vat = 0;
+    let lineSum = 0;
+    const buckets = new Map<number, number>();
     for (const row of linesBox.querySelectorAll<HTMLDivElement>('.line')) {
       const quantity = Number(value(row, 'quantity').replace(',', '.')) || 0;
       const price = Number(value(row, 'unit_price').replace(',', '.')) || 0;
       const discount = Number(value(row, 'discount_percent').replace(',', '.')) || 0;
       const rate = rateFor(value(row, 'tax_code'));
       const lineNet = quantity * price * (1 - discount / 100);
-      net += lineNet;
-      vat += lineNet * rate;
+      lineSum += lineNet;
+      buckets.set(rate, (buckets.get(rate) ?? 0) + lineNet);
       const amount = row.querySelector<HTMLElement>('[data-line-amount]');
       if (amount !== null) amount.textContent = kroner(lineNet.toFixed(2));
     }
+
+    const mode = value(form, 'document_discount_mode') || 'none';
+    const discVal = Number(value(form, 'document_discount_value').replace(',', '.')) || 0;
+    let allowance = 0;
+    let vat = 0;
+    if (mode === 'percent' && discVal > 0 && lineSum > 0) {
+      const factor = Math.min(1, Math.max(0, discVal / 100));
+      for (const [rate, basis] of buckets) {
+        const share = basis > 0 ? basis * factor : 0;
+        allowance += share;
+        vat += (basis - share) * rate;
+      }
+    } else if (mode === 'amount' && discVal > 0 && lineSum > 0) {
+      const cap = Math.min(lineSum, Math.max(0, discVal));
+      allowance = cap;
+      for (const [rate, basis] of buckets) {
+        const share = basis > 0 ? (cap * basis) / lineSum : 0;
+        vat += (basis - share) * rate;
+      }
+    } else {
+      for (const [rate, basis] of buckets) {
+        vat += basis * rate;
+      }
+    }
+
+    const net = lineSum - allowance;
+    show(el('#total-allowance-row'), allowance > 0);
+    el('#total-allowance').textContent = `-${kroner(allowance.toFixed(2))}`;
     el('#total-net').textContent = kroner(net.toFixed(2));
     el('#total-vat').textContent = kroner(vat.toFixed(2));
     el('#total-gross').textContent = kroner((net + vat).toFixed(2));
@@ -1697,6 +2190,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   function payload() {
     const partyId = partySelect.value === '' ? null : Number(partySelect.value);
+    const language = (value(form, 'language') === 'en' ? 'en' : 'nb') as InvoiceLanguage;
     return {
       party_id: partyId,
       // Only sent when no registered customer was chosen: the backend takes the
@@ -1715,6 +2209,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       buyer_reference: blank('buyer_reference'),
       ...kontoPayload(),
       ...kidPayload(),
+      ...documentDiscountPayload(),
+      language,
       note: blank('note'),
       reverse_charge:
         form.querySelector<HTMLInputElement>('[name="reverse_charge"]')?.checked ?? false,
@@ -1735,6 +2231,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     clearKiMarks();
     orgnrHint.textContent = ORGNR_HINT;
     setDefaults();
+    setField('language', 'nb');
+    setField('document_discount_mode', 'none');
+    setField('document_discount_value', '');
+    syncDocumentDiscountUI();
     selectKonto(null);
     addLine();
     updateBuyerContext();
@@ -2252,6 +2752,20 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     renderKid();
     setChecked('buyer_is_business', document_.buyer_is_business);
     setChecked('reverse_charge', document_.reverse_charge);
+    setField('language', document_.language ?? 'nb');
+    const docPct = Number(document_.document_discount_percent ?? '0');
+    const docAmt = Number(document_.document_discount_amount ?? '0');
+    if (docPct > 0) {
+      setField('document_discount_mode', 'percent');
+      setField('document_discount_value', String(docPct).replace('.', ','));
+    } else if (docAmt > 0) {
+      setField('document_discount_mode', 'amount');
+      setField('document_discount_value', String(docAmt).replace('.', ','));
+    } else {
+      setField('document_discount_mode', 'none');
+      setField('document_discount_value', '');
+    }
+    syncDocumentDiscountUI();
     // Belongs to the buyer that was being typed, not to the draft being opened.
     setChecked('save_party', false);
 
@@ -2264,6 +2778,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         tax_code: line.tax_code,
         unit_code: line.unit_code,
         discount_percent: line.discount_percent,
+        income_account_number: line.income_account_number ?? null,
       });
     }
     if (document_.lines.length === 0) addLine();
@@ -2526,6 +3041,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       ['Sum eks. mva', kroner(saved.net_total)],
       ['Merverdiavgift', kroner(saved.vat_total)],
       ['Å betale', kroner(saved.gross_total), 'grand'],
+      ['Språk på PDF', LANGUAGE_LABELS[saved.language ?? 'nb'] ?? 'Norsk (bokmål)'],
       // The two the invoice is paid by. Shown together because a KID without an
       // account number is a number with nowhere to send the money.
       //
@@ -2548,6 +3064,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             : 'ingen',
       ],
     ];
+    const docDiscountNote = formatDocumentDiscount(
+      saved.document_discount_percent,
+      saved.document_discount_amount,
+    );
+    if (docDiscountNote !== null) {
+      rows.push(['Fakturarabatt', `${docDiscountNote} (-${kroner(saved.allowance_total ?? '0')})`]);
+    }
     if (saved.markings.length > 0) rows.push(['Merking', saved.markings.join(' · ')]);
     if (saved.note !== null && saved.note !== '') rows.push(['Fritekst', saved.note]);
 
@@ -2679,7 +3202,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     listBody.replaceChildren();
     for (const item of documents) {
       const row = document.createElement('tr');
-      if (item.credited_by_document_id !== null) row.dataset.credited = 'true';
+      if (item.payment_state === 'kreditert') row.dataset.credited = 'true';
 
       const actions = document.createElement('td');
       actions.className = 'row-actions';
@@ -2705,14 +3228,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       if (mayWrite && canOfferWriteOff(item)) {
         actions.append(button('Tapsfør fordring', () => openWriteOff(item)));
       }
+      const remainingCred = Number(item.remaining_creditable ?? (item.credited_by_document_id === null ? item.gross_total : '0'));
       if (
         mayWrite &&
         item.status === 'utstedt' &&
         item.document_type === 'faktura' &&
-        item.credited_by_document_id === null &&
+        remainingCred > 0 &&
+        item.payment_state !== 'kreditert' &&
         item.payment_state !== 'tapsfort'
       ) {
-        actions.append(button('Krediter', () => void credit(item)));
+        actions.append(button('Krediter', () => openCredit(item)));
       }
       if (mayWrite && sendable(item, peppol)) {
         const label = item.ehf_sending === null ? SEND_LABEL : SEND_AGAIN_LABEL;
@@ -2740,10 +3265,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   function documentLabel(item: Faktura): string {
     if (item.document_type === 'kreditnota') return 'Kreditnota';
     if (item.status === 'utkast') return 'Utkast';
+    const partialCredit =
+      Number(item.credited_amount ?? '0') > 0 && item.payment_state !== 'kreditert';
     if (item.payment_state === null) {
       return item.credited_by_document_id === null ? 'Utstedt' : 'Kreditert';
     }
-    return paymentLabel(item.payment_state, item.overdue);
+    const base = paymentLabel(item.payment_state, item.overdue);
+    return partialCredit ? `${base} (delvis kreditert)` : base;
   }
 
   /**
@@ -2841,6 +3369,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       });
       parties.push(party);
       addPartyOption(party);
+      populateRecurringParties();
       partySelect.value = String(party.id);
       wanted.checked = false;
       updateBuyerContext();
@@ -2889,6 +3418,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   function openPayment(item: Faktura): void {
     closeReminder();
     closeWriteOff();
+    closeCredit();
     paying = item;
     show(paymentStatus, false);
     renderPayment(item);
@@ -3110,6 +3640,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   async function openReminder(item: Faktura): Promise<void> {
     closePayment();
     closeWriteOff();
+    closeCredit();
     reminding = item;
     el('#reminder-title').textContent =
       `Purring og inkassovarsel for faktura ${item.document_number ?? ''} til ${item.buyer_name}`;
@@ -3454,6 +3985,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   function openWriteOff(item: Faktura): void {
     closePayment();
     closeReminder();
+    closeCredit();
     writingOff = item;
     el('#writeoff-title').textContent =
       `Tapsfør fordring for faktura ${item.document_number ?? ''} til ${item.buyer_name}`;
@@ -3525,42 +4057,743 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     close.addEventListener('click', closeWriteOff);
   }
 
-  async function credit(item: Faktura): Promise<void> {
-    // A customer who got the invoice in their accounting system gets the credit
-    // note the same way, or that system goes on saying they owe it. Only when
-    // the invoice went: one that failed or was sent by hand is credited by hand.
-    const sends =
+  // --- Kreditnota (full og delkreditnota) ------------------------------------------
+
+  const creditCard = el<HTMLDivElement>('#credit-card');
+  const creditForm = el<HTMLFormElement>('#credit-form');
+  const creditStatus = el<HTMLParagraphElement>('#credit-status');
+  const creditModeFull = el<HTMLInputElement>('#credit-mode-full');
+  const creditModePartial = el<HTMLInputElement>('#credit-mode-partial');
+  const creditPartialBox = el<HTMLDivElement>('#credit-partial-box');
+  const creditLinesBody = el<HTMLTableSectionElement>('#credit-lines-body');
+  const creditPartialPreview = el<HTMLParagraphElement>('#credit-partial-preview');
+  const creditNoteInput = el<HTMLInputElement>('#credit-note');
+  const creditEhfNotice = el<HTMLParagraphElement>('#credit-ehf-notice');
+  const creditSubmit = el<HTMLButtonElement>('#credit-submit');
+
+  let crediting: Faktura | null = null;
+
+  function closeCredit(): void {
+    crediting = null;
+    show(creditCard, false);
+  }
+
+  function willSendCreditEhf(item: Faktura): boolean {
+    return (
       mayWrite &&
       peppol?.can_send === true &&
       item.buyer_orgnr !== null &&
       item.ehf_sending !== null &&
-      item.ehf_sending.status !== 'failed';
-    const confirmed = window.confirm(
-      `Kreditere faktura ${item.document_number}?\n\n` +
-        'Det utstedes en kreditnota som reverserer hele fakturaen, og den kan ikke angres.' +
-        (sends
-          ? `\n\nFakturaen gikk som EHF, så kreditnotaen sendes som EHF til ${item.buyer_name} ` +
-            `(${item.buyer_orgnr}) med en gang. Den kan ikke kalles tilbake.`
-          : ''),
+      item.ehf_sending.status !== 'failed'
     );
-    if (!confirmed) return;
-    let note: Faktura;
-    try {
-      note = await creditFaktura(company.id, item.id);
-    } catch (error: unknown) {
-      setStatus(pageStatus, error instanceof ApiError ? error.message : 'Krediteringen feilet.');
-      return;
-    }
-    const issued = `Kreditnota ${note.document_number} er utstedt.`;
-    if (sends) {
-      // A second request, after the credit note has committed: one that could
-      // not be sent is still issued and booked, and the list offers the send.
-      await transmit(note, pageStatus, `${issued} `);
-      return;
-    }
-    setStatus(pageStatus, issued, 'ok');
-    await refresh();
   }
+
+  function addCreditLineRow(line: {
+    description: string;
+    quantity: string;
+    unit_code: string;
+    unit_price: string;
+    tax_code: string;
+    discount_percent: string;
+    income_account_number?: string;
+  }): void {
+    const tr = document.createElement('tr');
+    tr.dataset.unitCode = line.unit_code;
+    tr.dataset.taxCode = line.tax_code;
+    if (line.income_account_number) tr.dataset.incomeAccount = line.income_account_number;
+
+    const descInput = document.createElement('input');
+    descInput.type = 'text';
+    descInput.name = 'description';
+    descInput.value = line.description;
+    descInput.maxLength = 500;
+    descInput.required = true;
+
+    const qtyInput = document.createElement('input');
+    qtyInput.type = 'text';
+    qtyInput.inputMode = 'decimal';
+    qtyInput.name = 'quantity';
+    qtyInput.value = line.quantity.replace('.', ',');
+
+    const priceInput = document.createElement('input');
+    priceInput.type = 'text';
+    priceInput.inputMode = 'decimal';
+    priceInput.name = 'unit_price';
+    priceInput.value = line.unit_price.replace('.', ',');
+
+    const taxOpt = catalogue.tax_options.find((o) => o.tax_code === line.tax_code);
+    const taxCell = document.createElement('td');
+    taxCell.textContent = taxOpt ? `${Number(taxOpt.rate_percent)} %` : line.tax_code;
+
+    const discInput = document.createElement('input');
+    discInput.type = 'text';
+    discInput.inputMode = 'decimal';
+    discInput.name = 'discount_percent';
+    discInput.value = line.discount_percent.replace('.', ',');
+
+    const removeBtn = document.createElement('button');
+    removeBtn.type = 'button';
+    removeBtn.className = 'btn-link';
+    removeBtn.textContent = 'Fjern';
+    removeBtn.addEventListener('click', () => {
+      tr.remove();
+      updateCreditPartialPreview();
+    });
+
+    for (const input of [qtyInput, priceInput, discInput]) {
+      input.addEventListener('input', updateCreditPartialPreview);
+    }
+
+    const tdDesc = document.createElement('td');
+    tdDesc.append(descInput);
+    const tdQty = document.createElement('td');
+    tdQty.append(qtyInput);
+    const tdPrice = document.createElement('td');
+    tdPrice.append(priceInput);
+    const tdDisc = document.createElement('td');
+    tdDisc.append(discInput);
+    const tdAct = document.createElement('td');
+    tdAct.append(removeBtn);
+
+    tr.append(tdDesc, tdQty, tdPrice, taxCell, tdDisc, tdAct);
+    creditLinesBody.append(tr);
+  }
+
+  function readCreditLines(): LinePayload[] {
+    return [...creditLinesBody.querySelectorAll<HTMLTableRowElement>('tr')].map((tr) => ({
+      description: value(tr, 'description'),
+      quantity: value(tr, 'quantity').replace(',', '.') || '1',
+      unit_price: value(tr, 'unit_price').replace(',', '.') || '0',
+      tax_code: tr.dataset.taxCode ?? defaultTaxCode(),
+      unit_code: tr.dataset.unitCode ?? catalogue.default_unit,
+      discount_percent: value(tr, 'discount_percent').replace(',', '.') || '0',
+      income_account_number: tr.dataset.incomeAccount || null,
+    }));
+  }
+
+  function updateCreditPartialPreview(): void {
+    if (crediting === null) return;
+    let gross = 0;
+    for (const row of creditLinesBody.querySelectorAll<HTMLTableRowElement>('tr')) {
+      const q = Number(value(row, 'quantity').replace(',', '.')) || 0;
+      const p = Number(value(row, 'unit_price').replace(',', '.')) || 0;
+      const d = Number(value(row, 'discount_percent').replace(',', '.')) || 0;
+      const rate = crediting.reverse_charge ? 0 : rateFor(row.dataset.taxCode ?? '');
+      const lineNet = q * p * (1 - d / 100);
+      gross += lineNet * (1 + rate);
+    }
+    const remaining = Number(crediting.remaining_creditable ?? crediting.gross_total);
+    creditPartialPreview.textContent =
+      `Beregnet delkreditnota inkl. mva: ${kroner(gross.toFixed(2))} (gjenstående krediterbart: ${kroner(remaining.toFixed(2))}).`;
+  }
+
+  function syncCreditModeUI(): void {
+    show(creditPartialBox, creditModePartial.checked);
+    creditSubmit.textContent = creditModePartial.checked
+      ? 'Utsted delkreditnota'
+      : 'Utsted full kreditnota';
+    if (creditModePartial.checked) updateCreditPartialPreview();
+  }
+
+  function openCredit(item: Faktura): void {
+    closePayment();
+    closeReminder();
+    closeWriteOff();
+    crediting = item;
+    setStatus(creditStatus, '');
+    el('#credit-title').textContent =
+      `Kreditnota for faktura ${item.document_number ?? ''} til ${item.buyer_name}`;
+
+    const alreadyCredited = Number(item.credited_amount ?? '0');
+    const remaining = item.remaining_creditable ?? item.gross_total;
+    const rows: [string, string, 'grand' | 'warn' | null][] = [
+      ['Opprinnelig fakturabeløp', kroner(item.gross_total), null],
+      ['Allerede kreditert', kroner(item.credited_amount ?? '0.00'), null],
+      ['Gjenstående krediterbart', kroner(remaining), 'grand'],
+    ];
+    fillDefinitionList(el<HTMLDListElement>('#credit-summary'), rows);
+
+    creditLinesBody.replaceChildren();
+    for (const line of item.lines) addCreditLineRow(line);
+
+    creditModeFull.disabled = alreadyCredited > 0;
+    if (alreadyCredited > 0) {
+      creditModePartial.checked = true;
+    } else {
+      creditModeFull.checked = true;
+    }
+    creditNoteInput.value = '';
+
+    const sends = willSendCreditEhf(item);
+    creditEhfNotice.textContent = sends
+      ? `Fakturaen ble sendt som EHF, så kreditnotaen sendes også som EHF til ${item.buyer_name} (${item.buyer_orgnr}) med en gang.`
+      : '';
+    show(creditEhfNotice, sends);
+
+    syncCreditModeUI();
+    creditSubmit.disabled = false;
+    show(creditCard, true);
+    creditCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  creditModeFull.addEventListener('change', syncCreditModeUI);
+  creditModePartial.addEventListener('change', syncCreditModeUI);
+  for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-credit-close]')) {
+    btn.addEventListener('click', closeCredit);
+  }
+
+  creditForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (crediting === null) return;
+    const item = crediting;
+    const isPartial = creditModePartial.checked;
+    const noteText = creditNoteInput.value.trim() || null;
+    const linesPayload = isPartial ? readCreditLines() : null;
+    if (isPartial && (linesPayload === null || linesPayload.length === 0)) {
+      setStatus(creditStatus, 'Delkreditnotaen må ha minst en linje.');
+      return;
+    }
+
+    creditSubmit.disabled = true;
+    setStatus(creditStatus, 'Utsteder kreditnota …', 'ok');
+    void creditFaktura(company.id, item.id, {
+      note: noteText,
+      lines: linesPayload,
+    })
+      .then(async (note) => {
+        closeCredit();
+        const issued = `Kreditnota ${note.document_number} (${kroner(note.gross_total)}) er utstedt.`;
+        if (willSendCreditEhf(item)) {
+          await transmit(note, pageStatus, `${issued} `);
+          return;
+        }
+        setStatus(pageStatus, issued, 'ok');
+        await refresh();
+      })
+      .catch((error: unknown) => {
+        setStatus(
+          creditStatus,
+          error instanceof ApiError ? error.message : 'Krediteringen feilet.',
+        );
+        creditSubmit.disabled = false;
+      });
+  });
+
+  // --- Tabs, produktvelger, firmalogo og faste fakturaer ---------------------------
+
+  let activeProducts: Product[] = [];
+  let recurringTemplates: RecurringInvoice[] = [];
+  let editingRecurringId: number | null = null;
+  let currentLogoUrl: string | null = null;
+
+  const productPicker = el<HTMLSelectElement>('#product-picker');
+  const recurringProductPicker = el<HTMLSelectElement>('#recurring-product-picker');
+  const recurringPartySelect = el<HTMLSelectElement>('#recurring-party');
+  const recurringForm = el<HTMLFormElement>('#recurring-form');
+  const recurringStatus = el<HTMLParagraphElement>('#recurring-status');
+  const recurringFormStatus = el<HTMLParagraphElement>('#recurring-form-status');
+  const recurringLinesBody = el<HTMLTableSectionElement>('#recurring-lines-body');
+  const recurringBody = el<HTMLTableSectionElement>('#recurring-body');
+  const recurringSubmitBtn = el<HTMLButtonElement>('#recurring-submit');
+  const recurringCancelBtn = el<HTMLButtonElement>('#recurring-cancel');
+  const recurringGenerateDueBtn = el<HTMLButtonElement>('#recurring-generate-due');
+
+  const logoStatus = el<HTMLParagraphElement>('#logo-status');
+  const logoPreviewBox = el<HTMLDivElement>('#logo-preview-box');
+  const logoPreviewImg = el<HTMLImageElement>('#logo-preview-img');
+  const logoEmptyHint = el<HTMLParagraphElement>('#logo-empty-hint');
+  const logoForm = el<HTMLFormElement>('#logo-form');
+  const logoFileInput = el<HTMLInputElement>('#logo-file');
+  const logoUploadBtn = el<HTMLButtonElement>('#logo-upload-btn');
+  const logoDeleteBtn = el<HTMLButtonElement>('#logo-delete-btn');
+
+  function activateTab(tab: 'fakturaer' | 'faste' | 'logo'): void {
+    for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-faktura-tab]')) {
+      btn.setAttribute('aria-selected', String(btn.dataset.fakturaTab === tab));
+    }
+    show(el('#faktura-workspace'), tab === 'fakturaer');
+    show(el('#recurring-section'), tab === 'faste');
+    show(el('#logo-section'), tab === 'logo');
+  }
+
+  for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-faktura-tab]')) {
+    btn.addEventListener('click', () => {
+      const target = btn.dataset.fakturaTab;
+      if (target === 'fakturaer' || target === 'faste' || target === 'logo') {
+        activateTab(target);
+      }
+    });
+  }
+
+  function renderProductPickers(): void {
+    const pickers = [productPicker, recurringProductPicker];
+    for (const select of pickers) {
+      select.replaceChildren();
+      const placeholder = document.createElement('option');
+      placeholder.value = '';
+      placeholder.textContent = 'Legg til fra produktregister …';
+      select.append(placeholder);
+      for (const product of activeProducts) {
+        const opt = document.createElement('option');
+        opt.value = String(product.id);
+        opt.textContent = `${product.product_number} - ${product.name} (${kroner(product.unit_price)})`;
+        select.append(opt);
+      }
+      show(select, mayWrite && activeProducts.length > 0);
+    }
+  }
+
+  productPicker.addEventListener('change', () => {
+    const id = Number(productPicker.value);
+    productPicker.value = '';
+    const product = activeProducts.find((p) => p.id === id);
+    if (!product) return;
+    const preset = productToInvoiceLine(product);
+    if (linesAreBlank()) linesBox.replaceChildren();
+    addLine(preset);
+  });
+
+  // --- Firmalogo -------------------------------------------------------------------
+
+  function setLogoPreviewBlob(blob: Blob | null): void {
+    if (currentLogoUrl !== null) {
+      URL.revokeObjectURL(currentLogoUrl);
+      currentLogoUrl = null;
+    }
+    if (blob === null) {
+      logoPreviewImg.removeAttribute('src');
+      show(logoPreviewBox, false);
+      show(logoEmptyHint, true);
+      show(logoDeleteBtn, false);
+      return;
+    }
+    currentLogoUrl = URL.createObjectURL(blob);
+    logoPreviewImg.src = currentLogoUrl;
+    show(logoPreviewBox, true);
+    show(logoEmptyHint, false);
+    show(logoDeleteBtn, mayWrite);
+  }
+
+  async function refreshLogo(): Promise<void> {
+    show(logoForm, mayWrite);
+    const blob = await fetchFakturaLogo(company.id);
+    setLogoPreviewBlob(blob);
+  }
+
+  logoForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    setStatus(logoStatus, '');
+    const file = logoFileInput.files?.[0];
+    if (!file) {
+      setStatus(logoStatus, 'Velg en PNG- eller JPEG-fil først.');
+      return;
+    }
+    if (file.size > 512 * 1024) {
+      setStatus(logoStatus, 'Firmalogoen kan være maks 512 KB.');
+      return;
+    }
+    logoUploadBtn.disabled = true;
+    void uploadFakturaLogo(company.id, file)
+      .then(async () => {
+        logoFileInput.value = '';
+        await refreshLogo();
+        setStatus(logoStatus, 'Firmalogoen er lastet opp og legges på nye faktura-PDF-er.', 'ok');
+      })
+      .catch((error: unknown) => {
+        setStatus(
+          logoStatus,
+          error instanceof ApiError ? error.message : 'Kunne ikke laste opp logoen.',
+        );
+      })
+      .finally(() => {
+        logoUploadBtn.disabled = false;
+      });
+  });
+
+  logoDeleteBtn.addEventListener('click', () => {
+    if (!window.confirm('Fjerne firmalogoen fra fremtidige faktura-PDF-er?')) return;
+    logoDeleteBtn.disabled = true;
+    setStatus(logoStatus, '');
+    void deleteFakturaLogo(company.id)
+      .then(() => {
+        setLogoPreviewBlob(null);
+        setStatus(logoStatus, 'Firmalogoen er fjernet.', 'ok');
+      })
+      .catch((error: unknown) => {
+        setStatus(
+          logoStatus,
+          error instanceof ApiError ? error.message : 'Kunne ikke fjerne logoen.',
+        );
+      })
+      .finally(() => {
+        logoDeleteBtn.disabled = false;
+      });
+  });
+
+  // --- Faste fakturaer (abonnement) ------------------------------------------------
+
+  function populateRecurringParties(): void {
+    recurringPartySelect.replaceChildren();
+    if (parties.length === 0) {
+      const opt = document.createElement('option');
+      opt.value = '';
+      opt.textContent = 'Ingen registrerte kunder ennå';
+      recurringPartySelect.append(opt);
+      return;
+    }
+    for (const party of parties) {
+      const opt = document.createElement('option');
+      opt.value = String(party.id);
+      opt.textContent = party.orgnr === null ? party.name : `${party.name} (${party.orgnr})`;
+      recurringPartySelect.append(opt);
+    }
+  }
+
+  function addRecurringLineRow(preset?: LinePayload): void {
+    const tr = document.createElement('tr');
+    if (preset?.income_account_number) {
+      tr.dataset.incomeAccount = preset.income_account_number;
+    }
+
+    const desc = document.createElement('input');
+    desc.type = 'text';
+    desc.name = 'description';
+    desc.required = true;
+    desc.maxLength = 500;
+    desc.placeholder = 'Beskrivelse';
+    desc.value = preset?.description ?? '';
+
+    const qty = document.createElement('input');
+    qty.type = 'text';
+    qty.inputMode = 'decimal';
+    qty.name = 'quantity';
+    qty.value = (preset?.quantity ?? '1').replace('.', ',');
+
+    const unit = document.createElement('select');
+    unit.name = 'unit_code';
+    for (const entry of catalogue.units) {
+      const opt = document.createElement('option');
+      opt.value = entry.code;
+      opt.textContent = entry.label;
+      unit.append(opt);
+    }
+    unit.value = preset?.unit_code ?? catalogue.default_unit;
+
+    const price = document.createElement('input');
+    price.type = 'text';
+    price.inputMode = 'decimal';
+    price.name = 'unit_price';
+    price.placeholder = '0,00';
+    price.value = (preset?.unit_price ?? '').replace('.', ',');
+
+    const tax = document.createElement('select');
+    tax.name = 'tax_code';
+    for (const option of sellableTaxOptions(preset?.tax_code)) {
+      const opt = document.createElement('option');
+      opt.value = option.tax_code;
+      opt.textContent = option.label;
+      tax.append(opt);
+    }
+    tax.value = preset?.tax_code ?? defaultTaxCode();
+
+    const disc = document.createElement('input');
+    disc.type = 'text';
+    disc.inputMode = 'decimal';
+    disc.name = 'discount_percent';
+    disc.value = (preset?.discount_percent ?? '0').replace('.', ',');
+
+    const removeBtn = document.createElement('button');
+    removeBtn.type = 'button';
+    removeBtn.className = 'btn-link';
+    removeBtn.textContent = 'Fjern';
+    removeBtn.addEventListener('click', () => tr.remove());
+
+    const tds = [desc, qty, unit, price, tax, disc, removeBtn].map((node) => {
+      const td = document.createElement('td');
+      td.append(node);
+      return td;
+    });
+    tr.append(...tds);
+    recurringLinesBody.append(tr);
+  }
+
+  function readRecurringLines(): LinePayload[] {
+    return [...recurringLinesBody.querySelectorAll<HTMLTableRowElement>('tr')].map((tr) => ({
+      description: value(tr, 'description'),
+      quantity: value(tr, 'quantity').replace(',', '.') || '1',
+      unit_code: value(tr, 'unit_code') || catalogue.default_unit,
+      unit_price: value(tr, 'unit_price').replace(',', '.') || '0',
+      tax_code: value(tr, 'tax_code') || defaultTaxCode(),
+      discount_percent: value(tr, 'discount_percent').replace(',', '.') || '0',
+      income_account_number: tr.dataset.incomeAccount || null,
+    }));
+  }
+
+  function resetRecurringForm(): void {
+    editingRecurringId = null;
+    recurringForm.reset();
+    el('#recurring-form-title').textContent = 'Ny fast faktura';
+    recurringSubmitBtn.textContent = 'Lagre fast faktura';
+    recurringCancelBtn.hidden = true;
+    const nextInput = recurringForm.querySelector<HTMLInputElement>('[name="next_issue_date"]');
+    if (nextInput) nextInput.value = todayIso();
+    const termsInput = recurringForm.querySelector<HTMLInputElement>('[name="payment_terms_days"]');
+    if (termsInput) termsInput.value = String(catalogue.default_payment_term_days);
+    recurringLinesBody.replaceChildren();
+    addRecurringLineRow();
+    setStatus(recurringFormStatus, '');
+  }
+
+  function startEditRecurring(tpl: RecurringInvoice): void {
+    editingRecurringId = tpl.id;
+    el('#recurring-form-title').textContent = `Rediger fast faktura: ${tpl.title}`;
+    recurringSubmitBtn.textContent = 'Oppdater fast faktura';
+    recurringCancelBtn.hidden = false;
+    const setRec = (name: string, val: string): void => {
+      const node = recurringForm.querySelector<HTMLInputElement | HTMLSelectElement>(`[name="${name}"]`);
+      if (node) node.value = val;
+    };
+    setRec('title', tpl.title);
+    setRec('party_id', String(tpl.party_id));
+    setRec('interval', tpl.interval);
+    setRec('next_issue_date', tpl.next_issue_date);
+    setRec('end_date', tpl.end_date ?? '');
+    setRec('payment_terms_days', String(tpl.payment_terms_days));
+    setRec('language', tpl.language);
+    setRec('delivery_place', tpl.delivery_place ?? '');
+    setRec('buyer_reference', tpl.buyer_reference ?? '');
+    setRec('note', tpl.note ?? '');
+    recurringLinesBody.replaceChildren();
+    for (const line of tpl.lines) addRecurringLineRow(line);
+    if (tpl.lines.length === 0) addRecurringLineRow();
+    setStatus(recurringFormStatus, '');
+    recurringForm.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+
+  function renderRecurring(): void {
+    recurringBody.replaceChildren();
+    const today = todayIso();
+    let dueCount = 0;
+
+    for (const tpl of recurringTemplates) {
+      const isDue = tpl.active && tpl.next_issue_date <= today;
+      if (isDue) dueCount += 1;
+
+      const row = document.createElement('tr');
+      if (!tpl.active) row.className = 'rec-inactive';
+
+      const statusTd = document.createElement('td');
+      const badge = document.createElement('span');
+      badge.className = 'badge';
+      badge.textContent = !tpl.active ? 'Pauset' : isDue ? 'Forfalt nå' : 'Aktiv';
+      statusTd.append(badge);
+
+      const actTd = document.createElement('td');
+      if (mayWrite) {
+        const wrap = document.createElement('div');
+        wrap.className = 'rec-actions';
+        if (tpl.active) {
+          wrap.append(
+            button('Opprett utkast nå', () => {
+              void runGenerateSingle(tpl);
+            }),
+          );
+        }
+        wrap.append(
+          button('Rediger', () => startEditRecurring(tpl)),
+          button(tpl.active ? 'Pause' : 'Aktiver', () => {
+            void toggleRecurringActive(tpl);
+          }),
+          button('Slett', () => {
+            void removeRecurring(tpl);
+          }),
+        );
+        actTd.append(wrap);
+      }
+
+      row.append(
+        cell(tpl.title),
+        cell(tpl.party_name),
+        cell(INTERVAL_LABELS[tpl.interval] ?? tpl.interval),
+        cell(isoDate(tpl.next_issue_date)),
+        cell(LANGUAGE_LABELS[tpl.language] ?? tpl.language),
+        statusTd,
+        actTd,
+      );
+      recurringBody.append(row);
+    }
+
+    const badge = el('#recurring-due-badge');
+    badge.textContent = String(dueCount);
+    show(badge, dueCount > 0);
+    show(el('#recurring-empty'), recurringTemplates.length === 0);
+    show(el('#recurring-top-actions'), mayWrite && recurringTemplates.length > 0);
+    show(el('#recurring-form-card'), mayWrite);
+  }
+
+  async function refreshRecurring(): Promise<void> {
+    recurringTemplates = await listRecurringInvoices(company.id);
+    renderRecurring();
+  }
+
+  async function runGenerateSingle(tpl: RecurringInvoice): Promise<void> {
+    setStatus(recurringStatus, 'Oppretter fakturautkast …', 'ok');
+    try {
+      const result = await generateRecurringDraft(company.id, tpl.id);
+      await Promise.all([refresh(), refreshRecurring()]);
+      setStatus(
+        recurringStatus,
+        `Opprettet fakturautkast for «${tpl.title}» (${kroner(result.draft.gross_total)}). Gå til fanen Fakturaer for å se over og utstede.`,
+        'ok',
+      );
+    } catch (error: unknown) {
+      setStatus(
+        recurringStatus,
+        error instanceof ApiError ? error.message : 'Kunne ikke opprette utkast.',
+      );
+    }
+  }
+
+  async function toggleRecurringActive(tpl: RecurringInvoice): Promise<void> {
+    try {
+      await updateRecurringInvoice(company.id, tpl.id, { active: !tpl.active });
+      await refreshRecurring();
+    } catch (error: unknown) {
+      setStatus(
+        recurringStatus,
+        error instanceof ApiError ? error.message : 'Kunne ikke oppdatere malen.',
+      );
+    }
+  }
+
+  async function removeRecurring(tpl: RecurringInvoice): Promise<void> {
+    if (!window.confirm(`Slette den faste fakturaen «${tpl.title}»?`)) return;
+    try {
+      await deleteRecurringInvoice(company.id, tpl.id);
+      if (editingRecurringId === tpl.id) resetRecurringForm();
+      await refreshRecurring();
+    } catch (error: unknown) {
+      setStatus(
+        recurringStatus,
+        error instanceof ApiError ? error.message : 'Kunne ikke slette malen.',
+      );
+    }
+  }
+
+  el('#recurring-add-line').addEventListener('click', () => addRecurringLineRow());
+  recurringCancelBtn.addEventListener('click', resetRecurringForm);
+
+  recurringProductPicker.addEventListener('change', () => {
+    const id = Number(recurringProductPicker.value);
+    recurringProductPicker.value = '';
+    const product = activeProducts.find((p) => p.id === id);
+    if (!product) return;
+    addRecurringLineRow(productToInvoiceLine(product));
+  });
+
+  recurringGenerateDueBtn.addEventListener('click', () => {
+    recurringGenerateDueBtn.disabled = true;
+    setStatus(recurringStatus, 'Oppretter forfalte fakturautkast …', 'ok');
+    void generateDueRecurringDrafts(company.id)
+      .then(async (results) => {
+        await Promise.all([refresh(), refreshRecurring()]);
+        if (results.length === 0) {
+          setStatus(recurringStatus, 'Ingen aktive faste fakturaer er forfalt per i dag.', 'ok');
+        } else {
+          setStatus(
+            recurringStatus,
+            `Opprettet ${results.length} fakturautkast. Åpne fanen Fakturaer for å kontrollere og utstede dem.`,
+            'ok',
+          );
+        }
+      })
+      .catch((error: unknown) => {
+        setStatus(
+          recurringStatus,
+          error instanceof ApiError ? error.message : 'Kunne ikke opprette forfalte utkast.',
+        );
+      })
+      .finally(() => {
+        recurringGenerateDueBtn.disabled = false;
+      });
+  });
+
+  recurringForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    setStatus(recurringFormStatus, '');
+    const partyId = Number(recurringPartySelect.value);
+    if (!partyId) {
+      setStatus(recurringFormStatus, 'Registrer en kunde først før du oppretter en fast faktura.');
+      return;
+    }
+    const title = value(recurringForm, 'title');
+    const interval = (value(recurringForm, 'interval') || 'maanedlig') as RecurringInterval;
+    const nextDate = value(recurringForm, 'next_issue_date');
+    const endDate = value(recurringForm, 'end_date') || null;
+    const terms = Number(value(recurringForm, 'payment_terms_days') || '14');
+    const language = (value(recurringForm, 'language') === 'en' ? 'en' : 'nb') as InvoiceLanguage;
+    const deliveryPlace = value(recurringForm, 'delivery_place') || null;
+    const buyerRef = value(recurringForm, 'buyer_reference') || null;
+    const noteText = value(recurringForm, 'note') || null;
+    const recLines = readRecurringLines();
+    if (!title || !nextDate || recLines.length === 0) {
+      setStatus(recurringFormStatus, 'Fyll inn tittel, neste fakturadato og minst en linje.');
+      return;
+    }
+
+    recurringSubmitBtn.disabled = true;
+    const action =
+      editingRecurringId === null
+        ? createRecurringInvoice(company.id, {
+            party_id: partyId,
+            title,
+            interval,
+            next_issue_date: nextDate,
+            end_date: endDate,
+            payment_terms_days: terms,
+            language,
+            delivery_place: deliveryPlace,
+            buyer_reference: buyerRef,
+            note: noteText,
+            lines: recLines,
+          })
+        : updateRecurringInvoice(company.id, editingRecurringId, {
+            party_id: partyId,
+            title,
+            interval,
+            next_issue_date: nextDate,
+            end_date: endDate,
+            payment_terms_days: terms,
+            language,
+            delivery_place: deliveryPlace,
+            buyer_reference: buyerRef,
+            note: noteText,
+            lines: recLines,
+          });
+
+    void action
+      .then(async (saved) => {
+        const wasEdit = editingRecurringId !== null;
+        resetRecurringForm();
+        await refreshRecurring();
+        setStatus(
+          recurringFormStatus,
+          wasEdit
+            ? `Oppdaterte fast faktura «${saved.title}».`
+            : `Lagret fast faktura «${saved.title}».`,
+          'ok',
+        );
+      })
+      .catch((error: unknown) => {
+        setStatus(
+          recurringFormStatus,
+          error instanceof ApiError ? error.message : 'Kunne ikke lagre den faste fakturaen.',
+        );
+      })
+      .finally(() => {
+        recurringSubmitBtn.disabled = false;
+      });
+  });
 
   /**
    * Send an issued document as EHF, after the person has said yes to where it goes.
@@ -3828,15 +5061,22 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     });
   }
   partySelect.addEventListener('change', () => {
-    // A customer with an organisasjonsnummer is bokføringspliktig, and that
-    // answer decides whether the e-invoice requirement applies to the document.
-    // Inferred here rather than in updateBuyerContext, so that loading a stored
-    // draft shows what the draft says instead of what we would have guessed.
     const party = selectedParty();
-    if (party !== null) setChecked('buyer_is_business', party.orgnr !== null);
+    if (party !== null) {
+      setChecked('buyer_is_business', party.orgnr !== null);
+      if (party.invoice_language === 'en' || party.invoice_language === 'nb') {
+        setField('language', party.invoice_language);
+      }
+    }
     updateBuyerContext();
   });
   form.querySelector('[name="reverse_charge"]')?.addEventListener('change', recalculate);
+  form
+    .querySelector('[name="document_discount_mode"]')
+    ?.addEventListener('change', syncDocumentDiscountUI);
+  form
+    .querySelector('[name="document_discount_value"]')
+    ?.addEventListener('input', recalculate);
   wireBuyerLookup();
 
   // KI-boksene. Spør om selskapet på stedet, aldri en kopi: `company` er satt
@@ -3909,13 +5149,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
       // The list first, so "copy the previous invoice" knows whether there is
       // one before the form is drawn.
-      await refresh();
+      activeProducts = await listProducts(company.id, { activeOnly: true }).catch(() => []);
+      renderProductPickers();
+      populateRecurringParties();
+      await Promise.all([refresh(), refreshRecurring(), refreshLogo()]);
       void refreshPending();
       if (mayWrite) {
         await refreshKidPreview();
-        // resetForm() puts the form step on screen; a viewer gets neither it nor
-        // the review, which is what showStep() checks mayWrite for.
         resetForm();
+        resetRecurringForm();
       } else {
         showStep('form');
       }

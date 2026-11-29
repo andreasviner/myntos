@@ -1,9 +1,9 @@
 ---
 name: myntos-faktura
-description: Draft, check and issue sales invoices (faktura) and credit notes (kreditnota) for a Norwegian company in Myntos, send them to a business customer as EHF over Peppol, register that a customer paid one, and fetch them as PDF or EHF. Use when the person wants to bill a customer, see what an invoice will say before it is issued, send an issued invoice, find out whether it arrived, record that a customer paid (in full or in part), see which invoices are unpaid or overdue, find or download an invoice, delete a draft, or correct an invoice already issued.
+description: Draft, check and issue sales invoices (faktura) and full or partial credit notes (kreditnota) with line and document discounts, English or Norwegian PDFs, company logo, and recurring invoice templates (faste fakturaer) for a Norwegian company in Myntos; send them as EHF over Peppol, register customer payments, and fetch PDF or EHF. Use when the person wants to bill a customer, apply invoice discounts, issue an English invoice, manage the company invoice logo, set up recurring subscriptions, create a full or partial credit note, send or check an EHF, record a customer payment, or list unpaid or overdue invoices.
 ---
 
-# Faktura: sales invoices and credit notes
+# Faktura: sales invoices, credit notes and recurring templates
 
 An invoice in Myntos starts as a **draft** (`utkast`): it has no number, is not
 in the books, and can be changed or deleted freely. **Issuing** it (`utstedt`)
@@ -12,8 +12,8 @@ is one irreversible step: Myntos checks it against bokføringsforskriften § 5-1
 number in an unbroken series, posts it to the ledger, freezes its EHF
 e-invoice file and files its PDF in the bilag archive, where it is kept for
 five years. After that **nobody can change or delete it**, not the person and
-not you: a wrong invoice is reversed in full with a **kreditnota** (credit
-note), and a correct one is issued after it.
+not you: a wrong invoice is corrected with a **kreditnota** (full or partial
+credit note), and a replacement invoice if needed.
 
 An invoice to a business **goes as EHF over Peppol** (step 10), the network
 Norwegian businesses receive e-invoices on, addressed to the customer's
@@ -50,7 +50,10 @@ All paths are on `https://api.myntos.no`.
 - «hva blir neste fakturanummer?»
 - «last ned faktura 12 som PDF» / «jeg trenger EHF-filen»
 - «slett utkastet»
-- «lag en kreditnota på faktura 12» / «faktura 12 hadde feil beløp»
+- «lag en kreditnota på faktura 12» / «lag en delkreditnota på 2 timer fra faktura 12» / «faktura 12 hadde feil beløp»
+- «gi 10 % fakturarabatt» / «trekk fra 500 kr i rabatt på hele fakturaen»
+- «lag fakturaen på engelsk» / «last opp firmalogo på fakturaene»
+- «sett opp en fast månedlig faktura til Bygg AS» / «opprett forfalte faste fakturaer»
 - «kunden har betalt faktura 12» / «Bygg AS betalte halvparten i dag»
 - «hvilke fakturaer er ikke betalt?» / «hvem skylder oss penger?» / «er noe forfalt?»
 
@@ -83,7 +86,9 @@ All paths are on `https://api.myntos.no`.
 | Word | Means |
 | --- | --- |
 | faktura | Sales invoice |
-| kreditnota | Credit note: reverses an issued invoice in full |
+| kreditnota / delkreditnota | Full or partial credit note against an issued invoice |
+| fast faktura / abonnement | Recurring invoice template that generates draft invoices on schedule |
+| fakturarabatt | Document-level discount (`document_discount_percent` or `document_discount_amount`, ex VAT) |
 | utkast / utstedt | Draft / issued |
 | mva | Merverdiavgift, VAT |
 | KID | The payment reference the customer types in their bank. Myntos builds it at issue from the issue date (`YYYYMMDD`), the invoice number and a check digit (at least 10 digits, no leading zeros): on 2026-11-25, invoice 1 gets «2026112512», invoice 42 «20261125429» |
@@ -255,24 +260,37 @@ All paths are on `https://api.myntos.no`.
      `payment_reference`; for no KID, `false` and no reference.
    - `reverse_charge` («Omvendt avgiftsplikt (kjøper beregner mva)»): only when
      the person says so. It removes the VAT from every line.
+   - `language` («Språk på faktura-PDF»): `"nb"` (Norwegian Bokmål, default) or
+     `"en"` (English labels while retaining mandatory Norwegian § 5-1 legal
+     markings). If omitted when `party_id` is set, inherits the customer's
+     `invoice_language` default if configured.
+   - `document_discount_percent` («Fakturarabatt» → «Prosent (%)»): optional
+     decimal string in `0..100`, applied across every VAT bucket ex VAT.
+   - `document_discount_amount` («Fakturarabatt» → «Beløp eks. mva (kr)»):
+     optional fixed NOK discount ex VAT allocated proportionally across VAT
+     buckets. Mutually exclusive with `document_discount_percent`.
    - `note` («Fritekst på fakturaen»): free text printed on the invoice.
 
-   The lines («Linjer»), `lines`, a list of:
+   The lines («Linjer»), `lines`, a list of (or pick items from the company's
+   product register, [myntos-produkter](https://myntos.no/llms/skills/myntos-produkter.md)):
    - `description` («Hva er solgt?»): what was sold. Required.
    - `quantity` («Antall»): decimal string, not zero.
    - `unit_code`: from the catalogue, default `EA`.
    - `unit_price` («Pris»): per unit, **without VAT**, decimal string, not
      negative.
    - `tax_code`: from the catalogue.
-   - `discount_percent` («Rabatt %»): from 0 up to (not including) 100,
-     default 0.
+   - `discount_percent` («Rabatt %»): from 0 up to 100 inclusive, default 0.
+   - `income_account_number`: optional active sales income account (e.g.
+     `"3000"`, `"3100"`), such as from a product in `myntos-produkter`.
 
    The answer, 201, is the whole draft: `id` (the `document_id` of every step
    below), `status: "utkast"`, `document_number: null`, each line with its
-   `net_amount` and `vat_amount`, `subtotals`, `net_total`, `vat_total`,
-   `gross_total`, `seller_bank_account`, and `violations`, what still stands in
-   the way. Use the totals Myntos returns; do not add up the lines yourself,
-   because VAT is rounded per VAT group, not per line.
+   `net_amount` and `vat_amount`, `subtotals`, `line_total`,
+   `allowance_total`, `document_discount_percent`, `document_discount_amount`,
+   `language`, `net_total`, `vat_total`, `gross_total`, `seller_bank_account`,
+   and `violations`, what still stands in the way. Use the totals Myntos
+   returns; do not add up the lines yourself, because VAT and document
+   discounts are rounded per VAT group, not per line.
 
    **If it answered 202, there is no draft and no `id` yet.** Steps 7 to 9
    wait until the person has approved it and it has run (myntos-godkjenning).
@@ -434,22 +452,70 @@ Answers 204. Only a draft: it has no number, so nothing goes missing from the
 series. Ask the person first. An issued invoice answers 409
 `invoice_not_draft`; it needs a kreditnota.
 
-**Credit an invoice (kreditnota).** For an invoice that was wrong (amount,
-customer, lines), sent by mistake, or for a sale that was cancelled. A
-kreditnota reverses the **whole** invoice; there is no partial credit here.
-To correct an amount, credit the invoice and then write and issue a correct
-one.
-`POST /api/v1/companies/{company_id}/faktura/{document_id}/kreditnota` with
-`{"note": "…"}` or `{}` (the note defaults to «Kreditering av faktura 12»).
+**Credit an invoice (full or partial kreditnota).** For an invoice that was
+wrong (amount, customer, lines), sent by mistake, or where only part of the
+sale is refunded or reduced.
+- **Full kreditnota (1-click default):** send `{}` or `{"note": "…"}` to
+  `POST /api/v1/companies/{company_id}/faktura/{document_id}/kreditnota`.
+  Reverses the entire invoice through `posting.build_reversal` (only available
+  when no credit note has been issued against the invoice yet).
+- **Partial kreditnota (delkreditnota):** pass custom `lines` (subset of lines,
+  smaller quantities, or reduced prices, plus optional
+  `document_discount_percent` or `document_discount_amount`) in the body of
+  `POST /api/v1/companies/{company_id}/faktura/{document_id}/kreditnota`.
+  Multiple partial credit notes may be issued against the same invoice as long
+  as cumulative credited gross total never exceeds the original invoice's gross
+  total (refused with 422 `credit_exceeds_invoice`). Each issued invoice
+  reports `credited_by_document_ids`, `credited_amount` and
+  `remaining_creditable`, and partial credit notes automatically reduce
+  `outstanding` (moving `payment_state` to `kreditert` once credited in full).
 Needs `post`; may answer 202 `approval_pending` (myntos-godkjenning).
 **Irreversible, and issued at once**: there is no draft. It takes the next
-number in the same series, is dated today, posts the reversing entry, and
-carries no KID. Show the person which invoice it reverses (number, customer,
-total) and wait for a yes. The answer, 201, is the kreditnota. It goes to the
-customer the same way the invoice did: if the invoice was sent as EHF, send
-the kreditnota as EHF too (step 10, which sends it as a credit note; the page
-does that by itself when «Krediter» is pressed on an invoice that went as
-EHF); otherwise the person sends the PDF.
+number in the same series, is dated today, posts the reversing entry, carries
+`BillingReference` to the original invoice in EHF, and carries no KID. Show
+the person which invoice it credits (number, customer, lines/amount, remaining
+balance) and wait for a yes. The answer, 201, is the kreditnota. If the
+invoice went as EHF, send the kreditnota as EHF too (step 10); otherwise the
+person sends the PDF.
+
+**Company logo on invoice PDFs.** Upload a PNG or JPEG logo (max 512 KB,
+normalised automatically and embedded in newly rendered and archived PDFs):
+- `GET /api/v1/companies/{company_id}/faktura/logo` returns the stored JPEG
+  bytes (or 404 `logo_not_found` if none is uploaded). `Company.has_logo` says
+  whether one is set.
+- `PUT /api/v1/companies/{company_id}/faktura/logo` (`multipart/form-data`
+  with `file`, needs `write`; may answer 202 `approval_pending`) uploads or
+  replaces the logo.
+- `DELETE /api/v1/companies/{company_id}/faktura/logo` (needs `write`; may
+  answer 202 `approval_pending`) removes the logo (204). Existing archived PDFs
+  of already issued invoices are never changed.
+
+**Recurring invoice templates (faste fakturaer / abonnement).** Save templates
+for subscriptions or retainers billed `maanedlig`, `kvartalsvis`,
+`halvaarlig` or `aarlig`. Generating from a template **always creates a normal
+draft (`utkast`)** and advances `next_issue_date` by one interval (pausing
+automatically once `next_issue_date` passes `end_date`). It **never** issues
+or sends over Peppol silently: review and issue each draft with steps 8 to 10.
+- `GET /api/v1/companies/{company_id}/faste-fakturaer` lists templates
+  (optional `?active_only=true`).
+- `POST /api/v1/companies/{company_id}/faste-fakturaer` creates a template
+  (needs `write`; may answer 202 `approval_pending`): `party_id`, `title`,
+  `interval`, `next_issue_date`, optional `end_date`, `payment_terms_days`
+  (default 14), `language` (`"nb"` or `"en"`), optional `delivery_place`,
+  `buyer_reference`, `note`, `active` (default `true`), and `lines` (same line
+  fields as step 6).
+- `PATCH /api/v1/companies/{company_id}/faste-fakturaer/{recurring_id}` updates
+  any fields (or pauses/resumes via `"active": false/true`). Needs `write`.
+- `DELETE /api/v1/companies/{company_id}/faste-fakturaer/{recurring_id}` deletes
+  the template (204; previously generated drafts/invoices stay untouched). Needs
+  `write`.
+- `POST /api/v1/companies/{company_id}/faste-fakturaer/{recurring_id}/generer`
+  creates one draft invoice from the template and advances `next_issue_date`.
+  Needs `write`; may answer 202 `approval_pending`.
+- `POST /api/v1/companies/{company_id}/faste-fakturaer/generer-forfalte`
+  creates drafts for all active templates whose `next_issue_date` is on or
+  before today (`as_of` optional). Needs `write`; may answer 202
+  `approval_pending`.
 
 An invoice the customer had already paid, credited, has `payment_state`
 `kreditert` and a negative `outstanding`: what was paid before the credit.
@@ -512,7 +578,14 @@ corrected voucher would no longer name the invoice.
 | 404 `bank_account_not_found` | `bank_account_id` is not one of the company's | Use an `id` from `bank_accounts`, or leave it out |
 | 404 `ehf_not_available` | The document is a draft | The EHF exists from issue; use the PDF for a draft |
 | 409 `invoice_not_draft` | Issued: cannot be changed or deleted | Credit it, then issue a correct one |
-| 409 `already_credited` | It has a kreditnota already | Nothing more to credit; `credited_by_document_id` names it |
+| 409 `already_credited` | It has been credited in full already | Nothing more to credit; `credited_by_document_ids` names the credit notes |
+| 422 `credit_exceeds_invoice` | Partial credit note total exceeds `remaining_creditable` on the invoice | Reduce line quantities or prices to stay within `remaining_creditable` |
+| 422 `invalid_discount` | Both percentage and fixed document discount set, percentage outside 0..100, or discount exceeds line total | Send only one document discount mode within valid bounds |
+| 422 `invalid_language` | Language is not `"nb"` or `"en"` | Use `"nb"` or `"en"` |
+| 404 `logo_not_found` | Company has no logo uploaded | Upload one with `PUT .../faktura/logo` |
+| 422 `invalid_logo` | Unsupported image format, invalid bytes or file larger than 512 KB | Provide a valid PNG or JPEG under 512 KB |
+| 404 `recurring_invoice_not_found` | Not one of this company's recurring templates | List templates and use the right `id` |
+| 422 `invalid_recurring_invoice` | Invalid interval, end date before next issue date, missing lines, or non-customer party | Read `detail`, fix the template and retry |
 | 409 `not_creditable` | A draft, or a kreditnota | Delete a draft instead; a kreditnota cannot be credited |
 | 409 `not_payable` | Registering a payment on a draft, a kreditnota or a credited invoice | Nothing is owed on it. A payment for a credited invoice belongs to the corrected invoice issued after it |
 | 409 `closed_financial_year` | The payment's date is in a closed year | Tell the person; the year has to be reopened (myntos-arsavslutning) |
