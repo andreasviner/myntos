@@ -3,10 +3,13 @@ import { describe, expect, it } from 'vitest';
 import {
   DEEP_POLL_MS,
   DEFAULT_CHOICE,
+  REVISOR_DISCLAIMER,
   against,
+  bilagHref,
   changeText,
   deepProgress,
   endsAfterBooks,
+  groupRevisorFindings,
   olderYears,
   osloToday,
   periodHasBooks,
@@ -15,6 +18,7 @@ import {
   readingText,
   rememberChoice,
   rememberedChoice,
+  reportKindLabel,
   reportStampText,
   runErrorText,
   staleReportText,
@@ -26,7 +30,7 @@ import {
   type Timers,
   type Visibility,
 } from './analyse';
-import type { AnalysisRun } from './api';
+import type { AnalysisRun, DismissedFinding, RevisorFinding } from './api';
 
 const NBSP = ' ';
 const MINUS = '−';
@@ -443,5 +447,85 @@ describe('WP6 deep analysis helpers', () => {
     }
     expect(runErrorText('ki_turned_off')).toContain('slått av');
     expect(runErrorText('ki_unavailable')).toContain('Løynd');
+    expect(runErrorText('ki_turned_off', 'revisor')).toContain('gjennomgangen');
+    expect(runErrorText(null, 'revisor')).not.toContain('\u2014');
+  });
+});
+
+describe('WP7 KI-revisor helpers', () => {
+  it('matches the fixed D1 disclaimer verbatim and contains no em dash', () => {
+    expect(REVISOR_DISCLAIMER).toBe(
+      'Dette er en KI-gjennomgang av regnskapet, ikke revisjon etter revisorloven. Den kan ta feil, og den endrer ingenting i regnskapet.',
+    );
+    expect(REVISOR_DISCLAIMER).not.toContain('\u2014');
+  });
+
+  it('labels dyp and revisor reports in bokmål', () => {
+    expect(reportKindLabel('dyp')).toBe('Dyp KI-analyse');
+    expect(reportKindLabel('revisor')).toBe('KI-revisor');
+  });
+
+  it('builds /bilag/ search URLs with the voucher year or period fallback', () => {
+    expect(bilagHref('2026-0042')).toBe('/bilag/?aar=2026&sok=2026-0042');
+    expect(bilagHref('F-104', '2025-01-01')).toBe('/bilag/?aar=2025&sok=F-104');
+    expect(bilagHref('BILAG 7')).toBe('/bilag/?sok=BILAG+7');
+  });
+
+  it('groups findings into viktig, se-pa, trolig-ok and deduplicated avvist buckets', () => {
+    const base = (overrides: Partial<RevisorFinding>): RevisorFinding => ({
+      kode: 'bilag_uten_dokument',
+      emne: 'bilag:KONTANT:2026-0001',
+      kilde: 'kontroll',
+      alvor: 'se-pa',
+      min_alvor: 'se-pa',
+      tittel: 'Mangler dokumentasjon',
+      forklaring: 'Ingen vedlegg funnet.',
+      hva_gjore: 'Last opp kvittering.',
+      bilag: ['2026-0001'],
+      avvist: false,
+      avvist_merknad: null,
+      avvist_tidspunkt: null,
+      ...overrides,
+    });
+    const funn: RevisorFinding[] = [
+      base({ emne: 'e1', alvor: 'viktig', tittel: 'Viktig 1' }),
+      base({ emne: 'e2', alvor: 'se-pa', tittel: 'Se på 1' }),
+      base({ emne: 'e3', alvor: 'trolig-ok', tittel: 'Trolig ok 1' }),
+      base({
+        emne: 'e4',
+        alvor: 'viktig',
+        tittel: 'Avvist i rapporten',
+        avvist: true,
+        avvist_merknad: 'Kvittering i perm',
+        avvist_tidspunkt: '2026-11-28T10:00:00Z',
+      }),
+    ];
+    const prior: DismissedFinding[] = [
+      // Duplicate of e4 should not appear twice.
+      {
+        kode: 'bilag_uten_dokument',
+        emne: 'e4',
+        tittel: 'Duplikat',
+        merknad: 'Kvittering i perm',
+        avvist_tidspunkt: '2026-11-28T10:00:00Z',
+        bilag: ['2026-0001'],
+      },
+      {
+        kode: 'mulig_privat',
+        emne: 'bilag:KONTANT:2026-0009',
+        tittel: 'Mulig privat utgift',
+        merknad: 'Kjøpt til kontoret',
+        avvist_tidspunkt: '2026-11-27T09:00:00Z',
+        bilag: ['2026-0009'],
+      },
+    ];
+
+    const grouped = groupRevisorFindings(funn, prior);
+    expect(grouped.viktig.map((f) => f.emne)).toEqual(['e1']);
+    expect(grouped.sePa.map((f) => f.emne)).toEqual(['e2']);
+    expect(grouped.troligOk.map((f) => f.emne)).toEqual(['e3']);
+    expect(grouped.avvist.map((f) => f.emne)).toEqual(['e4', 'bilag:KONTANT:2026-0009']);
+    expect(grouped.avvist[0]?.merknad).toBe('Kvittering i perm');
+    expect(grouped.avvist[1]?.bilag).toEqual(['2026-0009']);
   });
 });

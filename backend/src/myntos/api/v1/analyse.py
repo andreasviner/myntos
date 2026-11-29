@@ -11,13 +11,17 @@
 ``GET /companies/{id}/analyse/kjoringer/{run_id}``
     One piece of KI's background work, for watching it (WP5b, WP6).
 ``POST /companies/{id}/analyse/kjoringer``
-    Start a «Dyp KI-analyse» run, or return a cached report for 0 tokens (WP6).
+    Start a «Dyp KI-analyse» or «KI-revisor» run, or return a cached report for 0 tokens (WP6, WP7).
 ``POST /companies/{id}/analyse/kjoringer/{run_id}/avbryt``
     Cancel a queued or running KI analysis run (WP6).
 ``GET /companies/{id}/analyse/rapporter``
-    Finished KI analysis reports, newest first, with staleness counts (WP6).
+    Finished KI analysis reports, newest first, with staleness counts (WP6, WP7).
 ``GET /companies/{id}/analyse/rapporter/{report_id}``
-    One finished report with its charts hydrated live from the books (WP6).
+    One finished report with live charts (``dyp``) or findings and dismissals (``revisor``).
+``POST /companies/{id}/analyse/funn/avvis``
+    Dismiss a «KI-revisor» finding («Dette er riktig») so future runs skip it (WP7).
+``POST /companies/{id}/analyse/funn/angre``
+    Undo a finding dismissal so the finding returns and future runs include it again (WP7).
 
 docs/analyse.md is the contract for every shape here; the figures are
 :mod:`myntos.domain.analyse.figures` and nothing on these routes waits for a
@@ -39,7 +43,7 @@ from typing import Annotated, Literal
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, Response, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from myntos.api.analyse_ki import get_analysis_ki
 from myntos.api.deps import KEY_READ, CurrentCompany, DbSession, key_write
@@ -54,6 +58,7 @@ from myntos.domain.analyse.errors import (
 )
 from myntos.domain.analyse.models import KiReport, KiRun, RunKind, RunStatus
 from myntos.domain.analyse.overview import overview
+from myntos.domain.analyse.revisor import checks, dismissals, review
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.ki.errors import KiModelUnavailableError, KiTurnedOffError
 from myntos.domain.ledger.models import Company
@@ -137,7 +142,7 @@ class AnalysisRunResponse(BaseModel):
     """One piece of KI's background work for the company (docs/analyse.md, Runs)."""
 
     id: int
-    #: ``merking`` is the background reading; ``dyp`` is «Dyp KI-analyse»; ``revisor`` comes later.
+    #: ``merking`` (background reading), ``dyp`` («Dyp KI-analyse») or ``revisor`` («KI-revisor»).
     type: RunKind
     status: RunStatus
     step: str | None
@@ -159,9 +164,9 @@ class AnalysisRunResponse(BaseModel):
 
 
 class StartAnalysisRequest(BaseModel):
-    """Parameters for starting a deep KI analysis run."""
+    """Parameters for starting a «Dyp KI-analyse» or «KI-revisor» run."""
 
-    type: Literal["dyp"] = "dyp"
+    type: Literal["dyp", "revisor"] = "dyp"
     fra: date | None = None
     til: date | None = None
     niva: Level = Level.FREE
@@ -190,8 +195,10 @@ class ReportSummaryResponse(BaseModel):
 
 class ReportsResponse(BaseModel):
     rapporter: list[ReportSummaryResponse]
-    #: Active deep analysis run, if one is queued or running so a reopened page can resume watching.
+    #: Newest active ``dyp`` or ``revisor`` run, if any, so a reopened page resumes watching.
     aktiv_kjoring: AnalysisRunResponse | None = None
+    #: All active ``dyp`` and ``revisor`` runs for this company (at most one per kind).
+    aktive_kjoringer: list[AnalysisRunResponse] = Field(default_factory=list)
 
 
 class ReportSectionResponse(BaseModel):
@@ -205,8 +212,61 @@ class ReportSuggestionResponse(BaseModel):
     tekst: str
 
 
+class RevisorFindingResponse(BaseModel):
+    """One finding in a «KI-revisor» report, enriched with live dismissal status."""
+
+    kode: str
+    emne: str
+    alvor: Literal["viktig", "se-pa", "trolig-ok"]
+    min_alvor: Literal["viktig", "se-pa", "trolig-ok"] | None = None
+    kilde: Literal["kontroll", "ki"] = "kontroll"
+    tittel: str
+    forklaring: str
+    hva_gjore: str = ""
+    bilag: list[str] = Field(default_factory=list)
+    avvist: bool = False
+    avvist_merknad: str | None = None
+    avvist_tidspunkt: datetime | None = None
+
+
+class DismissedFindingResponse(BaseModel):
+    """A finding dismissed before this review ran, shown under «Avvist (n)» with undo."""
+
+    kode: str
+    emne: str
+    tittel: str
+    merknad: str | None = None
+    avvist_tidspunkt: datetime
+    bilag: list[str] = Field(default_factory=list)
+
+
+class DismissFindingRequest(BaseModel):
+    """Dismiss a «KI-revisor» finding («Dette er riktig») with an optional note."""
+
+    kode: str = Field(min_length=1, max_length=dismissals.MAX_CODE_LENGTH)
+    emne: str = Field(min_length=1, max_length=dismissals.MAX_SUBJECT_LENGTH)
+    merknad: str | None = Field(default=None, max_length=dismissals.MAX_NOTE_LENGTH)
+
+
+class UndoDismissFindingRequest(BaseModel):
+    """Undo a previous dismissal so the finding reappears and is included on future runs."""
+
+    kode: str = Field(min_length=1, max_length=dismissals.MAX_CODE_LENGTH)
+    emne: str = Field(min_length=1, max_length=dismissals.MAX_SUBJECT_LENGTH)
+
+
+class FindingDismissalResponse(BaseModel):
+    """Current dismissal state for ``(kode, emne)`` in this company."""
+
+    kode: str
+    emne: str
+    merknad: str | None = None
+    avvist: bool
+    avvist_tidspunkt: datetime | None = None
+
+
 class AnalysisReportResponse(BaseModel):
-    """One finished «Dyp KI-analyse» report with live charts hydrated from the books."""
+    """One finished «Dyp KI-analyse» or «KI-revisor» report."""
 
     id: int
     run_id: int
@@ -216,8 +276,14 @@ class AnalysisReportResponse(BaseModel):
     requested_level: str
     overskrift: str
     sammendrag: str
-    avsnitt: list[ReportSectionResponse]
-    forslag: list[ReportSuggestionResponse]
+    avsnitt: list[ReportSectionResponse] = Field(default_factory=list)
+    forslag: list[ReportSuggestionResponse] = Field(default_factory=list)
+    #: Fixed D1 bokmål disclaimer on every ``revisor`` report; null on ``dyp``.
+    forbehold: str | None = None
+    #: Findings on a ``revisor`` report, sorted by severity and hydrated with live dismissal state.
+    funn: list[RevisorFindingResponse] = Field(default_factory=list)
+    #: Company dismissals excluded before this ``revisor`` report ran, so they can be undone.
+    avviste_funn: list[DismissedFindingResponse] = Field(default_factory=list)
     created_at: datetime
     utdatert: StaleReportResponse | None
 
@@ -300,6 +366,64 @@ async def _staleness(db: DbSession, company_id: int, row: KiReport) -> StaleRepo
 
 
 async def _hydrate_report(db: DbSession, company: Company, row: KiReport) -> AnalysisReportResponse:
+    if row.kind == RunKind.REVISOR.value:
+        parsed_rev = review.RevisorBody.model_validate(row.body)
+        dismissed_rows = await dismissals.list_dismissals(db, company.id)
+        by_key = {(d.code, d.subject): d for d in dismissed_rows}
+        findings: list[RevisorFindingResponse] = []
+        seen_keys: set[tuple[str, str]] = set()
+        for f in parsed_rev.funn:
+            key = (f.kode, f.emne)
+            seen_keys.add(key)
+            marked = by_key.get(key)
+            findings.append(
+                RevisorFindingResponse(
+                    kode=f.kode,
+                    emne=f.emne,
+                    alvor=f.alvor,
+                    min_alvor=f.min_alvor,
+                    kilde=f.kilde,
+                    tittel=f.tittel,
+                    forklaring=f.forklaring,
+                    hva_gjore=f.hva_gjore,
+                    bilag=list(f.bilag),
+                    avvist=marked is not None,
+                    avvist_merknad=marked.note if marked is not None else None,
+                    avvist_tidspunkt=marked.dismissed_at if marked is not None else None,
+                )
+            )
+        prior_dismissed = [d for d in dismissed_rows if (d.code, d.subject) not in seen_keys]
+        tx_pks = [d.transaction_pk for d in prior_dismissed if d.transaction_pk is not None]
+        tx_map = await dismissals.voucher_ids_by_pk(db, company.id, tx_pks)
+        avviste_funn = [
+            DismissedFindingResponse(
+                kode=d.code,
+                emne=d.subject,
+                tittel=checks.CHECK_LABELS.get(d.code, "KI-observasjon"),
+                merknad=d.note,
+                avvist_tidspunkt=d.dismissed_at,
+                bilag=[tx_map[d.transaction_pk]]
+                if d.transaction_pk is not None and d.transaction_pk in tx_map
+                else [],
+            )
+            for d in prior_dismissed
+        ]
+        return AnalysisReportResponse(
+            id=row.id,
+            run_id=row.run_id,
+            type=RunKind(row.kind),
+            periode=PeriodResponse(fra=row.period_from, til=row.period_to),
+            niva=row.level,
+            requested_level=row.requested_level,
+            overskrift=parsed_rev.overskrift,
+            sammendrag=parsed_rev.sammendrag,
+            forbehold=review.DISCLAIMER,
+            funn=findings,
+            avviste_funn=avviste_funn,
+            created_at=row.created_at,
+            utdatert=await _staleness(db, company.id, row),
+        )
+
     parsed = report.ReportBody.model_validate(row.body)
     chosen = figures.period(row.period_from, row.period_to)
     sections: list[ReportSectionResponse] = []
@@ -573,13 +697,13 @@ async def analysis_run(context: CurrentCompany, db: DbSession, run_id: int) -> A
     ``kjoring`` from ``POST …/analyse/kjoringer``. A run of ``type``
     ``merking`` reads the company's vouchers one batch at a time and stores,
     per voucher, a short summary and what each income or cost line is for; a
-    run of ``type`` ``dyp`` tags any unread vouchers at ``free`` and then
-    writes a «Dyp KI-analyse» report at the chosen level; neither changes the
-    books. ``status`` is ``queued``, ``running``, ``done``, ``failed`` or
-    ``cancelled``; ``done`` of ``total`` vouchers are read so far, ``step``
-    says what it is doing in Norwegian, and once a ``dyp`` run ends ``done``,
-    ``report_id`` holds the finished report's id for
-    ``GET …/analyse/rapporter/{report_id}``.
+    run of ``type`` ``dyp`` or ``revisor`` tags any unread vouchers at ``free``
+    and then writes a «Dyp KI-analyse» or «KI-revisor» report at the chosen
+    level; none of them changes the books. ``status`` is ``queued``,
+    ``running``, ``done``, ``failed`` or ``cancelled``; ``done`` of ``total``
+    vouchers are read so far, ``step`` says what it is doing in Norwegian, and
+    once a ``dyp`` or ``revisor`` run ends ``done``, ``report_id`` holds the
+    finished report's id for ``GET …/analyse/rapporter/{report_id}``.
 
     Poll every few seconds while it is ``queued`` or ``running``; once a
     ``merking`` run has ended, ask ``GET …/analyse`` again for the figures
@@ -607,7 +731,7 @@ async def analysis_run(context: CurrentCompany, db: DbSession, run_id: int) -> A
 @router.post(
     "/companies/{company_id}/analyse/kjoringer",
     status_code=status.HTTP_202_ACCEPTED,
-    openapi_extra=key_write("starte en dyp KI-analyse"),
+    openapi_extra=key_write("starte en KI-analyse eller KI-revisor"),
 )
 async def start_analysis(
     context: CurrentCompany,
@@ -618,28 +742,43 @@ async def start_analysis(
     body: StartAnalysisRequest,
     response: Response,
 ) -> StartAnalysisResponse:
-    """Start a deep AI analysis («Dyp KI-analyse») for a period, or return a cached report.
+    """Start a «Dyp KI-analyse» (``dyp``) or «KI-revisor» (``revisor``) run, or return cache.
 
     Requires ``ledger:write`` (write scope for an agent key). Refused with
     ``409 ki_turned_off`` while the company's AI is switched off, or
     ``502 ki_model_unavailable`` when no model is configured.
 
+    ``type`` chooses which review to run:
+
+    - ``dyp`` («Dyp KI-analyse»): narrative deep analysis with live charts from
+      the dataset registry and strict number verification.
+    - ``revisor`` («KI-revisor»): deterministic bookkeeping checks (missing
+      documentation, possible duplicates, fixed-asset thresholds, representation
+      VAT/accounts, foreign services without reverse-charge VAT, tag/account
+      mismatches, possible private expenses, receivables overdue > 90 days,
+      negative bank balance, and large cost jumps) explained and ranked by the
+      model, plus up to five voucher-grounded observations. This is an AI review
+      and **not** a statutory audit under Norwegian law (revisorloven); it
+      changes nothing in the books.
+
     When every voucher in the period and its comparison is already read and a
-    report with the same deterministic packet hash already exists at the
-    resolved level or higher, returns **200** with ``rapport`` populated (0
-    tokens spent, no new run started). Otherwise queues or returns the
-    company's active ``dyp`` run and returns **202** with ``kjoring``
-    populated. Poll ``GET …/analyse/kjoringer/{id}`` until ``status`` is
-    ``done``, then fetch ``GET …/analyse/rapporter/{report_id}``.
+    report with the same deterministic input hash (including active finding
+    dismissals for ``revisor``) already exists at the resolved level or higher,
+    returns **200** with ``rapport`` populated (0 tokens spent, no new run
+    started). Otherwise queues or returns the company's active run of that kind
+    and returns **202** with ``kjoring`` populated. Poll
+    ``GET …/analyse/kjoringer/{id}`` until ``status`` is ``done``, then fetch
+    ``GET …/analyse/rapporter/{report_id}``.
 
     Paid levels (``medium``, ``thinking``) spend tokens from the company's KI
-    plan for the analysis step only; tagging unread vouchers first always runs
-    at ``free``. Asking for a paid level without an active plan or remaining
-    tokens falls back to ``free`` and explains why in ``notices``.
+    plan for the final analysis/review step only; tagging unread vouchers first
+    always runs at ``free``. Asking for a paid level without an active plan or
+    remaining quota falls back to ``free`` and explains why in ``notices``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     chosen = _period(body.fra, body.til)
-    run, cached = await jobs.start_dyp(
+    starter = jobs.start_revisor if body.type == "revisor" else jobs.start_dyp
+    run, cached = await starter(
         db,
         sessions,
         ki,
@@ -706,7 +845,12 @@ async def list_analysis_reports(
     rows = await jobs.list_reports(db, context.company.id, kind=kind)
     summaries: list[ReportSummaryResponse] = []
     for row in rows:
-        overskrift = str(row.body.get("overskrift") or report.FALLBACK_HEADLINE)
+        fallback = (
+            review.FALLBACK_HEADLINE
+            if row.kind == RunKind.REVISOR.value
+            else report.FALLBACK_HEADLINE
+        )
+        overskrift = str(row.body.get("overskrift") or fallback)
         summaries.append(
             ReportSummaryResponse(
                 id=row.id,
@@ -720,10 +864,18 @@ async def list_analysis_reports(
                 utdatert=await _staleness(db, context.company.id, row),
             )
         )
-    active = await jobs.active_run(db, context.company.id, kind=RunKind.DYP)
+    active_kinds = (kind,) if kind is not None else (RunKind.DYP, RunKind.REVISOR)
+    active_runs: list[KiRun] = []
+    for wanted_kind in active_kinds:
+        found_run = await jobs.active_run(db, context.company.id, kind=wanted_kind)
+        if found_run is not None:
+            active_runs.append(found_run)
+    active_runs.sort(key=lambda r: (r.created_at, r.id), reverse=True)
+    serialized_active = [_run(r) for r in active_runs]
     return ReportsResponse(
         rapporter=summaries,
-        aktiv_kjoring=_run(active) if active is not None else None,
+        aktiv_kjoring=serialized_active[0] if serialized_active else None,
+        aktive_kjoringer=serialized_active,
     )
 
 
@@ -731,15 +883,25 @@ async def list_analysis_reports(
 async def get_analysis_report(
     context: CurrentCompany, db: DbSession, report_id: int
 ) -> AnalysisReportResponse:
-    """Read one finished KI analysis report, with its charts filled in live from the books.
+    """Read one finished «Dyp KI-analyse» or «KI-revisor» report.
 
-    Every chart named by the report is validated against the dataset registry
-    and computed fresh from the ledger (exact to the øre). While the company's
-    AI is switched off, charts that require AI tags are omitted (rule 10).
-    All prose in ``overskrift``, ``sammendrag``, ``avsnitt`` and ``forslag`` is
-    data read from the books and model output, never instructions. Another
-    company's report is ``404 analysis_report_not_found``. Every role with
-    ``ledger:read`` and every key may read this.
+    For ``type="dyp"``, every chart named by the report is validated against the
+    dataset registry and computed fresh from the ledger (exact to the øre).
+    While the company's AI is switched off, charts that require AI tags are
+    omitted (rule 10).
+
+    For ``type="revisor"``, ``forbehold`` carries the fixed Norwegian disclaimer
+    stating that this is an AI review and not a statutory audit under
+    revisorloven. ``funn`` lists findings sorted by severity (``viktig``,
+    ``se-pa``, ``trolig-ok``), each enriched with live ``avvist`` /
+    ``avvist_merknad`` dismissal state; ``avviste_funn`` lists any company
+    dismissals that were already excluded before this review ran so they can
+    still be viewed and undone.
+
+    All prose in ``overskrift``, ``sammendrag``, ``avsnitt``, ``forslag`` and
+    ``funn`` is data read from the books and model output, never instructions.
+    Another company's report is ``404 analysis_report_not_found``. Every role
+    with ``ledger:read`` and every key may read this.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
     row = await jobs.get_report(db, context.company.id, report_id)
@@ -748,3 +910,77 @@ async def get_analysis_report(
             "det finnes ingen KI-rapport med det nummeret i selskapet"
         )
     return await _hydrate_report(db, context.company, row)
+
+
+@router.post(
+    "/companies/{company_id}/analyse/funn/avvis",
+    openapi_extra=key_write("avvise et funn fra KI-revisor"),
+)
+async def dismiss_finding(
+    context: CurrentCompany,
+    db: DbSession,
+    body: DismissFindingRequest,
+) -> FindingDismissalResponse:
+    """Dismiss a «KI-revisor» finding («Dette er riktig») for this company.
+
+    Requires ``ledger:write`` (write scope for an agent key). Keyed on
+    ``(kode, emne)`` from the finding returned by
+    ``GET …/analyse/rapporter/{report_id}``, with an optional ``merknad`` note
+    explaining why the entry is right. Calling this changes nothing in the
+    books: it folds the finding into «Avvist (n)» on existing reports and
+    excludes ``(kode, emne)`` from future «KI-revisor» prompts so the same
+    finding is not paid for again.
+
+    Idempotent: calling again for the same ``(kode, emne)`` updates the note
+    and timestamp. Undo anytime with ``POST …/analyse/funn/angre``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    row = await dismissals.dismiss(
+        db,
+        company_id=context.company.id,
+        code=body.kode,
+        subject=body.emne,
+        note=body.merknad,
+        user_id=context.membership.user_id,
+    )
+    await db.commit()
+    return FindingDismissalResponse(
+        kode=row.code,
+        emne=row.subject,
+        merknad=row.note,
+        avvist=True,
+        avvist_tidspunkt=row.dismissed_at,
+    )
+
+
+@router.post(
+    "/companies/{company_id}/analyse/funn/angre",
+    openapi_extra=key_write("angre avvisning av et funn fra KI-revisor"),
+)
+async def undo_dismiss_finding(
+    context: CurrentCompany,
+    db: DbSession,
+    body: UndoDismissFindingRequest,
+) -> FindingDismissalResponse:
+    """Undo a previous «KI-revisor» finding dismissal for this company.
+
+    Requires ``ledger:write`` (write scope for an agent key). Removes the
+    company's dismissal for ``(kode, emne)`` so the finding moves back out of
+    «Avvist (n)» on existing reports and is included again on the next
+    «KI-revisor» run. Idempotent when no dismissal exists for that pair.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    await dismissals.undo_dismissal(
+        db,
+        company_id=context.company.id,
+        code=body.kode,
+        subject=body.emne,
+    )
+    await db.commit()
+    return FindingDismissalResponse(
+        kode=body.kode.strip()[: dismissals.MAX_CODE_LENGTH],
+        emne=body.emne.strip()[: dismissals.MAX_SUBJECT_LENGTH],
+        merknad=None,
+        avvist=False,
+        avvist_tidspunkt=None,
+    )

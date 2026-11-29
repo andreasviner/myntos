@@ -59,6 +59,7 @@ from myntos.domain.analyse.models import (
     RunKind,
     RunStatus,
 )
+from myntos.domain.analyse.revisor import review
 from myntos.domain.ki import service as ki_service
 from myntos.domain.ki.errors import KiModelUnavailableError, KiTurnedOffError
 from myntos.domain.ledger.chart import CLOSING_JOURNAL_ID, OPENING_JOURNAL_ID
@@ -282,12 +283,15 @@ async def report_for_run(db: AsyncSession, company_id: int, run: KiRun) -> KiRep
     if direct is not None:
         return direct
     if run.status == RunStatus.DONE.value and run.input_hash:
+        is_revisor = run.kind == RunKind.REVISOR.value
         return await find_cached_report(
             db,
             company_id,
             kind=run.kind,
             input_hash=run.input_hash,
             min_level=Level.FREE.value,
+            prompt_version=review.PROMPT_VERSION if is_revisor else report.PROMPT_VERSION,
+            schema_version=review.SCHEMA_VERSION if is_revisor else report.SCHEMA_VERSION,
         )
     return None
 
@@ -620,6 +624,91 @@ async def start_dyp(
             await db.flush()
     except IntegrityError:
         return await active_run(db, company.id, kind=RunKind.DYP), None
+    await db.commit()
+    _schedule(sessions, ki, run.id, background)
+    return run, None
+
+
+async def start_revisor(
+    db: AsyncSession,
+    sessions: Sessions,
+    ki: Ki,
+    company: Company,
+    *,
+    fra: date,
+    til: date,
+    level: Level = Level.FREE,
+    requested_by_user_id: int | None = None,
+    via_agent_key_id: int | None = None,
+    background: BackgroundTasks | None = None,
+    now: datetime | None = None,
+) -> tuple[KiRun | None, KiReport | None]:
+    """Start a «KI-revisor» run, return an active one, or return a cached report.
+
+    Returns ``(None, cached_report)`` (0 tokens, no run created) when every
+    voucher in scope is already read and a fresh review exists for the exact
+    deterministic input hash (including active dismissals) at the resolved
+    level or higher (rule 6). Otherwise starts a ``revisor`` run (or returns
+    the company's active ``revisor`` run) and returns ``(run, None)``.
+    """
+    if not company.ki_enabled:
+        raise KiTurnedOffError("KI er slått av for dette selskapet")
+    chosen = figures.period(fra, til)
+    moment = now or utc_now()
+    active = await active_run(db, company.id, kind=RunKind.REVISOR)
+    if active is not None:
+        if active.id not in _executing and moment - as_utc(active.created_at) > _STALLED:
+            _schedule(sessions, ki, active.id, background)
+        return active, None
+
+    resolution = await ki_service.resolve(db, company.id, level, now=moment)
+    found = await plan(
+        db,
+        company.id,
+        chosen.fra,
+        chosen.til,
+        wanted=Level.FREE.value,
+        person=False,
+        now=moment,
+    )
+    if found.size == 0:
+        rev_input = await review.build_input(db, company=company, chosen=chosen)
+        cached = await find_cached_report(
+            db,
+            company.id,
+            kind=RunKind.REVISOR.value,
+            input_hash=rev_input.input_hash,
+            min_level=resolution.level.value,
+            prompt_version=review.PROMPT_VERSION,
+            schema_version=review.SCHEMA_VERSION,
+        )
+        if cached is not None:
+            return None, cached
+
+    if not ki.configured():
+        raise KiModelUnavailableError("KI er ikke tilgjengelig akkurat nå")
+
+    run = KiRun(
+        company_id=company.id,
+        kind=RunKind.REVISOR.value,
+        status=RunStatus.QUEUED.value,
+        requested_level=level.value,
+        period_from=chosen.fra,
+        period_to=chosen.til,
+        step=STEP_WAITING,
+        done=0,
+        total=found.size,
+        notices=[resolution.notice] if resolution.notice else [],
+        requested_by_user_id=requested_by_user_id,
+        via_agent_key_id=via_agent_key_id,
+        created_at=moment,
+    )
+    try:
+        async with db.begin_nested():
+            db.add(run)
+            await db.flush()
+    except IntegrityError:
+        return await active_run(db, company.id, kind=RunKind.REVISOR), None
     await db.commit()
     _schedule(sessions, ki, run.id, background)
     return run, None
@@ -1060,6 +1149,149 @@ async def _run_dyp(sessions: Sessions, ki: Ki, work: _Work) -> None:
     )
 
 
+async def _run_revisor(sessions: Sessions, ki: Ki, work: _Work) -> None:
+    """Four steps of «KI-revisor»: tag at free, run checks/packet, ask model, verify and store."""
+    async with sessions() as db:
+        run = await db.get(KiRun, work.run_id)
+        if run is None or not is_active(run):
+            raise _Stop(RunStatus(run.status) if run is not None else RunStatus.CANCELLED, None)
+        company = await db.get(Company, run.company_id)
+        if company is None:
+            raise _Stop(RunStatus.CANCELLED, None)
+        if not company.ki_enabled:
+            raise _Stop(RunStatus.CANCELLED, KI_TURNED_OFF)
+        if not ki.configured():
+            logger.error("KI run %s failed (%s): no model configured", work.run_id, KI_UNAVAILABLE)
+            raise _Stop(RunStatus.FAILED, KI_UNAVAILABLE)
+        wanted = Level(run.requested_level)
+        resolution = await ki_service.resolve(db, company.id, wanted)
+        work.period_id = resolution.period_id
+        work.week_start = resolution.week_start
+        work.notices = [resolution.notice] if resolution.notice else []
+        work.charged_before = run.tokens_charged
+        work.reported_before = run.tokens_total
+        fra, til = run.period_from, run.period_to
+        if fra is None or til is None:
+            logger.error("KI run %s failed (%s): missing period", work.run_id, INTERNAL_ERROR)
+            raise _Stop(RunStatus.FAILED, INTERNAL_ERROR)
+        run.status = RunStatus.RUNNING.value
+        run.step = STEP_READING
+        run.started_at = run.started_at or utc_now()
+        run.ki_period_id = resolution.period_id
+        run.notices = list(work.notices)
+        await db.commit()
+
+    # Step 1: tag unread vouchers in period and comparison at free (never spends plan).
+    await _tag_period(
+        sessions,
+        ki,
+        work,
+        company,
+        fra,
+        til,
+        level=Level.FREE,
+        person=False,
+        as_tagging_step=True,
+    )
+
+    # Step 2: run deterministic checks, filter dismissed pairs, build input and check cache.
+    await _check(sessions, work)
+    async with sessions() as db:
+        await db.execute(update(KiRun).where(KiRun.id == work.run_id).values(step=STEP_CALCULATING))
+        await db.commit()
+    async with sessions() as db:
+        fresh_company = await db.get(Company, work.company_id)
+        if fresh_company is None:
+            raise _Stop(RunStatus.CANCELLED, None)
+        if not fresh_company.ki_enabled:
+            raise _Stop(RunStatus.CANCELLED, KI_TURNED_OFF)
+        rev_input = await review.build_input(
+            db, company=fresh_company, chosen=figures.period(fra, til)
+        )
+        await db.execute(
+            update(KiRun).where(KiRun.id == work.run_id).values(input_hash=rev_input.input_hash)
+        )
+        cached = await find_cached_report(
+            db,
+            work.company_id,
+            kind=RunKind.REVISOR.value,
+            input_hash=rev_input.input_hash,
+            min_level=resolution.level.value,
+            prompt_version=review.PROMPT_VERSION,
+            schema_version=review.SCHEMA_VERSION,
+        )
+        await db.commit()
+    if cached is not None:
+        logger.info("KI run %s: reused cached revisor report %s", work.run_id, cached.id)
+        return
+
+    # Step 3: ask the model at the resolved level.
+    asking_step = STEP_ASKING.format(level=ki_service.level_name(resolution.level))
+    async with sessions() as db:
+        await db.execute(update(KiRun).where(KiRun.id == work.run_id).values(step=asking_step))
+        await db.commit()
+
+    asker = ki.model(resolution.level)
+    work.asker = asker
+    async with _limit():
+        await _check(sessions, work)
+        try:
+            body = await review.generate(asker.complete, rev_input)
+        except ki.unavailable as error:
+            logger.error(
+                "KI run %s failed (%s): Løynd did not answer (%s)",
+                work.run_id,
+                KI_UNAVAILABLE,
+                type(error).__name__,
+                exc_info=error,
+            )
+            raise _Stop(RunStatus.FAILED, KI_UNAVAILABLE) from None
+        except review.InvalidReviewError as error:
+            logger.error(
+                "KI run %s failed (%s): invalid revisor JSON after retry",
+                work.run_id,
+                INTERNAL_ERROR,
+                exc_info=error,
+            )
+            raise _Stop(RunStatus.FAILED, INTERNAL_ERROR) from None
+
+    # Step 4: final check before storing stamped review report.
+    async with sessions() as db:
+        await db.execute(update(KiRun).where(KiRun.id == work.run_id).values(step=STEP_CHECKING))
+        await db.commit()
+    await _check(sessions, work)
+    current = await ki.current()
+    stamp = _stamp(work, asker, current)
+    async with sessions() as db:
+        row = KiReport(
+            company_id=work.company_id,
+            run_id=work.run_id,
+            kind=RunKind.REVISOR.value,
+            period_from=fra,
+            period_to=til,
+            input_hash=rev_input.input_hash,
+            prompt_version=review.PROMPT_VERSION,
+            schema_version=review.SCHEMA_VERSION,
+            requested_level=work.requested_level,
+            level=stamp.level,
+            model=stamp.model,
+            model_revision=stamp.model_revision,
+            location=stamp.location,
+            body=body.model_dump(),
+        )
+        db.add(row)
+        await db.flush()
+        report_id = row.id
+        await db.commit()
+    logger.info(
+        "KI run %s: stored revisor report %s (%s findings, %s observations dropped)",
+        work.run_id,
+        report_id,
+        len(body.funn),
+        body.dropped_observations,
+    )
+
+
 def _with_originals(known: Sequence[Item]) -> list[int]:
     return [
         *(item.transaction_pk for item in known),
@@ -1124,6 +1356,8 @@ async def execute(sessions: Sessions, ki: Ki, run_id: int) -> None:
         try:
             if kind == RunKind.DYP.value:
                 await _run_dyp(sessions, ki, work)
+            elif kind == RunKind.REVISOR.value:
+                await _run_revisor(sessions, ki, work)
             else:
                 await _read(sessions, ki, work)
         except _Stop as stop:
@@ -1142,14 +1376,16 @@ async def execute(sessions: Sessions, ki: Ki, run_id: int) -> None:
 
 
 async def resume(sessions: Sessions, ki: Ki) -> None:
-    """Start again the ``merking`` and ``dyp`` runs a restart stopped. Called once, at startup."""
+    """Start again the ``merking``, ``dyp`` and ``revisor`` runs a restart stopped."""
     async with sessions() as db:
         stopped = list(
             (
                 await db.scalars(
                     select(KiRun.id)
                     .where(
-                        KiRun.kind.in_((RunKind.MERKING.value, RunKind.DYP.value)),
+                        KiRun.kind.in_(
+                            (RunKind.MERKING.value, RunKind.DYP.value, RunKind.REVISOR.value)
+                        ),
                         KiRun.status.in_(ACTIVE_RUN_STATUSES),
                     )
                     .order_by(KiRun.id)

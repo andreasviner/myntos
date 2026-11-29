@@ -108,6 +108,7 @@ browser, so the page opens the same way next time.
 ## Related
 
 - [Run a deep KI analysis of a period](https://myntos.no/llms/help/analysis/run-a-deep-ki-analysis.md)
+- [Run the KI-revisor review of a period](https://myntos.no/llms/help/analysis/run-the-ki-revisor.md)
 - [See the accounts for every year](https://myntos.no/llms/help/reports/see-the-accounts-for-every-year.md)
 - [Find what is behind a figure in the accounts](https://myntos.no/llms/help/reports/find-what-is-behind-a-figure.md)
 - [Read the overview](https://myntos.no/llms/help/overview/read-the-overview.md)

@@ -110,9 +110,9 @@ const underleverandorer = [
   },
   {
     navn: 'Løynd',
-    rolle: 'KI-forslag, «Analyse» og KI-chat: bilag du laster opp (selve filene: PDF-er til tekstuthenting, bilder leses av modellen), offentlige opplysninger om selskapet fra Enhetsregisteret, en frivillig setning du selv skriver om bilaget, salgsbeskrivelsen du skriver i fakturaskjemaet, bilder du legger i en KI-boks, bilagsopplysninger fra perioden når noen åpner «Analyse» (dato, beløp, konto, beskrivelse, linjetekst og motpartsnavn, ikke selve bilagsfilene), et sammenstilt sammendrag av periodens tall, fordelinger, største motparter, faste kostnader og sammendrag av de største bilagene når noen starter «Dyp KI-analyse», og et sammendrag av regnskapet samt relevante bokførte bilag når noen stiller spørsmål i KI-chat. Kan slås helt av per selskap under Innstillinger. Se avsnitt 3d2, 3d4 og /ki/about/',
-    // 27. november 2026: KI-nivået «Tenkende» er omdøpt til «Smart», og KI-chat er lagt til. Ordlyden gjennomgås av eieren før publisering.
-    sted: 'EØS, uten lagring. Nivået «Gratis», alle bilder og bakgrunnslesing av bilag for «Analyse» på Løynds egne servere i Norge; «Medium» og «Smart» (også for «Dyp KI-analyse» og KI-chat når det velges) der når de er ledige, og ellers hos OVHcloud (AI Endpoints) i Frankrike, som er Løynds underdatabehandler',
+    rolle: 'KI-forslag, «Analyse», «KI-revisor» og KI-chat: bilag du laster opp (selve filene: PDF-er til tekstuthenting, bilder leses av modellen), offentlige opplysninger om selskapet fra Enhetsregisteret, en frivillig setning du selv skriver om bilaget, salgsbeskrivelsen du skriver i fakturaskjemaet, bilder du legger i en KI-boks, bilagsopplysninger fra perioden når noen åpner «Analyse» (dato, beløp, konto, beskrivelse, linjetekst og motpartsnavn, ikke selve bilagsfilene), et sammenstilt sammendrag av periodens tall, fordelinger, største motparter, faste kostnader og sammendrag av de største bilagene når noen starter «Dyp KI-analyse» eller «KI-revisor» (for «KI-revisor» også funn fra våre faste regnskapskontroller), og et sammendrag av regnskapet samt relevante bokførte bilag når noen stiller spørsmål i KI-chat. Kan slås helt av per selskap under Innstillinger. Se avsnitt 3d2, 3d4 og /ki/about/',
+    // 29. november 2026: Oppdatert med «KI-revisor» (WP7). Ordlyden gjennomgås av eieren før publisering.
+    sted: 'EØS, uten lagring. Nivået «Gratis», alle bilder og bakgrunnslesing av bilag for «Analyse» på Løynds egne servere i Norge; «Medium» og «Smart» (også for «Dyp KI-analyse», «KI-revisor» og KI-chat når det velges) der når de er ledige, og ellers hos OVHcloud (AI Endpoints) i Frankrike, som er Løynds underdatabehandler',
   },
   {
     // Bare når en eier kjøper en KI-plan. Se avsnitt 3d4 og
@@ -317,8 +317,8 @@ const underleverandorer = [
       av eieren før publisering. */}
   <h3>d2. KI-forslag og analyse</h3>
   <p>
-    Det du gjør i en KI-boks, når du laster opp et bilag eller når du starter «Dyp KI-analyse»,
-    sender tekst eller bilder til <a href="https://loynd.no" rel="noopener">Løynd</a> når du ber om
+    Det du gjør i en KI-boks, når du laster opp et bilag eller når du starter «Dyp KI-analyse» eller
+    «KI-revisor», sender tekst eller bilder til <a href="https://loynd.no" rel="noopener">Løynd</a> når du ber om
     det. Når noen i selskapet åpner «Analyse» med KI på, leser Myntos i tillegg bilagene i perioden
     i bakgrunnen gjennom Løynd (se punktene om «Analyse» under). Ingenting bokføres uten at du
     bekrefter det.
@@ -414,6 +414,16 @@ const underleverandorer = [
       Rapporten brukes bare i selskapet, er ikke datadeling, og slettes sammen med selskapet (se
       avsnitt 8).
     </li>
+    <li>
+      <strong>Når noen starter «KI-revisor» på «Analyse»:</strong> eventuelle uleste bilag i
+      perioden leses først på «Gratis» slik punktet over beskriver. Deretter kjører Myntos faste
+      regnskapskontroller og sender det sammenstilte sammendraget for perioden sammen med
+      kontrollfunnene (aldri PDF-ene eller bildene) på valgt KI-nivå, uten lagring og uten trening
+      hos Løynd. Funn som noen i selskapet markerer som «Dette er riktig» (med eventuell valgfri
+      merknad), lagres i vår egen database i EØS så de holdes utenfor senere kjøringer. Rapporten og
+      avvisningene brukes bare i selskapet, er ikke datadeling, og slettes sammen med selskapet (se
+      avsnitt 8).
+    </li>
   </ul>
   <ul>
     <li>Ingen andre data følger med: ikke resten av hovedboken, ikke hele partsregisteret, ikke kontoen din.</li>
@@ -439,10 +449,10 @@ const underleverandorer = [
       <strong>Du kan slå det helt av.</strong> Bryteren står per selskap under
       <a href="/organisasjon/#ki">Innstillinger for selskapet</a>. Er den av, forlater ingen
       dokumenter eller bilagsopplysninger programmet, heller ikke til KI-chat, tekstuthenting,
-      «Analyse» eller setningen du skrev. Lesing av bilag og «Dyp KI-analyse» for «Analyse» stopper,
-      «Dyp KI-analyse» og KI-chat kan ikke brukes, og det som eventuelt ble lest tidligere brukes
-      ikke så lenge KI er av. Skjemaene fylles da ut av vår egen lesing av PDF-en, og bilder kan
-      ikke leses. De lagres som bilag som før.
+      «Analyse», «KI-revisor» eller setningen du skrev. Lesing av bilag, «Dyp KI-analyse» og
+      «KI-revisor» stopper, «Dyp KI-analyse», «KI-revisor» og KI-chat kan ikke brukes, og det som
+      eventuelt ble lest tidligere brukes ikke så lenge KI er av. Skjemaene fylles da ut av vår egen
+      lesing av PDF-en, og bilder kan ikke leses. De lagres som bilag som før.
     </li>
     <li>
       Kjører du Myntos selv uten API-nøkkel, skjer dette ikke i det hele tatt. Hele funksjonen er
@@ -770,11 +780,11 @@ const underleverandorer = [
       hvis navnet ditt uansett blir stående på noe du har ført.
     </li>
     <li>
-      <strong>KI-analysene (sammendrag og merker per bilag, samt rapporter fra «Dyp KI-analyse»):</strong>
+      <strong>KI-analysene (sammendrag og merker per bilag, rapporter fra «Dyp KI-analyse» og «KI-revisor», og avviste funn):</strong>
       lagres i databasen vår i EØS så lenge selskapet finnes i Myntos, og slettes sammen med
       selskapet og bilagene når selskapet slettes for godt. Når KI er slått av for selskapet, leses
-      ingen nye bilag, «Dyp KI-analyse» kan ikke startes, og ingenting av det som er lagret brukes
-      på «Analyse».
+      ingen nye bilag, «Dyp KI-analyse» og «KI-revisor» kan ikke startes, og ingenting av det som er
+      lagret brukes på «Analyse».
     </li>
     <li>
       <strong>Tekniske innloggingsforsøk og utløpte invitasjoner:</strong> kortlevde, og ryddes

@@ -632,7 +632,7 @@ the work packages and what each left out are in [analyse.md](analyse.md).
 - [x] WP5b: the page with tags: the pies by what a cost was for, the line
       while KI reads (2026-11-27, uncommitted)
 - [x] WP6: «Dyp KI-analyse» (2026-11-27, uncommitted)
-- [ ] WP7: «KI-revisor»
+- [x] WP7: «KI-revisor» (2026-11-29)
 - [ ] WP8: afterwards
 
 ## Phase L — Landbruk, an add-on for farms (pilot: Reime Gard)

@@ -99,6 +99,8 @@ changed in the books.
 
 ## Related
 
+- [Run the KI-revisor review of a period](https://myntos.no/llms/help/analysis/run-the-ki-revisor.md)
+- [Dismiss a finding from KI-revisor](https://myntos.no/llms/help/analysis/dismiss-a-finding.md)
 - [See how the business is going, month by month](https://myntos.no/llms/help/analysis/see-income-and-costs.md)
 - [Choose the KI level, and add a picture to a KI box](https://myntos.no/llms/help/ai/choose-a-ki-level.md)
 - [What Myntos's own KI does](https://myntos.no/llms/help/ai/what-myntos-ki-does.md)

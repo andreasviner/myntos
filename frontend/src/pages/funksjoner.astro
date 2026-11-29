@@ -91,21 +91,22 @@ const sections = [
     ],
   },
   {
-    // WP5b/WP6: med KI på fordeler analysen inntekter og kostnader etter hva
-    // bilagene gjelder, og en person kan starte «Dyp KI-analyse» for valgt
-    // periode; uten KI fordeler den fortsatt etter konto.
+    // WP5b/WP6/WP7: med KI på fordeler analysen inntekter og kostnader etter hva
+    // bilagene gjelder, og en person kan starte «Dyp KI-analyse» eller «KI-revisor»
+    // for valgt periode; uten KI fordeler den fortsatt etter konto.
     id: 'analyse',
-    kicker: 'Analyse',
-    title: 'Inntekter og kostnader over tid',
-    body: 'Analysen viser hva selskapet tjener og bruker, måned for måned, rett fra regnskapet: inntekter, kostnader og resultat før skatt for året så langt, de siste tolv månedene eller et tidligere år, sammenlignet med samme tid året før. Med KI på leser Myntos bilagene i bakgrunnen på nivået «Gratis» og fordeler inntektene og kostnadene etter hva de gjelder, som drivstoff, husleie eller programvare. Du kan også starte en «Dyp KI-analyse» for perioden på valgt KI-nivå, som ser etter mønstre, faste kostnader og endringer, med diagrammer hentet rett fra regnskapet. Alle tall kommer alltid fra regnskapet, og standardvisningen virker også med KI slått av (da fordelt etter konto).',
+    kicker: 'Analyse og KI-revisor',
+    title: 'Inntekter, kostnader og KI-gjennomgang',
+    body: 'Analysen viser hva selskapet tjener og bruker, måned for måned, rett fra regnskapet: inntekter, kostnader og resultat før skatt for året så langt, de siste tolv månedene eller et tidligere år, sammenlignet med samme tid året før. Med KI på leser Myntos bilagene i bakgrunnen på nivået «Gratis» og fordeler inntektene og kostnadene etter hva de gjelder, som drivstoff, husleie eller programvare. Under «Gå dypere» kan du starte «Dyp KI-analyse» for mønstre og faste kostnader, eller «KI-revisor» som kombinerer faste regnskapskontroller med en KI-gjennomgang og lenker rett til bilagene det gjelder. KI-revisor er en KI-gjennomgang av regnskapet, ikke revisjon etter revisorloven, og den endrer ingenting i regnskapet. Alle tall kommer alltid fra regnskapet, og standardvisningen virker også med KI slått av (da fordelt etter konto).',
     points: [
       'Inntekter og kostnader per måned, med året før som lysere søyler bak',
       'Inntektene og kostnadene fordelt etter hva bilagene gjelder (med KI på) eller etter de største kontoene, med beløp og andel',
       'Dyp KI-analyse på valgt KI-nivå som lagres på siden og gjenbrukes hvis tallene ikke har endret seg',
+      'KI-revisor som sjekker manglende dokumentasjon, mulige dobbeltføringer, aktiveringsgrense, representasjon, omvendt mva, forfalte kundefordringer, negativ bank og store kostnadsendringer, med mulighet til å markere funn som «Dette er riktig»',
       'De samme tallene som i resultatregnskapet, uten mva, og hvert diagram kan vises som tabell',
       'Et år sammenlignes bare med et år regnskapet dekker helt, så en prosent bygger aldri på to måneder',
     ],
-    link: { href: '/ki/about/#analyse', text: 'Slik bruker Myntos KI til analyse' },
+    link: { href: '/ki/about/#analyse', text: 'Slik bruker Myntos KI til analyse og KI-revisor' },
   },
   {
     id: 'saft',

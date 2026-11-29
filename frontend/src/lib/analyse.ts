@@ -14,7 +14,15 @@
  * polling that tells the page when to ask for the figures again.
  */
 
-import type { AnalysisPeriod, AnalysisQuery, AnalysisReading, AnalysisRun } from './api';
+import type {
+  AnalysisPeriod,
+  AnalysisQuery,
+  AnalysisReading,
+  AnalysisReportSummary,
+  AnalysisRun,
+  DismissedFinding,
+  RevisorFinding,
+} from './api';
 import { isKiLevel, KI_LEVEL_NAMES } from './kiinput';
 
 /**
@@ -497,13 +505,115 @@ export function deepProgress(run: Pick<AnalysisRun, 'step' | 'done' | 'total'>):
   return { label: step, fraction: null };
 }
 
-/** Plain bokmål message when a deep analysis run did not finish with a report. */
-export function runErrorText(errorCode: string | null): string {
+/** Plain bokmål message when a deep analysis or KI-revisor run did not finish with a report. */
+export function runErrorText(errorCode: string | null, type: 'dyp' | 'revisor' = 'dyp'): string {
+  const noun = type === 'revisor' ? 'gjennomgangen' : 'analysen';
+  const subject = type === 'revisor' ? 'Gjennomgangen' : 'Analysen';
   if (errorCode === 'ki_turned_off') {
-    return 'KI ble slått av underveis, så analysen ble stoppet.';
+    return `KI ble slått av underveis, så ${noun} ble stoppet.`;
   }
   if (errorCode === 'ki_unavailable') {
     return 'Løynd svarte ikke akkurat nå. Prøv igjen om litt.';
   }
-  return 'Analysen kunne ikke fullføres. Prøv igjen om litt.';
+  return `${subject} kunne ikke fullføres. Prøv igjen om litt.`;
+}
+
+// --- «KI-revisor» helpers (WP7) -----------------------------------------------------
+
+/** Verbatim D1 disclaimer shown on the «Gå dypere» card and every KI-revisor report. */
+export const REVISOR_DISCLAIMER =
+  'Dette er en KI-gjennomgang av regnskapet, ikke revisjon etter revisorloven. Den kan ta feil, og den endrer ingenting i regnskapet.';
+
+/** Human-readable bokmål label for a report or run kind. */
+export function reportKindLabel(type: AnalysisReportSummary['type']): string {
+  return type === 'revisor' ? 'KI-revisor' : 'Dyp KI-analyse';
+}
+
+/**
+ * Link to `/bilag/` filtered to a voucher number. Uses the voucher's leading
+ * four-digit year when present (`2026-0042`), falling back to the report
+ * period's start year so `/bilag/` opens the right financial year.
+ */
+export function bilagHref(voucherNo: string, periodFrom?: string): string {
+  const trimmed = voucherNo.trim();
+  const yearMatch = /^(\d{4})-/.exec(trimmed) ?? /^(\d{4})/.exec(periodFrom ?? '');
+  const params = new URLSearchParams();
+  if (yearMatch?.[1] !== undefined) params.set('aar', yearMatch[1]);
+  params.set('sok', trimmed);
+  return `/bilag/?${params.toString()}`;
+}
+
+export interface DismissedFindingView {
+  kode: string;
+  emne: string;
+  tittel: string;
+  merknad: string | null;
+  avvist_tidspunkt: string | null;
+  bilag: string[];
+}
+
+export interface GroupedRevisorFindings {
+  viktig: RevisorFinding[];
+  sePa: RevisorFinding[];
+  troligOk: RevisorFinding[];
+  avvist: DismissedFindingView[];
+}
+
+/**
+ * Splits KI-revisor findings into the four display buckets (docs/analyse.md,
+ * «The Analyse page», point 9): open «Viktig», open «Se på», collapsed
+ * «Trolig i orden», and collapsed «Avvist (n)». Dismissed findings from the
+ * report's own `funn` and previously excluded `avviste_funn` are merged
+ * without duplicates, preserving order.
+ */
+export function groupRevisorFindings(
+  funn: RevisorFinding[] = [],
+  avvisteFunn: DismissedFinding[] = [],
+): GroupedRevisorFindings {
+  const viktig: RevisorFinding[] = [];
+  const sePa: RevisorFinding[] = [];
+  const troligOk: RevisorFinding[] = [];
+  const avvist: DismissedFindingView[] = [];
+  const seenDismissed = new Set<string>();
+
+  for (const item of funn) {
+    if (item.avvist) {
+      const key = `${item.kode}\u0000${item.emne}`;
+      if (!seenDismissed.has(key)) {
+        seenDismissed.add(key);
+        avvist.push({
+          kode: item.kode,
+          emne: item.emne,
+          tittel: item.tittel,
+          merknad: item.avvist_merknad,
+          avvist_tidspunkt: item.avvist_tidspunkt,
+          bilag: item.bilag,
+        });
+      }
+      continue;
+    }
+    if (item.alvor === 'viktig') {
+      viktig.push(item);
+    } else if (item.alvor === 'se-pa') {
+      sePa.push(item);
+    } else {
+      troligOk.push(item);
+    }
+  }
+
+  for (const prior of avvisteFunn) {
+    const key = `${prior.kode}\u0000${prior.emne}`;
+    if (seenDismissed.has(key)) continue;
+    seenDismissed.add(key);
+    avvist.push({
+      kode: prior.kode,
+      emne: prior.emne,
+      tittel: prior.tittel,
+      merknad: prior.merknad,
+      avvist_tidspunkt: prior.avvist_tidspunkt,
+      bilag: prior.bilag,
+    });
+  }
+
+  return { viktig, sePa, troligOk, avvist };
 }

@@ -34,8 +34,8 @@ import BaseLayout from '../../layouts/BaseLayout.astro';
       <li>Ingenting bokføres automatisk. Du ser og bekrefter hvert forslag.</li>
       <li>
         KI brukes i <a href="/ki/">KI-chat</a>, når du laster opp et bilag, ber om et
-        fakturaforslag eller starter en «Dyp KI-analyse», og i bakgrunnen når noen åpner «Analyse»
-        for å fordele inntekter og kostnader (<a href="#analyse">hva som følger med</a>).
+        fakturaforslag eller starter «Dyp KI-analyse» eller «KI-revisor», og i bakgrunnen når noen
+        åpner «Analyse» for å fordele inntekter og kostnader (<a href="#analyse">hva som følger med</a>).
       </li>
       <li>
         Bilder leses alltid på Løynds egne maskiner i Norge, uansett nivå. Et fotografert
@@ -209,7 +209,7 @@ import BaseLayout from '../../layouts/BaseLayout.astro';
         fradrag i det hele tatt er mulig.
       </li>
       <li>
-        <strong>Retning (penger inn eller ut), hvis du valgte den</strong> — for eksempel ved å
+        <strong>Retning (penger inn eller ut), hvis du valgte den</strong>, for eksempel ved å
         trykke «Registrer betaling» eller «Registrer inntekt» på oversikten.
       </li>
       <li>
@@ -279,11 +279,21 @@ import BaseLayout from '../../layouts/BaseLayout.astro';
       trykk for samme uendrede periode og nivå hentes uten å spørre modellen på nytt.
     </p>
     <p>
+      <strong>KI-revisor</strong> starter bare når en person med skrivetilgang trykker «KI-revisor»
+      på «Analyse». Først leses eventuelle uleste bilag i perioden på nivået «Gratis» i Norge.
+      Deretter kjører Myntos faste, regelbaserte regnskapskontroller på tallene og bilagene, og
+      sender funnene fra kontrollene sammen med det sammenstilte sammendraget for perioden (aldri
+      PDF-ene eller bildene) på valgt KI-nivå for å forklare og prioritere hva som bør sjekkes.
+      Funn du markerer som «Dette er riktig» lagres på selskapet og sendes ikke til modellen i
+      senere kjøringer. Dette er en KI-gjennomgang av regnskapet, ikke revisjon etter revisorloven.
+      Den kan ta feil, og den endrer ingenting i regnskapet.
+    </p>
+    <p>
       Myntos leser ikke hele regnskapet på forhånd: bare bilag i perioden som åpnes på «Analyse»
       (og sammenligningsperioden året før), og bare bilag som ikke er lest fra før. Slår du av KI
       under <a href="/organisasjon/#ki">Innstillinger for selskapet</a>, stopper lesingen og
-      pågående analyser, «Dyp KI-analyse» og KI-chat kan ikke brukes, og det som ble lest tidligere
-      brukes ikke så lenge KI er av.
+      pågående analyser, «Dyp KI-analyse», «KI-revisor» og KI-chat kan ikke brukes, og det som ble
+      lest tidligere brukes ikke så lenge KI er av.
     </p>
   </section>
 

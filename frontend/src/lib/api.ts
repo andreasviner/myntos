@@ -6851,7 +6851,7 @@ export interface AnalysisRun {
 export const getAnalysisRun = (companyId: number, runId: number): Promise<AnalysisRun> =>
   request<AnalysisRun>(`/api/v1/companies/${companyId}/analyse/kjoringer/${runId}`);
 
-// --- Analyse: «Dyp KI-analyse» runs and reports (WP6) -------------------------------
+// --- Analyse: «Dyp KI-analyse» and «KI-revisor» runs and reports (WP6/WP7) ----------
 
 export interface AnalysisStale {
   nye_bilag: number;
@@ -6881,14 +6881,46 @@ export interface AnalysisReportSuggestion {
   tekst: string;
 }
 
+export type RevisorSeverity = 'viktig' | 'se-pa' | 'trolig-ok';
+
+export interface RevisorFinding {
+  kode: string;
+  emne: string;
+  kilde: 'kontroll' | 'ki';
+  alvor: RevisorSeverity;
+  min_alvor: RevisorSeverity | null;
+  tittel: string;
+  forklaring: string;
+  hva_gjore: string;
+  bilag: string[];
+  avvist: boolean;
+  avvist_merknad: string | null;
+  avvist_tidspunkt: string | null;
+}
+
+export interface DismissedFinding {
+  kode: string;
+  emne: string;
+  tittel: string;
+  merknad: string | null;
+  avvist_tidspunkt: string;
+  bilag: string[];
+}
+
 export interface AnalysisReport extends AnalysisReportSummary {
   sammendrag: string;
   avsnitt: AnalysisReportSection[];
   forslag: AnalysisReportSuggestion[];
+  /** Verbatim D1 disclaimer for `revisor` reports, null for `dyp`. */
+  forbehold?: string | null;
+  /** Grouped findings for `revisor` reports, empty for `dyp`. */
+  funn?: RevisorFinding[];
+  /** Previously dismissed findings excluded from this `revisor` run. */
+  avviste_funn?: DismissedFinding[];
 }
 
 export interface StartAnalysisRequest {
-  type: 'dyp';
+  type: 'dyp' | 'revisor';
   fra?: string;
   til?: string;
   niva?: KiLevel;
@@ -6901,7 +6933,7 @@ export interface StartAnalysisResult {
   rapport: AnalysisReport | null;
 }
 
-/** Start a deep KI analysis run or return a cached report with 0 tokens. */
+/** Start a deep KI analysis or KI-revisor run, or return a cached report with 0 tokens. */
 export const startAnalysis = (
   companyId: number,
   body: StartAnalysisRequest,
@@ -6916,8 +6948,10 @@ export const cancelAnalysisRun = (companyId: number, runId: number): Promise<Ana
 
 export interface AnalysisReportsList {
   rapporter: AnalysisReportSummary[];
-  /** Active deep analysis run, so a reopened page resumes showing progress. */
+  /** Most recent active deep or revisor run, so a reopened page resumes showing progress. */
   aktiv_kjoring?: AnalysisRun | null;
+  /** All active deep and revisor runs for this company, newest first. */
+  aktive_kjoringer?: AnalysisRun[];
 }
 
 /** List finished analysis reports for this company, newest first. */
@@ -6931,9 +6965,42 @@ export const listAnalysisReports = (
   );
 };
 
-/** Read one finished report, with live charts hydrated from the books. */
+/** Read one finished report, with live charts or live finding dismissals hydrated from the books. */
 export const getAnalysisReport = (companyId: number, reportId: number): Promise<AnalysisReport> =>
   request<AnalysisReport>(`/api/v1/companies/${companyId}/analyse/rapporter/${reportId}`);
+
+export interface DismissFindingRequest {
+  kode: string;
+  emne: string;
+  merknad?: string | null;
+}
+
+export interface UndoDismissFindingRequest {
+  kode: string;
+  emne: string;
+}
+
+export interface FindingDismissalResult {
+  kode: string;
+  emne: string;
+  avvist: boolean;
+  merknad: string | null;
+  avvist_tidspunkt: string | null;
+}
+
+/** Dismiss a KI-revisor finding («Dette er riktig») so future reviews skip it. */
+export const dismissAnalysisFinding = (
+  companyId: number,
+  body: DismissFindingRequest,
+): Promise<FindingDismissalResult> =>
+  json<FindingDismissalResult>(`/api/v1/companies/${companyId}/analyse/funn/avvis`, 'POST', body);
+
+/** Undo a finding dismissal so future KI-revisor runs include it again. */
+export const undoAnalysisFindingDismissal = (
+  companyId: number,
+  body: UndoDismissFindingRequest,
+): Promise<FindingDismissalResult> =>
+  json<FindingDismissalResult>(`/api/v1/companies/${companyId}/analyse/funn/angre`, 'POST', body);
 
 // --- Altinn 3 systembruker -------------------------------------------------------
 

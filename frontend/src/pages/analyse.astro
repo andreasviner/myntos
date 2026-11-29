@@ -9,9 +9,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     etter hva bilagene gjelder når 90 % av beløpet på den siden er lest: KI
     velger bare hvilken bit en linje havner i, aldri et tall. Med KI av spør
     ingenting på siden en modell, og kakene er per konto. Under tallene ligger
-    «Gå dypere» (WP6: «Dyp KI-analyse» med valg av KI-nivå og framdrift) og
-    «Tidligere analyser» som åpner rapporter på stedet med det samme
-    diagramsettet. */}
+    «Gå dypere» (WP6: «Dyp KI-analyse», WP7: «KI-revisor», med valg av KI-nivå
+    og framdrift) og «Tidligere analyser» som åpner rapporter på stedet med
+    diagrammer eller funn med lenker til bilagene. */}
 <BaseLayout
   title="Analyse | Myntos"
   description="Inntekter, kostnader og resultat før skatt over tid, lest av regnskapet i Myntos."
@@ -112,16 +112,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       <p class="card-hint" id="period-empty-text"></p>
     </div>
 
-    {/* Punkt 8: «Gå dypere» (WP6). Med KI av vises ingen knapper; uten
-        ledger:write skjules startknappen, mens tidligere rapporter fortsatt
-        kan leses under. */}
+    {/* Punkt 8: «Gå dypere» (WP6 og WP7). Med KI av vises ingen knapper; uten
+        ledger:write skjules startknappene, mens tidligere rapporter fortsatt kan
+        leses under. */}
     <section class="card deep-card" id="deep-card" hidden>
       <div class="deep-head">
         <div>
           <h2 class="card-title">Gå dypere</h2>
           <p class="card-hint" id="deep-intro">
-            La KI se nærmere på mønstre, faste kostnader, endringer og hva det kan være verdt å
-            følge opp i valgt periode. <a href="/ki/about/#analyse">Slik bruker Myntos KI</a>
+            Bruk KI til å se nærmere på tallene eller gå gjennom bilagene i valgt periode.
+            <a href="/ki/about/#analyse">Slik bruker Myntos KI</a>
           </p>
         </div>
       </div>
@@ -133,16 +133,35 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
       <div id="deep-controls" hidden>
         <KiLevelPicker id="analyse-dyp" />
-        <div class="deep-actions">
-          <button type="button" class="btn btn-primary" id="deep-start">Dyp KI-analyse</button>
-          <span class="card-hint deep-btn-hint">
-            Gjenbruker det som allerede er lest. Samme periode og nivå koster ingenting på nytt.
-          </span>
+        <div class="deep-choices">
+          <div class="deep-choice">
+            <button type="button" class="btn btn-primary" id="deep-start">Dyp KI-analyse</button>
+            <p class="card-hint">
+              Ser etter mønstre, faste kostnader, endringer og hva det kan være verdt å følge opp.
+            </p>
+          </div>
+          <div class="deep-choice">
+            <button type="button" class="btn btn-primary" id="revisor-start">KI-revisor</button>
+            <p class="card-hint">
+              Går gjennom bilag og tall for manglende dokumentasjon, mulige dobbeltføringer,
+              mva-feil og andre funn å se på.
+            </p>
+          </div>
         </div>
+        <p class="card-hint deep-btn-hint">
+          Gjenbruker det som allerede er lest. Samme uendrede periode og nivå koster ingenting på
+          nytt.
+        </p>
+        {/* Fast forbehold (docs/analyse.md, D1): står både på «Gå dypere» og på
+            hver KI-revisor-rapport, aldri skjult bak et verktøytips. */}
+        <p class="revisor-disclaimer">
+          Dette er en KI-gjennomgang av regnskapet, ikke revisjon etter revisorloven. Den kan ta
+          feil, og den endrer ingenting i regnskapet.
+        </p>
       </div>
 
-      {/* Framdrift mens analysen pågår: brukeren kan lukke siden, og analysen
-          blir liggende her når den er ferdig (frontend-conventions.md). */}
+      {/* Framdrift mens analysen eller gjennomgangen pågår: brukeren kan lukke
+          siden, og resultatet blir liggende her når det er ferdig. */}
       <div class="progress" id="deep-progress" hidden>
         <div class="bar" id="deep-bar-wrap" data-indeterminate="true">
           <span id="deep-bar"></span>
@@ -151,7 +170,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           <p class="card-hint" id="deep-step" aria-live="polite"></p>
           <button type="button" class="btn btn-ghost btn-small" id="deep-cancel">Avbryt</button>
         </div>
-        <p class="card-hint deep-leave-note">Du kan lukke siden. Analysen blir liggende her.</p>
+        <p class="card-hint deep-leave-note" id="deep-leave-note">
+          Du kan lukke siden. Analysen blir liggende her.
+        </p>
       </div>
 
       <div class="deep-notices" id="deep-notices" hidden></div>
@@ -277,15 +298,43 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   .reports-card {
     margin-top: 1.25rem;
   }
-  .deep-actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.65rem 1rem;
+  .deep-choices {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.75rem;
     margin-top: 0.9rem;
   }
-  .deep-btn-hint {
+  @media (max-width: 720px) {
+    .deep-choices {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  .deep-choice {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.45rem;
+    padding: 0.85rem 1rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+  }
+  .deep-choice .card-hint {
     margin: 0;
+  }
+  .deep-btn-hint {
+    margin: 0.7rem 0 0;
+  }
+  .revisor-disclaimer,
+  .report-view :global(.revisor-disclaimer) {
+    margin: 0.85rem 0 0;
+    padding: 0.65rem 0.9rem;
+    border-radius: var(--radius-small);
+    border: 1px solid var(--border-strong);
+    background: var(--surface-2);
+    color: var(--fg);
+    font-size: 0.9rem;
+    line-height: 1.5;
   }
   /* Framdriftslinje, samme form som på /tidligere-program/. */
   .progress {
@@ -384,7 +433,23 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     border-color: var(--accent);
     background: var(--accent-soft);
   }
+  .report-list :global(.report-row-main) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem 0.6rem;
+  }
   .report-list :global(.report-row-title) {
+    font-weight: 700;
+  }
+  .report-list :global(.report-kind-pill) {
+    display: inline-block;
+    padding: 0.05rem 0.5rem;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--accent-line);
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-size: 0.76rem;
     font-weight: 700;
   }
   .report-list :global(.report-row-meta) {
@@ -487,18 +552,193 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     color: var(--muted);
     line-height: 1.55;
   }
+  /* KI-revisor: funn gruppert etter alvorlighet og avviste (WP7). Alt i
+     #report-view bygges av skriptet og trenger :global(...). */
+  .report-view :global(.revisor-group) {
+    margin-top: 1.35rem;
+    padding-top: 1rem;
+    border-top: 1px solid var(--border);
+  }
+  .report-view :global(.revisor-group-head) {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin: 0 0 0.75rem;
+    font-size: 1.05rem;
+  }
+  .report-view :global(.revisor-badge) {
+    display: inline-block;
+    padding: 0.1rem 0.55rem;
+    border-radius: var(--radius-pill);
+    font-size: 0.78rem;
+    font-weight: 700;
+    border: 1px solid var(--border-strong);
+    background: var(--surface-2);
+    color: var(--fg);
+  }
+  .report-view :global(.revisor-badge-viktig) {
+    border-color: var(--danger-line);
+    background: var(--danger-bg);
+    color: var(--danger);
+  }
+  .report-view :global(.revisor-badge-se-pa) {
+    border-color: var(--gold);
+    background: var(--gold-soft);
+    color: var(--fg);
+  }
+  .report-view :global(.revisor-list) {
+    display: grid;
+    gap: 0.75rem;
+  }
+  .report-view :global(.revisor-finding) {
+    padding: 0.9rem 1rem;
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--border-strong);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+  }
+  .report-view :global(.revisor-finding[data-alvor='viktig']) {
+    border-left-color: var(--danger);
+  }
+  .report-view :global(.revisor-finding[data-alvor='se-pa']) {
+    border-left-color: var(--gold);
+  }
+  .report-view :global(.revisor-finding-head) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.35rem 0.75rem;
+  }
+  .report-view :global(.revisor-finding-title) {
+    margin: 0;
+    font-size: 1rem;
+  }
+  .report-view :global(.revisor-source-tag) {
+    font-size: 0.76rem;
+    color: var(--muted);
+    padding: 0.05rem 0.45rem;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+  }
+  .report-view :global(.revisor-finding-text) {
+    margin: 0.4rem 0 0;
+    max-width: 50rem;
+    line-height: 1.55;
+  }
+  .report-view :global(.revisor-finding-action) {
+    margin: 0.4rem 0 0;
+    max-width: 50rem;
+    color: var(--muted);
+    font-size: 0.94rem;
+    line-height: 1.5;
+  }
+  .report-view :global(.revisor-vouchers) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem 0.5rem;
+    margin-top: 0.65rem;
+    font-size: 0.86rem;
+  }
+  .report-view :global(.revisor-vouchers-label) {
+    color: var(--muted);
+  }
+  .report-view :global(.revisor-voucher-link) {
+    display: inline-block;
+    padding: 0.1rem 0.5rem;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--border-strong);
+    background: var(--surface-2);
+    color: var(--accent);
+    text-decoration: none;
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+  }
+  .report-view :global(.revisor-voucher-link:hover) {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .report-view :global(.revisor-finding-controls) {
+    margin-top: 0.7rem;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .report-view :global(.revisor-dismiss-form) {
+    margin-top: 0.65rem;
+    padding-top: 0.65rem;
+    border-top: 1px solid var(--border);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .report-view :global(.revisor-dismiss-form input) {
+    flex: 1 1 16rem;
+    min-width: 12rem;
+    padding: 0.4rem 0.65rem;
+    font-size: 0.9rem;
+  }
+  .report-view :global(.revisor-details) {
+    margin-top: 1.25rem;
+    padding-top: 0.9rem;
+    border-top: 1px solid var(--border);
+  }
+  .report-view :global(.revisor-details summary) {
+    cursor: pointer;
+    font-weight: 700;
+    font-size: 0.98rem;
+    color: var(--muted);
+    padding: 0.2rem 0;
+  }
+  .report-view :global(.revisor-details[open] summary) {
+    margin-bottom: 0.75rem;
+    color: var(--fg);
+  }
+  .report-view :global(.revisor-dismissed-item) {
+    padding: 0.75rem 0.95rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
+  }
+  .report-view :global(.revisor-dismissed-main) {
+    flex: 1 1 20rem;
+  }
+  .report-view :global(.revisor-dismissed-note) {
+    margin: 0.25rem 0 0;
+    color: var(--muted);
+    font-size: 0.9rem;
+  }
+  .report-view :global(.revisor-empty) {
+    margin: 1.1rem 0 0;
+    padding: 0.8rem 1rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+    color: var(--fg);
+  }
 </style>
 
 <script>
   import {
     ApiError,
     cancelAnalysisRun,
+    dismissAnalysisFinding,
     getAnalysis,
     getAnalysisReport,
     getAnalysisRun,
     listAnalysisReports,
     listFinancialYears,
     startAnalysis,
+    undoAnalysisFindingDismissal,
     type AnalysisFigures,
     type AnalysisPeriod,
     type AnalysisReport,
@@ -506,14 +746,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type AnalysisRun,
     type Chart,
     type Company,
+    type RevisorFinding,
   } from '../lib/api';
   import {
     DEEP_POLL_MS,
     DEFAULT_CHOICE,
+    REVISOR_DISCLAIMER,
     against,
+    bilagHref,
     changeText,
     deepProgress,
     endsAfterBooks,
+    groupRevisorFindings,
     isGoing,
     olderYears,
     osloToday,
@@ -522,6 +766,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     readingText,
     rememberChoice,
     rememberedChoice,
+    reportKindLabel,
     reportStampText,
     runErrorText,
     staleReportText,
@@ -531,6 +776,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     watchReading,
     yearOf,
     type AnalysisChoice,
+    type DismissedFindingView,
     type PeriodChoice,
     type Tile,
   } from '../lib/analyse';
@@ -563,16 +809,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   // nytt hvert tredje sekund. Et nytt valg av periode følger igjen.
   let follow = true;
 
-  // Tilstand for «Gå dypere» og «Tidligere analyser» (WP6).
+  // Tilstand for «Gå dypere» og «Tidligere analyser» (WP6 og WP7).
   const deepStatus = el<HTMLParagraphElement>('#deep-status');
   const deepStartBtn = el<HTMLButtonElement>('#deep-start');
+  const revisorStartBtn = el<HTMLButtonElement>('#revisor-start');
   const deepCancelBtn = el<HTMLButtonElement>('#deep-cancel');
   let kiInputs: KiInputs | null = null;
   let lastFigures: AnalysisFigures | null = null;
-  let deepWatching: { runId: number; stop: () => void } | null = null;
+  let deepWatching: { runId: number; type: 'dyp' | 'revisor'; stop: () => void } | null = null;
   let reports: AnalysisReportSummary[] = [];
   let openReportId: number | null = null;
   let openReport: AnalysisReport | null = null;
+  let keepDismissedOpen = false;
 
   function browserStorage(): Storage | null {
     try {
@@ -811,8 +1059,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   function drawDeepProgress(run: AnalysisRun): void {
+    const runType: 'dyp' | 'revisor' = run.type === 'revisor' ? 'revisor' : 'dyp';
     const { label, fraction } = deepProgress(run);
-    el('#deep-step').textContent = label;
+    el('#deep-step').textContent = `${reportKindLabel(runType)}: ${label}`;
+    el('#deep-leave-note').textContent =
+      runType === 'revisor'
+        ? 'Du kan lukke siden. Gjennomgangen blir liggende her.'
+        : 'Du kan lukke siden. Analysen blir liggende her.';
     const wrap = el('#deep-bar-wrap');
     const bar = el('#deep-bar');
     if (fraction === null) {
@@ -860,6 +1113,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   function watchDeepRun(run: AnalysisRun): void {
     if (company === undefined || !isGoing(run.status)) return;
+    const runType: 'dyp' | 'revisor' = run.type === 'revisor' ? 'revisor' : 'dyp';
     if (deepWatching?.runId === run.id) {
       drawDeepProgress(run);
       return;
@@ -872,6 +1126,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const runId = run.id;
     deepWatching = {
       runId,
+      type: runType,
       stop: watchReading<AnalysisRun>({
         interval: DEEP_POLL_MS,
         fetchRun: () => getAnalysisRun(companyId, runId),
@@ -892,11 +1147,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             setStatus(
               deepStatus,
               finalRun?.error_code === 'ki_turned_off'
-                ? runErrorText('ki_turned_off')
-                : 'Analysen ble avbrutt.',
+                ? runErrorText('ki_turned_off', runType)
+                : runType === 'revisor'
+                  ? 'Gjennomgangen ble avbrutt.'
+                  : 'Analysen ble avbrutt.',
             );
           } else {
-            setStatus(deepStatus, runErrorText(finalRun?.error_code ?? null));
+            setStatus(deepStatus, runErrorText(finalRun?.error_code ?? null, runType));
           }
         },
       }),
@@ -904,16 +1161,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     drawDeepCard();
   }
 
-  async function startDeep(periodeOverride?: AnalysisPeriod): Promise<void> {
+  async function startRun(kind: 'dyp' | 'revisor', periodeOverride?: AnalysisPeriod): Promise<void> {
     if (company === undefined || lastFigures === null) return;
     const targetPeriod = periodeOverride ?? lastFigures.periode;
     const chosenLevel = kiInputs?.level('analyse-dyp') ?? 'free';
     deepStartBtn.disabled = true;
+    revisorStartBtn.disabled = true;
     clearStatus(deepStatus);
     showNotices([]);
     try {
       const result = await startAnalysis(company.id, {
-        type: 'dyp',
+        type: kind,
         fra: targetPeriod.fra,
         til: targetPeriod.til,
         niva: chosenLevel,
@@ -921,6 +1179,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       if (result.rapport !== null) {
         openReportId = result.rapport.id;
         openReport = result.rapport;
+        keepDismissedOpen = false;
         await loadReports();
         void kiInputs?.refresh();
         return;
@@ -932,16 +1191,283 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           await loadReports(result.kjoring.report_id ?? undefined);
           void kiInputs?.refresh();
         } else {
-          setStatus(deepStatus, runErrorText(result.kjoring.error_code));
+          setStatus(deepStatus, runErrorText(result.kjoring.error_code, kind));
         }
       }
     } catch (error: unknown) {
-      setStatus(
-        deepStatus,
-        error instanceof ApiError ? error.message : 'Vi fikk ikke startet analysen. Prøv igjen.',
-      );
+      const fallback =
+        kind === 'revisor'
+          ? 'Vi fikk ikke startet KI-revisor. Prøv igjen.'
+          : 'Vi fikk ikke startet analysen. Prøv igjen.';
+      setStatus(deepStatus, error instanceof ApiError ? error.message : fallback);
     } finally {
       deepStartBtn.disabled = false;
+      revisorStartBtn.disabled = false;
+    }
+  }
+
+  async function refreshOpenReport(reportId: number): Promise<void> {
+    if (company === undefined) return;
+    const fetched = await getAnalysisReport(company.id, reportId);
+    if (openReportId !== reportId) return;
+    openReport = fetched;
+    drawReportsCard();
+  }
+
+  function renderVoucherLinks(bilag: string[], periodFrom: string): HTMLElement | null {
+    if (bilag.length === 0) return null;
+    const row = document.createElement('div');
+    row.className = 'revisor-vouchers';
+    const label = document.createElement('span');
+    label.className = 'revisor-vouchers-label';
+    label.textContent = bilag.length === 1 ? 'Bilag:' : 'Bilag:';
+    row.append(label);
+    for (const voucherNo of bilag) {
+      const link = document.createElement('a');
+      link.className = 'revisor-voucher-link';
+      link.href = bilagHref(voucherNo, periodFrom);
+      link.textContent = voucherNo;
+      row.append(link);
+    }
+    return row;
+  }
+
+  function renderFindingCard(finding: RevisorFinding, rep: AnalysisReport): HTMLElement {
+    const card = document.createElement('article');
+    card.className = 'revisor-finding';
+    card.dataset.alvor = finding.alvor;
+
+    const head = document.createElement('div');
+    head.className = 'revisor-finding-head';
+    const h4 = document.createElement('h4');
+    h4.className = 'revisor-finding-title';
+    h4.textContent = finding.tittel;
+    head.append(h4);
+    if (finding.kilde === 'ki') {
+      const tag = document.createElement('span');
+      tag.className = 'revisor-source-tag';
+      tag.textContent = 'KI-observasjon';
+      head.append(tag);
+    }
+    card.append(head);
+
+    if (finding.forklaring !== '') {
+      const body = document.createElement('p');
+      body.className = 'revisor-finding-text';
+      body.textContent = finding.forklaring;
+      card.append(body);
+    }
+
+    if (finding.hva_gjore !== '') {
+      const action = document.createElement('p');
+      action.className = 'revisor-finding-action';
+      const strong = document.createElement('strong');
+      strong.textContent = 'Forslag: ';
+      action.append(strong, finding.hva_gjore);
+      card.append(action);
+    }
+
+    const vouchers = renderVoucherLinks(finding.bilag, rep.periode.fra);
+    if (vouchers !== null) card.append(vouchers);
+
+    if (company !== undefined && canInCompany(company, 'ledger:write')) {
+      const controls = document.createElement('div');
+      controls.className = 'revisor-finding-controls';
+      const dismissBtn = document.createElement('button');
+      dismissBtn.type = 'button';
+      dismissBtn.className = 'btn btn-ghost btn-small';
+      dismissBtn.textContent = 'Dette er riktig';
+      controls.append(dismissBtn);
+      card.append(controls);
+
+      const form = document.createElement('form');
+      form.className = 'revisor-dismiss-form';
+      form.hidden = true;
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.maxLength = 400;
+      input.placeholder = 'Valgfri merknad (for eksempel: kvittering i perm)';
+      input.setAttribute('aria-label', 'Valgfri merknad');
+
+      const confirmBtn = document.createElement('button');
+      confirmBtn.type = 'submit';
+      confirmBtn.className = 'btn btn-primary btn-small';
+      confirmBtn.textContent = 'Bekreft';
+
+      const cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.className = 'btn btn-ghost btn-small';
+      cancelBtn.textContent = 'Avbryt';
+
+      form.append(input, confirmBtn, cancelBtn);
+      card.append(form);
+
+      dismissBtn.addEventListener('click', () => {
+        form.hidden = false;
+        dismissBtn.hidden = true;
+        input.focus();
+      });
+      cancelBtn.addEventListener('click', () => {
+        form.hidden = true;
+        dismissBtn.hidden = false;
+        input.value = '';
+      });
+      form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        if (company === undefined) return;
+        confirmBtn.disabled = true;
+        cancelBtn.disabled = true;
+        clearStatus(deepStatus);
+        try {
+          const note = input.value.trim();
+          await dismissAnalysisFinding(company.id, {
+            kode: finding.kode,
+            emne: finding.emne,
+            merknad: note !== '' ? note : undefined,
+          });
+          await refreshOpenReport(rep.id);
+        } catch (error: unknown) {
+          setStatus(
+            deepStatus,
+            error instanceof ApiError ? error.message : 'Vi fikk ikke avvist funnet. Prøv igjen.',
+          );
+          confirmBtn.disabled = false;
+          cancelBtn.disabled = false;
+        }
+      });
+    }
+
+    return card;
+  }
+
+  function renderDismissedItem(item: DismissedFindingView, rep: AnalysisReport): HTMLElement {
+    const row = document.createElement('div');
+    row.className = 'revisor-dismissed-item';
+    const main = document.createElement('div');
+    main.className = 'revisor-dismissed-main';
+
+    const title = document.createElement('strong');
+    title.textContent = item.tittel;
+    main.append(title);
+
+    if (item.merknad !== null && item.merknad !== '') {
+      const note = document.createElement('p');
+      note.className = 'revisor-dismissed-note';
+      note.textContent = `Merknad: ${item.merknad}`;
+      main.append(note);
+    }
+
+    const vouchers = renderVoucherLinks(item.bilag, rep.periode.fra);
+    if (vouchers !== null) main.append(vouchers);
+    row.append(main);
+
+    if (company !== undefined && canInCompany(company, 'ledger:write')) {
+      const undoBtn = document.createElement('button');
+      undoBtn.type = 'button';
+      undoBtn.className = 'btn btn-ghost btn-small';
+      undoBtn.textContent = 'Angre';
+      undoBtn.addEventListener('click', async () => {
+        if (company === undefined) return;
+        undoBtn.disabled = true;
+        clearStatus(deepStatus);
+        try {
+          await undoAnalysisFindingDismissal(company.id, {
+            kode: item.kode,
+            emne: item.emne,
+          });
+          keepDismissedOpen = true;
+          await refreshOpenReport(rep.id);
+        } catch (error: unknown) {
+          setStatus(
+            deepStatus,
+            error instanceof ApiError ? error.message : 'Vi fikk ikke angret avvisningen.',
+          );
+          undoBtn.disabled = false;
+        }
+      });
+      row.append(undoBtn);
+    }
+    return row;
+  }
+
+  function renderRevisorBody(view: HTMLElement, rep: AnalysisReport): void {
+    // Fast forbehold på hver KI-revisor-rapport (docs/analyse.md, D1).
+    const disclaimer = document.createElement('p');
+    disclaimer.className = 'revisor-disclaimer';
+    disclaimer.textContent = rep.forbehold ?? REVISOR_DISCLAIMER;
+    view.append(disclaimer);
+
+    if (rep.sammendrag !== '') {
+      const summary = document.createElement('p');
+      summary.className = 'report-summary';
+      summary.textContent = rep.sammendrag;
+      view.append(summary);
+    }
+
+    const grouped = groupRevisorFindings(rep.funn ?? [], rep.avviste_funn ?? []);
+
+    if (grouped.viktig.length > 0) {
+      const section = document.createElement('section');
+      section.className = 'revisor-group';
+      const h3 = document.createElement('h3');
+      h3.className = 'revisor-group-head';
+      const badge = document.createElement('span');
+      badge.className = 'revisor-badge revisor-badge-viktig';
+      badge.textContent = `Viktig (${grouped.viktig.length})`;
+      h3.append(badge);
+      const list = document.createElement('div');
+      list.className = 'revisor-list';
+      for (const item of grouped.viktig) list.append(renderFindingCard(item, rep));
+      section.append(h3, list);
+      view.append(section);
+    }
+
+    if (grouped.sePa.length > 0) {
+      const section = document.createElement('section');
+      section.className = 'revisor-group';
+      const h3 = document.createElement('h3');
+      h3.className = 'revisor-group-head';
+      const badge = document.createElement('span');
+      badge.className = 'revisor-badge revisor-badge-se-pa';
+      badge.textContent = `Se på (${grouped.sePa.length})`;
+      h3.append(badge);
+      const list = document.createElement('div');
+      list.className = 'revisor-list';
+      for (const item of grouped.sePa) list.append(renderFindingCard(item, rep));
+      section.append(h3, list);
+      view.append(section);
+    }
+
+    if (grouped.viktig.length === 0 && grouped.sePa.length === 0) {
+      const empty = document.createElement('p');
+      empty.className = 'revisor-empty';
+      empty.textContent = 'Ingen funn å følge opp i denne perioden.';
+      view.append(empty);
+    }
+
+    if (grouped.troligOk.length > 0) {
+      const details = document.createElement('details');
+      details.className = 'revisor-details';
+      const summary = document.createElement('summary');
+      summary.textContent = `Trolig i orden (${grouped.troligOk.length})`;
+      const list = document.createElement('div');
+      list.className = 'revisor-list';
+      for (const item of grouped.troligOk) list.append(renderFindingCard(item, rep));
+      details.append(summary, list);
+      view.append(details);
+    }
+
+    if (grouped.avvist.length > 0) {
+      const details = document.createElement('details');
+      details.className = 'revisor-details';
+      if (keepDismissedOpen) details.open = true;
+      const summary = document.createElement('summary');
+      summary.textContent = `Avvist (${grouped.avvist.length})`;
+      const list = document.createElement('div');
+      list.className = 'revisor-list';
+      for (const item of grouped.avvist) list.append(renderDismissedItem(item, rep));
+      details.append(summary, list);
+      view.append(details);
     }
   }
 
@@ -957,7 +1483,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     title.textContent = rep.overskrift;
     const meta = document.createElement('p');
     meta.className = 'report-meta';
-    meta.textContent = `${reportStampText(rep.created_at, rep.niva)} · ${isoDate(rep.periode.fra)} til ${isoDate(rep.periode.til)}`;
+    meta.textContent = `${reportKindLabel(rep.type)} · ${reportStampText(rep.created_at, rep.niva)} · ${isoDate(rep.periode.fra)} til ${isoDate(rep.periode.til)}`;
     titleWrap.append(title, meta);
 
     const closeBtn = document.createElement('button');
@@ -967,6 +1493,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     closeBtn.addEventListener('click', () => {
       openReportId = null;
       openReport = null;
+      keepDismissedOpen = false;
       drawReportsCard();
     });
     head.append(titleWrap, closeBtn);
@@ -983,10 +1510,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         rerun.type = 'button';
         rerun.className = 'btn btn-ghost btn-small';
         rerun.textContent = 'Lag ny';
-        rerun.addEventListener('click', () => void startDeep(rep.periode));
+        rerun.addEventListener('click', () => void startRun(rep.type, rep.periode));
         stale.append(rerun);
       }
       view.append(stale);
+    }
+
+    if (rep.type === 'revisor') {
+      renderRevisorBody(view, rep);
+      show(view, true);
+      return;
     }
 
     if (rep.sammendrag !== '') {
@@ -1040,11 +1573,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     if (openReportId === reportId && openReport !== null) {
       openReportId = null;
       openReport = null;
+      keepDismissedOpen = false;
       drawReportsCard();
       return;
     }
     openReportId = reportId;
     openReport = null;
+    keepDismissedOpen = false;
     drawReportsCard();
     try {
       const fetched = await getAnalysisReport(company.id, reportId);
@@ -1079,9 +1614,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         button.className = 'report-row';
         button.setAttribute('aria-expanded', String(openReportId === item.id));
 
+        const main = document.createElement('span');
+        main.className = 'report-row-main';
+        const kind = document.createElement('span');
+        kind.className = 'report-kind-pill';
+        kind.textContent = reportKindLabel(item.type);
         const title = document.createElement('span');
         title.className = 'report-row-title';
         title.textContent = item.overskrift;
+        main.append(kind, title);
 
         const meta = document.createElement('span');
         meta.className = 'report-row-meta';
@@ -1098,7 +1639,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           meta.append(pill);
         }
 
-        button.append(title, meta);
+        button.append(main, meta);
         button.addEventListener('click', () => void openReportById(item.id));
         li.append(button);
         return li;
@@ -1123,15 +1664,19 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   async function loadReports(autoOpenId?: number): Promise<void> {
     if (company === undefined) return;
     try {
-      const res = await listAnalysisReports(company.id, 'dyp');
+      const res = await listAnalysisReports(company.id);
       reports = res.rapporter;
-      if (res.aktiv_kjoring !== undefined && res.aktiv_kjoring !== null && isGoing(res.aktiv_kjoring.status)) {
-        watchDeepRun(res.aktiv_kjoring);
-      }
+      const active =
+        res.aktive_kjoringer?.find((run) => isGoing(run.status)) ??
+        (res.aktiv_kjoring !== undefined && res.aktiv_kjoring !== null && isGoing(res.aktiv_kjoring.status)
+          ? res.aktiv_kjoring
+          : null);
+      if (active !== null) watchDeepRun(active);
       drawReportsCard();
       if (autoOpenId !== undefined) {
         openReportId = null;
         openReport = null;
+        keepDismissedOpen = false;
         await openReportById(autoOpenId);
       }
     } catch {
@@ -1139,20 +1684,28 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     }
   }
 
-  deepStartBtn.addEventListener('click', () => void startDeep());
+  deepStartBtn.addEventListener('click', () => void startRun('dyp'));
+  revisorStartBtn.addEventListener('click', () => void startRun('revisor'));
   deepCancelBtn.addEventListener('click', async () => {
     if (company === undefined || deepWatching === null) return;
-    const runId = deepWatching.runId;
+    const { runId, type } = deepWatching;
     deepCancelBtn.disabled = true;
     try {
       await cancelAnalysisRun(company.id, runId);
       stopDeepWatching();
       drawDeepCard();
-      setStatus(deepStatus, 'Analysen ble avbrutt.');
+      setStatus(
+        deepStatus,
+        type === 'revisor' ? 'Gjennomgangen ble avbrutt.' : 'Analysen ble avbrutt.',
+      );
     } catch (error: unknown) {
       setStatus(
         deepStatus,
-        error instanceof ApiError ? error.message : 'Vi fikk ikke avbrutt analysen.',
+        error instanceof ApiError
+          ? error.message
+          : type === 'revisor'
+            ? 'Vi fikk ikke avbrutt gjennomgangen.'
+            : 'Vi fikk ikke avbrutt analysen.',
       );
     } finally {
       deepCancelBtn.disabled = false;
