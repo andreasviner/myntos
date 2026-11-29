@@ -3797,6 +3797,33 @@ export interface MvaPeriod {
   filings: MvaFiling[];
 }
 
+export type MvaReconciliationSeverity = 'advarsel' | 'info';
+
+export interface MvaReconciliationFinding {
+  kode: string;
+  alvor: MvaReconciliationSeverity;
+  tittel: string;
+  forklaring: string;
+  belop: string | null;
+  referanse: string | null;
+}
+
+export interface MvaReconciliationCheck {
+  company_id: number;
+  year: number;
+  termin: number;
+  label: string;
+  naering: string;
+  utgaaende_konto: string;
+  utgaaende_melding: string;
+  inngaaende_konto: string;
+  inngaaende_melding: string;
+  differanse: string;
+  oppgjorskonto_saldo: string;
+  sammenlignet_med_terminer: number;
+  funn: MvaReconciliationFinding[];
+}
+
 /** `&naering=…` for the second melding; nothing for the main one. */
 const naeringQuery = (naering?: string | null): string =>
   naering ? `&naering=${encodeURIComponent(naering)}` : '';
@@ -3807,6 +3834,16 @@ export const getMvaOverview = (
   naering?: string | null,
 ): Promise<MvaOverview> =>
   request<MvaOverview>(`/api/v1/companies/${companyId}/mva?aar=${year}${naeringQuery(naering)}`);
+
+export const getMvaReconciliation = (
+  companyId: number,
+  year: number,
+  termin: number,
+  naering?: string | null,
+): Promise<MvaReconciliationCheck> =>
+  request<MvaReconciliationCheck>(
+    `/api/v1/companies/${companyId}/mva/avstemming?aar=${year}&termin=${termin}${naeringQuery(naering)}`,
+  );
 
 /** What a row of `/frister/` is about. */
 export type FristKind =
@@ -6429,6 +6466,26 @@ export interface OperatorActivityStats {
   aarsregnskap_filings: number;
 }
 
+export interface OperatorKiAnalysisWindowStats {
+  total: number;
+  by_kind: Record<string, number>;
+  by_status: Record<string, number>;
+  tokens_total: number;
+  tokens_charged: number;
+}
+
+export interface OperatorKiAnalysisStats {
+  last_24h: OperatorKiAnalysisWindowStats;
+  last_7d: OperatorKiAnalysisWindowStats;
+  last_30d: OperatorKiAnalysisWindowStats;
+  tokens_total: number;
+  tokens_charged: number;
+  failures_by_code: Record<string, number>;
+  dropped_paragraphs: number;
+  dyp_reports: number;
+  revisor_reports: number;
+}
+
 /** Aggregate usage counts across the deployment. Names no company and no person. */
 export interface OperatorStats {
   generated_at: string;
@@ -6437,6 +6494,7 @@ export interface OperatorStats {
   invoices: OperatorInvoiceStats;
   ehf: OperatorEhfStats;
   activity: OperatorActivityStats;
+  ki_analyse: OperatorKiAnalysisStats;
 }
 
 const DRIFT = '/api/v1/drift';
@@ -7115,7 +7173,7 @@ export interface AnalysisReport extends AnalysisReportSummary {
 }
 
 export interface StartAnalysisRequest {
-  type: 'dyp' | 'revisor';
+  type: 'dyp' | 'revisor' | 'rydding';
   fra?: string;
   til?: string;
   niva?: KiLevel;
@@ -7196,6 +7254,23 @@ export const undoAnalysisFindingDismissal = (
   body: UndoDismissFindingRequest,
 ): Promise<FindingDismissalResult> =>
   json<FindingDismissalResult>(`/api/v1/companies/${companyId}/analyse/funn/angre`, 'POST', body);
+
+export interface DeletedKiData {
+  cancelled_runs: number;
+  line_tags: number;
+  finding_dismissals: number;
+  reports: number;
+  voucher_analyses: number;
+  tags: number;
+  runs: number;
+  total: number;
+}
+
+/** Delete every stored KI analysis row for this company without touching ledger vouchers. */
+export const deleteCompanyKiAnalysisData = (companyId: number): Promise<DeletedKiData> =>
+  request<DeletedKiData>(`/api/v1/companies/${companyId}/analyse/ki-data`, {
+    method: 'DELETE',
+  });
 
 // --- Altinn 3 systembruker -------------------------------------------------------
 

@@ -1812,3 +1812,64 @@ def test_a_sibling_companys_party_cannot_be_billed(client: TestClient) -> None:
         },
     )
     assert response.status_code == 404, response.text
+
+
+def test_deleting_ki_data_and_reading_mva_avstemming_respect_sibling_boundary(
+    client: TestClient,
+) -> None:
+    """WP8 ``DELETE .../analyse/ki-data`` and ``GET .../mva/avstemming`` stay strictly scoped.
+
+    Neither route takes a sub-resource path parameter, so the auto-discovered
+    cross-id sweep does not exercise their body/side-effect isolation on its
+    own. Verify explicitly that deleting ``mine``'s KI data leaves ``theirs``'s
+    alone and that ``mine``'s MVA reconciliation sees nothing from ``theirs``'s
+    ledger or Mottatt inbox.
+    """
+    mine, theirs = _two_companies(client)
+
+    # Seed an unbooked incoming invoice and a manual 2740 balance on ``theirs``.
+    _an_incoming_invoice(client, theirs["id"])
+    manual = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{theirs['id']}/manuelt-bilag",
+        json={
+            "occurred_on": f"{THIS_YEAR}-01-15",
+            "description": "Søster 2740",
+            "explanation": "Avsetning oppgjørskonto søster",
+            "lines": [
+                {"account_number": "1920", "debit": "1500.00", "credit": "0.00"},
+                {"account_number": "2740", "debit": "0.00", "credit": "1500.00"},
+            ],
+        },
+    )
+    assert manual.status_code == 201, manual.text
+
+    # Seed a dismissal on ``theirs`` so ``theirs`` holds stored KI analysis data.
+    dismissed = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{theirs['id']}/analyse/funn/avvis",
+        json={"kode": "manglende_bilag", "emne": "tx:1", "merknad": "Søster-avvisning"},
+    )
+    assert dismissed.status_code == 200, dismissed.text
+
+    # Deleting ``mine``'s KI data deletes 0 rows and must not touch ``theirs``'s dismissal.
+    deleted = write(client, "DELETE", f"/api/v1/companies/{mine['id']}/analyse/ki-data")
+    assert deleted.status_code == 200, deleted.text
+    assert deleted.json()["total"] == 0
+
+    # Deleting ``theirs`` afterwards still finds ``theirs``'s dismissal intact.
+    deleted_theirs = write(client, "DELETE", f"/api/v1/companies/{theirs['id']}/analyse/ki-data")
+    assert deleted_theirs.status_code == 200, deleted_theirs.text
+    assert deleted_theirs.json()["finding_dismissals"] == 1
+
+    # ``mine``'s MVA reconciliation must not see ``theirs``'s 2740 balance or inbox bill.
+    rec = client.get(
+        f"/api/v1/companies/{mine['id']}/mva/avstemming",
+        params={"aar": THIS_YEAR, "termin": 1},
+    )
+    assert rec.status_code == 200, rec.text
+    body = rec.json()
+    assert body["oppgjorskonto_saldo"] == "0.00"
+    assert body["funn"] == []

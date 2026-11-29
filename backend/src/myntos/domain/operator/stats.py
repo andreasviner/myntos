@@ -27,6 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from myntos.aarsregnskap.models import AarsregnskapFiling, AarsregnskapFilingStatus
 from myntos.aksjonaer.models import AksjonaerFiling, AksjonaerFilingStatus
 from myntos.core.clock import as_utc, utc_now
+from myntos.domain.analyse.models import KiReport, KiRun, RunKind, RunStatus
 from myntos.domain.bilag.models import Attachment
 from myntos.domain.faktura.models import DocumentType, InvoiceStatus, SalesDocument
 from myntos.domain.identity.models import User
@@ -50,6 +51,14 @@ from myntos.domain.peppol.models import (
 from myntos.skattemelding.models import SkattemeldingFiling, SkattemeldingStatus
 
 _RECENT_DAYS = 30
+_KI_KINDS = tuple(kind.value for kind in RunKind)
+_KI_STATUSES = (
+    RunStatus.DONE.value,
+    RunStatus.FAILED.value,
+    RunStatus.CANCELLED.value,
+    RunStatus.RUNNING.value,
+    RunStatus.QUEUED.value,
+)
 
 # Derived from each filing enum's own ``is_filed`` predicate so a status added
 # later is counted here without drifting from what the filing modules consider
@@ -108,6 +117,32 @@ class ActivityStats:
 
 
 @dataclass(frozen=True)
+class KiAnalysisWindowStats:
+    """Aggregate KI analysis run counts in one rolling window (24h, 7d or 30d)."""
+
+    total: int
+    by_kind: dict[str, int]
+    by_status: dict[str, int]
+    tokens_total: int
+    tokens_charged: int
+
+
+@dataclass(frozen=True)
+class KiAnalysisStats:
+    """Deployment-wide KI analysis counts. Names no company, person, prompt or amount."""
+
+    last_24h: KiAnalysisWindowStats
+    last_7d: KiAnalysisWindowStats
+    last_30d: KiAnalysisWindowStats
+    tokens_total: int
+    tokens_charged: int
+    failures_by_code: dict[str, int]
+    dropped_paragraphs: int
+    dyp_reports: int
+    revisor_reports: int
+
+
+@dataclass(frozen=True)
 class OperatorStats:
     generated_at: datetime
     companies: CompanyStats
@@ -115,6 +150,7 @@ class OperatorStats:
     invoices: InvoiceStats
     ehf: EhfStats
     activity: ActivityStats
+    ki_analyse: KiAnalysisStats
 
 
 async def _count(db: AsyncSession, query: Select[tuple[int]]) -> int:
@@ -189,6 +225,97 @@ async def _tiers(
             )
         )
     return tuple(tiers)
+
+
+async def _ki_analysis(db: AsyncSession, *, now: datetime) -> KiAnalysisStats:
+    """Collect deployment-wide KI analysis run and report counts (docs/operator.md)."""
+    cutoffs = (
+        ("24h", now - timedelta(hours=24)),
+        ("7d", now - timedelta(days=7)),
+        ("30d", now - timedelta(days=30)),
+    )
+    window_total: dict[str, int] = {name: 0 for name, _ in cutoffs}
+    window_kinds: dict[str, dict[str, int]] = {
+        name: dict.fromkeys(_KI_KINDS, 0) for name, _ in cutoffs
+    }
+    window_statuses: dict[str, dict[str, int]] = {
+        name: dict.fromkeys(_KI_STATUSES, 0) for name, _ in cutoffs
+    }
+    window_tokens_total: dict[str, int] = {name: 0 for name, _ in cutoffs}
+    window_tokens_charged: dict[str, int] = {name: 0 for name, _ in cutoffs}
+
+    all_tokens_total = 0
+    all_tokens_charged = 0
+    failures: Counter[str] = Counter()
+
+    run_rows = (
+        await db.execute(
+            select(
+                KiRun.kind,
+                KiRun.status,
+                KiRun.error_code,
+                KiRun.tokens_total,
+                KiRun.tokens_charged,
+                KiRun.created_at,
+            )
+        )
+    ).all()
+    for kind, status, error_code, tokens_total, tokens_charged, created_at in run_rows:
+        reported = int(tokens_total or 0)
+        charged = int(tokens_charged or 0)
+        all_tokens_total += reported
+        all_tokens_charged += charged
+
+        if error_code:
+            failures[str(error_code)] += 1
+        elif status == RunStatus.FAILED.value:
+            failures["unknown"] += 1
+
+        if created_at is None:
+            continue
+        created_utc = as_utc(created_at)
+        for name, cutoff in cutoffs:
+            if created_utc >= cutoff:
+                window_total[name] += 1
+                window_kinds[name][kind] = window_kinds[name].get(kind, 0) + 1
+                window_statuses[name][status] = window_statuses[name].get(status, 0) + 1
+                window_tokens_total[name] += reported
+                window_tokens_charged[name] += charged
+
+    dyp_reports = 0
+    revisor_reports = 0
+    dropped_paragraphs = 0
+    report_rows = (await db.execute(select(KiReport.kind, KiReport.body))).all()
+    for kind, body in report_rows:
+        if kind == RunKind.DYP.value:
+            dyp_reports += 1
+            if isinstance(body, dict):
+                dropped = body.get("dropped_paragraphs", 0)
+                if isinstance(dropped, int) and not isinstance(dropped, bool) and dropped > 0:
+                    dropped_paragraphs += dropped
+        elif kind == RunKind.REVISOR.value:
+            revisor_reports += 1
+
+    def _window(name: str) -> KiAnalysisWindowStats:
+        return KiAnalysisWindowStats(
+            total=window_total[name],
+            by_kind=window_kinds[name],
+            by_status=window_statuses[name],
+            tokens_total=window_tokens_total[name],
+            tokens_charged=window_tokens_charged[name],
+        )
+
+    return KiAnalysisStats(
+        last_24h=_window("24h"),
+        last_7d=_window("7d"),
+        last_30d=_window("30d"),
+        tokens_total=all_tokens_total,
+        tokens_charged=all_tokens_charged,
+        failures_by_code={code: failures[code] for code in sorted(failures)},
+        dropped_paragraphs=dropped_paragraphs,
+        dyp_reports=dyp_reports,
+        revisor_reports=revisor_reports,
+    )
 
 
 async def collect_stats(db: AsyncSession, *, now: datetime | None = None) -> OperatorStats:
@@ -324,6 +451,8 @@ async def collect_stats(db: AsyncSession, *, now: datetime | None = None) -> Ope
         .where(AarsregnskapFiling.status.in_(_FILED_AARSREGNSKAP)),
     )
 
+    ki_analyse = await _ki_analysis(db, now=moment)
+
     return OperatorStats(
         generated_at=moment,
         companies=CompanyStats(
@@ -358,4 +487,5 @@ async def collect_stats(db: AsyncSession, *, now: datetime | None = None) -> Ope
             aksjonaer_filings=aksjonaer_filings,
             aarsregnskap_filings=aarsregnskap_filings,
         ),
+        ki_analyse=ki_analyse,
     )

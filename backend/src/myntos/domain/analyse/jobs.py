@@ -43,21 +43,37 @@ from decimal import Decimal
 from typing import Protocol
 
 from fastapi import BackgroundTasks
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from myntos.core.clock import as_utc, utc_now
 from myntos.core.config import get_settings
-from myntos.domain.analyse import figures, freshness, items, packet, report, tagging, vocabulary
+from myntos.domain.analyse import (
+    consolidation,
+    figures,
+    freshness,
+    items,
+    packet,
+    report,
+    tagging,
+    vocabulary,
+)
 from myntos.domain.analyse.items import Item, ItemKind
 from myntos.domain.analyse.models import (
     ACTIVE_RUN_STATUSES,
+    AnalysisSource,
+    AnalysisStatus,
+    Facet,
+    KiFindingDismissal,
+    KiLineTag,
     KiReport,
     KiRun,
+    KiTag,
     KiVoucherAnalysis,
     RunKind,
     RunStatus,
+    TagOrigin,
 )
 from myntos.domain.analyse.revisor import review
 from myntos.domain.ki import service as ki_service
@@ -94,6 +110,12 @@ STEP_READING = "Leser bilagene"
 STEP_CALCULATING = "Regner ut tallene"
 STEP_ASKING = "Spør KI-en ({level})"
 STEP_CHECKING = "Sjekker svaret"
+STEP_CONSOLIDATING = "Rydder merker"
+STEP_TOPUP = "Oppdaterer tidligere lesing"
+
+#: Maximum stale ``free``-level vouchers refreshed in one background top-up run,
+#: keeping local GPU load bounded.
+TOPUP_MAX_VOUCHERS = 50
 
 #: How long after a run Løynd did not answer no new ``merking`` run starts.
 #: The reading starts from every visit to the figures, and without this a
@@ -220,6 +242,85 @@ async def cancel(db: AsyncSession, company_id: int, run_id: int) -> KiRun | None
         run.finished_at = utc_now()
         await db.flush()
     return run
+
+
+@dataclass(frozen=True)
+class DeletedKiData:
+    """Counts removed by «Slett KI-analysene» for one company (WP8)."""
+
+    cancelled_runs: int
+    line_tags: int
+    finding_dismissals: int
+    reports: int
+    voucher_analyses: int
+    tags: int
+    runs: int
+
+    @property
+    def total(self) -> int:
+        return (
+            self.line_tags
+            + self.finding_dismissals
+            + self.reports
+            + self.voucher_analyses
+            + self.tags
+            + self.runs
+        )
+
+
+def _rowcount(result: object) -> int:
+    return int(getattr(result, "rowcount", 0) or 0)
+
+
+async def delete_company_ki_data(db: AsyncSession, company_id: int) -> DeletedKiData:
+    """Cancel active runs and delete every KI analysis row for ``company_id``.
+
+    Strictly scoped to ``company_id`` across the six ``ki_*`` analysis tables
+    and touches zero ledger vouchers. The caller commits.
+    """
+    moment = utc_now()
+    cancelled = await db.execute(
+        update(KiRun)
+        .where(KiRun.company_id == company_id, KiRun.status.in_(ACTIVE_RUN_STATUSES))
+        .values(status=RunStatus.CANCELLED.value, step=None, finished_at=moment)
+    )
+    cancelled_runs = _rowcount(cancelled)
+    await db.flush()
+
+    line_tags = _rowcount(
+        await db.execute(delete(KiLineTag).where(KiLineTag.company_id == company_id))
+    )
+    finding_dismissals = _rowcount(
+        await db.execute(
+            delete(KiFindingDismissal).where(KiFindingDismissal.company_id == company_id)
+        )
+    )
+    reports = _rowcount(await db.execute(delete(KiReport).where(KiReport.company_id == company_id)))
+    voucher_analyses = _rowcount(
+        await db.execute(
+            delete(KiVoucherAnalysis).where(KiVoucherAnalysis.company_id == company_id)
+        )
+    )
+    # Break self-referencing ``merged_into_id`` pointers before deleting tags so
+    # both SQLite (PRAGMA foreign_keys=ON) and PostgreSQL delete cleanly.
+    await db.execute(
+        update(KiTag)
+        .where(KiTag.company_id == company_id, KiTag.merged_into_id.is_not(None))
+        .values(merged_into_id=None)
+    )
+    tags = _rowcount(await db.execute(delete(KiTag).where(KiTag.company_id == company_id)))
+    runs = _rowcount(await db.execute(delete(KiRun).where(KiRun.company_id == company_id)))
+    await db.flush()
+
+    return DeletedKiData(
+        cancelled_runs=cancelled_runs,
+        line_tags=line_tags,
+        finding_dismissals=finding_dismissals,
+        reports=reports,
+        voucher_analyses=voucher_analyses,
+        tags=tags,
+        runs=runs,
+    )
 
 
 # --- Reading reports (WP6) --------------------------------------------------------------
@@ -714,6 +815,193 @@ async def start_revisor(
     return run, None
 
 
+async def start_rydding(
+    db: AsyncSession,
+    sessions: Sessions,
+    ki: Ki,
+    company: Company,
+    *,
+    level: Level = Level.FREE,
+    requested_by_user_id: int | None = None,
+    via_agent_key_id: int | None = None,
+    background: BackgroundTasks | None = None,
+    now: datetime | None = None,
+) -> KiRun:
+    """Start a vocabulary consolidation (``rydding``) run or return the active one.
+
+    Merges duplicate and near-duplicate ``origin = 'ki'`` tags within ``hva``
+    and ``motpart`` without ever retiring ``origin = 'myntos'`` seeds.
+    Deterministic duplicate merges run even when no model is configured; model
+    near-duplicate merges run additionally when ``ki.configured()`` is true.
+    """
+    if not company.ki_enabled:
+        raise KiTurnedOffError("KI er slått av for dette selskapet")
+    moment = now or utc_now()
+    active = await active_run(db, company.id, kind=RunKind.RYDDING)
+    if active is not None:
+        if active.id not in _executing and moment - as_utc(active.created_at) > _STALLED:
+            _schedule(sessions, ki, active.id, background)
+        return active
+
+    resolution = await ki_service.resolve(db, company.id, level, now=moment)
+    tags = await vocabulary.load(db, company.id)
+    active_ki = sum(
+        1
+        for tag in tags
+        if tag.active
+        and tag.origin == TagOrigin.KI.value
+        and tag.facet in (Facet.HVA.value, Facet.MOTPART.value)
+    )
+    run = KiRun(
+        company_id=company.id,
+        kind=RunKind.RYDDING.value,
+        status=RunStatus.QUEUED.value,
+        requested_level=level.value,
+        period_from=None,
+        period_to=None,
+        step=STEP_WAITING,
+        done=0,
+        total=active_ki,
+        notices=[resolution.notice] if resolution.notice else [],
+        requested_by_user_id=requested_by_user_id,
+        via_agent_key_id=via_agent_key_id,
+        created_at=moment,
+    )
+    try:
+        async with db.begin_nested():
+            db.add(run)
+            await db.flush()
+    except IntegrityError:
+        existing = await active_run(db, company.id, kind=RunKind.RYDDING)
+        if existing is not None:
+            return existing
+        raise
+    await db.commit()
+    _schedule(sessions, ki, run.id, background)
+    return run
+
+
+async def plan_topup_stale_free(
+    db: AsyncSession,
+    company_id: int,
+    *,
+    current: Mapping[str, freshness.Served],
+    max_vouchers: int = TOPUP_MAX_VOUCHERS,
+    now: datetime | None = None,
+) -> list[Item]:
+    """Select up to ``max_vouchers`` ``free``-level KI analyses stale on ``prompt`` or ``model``.
+
+    Strictly skips ``medium`` and ``thinking`` rows (never downgrades) and
+    skips deterministic (``source = 'regnskap'``) or failed rows.
+    """
+    cap = max(1, max_vouchers)
+    rows = list(
+        (
+            await db.scalars(
+                select(KiVoucherAnalysis)
+                .where(
+                    KiVoucherAnalysis.company_id == company_id,
+                    KiVoucherAnalysis.status == AnalysisStatus.OK.value,
+                    KiVoucherAnalysis.source == AnalysisSource.KI.value,
+                    KiVoucherAnalysis.level == Level.FREE.value,
+                )
+                .order_by(KiVoucherAnalysis.analysed_at.asc(), KiVoucherAnalysis.id.asc())
+            )
+        ).all()
+    )
+    if not rows:
+        return []
+    found_items = {
+        item.transaction_pk: item
+        for item in await items.by_pk(db, company_id, [row.transaction_pk for row in rows])
+    }
+    selected: list[Item] = []
+    for row in rows:
+        item = found_items.get(row.transaction_pk)
+        if item is None or item.kind is not ItemKind.KI:
+            continue
+        verdict = freshness.verdict(
+            row,
+            input_hash=items.input_hash(item),
+            wanted=Level.FREE.value,
+            current=current,
+            allowed=Level.FREE.value,
+            now=now,
+        )
+        if (
+            isinstance(verdict, freshness.Stale)
+            and verdict.reason in ("prompt", "model")
+            and verdict.level == Level.FREE.value
+        ):
+            selected.append(item)
+            if len(selected) >= cap:
+                break
+    return selected
+
+
+async def start_topup_stale_free(
+    db: AsyncSession,
+    sessions: Sessions,
+    ki: Ki,
+    company: Company,
+    *,
+    max_vouchers: int = TOPUP_MAX_VOUCHERS,
+    background: BackgroundTasks | None = None,
+    now: datetime | None = None,
+) -> KiRun | None:
+    """Start a bounded background top-up refreshing ``free`` rows stale on ``prompt``/``model``.
+
+    Never touches ``medium`` or ``thinking`` rows and never downgrades.
+    Respects ``company.ki_enabled``, ``ki.configured()``, the unavailable
+    back-off pause, the global concurrency semaphore, and ``max_vouchers``.
+    Returns the queued ``merking`` run (with ``period_from = period_to = None``)
+    or ``None`` when there is nothing to refresh or a ``merking`` run is
+    already active.
+    """
+    if not company.ki_enabled or not ki.configured():
+        return None
+    moment = now or utc_now()
+    if await active_run(db, company.id, kind=RunKind.MERKING) is not None:
+        return None
+    if await _paused(db, company.id, moment):
+        return None
+    try:
+        current = await ki.current()
+    except ki.unavailable:
+        return None
+    stale = await plan_topup_stale_free(
+        db,
+        company.id,
+        current=current,
+        max_vouchers=max(1, max_vouchers),
+        now=moment,
+    )
+    if not stale:
+        return None
+    run = KiRun(
+        company_id=company.id,
+        kind=RunKind.MERKING.value,
+        status=RunStatus.QUEUED.value,
+        requested_level=Level.FREE.value,
+        period_from=None,
+        period_to=None,
+        step=STEP_WAITING,
+        done=0,
+        total=len(stale),
+        notices=[],
+        created_at=moment,
+    )
+    try:
+        async with db.begin_nested():
+            db.add(run)
+            await db.flush()
+    except IntegrityError:
+        return None
+    await db.commit()
+    _schedule(sessions, ki, run.id, background)
+    return run
+
+
 # --- The work ---------------------------------------------------------------------------
 
 
@@ -867,7 +1155,7 @@ async def _tag_period(
     level: Level,
     person: bool,
     as_tagging_step: bool = False,
-) -> None:
+) -> tagging.Vocabulary:
     """Read every stale/missing voucher in ``fra..til`` (and its comparison) and store tags."""
     await _ensure_seeds(sessions, company)
     async with sessions() as db:
@@ -961,6 +1249,7 @@ async def _tag_period(
             update(KiRun).where(KiRun.id == work.run_id).values(done=KiRun.done + written)
         )
         await db.commit()
+    return vocab
 
 
 async def _read(sessions: Sessions, ki: Ki, work: _Work) -> None:
@@ -993,7 +1282,7 @@ async def _read(sessions: Sessions, ki: Ki, work: _Work) -> None:
         run.ki_period_id = resolution.period_id
         run.notices = list(work.notices)
         await db.commit()
-    await _tag_period(
+    vocab = await _tag_period(
         sessions,
         ki,
         work,
@@ -1003,6 +1292,208 @@ async def _read(sessions: Sessions, ki: Ki, work: _Work) -> None:
         level=resolution.level,
         person=wanted.is_paid,
     )
+    if consolidation.needs_consolidation(vocab.tags):
+        # Queue a background consolidation run when active ``hva`` tags approach the cap.
+        try:
+            async with sessions() as db:
+                fresh = await db.get(Company, work.company_id)
+                if fresh is not None and fresh.ki_enabled:
+                    await start_rydding(db, sessions, ki, fresh, level=Level.FREE)
+        except Exception:
+            logger.warning(
+                "KI run %s: could not schedule automatic vocabulary consolidation",
+                work.run_id,
+            )
+
+
+async def _run_topup_stale_free(sessions: Sessions, ki: Ki, work: _Work) -> None:
+    """Refresh bounded ``free``-level rows whose verdict is ``prompt`` or ``model`` stale."""
+    async with sessions() as db:
+        run = await db.get(KiRun, work.run_id)
+        if run is None or not is_active(run):
+            raise _Stop(RunStatus(run.status) if run is not None else RunStatus.CANCELLED, None)
+        company = await db.get(Company, run.company_id)
+        if company is None:
+            raise _Stop(RunStatus.CANCELLED, None)
+        if not company.ki_enabled:
+            raise _Stop(RunStatus.CANCELLED, KI_TURNED_OFF)
+        if not ki.configured():
+            logger.error("KI run %s failed (%s): no model configured", work.run_id, KI_UNAVAILABLE)
+            raise _Stop(RunStatus.FAILED, KI_UNAVAILABLE)
+        work.charged_before = run.tokens_charged
+        work.reported_before = run.tokens_total
+        cap = run.total if run.total > 0 else TOPUP_MAX_VOUCHERS
+        run.status = RunStatus.RUNNING.value
+        run.step = STEP_TOPUP
+        run.started_at = run.started_at or utc_now()
+        await db.commit()
+
+    await _ensure_seeds(sessions, company)
+    try:
+        current = await ki.current()
+    except ki.unavailable as error:
+        logger.error(
+            "KI top-up run %s failed (%s): Løynd did not answer (%s)",
+            work.run_id,
+            KI_UNAVAILABLE,
+            type(error).__name__,
+        )
+        raise _Stop(RunStatus.FAILED, KI_UNAVAILABLE) from None
+
+    async with sessions() as db:
+        vocab = tagging.Vocabulary(await vocabulary.load(db, company.id))
+        stale = await plan_topup_stale_free(
+            db,
+            company.id,
+            current=current,
+            max_vouchers=cap,
+        )
+        await db.execute(
+            update(KiRun).where(KiRun.id == work.run_id).values(total=KiRun.done + len(stale))
+        )
+        await db.commit()
+
+    if not stale:
+        return
+
+    settings = get_settings()
+    budget = settings.ki_analysis_answer_tokens
+    asker = ki.model(Level.FREE)
+    work.asker = asker
+    head = tagging.prefix(company, vocabulary.ordered(vocab.tags, company))
+    for batch in tagging.batches(stale, limit=settings.ki_analysis_batch_size, budget=budget):
+        stopped: Exception | None = None
+        async with _limit():
+            await _check(sessions, work)
+            try:
+                outcomes, tally = await tagging.read_batch(
+                    asker.complete,
+                    lambda: _stamp(work, asker, current),
+                    head,
+                    batch,
+                    vocab,
+                    budget=budget,
+                )
+            except tagging.Interrupted as interrupted:
+                outcomes, tally = interrupted.outcomes, interrupted.tally
+                cause = interrupted.__cause__
+                stopped = cause if isinstance(cause, Exception) else interrupted
+            except ki.unavailable as error:
+                logger.error(
+                    "KI top-up run %s failed (%s): Løynd did not answer (%s)",
+                    work.run_id,
+                    KI_UNAVAILABLE,
+                    type(error).__name__,
+                )
+                raise _Stop(RunStatus.FAILED, KI_UNAVAILABLE) from None
+        logger.info(
+            "KI top-up run %s: %s asked, %s objects, %s valid, %s asked alone, %s failed",
+            work.run_id,
+            tally.asked,
+            tally.objects,
+            tally.valid,
+            tally.asked_alone,
+            tally.failed,
+        )
+        before = len(vocab.tags)
+        await _store(sessions, work, outcomes, vocab)
+        if stopped is not None:
+            if isinstance(stopped, ki.unavailable):
+                raise _Stop(RunStatus.FAILED, KI_UNAVAILABLE) from None
+            raise stopped
+        if len(vocab.tags) != before:
+            head = tagging.prefix(company, vocabulary.ordered(vocab.tags, company))
+
+
+async def _run_rydding(sessions: Sessions, ki: Ki, work: _Work) -> None:
+    """Consolidate duplicate and near-duplicate ``origin = 'ki'`` tags for one company."""
+    async with sessions() as db:
+        run = await db.get(KiRun, work.run_id)
+        if run is None or not is_active(run):
+            raise _Stop(RunStatus(run.status) if run is not None else RunStatus.CANCELLED, None)
+        company = await db.get(Company, run.company_id)
+        if company is None:
+            raise _Stop(RunStatus.CANCELLED, None)
+        if not company.ki_enabled:
+            raise _Stop(RunStatus.CANCELLED, KI_TURNED_OFF)
+        wanted = Level(run.requested_level)
+        resolution = await ki_service.resolve(db, company.id, wanted)
+        work.period_id = resolution.period_id
+        work.week_start = resolution.week_start
+        work.notices = [resolution.notice] if resolution.notice else []
+        work.charged_before = run.tokens_charged
+        work.reported_before = run.tokens_total
+        run.status = RunStatus.RUNNING.value
+        run.step = STEP_CONSOLIDATING
+        run.started_at = run.started_at or utc_now()
+        run.ki_period_id = resolution.period_id
+        run.notices = list(work.notices)
+        await db.commit()
+
+    await _ensure_seeds(sessions, company)
+
+    # Phase 1: deterministic duplicate merges (zero model calls).
+    await _check(sessions, work)
+    async with sessions() as db:
+        det_result = await consolidation.consolidate(db, company.id, ask=None)
+        await db.commit()
+    merged_total = det_result.total_merged
+
+    # Phase 2: optional model-assisted near-duplicate merges when Løynd is configured.
+    if ki.configured():
+        async with sessions() as db:
+            fresh_tags = await vocabulary.load(db, company.id)
+            raw_usage = await consolidation.line_usage_counts(db, company.id)
+        resolved = vocabulary.resolved(fresh_tags)
+        effective_usage: dict[int, int] = {}
+        for tag_id, count in raw_usage.items():
+            target = resolved.get(tag_id)
+            if target is not None:
+                effective_usage[target.id] = effective_usage.get(target.id, 0) + count
+
+        facets_to_ask = [
+            facet
+            for facet in (Facet.HVA, Facet.MOTPART)
+            if len([t for t in fresh_tags if t.active and t.facet == facet.value]) >= 2
+            and any(
+                t.active and t.facet == facet.value and t.origin == TagOrigin.KI.value
+                for t in fresh_tags
+            )
+        ]
+        if facets_to_ask:
+            asker = ki.model(resolution.level)
+            work.asker = asker
+            planned_model: list[consolidation.MergeDecision] = []
+            for facet in facets_to_ask:
+                async with _limit():
+                    await _check(sessions, work)
+                    try:
+                        planned_model.extend(
+                            await consolidation.suggest_model_merges(
+                                asker.complete, facet, fresh_tags, effective_usage
+                            )
+                        )
+                    except ki.unavailable as error:
+                        logger.error(
+                            "KI rydding run %s failed (%s): Løynd did not answer (%s)",
+                            work.run_id,
+                            KI_UNAVAILABLE,
+                            type(error).__name__,
+                        )
+                        raise _Stop(RunStatus.FAILED, KI_UNAVAILABLE) from None
+            if planned_model:
+                await _check(sessions, work)
+                async with sessions() as db:
+                    applied_model = await consolidation.apply_merges(db, company.id, planned_model)
+                    await db.commit()
+                merged_total += len(applied_model)
+
+    async with sessions() as db:
+        await db.execute(
+            update(KiRun).where(KiRun.id == work.run_id).values(done=merged_total, **work.tokens())
+        )
+        await db.commit()
+    logger.info("KI rydding run %s: merged %s duplicate tags", work.run_id, merged_total)
 
 
 async def _run_dyp(sessions: Sessions, ki: Ki, work: _Work) -> None:
@@ -1336,7 +1827,7 @@ async def _finish(
 
 
 async def execute(sessions: Sessions, ki: Ki, run_id: int) -> None:
-    """Do a run's work, from wherever it stopped (started by ``start_merking``/``start_dyp``)."""
+    """Do a run's work, from wherever it stopped (started by ``start_*``)."""
     if run_id in _executing:
         return
     _executing.add(run_id)
@@ -1344,20 +1835,29 @@ async def execute(sessions: Sessions, ki: Ki, run_id: int) -> None:
         async with sessions() as db:
             found = (
                 await db.execute(
-                    select(KiRun.company_id, KiRun.requested_level, KiRun.kind).where(
-                        KiRun.id == run_id
-                    )
+                    select(
+                        KiRun.company_id,
+                        KiRun.requested_level,
+                        KiRun.kind,
+                        KiRun.period_from,
+                        KiRun.period_to,
+                    ).where(KiRun.id == run_id)
                 )
             ).first()
         if found is None:
             return
         work = _Work(run_id=run_id, company_id=found[0], requested_level=found[1])
         kind = found[2]
+        period_from, period_to = found[3], found[4]
         try:
             if kind == RunKind.DYP.value:
                 await _run_dyp(sessions, ki, work)
             elif kind == RunKind.REVISOR.value:
                 await _run_revisor(sessions, ki, work)
+            elif kind == RunKind.RYDDING.value:
+                await _run_rydding(sessions, ki, work)
+            elif period_from is None and period_to is None:
+                await _run_topup_stale_free(sessions, ki, work)
             else:
                 await _read(sessions, ki, work)
         except _Stop as stop:
@@ -1376,7 +1876,7 @@ async def execute(sessions: Sessions, ki: Ki, run_id: int) -> None:
 
 
 async def resume(sessions: Sessions, ki: Ki) -> None:
-    """Start again the ``merking``, ``dyp`` and ``revisor`` runs a restart stopped."""
+    """Start again the ``merking``, ``dyp``, ``revisor`` and ``rydding`` runs a restart stopped."""
     async with sessions() as db:
         stopped = list(
             (
@@ -1384,7 +1884,12 @@ async def resume(sessions: Sessions, ki: Ki) -> None:
                     select(KiRun.id)
                     .where(
                         KiRun.kind.in_(
-                            (RunKind.MERKING.value, RunKind.DYP.value, RunKind.REVISOR.value)
+                            (
+                                RunKind.MERKING.value,
+                                RunKind.DYP.value,
+                                RunKind.REVISOR.value,
+                                RunKind.RYDDING.value,
+                            )
                         ),
                         KiRun.status.in_(ACTIVE_RUN_STATUSES),
                     )

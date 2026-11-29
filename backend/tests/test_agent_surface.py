@@ -119,7 +119,7 @@ _PEPPOL_REGISTRATION = (
 )
 _EMAIL_INBOX_SECURITY = (
     "Enabling or disabling the company's @myntos.no invoice inbox, changing its sender policy, or "
-    "approving external senders controls who may feed invoices into the books — an admin security "
+    "approving external senders controls who may feed invoices into the books: an admin security "
     "decision, never one an agent key may make (rule 5)."
 )
 _INBOUND_EMAIL_WEBHOOK = (
@@ -153,11 +153,16 @@ _CALENDAR_FEED_TOKEN = (
     "Creates, revokes or serves a secret unauthenticated iCal subscription URL; "
     "issuing or reading raw subscription tokens stays in the browser and out of AI chats."
 )
+_DELETE_KI_DATA = (
+    "Permanently deletes every stored KI analysis row for a company (summaries, tags, reports, "
+    "dismissals and runs): an irreversible owner action on the Analyse page, never for agent keys."
+)
 
 # Routes no key may ever call, so no skill teaches them, each with its reason.
 # Every route is here or declares a key scope (myntos.api.deps.KEY_READ and its
 # siblings): see test_every_route_has_decided_about_keys.
 _NOT_FOR_AGENTS: dict[str, str] = {
+    "DELETE /api/v1/companies/{company_id}/analyse/ki-data": _DELETE_KI_DATA,
     "GET /api/v1/account/erasure": _ACCOUNT,
     "POST /api/v1/account/erasure": _ACCOUNT,
     "GET /api/v1/account/identities": _ACCOUNT,

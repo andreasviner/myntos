@@ -13,6 +13,11 @@ import {
   journalCommand,
   keepKey,
   keyProblem,
+  kiAnalysisRows,
+  kiFailuresSummary,
+  kiWindowKinds,
+  kiWindowRows,
+  kiWindowStatuses,
   ownFrame,
   paidTiersSummary,
   sharePercent,
@@ -217,5 +222,53 @@ describe('deployment statistics formatting', () => {
     expect(rows).toHaveLength(6);
     expect(rows[0]).toEqual({ label: 'Førte bilag', value: '12' });
     expect(rows[5]).toEqual({ label: 'Årsregnskap levert', value: '0' });
+  });
+
+  it('formats KI analysis rolling windows, tokens, dropped paragraphs and failure codes', () => {
+    const emptyWindow = {
+      total: 0,
+      by_kind: { merking: 0, dyp: 0, revisor: 0, rydding: 0 },
+      by_status: { done: 0, failed: 0, cancelled: 0, running: 0, queued: 0 },
+      tokens_total: 0,
+      tokens_charged: 0,
+    };
+    const activeWindow = {
+      total: 5,
+      by_kind: { merking: 2, dyp: 1, revisor: 1, rydding: 1 },
+      by_status: { done: 3, failed: 1, cancelled: 1, running: 0, queued: 0 },
+      tokens_total: 4200,
+      tokens_charged: 1500,
+    };
+    expect(kiWindowKinds(emptyWindow)).toBe('Ingen');
+    expect(kiWindowStatuses(emptyWindow)).toBe('Ingen');
+    expect(kiWindowKinds(activeWindow)).toBe('2 Merking · 1 Dyp · 1 KI-revisor · 1 Rydding');
+    expect(kiWindowStatuses(activeWindow)).toBe('3 ferdig · 1 feilet · 1 avbrutt');
+
+    expect(kiFailuresSummary({})).toBe('Ingen feil');
+    expect(kiFailuresSummary({ ki_unavailable: 2, internal_error: 1 })).toBe(
+      'internal_error: 1 · ki_unavailable: 2',
+    );
+
+    const kiStats = {
+      last_24h: activeWindow,
+      last_7d: activeWindow,
+      last_30d: activeWindow,
+      tokens_total: 9000,
+      tokens_charged: 3000,
+      failures_by_code: { ki_unavailable: 2 },
+      dropped_paragraphs: 4,
+      dyp_reports: 6,
+      revisor_reports: 3,
+    };
+    const windows = kiWindowRows(kiStats);
+    expect(windows).toHaveLength(3);
+    expect(windows[0]?.period).toBe('Siste 24 timer');
+    expect(windows[0]?.total).toBe('5');
+
+    const facts = kiAnalysisRows(kiStats);
+    expect(facts).toHaveLength(5);
+    expect(facts[2]).toEqual({ label: 'Lagrede rapporter', value: '6 dyp · 3 KI-revisor' });
+    expect(facts[3]).toEqual({ label: 'Utelatte avsnitt i dype rapporter', value: '4' });
+    expect(facts[4]).toEqual({ label: 'Feil etter feilkode', value: 'ki_unavailable: 2' });
   });
 });

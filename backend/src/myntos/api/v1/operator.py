@@ -166,6 +166,42 @@ class OperatorActivityStats(BaseModel):
     )
 
 
+class OperatorKiAnalysisWindowStats(BaseModel):
+    total: int = Field(description="Total KI analysis runs started in this window.")
+    by_kind: dict[str, int] = Field(
+        description="Run counts grouped by kind (`merking`, `dyp`, `revisor`, `rydding`)."
+    )
+    by_status: dict[str, int] = Field(
+        description=(
+            "Run counts grouped by status (`done`, `failed`, `cancelled`, `running`, `queued`)."
+        )
+    )
+    tokens_total: int = Field(description="Total reported tokens across runs in this window.")
+    tokens_charged: int = Field(description="Total plan-charged tokens across runs in this window.")
+
+
+class OperatorKiAnalysisStats(BaseModel):
+    """Deployment-wide KI analysis metrics. Names no company, person, prompt or amount."""
+
+    last_24h: OperatorKiAnalysisWindowStats
+    last_7d: OperatorKiAnalysisWindowStats
+    last_30d: OperatorKiAnalysisWindowStats
+    tokens_total: int = Field(
+        description="All-time total tokens reported by Løynd for analysis runs."
+    )
+    tokens_charged: int = Field(
+        description="All-time total tokens charged to KI plans for analysis runs."
+    )
+    failures_by_code: dict[str, int] = Field(
+        description="All-time counts of failed or interrupted runs grouped by `error_code`."
+    )
+    dropped_paragraphs: int = Field(
+        description="Total prose paragraphs dropped by the number check across `dyp` reports."
+    )
+    dyp_reports: int = Field(description="Total stored «Dyp KI-analyse» reports.")
+    revisor_reports: int = Field(description="Total stored «KI-revisor» reports.")
+
+
 class OperatorStatsView(BaseModel):
     """Aggregate usage counts across the deployment. Names no company and no person."""
 
@@ -180,6 +216,7 @@ class OperatorStatsView(BaseModel):
     invoices: OperatorInvoiceStats
     ehf: OperatorEhfStats
     activity: OperatorActivityStats
+    ki_analyse: OperatorKiAnalysisStats
 
 
 def _feedback_view(item: Feedback) -> OperatorFeedback:
@@ -295,11 +332,11 @@ async def set_server_error_status(
 
 @router.get("/statistikk")
 async def get_operator_stats(db: DbSession) -> OperatorStatsView:
-    """Aggregate deployment statistics: companies, KI tiers, invoices, EHF and filings.
+    """Aggregate deployment statistics: companies, KI tiers, invoices, EHF, filings and KI analysis.
 
     Operator key only (``Authorization: Bearer myntos_op_…``); no session or
-    agent key opens it. Returns deployment-wide counts only — never a company
-    name, organisation number, person or monetary amount.
+    agent key opens it. Returns deployment-wide counts only: never a company
+    name, organisation number, person, prompt or monetary amount.
 
     Open companies (``closed_at IS NULL``) are grouped across ``free``
     («Gratis») and every active KI plan (monthly subscriptions outrank legacy
@@ -309,6 +346,16 @@ async def get_operator_stats(db: DbSession) -> OperatorStatsView:
     key; 401 ``not_the_operator`` for a missing or wrong one.
     """
     summary = await operator_stats.collect_stats(db)
+
+    def _ki_window(w: operator_stats.KiAnalysisWindowStats) -> OperatorKiAnalysisWindowStats:
+        return OperatorKiAnalysisWindowStats(
+            total=w.total,
+            by_kind=dict(w.by_kind),
+            by_status=dict(w.by_status),
+            tokens_total=w.tokens_total,
+            tokens_charged=w.tokens_charged,
+        )
+
     return OperatorStatsView(
         generated_at=as_utc(summary.generated_at),
         companies=OperatorCompanyStats(
@@ -350,5 +397,16 @@ async def get_operator_stats(db: DbSession) -> OperatorStatsView:
             skattemelding_filings=summary.activity.skattemelding_filings,
             aksjonaer_filings=summary.activity.aksjonaer_filings,
             aarsregnskap_filings=summary.activity.aarsregnskap_filings,
+        ),
+        ki_analyse=OperatorKiAnalysisStats(
+            last_24h=_ki_window(summary.ki_analyse.last_24h),
+            last_7d=_ki_window(summary.ki_analyse.last_7d),
+            last_30d=_ki_window(summary.ki_analyse.last_30d),
+            tokens_total=summary.ki_analyse.tokens_total,
+            tokens_charged=summary.ki_analyse.tokens_charged,
+            failures_by_code=dict(summary.ki_analyse.failures_by_code),
+            dropped_paragraphs=summary.ki_analyse.dropped_paragraphs,
+            dyp_reports=summary.ki_analyse.dyp_reports,
+            revisor_reports=summary.ki_analyse.revisor_reports,
         ),
     )

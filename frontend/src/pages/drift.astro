@@ -111,6 +111,29 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             <dl class="facts" id="stat-activity"></dl>
           </div>
         </div>
+
+        {/* Samlede nøkkeltall for KI-analyse på tvers av installasjonen (WP8).
+            Ingen selskapsnavn, orgnr, prompter eller kronebeløp. */}
+        <div class="card detail-card ki-analyse-card">
+          <div class="detail-head">
+            <h3 class="card-title">KI-analyse</h3>
+            <span class="tally" id="stat-ki-summary"></span>
+          </div>
+          <div class="table-scroll ki-table-wrap">
+            <table class="data ki-windows-table">
+              <thead>
+                <tr>
+                  <th>Vindu</th>
+                  <th class="num">Kjøringer</th>
+                  <th>Type</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody id="stat-ki-windows"></tbody>
+            </table>
+          </div>
+          <dl class="facts" id="stat-ki-facts"></dl>
+        </div>
       </div>
     </section>
 
@@ -295,6 +318,20 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     font-weight: 650;
     font-variant-numeric: tabular-nums;
   }
+  .ki-analyse-card {
+    margin-top: 1rem;
+  }
+  .ki-table-wrap {
+    margin-top: 0.75rem;
+  }
+  .ki-windows-table :global(td) {
+    font-size: 0.9rem;
+    vertical-align: top;
+  }
+  .ki-windows-table :global(td.num) {
+    font-weight: 650;
+    font-variant-numeric: tabular-nums;
+  }
   .block-head {
     display: flex;
     flex-wrap: wrap;
@@ -437,6 +474,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     journalCommand,
     keepKey,
     keyProblem,
+    kiAnalysisRows,
+    kiWindowRows,
     moment,
     ownFrame,
     paidTiersSummary,
@@ -459,6 +498,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const statsStatus = el<HTMLParagraphElement>('#stats-status');
   const tiersList = el<HTMLUListElement>('#stat-tiers');
   const activityList = el<HTMLDListElement>('#stat-activity');
+  const kiWindowsBody = el<HTMLTableSectionElement>('#stat-ki-windows');
+  const kiFactsList = el<HTMLDListElement>('#stat-ki-facts');
   const errorsFilter = el<HTMLSelectElement>('#errors-filter');
   const errorsList = el<HTMLUListElement>('#errors');
   const errorsStatus = el<HTMLParagraphElement>('#errors-status');
@@ -599,6 +640,28 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
     activityList.replaceChildren(
       ...activityRows(stats.activity).map((fact) => {
+        const pair = node('div', 'fact-row');
+        pair.append(node('dt', '', fact.label), node('dd', '', fact.value));
+        return pair;
+      }),
+    );
+
+    const ki = stats.ki_analyse;
+    el('#stat-ki-summary').textContent = `${formatCount(ki.last_30d.total)} siste 30 dager`;
+    kiWindowsBody.replaceChildren(
+      ...kiWindowRows(ki).map((win) => {
+        const tr = document.createElement('tr');
+        tr.append(
+          node('td', '', win.period),
+          node('td', 'num', win.total),
+          node('td', '', win.kinds),
+          node('td', '', win.statuses),
+        );
+        return tr;
+      }),
+    );
+    kiFactsList.replaceChildren(
+      ...kiAnalysisRows(ki).map((fact) => {
         const pair = node('div', 'fact-row');
         pair.append(node('dt', '', fact.label), node('dd', '', fact.value));
         return pair;

@@ -142,6 +142,21 @@ Before you call it ready, check:
 - **`changed_since_filed`.** If true, a melding was filed and the books moved
   since. Tell the person what changed between `filings[0]` (the lines as they
   were checked) and the current `lines`.
+- **Run the pre-filing reconciliation and deviation check:**
+  `GET /api/v1/companies/{company_id}/mva/avstemming?aar=2026&termin=5`
+  (optional `naering=alminnelig` or `primaernaering`). Runs deterministically
+  on the ledger, earlier filings and «Mottatt» inbox without AI, and returns
+  `utgaaende_konto`, `utgaaende_melding`, `inngaaende_konto`,
+  `inngaaende_melding`, `differanse`, `oppgjorskonto_saldo`,
+  `sammenlignet_med_terminer`, and `funn` (each with `kode`, `alvor`
+  `"advarsel"` or `"info"`, `tittel`, `forklaring`, optional `belop` and
+  `referanse`). It flags uncoded direct postings on `2700`/`2710`/`2711`,
+  unsettled earlier terms in the year, unexpected open balances on `2740`,
+  large swings (> 50 % and > 10 000 kr) or payable-to-refund flips compared
+  with the previous 1 to 3 terms, previously active SAF-T codes dropping to 0,
+  exempt/zero sales (`5`/`6`) on a VAT-registered company, and unbooked
+  supplier bills (`status: "ny"`) in «Mottatt» dated inside the termin. Share
+  any `advarsel` or `info` items with the person before asking to file.
 
 Then **show the person** the termin's `label`, its `deadline`, every line
 (code, description, basis, rate, VAT) and the result, in their words: «Å
@@ -402,5 +417,6 @@ whatever your key may do on its own: the check, the filing and the receipt
 fetch all wait for them, and run with their own ID-porten login, by
 Skatteetaten's rules. You cannot pay the VAT, and you cannot change whether
 the company is VAT-registered. The person's side is explained in
+[Check VAT reconciliation and deviations before filing](https://myntos.no/llms/help/vat/check-vat-reconciliation-and-deviations.md),
 [Send the MVA-melding](https://myntos.no/llms/help/vat/send-the-vat-return.md)
 and [Approve what an AI asks](https://myntos.no/llms/help/ai/approve-what-an-ai-asks.md).

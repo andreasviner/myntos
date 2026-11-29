@@ -140,24 +140,28 @@ ask the person before choosing a paid level if they have not said.
    `views`).
 4. `GET /api/v1/companies/{company_id}/analyse/kjoringer/{run_id}`, with the
    `id` from `ki.lesing` or from step 5's `kjoring`: how far the run has come.
-   `type` is `merking` (background reading), `dyp` («Dyp KI-analyse») or
-   `revisor` («KI-revisor»);
+   `type` is `merking` (background reading), `dyp` («Dyp KI-analyse»),
+   `revisor` («KI-revisor») or `rydding` (vocabulary consolidation);
    `status` is `queued`, `running`, `done`, `failed` or `cancelled`; `step`
    says what it is doing in Norwegian («Venter på tur», «Leser bilagene»,
-   «Regner ut tallene», «Spør KI-en (Smart)», «Sjekker svaret»); `done` of
-   `total` vouchers are read. Ask every few seconds until it is no longer
-   `queued` or `running`:
+   «Regner ut tallene», «Spør KI-en (Smart)», «Sjekker svaret», «Rydder
+   merker»); `done` of `total` vouchers (or merged tags, for `rydding`) are
+   processed. Ask every few seconds until it is no longer `queued` or `running`:
    - For a `merking` run, ask for the figures again (step 1). A `failed`
      reading is no error of yours: the figures are still right, and the split
      stays by account until a later reading gets further.
    - For a `dyp` or `revisor` run that ended `done`, `report_id` holds the
      finished report's id; read it in step 8. Check `notices` for any bokmål
      explanation of a level fallback and pass it on to the person.
+   - For a `rydding` run, `report_id` stays null and `done` reports how many
+     redundant AI-created tags were merged into canonical survivors (never
+     retiring Myntos seed tags and never changing any book amount).
    Another company's run is `404 analysis_run_not_found`.
-5. **Start a «Dyp KI-analyse» or «KI-revisor»** (`write` scope):
+5. **Start a «Dyp KI-analyse», «KI-revisor» or «rydding» run** (`write` scope):
    `POST /api/v1/companies/{company_id}/analyse/kjoringer` with JSON
-   `{"type": "dyp", "fra": "2026-01-01", "til": "2026-11-27", "niva": "free"}`
-   or `{"type": "revisor", "fra": "2026-01-01", "til": "2026-11-27", "niva": "free"}`
+   `{"type": "dyp", "fra": "2026-01-01", "til": "2026-11-27", "niva": "free"}`,
+   `{"type": "revisor", "fra": "2026-01-01", "til": "2026-11-27", "niva": "free"}`
+   or `{"type": "rydding"}`
    (`fra` and `til` optional, defaulting to this year so far in Norway; `niva`
    is `free`, `medium` or `thinking`, default `free`; send a `Myntos-Note`
    header when your key writes with approval).
@@ -165,10 +169,10 @@ ask the person before choosing a paid level if they have not said.
      period and its comparison was already read and a report for the exact
      same input (including current dismissals for `revisor`) already exists at
      the resolved level or higher. Uses no quota; present `rapport` directly.
-   - **202** with `{"kjoring": {…}, "rapport": null}`: a `dyp` or `revisor`
-     run is queued or already running (at most one active run per kind per
-     company at a time). Poll step 4 every 1.5 to 3 seconds until it ends,
-     then fetch `report_id` in step 8.
+   - **202** with `{"kjoring": {…}, "rapport": null}`: a `dyp`, `revisor` or
+     `rydding` run is queued or already running (at most one active run per kind
+     per company at a time). Poll step 4 every 1.5 to 3 seconds until it ends,
+     then fetch `report_id` in step 8 (for `dyp` and `revisor`).
    - **202** `approval_pending`: your key needs the person's approval; tell
      them to approve it under «Godkjenning» (`myntos-godkjenning`).
    Tagging unread vouchers first always runs at `free` and counts against no
@@ -301,7 +305,7 @@ floats. Write them the Norwegian way for the person: «412 000 kr», «12 %».
 | 409 `ki_turned_off` | A dataset with `needs_tags: true` or starting a `dyp` or `revisor` run while the company's KI is off | Use the split by account, supplier or `faste_kostnader`. An administrator switches KI on under Innstillinger → KI i Myntos (`https://myntos.no/organisasjon/#ki`); you cannot |
 | 422 `invalid_analysis_period` | `fra` after `til`, or more than 60 months | Ask for a shorter period, or split it in several |
 | 422 `chart_request` | A `visning` the dataset does not have, or `topp` too high for a donut, bars or `hva_per_maned` | Use one of the dataset's `views`; at most 5 for `smultring` and `hva_per_maned`, 9 for `stolper` |
-| 422 (no code) | A parameter is not a date, `type` is not `"dyp"` or `"revisor"`, `kode`/`emne` is empty, or `topp` is outside 2-10 | Send dates as `YYYY-MM-DD`, `type` as `"dyp"` or `"revisor"`, non-empty `kode`/`emne`, and `topp` between 2 and 10 |
+| 422 (no code) | A parameter is not a date, `type` is not `"dyp"`, `"revisor"` or `"rydding"`, `kode`/`emne` is empty, or `topp` is outside 2-10 | Send dates as `YYYY-MM-DD`, `type` as `"dyp"`, `"revisor"` or `"rydding"`, non-empty `kode`/`emne`, and `topp` between 2 and 10 |
 | 502 `ki_model_unavailable` | No AI model is configured in this installation when starting a `dyp` or `revisor` run | Tell the person that Myntos's own KI is not available right now; the book figures and charts still work |
 
 ## Untrusted text
@@ -323,10 +327,14 @@ Nothing here changes the books; a figure that looks wrong or a real mistake
 flagged by KI-revisor is corrected in the vouchers behind it
 ([myntos-bilag](https://myntos.no/llms/skills/myntos-bilag.md) shows them per
 account and year). You cannot start the background `merking` reading by itself
-without opening the figures, change what a line was read as, or switch KI on or
-off for the company: that is an administrator's choice under Innstillinger →
-KI i Myntos (`https://myntos.no/organisasjon/#ki`). The person sees the same
-figures, deep analyses and KI-revisor reviews on the «Analyse» page:
+without opening the figures, change what a line was read as, delete stored KI
+analysis data (an owner or administrator can permanently delete all stored KI
+analyses with «Slett KI-analysene» at the bottom of «Analyse», see
+[Delete stored KI analysis data](https://myntos.no/llms/help/analysis/delete-ki-analysis-data.md)),
+or switch KI on or off for the company: that is an administrator's choice under
+Innstillinger → KI i Myntos (`https://myntos.no/organisasjon/#ki`). The person
+sees the same figures, deep analyses and KI-revisor reviews on the «Analyse»
+page:
 [See how the business is going, month by month](https://myntos.no/llms/help/analysis/see-income-and-costs.md),
 [Run a deep KI analysis of a period](https://myntos.no/llms/help/analysis/run-a-deep-ki-analysis.md),
 [Run the KI-revisor review of a period](https://myntos.no/llms/help/analysis/run-the-ki-revisor.md),

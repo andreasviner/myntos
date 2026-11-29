@@ -11,7 +11,8 @@
 ``GET /companies/{id}/analyse/kjoringer/{run_id}``
     One piece of KI's background work, for watching it (WP5b, WP6).
 ``POST /companies/{id}/analyse/kjoringer``
-    Start a «Dyp KI-analyse» or «KI-revisor» run, or return a cached report for 0 tokens (WP6, WP7).
+    Start a «Dyp KI-analyse», «KI-revisor» or «rydding» run, or return a
+    cached report for 0 tokens (WP6, WP7, WP8).
 ``POST /companies/{id}/analyse/kjoringer/{run_id}/avbryt``
     Cancel a queued or running KI analysis run (WP6).
 ``GET /companies/{id}/analyse/rapporter``
@@ -22,6 +23,9 @@
     Dismiss a «KI-revisor» finding («Dette er riktig») so future runs skip it (WP7).
 ``POST /companies/{id}/analyse/funn/angre``
     Undo a finding dismissal so the finding returns and future runs include it again (WP7).
+``DELETE /companies/{id}/analyse/ki-data``
+    Owner deletion («Slett KI-analysene»): cancel active runs and delete every
+    stored KI analysis row for this company without touching the ledger (WP8).
 
 docs/analyse.md is the contract for every shape here; the figures are
 :mod:`myntos.domain.analyse.figures` and nothing on these routes waits for a
@@ -164,12 +168,25 @@ class AnalysisRunResponse(BaseModel):
 
 
 class StartAnalysisRequest(BaseModel):
-    """Parameters for starting a «Dyp KI-analyse» or «KI-revisor» run."""
+    """Parameters for starting a «Dyp KI-analyse», «KI-revisor» or «rydding» run."""
 
-    type: Literal["dyp", "revisor"] = "dyp"
+    type: Literal["dyp", "revisor", "rydding"] = "dyp"
     fra: date | None = None
     til: date | None = None
     niva: Level = Level.FREE
+
+
+class DeleteKiDataResponse(BaseModel):
+    """Counts removed by «Slett KI-analysene» for one company."""
+
+    cancelled_runs: int
+    line_tags: int
+    finding_dismissals: int
+    reports: int
+    voucher_analyses: int
+    tags: int
+    runs: int
+    total: int
 
 
 class StaleReportResponse(BaseModel):
@@ -722,7 +739,8 @@ async def analysis_run(context: CurrentCompany, db: DbSession, run_id: int) -> A
         raise AnalysisRunNotFoundError("det finnes ingen KI-kjøring med det nummeret i selskapet")
     finished_report = (
         await jobs.report_for_run(db, context.company.id, run)
-        if run.kind != RunKind.MERKING.value and run.status == RunStatus.DONE.value
+        if run.kind in (RunKind.DYP.value, RunKind.REVISOR.value)
+        and run.status == RunStatus.DONE.value
         else None
     )
     return _run(run, report_id=finished_report.id if finished_report is not None else None)
@@ -742,13 +760,14 @@ async def start_analysis(
     body: StartAnalysisRequest,
     response: Response,
 ) -> StartAnalysisResponse:
-    """Start a «Dyp KI-analyse» (``dyp``) or «KI-revisor» (``revisor``) run, or return cache.
+    """Start a «Dyp KI-analyse» (``dyp``), «KI-revisor» (``revisor``) or ``rydding`` run.
 
     Requires ``ledger:write`` (write scope for an agent key). Refused with
     ``409 ki_turned_off`` while the company's AI is switched off, or
-    ``502 ki_model_unavailable`` when no model is configured.
+    ``502 ki_model_unavailable`` when no model is configured (for ``dyp`` and
+    ``revisor``).
 
-    ``type`` chooses which review to run:
+    ``type`` chooses which work to run:
 
     - ``dyp`` («Dyp KI-analyse»): narrative deep analysis with live charts from
       the dataset registry and strict number verification.
@@ -760,6 +779,11 @@ async def start_analysis(
       model, plus up to five voucher-grounded observations. This is an AI review
       and **not** a statutory audit under Norwegian law (revisorloven); it
       changes nothing in the books.
+    - ``rydding``: consolidates duplicate and near-duplicate AI-created tags
+      within ``hva`` and ``motpart`` into canonical surviving tags without
+      retiring Myntos seed tags or changing any accounting figures. Produces no
+      report (``report_id`` stays null); ``done`` reports the number of tags
+      merged.
 
     When every voucher in the period and its comparison is already read and a
     report with the same deterministic input hash (including active finding
@@ -768,7 +792,7 @@ async def start_analysis(
     started). Otherwise queues or returns the company's active run of that kind
     and returns **202** with ``kjoring`` populated. Poll
     ``GET …/analyse/kjoringer/{id}`` until ``status`` is ``done``, then fetch
-    ``GET …/analyse/rapporter/{report_id}``.
+    ``GET …/analyse/rapporter/{report_id}`` (for ``dyp`` and ``revisor``).
 
     Paid levels (``medium``, ``thinking``) spend tokens from the company's KI
     plan for the final analysis/review step only; tagging unread vouchers first
@@ -776,6 +800,19 @@ async def start_analysis(
     remaining quota falls back to ``free`` and explains why in ``notices``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    if body.type == "rydding":
+        rydding_run = await jobs.start_rydding(
+            db,
+            sessions,
+            ki,
+            context.company,
+            level=body.niva,
+            requested_by_user_id=context.membership.user_id,
+            via_agent_key_id=context.agent_key.id if context.agent_key is not None else None,
+            background=background,
+        )
+        response.status_code = status.HTTP_202_ACCEPTED
+        return StartAnalysisResponse(kjoring=_run(rydding_run))
     chosen = _period(body.fra, body.til)
     starter = jobs.start_revisor if body.type == "revisor" else jobs.start_dyp
     run, cached = await starter(
@@ -819,7 +856,8 @@ async def cancel_analysis_run(
     await db.commit()
     finished_report = (
         await jobs.report_for_run(db, context.company.id, run)
-        if run.kind != RunKind.MERKING.value and run.status == RunStatus.DONE.value
+        if run.kind in (RunKind.DYP.value, RunKind.REVISOR.value)
+        and run.status == RunStatus.DONE.value
         else None
     )
     return _run(run, report_id=finished_report.id if finished_report is not None else None)
@@ -983,4 +1021,37 @@ async def undo_dismiss_finding(
         merknad=None,
         avvist=False,
         avvist_tidspunkt=None,
+    )
+
+
+@router.delete("/companies/{company_id}/analyse/ki-data")
+async def delete_company_ki_data(
+    context: CurrentCompany,
+    db: DbSession,
+) -> DeleteKiDataResponse:
+    """Delete all stored KI analysis data for this company («Slett KI-analysene»).
+
+    Requires ``organization:manage`` (owner or administrator). Closed to agent
+    keys: permanently deleting a company's KI analysis history is an owner
+    action on the «Analyse» page.
+
+    Cancels any active KI analysis runs for this company first, then deletes
+    every row belonging to this company across all six analysis tables
+    (``ki_line_tag``, ``ki_finding_dismissal``, ``ki_report``,
+    ``ki_voucher_analysis``, ``ki_tag`` and ``ki_run``). Strictly scoped to
+    this company and touches zero ledger vouchers. If KI stays switched on,
+    opening «Analyse» again will re-read vouchers at ``free`` from scratch.
+    """
+    require_permission(context.membership.role, Permission.ORGANIZATION_MANAGE)
+    deleted = await jobs.delete_company_ki_data(db, context.company.id)
+    await db.commit()
+    return DeleteKiDataResponse(
+        cancelled_runs=deleted.cancelled_runs,
+        line_tags=deleted.line_tags,
+        finding_dismissals=deleted.finding_dismissals,
+        reports=deleted.reports,
+        voucher_analyses=deleted.voucher_analyses,
+        tags=deleted.tags,
+        runs=deleted.runs,
+        total=deleted.total,
     )

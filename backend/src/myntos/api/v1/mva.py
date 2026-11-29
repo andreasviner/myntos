@@ -45,7 +45,7 @@ import logging
 import uuid
 from datetime import date
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Literal
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Query, Response, status
@@ -72,7 +72,7 @@ from myntos.domain.identity.models import User
 from myntos.domain.ledger.errors import LedgerError
 from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.posting import PostingError
-from myntos.domain.mva import elsewhere, service
+from myntos.domain.mva import elsewhere, reconciliation, service
 from myntos.domain.mva import melding as melding_module
 from myntos.domain.mva import naering as naering_module
 from myntos.domain.mva.codes import SUPPORTED_CATEGORIES, Meldingskategori
@@ -1115,6 +1115,116 @@ async def period(
                 settlement=paid.get(filing.id),
             )
             for filing in filings
+        ],
+    )
+
+
+class ReconciliationFindingResponse(BaseModel):
+    """One deterministic pre-filing MVA reconciliation or deviation finding."""
+
+    kode: str
+    alvor: Literal["advarsel", "info"]
+    tittel: str
+    forklaring: str
+    belop: Decimal | None = None
+    referanse: str | None = None
+
+
+class MvaReconciliationCheckResponse(BaseModel):
+    """Deterministic pre-filing MVA reconciliation and anomaly check for one term."""
+
+    company_id: int
+    year: int
+    termin: int
+    label: str
+    naering: str
+    utgaaende_konto: Decimal
+    utgaaende_melding: Decimal
+    inngaaende_konto: Decimal
+    inngaaende_melding: Decimal
+    differanse: Decimal
+    oppgjorskonto_saldo: Decimal
+    sammenlignet_med_terminer: int
+    funn: list[ReconciliationFindingResponse]
+
+
+@router.get("/companies/{company_id}/mva/avstemming", openapi_extra=KEY_READ)
+async def period_reconciliation(
+    aar: _Year,
+    termin: _Index,
+    context: CurrentCompany,
+    db: DbSession,
+    naering: _NaeringQuery = None,
+) -> MvaReconciliationCheckResponse:
+    """Deterministic pre-filing MVA reconciliation and deviation check for one term.
+
+    Runs purely on the company's ledger, MVA filings and «Mottatt» inbox with
+    zero AI dependency (works identically whether KI is enabled or disabled).
+    Returns structured Norwegian findings (``funn``), each carrying ``kode``,
+    ``alvor`` (``advarsel`` or ``info``), ``tittel``, ``forklaring``, optional
+    ``belop`` (decimal string) and optional ``referanse``.
+
+    Four check families are evaluated:
+
+    1. **Ledger vs. melding balance:** compares non-settlement postings on
+       output VAT (``2700``) and input VAT (``2710``/``2711``) in the term
+       against the computed melding's booked totals, flagging uncoded/manual
+       postings directly to VAT accounts and naming affected vouchers.
+    2. **Unsettled prior terms and ``2740``:** flags earlier ended terms in
+       the same year that remain unfiled (for active VAT-registered books), and
+       flags any open balance on ``2740 Oppgjørskonto mva`` not explained by a
+       recently filed return before its payment deadline.
+    3. **Prior-period pattern deviations:** compares sales basis, net VAT and
+       active SAF-T MVA codes against the previous 1 to 3 active/filed terms of
+       the same ``naering``, flagging swings exceeding 50 % and 10 000 kr,
+       unusual flips from payable VAT to a refund, and previously regular SAF-T
+       codes dropping to 0.
+    4. **Exemptions, registration and «Mottatt» inbox:** reminds a
+       VAT-registered company to verify exemption basis for sales booked with
+       codes ``5``/``6``, flags VAT account postings on a non-VAT-registered
+       company, and flags unbooked supplier bills (``status = 'ny'``) in
+       «Mottatt» (EHF or email) dated inside the term.
+
+    ``naering`` selects the melding for a company that files two
+    (``alminnelig`` or ``primaernaering``; main melding when omitted).
+    Refusals: 422 ``invalid_period`` when the termin does not exist for the
+    company's period length or predates the second melding; 422
+    ``unknown_naering`` for an unknown melding category. Needs ``ledger:read``;
+    an agent key needs ``read``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_READ)
+    company = context.company
+    result = await reconciliation.reconcile_term(
+        db,
+        company,
+        year=aar,
+        termin_index=termin,
+        naering=naering,
+        today=_today(),
+    )
+    return MvaReconciliationCheckResponse(
+        company_id=company.id,
+        year=result.year,
+        termin=result.termin,
+        label=result.label,
+        naering=result.naering,
+        utgaaende_konto=result.utgaaende_konto,
+        utgaaende_melding=result.utgaaende_melding,
+        inngaaende_konto=result.inngaaende_konto,
+        inngaaende_melding=result.inngaaende_melding,
+        differanse=result.differanse,
+        oppgjorskonto_saldo=result.oppgjorskonto_saldo,
+        sammenlignet_med_terminer=result.sammenlignet_med_terminer,
+        funn=[
+            ReconciliationFindingResponse(
+                kode=item.kode,
+                alvor=item.alvor,
+                tittel=item.tittel,
+                forklaring=item.forklaring,
+                belop=item.belop,
+                referanse=item.referanse,
+            )
+            for item in result.funn
         ],
     )
 

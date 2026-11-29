@@ -168,6 +168,7 @@ You have no access to the books here and must not ask for a password or a key. I
 
 ### Analyse: income and costs over time
 
+- [Delete stored KI analysis data](https://myntos.no/llms/help/analysis/delete-ki-analysis-data.md)
 - [Dismiss a finding from KI-revisor](https://myntos.no/llms/help/analysis/dismiss-a-finding.md)
 - [Run a deep KI analysis of a period](https://myntos.no/llms/help/analysis/run-a-deep-ki-analysis.md)
 - [Run the KI-revisor review of a period](https://myntos.no/llms/help/analysis/run-the-ki-revisor.md)
@@ -227,6 +228,7 @@ You have no access to the books here and must not ask for a password or a key. I
 - [Adjust the VAT deduction on a capital good](https://myntos.no/llms/help/vat/adjust-the-deduction-on-a-capital-good.md)
 - [Change the VAT period or category](https://myntos.no/llms/help/vat/change-the-vat-period-or-category.md)
 - [Check the VAT return with Skatteetaten](https://myntos.no/llms/help/vat/check-the-vat-return-with-skatteetaten.md)
+- [Check VAT reconciliation and deviations before filing](https://myntos.no/llms/help/vat/check-vat-reconciliation-and-deviations.md)
 - [Claim back VAT on a customer who never paid](https://myntos.no/llms/help/vat/claim-back-vat-on-a-customer-who-never-paid.md)
 - [Correct a VAT return already sent](https://myntos.no/llms/help/vat/correct-a-vat-return-already-sent.md)
 - [File the VAT return by uploading the XML](https://myntos.no/llms/help/vat/file-the-vat-return-by-uploading-the-xml.md)

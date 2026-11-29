@@ -24,6 +24,7 @@ from myntos.aksjonaer.models import AksjonaerFiling, AksjonaerFilingStatus
 from myntos.auth.operator import new_key
 from myntos.core.clock import utc_now
 from myntos.core.config import Settings, get_settings
+from myntos.domain.analyse.models import KiReport, KiRun, RunKind, RunStatus
 from myntos.domain.faktura.models import DocumentType, InvoiceStatus, SalesDocument
 from myntos.domain.identity.models import User
 from myntos.domain.ki.models import (
@@ -331,6 +332,24 @@ def test_operator_stats_on_empty_deployment(client: TestClient, operator_key: st
         "skattemelding_filings": 0,
         "aksjonaer_filings": 0,
         "aarsregnskap_filings": 0,
+    }
+    empty_window = {
+        "total": 0,
+        "by_kind": {"merking": 0, "dyp": 0, "revisor": 0, "rydding": 0},
+        "by_status": {"done": 0, "failed": 0, "cancelled": 0, "running": 0, "queued": 0},
+        "tokens_total": 0,
+        "tokens_charged": 0,
+    }
+    assert body["ki_analyse"] == {
+        "last_24h": empty_window,
+        "last_7d": empty_window,
+        "last_30d": empty_window,
+        "tokens_total": 0,
+        "tokens_charged": 0,
+        "failures_by_code": {},
+        "dropped_paragraphs": 0,
+        "dyp_reports": 0,
+        "revisor_reports": 0,
     }
 
 
@@ -739,6 +758,125 @@ def test_operator_stats_counts_companies_tiers_invoices_ehf_and_activity(
             ]
         )
 
+        # KI analysis runs spanning 24h, 7d, 30d and >30d, plus dyp & revisor reports.
+        r_24h_dyp = KiRun(
+            company_id=alfa,
+            kind=RunKind.DYP.value,
+            status=RunStatus.DONE.value,
+            requested_level="thinking",
+            tokens_total=1200,
+            tokens_charged=900,
+            notices=[],
+            created_at=now - timedelta(hours=3),
+            finished_at=now - timedelta(hours=3),
+        )
+        r_24h_fail = KiRun(
+            company_id=beta,
+            kind=RunKind.MERKING.value,
+            status=RunStatus.FAILED.value,
+            requested_level="free",
+            tokens_total=100,
+            tokens_charged=0,
+            error_code="ki_unavailable",
+            notices=[],
+            created_at=now - timedelta(hours=12),
+            finished_at=now - timedelta(hours=12),
+        )
+        r_7d_rev = KiRun(
+            company_id=alfa,
+            kind=RunKind.REVISOR.value,
+            status=RunStatus.DONE.value,
+            requested_level="medium",
+            tokens_total=800,
+            tokens_charged=500,
+            notices=[],
+            created_at=now - timedelta(days=3),
+            finished_at=now - timedelta(days=3),
+        )
+        r_30d_rydd = KiRun(
+            company_id=gamma,
+            kind=RunKind.RYDDING.value,
+            status=RunStatus.CANCELLED.value,
+            requested_level="free",
+            tokens_total=50,
+            tokens_charged=0,
+            error_code="ki_turned_off",
+            notices=[],
+            created_at=now - timedelta(days=15),
+            finished_at=now - timedelta(days=15),
+        )
+        r_old_running = KiRun(
+            company_id=delta,
+            kind=RunKind.DYP.value,
+            status=RunStatus.DONE.value,
+            requested_level="free",
+            tokens_total=400,
+            tokens_charged=0,
+            notices=[],
+            created_at=old,
+            finished_at=old,
+        )
+        db.add_all([r_24h_dyp, r_24h_fail, r_7d_rev, r_30d_rydd, r_old_running])
+        await db.flush()
+        db.add_all(
+            [
+                KiReport(
+                    company_id=alfa,
+                    run_id=r_24h_dyp.id,
+                    kind=RunKind.DYP.value,
+                    period_from=date(2026, 1, 1),
+                    period_to=date(2026, 11, 1),
+                    input_hash="a" * 64,
+                    prompt_version=1,
+                    schema_version=1,
+                    requested_level="thinking",
+                    level="thinking",
+                    model="fake-thinking",
+                    body={
+                        "overskrift": "HEMMELIG_PROSA_ALFA",
+                        "sammendrag": "Skal aldri lekke til /drift/",
+                        "avsnitt": [],
+                        "forslag": [],
+                        "dropped_paragraphs": 2,
+                    },
+                ),
+                KiReport(
+                    company_id=delta,
+                    run_id=r_old_running.id,
+                    kind=RunKind.DYP.value,
+                    period_from=date(2026, 1, 1),
+                    period_to=date(2026, 9, 1),
+                    input_hash="b" * 64,
+                    prompt_version=1,
+                    schema_version=1,
+                    requested_level="free",
+                    level="free",
+                    model="fake-free",
+                    body={
+                        "overskrift": "HEMMELIG_PROSA_DELTA",
+                        "sammendrag": "",
+                        "avsnitt": [],
+                        "forslag": [],
+                        "dropped_paragraphs": 3,
+                    },
+                ),
+                KiReport(
+                    company_id=alfa,
+                    run_id=r_7d_rev.id,
+                    kind=RunKind.REVISOR.value,
+                    period_from=date(2026, 1, 1),
+                    period_to=date(2026, 11, 1),
+                    input_hash="c" * 64,
+                    prompt_version=1,
+                    schema_version=1,
+                    requested_level="medium",
+                    level="medium",
+                    model="fake-medium",
+                    body={"overskrift": "HEMMELIG_REVISOR", "sammendrag": "", "funn": []},
+                ),
+            ]
+        )
+
     _in_database(database_url, seed)
 
     response = client.get(STATS, headers=_as(operator_key))
@@ -783,6 +921,43 @@ def test_operator_stats_counts_companies_tiers_invoices_ehf_and_activity(
         "aksjonaer_filings": 1,
         "aarsregnskap_filings": 1,
     }
-    # Deployment counts only: no company name, orgnr or user email may appear.
-    for secret in ("Alfa Drift AS", "Beta Drift AS", "910000004", "drift-test@example.no"):
+    assert body["ki_analyse"] == {
+        "last_24h": {
+            "total": 2,
+            "by_kind": {"merking": 1, "dyp": 1, "revisor": 0, "rydding": 0},
+            "by_status": {"done": 1, "failed": 1, "cancelled": 0, "running": 0, "queued": 0},
+            "tokens_total": 1300,
+            "tokens_charged": 900,
+        },
+        "last_7d": {
+            "total": 3,
+            "by_kind": {"merking": 1, "dyp": 1, "revisor": 1, "rydding": 0},
+            "by_status": {"done": 2, "failed": 1, "cancelled": 0, "running": 0, "queued": 0},
+            "tokens_total": 2100,
+            "tokens_charged": 1400,
+        },
+        "last_30d": {
+            "total": 4,
+            "by_kind": {"merking": 1, "dyp": 1, "revisor": 1, "rydding": 1},
+            "by_status": {"done": 2, "failed": 1, "cancelled": 1, "running": 0, "queued": 0},
+            "tokens_total": 2150,
+            "tokens_charged": 1400,
+        },
+        "tokens_total": 2550,
+        "tokens_charged": 1400,
+        "failures_by_code": {"ki_turned_off": 1, "ki_unavailable": 1},
+        "dropped_paragraphs": 5,
+        "dyp_reports": 2,
+        "revisor_reports": 1,
+    }
+    # Deployment counts only: no company name, orgnr, email, or report prose may appear.
+    for secret in (
+        "Alfa Drift AS",
+        "Beta Drift AS",
+        "910000004",
+        "drift-test@example.no",
+        "HEMMELIG_PROSA_ALFA",
+        "HEMMELIG_PROSA_DELTA",
+        "HEMMELIG_REVISOR",
+    ):
         assert secret not in response.text

@@ -223,6 +223,20 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         <dd class="grand" id="total"></dd>
       </dl>
 
+      {/* Deterministisk avstemming og avvikskontroll før innsending (uten KI):
+          viser kontoavvik, uoppgjorte terminer, uvanlige endringer og ubokførte
+          leverandørfakturaer rett over kontroll- og innsendingssteget. */}
+      <div class="reconciliation-card" id="reconciliation-card" hidden>
+        <div class="reconciliation-head">
+          <h3>Avstemming og avvikskontroll</h3>
+          <span class="badge" id="reconciliation-badge"></span>
+        </div>
+        <p class="card-hint" id="reconciliation-meta"></p>
+        <p class="reconciliation-ok" id="reconciliation-ok" hidden>Ingen avvik funnet</p>
+        <ul class="reconciliation-list" id="reconciliation-list" hidden></ul>
+        <p class="card-hint" id="reconciliation-error" hidden></p>
+      </div>
+
       <div class="actions" id="actions">
         <p class="card-hint" id="not-configured" hidden>
           Innsending fra Myntos er ikke satt opp her. Last ned meldingen som XML og last den opp i
@@ -489,6 +503,75 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   #periods :global(tr[data-open='true'] td) {
     background: var(--surface-2);
   }
+  .reconciliation-card {
+    margin-top: 1.25rem;
+    padding: 1rem 1.15rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+  }
+  .reconciliation-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.4rem 0.75rem;
+  }
+  .reconciliation-head h3 {
+    margin: 0;
+    font-size: 1rem;
+  }
+  #reconciliation-meta {
+    margin: 0.4rem 0 0;
+  }
+  .reconciliation-ok {
+    margin: 0.75rem 0 0;
+    font-weight: 600;
+    color: var(--positive);
+  }
+  .reconciliation-list {
+    list-style: none;
+    padding: 0;
+    margin: 0.75rem 0 0;
+    display: grid;
+    gap: 0.65rem;
+  }
+  .reconciliation-list :global(.reconciliation-item) {
+    padding: 0.75rem 0.9rem;
+    border-radius: var(--radius-small);
+    border: 1px solid var(--border);
+    background: var(--surface);
+  }
+  .reconciliation-list :global(.reconciliation-item[data-severity='advarsel']) {
+    border-color: var(--danger-line);
+    background: var(--danger-bg);
+  }
+  .reconciliation-list :global(.reconciliation-item-head) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem 0.6rem;
+  }
+  .reconciliation-list :global(.reconciliation-item-title) {
+    font-weight: 650;
+  }
+  .reconciliation-list :global(.reconciliation-item-meta) {
+    margin-left: auto;
+    font-size: 0.85rem;
+    font-variant-numeric: tabular-nums;
+    color: var(--muted);
+  }
+  .reconciliation-list :global(.reconciliation-item-body) {
+    margin: 0.35rem 0 0;
+    font-size: 0.92rem;
+    line-height: 1.45;
+  }
+  .reconciliation-list :global(.reconciliation-item-link) {
+    display: inline-block;
+    margin-top: 0.35rem;
+    font-size: 0.88rem;
+    font-weight: 600;
+  }
 </style>
 
 <script>
@@ -499,6 +582,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     getGovernmentLoginStatus,
     getMvaOverview,
     getMvaPeriod,
+    getMvaReconciliation,
     governmentLoginStartUrl,
     markMvaFiledElsewhere,
     mvaDocumentUrl,
@@ -517,11 +601,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type MvaOverview,
     type MvaPeriod,
     type MvaPeriodRow,
+    type MvaReconciliationCheck,
     type MvaSettings,
   } from '../lib/api';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
   import { isoDate, kroner, orgnummer, todayIso } from '../lib/format';
+  import {
+    reconciliationActionLink,
+    reconciliationMeta,
+    reconciliationSeverityLabel,
+    reconciliationSummary,
+  } from '../lib/mva';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
   import { forgetErrand, needsGovernmentLogin, rememberErrand, takeErrand, type Errand } from '../lib/errand';
   import { CALLBACK_ERRORS } from '../lib/providers';
@@ -1191,7 +1282,83 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     show(el('#history'), current.filings.length > 0);
   }
 
-  function renderPeriod(current: MvaPeriod): void {
+  function renderReconciliation(check: MvaReconciliationCheck | null): void {
+    const card = el('#reconciliation-card');
+    const badgeEl = el('#reconciliation-badge');
+    const metaEl = el('#reconciliation-meta');
+    const okEl = el('#reconciliation-ok');
+    const listEl = el<HTMLUListElement>('#reconciliation-list');
+    const errorEl = el('#reconciliation-error');
+    if (check === null) {
+      badgeEl.textContent = '';
+      delete badgeEl.dataset.tone;
+      metaEl.textContent = '';
+      show(okEl, false);
+      listEl.replaceChildren();
+      show(listEl, false);
+      errorEl.textContent = 'Kunne ikke laste avstemming og avvikskontroll akkurat nå.';
+      show(errorEl, true);
+      show(card, true);
+      return;
+    }
+    show(errorEl, false);
+    const summary = reconciliationSummary(check);
+    badgeEl.textContent = summary;
+    const hasWarnings = check.funn.some((item) => item.alvor === 'advarsel');
+    if (check.funn.length === 0) badgeEl.dataset.tone = 'ok';
+    else if (hasWarnings) badgeEl.dataset.tone = 'error';
+    else delete badgeEl.dataset.tone;
+
+    metaEl.textContent = reconciliationMeta(check, kroner);
+    show(okEl, check.funn.length === 0);
+
+    listEl.replaceChildren(
+      ...check.funn.map((item) => {
+        const li = document.createElement('li');
+        li.className = 'reconciliation-item';
+        li.dataset.severity = item.alvor;
+
+        const head = document.createElement('div');
+        head.className = 'reconciliation-item-head';
+        head.append(
+          badge(reconciliationSeverityLabel(item.alvor), item.alvor === 'advarsel' ? 'error' : undefined),
+        );
+        const title = document.createElement('span');
+        title.className = 'reconciliation-item-title';
+        title.textContent = item.tittel;
+        head.append(title);
+
+        const metaParts: string[] = [];
+        if (item.belop !== null) metaParts.push(kroner(item.belop));
+        if (item.referanse !== null && item.referanse !== '') metaParts.push(item.referanse);
+        if (metaParts.length > 0) {
+          const metaSpan = document.createElement('span');
+          metaSpan.className = 'reconciliation-item-meta';
+          metaSpan.textContent = metaParts.join(' · ');
+          head.append(metaSpan);
+        }
+
+        const body = document.createElement('p');
+        body.className = 'reconciliation-item-body';
+        body.textContent = item.forklaring;
+        li.append(head, body);
+
+        const action = reconciliationActionLink(item);
+        if (action !== null) {
+          const link = document.createElement('a');
+          link.className = 'reconciliation-item-link';
+          link.href = action.href;
+          link.textContent = `${action.label} →`;
+          li.append(link);
+        }
+        return li;
+      }),
+    );
+    show(listEl, check.funn.length > 0);
+    show(card, true);
+  }
+
+  function renderPeriod(current: MvaPeriod, check: MvaReconciliationCheck | null): void {
     period = current;
     el('#period-title').textContent = current.label;
     el('#period-dates').textContent =
@@ -1200,6 +1367,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     renderBlockers(current);
     renderElsewhere(current);
     renderLines(current);
+    renderReconciliation(check);
     renderActions(current);
     renderReview(current);
     renderHistory(current);
@@ -1212,7 +1380,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     setStatus(submitStatus, '');
     setStatus(elsewhereStatus, '');
     try {
-      renderPeriod(await getMvaPeriod(company.id, chosenYear, termin, naering));
+      const [current, check] = await Promise.all([
+        getMvaPeriod(company.id, chosenYear, termin, naering),
+        getMvaReconciliation(company.id, chosenYear, termin, naering).catch(() => null),
+      ]);
+      renderPeriod(current, check);
       for (const row of document.querySelectorAll<HTMLTableRowElement>('#periods tr')) {
         const link = row.querySelector<HTMLAnchorElement>('a');
         row.dataset.open = String(link?.getAttribute('href') === hashFor(termin, chosenYear));

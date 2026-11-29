@@ -85,11 +85,17 @@ operator's overview questions across the deployment:
 - **Bookkeeping and filings:** posted vouchers, archived bilag files, and filed
   MVA, skattemelding, aksjonærregister (RF-1086) and årsregnskap (RR-0002)
   submissions.
+- **KI analysis (`ki_analyse`):** deployment-wide counts of KI analysis runs in
+  the last 24 hours, 7 days and 30 days grouped by `kind` (`merking`, `dyp`,
+  `revisor`, `rydding`) and `status` (`done`, `failed`, `cancelled`, `running`,
+  `queued`), total tokens reported (`tokens_total`) and plan-charged
+  (`tokens_charged`), failure counts grouped by `error_code`, stored `dyp` and
+  `revisor` report counts, and total `dropped_paragraphs` across `dyp` reports.
 
-It returns aggregate counts and nothing else — no company name, organisation
-number, user email or monetary amount — so it stays inside the same boundary as
-the error log below and discloses no company's books even if the operator key
-leaks.
+It returns aggregate counts and nothing else: no company name, organisation
+number, user email, prompt text, report prose or monetary amount, so it stays
+inside the same boundary as the error log below and discloses no company's books
+even if the operator key leaks.
 
 ## The error log: the code, never the data
 

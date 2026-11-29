@@ -663,7 +663,9 @@ the work packages and what each left out are in [analyse.md](analyse.md).
       while KI reads (2026-11-27)
 - [x] WP6: «Dyp KI-analyse» (2026-11-27)
 - [x] WP7: «KI-revisor» (2026-11-29)
-- [ ] WP8: afterwards
+- [x] WP8: afterwards («Slett KI-analysene» owner deletion, `rydding` vocabulary
+      consolidation, bounded `free`-level staleness top-up, `/drift/` KI-analyse
+      aggregate metrics; 2026-11-29)
 
 ## Phase L — Landbruk, an add-on for farms (pilot: Reime Gard)
 

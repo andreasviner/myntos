@@ -195,6 +195,38 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       bilaget fører du under <a href="/kontantstrom/">Betaling</a>.
     </p>
   </div>
+
+  {/* Stille bunnkort bare for eier/administrator (organization:manage): lar
+      eieren slette alle lagrede KI-analyser for selskapet uten å røre
+      regnskapet, også mens KI er slått av (docs/analyse.md, D3 og WP8). */}
+  <section class="card ki-delete-card" id="ki-delete-card" hidden>
+    <h2 class="card-title">Lagrede KI-analyser</h2>
+    <p class="card-hint">
+      Sletter alle lagrede bilagsoppsummeringer, merker, dype analyser, KI-revisor-rapporter,
+      avviste funn og kjøringer for selskapet. Pågående analyser stoppes først. Regnskapet og
+      bilagene røres ikke.
+    </p>
+    <div class="ki-delete-actions">
+      <button type="button" class="btn btn-ghost btn-small" id="ki-delete-open">
+        Slett KI-analysene
+      </button>
+    </div>
+    <div class="ki-delete-confirm" id="ki-delete-confirm" hidden>
+      <p>
+        Er du sikker på at du vil slette alle lagrede KI-analyser for dette selskapet? Dette kan
+        ikke angres, men selve regnskapet endres ikke.
+      </p>
+      <div class="ki-delete-confirm-btns">
+        <button type="button" class="btn btn-fare btn-small" id="ki-delete-submit">
+          Bekreft sletting
+        </button>
+        <button type="button" class="btn btn-ghost btn-small" id="ki-delete-cancel">
+          Avbryt
+        </button>
+      </div>
+    </div>
+    <p class="status" id="ki-delete-status" role="status" hidden></p>
+  </section>
 </BaseLayout>
 
 <style>
@@ -725,12 +757,36 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     background: var(--surface-2);
     color: var(--fg);
   }
+  .ki-delete-card {
+    margin-top: 1.5rem;
+  }
+  .ki-delete-actions {
+    margin-top: 0.75rem;
+  }
+  .ki-delete-confirm {
+    margin-top: 0.85rem;
+    padding: 0.85rem 1rem;
+    border-radius: var(--radius-small);
+    border: 1px solid var(--danger-line);
+    background: var(--danger-bg);
+  }
+  .ki-delete-confirm p {
+    margin: 0 0 0.7rem;
+    font-size: 0.92rem;
+    color: var(--danger);
+  }
+  .ki-delete-confirm-btns {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
 </style>
 
 <script>
   import {
     ApiError,
     cancelAnalysisRun,
+    deleteCompanyKiAnalysisData,
     dismissAnalysisFinding,
     getAnalysis,
     getAnalysisReport,
@@ -1684,6 +1740,66 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     }
   }
 
+  const kiDeleteCard = el('#ki-delete-card');
+  const kiDeleteOpenBtn = el<HTMLButtonElement>('#ki-delete-open');
+  const kiDeleteConfirm = el('#ki-delete-confirm');
+  const kiDeleteSubmitBtn = el<HTMLButtonElement>('#ki-delete-submit');
+  const kiDeleteCancelBtn = el<HTMLButtonElement>('#ki-delete-cancel');
+  const kiDeleteStatus = el<HTMLParagraphElement>('#ki-delete-status');
+
+  kiDeleteOpenBtn.addEventListener('click', () => {
+    clearStatus(kiDeleteStatus);
+    show(kiDeleteConfirm, true);
+    show(kiDeleteOpenBtn, false);
+  });
+
+  kiDeleteCancelBtn.addEventListener('click', () => {
+    show(kiDeleteConfirm, false);
+    show(kiDeleteOpenBtn, true);
+  });
+
+  kiDeleteSubmitBtn.addEventListener('click', async () => {
+    if (company === undefined) return;
+    kiDeleteSubmitBtn.disabled = true;
+    kiDeleteCancelBtn.disabled = true;
+    clearStatus(kiDeleteStatus);
+    try {
+      const deleted = await deleteCompanyKiAnalysisData(company.id);
+      stopWatching();
+      stopDeepWatching();
+      follow = false;
+      reports = [];
+      openReportId = null;
+      openReport = null;
+      keepDismissedOpen = false;
+      show(el('#ki-reading'), false);
+      drawDeepCard();
+      drawReportsCard();
+      show(kiDeleteConfirm, false);
+      show(kiDeleteOpenBtn, true);
+      if (deleted.total > 0) {
+        const kiOn = lastFigures?.ki !== null;
+        setStatus(
+          kiDeleteStatus,
+          kiOn
+            ? 'Alle lagrede KI-analyser er slettet. Regnskapet er uendret. Så lenge KI er på, leses bilagene på nytt neste gang du åpner Analyse.'
+            : 'Alle lagrede KI-analyser er slettet. Regnskapet er uendret.',
+          'ok',
+        );
+      } else {
+        setStatus(kiDeleteStatus, 'Det var ingen lagrede KI-analyser å slette.', 'ok');
+      }
+    } catch (error: unknown) {
+      setStatus(
+        kiDeleteStatus,
+        error instanceof ApiError ? error.message : 'Vi fikk ikke slettet KI-analysene.',
+      );
+    } finally {
+      kiDeleteSubmitBtn.disabled = false;
+      kiDeleteCancelBtn.disabled = false;
+    }
+  });
+
   deepStartBtn.addEventListener('click', () => void startRun('dyp'));
   revisorStartBtn.addEventListener('click', () => void startRun('revisor'));
   deepCancelBtn.addEventListener('click', async () => {
@@ -1776,6 +1892,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       drawYears(today);
       drawChoice();
       const companyId = company.id;
+      show(kiDeleteCard, canInCompany(company, 'organization:manage'));
       kiInputs = mountKiInputs(() => companyId);
       void kiInputs.refresh();
     } catch (error: unknown) {
