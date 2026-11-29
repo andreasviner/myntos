@@ -1,6 +1,6 @@
 ---
 name: myntos-landbruk-arsoppgjor
-description: The farm's year-end lists in Myntos - count the livestock, feed and grain on 31 December and value them by Skattedirektoratet's takseringsregler (telling av buskap og varelager), and list what the household took from the farm (private uttak of milk, potatoes, meat, firewood, a horse's stall and hay) with the right VAT. Use when a farm with the landbruk add-on closes its year, or the person mentions buskap, dyretelling, varetelling, normalverdi, beholdningsendring or privat uttak.
+description: The farm's year-end lists and ENK tax cards in Myntos - count livestock, feed and grain on 31 December valued by Skattedirektoratet's takseringsregler (telling av buskap og varelager), record private uttak with VAT, and maintain ENK jordbrukskonto (§ 14-82), tømmerkonto (§ 14-81) and jordbruksfradrag (§ 8-1) with spouse split for the næringsspesifikasjon. Use when a farm with the landbruk add-on closes its year or mentions buskap, dyretelling, varetelling, privat uttak, jordbrukskonto, tømmerkonto or jordbruksfradrag.
 ---
 
 # Landbruk at year end: the count and private uttak
@@ -110,11 +110,47 @@ quantity and value as a decimal **string** (`"2.5"`, `"1.70"`), never a float.
 4. `POST /api/v1/companies/{company_id}/landbruk/uttak/reversering` with
    `{"aar": 2025}` withdraws it.
 
+## Steps: ENK tax cards (jordbrukskonto, tømmerkonto and jordbruksfradrag)
+
+Sole-proprietor farms (ENK) with the farming add-on can maintain tax-only
+equalisation accounts and `jordbruksfradrag` settings per year. Saving them
+posts **no ledger voucher** (unlike counts and private uttak), so updating needs
+`write` rather than `post`. Once enabled, Myntos includes `<jordbruk><jordbrukskonto>`
+and `<skogbruk><skogOgToemmerkonto>` in the ENK næringsspesifikasjon XML and
+`<naering><jordbruksfradrag>` in the personal skattemelding XML (checked and
+filed via `myntos-skattemelding`).
+
+1. `GET /api/v1/companies/{company_id}/landbruk/skattekort?aar=2025`: returns
+   the saved tax-card state (or suggested opening balances carried forward from
+   the prior year), statutory rate bounds, computed closing balances, and the
+   estimated `jordbruksfradrag` with owner/spouse split.
+   - `jordbrukskonto` (skatteloven § 14-82, from 2025): at least 85 % of a
+     positive basis is taken to income in 2025, and 80 % from 2026 (at most
+     85 % / 80 % deducted on a negative basis).
+   - `toemmerkonto` (skatteloven § 14-81): at least 20 % of a positive basis
+     >= 30 000 kr (100 % if positive and < 30 000 kr); at most 20 % deducted on
+     a negative basis <= -30 000 kr.
+   - `jordbruksfradrag` (skatteloven § 8-1): 2025 is 95 800 kr + 38 % up to
+     200 850 kr; 2026 is 99 600 kr + 38 % up to 208 900 kr; split by
+     `ektefelle_andel_prosent` (0-100, default `"0.00"`).
+   - For non-ENK companies (e.g. AS), `allowed` is false with `refusal`.
+2. `PUT /api/v1/companies/{company_id}/landbruk/skattekort`: save or update the
+   year's tax cards. Send monetary amounts and percentages as decimal strings:
+   `aar`, optional `driftsenhet` and 4-digit `kommunenummer`,
+   `jordbrukskonto_aktiv`, `jordbruk_inngaaende_saldo`,
+   `jordbruk_overfoert_fra_drift`, optional `jordbruk_sats` (omit for the
+   statutory default), `toemmerkonto_aktiv`, `toemmer_inngaaende_saldo`,
+   `toemmer_overfoert_fra_skogbruk`, optional `toemmer_sats`,
+   `jordbruksfradrag_vilkaar_oppfylt`, optional
+   `jordbruksfradrag_grunnlag_overstyrt`, and `ektefelle_andel_prosent`.
+   Needs `write`; may answer 202 `approval_pending` (myntos-godkjenning).
+
 ## Refusals, and what to do about each
 
 | Code | Means | Do |
 | --- | --- | --- |
 | `segment_not_enabled` (409) | The company does not have the farming add-on | Ask the person; switching it is in myntos-landbruk |
+| `invalid_farm_tax_card` (422) | Company is not an ENK, `jordbrukskonto` enabled before 2025, invalid 4-digit `kommunenummer`, or rate outside statutory bounds | Read `min_sats`/`max_sats` from `GET .../landbruk/skattekort` and adjust the payload |
 | `invalid_count`, `invalid_uttak` (422) | A `feil` finding; `findings` lists them | Fix each and check again |
 | `ingen_satser` (finding) | The year's takseringsregler are not published | Wait for December, or value the line at `kostpris`/`verdsatt` with a reason if the person can document it |
 | `konto_uten_telling` (finding) | An account with a balance has no line | Count it; 0 if it is gone |
@@ -141,4 +177,5 @@ accountant. Gifts of produce are not private use: book them on
 myntos-arsavslutning, which reminds the person when a farm has no count.
 For the person doing this on the page:
 [Count livestock and stock](https://myntos.no/llms/help/farming/count-livestock-and-stock.md),
-[Record private withdrawals](https://myntos.no/llms/help/farming/record-private-withdrawals.md).
+[Record private withdrawals](https://myntos.no/llms/help/farming/record-private-withdrawals.md),
+[Set up jordbrukskonto, tømmerkonto and jordbruksfradrag](https://myntos.no/llms/help/farming/set-up-jordbrukskonto-and-tommerkonto.md).

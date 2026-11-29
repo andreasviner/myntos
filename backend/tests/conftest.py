@@ -55,6 +55,7 @@ from myntos.domain.arsoppgjor import models as arsoppgjor_models  # noqa: F401  
 from myntos.domain.bank import models as bank_models  # noqa: F401  (registers tables)
 from myntos.domain.bilag import models as bilag_models  # noqa: F401  (registers tables)
 from myntos.domain.bilag import reading_cache, readings
+from myntos.domain.budsjett import models as budsjett_models  # noqa: F401  (registers tables)
 from myntos.domain.data_sharing import (
     models as data_sharing_models,  # noqa: F401  (registers tables)
 )

@@ -457,12 +457,79 @@ def _strip_derived_naering(content: bytes) -> bytes:
     return bytes(ET.tostring(root, encoding="utf-8", xml_declaration=True))
 
 
-def complete(melding: FetchedMelding, nsp: Naeringsspesifikasjon) -> tuple[bytes, list[Finding]]:
+@dataclass(frozen=True)
+class JordbruksfradragXmlInput:
+    """Non-derived inputs for ``<naering><jordbruksfradrag>`` in ``skattemeldingPersonlig``."""
+
+    vilkaar_oppfylt: bool
+    kommunenummer: str | None = None
+
+
+def _insert_jordbruksfradrag_into_naering(
+    personal_schema: schema.Schema,
+    content: bytes,
+    node_data: dict[str, object],
+) -> bytes:
+    """Insert ``<jordbruksfradrag>`` into an existing ``<naering>`` in XSD order if absent."""
+    root = ET.fromstring(content)  # noqa: S314 - document served by Skatteetaten
+    naering = next((c for c in root if _local(c.tag) == "naering"), None)
+    if naering is None:
+        return content
+    if any(_local(c.tag) == "jordbruksfradrag" for c in naering):
+        return content
+    root_children = personal_schema.children(personal_schema.root_type) or ()
+    naering_spec = next((c for c in root_children if c.name == "naering"), None)
+    if naering_spec is None:
+        return content
+    naering_children = personal_schema.children(naering_spec.type_name) or ()
+    order = {child.name: idx for idx, child in enumerate(naering_children)}
+    jf_spec = next((c for c in naering_children if c.name == "jordbruksfradrag"), None)
+    if jf_spec is None:
+        return content
+    holder = ET.Element("holder")
+    xmlwriter._fill(
+        personal_schema,
+        holder,
+        (jf_spec,),
+        {"jordbruksfradrag": node_data},
+        f"{personal_schema.root}/naering",
+    )
+    pos = len(naering)
+    target_order = order["jordbruksfradrag"]
+    for idx, child in enumerate(naering):
+        if order.get(_local(child.tag), len(order)) > target_order:
+            pos = idx
+            break
+    for offset, elem in enumerate(list(holder)):
+        naering.insert(pos + offset, elem)
+    ET.register_namespace("", personal_schema.namespace)
+    return bytes(ET.tostring(root, encoding="utf-8", xml_declaration=True))
+
+
+def complete(
+    melding: FetchedMelding,
+    nsp: Naeringsspesifikasjon,
+    *,
+    jordbruksfradrag: JordbruksfradragXmlInput | None = None,
+) -> tuple[bytes, list[Finding]]:
     """Return the owner's personal skattemelding with all personal posts preserved.
 
     Strips Skatteetaten-derived fields (so re-filing a Fastsatt return does not
     fail with ``avvikSkattemelding``) while leaving every personal post untouched.
+    When an ENK farm has configured ``jordbruksfradrag`` (skatteloven § 8-1),
+    writes the non-derived ``<naering><jordbruksfradrag>`` marker if not already
+    present in the fetched return; Skatteetaten derives the kroner amount itself.
     """
+    personal_schema = schema.skattemelding_personlig(nsp.year)
     cleaned = _strip_derived_naering(melding.content)
-    content, _ = xmlwriter.merge(schema.skattemelding_personlig(nsp.year), cleaned, {})
+    additions: dict[str, object] = {}
+    jf_node: dict[str, object] | None = None
+    if jordbruksfradrag is not None and jordbruksfradrag.vilkaar_oppfylt:
+        jf_node = {"vilkaarForJordbruksfradragErOppfylt": {"boolsk": True}}
+        if jordbruksfradrag.kommunenummer:
+            jf_node["kommunenummer"] = {"kommunenummer": jordbruksfradrag.kommunenummer}
+        additions["naering"] = {"jordbruksfradrag": jf_node}
+    content, added = xmlwriter.merge(personal_schema, cleaned, additions)
+    if jf_node is not None and "naering" not in added:
+        content = _insert_jordbruksfradrag_into_naering(personal_schema, content, jf_node)
     return content, []

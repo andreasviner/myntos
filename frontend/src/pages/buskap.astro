@@ -166,6 +166,109 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     <h2 class="card-title">Historikk</h2>
     <ul class="history" id="history"></ul>
   </section>
+
+  {/* ENK-skattekort for jordbrukskonto (§ 14-82), tømmerkonto (§ 14-81) og jordbruksfradrag (§ 8-1).
+      Fører ikke bilag i regnskapet, men sendes direkte med næringsspesifikasjonen på /skattemelding/. */}
+  <section class="card" id="skattekort" hidden>
+    <h2 class="card-title">Jordbrukskonto, tømmerkonto og jordbruksfradrag</h2>
+    <p class="card-hint" id="sk-intro">
+      Skattemessige utjevningskontoer og jordbruksfradrag for enkeltpersonforetak (ENK) med landbruk.
+      Tallene fører ikke bilag i regnskapet, men blir med i næringsspesifikasjonen og den personlige
+      skattemeldingen under <a id="sk-skatt-link" href="/skattemelding/">Skattemelding</a>.
+    </p>
+    <p class="card-hint" id="sk-refusal" hidden></p>
+
+    <form id="skattekort-form" novalidate hidden>
+      <div class="sk-grid">
+        <label class="field">
+          <span>Driftsenhet</span>
+          <input id="sk-driftsenhet" type="text" maxlength="120" />
+        </label>
+        <label class="field">
+          <span>Kommunenummer (4 siffer)</span>
+          <input id="sk-kommune" type="text" inputmode="numeric" maxlength="4" placeholder="f.eks. 3403" />
+        </label>
+      </div>
+
+      <fieldset class="sk-group">
+        <legend>Jordbrukskonto (skatteloven § 14-82)</legend>
+        <label class="check-row">
+          <input id="sk-jk-aktiv" type="checkbox" />
+          <span>Bruk jordbrukskonto i næringsspesifikasjonen for dette året</span>
+        </label>
+        <p class="card-hint" id="sk-jk-hint"></p>
+        <div class="sk-grid" id="sk-jk-fields">
+          <label class="field">
+            <span>Inngående saldo (kr)</span>
+            <input id="sk-jk-ib" type="text" inputmode="decimal" />
+          </label>
+          <label class="field">
+            <span>Overført fra årets jordbruksdrift (kr)</span>
+            <input id="sk-jk-overfort" type="text" inputmode="decimal" />
+          </label>
+          <label class="field">
+            <span>Sats for inntekts-/fradragsføring (%)</span>
+            <input id="sk-jk-sats" type="text" inputmode="decimal" placeholder="Lovfestet sats" />
+          </label>
+        </div>
+        <dl class="sk-summary" id="sk-jk-summary"></dl>
+      </fieldset>
+
+      <fieldset class="sk-group">
+        <legend>Tømmerkonto (skatteloven § 14-81)</legend>
+        <label class="check-row">
+          <input id="sk-tk-aktiv" type="checkbox" />
+          <span>Bruk tømmerkonto i næringsspesifikasjonen for dette året</span>
+        </label>
+        <p class="card-hint" id="sk-tk-hint"></p>
+        <div class="sk-grid" id="sk-tk-fields">
+          <label class="field">
+            <span>Inngående saldo (kr)</span>
+            <input id="sk-tk-ib" type="text" inputmode="decimal" />
+          </label>
+          <label class="field">
+            <span>Overført fra skogbruk (kr)</span>
+            <input id="sk-tk-overfort" type="text" inputmode="decimal" />
+          </label>
+          <label class="field">
+            <span>Sats for inntekts-/fradragsføring (%)</span>
+            <input id="sk-tk-sats" type="text" inputmode="decimal" placeholder="Minst 20 %" />
+          </label>
+        </div>
+        <dl class="sk-summary" id="sk-tk-summary"></dl>
+      </fieldset>
+
+      <fieldset class="sk-group">
+        <legend>Jordbruksfradrag (skatteloven § 8-1)</legend>
+        <label class="check-row">
+          <input id="sk-jf-vilkaar" type="checkbox" checked />
+          <span>Vilkår for jordbruksfradrag er oppfylt</span>
+        </label>
+        <p class="card-hint" id="sk-jf-hint"></p>
+        <div class="sk-grid">
+          <label class="field">
+            <span>Overstyrt grunnlag (valgfritt, kr)</span>
+            <input
+              id="sk-jf-grunnlag"
+              type="text"
+              inputmode="decimal"
+              placeholder="Tom = beregnet fra regnskapet"
+            />
+          </label>
+          <label class="field">
+            <span>Ektefelleandel (%)</span>
+            <input id="sk-jf-ektefelle" type="text" inputmode="decimal" value="0" />
+          </label>
+        </div>
+        <dl class="sk-summary" id="sk-jf-summary"></dl>
+      </fieldset>
+
+      <div class="actions" id="sk-actions">
+        <button type="submit" class="btn btn-primary" id="sk-save">Lagre skattekort</button>
+      </div>
+      <p class="status" id="sk-status" hidden></p>
+    </form>
+  </section>
 </BaseLayout>
 
 <style>
@@ -235,16 +338,55 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   .totals {
     padding-left: 1.2rem;
   }
+  .sk-group {
+    border: 1px solid var(--border, #ddd);
+    border-radius: var(--radius);
+    padding: 0.9rem 1rem;
+    margin: 1rem 0 0;
+  }
+  .sk-group legend {
+    font-weight: 600;
+    padding: 0 0.35rem;
+  }
+  .sk-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+    gap: 0.85rem;
+    margin-top: 0.6rem;
+  }
+  .check-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-weight: 500;
+  }
+  .sk-summary {
+    display: grid;
+    grid-template-columns: minmax(12rem, auto) 1fr;
+    gap: 0.25rem 1rem;
+    margin: 0.75rem 0 0;
+    font-size: 0.9rem;
+    font-variant-numeric: tabular-nums;
+  }
+  .sk-summary :global(dt) {
+    color: var(--muted);
+  }
+  .sk-summary :global(dd) {
+    margin: 0;
+    font-weight: 600;
+  }
 </style>
 
 <script>
   import {
     ApiError,
     getCountState,
+    getFarmTaxCard,
     getLandbruk,
     listFinancialYears,
     postCount,
     reviewCount,
+    updateFarmTaxCard,
     withdrawCount,
     type Company,
     type CountCategory,
@@ -254,6 +396,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type CountLineInput,
     type CountState,
     type CountValuation,
+    type FarmTaxCardState,
   } from '../lib/api';
   import { normaliseAmount } from '../lib/amount';
   import { currentCompany, loadCompanies } from '../lib/company';
@@ -528,9 +671,198 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     );
   }
 
+  const skStatus = el<HTMLParagraphElement>('#sk-status');
+  const skForm = el<HTMLFormElement>('#skattekort-form');
+
+  function formatEditable(raw: string): string {
+    const clean = raw.endsWith('.00') ? raw.slice(0, -3) : raw.replace('.', ',');
+    return clean;
+  }
+
+  function renderSummaryPairs(target: HTMLElement, rows: [string, string][]): void {
+    target.replaceChildren(
+      ...rows.flatMap(([label, value]) => {
+        const dt = document.createElement('dt');
+        dt.textContent = label;
+        const dd = document.createElement('dd');
+        dd.textContent = value;
+        return [dt, dd];
+      }),
+    );
+  }
+
+  function renderTaxCard(card: FarmTaxCardState): void {
+    const mayWrite = canInCompany(company, 'ledger:write');
+    show(el('#skattekort'), true);
+    el<HTMLAnchorElement>('#sk-skatt-link').href = `/skattemelding/#${card.year}`;
+
+    if (!card.allowed) {
+      el('#sk-refusal').textContent =
+        card.refusal ?? 'Jordbrukskonto, tømmerkonto og jordbruksfradrag gjelder bare enkeltpersonforetak (ENK).';
+      show(el('#sk-refusal'), true);
+      show(skForm, false);
+      return;
+    }
+
+    show(el('#sk-refusal'), false);
+    show(skForm, true);
+
+    el<HTMLInputElement>('#sk-driftsenhet').value = card.driftsenhet;
+    el<HTMLInputElement>('#sk-kommune').value = card.kommunenummer ?? '';
+
+    const jk = card.jordbrukskonto;
+    const jkCheck = el<HTMLInputElement>('#sk-jk-aktiv');
+    jkCheck.checked = jk.aktiv;
+    el<HTMLInputElement>('#sk-jk-ib').value = formatEditable(jk.inngaaende_saldo);
+    el<HTMLInputElement>('#sk-jk-overfort').value = formatEditable(jk.overfoert_fra_drift);
+    el<HTMLInputElement>('#sk-jk-sats').value = formatEditable(jk.valgt_sats);
+    el('#sk-jk-hint').textContent =
+      `Lovfestet sats for ${card.year}: minst ${jk.lovfestet_sats.replace('.', ',')} % ved positivt grunnlag ` +
+      `(tillatt ${jk.min_sats.replace('.', ',')}–${jk.max_sats.replace('.', ',')} %). Regnskapsresultat: ${kroner(card.regnskapsresultat)}.`;
+    renderSummaryPairs(el('#sk-jk-summary'), [
+      ['Grunnlag på jordbrukskonto', kroner(jk.grunnlag)],
+      [
+        jk.fradragsfoering !== '0.00' ? 'Fradragsføring' : 'Inntektsføring',
+        jk.fradragsfoering !== '0.00' ? kroner(jk.fradragsfoering) : kroner(jk.inntektsfoering),
+      ],
+      ['Utgående saldo', kroner(jk.utgaaende_saldo)],
+      ['Skattemessig effekt på resultatet', kroner(jk.skattemessig_effekt)],
+    ]);
+
+    const tk = card.toemmerkonto;
+    const tkCheck = el<HTMLInputElement>('#sk-tk-aktiv');
+    tkCheck.checked = tk.aktiv;
+    el<HTMLInputElement>('#sk-tk-ib').value = formatEditable(tk.inngaaende_saldo);
+    el<HTMLInputElement>('#sk-tk-overfort').value = formatEditable(tk.overfoert_fra_skogbruk);
+    el<HTMLInputElement>('#sk-tk-sats').value = formatEditable(tk.valgt_sats);
+    el('#sk-tk-hint').textContent =
+      `Tillatt sats ved dette grunnlaget: ${tk.min_sats.replace('.', ',')}–${tk.max_sats.replace('.', ',')} % ` +
+      '(minst 20 % ved grunnlag fra 30 000 kr; 100 % hvis positivt grunnlag er under 30 000 kr).';
+    renderSummaryPairs(el('#sk-tk-summary'), [
+      ['Grunnlag på tømmerkonto', kroner(tk.grunnlag)],
+      [
+        tk.fradragsfoering !== '0.00' ? 'Fradragsføring' : 'Inntektsføring',
+        tk.fradragsfoering !== '0.00' ? kroner(tk.fradragsfoering) : kroner(tk.inntektsfoering),
+      ],
+      ['Utgående saldo', kroner(tk.utgaaende_saldo)],
+      ['Skattemessig effekt på resultatet', kroner(tk.skattemessig_effekt)],
+    ]);
+
+    const jf = card.jordbruksfradrag;
+    el<HTMLInputElement>('#sk-jf-vilkaar').checked = jf.vilkaar_oppfylt;
+    el<HTMLInputElement>('#sk-jf-grunnlag').value =
+      jf.grunnlag_overstyrt === null ? '' : formatEditable(jf.grunnlag_overstyrt);
+    el<HTMLInputElement>('#sk-jf-ektefelle').value = formatEditable(jf.ektefelle_andel_prosent);
+    el('#sk-jf-hint').textContent =
+      `${jf.satser.kilde}: bunnfradrag ${kroner(jf.satser.bunnfradrag)} + ${jf.satser.tilleggssats_prosent.replace('.', ',')} % av overskytende, ` +
+      `maksimalt ${kroner(jf.satser.maksimalt_fradrag)}. Beregnet grunnlag fra regnskapet: ${kroner(jf.grunnlag_fra_regnskap)}.`;
+    const jfRows: [string, string][] = [
+      ['Grunnlag for beregning', kroner(jf.grunnlag)],
+      ['Estimert jordbruksfradrag totalt', kroner(jf.totalt_fradrag)],
+      [`Innehavers andel (${jf.innehaver_andel_prosent.replace('.', ',')} %)`, kroner(jf.innehaver_fradrag)],
+    ];
+    if (jf.ektefelle_andel_prosent !== '0.00') {
+      jfRows.push([
+        `Ektefelles andel (${jf.ektefelle_andel_prosent.replace('.', ',')} %)`,
+        kroner(jf.ektefelle_fradrag),
+      ]);
+    }
+    renderSummaryPairs(el('#sk-jf-summary'), jfRows);
+
+    for (const input of skForm.querySelectorAll<HTMLInputElement>('input')) {
+      input.disabled = !mayWrite;
+    }
+    show(el('#sk-actions'), mayWrite);
+  }
+
+  skForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    setStatus(skStatus, '');
+
+    const parseMoney = (selector: string, label: string): string | null => {
+      const raw = el<HTMLInputElement>(selector).value.trim();
+      const norm = normaliseAmount(raw === '' ? '0' : raw, 2);
+      if (norm === null) {
+        setStatus(skStatus, `Ugyldig beløp i feltet «${label}».`);
+        return null;
+      }
+      return norm;
+    };
+
+    const parseOptionalMoney = (selector: string, label: string): string | null | undefined => {
+      const raw = el<HTMLInputElement>(selector).value.trim();
+      if (raw === '') return null;
+      const norm = normaliseAmount(raw, 2);
+      if (norm === null) {
+        setStatus(skStatus, `Ugyldig beløp i feltet «${label}».`);
+        return undefined;
+      }
+      return norm;
+    };
+
+    const jkIb = parseMoney('#sk-jk-ib', 'Inngående saldo (jordbrukskonto)');
+    if (jkIb === null) return;
+    const jkOverfort = parseMoney('#sk-jk-overfort', 'Overført fra årets jordbruksdrift');
+    if (jkOverfort === null) return;
+    const jkSats = parseOptionalMoney('#sk-jk-sats', 'Sats for jordbrukskonto');
+    if (jkSats === undefined) return;
+
+    const tkIb = parseMoney('#sk-tk-ib', 'Inngående saldo (tømmerkonto)');
+    if (tkIb === null) return;
+    const tkOverfort = parseMoney('#sk-tk-overfort', 'Overført fra skogbruk');
+    if (tkOverfort === null) return;
+    const tkSats = parseOptionalMoney('#sk-tk-sats', 'Sats for tømmerkonto');
+    if (tkSats === undefined) return;
+
+    const jfGrunnlag = parseOptionalMoney('#sk-jf-grunnlag', 'Overstyrt grunnlag');
+    if (jfGrunnlag === undefined) return;
+    const ektefelle = parseMoney('#sk-jf-ektefelle', 'Ektefelleandel (%)');
+    if (ektefelle === null) return;
+
+    const kommune = el<HTMLInputElement>('#sk-kommune').value.trim();
+    const saveBtn = el<HTMLButtonElement>('#sk-save');
+    saveBtn.disabled = true;
+
+    updateFarmTaxCard(company.id, {
+      aar: year,
+      driftsenhet: el<HTMLInputElement>('#sk-driftsenhet').value.trim() || null,
+      kommunenummer: kommune === '' ? null : kommune,
+      jordbrukskonto_aktiv: el<HTMLInputElement>('#sk-jk-aktiv').checked,
+      jordbruk_inngaaende_saldo: jkIb,
+      jordbruk_overfoert_fra_drift: jkOverfort,
+      jordbruk_sats: jkSats,
+      toemmerkonto_aktiv: el<HTMLInputElement>('#sk-tk-aktiv').checked,
+      toemmer_inngaaende_saldo: tkIb,
+      toemmer_overfoert_fra_skogbruk: tkOverfort,
+      toemmer_sats: tkSats,
+      jordbruksfradrag_vilkaar_oppfylt: el<HTMLInputElement>('#sk-jf-vilkaar').checked,
+      jordbruksfradrag_grunnlag_overstyrt: jfGrunnlag,
+      ektefelle_andel_prosent: ektefelle,
+    })
+      .then((updated) => {
+        renderTaxCard(updated);
+        setStatus(skStatus, `Skattekortet for ${year} er lagret og inngår i skattemeldingen.`, 'ok');
+      })
+      .catch((error: unknown) => {
+        setStatus(
+          skStatus,
+          error instanceof ApiError ? error.message : 'Vi fikk ikke lagret skattekortet.',
+        );
+      })
+      .finally(() => {
+        saveBtn.disabled = false;
+      });
+  });
+
   async function load(): Promise<void> {
-    state = await getCountState(company.id, year);
+    const [countState, taxCard] = await Promise.all([
+      getCountState(company.id, year),
+      getFarmTaxCard(company.id, year).catch(() => null),
+    ]);
+    state = countState;
     renderState();
+    if (taxCard !== null) renderTaxCard(taxCard);
+    else show(el('#skattekort'), false);
   }
 
   function showReview(visible: boolean): void {
@@ -675,6 +1007,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       show(el('#year-pick'), true);
       await load();
       fillForm([]);
+      if (window.location.hash === '#skattekort') {
+        el('#skattekort').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
     } catch (error: unknown) {
       setStatus(pageStatus, error instanceof ApiError ? error.message : 'Vi fikk ikke hentet tellingen.');
     } finally {

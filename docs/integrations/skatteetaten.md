@@ -336,6 +336,14 @@ and `api/v1/skattemelding.py`:
   (excluding bank deposits `1920`, bank loans `2220`, self-produced farm feed
   `1401`, real estate, and shares). Pre-closing movements on `2055`/`2060`
   populate `privatkonto` and `kontantinnskudd` in `egenkapitalavstemming`.
+- **ENK farm tax cards (`jordbrukskonto` § 14-82, `skogOgToemmerkonto` § 14-81,
+  `jordbruksfradrag` § 8-1):** persisted per `(company_id, financial_year)` in
+  `farm_tax_card` (`domain/arsoppgjor/skattekort.py`, `GET`/`PUT
+  .../landbruk/skattekort`, edited on `/buskap/#skattekort` and summarised on
+  `/skattemelding/`). Emits non-derived inputs into `<jordbruk><jordbrukskonto>`
+  and `<skogbruk><skogOgToemmerkonto>` on `naeringsspesifikasjon` and
+  `<naering><jordbruksfradrag>` on `skattemeldingPersonlig`, validated against
+  both 2025 (`v6`/`v13`) and 2026 (`v7`/`v14`) official XSDs.
 - **No forhåndsfastsetting:** Skatteetaten refuses `PART_TYPE_ER_IKKE_STOETTET`
   for personal returns, so `service.is_final` is always false for ENK.
 
@@ -346,9 +354,6 @@ and `api/v1/skattemelding.py`:
 - **Real estate and shares in the formue**: their formue value is not their
   book value, so they are left out and named in the findings; the person adds
   them on skatteetaten.no after filing.
-- **Farming tax cards (`jordbrukskonto` § 14-82, `skogOgToemmerkonto` § 14-81):**
-  added on skatteetaten.no when applicable (livestock/feed counts from
-  `/buskap/` are already included in `spesifikasjonAvSkattemessigVarelager`).
 - **Saldo groups beyond a–j** (time-limited rights, non-depreciable assets,
   `anlegg_ikke_stottet`), and attachments (PDF `skattemelding-vedlegg`).
 - **The async job API** (`…/v2/jobb/…`), mandatory above 10 MB of base64

@@ -1,0 +1,1094 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+---
+
+<BaseLayout
+  title="Budsjett | Myntos"
+  description="Lag års- og månedsbudsjett per konto eller kontogruppe, sammenlign mot regnskapet og last ned PDF eller CSV."
+  width="wide"
+>
+  <header class="page-head">
+    <div>
+      <p class="eyebrow">Budsjett</p>
+      {/* Selskapet er overskriften: budsjettet gjelder ett regnskap og ett år om gangen. */}
+      <h1 data-session-company></h1>
+      <p class="muted orgnr" id="orgnr"></p>
+    </div>
+    <div class="head-controls" id="year-controls" hidden>
+      <label class="year-pick">
+        <span>Budsjettår</span>
+        <select id="year-select"></select>
+      </label>
+    </div>
+  </header>
+
+  <p class="lead">
+    Sett opp et års- eller månedsbudsjett for inntekter og kostnader (konto 3000-8299), eller kopier
+    fjorårets bokførte regnskap med ønsket prosentendring. Når budsjettet er lagret, sammenligner
+    Myntos det fortløpende mot regnskapet.
+  </p>
+
+  <p class="status" id="page-status" hidden></p>
+  <div class="empty" id="loading">Henter …</div>
+
+  <div id="budget-body" hidden>
+    {/* Oversikt over lagrede år og verktøy for kopiering og eksport. */}
+    <section class="card">
+      <div class="toolbar-grid">
+        <div class="field">
+          <label for="budget-name">Navn på budsjettet</label>
+          <input id="budget-name" type="text" maxlength="120" placeholder="Budsjett 2026" />
+        </div>
+        <div class="field">
+          <label for="budget-notes">Notat (valgfritt)</label>
+          <input
+            id="budget-notes"
+            type="text"
+            maxlength="2000"
+            placeholder="Forutsetninger, prisjustering eller planlagte investeringer"
+          />
+        </div>
+      </div>
+
+      <div class="toolbar-actions">
+        <div class="copy-box" id="copy-box" hidden>
+          <label class="inline-field" for="copy-pct">
+            <span>Justering (%)</span>
+            <input id="copy-pct" type="text" inputmode="decimal" value="0" aria-label="Justering i prosent" />
+          </label>
+          <button type="button" class="btn btn-ghost" id="copy-prior">Kopier fra fjoråret (± %)</button>
+        </div>
+
+        <div class="export-box" id="export-box" hidden>
+          <a class="btn btn-ghost" id="export-pdf" href="#">Last ned PDF</a>
+          <a class="btn btn-ghost" id="export-csv" href="#">Last ned CSV</a>
+          <button type="button" class="btn btn-ghost danger" id="delete-budget" hidden>
+            Slett budsjett
+          </button>
+        </div>
+      </div>
+
+      <div class="saved-years" id="saved-years" hidden>
+        <span class="muted">Lagrede budsjetter:</span>
+        <span id="saved-years-list"></span>
+      </div>
+    </section>
+
+    {/* Budsjett mot regnskap: nøkkeltall, diagrammer og avvikstabell. */}
+    <section class="card" id="comparison-section" hidden>
+      <div class="section-head">
+        <div>
+          <h2 class="card-title">Budsjett mot regnskap</h2>
+          <p class="card-hint" id="comparison-hint"></p>
+        </div>
+        <label class="inline-field">
+          <span>Hittil i år t.o.m.</span>
+          <select id="tom-maned"></select>
+        </label>
+      </div>
+
+      <div class="kpi-grid" id="kpi-grid"></div>
+
+      <div class="charts-grid" id="charts-grid"></div>
+
+      <h3>Avvik per kontogruppe og konto</h3>
+      <p class="card-hint">
+        Positivt avvik på inntekter og resultat er gunstig. Positivt avvik på kostnader betyr høyere
+        kostnad enn budsjettert. Skatt og årsavslutning (konto 8300-8999) holdes utenfor.
+      </p>
+      <div class="table-scroll">
+        <table class="data variance-table">
+          <thead>
+            <tr>
+              <th>Kontogruppe / konto</th>
+              <th class="num">Budsjett (hittil)</th>
+              <th class="num">Regnskap (hittil)</th>
+              <th class="num">Avvik (kr)</th>
+              <th class="num">Avvik (%)</th>
+              <th class="num">Budsjett (år)</th>
+              <th class="num">Regnskap (år)</th>
+            </tr>
+          </thead>
+          <tbody id="variance-rows"></tbody>
+        </table>
+      </div>
+    </section>
+
+    {/* Interaktiv redigering av budsjettlinjer (årsbeløp eller per måned). */}
+    <section class="card" id="editor-section">
+      <div class="section-head">
+        <div>
+          <h2 class="card-title" id="editor-title">Budsjettlinjer</h2>
+          <p class="card-hint">
+            Fyll inn årsbeløp for lik fordeling på 12 måneder (med eventuelle restører i desember),
+            eller rediger enkeltmåneder direkte. Både inntekter og kostnader oppgis som positive tall.
+          </p>
+        </div>
+      </div>
+
+      <div class="add-bar" id="add-bar" hidden>
+        <label class="inline-field add-select-wrap">
+          <span>Legg til konto</span>
+          <select id="add-account-select"></select>
+        </label>
+        <button type="button" class="btn btn-ghost" id="add-account-btn">Legg til konto</button>
+
+        <label class="inline-field add-select-wrap">
+          <span>Eller kontogruppe</span>
+          <select id="add-group-select"></select>
+        </label>
+        <button type="button" class="btn btn-ghost" id="add-group-btn">Legg til gruppe</button>
+      </div>
+
+      <p class="empty" id="editor-empty" hidden>
+        Ingen budsjettlinjer for dette året ennå. Legg til en konto over eller klikk «Kopier fra
+        fjoråret (± %)».
+      </p>
+
+      <div id="editor-tables" hidden>
+        <h3>Inntekter</h3>
+        <div class="table-scroll">
+          <table class="editor-table">
+            <thead>
+              <tr>
+                <th class="col-account">Konto</th>
+                <th class="num col-year">Årsbeløp</th>
+                <th class="num">Jan</th>
+                <th class="num">Feb</th>
+                <th class="num">Mar</th>
+                <th class="num">Apr</th>
+                <th class="num">Mai</th>
+                <th class="num">Jun</th>
+                <th class="num">Jul</th>
+                <th class="num">Aug</th>
+                <th class="num">Sep</th>
+                <th class="num">Okt</th>
+                <th class="num">Nov</th>
+                <th class="num">Des</th>
+                <th class="col-rm"><span class="visually-hidden">Fjern</span></th>
+              </tr>
+            </thead>
+            <tbody id="income-rows"></tbody>
+            <tfoot id="income-foot"></tfoot>
+          </table>
+        </div>
+
+        <h3>Kostnader</h3>
+        <div class="table-scroll">
+          <table class="editor-table">
+            <thead>
+              <tr>
+                <th class="col-account">Konto</th>
+                <th class="num col-year">Årsbeløp</th>
+                <th class="num">Jan</th>
+                <th class="num">Feb</th>
+                <th class="num">Mar</th>
+                <th class="num">Apr</th>
+                <th class="num">Mai</th>
+                <th class="num">Jun</th>
+                <th class="num">Jul</th>
+                <th class="num">Aug</th>
+                <th class="num">Sep</th>
+                <th class="num">Okt</th>
+                <th class="num">Nov</th>
+                <th class="num">Des</th>
+                <th class="col-rm"><span class="visually-hidden">Fjern</span></th>
+              </tr>
+            </thead>
+            <tbody id="cost-rows"></tbody>
+            <tfoot id="cost-foot"></tfoot>
+          </table>
+        </div>
+
+        <div class="result-summary">
+          <dl class="totals" id="draft-totals"></dl>
+        </div>
+      </div>
+
+      <div class="actions" id="editor-actions" hidden>
+        <button type="button" class="btn btn-primary" id="save-budget">Lagre budsjett</button>
+      </div>
+      <p class="status" id="editor-status" hidden></p>
+    </section>
+  </div>
+</BaseLayout>
+
+<style>
+  .head-controls {
+    display: flex;
+    gap: 0.75rem;
+    align-items: flex-end;
+  }
+
+  .year-pick {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    font-size: 0.875rem;
+  }
+
+  .toolbar-grid {
+    display: grid;
+    grid-template-columns: minmax(14rem, 1fr) minmax(18rem, 2fr);
+    gap: 1rem;
+  }
+
+  .toolbar-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-end;
+    gap: 1rem;
+    margin-top: 1rem;
+    padding-top: 1rem;
+    border-top: 1px solid var(--border);
+  }
+
+  .copy-box,
+  .export-box {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    align-items: flex-end;
+  }
+
+  .inline-field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+    font-size: 0.85rem;
+  }
+
+  .inline-field input {
+    width: 6.5rem;
+  }
+
+  .saved-years {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    align-items: center;
+    margin-top: 0.85rem;
+    font-size: 0.875rem;
+  }
+
+  :global(.year-pill) {
+    display: inline-block;
+    padding: 0.15rem 0.55rem;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--surface-subtle, transparent);
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+    margin-right: 0.35rem;
+  }
+
+  :global(.year-pill.active) {
+    border-color: var(--accent);
+    font-weight: 600;
+  }
+
+  .section-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 1rem;
+    margin-bottom: 1rem;
+  }
+
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+    gap: 0.85rem;
+    margin-bottom: 1.25rem;
+  }
+
+  :global(.kpi-tile) {
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 0.85rem 1rem;
+    background: var(--surface-subtle, transparent);
+  }
+
+  :global(.kpi-tile h3) {
+    margin: 0 0 0.45rem;
+    font-size: 0.875rem;
+    color: var(--muted);
+    font-weight: 600;
+  }
+
+  :global(.kpi-main) {
+    font-size: 1.15rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    margin: 0;
+  }
+
+  :global(.kpi-sub) {
+    margin: 0.3rem 0 0;
+    font-size: 0.85rem;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  :global(.var-ok) {
+    color: var(--ok, #1b6b3a);
+    font-weight: 600;
+  }
+
+  :global(.var-warn) {
+    color: var(--error, #b42318);
+    font-weight: 600;
+  }
+
+  .charts-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(22rem, 1fr));
+    gap: 1.25rem;
+    margin-bottom: 1.5rem;
+  }
+
+  :global(.budget-chart-card) {
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 0.9rem;
+  }
+
+  .variance-table :global(tr.group-row) {
+    font-weight: 600;
+    background: var(--surface-subtle, rgba(0, 0, 0, 0.02));
+  }
+
+  .variance-table :global(tr.account-row td:first-child) {
+    padding-left: 1.5rem;
+    color: var(--muted);
+  }
+
+  .variance-table :global(tr.side-total) {
+    font-weight: 700;
+    border-top: 2px solid var(--border);
+  }
+
+  .add-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+    align-items: flex-end;
+    margin-bottom: 1.25rem;
+  }
+
+  .add-select-wrap select {
+    min-width: 14rem;
+    max-width: 22rem;
+  }
+
+  .editor-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.85rem;
+    margin-bottom: 1.25rem;
+  }
+
+  .editor-table th,
+  .editor-table :global(td) {
+    padding: 0.35rem 0.25rem;
+    border-bottom: 1px solid var(--border);
+    vertical-align: middle;
+  }
+
+  .editor-table .col-account {
+    min-width: 13rem;
+    text-align: left;
+  }
+
+  .editor-table .col-year {
+    min-width: 6.2rem;
+  }
+
+  .editor-table :global(input.cell-num) {
+    width: 4.8rem;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    padding: 0.25rem 0.35rem;
+    font-size: 0.82rem;
+  }
+
+  .editor-table :global(input.cell-year) {
+    width: 6rem;
+    font-weight: 600;
+  }
+
+  .editor-table :global(tfoot td) {
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    border-top: 2px solid var(--border);
+  }
+
+  .result-summary {
+    margin-top: 0.5rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--border);
+  }
+
+  .danger {
+    color: var(--error, #b42318);
+  }
+
+  @media (max-width: 720px) {
+    .toolbar-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+</style>
+
+<script>
+  import {
+    ApiError,
+    budgetCsvUrl,
+    budgetPdfUrl,
+    copyBudgetFromPriorYear,
+    deleteBudget,
+    getBudget,
+    getBudgetComparison,
+    listBudgets,
+    listFinancialYears,
+    upsertBudget,
+    type BudgetComparisonResponse,
+    type BudgetGroupMeta,
+    type BudgetListResponse,
+    type BudgetResponse,
+    type Company,
+    type EligibleBudgetAccount,
+    type VarianceFigure,
+  } from '../lib/api';
+  import { normaliseAmount } from '../lib/amount';
+  import {
+    computeDraftTotals,
+    editableValue,
+    emptyDraftRow,
+    formatPercent,
+    formatSignedKroner,
+    fromOre,
+    MONTH_LONG_NB,
+    splitAnnualDecimal,
+    sumDecimals,
+    toDraftRows,
+    toOre,
+    varianceTone,
+    yearOptions,
+    type DraftBudgetRow,
+  } from '../lib/budsjett';
+  import { renderChart } from '../lib/charts';
+  import { currentCompany, loadCompanies } from '../lib/company';
+  import { el, setStatus, show } from '../lib/dom';
+  import { kroner, orgnummer } from '../lib/format';
+  import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
+
+  const pageStatus = el<HTMLParagraphElement>('#page-status');
+  const editorStatus = el<HTMLParagraphElement>('#editor-status');
+  const yearSelect = el<HTMLSelectElement>('#year-select');
+  const tomManedSelect = el<HTMLSelectElement>('#tom-maned');
+  const nameInput = el<HTMLInputElement>('#budget-name');
+  const notesInput = el<HTMLInputElement>('#budget-notes');
+  const copyPctInput = el<HTMLInputElement>('#copy-pct');
+  const addAccountSelect = el<HTMLSelectElement>('#add-account-select');
+  const addGroupSelect = el<HTMLSelectElement>('#add-group-select');
+
+  let company: Company;
+  let overview: BudgetListResponse;
+  let financialYears: number[] = [];
+  let selectedYear = new Date().getFullYear();
+  let selectedThroughMonth = Math.min(12, Math.max(1, new Date().getMonth() + 1));
+  let hasSavedBudget = false;
+  let draftRows: DraftBudgetRow[] = [];
+
+  const mayWrite = (): boolean => canInCompany(company, 'ledger:write');
+
+  // Fyll månedsvelgeren for hittil-i-år-sammenligning (januar-desember).
+  tomManedSelect.replaceChildren(
+    ...MONTH_LONG_NB.map((label, idx) => {
+      const opt = document.createElement('option');
+      opt.value = String(idx + 1);
+      opt.textContent = label;
+      return opt;
+    }),
+  );
+
+  function accountByNumber(number: string): EligibleBudgetAccount | undefined {
+    return overview.accounts.find((a) => a.account_number === number);
+  }
+
+  function defaultAccountForGroup(groupKey: string): EligibleBudgetAccount | undefined {
+    const active = overview.accounts.find((a) => a.group_key === groupKey && a.is_active);
+    return active ?? overview.accounts.find((a) => a.group_key === groupKey);
+  }
+
+  function populateAddPickers(): void {
+    const used = new Set(draftRows.map((r) => r.account_number));
+    const available = overview.accounts.filter((a) => !used.has(a.account_number));
+
+    const incGroup = document.createElement('optgroup');
+    incGroup.label = 'Inntekter';
+    const costGroup = document.createElement('optgroup');
+    costGroup.label = 'Kostnader';
+
+    for (const acc of available) {
+      const opt = document.createElement('option');
+      opt.value = acc.account_number;
+      opt.textContent = `${acc.account_number} ${acc.description}`;
+      if (acc.side === 'inntekt') incGroup.append(opt);
+      else costGroup.append(opt);
+    }
+
+    addAccountSelect.replaceChildren();
+    if (incGroup.children.length > 0) addAccountSelect.append(incGroup);
+    if (costGroup.children.length > 0) addAccountSelect.append(costGroup);
+    el<HTMLButtonElement>('#add-account-btn').disabled = available.length === 0;
+
+    addGroupSelect.replaceChildren(
+      ...overview.groups.map((g: BudgetGroupMeta) => {
+        const opt = document.createElement('option');
+        opt.value = g.key;
+        opt.textContent = `${g.label} (${g.side === 'inntekt' ? 'inntekt' : 'kostnad'})`;
+        return opt;
+      }),
+    );
+  }
+
+  function renderSavedYears(): void {
+    const wrap = el('#saved-years');
+    const list = el('#saved-years-list');
+    if (overview.budgets.length === 0) {
+      show(wrap, false);
+      return;
+    }
+    list.replaceChildren(
+      ...overview.budgets.map((b) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = b.year === selectedYear ? 'year-pill active' : 'year-pill';
+        btn.textContent = `${b.year}`;
+        btn.addEventListener('click', () => {
+          selectedYear = b.year;
+          yearSelect.value = String(selectedYear);
+          void loadSelectedYear();
+        });
+        return btn;
+      }),
+    );
+    show(wrap, true);
+  }
+
+  function renderYearPicker(): void {
+    const years = yearOptions(
+      overview.current_year,
+      overview.budgets.map((b) => b.year),
+      financialYears,
+    );
+    const savedSet = new Set(overview.budgets.map((b) => b.year));
+    yearSelect.replaceChildren(
+      ...years.map((y) => {
+        const opt = document.createElement('option');
+        opt.value = String(y);
+        opt.textContent = savedSet.has(y) ? `${y} (lagret)` : String(y);
+        return opt;
+      }),
+    );
+    yearSelect.value = String(selectedYear);
+    show(el('#year-controls'), true);
+  }
+
+  function updateExportLinks(): void {
+    el<HTMLAnchorElement>('#export-pdf').href = budgetPdfUrl(company.id, selectedYear, selectedThroughMonth);
+    el<HTMLAnchorElement>('#export-csv').href = budgetCsvUrl(company.id, selectedYear, selectedThroughMonth);
+    show(el('#export-box'), hasSavedBudget);
+    show(el('#delete-budget'), hasSavedBudget && mayWrite());
+  }
+
+  // --- Budsjettredigering ------------------------------------------------------------
+
+  function buildFooterRow(label: string, annual: string, monthly: string[]): HTMLTableRowElement {
+    const tr = document.createElement('tr');
+    const nameTd = document.createElement('td');
+    nameTd.textContent = label;
+    const yearTd = document.createElement('td');
+    yearTd.className = 'num';
+    yearTd.textContent = kroner(annual);
+    tr.append(nameTd, yearTd);
+    for (let m = 0; m < 12; m++) {
+      const td = document.createElement('td');
+      td.className = 'num';
+      td.textContent = kroner(monthly[m] ?? '0.00');
+      tr.append(td);
+    }
+    tr.append(document.createElement('td'));
+    return tr;
+  }
+
+  function refreshEditorTotals(): void {
+    const totals = computeDraftTotals(draftRows);
+    el('#income-foot').replaceChildren(
+      buildFooterRow('Sum inntekter', totals.totalInntekter, totals.monthlyInntekter),
+    );
+    el('#cost-foot').replaceChildren(
+      buildFooterRow('Sum kostnader', totals.totalKostnader, totals.monthlyKostnader),
+    );
+
+    const summaryRows: [string, string, boolean?][] = [
+      ['Budsjetterte inntekter', kroner(totals.totalInntekter)],
+      ['Budsjetterte kostnader', kroner(totals.totalKostnader)],
+      ['Budsjettert resultat', kroner(totals.totalResultat), true],
+    ];
+    el('#draft-totals').replaceChildren(
+      ...summaryRows.flatMap(([label, value, grand]) => {
+        const dt = document.createElement('dt');
+        dt.textContent = label;
+        const dd = document.createElement('dd');
+        dd.textContent = value;
+        if (grand) dd.className = 'grand';
+        return [dt, dd];
+      }),
+    );
+  }
+
+  function renderEditorRow(row: DraftBudgetRow): HTMLTableRowElement {
+    const tr = document.createElement('tr');
+    const writable = mayWrite();
+
+    const labelTd = document.createElement('td');
+    labelTd.textContent = `${row.account_number} ${row.description}`;
+    tr.append(labelTd);
+
+    const yearInput = document.createElement('input');
+    yearInput.type = 'text';
+    yearInput.inputMode = 'decimal';
+    yearInput.className = 'cell-num cell-year';
+    yearInput.disabled = !writable;
+    yearInput.value = editableValue(sumDecimals(row.maneder));
+    yearInput.setAttribute('aria-label', `Årsbeløp for konto ${row.account_number}`);
+
+    const monthInputs: HTMLInputElement[] = [];
+
+    const syncAnnualField = (): void => {
+      yearInput.value = editableValue(sumDecimals(row.maneder));
+      refreshEditorTotals();
+    };
+
+    yearInput.addEventListener('change', () => {
+      const split = splitAnnualDecimal(yearInput.value);
+      if (split === null) {
+        setStatus(editorStatus, `Ugyldig årsbeløp på konto ${row.account_number}. Bruk tall, for eksempel 120 000.`);
+        return;
+      }
+      setStatus(editorStatus, '');
+      row.maneder = split;
+      monthInputs.forEach((inp, idx) => {
+        inp.value = editableValue(row.maneder[idx] ?? '0.00');
+      });
+      syncAnnualField();
+    });
+
+    const yearTd = document.createElement('td');
+    yearTd.className = 'num';
+    yearTd.append(yearInput);
+    tr.append(yearTd);
+
+    for (let m = 0; m < 12; m++) {
+      const inp = document.createElement('input');
+      inp.type = 'text';
+      inp.inputMode = 'decimal';
+      inp.className = 'cell-num';
+      inp.disabled = !writable;
+      inp.value = editableValue(row.maneder[m] ?? '0.00');
+      inp.setAttribute('aria-label', `${MONTH_LONG_NB[m]} for konto ${row.account_number}`);
+      inp.addEventListener('change', () => {
+        const ore = toOre(inp.value);
+        if (ore === null) {
+          setStatus(
+            editorStatus,
+            `Ugyldig beløp i ${MONTH_LONG_NB[m]?.toLowerCase() ?? 'måneden'} på konto ${row.account_number}.`,
+          );
+          return;
+        }
+        setStatus(editorStatus, '');
+        row.maneder[m] = fromOre(ore);
+        inp.value = editableValue(row.maneder[m]!);
+        syncAnnualField();
+      });
+      monthInputs.push(inp);
+      const td = document.createElement('td');
+      td.className = 'num';
+      td.append(inp);
+      tr.append(td);
+    }
+
+    const rmTd = document.createElement('td');
+    if (writable) {
+      const rmBtn = document.createElement('button');
+      rmBtn.type = 'button';
+      rmBtn.className = 'btn btn-ghost btn-small';
+      rmBtn.textContent = 'Fjern';
+      rmBtn.setAttribute('aria-label', `Fjern konto ${row.account_number}`);
+      rmBtn.addEventListener('click', () => {
+        draftRows = draftRows.filter((r) => r.account_number !== row.account_number);
+        renderEditor();
+      });
+      rmTd.append(rmBtn);
+    }
+    tr.append(rmTd);
+
+    return tr;
+  }
+
+  function renderEditor(): void {
+    const writable = mayWrite();
+    el('#editor-title').textContent = `Budsjettlinjer for ${selectedYear}`;
+    nameInput.disabled = !writable;
+    notesInput.disabled = !writable;
+    show(el('#copy-box'), writable);
+    show(el('#add-bar'), writable);
+    show(el('#editor-actions'), writable);
+
+    populateAddPickers();
+
+    const sorted = [...draftRows].sort((a, b) => a.account_number.localeCompare(b.account_number));
+    const incomes = sorted.filter((r) => r.side === 'inntekt');
+    const costs = sorted.filter((r) => r.side === 'kostnad');
+
+    show(el('#editor-empty'), sorted.length === 0);
+    show(el('#editor-tables'), sorted.length > 0);
+
+    el('#income-rows').replaceChildren(...incomes.map(renderEditorRow));
+    el('#cost-rows').replaceChildren(...costs.map(renderEditorRow));
+    refreshEditorTotals();
+  }
+
+  // --- Budsjett mot regnskap ---------------------------------------------------------
+
+  function varianceClass(fig: VarianceFigure): string {
+    const tone = varianceTone(fig);
+    if (tone === 'ok') return 'num var-ok';
+    if (tone === 'warn') return 'num var-warn';
+    return 'num';
+  }
+
+  function cell(text: string, className?: string): HTMLTableCellElement {
+    const td = document.createElement('td');
+    if (className !== undefined) td.className = className;
+    td.textContent = text;
+    return td;
+  }
+
+  function buildKpiTile(title: string, ytd: VarianceFigure, full: VarianceFigure): HTMLElement {
+    const tile = document.createElement('div');
+    tile.className = 'kpi-tile';
+
+    const h3 = document.createElement('h3');
+    h3.textContent = title;
+
+    const main = document.createElement('p');
+    main.className = 'kpi-main';
+    main.textContent = kroner(ytd.regnskap);
+
+    const avvik = document.createElement('p');
+    const tone = varianceTone(ytd);
+    avvik.className = tone === 'ok' ? 'kpi-sub var-ok' : tone === 'warn' ? 'kpi-sub var-warn' : 'kpi-sub';
+    avvik.textContent = `Avvik hittil: ${formatSignedKroner(ytd.avvik_kr)} (${formatPercent(ytd.avvik_prosent)})`;
+
+    const sub = document.createElement('p');
+    sub.className = 'kpi-sub';
+    sub.textContent = `Budsjett hittil: ${kroner(ytd.budsjett)} · Årsbudsjett: ${kroner(full.budsjett)}`;
+
+    tile.append(h3, main, avvik, sub);
+    return tile;
+  }
+
+  function renderComparison(comp: BudgetComparisonResponse): void {
+    selectedThroughMonth = comp.tom_maned;
+    tomManedSelect.value = String(comp.tom_maned);
+    updateExportLinks();
+
+    const monthName = MONTH_LONG_NB[comp.tom_maned - 1]?.toLowerCase() ?? '';
+    el('#comparison-hint').textContent = `Tall hittil i år gjelder januar til og med ${monthName} ${comp.year}.`;
+
+    el('#kpi-grid').replaceChildren(
+      buildKpiTile('Inntekter', comp.hittil.inntekter, comp.ar.inntekter),
+      buildKpiTile('Kostnader', comp.hittil.kostnader, comp.ar.kostnader),
+      buildKpiTile('Resultat', comp.hittil.resultat, comp.ar.resultat),
+    );
+
+    const chartsGrid = el('#charts-grid');
+    chartsGrid.replaceChildren(
+      ...comp.diagrammer.map((chart) => {
+        const box = document.createElement('div');
+        box.className = 'budget-chart-card';
+        box.append(renderChart(chart));
+        return box;
+      }),
+    );
+
+    const tbody = el<HTMLTableSectionElement>('#variance-rows');
+    tbody.replaceChildren();
+
+    const appendVarianceRow = (
+      label: string,
+      hittil: VarianceFigure,
+      ar: VarianceFigure,
+      rowClass: string,
+    ): void => {
+      const tr = document.createElement('tr');
+      tr.className = rowClass;
+      tr.append(
+        cell(label),
+        cell(kroner(hittil.budsjett), 'num'),
+        cell(kroner(hittil.regnskap), 'num'),
+        cell(formatSignedKroner(hittil.avvik_kr), varianceClass(hittil)),
+        cell(formatPercent(hittil.avvik_prosent), varianceClass(hittil)),
+        cell(kroner(ar.budsjett), 'num'),
+        cell(kroner(ar.regnskap), 'num'),
+      );
+      tbody.append(tr);
+    };
+
+    const incomeGroups = comp.grupper.filter((g) => g.side === 'inntekt');
+    const costGroups = comp.grupper.filter((g) => g.side === 'kostnad');
+
+    for (const grp of incomeGroups) {
+      appendVarianceRow(grp.label, grp.hittil, grp.ar, 'group-row');
+      for (const acc of grp.kontoer) {
+        appendVarianceRow(`${acc.account_number} ${acc.description}`, acc.hittil, acc.ar, 'account-row');
+      }
+    }
+    appendVarianceRow('Sum inntekter', comp.hittil.inntekter, comp.ar.inntekter, 'side-total');
+
+    for (const grp of costGroups) {
+      appendVarianceRow(grp.label, grp.hittil, grp.ar, 'group-row');
+      for (const acc of grp.kontoer) {
+        appendVarianceRow(`${acc.account_number} ${acc.description}`, acc.hittil, acc.ar, 'account-row');
+      }
+    }
+    appendVarianceRow('Sum kostnader', comp.hittil.kostnader, comp.ar.kostnader, 'side-total');
+    appendVarianceRow('Resultat', comp.hittil.resultat, comp.ar.resultat, 'side-total');
+
+    show(el('#comparison-section'), true);
+  }
+
+  // --- Innlasting og handlinger ------------------------------------------------------
+
+  async function refreshOverview(): Promise<void> {
+    overview = await listBudgets(company.id);
+    renderYearPicker();
+    renderSavedYears();
+  }
+
+  async function loadSelectedYear(): Promise<void> {
+    setStatus(pageStatus, '');
+    setStatus(editorStatus, '');
+    try {
+      const budget: BudgetResponse = await getBudget(company.id, selectedYear);
+      hasSavedBudget = true;
+      nameInput.value = budget.name;
+      notesInput.value = budget.notes ?? '';
+      draftRows = toDraftRows(budget.rows);
+      renderEditor();
+
+      const cutoff = selectedYear < overview.current_year ? 12 : selectedThroughMonth;
+      const comparison = await getBudgetComparison(company.id, selectedYear, cutoff);
+      renderComparison(comparison);
+      renderSavedYears();
+    } catch (error: unknown) {
+      if (error instanceof ApiError && error.status === 404) {
+        hasSavedBudget = false;
+        nameInput.value = `Budsjett ${selectedYear}`;
+        notesInput.value = '';
+        draftRows = [];
+        show(el('#comparison-section'), false);
+        updateExportLinks();
+        renderEditor();
+        renderSavedYears();
+        return;
+      }
+      setStatus(
+        pageStatus,
+        error instanceof ApiError ? error.message : 'Vi fikk ikke hentet budsjettet.',
+      );
+    }
+  }
+
+  yearSelect.addEventListener('change', () => {
+    selectedYear = Number(yearSelect.value);
+    void loadSelectedYear();
+  });
+
+  tomManedSelect.addEventListener('change', () => {
+    selectedThroughMonth = Number(tomManedSelect.value);
+    if (!hasSavedBudget) return;
+    getBudgetComparison(company.id, selectedYear, selectedThroughMonth)
+      .then(renderComparison)
+      .catch((error: unknown) => {
+        setStatus(
+          pageStatus,
+          error instanceof ApiError ? error.message : 'Vi fikk ikke hentet avvikstallene.',
+        );
+      });
+  });
+
+  el('#add-account-btn').addEventListener('click', () => {
+    const number = addAccountSelect.value;
+    if (!number) return;
+    const acc = accountByNumber(number);
+    if (!acc || draftRows.some((r) => r.account_number === acc.account_number)) return;
+    draftRows.push(emptyDraftRow(acc));
+    renderEditor();
+  });
+
+  el('#add-group-btn').addEventListener('click', () => {
+    const key = addGroupSelect.value;
+    if (!key) return;
+    const acc = defaultAccountForGroup(key);
+    if (!acc) return;
+    if (draftRows.some((r) => r.account_number === acc.account_number)) {
+      setStatus(editorStatus, `Standardkontoen ${acc.account_number} ${acc.description} ligger allerede i budsjettet.`);
+      return;
+    }
+    setStatus(editorStatus, '');
+    draftRows.push(emptyDraftRow(acc));
+    renderEditor();
+  });
+
+  el('#copy-prior').addEventListener('click', () => {
+    const pct = normaliseAmount(copyPctInput.value, 2);
+    if (pct === null) {
+      setStatus(pageStatus, 'Justering i prosent må være et tall, for eksempel 5 eller -10.');
+      return;
+    }
+    if (
+      hasSavedBudget &&
+      !window.confirm(
+        `Overskrive budsjettet for ${selectedYear} med bokførte tall fra ${selectedYear - 1} (${copyPctInput.value.trim() || '0'} %)?`,
+      )
+    ) {
+      return;
+    }
+    const btn = el<HTMLButtonElement>('#copy-prior');
+    btn.disabled = true;
+    setStatus(pageStatus, '');
+    copyBudgetFromPriorYear(company.id, selectedYear, {
+      justering_prosent: pct,
+      name: nameInput.value.trim() || `Budsjett ${selectedYear}`,
+      notes: notesInput.value.trim() || null,
+    })
+      .then(async () => {
+        await refreshOverview();
+        await loadSelectedYear();
+        setStatus(
+          pageStatus,
+          `Budsjettet for ${selectedYear} er fylt ut fra ${selectedYear - 1} (${pct.replace('.', ',')} %).`,
+          'ok',
+        );
+      })
+      .catch((error: unknown) => {
+        setStatus(
+          pageStatus,
+          error instanceof ApiError ? error.message : 'Vi fikk ikke kopiert fra fjoråret.',
+        );
+      })
+      .finally(() => {
+        btn.disabled = false;
+      });
+  });
+
+  el('#save-budget').addEventListener('click', () => {
+    const btn = el<HTMLButtonElement>('#save-budget');
+    btn.disabled = true;
+    setStatus(editorStatus, '');
+
+    const lines = draftRows.map((row) => {
+      const maneder: Record<number, string> = {};
+      for (let m = 0; m < 12; m++) {
+        maneder[m + 1] = row.maneder[m] ?? '0.00';
+      }
+      return { account_number: row.account_number, maneder };
+    });
+
+    upsertBudget(company.id, selectedYear, {
+      name: nameInput.value.trim() || `Budsjett ${selectedYear}`,
+      notes: notesInput.value.trim() || null,
+      lines,
+    })
+      .then(async () => {
+        await refreshOverview();
+        await loadSelectedYear();
+        setStatus(editorStatus, `Budsjettet for ${selectedYear} er lagret.`, 'ok');
+      })
+      .catch((error: unknown) => {
+        setStatus(
+          editorStatus,
+          error instanceof ApiError ? error.message : 'Vi fikk ikke lagret budsjettet.',
+        );
+      })
+      .finally(() => {
+        btn.disabled = false;
+      });
+  });
+
+  el('#delete-budget').addEventListener('click', () => {
+    if (!window.confirm(`Slette budsjettet for ${selectedYear}?`)) return;
+    deleteBudget(company.id, selectedYear)
+      .then(async () => {
+        await refreshOverview();
+        await loadSelectedYear();
+        setStatus(pageStatus, `Budsjettet for ${selectedYear} er slettet.`, 'ok');
+      })
+      .catch((error: unknown) => {
+        setStatus(
+          pageStatus,
+          error instanceof ApiError ? error.message : 'Vi fikk ikke slettet budsjettet.',
+        );
+      });
+  });
+
+  void loadSession().then(async (session) => {
+    if (session === null) {
+      redirectToLogin();
+      return;
+    }
+    try {
+      const companies = await loadCompanies();
+      if (companies.length === 0) {
+        window.location.href = '/';
+        return;
+      }
+      const current = currentCompany(companies);
+      if (current === undefined) return;
+      company = current;
+      el('#orgnr').textContent = `Org.nr. ${orgnummer(company.orgnr)}`;
+
+      const [budgetList, years] = await Promise.all([
+        listBudgets(company.id),
+        listFinancialYears(company.id),
+      ]);
+      overview = budgetList;
+      financialYears = years.map((y) => y.year);
+      selectedYear = overview.current_year;
+
+      // Støtt direkte lenke som /budsjett/#2026
+      const hashYear = /^#(\d{4})$/.exec(window.location.hash);
+      if (hashYear !== null) selectedYear = Number(hashYear[1]);
+
+      renderYearPicker();
+      renderSavedYears();
+      show(el('#budget-body'), true);
+      await loadSelectedYear();
+    } catch (error: unknown) {
+      setStatus(
+        pageStatus,
+        error instanceof ApiError ? error.message : 'Vi fikk ikke lastet budsjettsiden.',
+      );
+    } finally {
+      el('#loading').hidden = true;
+    }
+  });
+</script>

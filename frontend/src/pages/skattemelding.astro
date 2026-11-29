@@ -101,6 +101,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       </p>
     </section>
 
+    {/* ENK-landbruk: sammendrag av jordbrukskonto, tømmerkonto og jordbruksfradrag. */}
+    <section class="card" id="landbruk-skattekort-card" hidden>
+      <h2 class="card-title">Jordbrukskonto, tømmerkonto og jordbruksfradrag</h2>
+      <dl class="totals" id="landbruk-skattekort-totals"></dl>
+      <p class="card-hint">
+        Kortene følger med i næringsspesifikasjonen og den personlige skattemeldingen ved kontroll
+        og innsending.
+        <a href="/buskap/#skattekort">Rediger jordbrukskonto, tømmerkonto og jordbruksfradrag</a>.
+      </p>
+    </section>
+
     <section class="card">
       <h2 class="card-title">Formue</h2>
       <dl class="totals">
@@ -764,6 +775,46 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       );
       show(el('#skjerming-block'), pi.skjermingsgrunnlag.length > 0);
     }
+
+    const farmCard = current.landbruk_skattekort ?? null;
+    show(el('#landbruk-skattekort-card'), isEnk && farmCard !== null);
+    if (isEnk && farmCard !== null) {
+      const farmRows: [string, string][] = [
+        [
+          'Jordbrukskonto (§ 14-82)',
+          farmCard.jordbrukskonto_aktiv
+            ? `Aktiv: utgående saldo ${kroner(farmCard.jordbruk_utgaaende_saldo)} (effekt ${kroner(farmCard.jordbruk_skattemessig_effekt)})`
+            : 'Ikke aktivert for året',
+        ],
+        [
+          'Tømmerkonto (§ 14-81)',
+          farmCard.toemmerkonto_aktiv
+            ? `Aktiv: utgående saldo ${kroner(farmCard.toemmer_utgaaende_saldo)} (effekt ${kroner(farmCard.toemmer_skattemessig_effekt)})`
+            : 'Ikke aktivert for året',
+        ],
+        [
+          'Estimert jordbruksfradrag (§ 8-1)',
+          farmCard.jordbruksfradrag_vilkaar_oppfylt
+            ? kroner(farmCard.jordbruksfradrag_totalt)
+            : 'Vilkår ikke krysset av',
+        ],
+      ];
+      if (farmCard.jordbruksfradrag_vilkaar_oppfylt && farmCard.ektefelle_andel_prosent !== '0.00') {
+        farmRows.push([
+          `Fordeling (ektefelle ${farmCard.ektefelle_andel_prosent.replace('.', ',')} %)`,
+          `Innehaver ${kroner(farmCard.jordbruksfradrag_innehaver)}, ektefelle ${kroner(farmCard.jordbruksfradrag_ektefelle)}`,
+        ]);
+      }
+      el('#landbruk-skattekort-totals').replaceChildren(
+        ...farmRows.flatMap(([label, value]) => {
+          const dt = document.createElement('dt');
+          dt.textContent = label;
+          const dd = document.createElement('dd');
+          dd.textContent = value;
+          return [dt, dd];
+        }),
+      );
+    }
   }
 
   function renderPosts(current: SkattemeldingYear): void {
@@ -892,7 +943,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         months.dataset.suggested = months.value;
       }
       const share = el<HTMLInputElement>('#enk-andel');
-      const suggestedShare = lastFiling?.andel_innehaver ?? '100';
+      const suggestedShare = lastFiling?.andel_innehaver ?? current.andel_innehaver_forslag ?? '100';
       if (share.dataset.suggested === undefined || share.dataset.suggested === share.value) {
         share.value = suggestedShare;
         share.dataset.suggested = share.value;

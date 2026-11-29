@@ -27,7 +27,19 @@ from __future__ import annotations
 from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import Date, DateTime, ForeignKey, Index, Integer, Numeric, String, func
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    Date,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    Numeric,
+    String,
+    UniqueConstraint,
+    func,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from myntos.db.base import Base
@@ -167,3 +179,69 @@ class FarmWithdrawalLine(Base):
     account_number: Mapped[str] = mapped_column(String(32))
 
     withdrawal: Mapped[FarmWithdrawal] = relationship(back_populates="lines")
+
+
+#: Percentage rates for jordbrukskonto / tømmerkonto (0.0000 to 100.0000).
+PERCENT_RATE = Numeric(7, 4)
+#: Spouse split share in percent (0.00 to 100.00).
+SHARE_PERCENT = Numeric(5, 2)
+
+
+class FarmTaxCard(Base):
+    """Per-year ENK farm tax cards: jordbrukskonto, tømmerkonto, and jordbruksfradrag.
+
+    Tax-only balances and choices for sole-proprietor farms (ENK) with the
+    landbruk add-on:
+
+    - ``jordbrukskonto`` (skatteloven § 14-82, from income year 2025)
+    - ``skogOgToemmerkonto`` (skatteloven § 14-81)
+    - ``jordbruksfradrag`` (skatteloven § 8-1) and optional spouse split
+
+    Unlike ``FarmCount`` and ``FarmWithdrawal``, these do not post ledger
+    vouchers: they are tax-return inputs fed into the ENK næringsspesifikasjon
+    and personal skattemelding, so one mutable row per ``(company_id,
+    financial_year)`` is kept until filed (when the filing archives its XML).
+    """
+
+    __tablename__ = "farm_tax_card"
+    __table_args__ = (
+        UniqueConstraint("company_id", "financial_year", name="uq_farm_tax_card_company_year"),
+        CheckConstraint("financial_year BETWEEN 2000 AND 2100", name="year_is_valid"),
+        CheckConstraint("ektefelle_andel_prosent BETWEEN 0 AND 100", name="spouse_share_valid"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("company.id", ondelete="CASCADE"))
+    financial_year: Mapped[int] = mapped_column(Integer)
+    # Farm operating unit name required by Skatteetaten's Jordbrukskonto and
+    # SkogOgToemmerkonto XSD types (driftsenhet); falls back to company.name.
+    driftsenhet: Mapped[str] = mapped_column(String(120), default="")
+    # 4-digit municipality number for Jordbrukskonto and jordbruksfradrag.
+    kommunenummer: Mapped[str | None] = mapped_column(String(4))
+
+    # Jordbrukskonto (skatteloven § 14-82)
+    jordbrukskonto_aktiv: Mapped[bool] = mapped_column(Boolean, default=False)
+    jordbruk_inngaaende_saldo: Mapped[Decimal] = mapped_column(MONEY, default=Decimal("0.00"))
+    jordbruk_overfoert_fra_drift: Mapped[Decimal] = mapped_column(MONEY, default=Decimal("0.00"))
+    jordbruk_sats: Mapped[Decimal | None] = mapped_column(PERCENT_RATE)
+
+    # Skog og tømmerkonto (skatteloven § 14-81)
+    toemmerkonto_aktiv: Mapped[bool] = mapped_column(Boolean, default=False)
+    toemmer_inngaaende_saldo: Mapped[Decimal] = mapped_column(MONEY, default=Decimal("0.00"))
+    toemmer_overfoert_fra_skogbruk: Mapped[Decimal] = mapped_column(MONEY, default=Decimal("0.00"))
+    toemmer_sats: Mapped[Decimal | None] = mapped_column(PERCENT_RATE)
+
+    # Jordbruksfradrag (skatteloven § 8-1) and spouse split
+    jordbruksfradrag_vilkaar_oppfylt: Mapped[bool] = mapped_column(Boolean, default=True)
+    jordbruksfradrag_grunnlag_overstyrt: Mapped[Decimal | None] = mapped_column(MONEY)
+    ektefelle_andel_prosent: Mapped[Decimal] = mapped_column(SHARE_PERCENT, default=Decimal("0.00"))
+
+    # SET NULL without triggering a user tombstone (docs/gdpr.md): draft tax
+    # configuration rather than an immutable posted ledger voucher.
+    updated_by_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("app_user.id", ondelete="SET NULL")
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )

@@ -45,7 +45,7 @@ from sqlalchemy.orm import selectinload
 from myntos import __version__
 from myntos.core.clock import utc_now
 from myntos.domain.anlegg import saldo as saldo_module
-from myntos.domain.arsoppgjor import buskap
+from myntos.domain.arsoppgjor import buskap, skattekort
 from myntos.domain.arsoppgjor.errors import FinancialYearNotFoundError
 from myntos.domain.arsoppgjor.findings import Finding, Severity, feil, merknad
 from myntos.domain.identity.models import User
@@ -77,7 +77,9 @@ from myntos.skattemelding.naeringsspesifikasjon import (
     AccountFigures,
     EnkDocumentDetails,
     Grunnlag,
+    JordbrukskontoSpec,
     Naeringsspesifikasjon,
+    ToemmerkontoSpec,
     build,
     document,
 )
@@ -318,6 +320,8 @@ async def grunnlag(
     private_withdrawals = ZERO
     private_injections = ZERO
     farm_count_totals: tuple[tuple[str, Decimal], ...] = ()
+    jordbrukskonto_spec: JordbrukskontoSpec | None = None
+    toemmerkonto_spec: ToemmerkontoSpec | None = None
     if is_enk(company):
         private_withdrawals, private_injections = await _private_movements(
             db, company=company, year=year
@@ -330,6 +334,33 @@ async def grunnlag(
                     for item in count.totals
                     if item.closing > ZERO
                 )
+            card_state = await skattekort.get_state(db, company=company, year=year)
+            if card_state.saved:
+                if card_state.jordbrukskonto.aktiv:
+                    jk = card_state.jordbrukskonto
+                    jordbrukskonto_spec = JordbrukskontoSpec(
+                        driftsenhet=card_state.driftsenhet,
+                        kommunenummer=card_state.kommunenummer,
+                        opening=jk.inngaaende_saldo,
+                        transferred=jk.overfoert_fra_drift,
+                        rate_percent=jk.valgt_sats,
+                        basis=jk.grunnlag,
+                        income=jk.inntektsfoering,
+                        deduction=jk.fradragsfoering,
+                        closing=jk.utgaaende_saldo,
+                    )
+                if card_state.toemmerkonto.aktiv:
+                    tk = card_state.toemmerkonto
+                    toemmerkonto_spec = ToemmerkontoSpec(
+                        driftsenhet=card_state.driftsenhet,
+                        opening=tk.inngaaende_saldo,
+                        transferred=tk.overfoert_fra_skogbruk,
+                        rate_percent=tk.valgt_sats,
+                        basis=tk.grunnlag,
+                        income=tk.inntektsfoering,
+                        deduction=tk.fradragsfoering,
+                        closing=tk.utgaaende_saldo,
+                    )
     return Grunnlag(
         year=year,
         start=financial_year.start_date,
@@ -343,6 +374,8 @@ async def grunnlag(
         private_withdrawals=private_withdrawals,
         private_injections=private_injections,
         farm_count_totals=farm_count_totals,
+        jordbrukskonto=jordbrukskonto_spec,
+        toemmerkonto=toemmerkonto_spec,
     )
 
 
@@ -361,6 +394,8 @@ class Prepared:
     kommunenummer_forslag: str | None = None
     naeringsbeskrivelse_forslag: str | None = None
     antall_maaneder_forslag: int | None = None
+    andel_innehaver_forslag: Decimal | None = None
+    farm_tax_card: skattekort.FarmTaxCardState | None = None
 
     @property
     def blocked(self) -> bool:
@@ -399,11 +434,25 @@ async def prepare(
             if found.established_on is not None and found.established_on.year == year
             else personlig.DEFAULT_MONTHS
         )
+        farm_card = (
+            await skattekort.get_state(db, company=company, year=year)
+            if landbruk.is_enabled(company)
+            else None
+        )
+        andel_innehaver_forslag = (
+            farm_card.jordbruksfradrag.innehaver_andel_prosent
+            if farm_card is not None and farm_card.saved
+            else personlig.DEFAULT_OWNER_SHARE
+        )
         effective = enk_answers or personlig.EnkAnswers(
             naeringstype=naeringstype_forslag,
-            kommunenummer=kommunenummer_forslag,
+            kommunenummer=(
+                (farm_card.kommunenummer if farm_card is not None and farm_card.saved else None)
+                or kommunenummer_forslag
+            ),
             naeringsbeskrivelse=naeringsbeskrivelse_forslag,
             antall_maaneder=antall_maaneder_forslag,
+            andel_innehaver=andel_innehaver_forslag,
         )
         formue_values, formue_findings = personlig.formue(nsp)
         pi, pi_findings = personlig.compute_personinntekt(
@@ -417,9 +466,11 @@ async def prepare(
             accounts=raw.accounts,
             personinntekt=pi,
             naeringstype_forslag=naeringstype_forslag,
-            kommunenummer_forslag=kommunenummer_forslag,
+            kommunenummer_forslag=effective.kommunenummer,
             naeringsbeskrivelse_forslag=naeringsbeskrivelse_forslag,
             antall_maaneder_forslag=antall_maaneder_forslag,
+            andel_innehaver_forslag=andel_innehaver_forslag,
+            farm_tax_card=farm_card,
         )
     formue_values, formue_findings = upersonlig.formue(nsp)
     return Prepared(

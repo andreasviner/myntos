@@ -275,6 +275,23 @@ class FilingResponse(BaseModel):
     documents: list[DocumentResponse]
 
 
+class LandbrukSkattekortSummaryResponse(BaseModel):
+    saved: bool
+    driftsenhet: str
+    kommunenummer: str | None
+    jordbrukskonto_aktiv: bool
+    jordbruk_utgaaende_saldo: Decimal
+    jordbruk_skattemessig_effekt: Decimal
+    toemmerkonto_aktiv: bool
+    toemmer_utgaaende_saldo: Decimal
+    toemmer_skattemessig_effekt: Decimal
+    jordbruksfradrag_vilkaar_oppfylt: bool
+    jordbruksfradrag_totalt: Decimal
+    jordbruksfradrag_innehaver: Decimal
+    jordbruksfradrag_ektefelle: Decimal
+    ektefelle_andel_prosent: Decimal
+
+
 class YearResponse(BaseModel):
     company_id: int
     year: int
@@ -319,7 +336,11 @@ class YearResponse(BaseModel):
     kommunenummer_forslag: str | None = None
     naeringsbeskrivelse_forslag: str | None = None
     antall_maaneder_forslag: int | None = None
+    andel_innehaver_forslag: Decimal | None = None
     personinntekt: PersoninntektResponse | None = None
+    # ENK with landbruk add-on: summary of jordbrukskonto, tømmerkonto, and
+    # jordbruksfradrag wired into næringsspesifikasjon and personlig skattemelding.
+    landbruk_skattekort: LandbrukSkattekortSummaryResponse | None = None
 
 
 def _finding(finding: Finding) -> FindingResponse:
@@ -710,7 +731,40 @@ async def year_overview(
         kommunenummer_forslag=prepared.kommunenummer_forslag,
         naeringsbeskrivelse_forslag=prepared.naeringsbeskrivelse_forslag,
         antall_maaneder_forslag=prepared.antall_maaneder_forslag,
+        andel_innehaver_forslag=prepared.andel_innehaver_forslag,
         personinntekt=_personinntekt_response(prepared.personinntekt),
+        landbruk_skattekort=(
+            LandbrukSkattekortSummaryResponse(
+                saved=prepared.farm_tax_card.saved,
+                driftsenhet=prepared.farm_tax_card.driftsenhet,
+                kommunenummer=prepared.farm_tax_card.kommunenummer,
+                jordbrukskonto_aktiv=prepared.farm_tax_card.jordbrukskonto.aktiv,
+                jordbruk_utgaaende_saldo=prepared.farm_tax_card.jordbrukskonto.utgaaende_saldo,
+                jordbruk_skattemessig_effekt=(
+                    prepared.farm_tax_card.jordbrukskonto.skattemessig_effekt
+                ),
+                toemmerkonto_aktiv=prepared.farm_tax_card.toemmerkonto.aktiv,
+                toemmer_utgaaende_saldo=prepared.farm_tax_card.toemmerkonto.utgaaende_saldo,
+                toemmer_skattemessig_effekt=(
+                    prepared.farm_tax_card.toemmerkonto.skattemessig_effekt
+                ),
+                jordbruksfradrag_vilkaar_oppfylt=(
+                    prepared.farm_tax_card.jordbruksfradrag.vilkaar_oppfylt
+                ),
+                jordbruksfradrag_totalt=prepared.farm_tax_card.jordbruksfradrag.totalt_fradrag,
+                jordbruksfradrag_innehaver=(
+                    prepared.farm_tax_card.jordbruksfradrag.innehaver_fradrag
+                ),
+                jordbruksfradrag_ektefelle=(
+                    prepared.farm_tax_card.jordbruksfradrag.ektefelle_fradrag
+                ),
+                ektefelle_andel_prosent=(
+                    prepared.farm_tax_card.jordbruksfradrag.ektefelle_andel_prosent
+                ),
+            )
+            if prepared.farm_tax_card is not None
+            else None
+        ),
     )
 
 
@@ -851,7 +905,7 @@ async def validate_year(
             andel_innehaver=(
                 payload.andel_innehaver
                 if payload.andel_innehaver is not None
-                else personlig.DEFAULT_OWNER_SHARE
+                else (prepared.andel_innehaver_forslag or personlig.DEFAULT_OWNER_SHARE)
             ),
         )
         client = _client()
@@ -891,11 +945,21 @@ async def validate_year(
         enk_details = personlig.document_details(
             prepared.nsp, answers=enk_answers, personinntekt=pi, formue_values=prepared.formue
         )
+        jordbruksfradrag_xml = (
+            personlig.JordbruksfradragXmlInput(
+                vilkaar_oppfylt=prepared.farm_tax_card.jordbruksfradrag.vilkaar_oppfylt,
+                kommunenummer=(prepared.farm_tax_card.kommunenummer or enk_answers.kommunenummer),
+            )
+            if prepared.farm_tax_card is not None and prepared.farm_tax_card.saved
+            else None
+        )
         try:
             nsp_xml = service.naeringsspesifikasjon_xml(
                 prepared.nsp, partsnummer=partsnummer, enk_details=enk_details
             )
-            completed, added_findings = personlig.complete(fetched, prepared.nsp)
+            completed, added_findings = personlig.complete(
+                fetched, prepared.nsp, jordbruksfradrag=jordbruksfradrag_xml
+            )
         except xmlwriter.DocumentError as error:
             logger.exception("company %s: the ENK skattemelding could not be written", company.id)
             raise SkattemeldingNotReadyError(

@@ -139,6 +139,10 @@ class InvalidUttakError(FarmListInvalidError):
     """The list of private uttak cannot be posted; the findings say why."""
 
 
+class InvalidFarmTaxCardError(ArsoppgjorError):
+    """Farm tax card values violate statutory bounds or company eligibility (422)."""
+
+
 class FarmYearNotOpenError(FarmListConflictError):
     """The year is closed, or the company keeps no such year in Myntos.
 

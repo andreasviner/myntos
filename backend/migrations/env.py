@@ -22,6 +22,7 @@ from myntos.domain.arsoppgjor import models as _arsoppgjor_models  # noqa: F401
 # is what autogenerate diffs against. New model modules must be added here.
 from myntos.domain.bank import models as _bank_models  # noqa: F401
 from myntos.domain.bilag import models as _bilag_models  # noqa: F401
+from myntos.domain.budsjett import models as _budsjett_models  # noqa: F401
 from myntos.domain.data_sharing import models as _data_sharing_models  # noqa: F401
 from myntos.domain.faktura import models as _faktura_models  # noqa: F401
 from myntos.domain.feedback import models as _feedback_models  # noqa: F401

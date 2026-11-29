@@ -272,6 +272,39 @@ class Grunnlag:
     #: ENK with landbruk add-on: closing totals from ``buskap.year_count``, keyed
     #: by ``SpesifikasjonAvSkattemessigVarelager`` element name.
     farm_count_totals: tuple[tuple[str, Decimal], ...] = ()
+    #: ENK with landbruk add-on: optional jordbrukskonto (§ 14-82) and
+    #: skogOgToemmerkonto (§ 14-81) cards configured for the year.
+    jordbrukskonto: JordbrukskontoSpec | None = None
+    toemmerkonto: ToemmerkontoSpec | None = None
+
+
+@dataclass(frozen=True)
+class JordbrukskontoSpec:
+    """Active jordbrukskonto inputs and computed preview (skatteloven § 14-82)."""
+
+    driftsenhet: str
+    kommunenummer: str | None
+    opening: Decimal
+    transferred: Decimal
+    rate_percent: Decimal
+    basis: Decimal
+    income: Decimal
+    deduction: Decimal
+    closing: Decimal
+
+
+@dataclass(frozen=True)
+class ToemmerkontoSpec:
+    """Active skog og tømmerkonto inputs and computed preview (skatteloven § 14-81)."""
+
+    driftsenhet: str
+    opening: Decimal
+    transferred: Decimal
+    rate_percent: Decimal
+    basis: Decimal
+    income: Decimal
+    deduction: Decimal
+    closing: Decimal
 
 
 # --- What comes out ---------------------------------------------------------------------
@@ -375,6 +408,8 @@ class Naeringsspesifikasjon:
     #: Closing farm inventory totals from ``buskap.year_count`` for
     #: ``SpesifikasjonAvSkattemessigVarelager``.
     farm_count_totals: tuple[tuple[str, Decimal], ...] = ()
+    jordbrukskonto: JordbrukskontoSpec | None = None
+    toemmerkonto: ToemmerkontoSpec | None = None
     private_withdrawals: Decimal = ZERO
     private_injections: Decimal = ZERO
 
@@ -722,6 +757,33 @@ def build(grunnlag: Grunnlag) -> Naeringsspesifikasjon:
     additions = sum((d.amount for d in permanent if d.adds), ZERO)
     deductions = sum((d.amount for d in permanent if not d.adds), ZERO)
     temporary_change = ZERO
+    active_jk = (
+        grunnlag.jordbrukskonto if business_type is Virksomhetstype.ENKELTPERSONFORETAK else None
+    )
+    active_tk = (
+        grunnlag.toemmerkonto if business_type is Virksomhetstype.ENKELTPERSONFORETAK else None
+    )
+    if active_jk is not None:
+        jk_effect = _money(active_jk.income - active_jk.deduction - active_jk.transferred)
+        temporary_change += jk_effect
+        findings.append(
+            merknad(
+                "jordbrukskonto_inkludert",
+                f"Jordbrukskonto (skatteloven § 14-82) er tatt med i næringsspesifikasjonen "
+                f"med sats {active_jk.rate_percent} % (utgående saldo {active_jk.closing} kr).",
+            )
+        )
+    if active_tk is not None:
+        tk_effect = _money(active_tk.income - active_tk.deduction - active_tk.transferred)
+        temporary_change += tk_effect
+        findings.append(
+            merknad(
+                "toemmerkonto_inkludert",
+                f"Tømmerkonto (skatteloven § 14-81) er tatt med i næringsspesifikasjonen "
+                f"med sats {active_tk.rate_percent} % (utgående saldo {active_tk.closing} kr).",
+            )
+        )
+    temporary_change = _money(temporary_change)
     taxable_result = _money(result + additions - deductions + temporary_change)
 
     equity = [a for a in grunnlag.accounts if a.category == _EQUITY]
@@ -777,6 +839,8 @@ def build(grunnlag: Grunnlag) -> Naeringsspesifikasjon:
         findings=tuple(findings),
         wound_up=grunnlag.wound_up,
         farm_count_totals=grunnlag.farm_count_totals,
+        jordbrukskonto=active_jk,
+        toemmerkonto=active_tk,
         private_withdrawals=_money(max(ZERO, grunnlag.private_withdrawals)),
         private_injections=_money(max(ZERO, grunnlag.private_injections)),
     )
@@ -1168,7 +1232,41 @@ def document(
         ],
     }
     tree["skalBekreftesAvRevisor"] = nsp.has_auditor
+    if nsp.is_enk and nsp.toemmerkonto is not None:
+        tree["skogbruk"] = {"skogOgToemmerkonto": [_toemmerkonto_node(nsp.toemmerkonto)]}
+    if nsp.is_enk and nsp.jordbrukskonto is not None:
+        tree["jordbruk"] = {"jordbrukskonto": [_jordbrukskonto_node(nsp.jordbrukskonto)]}
     return tree
+
+
+def _jordbrukskonto_node(spec: JordbrukskontoSpec) -> Node:
+    """Non-derived inputs of ``Jordbrukskonto`` (XSD v6/v7); Skatteetaten derives the rest."""
+    node: dict[str, object] = {
+        "id": "jordbrukskonto-1",
+        "driftsenhet": {"tekst": spec.driftsenhet},
+        "satsForInntektsfoeringOgInntektsfradrag": {"prosent": spec.rate_percent},
+    }
+    if spec.kommunenummer:
+        node["kommunenummer"] = {"kommunenummer": spec.kommunenummer}
+    if spec.opening:
+        node["inngaaendeVerdiPaaJordbrukskonto"] = _beloep(spec.opening)
+    if spec.transferred:
+        node["andelAvDriftsresultatSomOverfoeresTilJordbrukskonto"] = _beloep(spec.transferred)
+    return node
+
+
+def _toemmerkonto_node(spec: ToemmerkontoSpec) -> Node:
+    """Non-derived inputs of ``SkogOgToemmerkonto`` (XSD v6/v7); Skatteetaten derives the rest."""
+    node: dict[str, object] = {
+        "id": "toemmerkonto-1",
+        "driftsenhet": {"tekst": spec.driftsenhet},
+        "satsForInntektsfoeringOgInntektsfradrag": {"prosent": spec.rate_percent},
+    }
+    if spec.opening:
+        node["inngaaendeVerdiPaaToemmerkonto"] = _beloep(spec.opening)
+    if spec.transferred:
+        node["andelAvDriftsresultatSomOverfoeresTilToemmerkonto"] = _beloep(spec.transferred)
+    return node
 
 
 def _saldo_node(line: SaldoLine) -> Node:

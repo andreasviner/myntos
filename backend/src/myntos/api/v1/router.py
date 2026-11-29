@@ -14,6 +14,7 @@ from myntos.api.v1 import (
     auth,
     bank,
     bilag,
+    budsjett,
     cashflow,
     companies,
     dimensjoner,
@@ -85,6 +86,7 @@ api_router.include_router(saft_innlesing.router)
 api_router.include_router(saft_vedlegg.router)
 api_router.include_router(bilag.router)
 api_router.include_router(regnskap.router)
+api_router.include_router(budsjett.router)
 api_router.include_router(analyse.router)
 api_router.include_router(account.router)
 api_router.include_router(bank.router)

@@ -39,8 +39,9 @@ from myntos.api.deps import (
     CurrentUser,
     DbSession,
     key_post,
+    key_write,
 )
-from myntos.domain.arsoppgjor import buskap, uttak
+from myntos.domain.arsoppgjor import buskap, skattekort, uttak
 from myntos.domain.arsoppgjor import takseringsregler as regler
 from myntos.domain.arsoppgjor.errors import InvalidCountError, InvalidUttakError
 from myntos.domain.arsoppgjor.findings import Finding
@@ -821,3 +822,250 @@ async def withdraw_uttak(
     found = await uttak.state(db, company=context.company, year=payload.aar)
     view = next(v for v in found.history if v.id == stored.id)
     return _uttak(context.company.id, view)
+
+
+# --- ENK farm tax cards: jordbrukskonto, tømmerkonto, jordbruksfradrag --------------
+
+
+class JordbrukskontoResponse(BaseModel):
+    aktiv: bool
+    inngaaende_saldo: Decimal
+    overfoert_fra_drift: Decimal
+    grunnlag: Decimal
+    lovfestet_sats: Decimal
+    min_sats: Decimal
+    max_sats: Decimal
+    valgt_sats: Decimal
+    inntektsfoering: Decimal
+    fradragsfoering: Decimal
+    utgaaende_saldo: Decimal
+    skattemessig_effekt: Decimal
+
+
+class ToemmerkontoResponse(BaseModel):
+    aktiv: bool
+    inngaaende_saldo: Decimal
+    overfoert_fra_skogbruk: Decimal
+    grunnlag: Decimal
+    lovfestet_sats: Decimal
+    min_sats: Decimal
+    max_sats: Decimal
+    valgt_sats: Decimal
+    inntektsfoering: Decimal
+    fradragsfoering: Decimal
+    utgaaende_saldo: Decimal
+    skattemessig_effekt: Decimal
+
+
+class JordbruksfradragRatesResponse(BaseModel):
+    year: int
+    bunnfradrag: Decimal
+    tilleggssats_prosent: Decimal
+    maksimalt_fradrag: Decimal
+    kilde: str
+
+
+class JordbruksfradragResponse(BaseModel):
+    vilkaar_oppfylt: bool
+    grunnlag_fra_regnskap: Decimal
+    grunnlag_overstyrt: Decimal | None
+    grunnlag: Decimal
+    grunnlag_kilde: str
+    satser: JordbruksfradragRatesResponse
+    satser_publisert: bool
+    totalt_fradrag: Decimal
+    ektefelle_andel_prosent: Decimal
+    innehaver_andel_prosent: Decimal
+    innehaver_fradrag: Decimal
+    ektefelle_fradrag: Decimal
+
+
+class FarmTaxCardResponse(BaseModel):
+    company_id: int
+    year: int
+    allowed: bool
+    refusal: str | None
+    saved: bool
+    driftsenhet: str
+    kommunenummer: str | None
+    regnskapsresultat: Decimal
+    jordbrukskonto: JordbrukskontoResponse
+    toemmerkonto: ToemmerkontoResponse
+    jordbruksfradrag: JordbruksfradragResponse
+    updated_at: datetime | None
+
+
+class FarmTaxCardUpdateRequest(BaseModel):
+    aar: int = Field(ge=2000, le=2100)
+    driftsenhet: str | None = Field(default=None, max_length=120)
+    kommunenummer: str | None = Field(default=None, max_length=4)
+    jordbrukskonto_aktiv: bool = False
+    jordbruk_inngaaende_saldo: Decimal = Decimal("0.00")
+    jordbruk_overfoert_fra_drift: Decimal = Decimal("0.00")
+    jordbruk_sats: Decimal | None = None
+    toemmerkonto_aktiv: bool = False
+    toemmer_inngaaende_saldo: Decimal = Decimal("0.00")
+    toemmer_overfoert_fra_skogbruk: Decimal = Decimal("0.00")
+    toemmer_sats: Decimal | None = None
+    jordbruksfradrag_vilkaar_oppfylt: bool = True
+    jordbruksfradrag_grunnlag_overstyrt: Decimal | None = None
+    ektefelle_andel_prosent: Decimal = Field(
+        default=Decimal("0.00"), ge=Decimal("0"), le=Decimal("100")
+    )
+
+
+def _tax_card_response(company_id: int, state: skattekort.FarmTaxCardState) -> FarmTaxCardResponse:
+    jk = state.jordbrukskonto
+    tk = state.toemmerkonto
+    jf = state.jordbruksfradrag
+    return FarmTaxCardResponse(
+        company_id=company_id,
+        year=state.year,
+        allowed=state.allowed,
+        refusal=state.refusal,
+        saved=state.saved,
+        driftsenhet=state.driftsenhet,
+        kommunenummer=state.kommunenummer,
+        regnskapsresultat=state.regnskapsresultat,
+        jordbrukskonto=JordbrukskontoResponse(
+            aktiv=jk.aktiv,
+            inngaaende_saldo=jk.inngaaende_saldo,
+            overfoert_fra_drift=jk.overfoert_fra_drift,
+            grunnlag=jk.grunnlag,
+            lovfestet_sats=jk.lovfestet_sats,
+            min_sats=jk.min_sats,
+            max_sats=jk.max_sats,
+            valgt_sats=jk.valgt_sats,
+            inntektsfoering=jk.inntektsfoering,
+            fradragsfoering=jk.fradragsfoering,
+            utgaaende_saldo=jk.utgaaende_saldo,
+            skattemessig_effekt=jk.skattemessig_effekt,
+        ),
+        toemmerkonto=ToemmerkontoResponse(
+            aktiv=tk.aktiv,
+            inngaaende_saldo=tk.inngaaende_saldo,
+            overfoert_fra_skogbruk=tk.overfoert_fra_skogbruk,
+            grunnlag=tk.grunnlag,
+            lovfestet_sats=tk.lovfestet_sats,
+            min_sats=tk.min_sats,
+            max_sats=tk.max_sats,
+            valgt_sats=tk.valgt_sats,
+            inntektsfoering=tk.inntektsfoering,
+            fradragsfoering=tk.fradragsfoering,
+            utgaaende_saldo=tk.utgaaende_saldo,
+            skattemessig_effekt=tk.skattemessig_effekt,
+        ),
+        jordbruksfradrag=JordbruksfradragResponse(
+            vilkaar_oppfylt=jf.vilkaar_oppfylt,
+            grunnlag_fra_regnskap=jf.grunnlag_fra_regnskap,
+            grunnlag_overstyrt=jf.grunnlag_overstyrt,
+            grunnlag=jf.grunnlag,
+            grunnlag_kilde=jf.grunnlag_kilde,
+            satser=JordbruksfradragRatesResponse(
+                year=jf.rates.year,
+                bunnfradrag=jf.rates.bunnfradrag,
+                tilleggssats_prosent=jf.rates.tilleggssats_prosent,
+                maksimalt_fradrag=jf.rates.maksimalt_fradrag,
+                kilde=jf.rates.kilde,
+            ),
+            satser_publisert=jf.satser_publisert,
+            totalt_fradrag=jf.totalt_fradrag,
+            ektefelle_andel_prosent=jf.ektefelle_andel_prosent,
+            innehaver_andel_prosent=jf.innehaver_andel_prosent,
+            innehaver_fradrag=jf.innehaver_fradrag,
+            ektefelle_fradrag=jf.ektefelle_fradrag,
+        ),
+        updated_at=state.updated_at,
+    )
+
+
+@router.get("/companies/{company_id}/landbruk/skattekort", openapi_extra=KEY_READ)
+async def farm_tax_card_state(
+    aar: Year, context: CurrentCompany, db: DbSession
+) -> FarmTaxCardResponse:
+    """ENK farm tax cards for one year: jordbrukskonto, tømmerkonto, and jordbruksfradrag.
+
+    Returns the saved tax-only balances and choices for a sole-proprietor farm
+    (ENK) with the farming add-on, together with statutory rate limits, closing
+    balances, and the computed ``jordbruksfradrag`` estimate and spouse split:
+
+    - **jordbrukskonto** (skatteloven § 14-82, from 2025): at least 85 % of a
+      positive basis recognized as income in 2025, 80 % from 2026 (and at most
+      85 % / 80 % deducted on a negative basis).
+    - **toemmerkonto** (skatteloven § 14-81): at least 20 % of a positive basis
+      >= 30 000 kr recognized as income (100 % if below 30 000 kr); at most 20 %
+      deducted on a negative basis <= -30 000 kr.
+    - **jordbruksfradrag** (skatteloven § 8-1): 95 800 kr + 38 % up to
+      200 850 kr for 2025, and 99 600 kr + 38 % up to 208 900 kr for 2026,
+      split between owner and spouse according to ``ektefelle_andel_prosent``.
+
+    When saved with ``jordbrukskonto_aktiv`` or ``toemmerkonto_aktiv`` enabled,
+    these inputs are automatically included in the ENK næringsspesifikasjon XML
+    and personal skattemelding under ``/skattemelding/``.
+
+    Only for companies with the farming add-on (409 ``segment_not_enabled``).
+    For an AS or other non-ENK form, ``allowed`` is false with ``refusal``
+    explaining that these cards apply only to ENK. Needs ``ledger:read``;
+    a key needs ``read``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_READ)
+    state = await skattekort.get_state(db, company=context.company, year=aar)
+    return _tax_card_response(context.company.id, state)
+
+
+@router.put(
+    "/companies/{company_id}/landbruk/skattekort",
+    openapi_extra=key_write("oppdatere jordbrukskonto, tømmerkonto og jordbruksfradrag"),
+)
+async def update_farm_tax_card(
+    payload: FarmTaxCardUpdateRequest,
+    context: CurrentCompany,
+    db: DbSession,
+    user: CurrentUser,
+) -> FarmTaxCardResponse:
+    """Save or update an ENK farm's jordbrukskonto, tømmerkonto, and jordbruksfradrag.
+
+    Validates all statutory rate bounds under skatteloven §§ 14-82, 14-81, and
+    8-1 and persists one record per ``(company_id, aar)``. Posts no ledger
+    voucher: these are tax-return cards included in the ENK næringsspesifikasjon
+    XML (``<jordbruk><jordbrukskonto>`` and ``<skogbruk><skogOgToemmerkonto>``)
+    and personal skattemelding (``<naering><jordbruksfradrag>``) when checked
+    and filed via ``/skattemelding/``.
+
+    Send monetary amounts and percentages as decimal strings (e.g. ``"150000.00"``,
+    ``"80"``, ``"50.00"``). Omit ``jordbruk_sats`` or ``toemmer_sats`` to use
+    the statutory default rate for the year and balance.
+
+    Refusals:
+
+    - 409 ``segment_not_enabled``: the company does not have the farming add-on.
+    - 422 ``invalid_farm_tax_card``: company is not an ENK, ``jordbrukskonto``
+      enabled before 2025, invalid 4-digit ``kommunenummer``, or a chosen rate
+      outside statutory bounds.
+
+    Needs ``ledger:write``. For an API key it needs ``write`` and may answer
+    202 ``approval_pending``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    state = await skattekort.upsert(
+        db,
+        company=context.company,
+        year=payload.aar,
+        data=skattekort.FarmTaxCardInput(
+            driftsenhet=payload.driftsenhet,
+            kommunenummer=payload.kommunenummer,
+            jordbrukskonto_aktiv=payload.jordbrukskonto_aktiv,
+            jordbruk_inngaaende_saldo=payload.jordbruk_inngaaende_saldo,
+            jordbruk_overfoert_fra_drift=payload.jordbruk_overfoert_fra_drift,
+            jordbruk_sats=payload.jordbruk_sats,
+            toemmerkonto_aktiv=payload.toemmerkonto_aktiv,
+            toemmer_inngaaende_saldo=payload.toemmer_inngaaende_saldo,
+            toemmer_overfoert_fra_skogbruk=payload.toemmer_overfoert_fra_skogbruk,
+            toemmer_sats=payload.toemmer_sats,
+            jordbruksfradrag_vilkaar_oppfylt=payload.jordbruksfradrag_vilkaar_oppfylt,
+            jordbruksfradrag_grunnlag_overstyrt=payload.jordbruksfradrag_grunnlag_overstyrt,
+            ektefelle_andel_prosent=payload.ektefelle_andel_prosent,
+        ),
+        updated_by_user_id=user.id,
+    )
+    return _tax_card_response(context.company.id, state)

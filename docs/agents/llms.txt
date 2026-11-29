@@ -74,6 +74,7 @@ Everything below is one of two kinds, and which you need depends on how you meet
 - [Payments in and out, receipts read by KI, payments split into lines, the bilag archive, corrections](https://myntos.no/llms/skills/myntos-kontantstrom.md)
 - [Every posted voucher, from every journal, and one account's movements with its balance](https://myntos.no/llms/skills/myntos-bilag.md)
 - [Statutory accounting reports and exports: resultatregnskap and balanse (year by year or custom period), saldobalanse, hovedbok, kunde- og leverandørspesifikasjon (open items and aging), and MVA-spesifikasjon, as JSON, PDF and Excel CSV](https://myntos.no/llms/skills/myntos-regnskap.md)
+- [Budgets and budget vs. actual (budsjett): annual and monthly budgets per P&L account or NS 4102 group, seeding from prior year (+/- %), live variance comparison with charts, and PDF/CSV export](https://myntos.no/llms/skills/myntos-budsjett.md)
 - [Analyse: income, costs and result before tax for any period, against the same dates a year earlier, with charts per month, account, customer, supplier, recurring costs and (with KI on) what the money was for, plus «Dyp KI-analyse» deep reports and «KI-revisor» accounting reviews](https://myntos.no/llms/skills/myntos-analyse.md)
 - [Sales invoices and credit notes, and sending them as EHF over Peppol](https://myntos.no/llms/skills/myntos-faktura.md)
 - [Invoice reminders (betalingspåminnelse, purring, inkassovarsel), statutory default interest (forsinkelsesrente), and bad-debt write-offs (tap på fordring, 7830)](https://myntos.no/llms/skills/myntos-purring.md)
@@ -97,7 +98,7 @@ Everything below is one of two kinds, and which you need depends on how you meet
 - [The chart of accounts](https://myntos.no/llms/skills/myntos-kontoplan.md)
 - [Avdelinger, prosjekter and driftsgrener, and the result per each](https://myntos.no/llms/skills/myntos-avdelinger.md)
 - [Farming: the landbruk add-on, settlements from Tine and Nortura, subsidies, farm VAT](https://myntos.no/llms/skills/myntos-landbruk.md)
-- [Farming at year end: the count of livestock, feed and grain, and private uttak](https://myntos.no/llms/skills/myntos-landbruk-arsoppgjor.md)
+- [Farming at year end: the count of livestock, feed and grain, private uttak, and ENK tax cards (jordbrukskonto, tømmerkonto, jordbruksfradrag)](https://myntos.no/llms/skills/myntos-landbruk-arsoppgjor.md)
 - [The SAF-T export, complete data export (ZIP), and § 7-5 EEA notification letter](https://myntos.no/llms/skills/myntos-saft.md)
 - [Tilbakemelding: report a bug or ask for a feature, anonymously, with or without a key](https://myntos.no/llms/skills/myntos-tilbakemelding.md)
 
@@ -161,6 +162,7 @@ You have no access to the books here and must not ask for a password or a key. I
 ### Regnskap: statutory reports and exports
 
 - [Check customer and supplier open items](https://myntos.no/llms/help/reports/check-customer-and-supplier-open-items.md)
+- [Create and compare a budget](https://myntos.no/llms/help/reports/create-and-compare-a-budget.md)
 - [Export the trial balance and general ledger](https://myntos.no/llms/help/reports/export-trial-balance-and-general-ledger.md)
 - [Export the VAT specification](https://myntos.no/llms/help/reports/export-vat-specification.md)
 - [Find what is behind a figure in the accounts](https://myntos.no/llms/help/reports/find-what-is-behind-a-figure.md)
@@ -329,6 +331,7 @@ You have no access to the books here and must not ask for a password or a key. I
 - [Count livestock and stock at year end](https://myntos.no/llms/help/farming/count-livestock-and-stock.md)
 - [Record private withdrawals from the farm](https://myntos.no/llms/help/farming/record-private-withdrawals.md)
 - [Set up driftsgrener from NIBIO's list](https://myntos.no/llms/help/farming/set-up-driftsgrener.md)
+- [Set up jordbrukskonto, tømmerkonto and jordbruksfradrag](https://myntos.no/llms/help/farming/set-up-jordbrukskonto-and-tommerkonto.md)
 - [Turn on farming](https://myntos.no/llms/help/farming/turn-on-farming.md)
 
 ### SAF-T

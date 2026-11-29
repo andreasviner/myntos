@@ -1502,6 +1502,11 @@ REQUESTS: dict[tuple[str, str], dict[str, Any]] = {
 # route's own tests check that an unknown name is a 404.
 NAMES_NOT_RECORDS: dict[str, str] = {
     "navn": "a dataset in myntos.domain.analyse.datasets.REGISTRY (test_analyse_figures.py)",
+    "aar": (
+        "a calendar year (2000-2100), not a company-owned database id; sibling isolation "
+        "for budgets is asserted explicitly in "
+        "test_a_sibling_companys_budget_and_farm_tax_card_stay_isolated"
+    ),
 }
 
 
@@ -1873,3 +1878,106 @@ def test_deleting_ki_data_and_reading_mva_avstemming_respect_sibling_boundary(
     body = rec.json()
     assert body["oppgjorskonto_saldo"] == "0.00"
     assert body["funn"] == []
+
+
+def test_a_sibling_companys_budget_and_farm_tax_card_stay_isolated(client: TestClient) -> None:
+    """Budgets and ENK farm tax cards are keyed by year, never leaking across sibling companies."""
+    mine, theirs = _two_companies(client)
+
+    # Create a budget for THIS_YEAR under Klient To
+    created = write(
+        client,
+        "PUT",
+        f"/api/v1/companies/{theirs['id']}/budsjett/{THIS_YEAR}",
+        json={
+            "name": "Hemmelig budsjett",
+            "lines": [{"account_number": "3000", "arsbelop": "1200000.00"}],
+        },
+    )
+    assert created.status_code == 200, created.text
+    assert client.get(f"/api/v1/companies/{theirs['id']}/budsjett/{THIS_YEAR}").status_code == 200
+
+    # Klient En sees nothing of Klient To's budget via session or agent key
+    listed = client.get(f"/api/v1/companies/{mine['id']}/budsjett")
+    assert listed.status_code == 200
+    assert listed.json()["budgets"] == []
+    for path in (
+        f"/api/v1/companies/{mine['id']}/budsjett/{THIS_YEAR}",
+        f"/api/v1/companies/{mine['id']}/budsjett/{THIS_YEAR}/avvik",
+        f"/api/v1/companies/{mine['id']}/budsjett/{THIS_YEAR}/csv",
+        f"/api/v1/companies/{mine['id']}/budsjett/{THIS_YEAR}/pdf",
+    ):
+        assert client.get(path).status_code == 404, path
+    assert (
+        write(client, "DELETE", f"/api/v1/companies/{mine['id']}/budsjett/{THIS_YEAR}").status_code
+        == 404
+    )
+
+    key_hdr = agent_header(client, mine["id"], scopes=("read", "write"))
+    assert (
+        client.get(
+            f"/api/v1/companies/{mine['id']}/budsjett/{THIS_YEAR}", headers=key_hdr
+        ).status_code
+        == 404
+    )
+    assert (
+        client.get(
+            f"/api/v1/companies/{theirs['id']}/budsjett/{THIS_YEAR}", headers=key_hdr
+        ).status_code
+        == 404
+    )
+
+    # Enable landbruk on two ENK sibling farms and verify farm_tax_card stays isolated
+    session = register(client, "bonde-isolation@example.no")
+    org_id = session["memberships"][0]["organization_id"]
+    farm_a = write(
+        client,
+        "POST",
+        "/api/v1/companies",
+        json={
+            "organization_id": org_id,
+            "orgnr": "910000004",
+            "name": "Gard A ENK",
+            "first_financial_year": THIS_YEAR,
+            "organisation_form": "ENK",
+        },
+    ).json()
+    farm_b = write(
+        client,
+        "POST",
+        "/api/v1/companies",
+        json={
+            "organization_id": org_id,
+            "orgnr": "910000012",
+            "name": "Gard B ENK",
+            "first_financial_year": THIS_YEAR,
+            "organisation_form": "ENK",
+        },
+    ).json()
+    for cid in (farm_a["id"], farm_b["id"]):
+        assert (
+            write(
+                client, "PUT", f"/api/v1/companies/{cid}/landbruk", json={"enabled": True}
+            ).status_code
+            == 200
+        )
+
+    saved_b = write(
+        client,
+        "PUT",
+        f"/api/v1/companies/{farm_b['id']}/landbruk/skattekort",
+        json={
+            "aar": THIS_YEAR,
+            "driftsenhet": "Hemmelig Gard B",
+            "kommunenummer": "1119",
+            "jordbrukskonto_aktiv": True,
+            "jordbruk_overfoert_fra_drift": "300000.00",
+        },
+    )
+    assert saved_b.status_code == 200, saved_b.text
+
+    got_a = client.get(f"/api/v1/companies/{farm_a['id']}/landbruk/skattekort?aar={THIS_YEAR}")
+    assert got_a.status_code == 200
+    assert got_a.json()["saved"] is False
+    assert got_a.json()["driftsenhet"] != "Hemmelig Gard B"
+    assert got_a.json()["jordbrukskonto"]["aktiv"] is False

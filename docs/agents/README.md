@@ -69,6 +69,7 @@ search this folder for the old label.
 | `myntos-kontantstrom` | Payments in and out, proposals read off a bilag, the bilag archive, corrections |
 | `myntos-bilag` | Every posted voucher, from every journal; one account's movements with its balance |
 | `myntos-regnskap` | The accounts for every year: resultatregnskap and balanse, side by side |
+| `myntos-budsjett` | Annual and monthly budgets per account or NS 4102 group, seeding from prior year (+/- %), live budget vs. actual variance and charts, PDF/CSV export |
 | `myntos-analyse` | Income, costs and result before tax for any period, against a year earlier, as figures, sentences and charts |
 | `myntos-faktura` | Sales invoices and credit notes, and sending them as EHF over Peppol |
 | `myntos-purring` | Payment reminders (`betalingspåminnelse`), formal `purring`, `inkassovarsel`, statutory `forsinkelsesrente`, and bad-debt write-offs (`tap på fordring`, 7830) |
@@ -92,7 +93,7 @@ search this folder for the old label.
 | `myntos-kontoplan` | The chart of accounts |
 | `myntos-avdelinger` | Dimensions (avdelinger, prosjekter, driftsgrener) and the result per value |
 | `myntos-landbruk` | The farming add-on: switching it, settlements, subsidies, farm VAT |
-| `myntos-landbruk-arsoppgjor` | The farm's year end: the count of livestock and stock, and private uttak |
+| `myntos-landbruk-arsoppgjor` | The farm's year end: the count of livestock and stock, private uttak, and ENK tax cards (jordbrukskonto, tømmerkonto, jordbruksfradrag) |
 | `myntos-saft` | The SAF-T export |
 | `myntos-tilbakemelding` | Bug reports, improvements and wishes to Myntos itself, anonymous and needing no key. Last, because it is about Myntos rather than the books |
 
@@ -225,7 +226,7 @@ features in the order a person does.
 | `overview` | `/`, `/frister/`, `/meldinger/` | `myntos-selskap`, `myntos-frister`, `myntos-meldinger` |
 | `payments` | `/kontantstrom/` | `myntos-kontantstrom` |
 | `vouchers` | `/bilag/` | `myntos-bilag` |
-| `reports` | `/regnskap/` | `myntos-regnskap` |
+| `reports` | `/regnskap/`, `/budsjett/` | `myntos-regnskap`, `myntos-budsjett` |
 | `analysis` | `/analyse/` | `myntos-analyse` |
 | `invoices` | `/faktura/`, `/innkommende/`, `/leverandorfaktura/` | `myntos-faktura`, `myntos-innkommende-efaktura`, `myntos-leverandorfaktura` |
 | `customers-and-suppliers` | `/parter/` | `myntos-parter` |
@@ -237,7 +238,7 @@ features in the order a person does.
 | `annual-accounts` | `/aarsregnskap/` | `myntos-aarsregnskap` |
 | `chart-of-accounts` | `/kontoplan/` | `myntos-kontoplan` |
 | `departments` | `/avdelinger/` | `myntos-avdelinger` |
-| `farming` | The «Landbruk» card on `/kontoplan/`, the farm types on `/kontantstrom/`, NIBIO's driftsgrener on `/avdelinger/`, the year-end count on `/buskap/` and `/private-uttak/` | `myntos-landbruk`, `myntos-avdelinger`, `myntos-landbruk-arsoppgjor` |
+| `farming` | The «Landbruk» card on `/kontoplan/`, the farm types on `/kontantstrom/`, NIBIO's driftsgrener on `/avdelinger/`, the year-end count and ENK tax cards on `/buskap/`, `/skattemelding/` and `/private-uttak/` | `myntos-landbruk`, `myntos-avdelinger`, `myntos-landbruk-arsoppgjor` |
 | `saf-t` | `/saft/` | `myntos-saft` |
 | `company-and-access` | `/klienter/`, `/organisasjon/`, `/slett-selskap/`, `/datadeling/` | `myntos-selskap` |
 | `ai` | `/ki/`, `/godkjenning/`, the KI part of `/organisasjon/` and «Integrasjoner» there, the «KI-nivå» under every KI box | `myntos-ki`, `myntos-godkjenning`, `myntos-connect`, `myntos-integrasjon` |

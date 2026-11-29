@@ -736,8 +736,11 @@ its current system, with its accountant checking the books and the year-end.
       anleggsregister and the year's saldoavskrivning (`…/anlegg`, page
       `/anlegg/`, skill `myntos-anlegg`, [anlegg.md](anlegg.md)), husdyrbygg
       6 %, investeringstilskudd and the tax-free ones. Migration `c7a4e2f91b38`
-- [ ] The næringsspesifikasjon with the jordbrukskonto and tømmerkonto cards
-      (FEATURES 2); it reads the saldi from `anlegg.saldo.specification`
+- [x] The næringsspesifikasjon with the jordbrukskonto (§ 14-82), tømmerkonto
+      (§ 14-81) and jordbruksfradrag (§ 8-1 + spouse split) cards (FEATURES 2,
+      2026-11-29): `domain/arsoppgjor/skattekort.py`, `…/landbruk/skattekort`,
+      `/buskap/#skattekort` + `/skattemelding/`, XSD-validated for 2025/2026.
+      Migration `d8f3a1c57e24`
 - [ ] The decision on Landbrukets Dataflyt (about 325 000 kr a year;
       [integrations/landbrukets-dataflyt.md](integrations/landbrukets-dataflyt.md))
 - [ ] Bank import: split a bank line straight into a composite entry, rather

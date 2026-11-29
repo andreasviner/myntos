@@ -4161,6 +4161,23 @@ export interface SkattemeldingFiling {
   documents: { data_type: string; filename: string; content_type: string; byte_size: number }[];
 }
 
+export interface LandbrukSkattekortSummary {
+  saved: boolean;
+  driftsenhet: string;
+  kommunenummer: string | null;
+  jordbrukskonto_aktiv: boolean;
+  jordbruk_utgaaende_saldo: string;
+  jordbruk_skattemessig_effekt: string;
+  toemmerkonto_aktiv: boolean;
+  toemmer_utgaaende_saldo: string;
+  toemmer_skattemessig_effekt: string;
+  jordbruksfradrag_vilkaar_oppfylt: boolean;
+  jordbruksfradrag_totalt: string;
+  jordbruksfradrag_innehaver: string;
+  jordbruksfradrag_ektefelle: string;
+  ektefelle_andel_prosent: string;
+}
+
 export interface SkattemeldingYear {
   company_id: number;
   year: number;
@@ -4207,7 +4224,9 @@ export interface SkattemeldingYear {
   kommunenummer_forslag?: string | null;
   naeringsbeskrivelse_forslag?: string | null;
   antall_maaneder_forslag?: number | null;
+  andel_innehaver_forslag?: string | null;
   personinntekt?: SkattemeldingPersoninntekt | null;
+  landbruk_skattekort?: LandbrukSkattekortSummary | null;
 }
 
 /** The year as the books have it now, or last year when `year` is left out. */
@@ -8558,3 +8577,280 @@ export interface AltinnDelegatedClient {
 
 export const listAltinnClients = (): Promise<AltinnDelegatedClient[]> =>
   request<AltinnDelegatedClient[]>('/api/v1/skatt/altinn/klienter');
+
+// --- Landbruk ENK tax cards (jordbrukskonto, tømmerkonto, jordbruksfradrag) ---------
+
+export interface JordbrukskontoState {
+  aktiv: boolean;
+  inngaaende_saldo: string;
+  overfoert_fra_drift: string;
+  grunnlag: string;
+  lovfestet_sats: string;
+  min_sats: string;
+  max_sats: string;
+  valgt_sats: string;
+  inntektsfoering: string;
+  fradragsfoering: string;
+  utgaaende_saldo: string;
+  skattemessig_effekt: string;
+}
+
+export interface ToemmerkontoState {
+  aktiv: boolean;
+  inngaaende_saldo: string;
+  overfoert_fra_skogbruk: string;
+  grunnlag: string;
+  lovfestet_sats: string;
+  min_sats: string;
+  max_sats: string;
+  valgt_sats: string;
+  inntektsfoering: string;
+  fradragsfoering: string;
+  utgaaende_saldo: string;
+  skattemessig_effekt: string;
+}
+
+export interface JordbruksfradragRates {
+  year: number;
+  bunnfradrag: string;
+  tilleggssats_prosent: string;
+  maksimalt_fradrag: string;
+  kilde: string;
+}
+
+export interface JordbruksfradragState {
+  vilkaar_oppfylt: boolean;
+  grunnlag_fra_regnskap: string;
+  grunnlag_overstyrt: string | null;
+  grunnlag: string;
+  grunnlag_kilde: string;
+  satser: JordbruksfradragRates;
+  satser_publisert: boolean;
+  totalt_fradrag: string;
+  ektefelle_andel_prosent: string;
+  innehaver_andel_prosent: string;
+  innehaver_fradrag: string;
+  ektefelle_fradrag: string;
+}
+
+export interface FarmTaxCardState {
+  company_id: number;
+  year: number;
+  allowed: boolean;
+  refusal: string | null;
+  saved: boolean;
+  driftsenhet: string;
+  kommunenummer: string | null;
+  regnskapsresultat: string;
+  jordbrukskonto: JordbrukskontoState;
+  toemmerkonto: ToemmerkontoState;
+  jordbruksfradrag: JordbruksfradragState;
+  updated_at: string | null;
+}
+
+export interface FarmTaxCardUpdatePayload {
+  aar: number;
+  driftsenhet?: string | null;
+  kommunenummer?: string | null;
+  jordbrukskonto_aktiv: boolean;
+  jordbruk_inngaaende_saldo: string;
+  jordbruk_overfoert_fra_drift: string;
+  jordbruk_sats?: string | null;
+  toemmerkonto_aktiv: boolean;
+  toemmer_inngaaende_saldo: string;
+  toemmer_overfoert_fra_skogbruk: string;
+  toemmer_sats?: string | null;
+  jordbruksfradrag_vilkaar_oppfylt: boolean;
+  jordbruksfradrag_grunnlag_overstyrt?: string | null;
+  ektefelle_andel_prosent: string;
+}
+
+export const getFarmTaxCard = (companyId: number, year: number): Promise<FarmTaxCardState> =>
+  request<FarmTaxCardState>(`/api/v1/companies/${companyId}/landbruk/skattekort?aar=${year}`);
+
+export const updateFarmTaxCard = (
+  companyId: number,
+  payload: FarmTaxCardUpdatePayload,
+): Promise<FarmTaxCardState> =>
+  json<FarmTaxCardState>(`/api/v1/companies/${companyId}/landbruk/skattekort`, 'PUT', payload);
+
+// --- Budgets and budget vs. actual (budsjett) ---------------------------------------
+
+export interface EligibleBudgetAccount {
+  account_number: string;
+  description: string;
+  side: 'inntekt' | 'kostnad';
+  group_key: string;
+  group_label: string;
+  is_active: boolean;
+}
+
+export interface BudgetGroupMeta {
+  key: string;
+  label: string;
+  side: 'inntekt' | 'kostnad';
+}
+
+export interface BudgetSummary {
+  year: number;
+  name: string;
+  notes: string | null;
+  inntekter: string;
+  kostnader: string;
+  resultat: string;
+  account_count: number;
+  updated_at: string;
+}
+
+export interface BudgetListResponse {
+  company_id: number;
+  current_year: number;
+  budgets: BudgetSummary[];
+  groups: BudgetGroupMeta[];
+  accounts: EligibleBudgetAccount[];
+}
+
+export interface BudgetRow {
+  account_number: string;
+  description: string;
+  side: 'inntekt' | 'kostnad';
+  group_key: string;
+  group_label: string;
+  maneder: string[];
+  arsbelop: string;
+}
+
+export interface BudgetResponse {
+  company_id: number;
+  year: number;
+  name: string;
+  notes: string | null;
+  created_at: string;
+  updated_at: string;
+  rows: BudgetRow[];
+  monthly_inntekter: string[];
+  monthly_kostnader: string[];
+  monthly_resultat: string[];
+  total_inntekter: string;
+  total_kostnader: string;
+  total_resultat: string;
+  accounts: EligibleBudgetAccount[];
+}
+
+export interface BudgetLinePayload {
+  account_number?: string | null;
+  gruppe?: string | null;
+  maneder?: Record<number, string> | null;
+  arsbelop?: string | null;
+}
+
+export interface UpsertBudgetPayload {
+  name?: string | null;
+  notes?: string | null;
+  lines: BudgetLinePayload[];
+}
+
+export interface CopyPriorYearPayload {
+  justering_prosent?: string;
+  name?: string | null;
+  notes?: string | null;
+}
+
+export interface VarianceFigure {
+  budsjett: string;
+  regnskap: string;
+  avvik_kr: string;
+  avvik_prosent: string | null;
+  gunstig: boolean;
+}
+
+export interface VarianceTotals {
+  inntekter: VarianceFigure;
+  kostnader: VarianceFigure;
+  resultat: VarianceFigure;
+}
+
+export interface MonthlyVariance {
+  maned: number;
+  label: string;
+  inntekter: VarianceFigure;
+  kostnader: VarianceFigure;
+  resultat: VarianceFigure;
+}
+
+export interface AccountVariance {
+  account_number: string;
+  description: string;
+  side: 'inntekt' | 'kostnad';
+  group_key: string;
+  hittil: VarianceFigure;
+  ar: VarianceFigure;
+  maneder: VarianceFigure[];
+}
+
+export interface GroupVariance {
+  key: string;
+  label: string;
+  side: 'inntekt' | 'kostnad';
+  hittil: VarianceFigure;
+  ar: VarianceFigure;
+  maneder: VarianceFigure[];
+  kontoer: AccountVariance[];
+}
+
+export interface BudgetComparisonResponse {
+  company_id: number;
+  year: number;
+  name: string;
+  notes: string | null;
+  tom_maned: number;
+  hittil: VarianceTotals;
+  ar: VarianceTotals;
+  maneder: MonthlyVariance[];
+  grupper: GroupVariance[];
+  diagrammer: Chart[];
+}
+
+export const listBudgets = (companyId: number): Promise<BudgetListResponse> =>
+  request<BudgetListResponse>(`/api/v1/companies/${companyId}/budsjett`);
+
+export const getBudget = (companyId: number, year: number): Promise<BudgetResponse> =>
+  request<BudgetResponse>(`/api/v1/companies/${companyId}/budsjett/${year}`);
+
+export const upsertBudget = (
+  companyId: number,
+  year: number,
+  payload: UpsertBudgetPayload,
+): Promise<BudgetResponse> =>
+  json<BudgetResponse>(`/api/v1/companies/${companyId}/budsjett/${year}`, 'PUT', payload);
+
+export const copyBudgetFromPriorYear = (
+  companyId: number,
+  year: number,
+  payload: CopyPriorYearPayload = {},
+): Promise<BudgetResponse> =>
+  json<BudgetResponse>(
+    `/api/v1/companies/${companyId}/budsjett/${year}/kopier-fra-i-fjor`,
+    'POST',
+    payload,
+  );
+
+export const getBudgetComparison = (
+  companyId: number,
+  year: number,
+  throughMonth?: number,
+): Promise<BudgetComparisonResponse> => {
+  const query = throughMonth !== undefined ? `?tom_maned=${throughMonth}` : '';
+  return request<BudgetComparisonResponse>(
+    `/api/v1/companies/${companyId}/budsjett/${year}/avvik${query}`,
+  );
+};
+
+export const deleteBudget = (companyId: number, year: number): Promise<void> =>
+  request<void>(`/api/v1/companies/${companyId}/budsjett/${year}`, { method: 'DELETE' });
+
+export const budgetCsvUrl = (companyId: number, year: number, throughMonth?: number): string =>
+  `${API_BASE_URL}/api/v1/companies/${companyId}/budsjett/${year}/csv${throughMonth !== undefined ? `?tom_maned=${throughMonth}` : ''}`;
+
+export const budgetPdfUrl = (companyId: number, year: number, throughMonth?: number): string =>
+  `${API_BASE_URL}/api/v1/companies/${companyId}/budsjett/${year}/pdf${throughMonth !== undefined ? `?tom_maned=${throughMonth}` : ''}`;

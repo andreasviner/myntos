@@ -93,6 +93,7 @@ from myntos.domain.arsoppgjor.errors import (
     FarmListConflictError,
     FarmListInvalidError,
     FinancialYearNotFoundError,
+    InvalidFarmTaxCardError,
     InvalidOpeningBalanceError,
     InvalidSaldobalanseError,
     InvalidWindingUpDateError,
@@ -121,6 +122,11 @@ from myntos.domain.bilag.errors import (
     DocumentTooLargeError,
     ReadingNotFoundError,
     UnsupportedDocumentError,
+)
+from myntos.domain.budsjett.errors import (
+    BudgetNotFoundError,
+    InvalidBudgetError,
+    NoPriorYearDataError,
 )
 from myntos.domain.faktura.errors import (
     AlreadyCreditedError,
@@ -753,6 +759,11 @@ _STATUS_BY_ERROR: dict[type[Exception], int] = {
     # these, so the code says which list (count_exists, no_uttak, …).
     FarmListConflictError: status.HTTP_409_CONFLICT,
     FarmListInvalidError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    InvalidFarmTaxCardError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    # --- Budsjett ---
+    BudgetNotFoundError: status.HTTP_404_NOT_FOUND,
+    InvalidBudgetError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    NoPriorYearDataError: status.HTTP_409_CONFLICT,
     # --- Anleggsregister og avskrivning ---
     # 404 like every sub-resource: another company's asset does not exist.
     FixedAssetNotFoundError: status.HTTP_404_NOT_FOUND,
