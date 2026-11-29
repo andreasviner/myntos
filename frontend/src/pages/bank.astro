@@ -398,6 +398,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         return `${which} Den er betalt fra før. Er det denne innbetalingen, bekrefter du bilaget den ble ført på.`;
       case 'kreditert':
         return `${which} Den er kreditert, så kunden skylder ingenting på den.`;
+      case 'tapsfort':
+        return `${which} Den er tapsført som tap på fordring. Reverser tapsføringen dersom kunden likevel har betalt.`;
     }
   }
 

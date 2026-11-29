@@ -32,6 +32,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -174,6 +175,57 @@ def _a_document(client: TestClient, company_id: int) -> tuple[int, Callable[[], 
         assert owner.status_code == 200, owner.text
 
     return document_id, readable
+
+
+def _a_reminder(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """An issued payment reminder PDF on an overdue consumer invoice under this company."""
+    today = utc_now().date()
+    draft = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/faktura",
+        json={
+            "buyer_name": "Privatkunde",
+            "buyer_is_business": False,
+            "buyer_address_line": "Storgata 1",
+            "buyer_postal_code": "0155",
+            "buyer_city": "Oslo",
+            "delivery_date": today.isoformat(),
+            "delivery_place": "Oslo",
+            "due_date": (today - timedelta(days=5)).isoformat(),
+            "lines": [
+                {
+                    "description": "Rådgivning",
+                    "quantity": "1",
+                    "unit_price": "1000.00",
+                    "tax_code": "3",
+                }
+            ],
+        },
+    )
+    assert draft.status_code == 201, draft.text
+    document_id = int(draft.json()["id"])
+
+    issued = write(client, "POST", f"/api/v1/companies/{company_id}/faktura/{document_id}/utsted")
+    assert issued.status_code == 201, issued.text
+
+    reminded = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/faktura/{document_id}/purringer",
+        json={"kind": "betalingspaminnelse", "sent_date": today.isoformat()},
+    )
+    assert reminded.status_code == 201, reminded.text
+    reminder_id = int(reminded.json()["id"])
+
+    def readable() -> None:
+        owner = client.get(
+            f"/api/v1/companies/{company_id}/faktura/{document_id}/purringer/{reminder_id}/pdf"
+        )
+        assert owner.status_code == 200, owner.text
+        assert owner.content.startswith(b"%PDF-")
+
+    return reminder_id, readable
 
 
 def _a_voucher(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
@@ -1060,6 +1112,8 @@ FACTORIES: dict[str, Callable[[TestClient, int], tuple[int | str, Callable[[], N
     "supplier_invoice_id": _a_supplier_invoice,
     # An accrual schedule (periodiseringsplan) belonging to the other client.
     "schedule_id": _an_accrual_schedule,
+    # An archived payment reminder / inkassovarsel PDF belonging to the other client.
+    "reminder_id": _a_reminder,
 }
 
 # Two kinds of filing are both ``{filing_id}``: the MVA-melding's and the
@@ -1213,6 +1267,17 @@ REQUESTS: dict[tuple[str, str], dict[str, Any]] = {
     # before the refusal of a draft, and the lookup is what is being tested.
     ("POST", f"{_COMPANIES}/faktura/{{document_id}}/innbetalinger"): {
         "json": {"paid_on": f"{THIS_YEAR}-01-02", "amount": "100.00"}
+    },
+    ("GET", f"{_COMPANIES}/faktura/{{document_id}}/purringer"): {},
+    ("POST", f"{_COMPANIES}/faktura/{{document_id}}/purringer/forhandsvis"): {
+        "json": {"kind": "betalingspaminnelse"}
+    },
+    ("POST", f"{_COMPANIES}/faktura/{{document_id}}/purringer"): {
+        "json": {"kind": "betalingspaminnelse"}
+    },
+    ("GET", f"{_COMPANIES}/faktura/{{document_id}}/purringer/{{reminder_id}}/pdf"): {},
+    ("POST", f"{_COMPANIES}/faktura/{{document_id}}/tapsfor"): {
+        "json": {"reclaim_vat": True, "reason": "Konkurs"}
     },
     ("PATCH", f"{_COMPANIES}/parties/{{party_pk}}"): {"json": _PARTY_BODY},
     ("PATCH", f"{_COMPANIES}/bankkontoer/{{bank_account_id}}"): {"json": _BANK_ACCOUNT_BODY},

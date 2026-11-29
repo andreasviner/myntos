@@ -514,6 +514,144 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       </div>
     </div>
 
+    {/* Purring, inkassovarsel og lovbestemt forsinkelsesrente. Alle lovregler
+        (14 dager etter forfall, maks 1/20 av inkassosatsen, maks to
+        gebyrbelagte varsler, minst 14 dagers betalingsfrist og obligatorisk
+        inkassovarseltekst etter inkassoloven § 9) beregnes og håndheves på
+        serveren, slik at forhåndsvisningen alltid stemmer med det som lagres. */}
+    <div class="card" id="reminder-card" hidden>
+      <h2 class="card-title" id="reminder-title">Purring og inkassovarsel</h2>
+      <p class="status" id="reminder-status" hidden></p>
+      <dl class="summary" id="reminder-summary"></dl>
+
+      <div id="reminder-history" hidden>
+        <h3 class="findings-title">Sendte purringer og varsler</h3>
+        <ul class="payments" id="reminder-list"></ul>
+      </div>
+
+      <form id="reminder-form" novalidate hidden>
+        <div class="field-row">
+          <label class="field">
+            <span>Type varsel</span>
+            <select name="kind" id="reminder-kind">
+              <option value="betalingspaminnelse">Betalingspåminnelse (uten gebyr)</option>
+              <option value="purring">Purring (med purregebyr)</option>
+              <option value="inkassovarsel">Inkassovarsel (inkassoloven § 9)</option>
+            </select>
+            <span class="field-hint" id="reminder-kind-hint"></span>
+          </label>
+          <label class="field">
+            <span>Purredato</span>
+            <input type="date" name="sent_date" id="reminder-sent-date" required />
+          </label>
+          <label class="field">
+            <span>Ny forfallsdato</span>
+            <input type="date" name="new_due_date" id="reminder-due-date" required />
+          </label>
+        </div>
+
+        <div class="field-row">
+          <label class="field">
+            <span>Purregebyr (kr)</span>
+            <input
+              type="text"
+              name="fee_amount"
+              id="reminder-fee"
+              inputmode="decimal"
+              autocomplete="off"
+            />
+            <span class="field-hint" id="reminder-fee-hint"></span>
+          </label>
+          <div class="field">
+            <label class="check reminder-check">
+              <input type="checkbox" name="include_interest" id="reminder-interest" />
+              <span>Beregn forsinkelsesrente</span>
+            </label>
+            <span class="field-hint" id="reminder-interest-hint"></span>
+          </div>
+        </div>
+
+        <label class="field">
+          <span>Merknad på purringen (valgfritt)</span>
+          <input type="text" name="note" id="reminder-note" maxlength="500" />
+        </label>
+
+        <div class="reminder-preview" id="reminder-preview-box" hidden>
+          <h3 class="findings-title">Forhåndsvisning av purring</h3>
+          <dl class="summary" id="reminder-preview-summary"></dl>
+          <p class="card-hint" id="reminder-posting-note"></p>
+          <p class="notice" id="reminder-statutory-notice" hidden></p>
+          <ul class="violations" id="reminder-warnings" hidden></ul>
+          <p class="status" id="reminder-blocked" data-tone="error" hidden></p>
+        </div>
+
+        <div class="form-actions">
+          <button class="btn btn-primary" type="submit" id="reminder-submit">
+            Opprett purring og lag PDF
+          </button>
+          <button class="btn btn-ghost" type="button" data-reminder-close>Lukk</button>
+        </div>
+      </form>
+
+      <div class="form-actions" id="reminder-closed" hidden>
+        <button class="btn btn-ghost" type="button" data-reminder-close>Lukk</button>
+      </div>
+    </div>
+
+    {/* Tapsføring av ubetalt kundefordring (tap på fordring, konto 7830).
+        Lukker konto 1500 mot 7830 og tilbakefører eventuell mva direkte på
+        konto 2710 med spesifikasjon tapPåKrav (mval. § 4-7), slik at mva
+        kommer med i mva-meldingen uten dobbeltføring under Mva-justeringer. */}
+    <div class="card" id="writeoff-card" hidden>
+      <h2 class="card-title" id="writeoff-title">Tapsfør fordring</h2>
+      <p class="status" id="writeoff-status" hidden></p>
+      <dl class="summary" id="writeoff-summary"></dl>
+
+      <form id="writeoff-form" novalidate>
+        <p class="card-hint">
+          Tapsføring bokfører gjenstående utestående beløp til konto 7830 (Tap på fordringer) og
+          lukker kundefordringen på konto 1500. Hvis selskapet er mva-registrert og du velger å
+          kreve tilbake mva, føres dette automatisk som «tap på krav» (mval. § 4-7) på konto 2710.
+          Ikke før samme faktura på nytt under Mva-justeringer.
+        </p>
+        <div class="field-row">
+          <label class="field">
+            <span>Tapsføringsdato</span>
+            <input type="date" name="written_off_on" id="writeoff-date" required />
+          </label>
+          <div class="field">
+            <label class="check reminder-check">
+              <input type="checkbox" name="reclaim_vat" id="writeoff-reclaim-vat" checked />
+              <span>Krev tilbake mva (tap på krav, mval. § 4-7)</span>
+            </label>
+            <span class="field-hint" id="writeoff-vat-hint"></span>
+          </div>
+        </div>
+        <label class="field">
+          <span>Begrunnelse (valgfritt)</span>
+          <input
+            type="text"
+            name="reason"
+            id="writeoff-reason"
+            maxlength="1000"
+            placeholder="For eksempel: Kunden er slått konkurs, kravet anses endelig tapt"
+          />
+          <span class="field-hint">
+            Lagres som bilagsbegrunnelse etter bokføringsforskriften § 5-12.
+          </span>
+        </label>
+        <div class="form-actions">
+          <button class="btn btn-primary" type="submit" id="writeoff-submit">Tapsfør fordring</button>
+          <button class="btn btn-ghost" type="button" data-writeoff-close>Avbryt</button>
+        </div>
+      </form>
+
+      <div class="form-actions" id="writeoff-done" hidden>
+        <a class="btn btn-ghost" href="/bilag/">Se bilaget i regnskapet</a>
+        <button class="btn btn-ghost" type="button" data-writeoff-close>Lukk</button>
+      </div>
+    </div>
+
     <div class="card">
       <h2 class="card-title">Fakturaer</h2>
       <div class="table-scroll">
@@ -1028,14 +1166,23 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     font-size: 0.92rem;
   }
   #review-summary :global(dt),
-  #payment-summary :global(dt) {
+  #payment-summary :global(dt),
+  #reminder-summary :global(dt),
+  #reminder-preview-summary :global(dt),
+  #writeoff-summary :global(dt) {
     color: var(--muted);
   }
   #review-summary :global(dd),
-  #payment-summary :global(dd) {
+  #payment-summary :global(dd),
+  #reminder-summary :global(dd),
+  #reminder-preview-summary :global(dd),
+  #writeoff-summary :global(dd) {
     margin: 0;
   }
-  #payment-summary :global(dd.grand) {
+  #payment-summary :global(dd.grand),
+  #reminder-summary :global(dd.grand),
+  #reminder-preview-summary :global(dd.grand),
+  #writeoff-summary :global(dd.grand) {
     font-weight: 700;
   }
   .payments {
@@ -1043,7 +1190,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     margin: 0 0 1.1rem;
     padding: 0;
   }
-  #payment-list :global(li) {
+  #payment-list :global(li),
+  #reminder-list :global(li) {
     display: flex;
     flex-wrap: wrap;
     gap: 0.25rem 0.8rem;
@@ -1053,7 +1201,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     margin-bottom: 0.5rem;
     font-size: 0.9rem;
   }
-  #payment-list :global(.amount) {
+  #payment-list :global(.amount),
+  #reminder-list :global(.amount) {
     font-weight: 600;
     font-variant-numeric: tabular-nums;
   }
@@ -1062,9 +1211,26 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     font-weight: 600;
   }
   #review-summary :global(dd[data-tone='warn']),
-  #payment-summary :global(dd[data-tone='warn']) {
+  #payment-summary :global(dd[data-tone='warn']),
+  #reminder-summary :global(dd[data-tone='warn']),
+  #reminder-preview-summary :global(dd[data-tone='warn']),
+  #writeoff-summary :global(dd[data-tone='warn']) {
     color: #c0392b;
     font-weight: 600;
+  }
+  .reminder-check {
+    margin-top: 1.55rem;
+  }
+  .reminder-preview {
+    border-top: 1px solid var(--border);
+    padding-top: 0.9rem;
+    margin: 0.9rem 0 1rem;
+  }
+  #reminder-warnings :global(li) {
+    border-left: 3px solid #d68910;
+    padding: 0.4rem 0 0.4rem 0.7rem;
+    margin-bottom: 0.5rem;
+    font-size: 0.88rem;
   }
   #review-summary :global(dd.grand) {
     font-weight: 700;
@@ -1134,6 +1300,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     ApiError,
     checkFaktura,
     createFaktura,
+    createInvoiceReminder,
     createParty,
     creditFaktura,
     deleteFaktura,
@@ -1144,6 +1311,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     fetchFakturaPdf,
     getFakturaCatalogue,
     getForsendelse,
+    getInvoiceReminders,
     getNextFakturaNumber,
     getPeppol,
     getPeppolRecipient,
@@ -1151,11 +1319,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     listFaktura,
     listParties,
     lookupUnit,
+    previewInvoiceReminder,
     registerInvoicePayment,
     registerPeppol,
+    reminderPdfUrl,
     reverseCashFlow,
     sendFaktura,
     updateFaktura,
+    writeOffInvoice,
     type Company,
     type EhfSending,
     type Faktura,
@@ -1164,6 +1335,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type Party,
     type PaymentState,
     type PeppolStanding,
+    type ReminderKind,
+    type ReminderOverview,
+    type ReminderPreviewResponse,
     type SalesTaxOption,
     type RegisteredUnit,
     type Violation,
@@ -1196,6 +1370,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type Delivery,
   } from '../lib/peppol';
   import { standing } from '../lib/register';
+  import {
+    canOfferWriteOff,
+    defaultReminderKind,
+    formatRatePercent,
+    reminderKindHint,
+    reminderKindLabel,
+    reminderRowActionLabel,
+    reminderSubmitLabel,
+    summarizeReminderPosting,
+  } from '../lib/purring';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
 
   const pageStatus = el<HTMLParagraphElement>('#page-status');
@@ -2514,11 +2698,19 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         // fortsatt kunne ses, og en innbetaling ført feil, reverseres derfra.
         actions.append(button('Innbetalinger', () => openPayment(item)));
       }
+      const reminderLabel = reminderRowActionLabel(item);
+      if (reminderLabel !== null) {
+        actions.append(button(reminderLabel, () => void openReminder(item)));
+      }
+      if (mayWrite && canOfferWriteOff(item)) {
+        actions.append(button('Tapsfør fordring', () => openWriteOff(item)));
+      }
       if (
         mayWrite &&
         item.status === 'utstedt' &&
         item.document_type === 'faktura' &&
-        item.credited_by_document_id === null
+        item.credited_by_document_id === null &&
+        item.payment_state !== 'tapsfort'
       ) {
         actions.append(button('Krediter', () => void credit(item)));
       }
@@ -2567,6 +2759,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       delvis_betalt: 'Delvis betalt',
       betalt: 'Betalt',
       kreditert: 'Kreditert',
+      tapsfort: 'Tapsført',
     };
     if (!overdue) return labels[state];
     return state === 'ubetalt' ? 'Forfalt' : `${labels[state]}, forfalt`;
@@ -2694,6 +2887,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   let paying: Faktura | null = null;
 
   function openPayment(item: Faktura): void {
+    closeReminder();
+    closeWriteOff();
     paying = item;
     show(paymentStatus, false);
     renderPayment(item);
@@ -2870,6 +3065,464 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   });
   for (const close of document.querySelectorAll<HTMLButtonElement>('[data-payment-close]')) {
     close.addEventListener('click', closePayment);
+  }
+
+  // --- Purring, inkassovarsel og forsinkelsesrente ---------------------------------
+
+  const reminderCard = el<HTMLDivElement>('#reminder-card');
+  const reminderForm = el<HTMLFormElement>('#reminder-form');
+  const reminderStatus = el<HTMLParagraphElement>('#reminder-status');
+  const reminderKindSelect = el<HTMLSelectElement>('#reminder-kind');
+  const reminderSentInput = el<HTMLInputElement>('#reminder-sent-date');
+  const reminderDueInput = el<HTMLInputElement>('#reminder-due-date');
+  const reminderFeeInput = el<HTMLInputElement>('#reminder-fee');
+  const reminderInterestInput = el<HTMLInputElement>('#reminder-interest');
+  const reminderNoteInput = el<HTMLInputElement>('#reminder-note');
+  const reminderSubmit = el<HTMLButtonElement>('#reminder-submit');
+
+  /** Fakturaen som er åpen i purringskortet. */
+  let reminding: Faktura | null = null;
+  let reminderOverview: ReminderOverview | null = null;
+  let reminderPreviewSeq = 0;
+
+  function fillDefinitionList(
+    box: HTMLDListElement,
+    rows: [string, string, 'grand' | 'warn' | null][],
+  ): void {
+    box.replaceChildren();
+    for (const [label, value, tone] of rows) {
+      const dt = document.createElement('dt');
+      dt.textContent = label;
+      const dd = document.createElement('dd');
+      dd.textContent = value;
+      if (tone === 'grand') dd.className = 'grand';
+      if (tone === 'warn') dd.dataset.tone = 'warn';
+      box.append(dt, dd);
+    }
+  }
+
+  function closeReminder(): void {
+    reminding = null;
+    reminderOverview = null;
+    show(reminderCard, false);
+  }
+
+  async function openReminder(item: Faktura): Promise<void> {
+    closePayment();
+    closeWriteOff();
+    reminding = item;
+    el('#reminder-title').textContent =
+      `Purring og inkassovarsel for faktura ${item.document_number ?? ''} til ${item.buyer_name}`;
+    setStatus(reminderStatus, 'Henter purringsstatus …', 'ok');
+    show(reminderForm, false);
+    show(el('#reminder-closed'), true);
+    show(el('#reminder-history'), false);
+    show(el('#reminder-preview-box'), false);
+    show(reminderCard, true);
+    reminderCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+
+    try {
+      const overview = await getInvoiceReminders(company.id, item.id);
+      if (reminding?.id !== item.id) return;
+      reminderOverview = overview;
+      setStatus(reminderStatus, '');
+      renderReminderOverview(overview, true);
+    } catch (error: unknown) {
+      setStatus(
+        reminderStatus,
+        error instanceof ApiError ? error.message : 'Vi fikk ikke hentet purringer for fakturaen.',
+      );
+    }
+  }
+
+  function renderReminderOverview(overview: ReminderOverview, resetInputs: boolean): void {
+    const elig = overview.eligibility;
+    const summaryRows: [string, string, 'grand' | 'warn' | null][] = [
+      ['Opprinnelig beløp', kroner(elig.invoice_total), null],
+      ['Betalt', kroner(elig.paid), null],
+    ];
+    if (/[1-9]/.test(elig.reminder_charges)) {
+      summaryRows.push(['Tidligere gebyr/renter', kroner(elig.reminder_charges), null]);
+    }
+    if (/[1-9]/.test(elig.written_off)) {
+      summaryRows.push(['Tapsført', kroner(elig.written_off), null]);
+    }
+    summaryRows.push(
+      ['Gjenstående hovedstol', kroner(elig.remaining_principal), null],
+      ['Totalt utestående', kroner(elig.outstanding), elig.days_overdue > 0 ? 'warn' : 'grand'],
+      ['Forfallsdato', elig.due_date === null ? '-' : isoDate(elig.due_date), null],
+      [
+        'Dager over forfall',
+        elig.days_overdue > 0 ? `${elig.days_overdue} dager` : 'Ikke forfalt',
+        elig.days_overdue > 0 ? 'warn' : null,
+      ],
+      [
+        'Maks purregebyr i dag',
+        elig.fee_allowed ? `${kroner(elig.max_legal_fee)} (1/20 av inkassosats ${kroner(elig.inkassosats)})` : '0,00 kr',
+        null,
+      ],
+      [
+        'Lovbestemt forsinkelsesrente',
+        `${formatRatePercent(elig.statutory_interest_rate)} p.a.`,
+        null,
+      ],
+    );
+    if (elig.write_off_voucher_no !== null && elig.write_off_date !== null) {
+      summaryRows.push([
+        'Tapsføring',
+        `Bilag ${elig.write_off_voucher_no} (${isoDate(elig.write_off_date)})`,
+        null,
+      ]);
+    }
+    fillDefinitionList(el<HTMLDListElement>('#reminder-summary'), summaryRows);
+
+    const list = el<HTMLUListElement>('#reminder-list');
+    list.replaceChildren();
+    for (const rem of overview.reminders) {
+      const li = document.createElement('li');
+      const kindSpan = document.createElement('span');
+      kindSpan.className = 'amount';
+      kindSpan.textContent = `${reminderKindLabel(rem.kind)} nr. ${rem.sequence_no}`;
+      const details: string[] = [
+        `sendt ${isoDate(rem.sent_date)}`,
+        `ny frist ${isoDate(rem.new_due_date)}`,
+        `totalt ${kroner(rem.total_amount)}`,
+      ];
+      if (/[1-9]/.test(rem.fee_amount)) {
+        details.push(`gebyr ${kroner(rem.fee_amount)}`);
+      }
+      if (/[1-9]/.test(rem.interest_amount)) {
+        details.push(`rente ${kroner(rem.interest_amount)}`);
+      }
+      if (rem.voucher_no !== null) {
+        details.push(rem.voucher_reversed ? `bilag ${rem.voucher_no} (reversert)` : `bilag ${rem.voucher_no}`);
+      }
+      li.append(
+        kindSpan,
+        details.join(', '),
+        link('Last ned PDF', reminderPdfUrl(company.id, overview.document_id, rem.id)),
+      );
+      list.append(li);
+    }
+    show(el('#reminder-history'), overview.reminders.length > 0);
+
+    const editable = mayWrite && elig.can_remind;
+    show(reminderForm, editable);
+    show(el('#reminder-closed'), !editable);
+
+    if (!editable) {
+      if (elig.reason_not_eligible !== null) {
+        setStatus(reminderStatus, elig.reason_not_eligible, 'ok');
+      }
+      return;
+    }
+
+    if (resetInputs) {
+      const today = todayIso();
+      reminderSentInput.value = today;
+      reminderSentInput.max = today;
+      reminderKindSelect.value = defaultReminderKind(elig);
+      reminderInterestInput.checked = false;
+      reminderNoteInput.value = '';
+      reminderDueInput.value = '';
+      reminderFeeInput.value = '';
+    }
+    updateReminderKindHints();
+    void refreshReminderPreview(true);
+  }
+
+  function selectedReminderKind(): ReminderKind {
+    const raw = reminderKindSelect.value;
+    if (raw === 'purring' || raw === 'inkassovarsel') return raw;
+    return 'betalingspaminnelse';
+  }
+
+  function updateReminderKindHints(): void {
+    const kind = selectedReminderKind();
+    el('#reminder-kind-hint').textContent = reminderKindHint(kind);
+    reminderSubmit.textContent = reminderSubmitLabel(kind);
+    const isInformal = kind === 'betalingspaminnelse';
+    reminderFeeInput.disabled = isInformal;
+    if (isInformal) {
+      reminderFeeInput.value = '0.00';
+      el('#reminder-fee-hint').textContent = 'Betalingspåminnelse har alltid 0,00 kr i purregebyr.';
+    }
+  }
+
+  async function refreshReminderPreview(syncDefaults: boolean): Promise<void> {
+    if (reminding === null) return;
+    const seq = ++reminderPreviewSeq;
+    const kind = selectedReminderKind();
+    const sentDate = reminderSentInput.value || todayIso();
+
+    let feeAmount: string | null = null;
+    if (kind === 'betalingspaminnelse') {
+      feeAmount = '0.00';
+    } else if (!syncDefaults) {
+      const typed = reminderFeeInput.value.trim();
+      if (typed !== '') {
+        const parsed = normaliseAmount(typed);
+        if (parsed === null || parsed.startsWith('-')) {
+          setStatus(el('#reminder-blocked'), 'Purregebyret må være et beløp på 0,00 eller mer.');
+          reminderSubmit.disabled = true;
+          return;
+        }
+        feeAmount = parsed;
+      }
+    }
+
+    const newDueDate = !syncDefaults && reminderDueInput.value !== '' ? reminderDueInput.value : null;
+
+    try {
+      const preview = await previewInvoiceReminder(company.id, reminding.id, {
+        kind,
+        sent_date: sentDate,
+        new_due_date: newDueDate,
+        fee_amount: feeAmount,
+        include_interest: reminderInterestInput.checked,
+      });
+      if (seq !== reminderPreviewSeq) return;
+      renderReminderPreview(preview, syncDefaults);
+    } catch (error: unknown) {
+      if (seq !== reminderPreviewSeq) return;
+      show(el('#reminder-preview-box'), true);
+      el<HTMLDListElement>('#reminder-preview-summary').replaceChildren();
+      el('#reminder-posting-note').textContent = '';
+      show(el('#reminder-statutory-notice'), false);
+      show(el('#reminder-warnings'), false);
+      setStatus(
+        el('#reminder-blocked'),
+        error instanceof ApiError ? error.message : 'Forhåndsvisningen feilet.',
+      );
+      reminderSubmit.disabled = true;
+    }
+  }
+
+  function renderReminderPreview(preview: ReminderPreviewResponse, syncDefaults: boolean): void {
+    if (syncDefaults) {
+      reminderDueInput.value = preview.new_due_date;
+      reminderFeeInput.value = preview.fee_amount;
+    }
+    if (preview.kind !== 'betalingspaminnelse') {
+      el('#reminder-fee-hint').textContent =
+        /[1-9]/.test(preview.max_legal_fee)
+          ? `Lovlig maksgrense for denne purringen er ${kroner(preview.max_legal_fee)}.`
+          : 'Purregebyr kan ikke legges på dette varselet (0,00 kr).';
+    }
+    el('#reminder-interest-hint').textContent =
+      preview.interest_days > 0 && reminderInterestInput.checked
+        ? `${preview.interest_days} dager med ${formatRatePercent(preview.interest_rate)} p.a. på hovedstol ${kroner(preview.principal_amount)}.`
+        : reminderOverview !== null
+          ? `Foreslått lovbestemt rente i dag: ${kroner(reminderOverview.eligibility.suggested_interest)} (${formatRatePercent(reminderOverview.eligibility.statutory_interest_rate)} p.a.).`
+          : '';
+
+    const rows: [string, string, 'grand' | 'warn' | null][] = [
+      ['Gjenstående hovedstol', kroner(preview.principal_amount), null],
+      ['Purregebyr (0 % mva)', kroner(preview.fee_amount), null],
+      [
+        'Forsinkelsesrente (0 % mva)',
+        preview.interest_days > 0
+          ? `${kroner(preview.interest_amount)} (${preview.interest_days} dager, ${formatRatePercent(preview.interest_rate)})`
+          : kroner(preview.interest_amount),
+        null,
+      ],
+      ['Ny forfallsdato', isoDate(preview.new_due_date), null],
+      ['Totalt å betale', kroner(preview.total_amount), 'grand'],
+    ];
+    fillDefinitionList(el<HTMLDListElement>('#reminder-preview-summary'), rows);
+    el('#reminder-posting-note').textContent = summarizeReminderPosting(preview);
+
+    const notice = el<HTMLParagraphElement>('#reminder-statutory-notice');
+    notice.textContent =
+      preview.statutory_notice === null
+        ? ''
+        : `Lovpålagt inkassovarseltekst på PDF: «${preview.statutory_notice}»`;
+    show(notice, preview.statutory_notice !== null);
+
+    const warningsList = el<HTMLUListElement>('#reminder-warnings');
+    warningsList.replaceChildren();
+    for (const warning of preview.warnings) {
+      const li = document.createElement('li');
+      li.textContent = warning;
+      warningsList.append(li);
+    }
+    show(warningsList, preview.warnings.length > 0);
+
+    const blocked = el<HTMLParagraphElement>('#reminder-blocked');
+    if (preview.blocking_reason !== null) {
+      setStatus(blocked, preview.blocking_reason);
+    } else {
+      show(blocked, false);
+    }
+    show(el('#reminder-preview-box'), true);
+    reminderSubmit.disabled = !preview.allowed;
+  }
+
+  async function submitReminder(): Promise<void> {
+    if (reminding === null) return;
+    const kind = selectedReminderKind();
+    const sentDate = reminderSentInput.value || todayIso();
+    const newDueDate = reminderDueInput.value || null;
+    let feeAmount: string | null = '0.00';
+    if (kind !== 'betalingspaminnelse') {
+      const typed = reminderFeeInput.value.trim();
+      if (typed !== '') {
+        const parsed = normaliseAmount(typed);
+        if (parsed === null || parsed.startsWith('-')) {
+          setStatus(reminderStatus, 'Purregebyret må være et beløp på 0,00 eller mer.');
+          return;
+        }
+        feeAmount = parsed;
+      } else {
+        feeAmount = null;
+      }
+    }
+    const note = reminderNoteInput.value.trim() || null;
+    reminderSubmit.disabled = true;
+    setStatus(reminderStatus, 'Oppretter purring og arkiverer PDF …', 'ok');
+    try {
+      const created = await createInvoiceReminder(company.id, reminding.id, {
+        kind,
+        sent_date: sentDate,
+        new_due_date: newDueDate,
+        fee_amount: feeAmount,
+        include_interest: reminderInterestInput.checked,
+        note,
+      });
+      const overview = await getInvoiceReminders(company.id, reminding.id);
+      reminderOverview = overview;
+      renderReminderOverview(overview, true);
+      const voucherNote =
+        created.voucher_no !== null ? ` Bilag ${created.voucher_no} er bokført.` : '';
+      setStatus(
+        reminderStatus,
+        `${reminderKindLabel(created.kind)} nr. ${created.sequence_no} er opprettet og PDF er arkivert.${voucherNote}`,
+        'ok',
+      );
+    } catch (error: unknown) {
+      setStatus(
+        reminderStatus,
+        error instanceof ApiError ? error.message : 'Purringen ble ikke opprettet.',
+      );
+      reminderSubmit.disabled = false;
+      return;
+    }
+    await refreshAfterPayment();
+  }
+
+  reminderKindSelect.addEventListener('change', () => {
+    updateReminderKindHints();
+    void refreshReminderPreview(true);
+  });
+  reminderSentInput.addEventListener('change', () => {
+    void refreshReminderPreview(true);
+  });
+  reminderDueInput.addEventListener('change', () => {
+    void refreshReminderPreview(false);
+  });
+  reminderFeeInput.addEventListener('change', () => {
+    void refreshReminderPreview(false);
+  });
+  reminderInterestInput.addEventListener('change', () => {
+    void refreshReminderPreview(false);
+  });
+  reminderForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    void submitReminder();
+  });
+  for (const close of document.querySelectorAll<HTMLButtonElement>('[data-reminder-close]')) {
+    close.addEventListener('click', closeReminder);
+  }
+
+  // --- Tapsføring av ubetalt faktura (tap på fordring, 7830) ------------------------
+
+  const writeOffCard = el<HTMLDivElement>('#writeoff-card');
+  const writeOffForm = el<HTMLFormElement>('#writeoff-form');
+  const writeOffStatus = el<HTMLParagraphElement>('#writeoff-status');
+  const writeOffDateInput = el<HTMLInputElement>('#writeoff-date');
+  const writeOffVatInput = el<HTMLInputElement>('#writeoff-reclaim-vat');
+  const writeOffReasonInput = el<HTMLInputElement>('#writeoff-reason');
+  const writeOffSubmit = el<HTMLButtonElement>('#writeoff-submit');
+
+  let writingOff: Faktura | null = null;
+
+  function closeWriteOff(): void {
+    writingOff = null;
+    show(writeOffCard, false);
+  }
+
+  function openWriteOff(item: Faktura): void {
+    closePayment();
+    closeReminder();
+    writingOff = item;
+    el('#writeoff-title').textContent =
+      `Tapsfør fordring for faktura ${item.document_number ?? ''} til ${item.buyer_name}`;
+    show(writeOffStatus, false);
+    fillDefinitionList(el<HTMLDListElement>('#writeoff-summary'), [
+      ['Fakturanummer', item.document_number ?? '-', null],
+      ['Kjøper', item.buyer_name, null],
+      ['Opprinnelig beløp', kroner(item.gross_total), null],
+      ['Utestående som tapsføres', kroner(item.outstanding ?? item.gross_total), 'warn'],
+    ]);
+    const today = todayIso();
+    writeOffDateInput.value = today;
+    writeOffDateInput.max = today;
+    writeOffDateInput.min = item.issue_date ?? '';
+    writeOffVatInput.checked = company.vat_registered;
+    writeOffVatInput.disabled = !company.vat_registered;
+    el('#writeoff-vat-hint').textContent = company.vat_registered
+      ? 'Tilbakefører mva forholdsmessig på avgiftspliktige linjer (konto 2710). Purregebyr og renter føres uten mva.'
+      : 'Selskapet er ikke mva-registrert, så hele beløpet føres som tap på konto 7830.';
+    writeOffReasonInput.value = '';
+    show(writeOffForm, true);
+    show(el('#writeoff-done'), false);
+    writeOffSubmit.disabled = false;
+    show(writeOffCard, true);
+    writeOffCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  async function submitWriteOff(): Promise<void> {
+    if (writingOff === null) return;
+    const writtenOffOn = writeOffDateInput.value || todayIso();
+    const reclaimVat = writeOffVatInput.checked && company.vat_registered;
+    const reason = writeOffReasonInput.value.trim() || null;
+
+    writeOffSubmit.disabled = true;
+    setStatus(writeOffStatus, 'Bokfører tapsføring …', 'ok');
+    try {
+      const result = await writeOffInvoice(company.id, writingOff.id, {
+        written_off_on: writtenOffOn,
+        reclaim_vat: reclaimVat,
+        reason,
+      });
+      show(writeOffForm, false);
+      show(el('#writeoff-done'), true);
+      const vatNote =
+        /[1-9]/.test(result.vat_reclaimed)
+          ? ` og ${kroner(result.vat_reclaimed)} i tilbakeført mva (tap på krav, konto 2710)`
+          : '';
+      setStatus(
+        writeOffStatus,
+        `Faktura ${result.document_number} er tapsført med bilag ${result.voucher_no}: ${kroner(result.net_loss)} på konto 7830${vatNote}.`,
+        'ok',
+      );
+    } catch (error: unknown) {
+      setStatus(
+        writeOffStatus,
+        error instanceof ApiError ? error.message : 'Tapsføringen feilet.',
+      );
+      writeOffSubmit.disabled = false;
+      return;
+    }
+    await refreshAfterPayment();
+  }
+
+  writeOffForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    void submitWriteOff();
+  });
+  for (const close of document.querySelectorAll<HTMLButtonElement>('[data-writeoff-close]')) {
+    close.addEventListener('click', closeWriteOff);
   }
 
   async function credit(item: Faktura): Promise<void> {

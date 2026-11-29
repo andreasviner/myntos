@@ -48,6 +48,7 @@ from myntos.domain.ledger.bankkonto import format_bank_account, validate_bank_ac
 from myntos.domain.ledger.cashflow import CashFlowDirection
 from myntos.domain.ledger.chart import (
     ACCRUAL_JOURNAL_ID,
+    BAD_DEBT_VOUCHER_TYPE,
     BANK_ACCOUNT,
     CASH_ACCOUNT,
     CASH_JOURNAL_DESCRIPTION,
@@ -68,6 +69,7 @@ from myntos.domain.ledger.chart import (
     PURCHASE_JOURNAL_ID,
     PURCHASE_JOURNAL_TYPE,
     RECEIVABLES_ACCOUNT,
+    REMINDER_VOUCHER_TYPE,
     SETTLEMENT_JOURNAL_ID,
     SETTLEMENT_VOUCHER_TYPE,
     STANDARD_ACCOUNTS,
@@ -1836,6 +1838,11 @@ async def reverse_cash_flow(
             "en betaling av en leverandørfaktura rettes ikke i registeret: reverser den, og "
             "registrer den riktige betalingen på leverandørfakturaen"
         )
+    if replacing and original.voucher_type in {REMINDER_VOUCHER_TYPE, BAD_DEBT_VOUCHER_TYPE}:
+        raise CannotReverseHereError(
+            "purregebyr, forsinkelsesrente og tapsføring av faktura rettes ikke i "
+            "betalingsregisteret: reverser bilaget i stedet"
+        )
     # The opening balance and the year-end closing have corrections of their
     # own (myntos.domain.arsoppgjor): replacing an opening balance reverses and
     # reposts in one step, and a closing is undone only by reopening the year,
@@ -2041,6 +2048,16 @@ def describe(
         None,
     )
     if payment is None:
+        # Reminder fee/interest vouchers and bad-debt write-offs settle against
+        # 1500 Kundefordringer rather than a bank/cash account; allow describe()
+        # to summarise them when POST /cashflow/{voucher_id}/reversal reverses one.
+        if transaction.voucher_type in {REMINDER_VOUCHER_TYPE, BAD_DEBT_VOUCHER_TYPE}:
+            return _describe_receivable_adjustment(
+                transaction,
+                reversed_by_id=reversed_by_id,
+                created_by_name=created_by_name,
+                created_via=created_via,
+            )
         return None
     if transaction.voucher_type == COMPOSITE_TYPE:
         return _describe_composite(
@@ -2108,6 +2125,70 @@ def describe(
         # Never a fallback name. A voucher with an author whose name the caller
         # did not resolve, and a voucher with no author at all, are different
         # facts, and the interface says «ukjent» for the second one only.
+        created_by_name=created_by_name,
+        created_via=created_via,
+        dimension_value_ids=dimensions.allocated_ids(basis),
+    )
+
+
+def _describe_receivable_adjustment(
+    transaction: Transaction,
+    *,
+    reversed_by_id: int | None,
+    created_by_name: str | None,
+    created_via: str | None,
+) -> CashFlowView | None:
+    """Project a reminder or bad-debt write-off voucher (settled on 1500) onto CashFlowView."""
+    receivable = next(
+        (line for line in transaction.lines if line.account.account_number == RECEIVABLES_ACCOUNT),
+        None,
+    )
+    if receivable is None:
+        return None
+    basis = next(
+        (
+            line
+            for line in transaction.lines
+            if line.account.account_number != RECEIVABLES_ACCOUNT
+            and line.account.account_number not in VAT_ACCOUNTS
+        ),
+        None,
+    )
+    if basis is None:
+        return None
+
+    debit = receivable.debit or ZERO
+    credit = receivable.credit or ZERO
+    gross = debit if debit > ZERO else credit
+    vat = sum(
+        (
+            (line.debit or ZERO) + (line.credit or ZERO)
+            for line in transaction.lines
+            if line.account.account_number in VAT_ACCOUNTS
+        ),
+        start=ZERO,
+    )
+    net = gross - vat
+    return CashFlowView(
+        id=transaction.id,
+        voucher_no=transaction.transaction_id,
+        occurred_on=transaction.transaction_date,
+        direction=CashFlowDirection.INN if debit > ZERO else CashFlowDirection.UT,
+        type_code=transaction.voucher_type,
+        gross_amount=gross,
+        net_amount=net,
+        vat_amount=vat,
+        account_number=basis.account.account_number,
+        account_description=basis.account.description,
+        tax_code=basis.tax_code.code if basis.tax_code is not None else None,
+        party_id=receivable.party.id if receivable.party is not None else None,
+        party_name=receivable.party.name if receivable.party is not None else None,
+        payment_account=receivable.account.account_number,
+        description=transaction.description,
+        is_reversal=transaction.reverses_transaction_pk is not None,
+        reversed_by_id=reversed_by_id,
+        corrects_id=transaction.corrects_transaction_pk,
+        created_by_id=transaction.created_by_user_id,
         created_by_name=created_by_name,
         created_via=created_via,
         dimension_value_ids=dimensions.allocated_ids(basis),

@@ -125,3 +125,41 @@ class PaymentInFutureError(FakturaError):
     that says so. One dated ahead is a payment nobody has seen yet, which is
     exactly what marking an invoice paid on its due date would book.
     """
+
+
+class ReminderNotFoundError(FakturaError):
+    """No such reminder on this invoice in this company.
+
+    Same 404 answer whether the reminder never existed, belongs to another
+    invoice, or belongs to another company, so ids cannot be probed.
+    """
+
+
+class ReminderNotAllowedError(FakturaError):
+    """This invoice cannot be reminded in its current state.
+
+    Refuses drafts, credit notes, paid invoices, credited invoices, written-off
+    invoices, and invoices whose original due date has not passed yet.
+    """
+
+
+class InvalidReminderError(FakturaError):
+    """The reminder request violates Norwegian statutory reminder or interest rules.
+
+    Covers fees before 14 days after due date, fees exceeding 1/20 of the
+    inkassosats, more than two fee-bearing notices (inkassoforskriften § 1-3),
+    payment deadlines shorter than 14 days on purring/inkassovarsel, or dates
+    in the future.
+    """
+
+
+class InvoiceNotWritableOffError(FakturaError):
+    """The invoice cannot be written off as a bad debt in its current state.
+
+    Only an issued sales invoice with an open balance (neither draft, credit
+    note, credited, paid, nor already written off) can be written off to 7830.
+    """
+
+
+class InvalidWriteOffError(FakturaError):
+    """The bad-debt write-off parameters are invalid (for instance a future date)."""

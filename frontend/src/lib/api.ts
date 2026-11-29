@@ -2790,7 +2790,128 @@ export interface Faktura {
   payments: InvoicePayment[];
 }
 
-export type PaymentState = 'ubetalt' | 'delvis_betalt' | 'betalt' | 'kreditert';
+export type PaymentState = 'ubetalt' | 'delvis_betalt' | 'betalt' | 'kreditert' | 'tapsfort';
+
+export type ReminderKind = 'betalingspaminnelse' | 'purring' | 'inkassovarsel';
+
+export interface InvoiceReminder {
+  id: number;
+  sales_document_id: number;
+  kind: ReminderKind;
+  sequence_no: number;
+  sent_date: string;
+  new_due_date: string;
+  principal_amount: string;
+  fee_amount: string;
+  interest_amount: string;
+  /** Annual interest rate fraction, e.g. "0.120000" for 12 %. */
+  interest_rate: string;
+  total_amount: string;
+  voucher_id: number | null;
+  voucher_no: string | null;
+  voucher_reversed: boolean;
+  pdf_sha256: string;
+  created_at: string;
+}
+
+export interface ReminderEligibility {
+  can_remind: boolean;
+  reason_not_eligible: string | null;
+  payment_state: PaymentState;
+  invoice_total: string;
+  paid: string;
+  reminder_charges: string;
+  written_off: string;
+  remaining_principal: string;
+  outstanding: string;
+  due_date: string | null;
+  as_of_date: string;
+  days_overdue: number;
+  inkassosats: string;
+  max_legal_fee: string;
+  fee_allowed: boolean;
+  fee_reason: string | null;
+  inkassovarsel_allowed: boolean;
+  inkassovarsel_reason: string | null;
+  statutory_interest_rate: string;
+  interest_days: number;
+  suggested_interest: string;
+  fee_bearing_notices_sent: number;
+  can_write_off: boolean;
+  write_off_voucher_id: number | null;
+  write_off_voucher_no: string | null;
+  write_off_date: string | null;
+}
+
+export interface ReminderOverview {
+  document_id: number;
+  document_number: string | null;
+  buyer_name: string;
+  eligibility: ReminderEligibility;
+  reminders: InvoiceReminder[];
+}
+
+export interface ReminderPreviewRequest {
+  kind: ReminderKind;
+  sent_date?: string | null;
+  new_due_date?: string | null;
+  fee_amount?: string | null;
+  include_interest?: boolean;
+  interest_rate_override?: string | null;
+}
+
+export interface ReminderPreviewResponse {
+  kind: ReminderKind;
+  sequence_no: number;
+  sent_date: string;
+  new_due_date: string;
+  days_overdue: number;
+  invoice_total: string;
+  previously_paid: string;
+  prior_charges: string;
+  principal_amount: string;
+  max_legal_fee: string;
+  fee_amount: string;
+  interest_days: number;
+  interest_rate: string;
+  interest_amount: string;
+  total_amount: string;
+  will_post_voucher: boolean;
+  statutory_notice: string | null;
+  warnings: string[];
+  allowed: boolean;
+  blocking_reason: string | null;
+}
+
+export interface CreateReminderRequest extends ReminderPreviewRequest {
+  note?: string | null;
+}
+
+export interface WriteOffRequest {
+  written_off_on?: string | null;
+  reclaim_vat?: boolean;
+  reason?: string | null;
+}
+
+export interface WriteOffVatLine {
+  input_tax_code: string;
+  rate: string;
+  net_amount: string;
+  vat_amount: string;
+}
+
+export interface WriteOffResponse {
+  document_id: number;
+  document_number: string | null;
+  voucher_id: number;
+  voucher_no: string;
+  written_off_on: string;
+  gross_written_off: string;
+  net_loss: string;
+  vat_reclaimed: string;
+  vat_lines: WriteOffVatLine[];
+  payment_state: PaymentState;
+}
 
 export interface InvoicePayment {
   /** Reversing this voucher is how a payment registered by mistake is undone. */
@@ -3017,6 +3138,62 @@ export const registerInvoicePayment = (
   payload: { paid_on: string; amount: string; payment_method: 'bank' | 'kontant' },
 ): Promise<Faktura> =>
   json<Faktura>(`/api/v1/companies/${companyId}/faktura/${documentId}/innbetalinger`, 'POST', payload);
+
+/** Reminder history and live Norwegian statutory eligibility for one issued invoice. */
+export const getInvoiceReminders = (
+  companyId: number,
+  documentId: number,
+  dateIso?: string,
+): Promise<ReminderOverview> => {
+  const query = dateIso ? `?dato=${encodeURIComponent(dateIso)}` : '';
+  return request<ReminderOverview>(
+    `/api/v1/companies/${companyId}/faktura/${documentId}/purringer${query}`,
+  );
+};
+
+/** Preview a payment reminder, purring, or inkassovarsel without persisting or posting. */
+export const previewInvoiceReminder = (
+  companyId: number,
+  documentId: number,
+  payload: ReminderPreviewRequest,
+): Promise<ReminderPreviewResponse> =>
+  json<ReminderPreviewResponse>(
+    `/api/v1/companies/${companyId}/faktura/${documentId}/purringer/forhandsvis`,
+    'POST',
+    payload,
+  );
+
+/** Issue a reminder, archive its PDF, and post a fee/interest voucher when non-zero. */
+export const createInvoiceReminder = (
+  companyId: number,
+  documentId: number,
+  payload: CreateReminderRequest,
+): Promise<InvoiceReminder> =>
+  json<InvoiceReminder>(
+    `/api/v1/companies/${companyId}/faktura/${documentId}/purringer`,
+    'POST',
+    payload,
+  );
+
+/** Direct download URL for an archived reminder PDF. */
+export const reminderPdfUrl = (
+  companyId: number,
+  documentId: number,
+  reminderId: number,
+): string =>
+  `${API_BASE_URL}/api/v1/companies/${companyId}/faktura/${documentId}/purringer/${reminderId}/pdf`;
+
+/** Write off the open balance on an unpaid invoice as bad debt (tap på fordring, 7830). */
+export const writeOffInvoice = (
+  companyId: number,
+  documentId: number,
+  payload: WriteOffRequest,
+): Promise<WriteOffResponse> =>
+  json<WriteOffResponse>(
+    `/api/v1/companies/${companyId}/faktura/${documentId}/tapsfor`,
+    'POST',
+    payload,
+  );
 
 export const fakturaPdfUrl = (companyId: number, documentId: number): string =>
   `${API_BASE_URL}/api/v1/companies/${companyId}/faktura/${documentId}/pdf`;

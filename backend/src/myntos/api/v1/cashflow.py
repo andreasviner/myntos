@@ -86,6 +86,8 @@ from myntos.domain.ledger.cashflow import (
     types_for,
 )
 from myntos.domain.ledger.chart import (
+    BAD_DEBT_VOUCHER_LABEL,
+    BAD_DEBT_VOUCHER_TYPE,
     IMPORT_VOUCHER_LABEL,
     IMPORT_VOUCHER_TYPE,
     INVOICE_PAYMENT_VOUCHER_LABEL,
@@ -93,6 +95,8 @@ from myntos.domain.ledger.chart import (
     LANDBRUK_ACCOUNTS,
     MANUAL_VOUCHER_LABEL,
     MANUAL_VOUCHER_TYPE,
+    REMINDER_VOUCHER_LABEL,
+    REMINDER_VOUCHER_TYPE,
     STANDARD_TAX_CODES,
     SUPPLIER_PAYMENT_VOUCHER_LABEL,
     SUPPLIER_PAYMENT_VOUCHER_TYPE,
@@ -909,6 +913,10 @@ def _label_for(type_code: str | None) -> str | None:
         return INVOICE_PAYMENT_VOUCHER_LABEL
     if type_code == SUPPLIER_PAYMENT_VOUCHER_TYPE:
         return SUPPLIER_PAYMENT_VOUCHER_LABEL
+    if type_code == REMINDER_VOUCHER_TYPE:
+        return REMINDER_VOUCHER_LABEL
+    if type_code == BAD_DEBT_VOUCHER_TYPE:
+        return BAD_DEBT_VOUCHER_LABEL
     entry_type = CASH_FLOW_TYPES.get(type_code) if type_code is not None else None
     return entry_type.label if entry_type is not None else None
 

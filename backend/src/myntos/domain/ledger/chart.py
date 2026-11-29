@@ -68,6 +68,15 @@ ROUNDING_ACCOUNT = "7740"
 RECEIVABLES_ACCOUNT = "1500"
 PAYABLES_ACCOUNT = "2400"
 
+# Accounts used by invoice reminders (purring/inkassovarsel) and bad-debt
+# write-offs (tap på fordring). Reminder fees (purregebyr) and statutory
+# default interest (forsinkelsesrente) are exempt from VAT (merverdiavgiftsloven
+# § 3-6 / erstatning) and land on 3900 and 8050; uncollectible receivables are
+# written off to 7830.
+REMINDER_FEE_ACCOUNT = "3900"
+INTEREST_INCOME_ACCOUNT = "8050"
+BAD_DEBT_ACCOUNT = "7830"
+
 # The journal every cash-flow entry lands in. SAF-T wants entries grouped in
 # journals; one is enough until there is more than one source of vouchers.
 CASH_JOURNAL_ID = "KONTANT"
@@ -174,6 +183,18 @@ DEPRECIATION_VOUCHER_TYPE = "avskrivning"
 # invoice it paid, which is the half of the entry that matters.
 INVOICE_PAYMENT_VOUCHER_TYPE = "innbetaling_faktura"
 INVOICE_PAYMENT_VOUCHER_LABEL = "Innbetaling på faktura"
+
+# Reminder fee and statutory default interest posted onto 1500 Kundefordringer
+# (myntos.domain.faktura.reminders), linked via settles_document_pk so customer
+# payments and kundespesifikasjon automatically include the accrued charges.
+REMINDER_VOUCHER_TYPE = "purring"
+REMINDER_VOUCHER_LABEL = "Purregebyr og forsinkelsesrente"
+
+# Bad-debt write-off of an uncollectible sales invoice (tap på fordring, 7830),
+# crediting 1500 with settles_document_pk and reclaiming proportional VAT on
+# 2710 with vat_specification='tapPåKrav' when applicable (mval § 4-7).
+BAD_DEBT_VOUCHER_TYPE = "tap_pa_fordring"
+BAD_DEBT_VOUCHER_LABEL = "Tap på fordring"
 
 # Unpaid supplier invoices and supplier credit notes (myntos.domain.leverandor):
 # booked onto 2400 Leverandørgjeld when received, in their own journal so the

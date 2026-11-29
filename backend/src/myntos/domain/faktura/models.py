@@ -340,3 +340,81 @@ class DocumentSeries(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     company_id: Mapped[int] = mapped_column(ForeignKey("company.id", ondelete="CASCADE"))
     next_number: Mapped[int] = mapped_column(Integer, default=1)
+
+
+class ReminderKind(enum.StrEnum):
+    """Escalation stage for an overdue sales invoice.
+
+    Norwegian debt-collection rules (inkassoloven § 9, inkassoforskriften
+    §§ 1-2 and 1-3) distinguish an informal payment reminder with no fee from a
+    formal purring (fee allowed >= 14 days after due date) and an inkassovarsel
+    (formal collection warning with mandatory statutory wording and >= 14-day
+    payment deadline).
+    """
+
+    BETALINGSPAMINNELSE = "betalingspaminnelse"
+    PURRING = "purring"
+    INKASSOVARSEL = "inkassovarsel"
+
+
+class InvoiceReminder(Base):
+    """One issued payment reminder, purring, or inkassovarsel on a sales invoice.
+
+    Every issued notice is immutable history: its rendered PDF is archived in
+    append-only DocumentStorage (bokføringsloven § 13) and referenced by
+    ``pdf_storage_key`` / ``pdf_sha256``. When ``fee_amount > 0`` or
+    ``interest_amount > 0``, ``transaction_pk`` links to the balanced ledger
+    voucher debiting 1500 Kundefordringer and crediting 3900 / 8050.
+    """
+
+    __tablename__ = "invoice_reminder"
+    __table_args__ = (
+        UniqueConstraint(
+            "sales_document_id",
+            "sequence_no",
+            name="uq_invoice_reminder_sales_document_id",
+        ),
+        CheckConstraint("sequence_no > 0", name="sequence_positive"),
+        CheckConstraint(
+            "principal_amount >= 0 AND fee_amount >= 0 AND interest_amount >= 0 "
+            "AND interest_rate >= 0 AND total_amount >= 0",
+            name="amounts_non_negative",
+        ),
+        Index("ix_invoice_reminder_company_id", "company_id"),
+        Index("ix_invoice_reminder_sales_document_id", "sales_document_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("company.id", ondelete="CASCADE"))
+    sales_document_id: Mapped[int] = mapped_column(
+        ForeignKey("sales_document.id", ondelete="CASCADE")
+    )
+    kind: Mapped[ReminderKind] = mapped_column(
+        Enum(
+            ReminderKind,
+            name="invoice_reminder_kind",
+            values_callable=lambda e: [m.value for m in e],
+        )
+    )
+    sequence_no: Mapped[int] = mapped_column(Integer)
+    sent_date: Mapped[date] = mapped_column(Date)
+    new_due_date: Mapped[date] = mapped_column(Date)
+    principal_amount: Mapped[Decimal] = mapped_column(MONEY)
+    fee_amount: Mapped[Decimal] = mapped_column(MONEY)
+    interest_amount: Mapped[Decimal] = mapped_column(MONEY)
+    # Annual statutory interest rate as a fraction (e.g. 0.120000 for 12.00 %),
+    # matching the RATE convention used on TaxRate and SalesDocumentLine.
+    interest_rate: Mapped[Decimal] = mapped_column(RATE)
+    total_amount: Mapped[Decimal] = mapped_column(MONEY)
+    transaction_pk: Mapped[int | None] = mapped_column(
+        ForeignKey("gl_transaction.id", ondelete="RESTRICT")
+    )
+    pdf_storage_key: Mapped[str] = mapped_column(String(255))
+    pdf_sha256: Mapped[str] = mapped_column(String(64))
+    created_by_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("app_user.id", ondelete="SET NULL")
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+    sales_document: Mapped[SalesDocument] = relationship()
+    transaction: Mapped[Transaction | None] = relationship()

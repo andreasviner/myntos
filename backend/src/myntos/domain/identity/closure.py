@@ -50,7 +50,7 @@ from myntos.core.clock import utc_now
 from myntos.domain.bank.models import BankStatementFile
 from myntos.domain.bilag.models import Attachment
 from myntos.domain.data_sharing.models import DataSharingChoice, DataSharingLevel
-from myntos.domain.faktura.models import SalesDocument
+from myntos.domain.faktura.models import InvoiceReminder, SalesDocument
 from myntos.domain.identity.erasure import has_books
 from myntos.domain.identity.errors import (
     CompanyClosureBlockedError,
@@ -478,6 +478,13 @@ async def _stored_keys(db: AsyncSession, company_id: int) -> list[str]:
             IncomingMailDocument.company_id == company_id
         )
     )
+    # Archived payment reminder and inkassovarsel PDFs (§ 13 primary records).
+    # Fee-bearing reminders share a storage_key with their bilag attachment, so
+    # deduplicate before building thumbnail keys.
+    keys += await db.scalars(
+        select(InvoiceReminder.pdf_storage_key).where(InvoiceReminder.company_id == company_id)
+    )
+    keys = list(dict.fromkeys(keys))
     # A thumbnail may or may not have been made; deleting one that was not is
     # nothing (DocumentStorage.delete).
     thumbnails = [thumbnail_key(key) for key in keys if KEY_PATTERN.match(key)]
@@ -495,6 +502,9 @@ async def _delete_books(db: AsyncSession, company_id: int) -> None:
     halves go explicitly, referrers first.
     """
     documents = SalesDocument.company_id == company_id
+    # Reminders reference both the sales document and (when fee/interest was
+    # booked) the ledger voucher via RESTRICT, so they go before either.
+    await db.execute(delete(InvoiceReminder).where(InvoiceReminder.company_id == company_id))
     # A customer's payment names the invoice it paid on its 1500 line, and the
     # invoice names its own voucher: RESTRICT both ways, so neither the
     # invoices nor the vouchers could go first. The payment's link goes, then

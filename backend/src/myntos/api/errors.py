@@ -123,14 +123,19 @@ from myntos.domain.faktura.errors import (
     EhfNotAvailableError,
     FakturaError,
     InvalidLineError,
+    InvalidReminderError,
+    InvalidWriteOffError,
     InvoiceNotCompliantError,
     InvoiceNotDraftError,
     InvoiceNotFoundError,
+    InvoiceNotWritableOffError,
     NotACustomerError,
     NotCreditableError,
     NotPayableError,
     PaymentExceedsOutstandingError,
     PaymentInFutureError,
+    ReminderNotAllowedError,
+    ReminderNotFoundError,
     UnsupportedCurrencyError,
 )
 from myntos.domain.faktura.vat import UnsupportedSalesTaxCodeError
@@ -637,6 +642,14 @@ _STATUS_BY_ERROR: dict[type[Exception], int] = {
     NotPayableError: status.HTTP_409_CONFLICT,
     PaymentExceedsOutstandingError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     PaymentInFutureError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    # 404 for another company's or missing reminder; 409 when the invoice state
+    # cannot take a reminder or write-off; 422 when fee, deadline, or date
+    # breaches statutory rules.
+    ReminderNotFoundError: status.HTTP_404_NOT_FOUND,
+    ReminderNotAllowedError: status.HTTP_409_CONFLICT,
+    InvalidReminderError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    InvoiceNotWritableOffError: status.HTTP_409_CONFLICT,
+    InvalidWriteOffError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     # 422: the invoice does not meet bokføringsforskriften § 5-1. The body
     # carries the prose; the interface shows the per-field list from
     # /faktura/{id}/kontroll rather than parsing this one.

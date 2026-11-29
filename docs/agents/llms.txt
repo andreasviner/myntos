@@ -75,6 +75,7 @@ Everything below is one of two kinds, and which you need depends on how you meet
 - [Statutory accounting reports and exports: resultatregnskap and balanse (year by year or custom period), saldobalanse, hovedbok, kunde- og leverandørspesifikasjon (open items and aging), and MVA-spesifikasjon, as JSON, PDF and Excel CSV](https://myntos.no/llms/skills/myntos-regnskap.md)
 - [Analyse: income, costs and result before tax for any period, against the same dates a year earlier, with charts per month, account, customer, supplier, recurring costs and (with KI on) what the money was for, plus «Dyp KI-analyse» deep reports and «KI-revisor» accounting reviews](https://myntos.no/llms/skills/myntos-analyse.md)
 - [Sales invoices and credit notes, and sending them as EHF over Peppol](https://myntos.no/llms/skills/myntos-faktura.md)
+- [Invoice reminders (betalingspåminnelse, purring, inkassovarsel), statutory default interest (forsinkelsesrente), and bad-debt write-offs (tap på fordring, 7830)](https://myntos.no/llms/skills/myntos-purring.md)
 - [Supplier invoices and accounts payable (leverandørreskontro): unpaid bills and credit notes on 2400, due dates, partial and full payments, reversals](https://myntos.no/llms/skills/myntos-leverandorfaktura.md)
 - [A server's integration key: making, issuing and sending invoices on its own, with no approval](https://myntos.no/llms/skills/myntos-integrasjon.md)
 - [Mottatt: incoming supplier e-invoices (EHF over Peppol) and e-mailed PDF/image invoices (`@myntos.no`), sender security checks, and booking them into the books](https://myntos.no/llms/skills/myntos-innkommende-efaktura.md)
@@ -189,8 +190,10 @@ You have no access to the books here and must not ask for a password or a key. I
 - [Register a supplier invoice](https://myntos.no/llms/help/invoices/register-a-supplier-invoice.md)
 - [Reverse a supplier invoice](https://myntos.no/llms/help/invoices/reverse-a-supplier-invoice.md)
 - [Send an invoice to the customer](https://myntos.no/llms/help/invoices/send-an-invoice-to-the-customer.md)
+- [Send a payment reminder or inkassovarsel](https://myntos.no/llms/help/invoices/send-a-payment-reminder.md)
 - [How invoice numbers work](https://myntos.no/llms/help/invoices/understand-invoice-numbers.md)
 - [Use a KID on an invoice](https://myntos.no/llms/help/invoices/use-a-kid-on-an-invoice.md)
+- [Write off an unpaid invoice (tap på fordring)](https://myntos.no/llms/help/invoices/write-off-an-unpaid-invoice.md)
 
 ### Customers and suppliers
 

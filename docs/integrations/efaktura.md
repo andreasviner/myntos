@@ -348,6 +348,38 @@ is not what a person opens in 2031.
 Text is **WinAnsi (cp1252)**, not UTF-8 — a base-14 Type1 font maps single
 bytes, and UTF-8 produces mojibake on exactly æ, ø and å.
 
+## Reminders, statutory default interest, and bad-debt write-offs
+
+`myntos.domain.faktura.reminders` and `myntos.domain.faktura.reminders_pdf`
+extend issued sales invoices with Norwegian receivables follow-up:
+
+- **Three notice levels** (`betalingspaminnelse`, `purring`, `inkassovarsel`),
+  enforcing inkassoforskriften §§ 1-2 and 1-3 (fee allowed earliest 14 days
+  after due date and 14 days after any prior fee-bearing notice, capped at
+  1/20 of the date-effective `inkassosats` rounded half-up to whole kroner:
+  `35.00 kr` in 2020-2025 on `700 kr`, `38.00 kr` from 2026 on `750 kr`; max
+  two fee-bearing notices per invoice) and inkassoloven § 9 (inkassovarsel
+  allowed >= 14 days after due date, mandatory >= 14-day payment deadline, and
+  mandatory collection warning wording printed on the PDF).
+- **Statutory default interest** (`forsinkelsesrente`, forsinkelsesrenteloven
+  § 3): date-effective half-yearly rate table (2024 H1 through 2026 H2),
+  computed daily with `Decimal` as `(principal * annual_rate * days) / 365`,
+  strictly on unpaid invoice principal (never compounding prior fees or
+  interest) and billed incrementally across reminders.
+- **PDF archiving & VAT-exempt booking**: every reminder renders a pure-Python
+  WinAnsi PDF archived in append-only `DocumentStorage` (included in complete
+  repatriation ZIP exports and purged on retention expiry). Non-zero fees and
+  interest post a balanced VAT-exempt voucher in `SALG` (debit `1500` with
+  `party` and `settles_document_pk`, credit `3900` fee / `8050` interest) so
+  customer payments and kundespesifikasjon include the charges automatically.
+- **Bad-debt write-off** (`POST .../faktura/{document_id}/tapsfor`): posts an
+  immutable `SALG` voucher crediting `1500` (moving the invoice to
+  `payment_state = tapsfort`), debiting `7830 Tap på fordringer`, and
+  reclaiming output VAT proportionately on `2710` with
+  `vat_specification = tapPåKrav` (mval. § 4-7) when VAT-registered, so the
+  MVA-melding reports the deduction directly without double-counting under
+  `/mva-justeringer/`.
+
 ## Known gaps
 
 - **Peppol transmission is built but unproven** ([peppol.md](peppol.md),

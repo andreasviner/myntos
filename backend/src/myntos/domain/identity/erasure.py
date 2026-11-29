@@ -56,7 +56,7 @@ from myntos.domain.arsoppgjor.models import FinancialYearEvent
 from myntos.domain.bank.models import BankStatementFile, BankStatementLine
 from myntos.domain.bilag.models import Attachment
 from myntos.domain.data_sharing.models import DataSharingChoice, DataSharingLevel
-from myntos.domain.faktura.models import SalesDocument
+from myntos.domain.faktura.models import InvoiceReminder, SalesDocument
 from myntos.domain.identity.errors import ErasureBlockedError
 from myntos.domain.identity.models import (
     AgentApproval,
@@ -259,6 +259,8 @@ async def is_named_by_records(db: AsyncSession, user_id: int) -> bool:
         ),
         # Who created an accrual schedule (periodiseringsplan).
         exists().where(AccrualSchedule.created_by_user_id == user_id),
+        # Who issued a payment reminder, purring, or inkassovarsel (§ 13 archive).
+        exists().where(InvoiceReminder.created_by_user_id == user_id),
     )
     for check in checks:
         if await db.scalar(select(check)):

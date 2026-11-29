@@ -96,8 +96,9 @@ All paths are on `https://api.myntos.no`.
 | omvendt avgiftsplikt | Reverse charge: the buyer accounts for the VAT, and the invoice shows none |
 | innbetaling | A customer's payment of an invoice |
 | kundefordringer (1500) | What customers owe: an issued invoice adds to it, a payment takes it down |
-| ubetalt / delvis betalt / betalt | Unpaid / part paid / paid (`payment_state`) |
+| ubetalt / delvis betalt / betalt / tapsført | Unpaid / part paid / paid / written off as bad debt (`payment_state`: `ubetalt`, `delvis_betalt`, `betalt`, `tapsfort`) |
 | forfalt | Past its due date (forfallsdato) with money still owed (`overdue`) |
+| purring / inkassovarsel / tapsføring | Reminders, statutory default interest and bad-debt write-offs on overdue invoices; see [myntos-purring](https://myntos.no/llms/skills/myntos-purring.md) |
 
 ## Steps: write and issue an invoice
 
@@ -405,9 +406,14 @@ fetches one. «Faktura 12» is `document_number` `"12"`, a string; find its `id`
 in the list. An invoice that has been credited has `credited_by_document_id`;
 a credit note has `document_type: "kreditnota"` and `credits_document_id`.
 An issued faktura says whether it is paid: `payment_state` (`ubetalt`,
-`delvis_betalt`, `betalt`, or `kreditert` once a kreditnota cancelled it),
-`paid_amount`, `outstanding` (what is still owed), `overdue` (past the due
+`delvis_betalt`, `betalt`, `kreditert` once a kreditnota cancelled it, or
+`tapsfort` once written off as bad debt),
+`paid_amount`, `outstanding` (what is still owed, including any posted reminder
+fees and default interest), `overdue` (past the due
 date with something owed) and `payments`, one per payment with its voucher.
+For reminders (`purring`, `inkassovarsel`), statutory interest, or bad-debt
+write-offs (`tap på fordring`), see
+[myntos-purring](https://myntos.no/llms/skills/myntos-purring.md).
 All are null, and `payments` empty, on a draft and on a kreditnota. «Hvem
 skylder oss penger?» is the issued invoices whose `outstanding` is above zero.
 

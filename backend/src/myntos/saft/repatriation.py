@@ -46,7 +46,12 @@ from myntos.domain.bank.models import BankStatementFile
 from myntos.domain.bilag.models import Attachment, VoucherExplanation
 from myntos.domain.bilag.service import sanitise_filename
 from myntos.domain.faktura import pdf as faktura_pdf
-from myntos.domain.faktura.models import DocumentType, InvoiceStatus, SalesDocument
+from myntos.domain.faktura.models import (
+    DocumentType,
+    InvoiceReminder,
+    InvoiceStatus,
+    SalesDocument,
+)
 from myntos.domain.faktura.pdf import MARGIN, PAGE_HEIGHT, PAGE_WIDTH, _build_pdf, _Page, wrap
 from myntos.domain.identity.models import User
 from myntos.domain.ledger.models import Company, Journal, Transaction
@@ -382,6 +387,47 @@ async def build_complete_export(
                         section="fakturaer",
                     )
 
+            # 3b. Archived payment reminders, purringer, and inkassovarsel PDFs.
+            reminders = list(
+                (
+                    await db.execute(
+                        select(InvoiceReminder, SalesDocument.document_number)
+                        .join(SalesDocument, SalesDocument.id == InvoiceReminder.sales_document_id)
+                        .where(
+                            InvoiceReminder.company_id == company.id,
+                            SalesDocument.company_id == company.id,
+                        )
+                        .order_by(
+                            InvoiceReminder.sent_date,
+                            InvoiceReminder.sales_document_id,
+                            InvoiceReminder.sequence_no,
+                        )
+                    )
+                ).tuples()
+            )
+            for reminder, doc_number in reminders:
+                number = sanitise_filename(doc_number or str(reminder.sales_document_id))
+                target = (
+                    f"fakturaer/purringer/faktura-{number}-"
+                    f"{reminder.kind.value}-{reminder.sequence_no}.pdf"
+                )
+                content, missing_note = await _load_or_missing(
+                    storage,
+                    reminder.pdf_storage_key,
+                    label=f"purring id {reminder.id} på faktura {number}",
+                )
+                if content is not None:
+                    add_bytes(target, content, section="fakturaer")
+                elif missing_note is not None:
+                    add_bytes(
+                        f"{target}.mangler.txt",
+                        missing_note.encode("utf-8"),
+                        section="fakturaer",
+                    )
+                    warnings.append(
+                        f"Mangler purrings-PDF for faktura {number} (id {reminder.id})."
+                    )
+
             # 4. Archived bank statement files (camt.053).
             bank_files = list(
                 await db.scalars(
@@ -694,7 +740,7 @@ def _build_manifest(
     section_labels = (
         ("saft/", "saft", "SAF-T Financial XML / merknader"),
         ("bilag/", "bilag", "arkiverte bilag og begrunnelser"),
-        ("fakturaer/", "fakturaer", "utstedte fakturaer som PDF og EHF XML"),
+        ("fakturaer/", "fakturaer", "utstedte fakturaer (PDF og EHF XML) og purringer"),
         ("bank/", "bank", "importerte kontoutskrifter"),
         ("innleveringer/", "innleveringer", "MVA, skattemelding, RF-1086, årsregnskap"),
         (

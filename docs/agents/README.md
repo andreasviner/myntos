@@ -70,6 +70,7 @@ search this folder for the old label.
 | `myntos-regnskap` | The accounts for every year: resultatregnskap and balanse, side by side |
 | `myntos-analyse` | Income, costs and result before tax for any period, against a year earlier, as figures, sentences and charts |
 | `myntos-faktura` | Sales invoices and credit notes, and sending them as EHF over Peppol |
+| `myntos-purring` | Payment reminders (`betalingspåminnelse`), formal `purring`, `inkassovarsel`, statutory `forsinkelsesrente`, and bad-debt write-offs (`tap på fordring`, 7830) |
 | `myntos-leverandorfaktura` | Unpaid supplier invoices and credit notes on 2400, due dates, partial and full payments, reversals |
 | `myntos-integrasjon` | A server's integration key (rule 15): customers, invoices issued and sent as EHF with no approval, the PDF, the payment state |
 | `myntos-innkommende-efaktura` | Incoming supplier e-invoices (EHF) received over Peppol, and booking them |

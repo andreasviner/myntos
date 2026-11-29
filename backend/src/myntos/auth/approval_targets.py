@@ -33,8 +33,8 @@ from myntos.domain.analyse import jobs as analyse_jobs
 from myntos.domain.analyse.errors import AnalysisRunNotFoundError
 from myntos.domain.anlegg.register import get_asset
 from myntos.domain.bank.service import get_line
-from myntos.domain.faktura.errors import FakturaError
-from myntos.domain.faktura.models import DocumentType, InvoiceStatus
+from myntos.domain.faktura.errors import FakturaError, ReminderNotFoundError
+from myntos.domain.faktura.models import DocumentType, InvoiceReminder, InvoiceStatus, ReminderKind
 from myntos.domain.faktura.service import get_document
 from myntos.domain.ki import chat as ki_chat
 from myntos.domain.ki.errors import KiError
@@ -88,6 +88,22 @@ async def _document(db: AsyncSession, company: Company, path: str, pk: int) -> s
         return f"Utkast til {kind} til {document.buyer_name}"
     issued = f", utstedt {_dato(document.issue_date)}" if document.issue_date else ""
     return f"{kind.capitalize()} nr. {document.document_number} til {document.buyer_name}{issued}"
+
+
+async def _reminder(db: AsyncSession, company: Company, path: str, pk: int) -> str:
+    reminder = await db.scalar(
+        select(InvoiceReminder).where(
+            InvoiceReminder.id == pk, InvoiceReminder.company_id == company.id
+        )
+    )
+    if reminder is None:
+        raise ReminderNotFoundError("finner ikke purringen")
+    names = {
+        ReminderKind.BETALINGSPAMINNELSE: "Betalingspåminnelse",
+        ReminderKind.PURRING: "Purring",
+        ReminderKind.INKASSOVARSEL: "Inkassovarsel",
+    }
+    return f"{names[reminder.kind]} nr. {reminder.sequence_no} ({_dato(reminder.sent_date)})"
 
 
 async def _filing(db: AsyncSession, company: Company, path: str, pk: int) -> str:
@@ -251,6 +267,7 @@ async def _accrual_schedule(db: AsyncSession, company: Company, path: str, pk: i
 _DESCRIBE: dict[str, Describe] = {
     "voucher_id": _voucher,
     "document_id": _document,
+    "reminder_id": _reminder,
     "supplier_invoice_id": _supplier_invoice,
     "filing_id": _filing,
     "asset_id": _asset,
@@ -283,6 +300,7 @@ _NAMED: dict[str, str] = {
 _GONE: dict[str, str] = {
     "voucher_id": "Bilaget",
     "document_id": "Fakturaen",
+    "reminder_id": "Purringen",
     "supplier_invoice_id": "Leverandørfakturaen",
     "filing_id": "Meldingen",
     "asset_id": "Driftsmidlet",
