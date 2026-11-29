@@ -366,6 +366,15 @@ registration and access, which cannot be done from a repository.
       settlement (`POST …/bank/linjer/{line_id}/flere-fakturaer`, settling
       multiple open customer `1500` or supplier `2400` invoices in one balanced
       voucher; 2026-11-29). Migration `e4b9a2f71c38`
+- [x] Payment-service settlements (Vipps MobilePay, Stripe, Klarna CSV) and
+      daily cash Z-reports (`dagsoppgjør`, FEATURES.md #32 and #33;
+      2026-11-29): `domain/oppgjor/`, `api/v1/oppgjor.py`, `/oppgjor/`, skill
+      `myntos-oppgjor`, zero DB migrations. Deterministic CSV parsing with
+      auto-detection, VAT-free fee splitting on `7770`, multi-VAT Z-reports
+      with `kassedifferanse` (`7790`/`3900`), on-demand `1580`/`2900` accounts
+      with Skatteetaten SAF-T groupings, period-lock enforcement, MVA-melding
+      integration, and immutable `BILAG` vouchers reversible through normal
+      voucher reversal
 - [ ] PSD2 feed, foreign-currency accounts, matching one bank line to several
       pre-existing vouchers
 

@@ -43,6 +43,7 @@ from myntos.api.v1 import (
     mva,
     mva_justering,
     operator,
+    oppgjor,
     organizations,
     parties,
     peppol,
@@ -76,6 +77,7 @@ api_router.include_router(klienter.router)
 api_router.include_router(members.router)
 api_router.include_router(parties.router)
 api_router.include_router(cashflow.router)
+api_router.include_router(oppgjor.router)
 api_router.include_router(faktura.router)
 api_router.include_router(produkter.router)
 api_router.include_router(tilbud.router)

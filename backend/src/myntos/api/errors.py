@@ -368,6 +368,12 @@ from myntos.domain.mva.errors import (
     SubmissionFailedError,
     UnsupportedCategoryError,
 )
+from myntos.domain.oppgjor.errors import (
+    InvalidOppgjorError,
+    OppgjorError,
+    UnbalancedZReportError,
+    UnsupportedSettlementFormatError,
+)
 from myntos.domain.peppol.errors import (
     AccessPointRefusedError,
     AccessPointUnavailableError,
@@ -1041,6 +1047,11 @@ _STATUS_BY_ERROR: dict[type[Exception], int] = {
     PayrollPiiNotAvailableError: status.HTTP_503_SERVICE_UNAVAILABLE,
     SkattekortNotAvailableError: status.HTTP_503_SERVICE_UNAVAILABLE,
     AmeldingNotAvailableError: status.HTTP_503_SERVICE_UNAVAILABLE,
+    # --- Betalingsoppgjør og dagsoppgjør (Z-rapport) ---
+    OppgjorError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    InvalidOppgjorError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    UnsupportedSettlementFormatError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    UnbalancedZReportError: status.HTTP_422_UNPROCESSABLE_CONTENT,
 }
 
 _CAMEL_BOUNDARY = re.compile(r"(?<!^)(?=[A-Z])")

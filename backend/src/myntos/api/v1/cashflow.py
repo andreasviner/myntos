@@ -97,11 +97,15 @@ from myntos.domain.ledger.chart import (
     LANDBRUK_ACCOUNTS,
     MANUAL_VOUCHER_LABEL,
     MANUAL_VOUCHER_TYPE,
+    PAYMENT_SETTLEMENT_VOUCHER_LABEL,
+    PAYMENT_SETTLEMENT_VOUCHER_TYPE,
     REMINDER_VOUCHER_LABEL,
     REMINDER_VOUCHER_TYPE,
     STANDARD_TAX_CODES,
     SUPPLIER_PAYMENT_VOUCHER_LABEL,
     SUPPLIER_PAYMENT_VOUCHER_TYPE,
+    Z_REPORT_VOUCHER_LABEL,
+    Z_REPORT_VOUCHER_TYPE,
 )
 from myntos.domain.ledger.models import Account, AccountType, Company, PartyType
 from myntos.domain.ledger.service import (
@@ -921,6 +925,10 @@ def _label_for(type_code: str | None) -> str | None:
         return BAD_DEBT_VOUCHER_LABEL
     if type_code == CREDIT_NOTE_REFUND_VOUCHER_TYPE:
         return CREDIT_NOTE_REFUND_VOUCHER_LABEL
+    if type_code == Z_REPORT_VOUCHER_TYPE:
+        return Z_REPORT_VOUCHER_LABEL
+    if type_code == PAYMENT_SETTLEMENT_VOUCHER_TYPE:
+        return PAYMENT_SETTLEMENT_VOUCHER_LABEL
     entry_type = CASH_FLOW_TYPES.get(type_code) if type_code is not None else None
     return entry_type.label if entry_type is not None else None
 

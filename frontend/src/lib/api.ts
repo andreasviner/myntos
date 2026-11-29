@@ -11583,3 +11583,233 @@ export const reverseDividendPayout = (
     'POST',
     { explanation },
   );
+
+// --- Payment-service settlements and daily cash Z-reports (oppgjør) ----------------
+
+export interface OppgjorVoucherLine {
+  account_number: string;
+  account_description: string;
+  description: string;
+  debit: string;
+  credit: string;
+  tax_code: string | null;
+  tax_rate: string | null;
+  tax_base: string | null;
+  debit_tax_amount: string | null;
+  credit_tax_amount: string | null;
+}
+
+export interface BookedOppgjorVoucher {
+  company_id: number;
+  voucher_id: number;
+  voucher_no: string;
+  journal_id: string;
+  voucher_type: string;
+  settlement_date: string;
+  description: string;
+  source_document_id: string | null;
+  total_debit: string;
+  total_credit: string;
+  lines: OppgjorVoucherLine[];
+}
+
+export type ZReportPaymentMethod = 'kontant' | 'bankkort' | 'vipps' | 'gavekort' | 'annet';
+
+export interface ZReportSaleLineInput {
+  tax_code: string;
+  gross_amount: string;
+  income_account?: string | null;
+  description?: string | null;
+}
+
+export interface ZReportPaymentLineInput {
+  method: ZReportPaymentMethod;
+  amount: string;
+  account_number?: string | null;
+  description?: string | null;
+}
+
+export interface ZReportRequest {
+  settlement_date: string;
+  z_number?: string | null;
+  description?: string;
+  sales_lines: ZReportSaleLineInput[];
+  payment_lines: ZReportPaymentLineInput[];
+  allow_variance?: boolean;
+  variance_tolerance?: string;
+  variance_reason?: string | null;
+}
+
+export interface ZReportPreview {
+  company_id: number;
+  settlement_date: string;
+  z_number: string | null;
+  description: string;
+  total_sales_gross: string;
+  total_sales_net: string;
+  total_vat: string;
+  total_payments: string;
+  variance: string;
+  variance_account: string | null;
+  total_debit: string;
+  total_credit: string;
+  is_balanced: boolean;
+  lines: OppgjorVoucherLine[];
+  warnings: string[];
+  will_create_accounts: string[];
+}
+
+export type PaymentProvider = 'vipps' | 'stripe' | 'klarna';
+export type ProviderChoice = 'auto' | PaymentProvider;
+export type SettlementRowKind = 'sale' | 'refund' | 'fee' | 'payout' | 'adjustment';
+
+export interface SettlementRow {
+  row_number: number;
+  row_date: string | null;
+  kind: SettlementRowKind;
+  raw_type: string;
+  reference: string;
+  description: string;
+  gross_amount: string;
+  fee_amount: string;
+  net_amount: string;
+  currency: string;
+}
+
+export interface ParsedSettlement {
+  provider: PaymentProvider;
+  provider_label: string;
+  settlement_reference: string;
+  settlement_date: string;
+  currency: string;
+  gross_sales: string;
+  refunds: string;
+  fees: string;
+  net_payout: string;
+  reported_net_payout: string | null;
+  discrepancy: string;
+  transaction_count: number;
+  rows: SettlementRow[];
+  warnings: string[];
+}
+
+export interface SettlementPreview {
+  provider: PaymentProvider;
+  settlement_reference: string;
+  settlement_date: string;
+  description: string;
+  currency: string;
+  gross_sales: string;
+  refunds: string;
+  net_sales_gross: string;
+  net_sales_ex_vat: string;
+  vat_amount: string;
+  fees: string;
+  net_payout: string;
+  tax_code: string;
+  income_account: string;
+  payout_account: string;
+  fee_account: string;
+  total_debit: string;
+  total_credit: string;
+  lines: OppgjorVoucherLine[];
+  warnings: string[];
+  will_create_accounts: string[];
+}
+
+export interface SettlementParsePreview {
+  company_id: number;
+  parsed: ParsedSettlement;
+  preview: SettlementPreview;
+}
+
+export interface ParseSettlementOptions {
+  provider?: ProviderChoice;
+  tax_code?: string | null;
+  income_account?: string | null;
+  payout_account?: string;
+  fee_account?: string;
+  use_clearing_account?: boolean;
+  description?: string | null;
+}
+
+export interface BookSettlementRequest {
+  provider: PaymentProvider;
+  settlement_reference?: string;
+  settlement_date: string;
+  gross_sales: string;
+  refunds?: string;
+  fees?: string;
+  tax_code?: string | null;
+  income_account?: string | null;
+  payout_account?: string;
+  fee_account?: string;
+  use_clearing_account?: boolean;
+  description?: string | null;
+}
+
+export const previewZReport = (
+  companyId: number,
+  payload: ZReportRequest,
+): Promise<ZReportPreview> =>
+  json<ZReportPreview>(
+    `/api/v1/companies/${companyId}/oppgjor/dagsoppgjor/forhandsvis`,
+    'POST',
+    payload,
+  );
+
+export const bookZReport = (
+  companyId: number,
+  payload: ZReportRequest,
+): Promise<BookedOppgjorVoucher> =>
+  json<BookedOppgjorVoucher>(`/api/v1/companies/${companyId}/oppgjor/dagsoppgjor`, 'POST', payload);
+
+export const parsePaymentSettlement = (
+  companyId: number,
+  file: File,
+  options: ParseSettlementOptions = {},
+): Promise<SettlementParsePreview> => {
+  const form = new FormData();
+  form.append('file', file);
+  form.append('provider', options.provider ?? 'auto');
+  if (options.tax_code !== undefined && options.tax_code !== null && options.tax_code !== '') {
+    form.append('tax_code', options.tax_code);
+  }
+  if (
+    options.income_account !== undefined &&
+    options.income_account !== null &&
+    options.income_account !== ''
+  ) {
+    form.append('income_account', options.income_account);
+  }
+  if (options.payout_account !== undefined && options.payout_account !== '') {
+    form.append('payout_account', options.payout_account);
+  }
+  if (options.fee_account !== undefined && options.fee_account !== '') {
+    form.append('fee_account', options.fee_account);
+  }
+  if (options.use_clearing_account !== undefined) {
+    form.append('use_clearing_account', options.use_clearing_account ? 'true' : 'false');
+  }
+  if (
+    options.description !== undefined &&
+    options.description !== null &&
+    options.description.trim() !== ''
+  ) {
+    form.append('description', options.description.trim());
+  }
+  return request<SettlementParsePreview>(`/api/v1/companies/${companyId}/oppgjor/betaling/les`, {
+    method: 'POST',
+    body: form,
+  });
+};
+
+export const bookPaymentSettlement = (
+  companyId: number,
+  payload: BookSettlementRequest,
+): Promise<BookedOppgjorVoucher> =>
+  json<BookedOppgjorVoucher>(
+    `/api/v1/companies/${companyId}/oppgjor/betaling/bokfor`,
+    'POST',
+    payload,
+  );

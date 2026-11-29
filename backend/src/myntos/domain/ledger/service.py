@@ -74,8 +74,11 @@ from myntos.domain.ledger.chart import (
     LANDBRUK_ACCOUNTS_BY_NUMBER,
     MANUAL_JOURNAL_ID,
     OPENING_JOURNAL_ID,
+    OPPGJOR_JOURNAL_ID,
     OUTPUT_VAT_ACCOUNT,
     PAYABLES_ACCOUNT,
+    PAYMENT_CLEARING_ACCOUNT,
+    PAYMENT_SETTLEMENT_VOUCHER_TYPE,
     PAYROLL_JOURNAL_ID,
     PURCHASE_JOURNAL_DESCRIPTION,
     PURCHASE_JOURNAL_ID,
@@ -91,6 +94,7 @@ from myntos.domain.ledger.chart import (
     TAX_CODES_BY_CODE,
     VAT_SETTLEMENT_ACCOUNT,
     WITHDRAWAL_JOURNAL_ID,
+    Z_REPORT_VOUCHER_TYPE,
 )
 from myntos.domain.ledger.errors import (
     AccountNotFoundError,
@@ -2060,6 +2064,14 @@ async def reverse_cash_flow(
             "purregebyr, forsinkelsesrente og tapsføring av faktura rettes ikke i "
             "betalingsregisteret: reverser bilaget i stedet"
         )
+    if replacing and original.voucher_type in {
+        Z_REPORT_VOUCHER_TYPE,
+        PAYMENT_SETTLEMENT_VOUCHER_TYPE,
+    }:
+        raise CannotReverseHereError(
+            "dagsoppgjør og betalingsoppgjør rettes ikke i betalingsregisteret: "
+            "reverser bilaget i stedet"
+        )
     # The opening balance and the year-end closing have corrections of their
     # own (myntos.domain.arsoppgjor): replacing an opening balance reverses and
     # reposts in one step, and a closing is undone only by reopening the year,
@@ -2115,9 +2127,7 @@ async def reverse_cash_flow(
             "med en begrunnelse"
         )
     if journal_code == PAYROLL_JOURNAL_ID:
-        raise CannotReverseHereError(
-            "lønnskjøringer reverseres under Lønn, med en begrunnelse"
-        )
+        raise CannotReverseHereError("lønnskjøringer reverseres under Lønn, med en begrunnelse")
     if journal_code == LAAN_JOURNAL_ID:
         raise CannotReverseHereError(
             "lån og utbytte reverseres under Lån og utbytte, med en begrunnelse"
@@ -2275,6 +2285,13 @@ def describe(
     whole page's names in one query; a caller that just posted the voucher
     already knows the name, because it is the caller's own.
     """
+    if transaction.voucher_type in {Z_REPORT_VOUCHER_TYPE, PAYMENT_SETTLEMENT_VOUCHER_TYPE}:
+        return _describe_oppgjor(
+            transaction,
+            reversed_by_id=reversed_by_id,
+            created_by_name=created_by_name,
+            created_via=created_via,
+        )
     payment = next(
         (line for line in transaction.lines if line.account.account_number in PAYMENT_ACCOUNTS),
         None,
@@ -2394,6 +2411,84 @@ def describe(
         # Never a fallback name. A voucher with an author whose name the caller
         # did not resolve, and a voucher with no author at all, are different
         # facts, and the interface says «ukjent» for the second one only.
+        created_by_name=created_by_name,
+        created_via=created_via,
+        dimension_value_ids=dimensions.allocated_ids(basis),
+    )
+
+
+def _describe_oppgjor(
+    transaction: Transaction,
+    *,
+    reversed_by_id: int | None,
+    created_by_name: str | None,
+    created_via: str | None,
+) -> CashFlowView | None:
+    """Project a Z-report (dagsoppgjor) or payment settlement voucher onto CashFlowView.
+
+    Allows normal voucher reversal via ``POST /cashflow/{voucher_id}/reversal`` to
+    return a clean summary even when the voucher settles through clearing account
+    1580 or gift-card liability 2900 instead of 1900/1920.
+    """
+    if not transaction.lines:
+        return None
+    settlement_accounts = PAYMENT_ACCOUNTS | {PAYMENT_CLEARING_ACCOUNT, CUSTOMER_ADVANCE_ACCOUNT}
+    ordered = sorted(transaction.lines, key=lambda ln: int(ln.record_id))
+    payment = next(
+        (ln for ln in ordered if ln.account.account_number in settlement_accounts),
+        ordered[0],
+    )
+    basis = next(
+        (
+            ln
+            for ln in ordered
+            if ln.account.account_number not in settlement_accounts
+            and ln.account.account_number not in VAT_ACCOUNTS
+            and ln.account.account_number.startswith("3")
+        ),
+        None,
+    )
+    if basis is None:
+        basis = next(
+            (
+                ln
+                for ln in ordered
+                if ln.account.account_number not in settlement_accounts
+                and ln.account.account_number not in VAT_ACCOUNTS
+            ),
+            ordered[-1],
+        )
+    gross = sum((ln.debit or ZERO for ln in ordered), start=ZERO)
+    vat = sum(
+        (
+            (ln.debit or ZERO) + (ln.credit or ZERO)
+            for ln in ordered
+            if ln.account.account_number in VAT_ACCOUNTS
+        ),
+        start=ZERO,
+    )
+    net = gross - vat
+    direction = CashFlowDirection.INN if (payment.debit or ZERO) > ZERO else CashFlowDirection.UT
+    return CashFlowView(
+        id=transaction.id,
+        voucher_no=transaction.transaction_id,
+        occurred_on=transaction.transaction_date,
+        direction=direction,
+        type_code=transaction.voucher_type,
+        gross_amount=gross,
+        net_amount=net,
+        vat_amount=vat,
+        account_number=basis.account.account_number,
+        account_description=basis.account.description,
+        tax_code=basis.tax_code.code if basis.tax_code is not None else None,
+        party_id=basis.party.id if basis.party is not None else None,
+        party_name=basis.party.name if basis.party is not None else None,
+        payment_account=payment.account.account_number,
+        description=transaction.description,
+        is_reversal=transaction.reverses_transaction_pk is not None,
+        reversed_by_id=reversed_by_id,
+        corrects_id=transaction.corrects_transaction_pk,
+        created_by_id=transaction.created_by_user_id,
         created_by_name=created_by_name,
         created_via=created_via,
         dimension_value_ids=dimensions.allocated_ids(basis),
@@ -2558,6 +2653,7 @@ async def list_cash_flows(
                 REISE_JOURNAL_ID,
                 PAYROLL_JOURNAL_ID,
                 LAAN_JOURNAL_ID,
+                OPPGJOR_JOURNAL_ID,
             )
         ),
     )

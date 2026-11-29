@@ -67,6 +67,7 @@ search this folder for the old label.
 | `myntos-frister` | The company's deadlines with Skatteetaten and Brønnøysund for the coming year, optional live dates from Skatteetaten's Frister API, and which Myntos knows are met |
 | `myntos-meldinger` | Altinn Dialogporten correspondence, receipts, and skatteoppgjør, plus Skatteetaten Krav og betalinger (open claims, payments, and refunds) |
 | `myntos-kontantstrom` | Payments in and out, proposals read off a bilag, the bilag archive, corrections |
+| `myntos-oppgjor` | Payment-service settlements (Vipps, Stripe, Klarna CSV) with VAT-free fee splitting and daily cash register Z-reports (`dagsoppgjør`) |
 | `myntos-bilag` | Every posted voucher, from every journal; one account's movements with its balance |
 | `myntos-regnskap` | The accounts for every year: resultatregnskap and balanse, side by side |
 | `myntos-budsjett` | Annual and monthly budgets per account or NS 4102 group, seeding from prior year (+/- %), live budget vs. actual variance and charts, PDF/CSV export |
@@ -234,7 +235,7 @@ features in the order a person does.
 | --- | --- | --- |
 | `getting-started` | `/registrer/`, `/logg-inn/`, `/bekreft-epost/`, `/glemt-passord/`, `/nytt-passord/`, `/fullfor-registrering/`, `/invitasjon/`, `/nytt-selskap/`, `/kom-i-gang/` | – |
 | `overview` | `/`, `/frister/`, `/meldinger/`, `/kontohjelp/` | `myntos-selskap`, `myntos-frister`, `myntos-meldinger`, `myntos-kontohjelp` |
-| `payments` | `/kontantstrom/` | `myntos-kontantstrom` |
+| `payments` | `/kontantstrom/`, `/oppgjor/` | `myntos-kontantstrom`, `myntos-oppgjor` |
 | `travel` | `/reise/` | `myntos-reise` |
 | `vouchers` | `/bilag/` | `myntos-bilag` |
 | `reports` | `/regnskap/`, `/budsjett/`, `/likviditet/` | `myntos-regnskap`, `myntos-budsjett`, `myntos-likviditet` |

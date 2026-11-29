@@ -1,0 +1,1981 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+---
+
+<BaseLayout
+  title="Oppgjør og Z-rapport | Myntos"
+  description="Importer betalingsoppgjør fra Vipps, Stripe og Klarna (CSV) eller bokfør kassasystemets dagsoppgjør (Z-rapport) som balanserte bilag med automatisk mva-splitt."
+  width="wide"
+>
+  <header class="page-head">
+    <div>
+      <p class="eyebrow">Betalingsoppgjør og dagsoppgjør</p>
+      {/* Selskapet er overskriften: oppgjør og Z-rapporter hører til et bestemt regnskap. */}
+      <h1 data-session-company></h1>
+      <p class="muted orgnr" id="orgnr"></p>
+    </div>
+  </header>
+
+  <p class="lead">
+    Les inn oppgjørsfiler fra Vipps, Stripe eller Klarna og bokfør salg, refusjoner, gebyrer og
+    utbetaling i et samlet bilag, eller registrer kassasystemets dagsoppgjør (Z-rapport) med
+    flere mva-satser, betalingsmåter og eventuell kassedifferanse. Alle bilag bokføres uforanderlig
+    i journalen <code>BILAG</code> og fanges opp av mva-meldingen.
+  </p>
+
+  <p class="status" id="page-status" hidden></p>
+  <div class="empty" id="loading">Henter …</div>
+
+  {/* Hovedfaner: skiller betalingsformidlere (CSV) fra daglig kassaoppgjør (Z-rapport). */}
+  <div class="main-tabs" id="main-tabs" role="tablist" aria-label="Velg oppgjørstype" hidden>
+    <button
+      type="button"
+      class="btn btn-ghost tab-btn"
+      id="tab-betaling"
+      role="tab"
+      aria-selected="true"
+      aria-controls="panel-betaling"
+    >
+      Betalingsoppgjør (Vipps / Stripe / Klarna)
+    </button>
+    <button
+      type="button"
+      class="btn btn-ghost tab-btn"
+      id="tab-zrapport"
+      role="tab"
+      aria-selected="false"
+      aria-controls="panel-zrapport"
+    >
+      Dagsoppgjør (Z-rapport)
+    </button>
+  </div>
+
+  {/* ======================================================================== */}
+  {/* FANE 1: Betalingsoppgjør (Vipps / Stripe / Klarna)                       */}
+  {/* ======================================================================== */}
+  <section
+    class="tab-panel"
+    id="panel-betaling"
+    role="tabpanel"
+    aria-labelledby="tab-betaling"
+    hidden
+  >
+    <div class="card">
+      <h2 class="card-title">Importer betalingsoppgjør (CSV)</h2>
+      <p class="card-hint">
+        Last opp oppgjørsrapport i CSV-format fra Vipps MobilePay, Stripe eller Klarna (NOK).
+        Gebyrer føres mva-fritt (kode 0) på konto 7770, og salget splittes automatisk etter valgt
+        mva-kode før du godkjenner og bokfører bilaget.
+      </p>
+
+      <p class="readonly-hint" id="settlement-readonly-hint" hidden>
+        Du har lesetilgang til dette regnskapet. Du kan lese og forhåndsvise oppgjørsfiler, men
+        ikke bokføre bilag.
+      </p>
+
+      <div class="posted-receipt" id="settlement-receipt" role="status" aria-live="polite" hidden>
+        <div class="posted-receipt-main">
+          <span class="posted-receipt-icon" aria-hidden="true">
+            <svg viewBox="0 0 20 20" width="18" height="18" focusable="false">
+              <path
+                d="M4.5 10.5 8.2 14.2 15.5 6.5"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.2"
+                stroke-linecap="round"
+                stroke-linejoin="round"></path>
+            </svg>
+          </span>
+          <div class="posted-receipt-body">
+            <p class="posted-receipt-title" id="settlement-receipt-title"></p>
+            <p class="posted-receipt-meta" id="settlement-receipt-meta"></p>
+            <p class="posted-receipt-actions">
+              <a class="btn-link" id="settlement-receipt-link" href="/bilag/">
+                Åpne i bilagsregisteret
+              </a>
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          class="posted-receipt-close"
+          id="settlement-receipt-close"
+          aria-label="Lukk bekreftelse"
+        >
+          ×
+        </button>
+      </div>
+
+      <p class="status" id="settlement-status" hidden></p>
+
+      <form id="settlement-form" novalidate>
+        <div class="dropzone" id="settlement-dropzone">
+          <input
+            type="file"
+            id="settlement-file"
+            class="dropzone-input"
+            accept=".csv,text/csv,text/plain"
+          />
+          <label for="settlement-file" class="dropzone-label">
+            <span class="dropzone-title">Slipp CSV-fil her eller velg fil fra datamaskinen</span>
+            <span class="dropzone-sub" id="settlement-file-info">
+              Støtter Vipps MobilePay, Stripe og Klarna (UTF-8 eller Windows-1252, komma eller
+              semikolon, inntil 5 MB)
+            </span>
+          </label>
+        </div>
+
+        <div class="form-grid">
+          <label class="field">
+            <span>Leverandør</span>
+            <select id="settlement-provider">
+              <option value="auto" selected>Automatisk gjenkjenning (Vipps / Stripe / Klarna)</option>
+              <option value="vipps">Vipps MobilePay</option>
+              <option value="stripe">Stripe</option>
+              <option value="klarna">Klarna</option>
+            </select>
+          </label>
+
+          <label class="field">
+            <span>MVA-kode for salg</span>
+            <select id="settlement-tax-code"></select>
+          </label>
+
+          <label class="field">
+            <span>Salgskonto</span>
+            <select id="settlement-income-account"></select>
+          </label>
+
+          <label class="field">
+            <span>Gebyrkonto (mva-fritt, kode 0)</span>
+            <select id="settlement-fee-account"></select>
+          </label>
+
+          <label class="field field-wide">
+            <span>Valgfri bilagstekst</span>
+            <input
+              type="text"
+              id="settlement-description"
+              maxlength="255"
+              placeholder="La stå tom for automatisk tekst med leverandør og oppgjørsreferanse"
+            />
+          </label>
+        </div>
+
+        <label class="checkbox-field">
+          <input type="checkbox" id="settlement-use-clearing" />
+          <span>
+            Før netto til gode mot oppgjørskonto 1580 (fordring på betalingsformidler) i stedet for
+            1920 Bankinnskudd
+          </span>
+        </label>
+
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary" id="btn-parse-settlement">
+            Les fil og forhåndsvis
+          </button>
+          <button type="button" class="btn btn-ghost" id="btn-reset-settlement" hidden>
+            Nullstill
+          </button>
+        </div>
+      </form>
+    </div>
+
+    {/* Forhåndsvisning av lest oppgjørsfil og balansert bilag */}
+    <div class="card preview-card" id="settlement-preview-card" hidden>
+      <div class="preview-head">
+        <div>
+          <h2 class="card-title" id="settlement-preview-title">Forhåndsvisning av betalingsoppgjør</h2>
+          <p class="card-hint" id="settlement-preview-meta"></p>
+        </div>
+        <span class="pill pill-accent" id="settlement-provider-badge"></span>
+      </div>
+
+      <div class="kpi-grid">
+        <div class="kpi">
+          <span class="kpi-label">Bruttosalg</span>
+          <strong class="kpi-value num" id="s-kpi-sales"></strong>
+        </div>
+        <div class="kpi">
+          <span class="kpi-label">Refusjoner</span>
+          <strong class="kpi-value num" id="s-kpi-refunds"></strong>
+        </div>
+        <div class="kpi">
+          <span class="kpi-label">Gebyrer (7770, kode 0)</span>
+          <strong class="kpi-value num" id="s-kpi-fees"></strong>
+        </div>
+        <div class="kpi kpi-strong">
+          <span class="kpi-label">Netto utbetaling</span>
+          <strong class="kpi-value num" id="s-kpi-net"></strong>
+        </div>
+      </div>
+
+      <div class="notice notice-warn" id="settlement-warnings" hidden></div>
+      <div class="notice notice-info" id="settlement-autocreate" hidden></div>
+
+      <h3 class="sub-title">Bilagslinjer (debet = kredit)</h3>
+      <div class="table-scroll">
+        <table class="ledger-table">
+          <thead>
+            <tr>
+              <th>Konto</th>
+              <th>Tekst</th>
+              <th>MVA</th>
+              <th class="num">Debet</th>
+              <th class="num">Kredit</th>
+            </tr>
+          </thead>
+          <tbody id="settlement-lines-body"></tbody>
+          <tfoot>
+            <tr class="sum-row">
+              <td colspan="3">Sum bilag</td>
+              <td class="num" id="settlement-sum-debit"></td>
+              <td class="num" id="settlement-sum-credit"></td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+
+      <details class="rows-details" id="settlement-rows-details">
+        <summary class="rows-summary" id="settlement-rows-summary">
+          Vis leste transaksjonslinjer fra CSV
+        </summary>
+        <div class="table-scroll">
+          <table class="ledger-table compact-table">
+            <thead>
+              <tr>
+                <th>Rad</th>
+                <th>Dato</th>
+                <th>Type</th>
+                <th>Referanse</th>
+                <th class="num">Brutto</th>
+                <th class="num">Gebyr</th>
+                <th class="num">Netto</th>
+              </tr>
+            </thead>
+            <tbody id="settlement-csv-rows-body"></tbody>
+          </table>
+        </div>
+      </details>
+
+      <div class="form-actions preview-actions">
+        <button type="button" class="btn btn-primary" id="btn-book-settlement">
+          Bokfør oppgjør
+        </button>
+      </div>
+    </div>
+  </section>
+
+  {/* ======================================================================== */}
+  {/* FANE 2: Dagsoppgjør (Z-rapport)                                          */}
+  {/* ======================================================================== */}
+  <section
+    class="tab-panel"
+    id="panel-zrapport"
+    role="tabpanel"
+    aria-labelledby="tab-zrapport"
+    hidden
+  >
+    <div class="card">
+      <h2 class="card-title">Dagsoppgjør (Z-rapport)</h2>
+      <p class="card-hint">
+        Registrer dagens salg per mva-sats og opptalte betalinger fra kassasystemets Z-rapport.
+        Netto omsetning og utgående mva (konto 2700) beregnes automatisk, og en mindre
+        kassedifferanse føres mot konto 7790 (manko) eller 3900 (overskudd).
+      </p>
+
+      <p class="readonly-hint" id="z-readonly-hint" hidden>
+        Du har lesetilgang til dette regnskapet. Du kan forhåndsvise dagsoppgjør, men ikke bokføre
+        bilag.
+      </p>
+
+      <div class="posted-receipt" id="z-receipt" role="status" aria-live="polite" hidden>
+        <div class="posted-receipt-main">
+          <span class="posted-receipt-icon" aria-hidden="true">
+            <svg viewBox="0 0 20 20" width="18" height="18" focusable="false">
+              <path
+                d="M4.5 10.5 8.2 14.2 15.5 6.5"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.2"
+                stroke-linecap="round"
+                stroke-linejoin="round"></path>
+            </svg>
+          </span>
+          <div class="posted-receipt-body">
+            <p class="posted-receipt-title" id="z-receipt-title"></p>
+            <p class="posted-receipt-meta" id="z-receipt-meta"></p>
+            <p class="posted-receipt-actions">
+              <a class="btn-link" id="z-receipt-link" href="/bilag/">Åpne i bilagsregisteret</a>
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          class="posted-receipt-close"
+          id="z-receipt-close"
+          aria-label="Lukk bekreftelse"
+        >
+          ×
+        </button>
+      </div>
+
+      <p class="status" id="z-status" hidden></p>
+
+      <form id="z-form" novalidate>
+        <div class="form-grid">
+          <label class="field">
+            <span>Oppgjørsdato</span>
+            <input type="date" id="z-date" required />
+          </label>
+
+          <label class="field">
+            <span>Z-rapportnummer</span>
+            <input type="text" id="z-number" maxlength="35" placeholder="Z-0042" />
+          </label>
+
+          <label class="field field-wide">
+            <span>Beskrivelse</span>
+            <input
+              type="text"
+              id="z-description"
+              maxlength="255"
+              placeholder="Dagsoppgjør kasse 1"
+            />
+          </label>
+        </div>
+
+        {/* Salg per mva-sats */}
+        <div class="dyn-section">
+          <div class="dyn-head">
+            <div>
+              <h3 class="sub-title">Salg per mva-sats (brutto inkl. mva)</h3>
+              <p class="muted small-note">
+                Oppgi brutto salgstall direkte fra Z-rapporten for hver mva-sats.
+              </p>
+            </div>
+            <button type="button" class="btn btn-ghost btn-small" id="btn-add-sale">
+              Legg til salgslinje
+            </button>
+          </div>
+          <div class="dyn-rows" id="z-sales-rows"></div>
+        </div>
+
+        {/* Betalingsmåter */}
+        <div class="dyn-section">
+          <div class="dyn-head">
+            <div>
+              <h3 class="sub-title">Betalingsmåter</h3>
+              <p class="muted small-note">
+                Kontant føres på 1900, bankkort og Vipps på 1580 eller 1920, gavekort på 2900.
+              </p>
+            </div>
+            <button type="button" class="btn btn-ghost btn-small" id="btn-add-payment">
+              Legg til betalingsmåte
+            </button>
+          </div>
+          <div class="dyn-rows" id="z-payment-rows"></div>
+        </div>
+
+        {/* Direkte balanseindikator */}
+        <div class="balance-banner" id="z-balance-banner" data-state="empty" role="status" aria-live="polite">
+          <div class="balance-metrics">
+            <span>
+              Sum salg (brutto): <strong class="num" id="z-live-sales">kr 0,00</strong>
+            </span>
+            <span>
+              Sum betalinger: <strong class="num" id="z-live-payments">kr 0,00</strong>
+            </span>
+          </div>
+          <div class="balance-verdict">
+            <span class="balance-pill" id="z-live-pill">Ikke utfylt</span>
+            <span class="balance-note" id="z-live-note">
+              Fyll inn salg og betalingsmåter for å kontrollere balansen.
+            </span>
+          </div>
+        </div>
+
+        {/* Kassedifferanse-valg */}
+        <div class="variance-controls">
+          <label class="checkbox-field">
+            <input type="checkbox" id="z-allow-variance" checked />
+            <span>Tillat kassedifferanse (manko på konto 7790 / overskudd på konto 3900)</span>
+          </label>
+          <label class="field" id="z-variance-reason-wrap" hidden>
+            <span>Begrunnelse for kassedifferanse (påkrevd ved avvik over 100 kr)</span>
+            <input
+              type="text"
+              id="z-variance-reason"
+              maxlength="255"
+              placeholder="For eksempel tellefeil i kasse ved skiftbytte"
+            />
+          </label>
+        </div>
+
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary" id="btn-preview-z">
+            Forhåndsvis bilag
+          </button>
+          <button type="button" class="btn btn-ghost" id="btn-reset-z">Nullstill skjema</button>
+        </div>
+      </form>
+    </div>
+
+    {/* Forhåndsvisning av dagsoppgjøret */}
+    <div class="card preview-card" id="z-preview-card" hidden>
+      <div class="preview-head">
+        <div>
+          <h2 class="card-title" id="z-preview-title">Forhåndsvisning av dagsoppgjør</h2>
+          <p class="card-hint" id="z-preview-meta"></p>
+        </div>
+        <span class="pill pill-positive" id="z-preview-badge">I balanse</span>
+      </div>
+
+      <div class="kpi-grid kpi-grid-5">
+        <div class="kpi">
+          <span class="kpi-label">Brutto salg</span>
+          <strong class="kpi-value num" id="z-kpi-gross"></strong>
+        </div>
+        <div class="kpi">
+          <span class="kpi-label">Netto salg eks. mva</span>
+          <strong class="kpi-value num" id="z-kpi-net"></strong>
+        </div>
+        <div class="kpi">
+          <span class="kpi-label">Utgående mva (2700)</span>
+          <strong class="kpi-value num" id="z-kpi-vat"></strong>
+        </div>
+        <div class="kpi">
+          <span class="kpi-label">Sum betalinger</span>
+          <strong class="kpi-value num" id="z-kpi-payments"></strong>
+        </div>
+        <div class="kpi">
+          <span class="kpi-label">Kassedifferanse</span>
+          <strong class="kpi-value num" id="z-kpi-variance"></strong>
+        </div>
+      </div>
+
+      <div class="notice notice-warn" id="z-warnings" hidden></div>
+      <div class="notice notice-info" id="z-autocreate" hidden></div>
+
+      <h3 class="sub-title">Bilagslinjer (debet = kredit)</h3>
+      <div class="table-scroll">
+        <table class="ledger-table">
+          <thead>
+            <tr>
+              <th>Konto</th>
+              <th>Tekst</th>
+              <th>MVA</th>
+              <th class="num">Debet</th>
+              <th class="num">Kredit</th>
+            </tr>
+          </thead>
+          <tbody id="z-lines-body"></tbody>
+          <tfoot>
+            <tr class="sum-row">
+              <td colspan="3">Sum bilag</td>
+              <td class="num" id="z-sum-debit"></td>
+              <td class="num" id="z-sum-credit"></td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+
+      <div class="form-actions preview-actions">
+        <button type="button" class="btn btn-primary" id="btn-book-z">Bokfør dagsoppgjør</button>
+      </div>
+    </div>
+  </section>
+</BaseLayout>
+
+<style>
+  .page-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-bottom: 0.75rem;
+  }
+
+  .orgnr {
+    margin: 0.25rem 0 0;
+    font-size: 0.92rem;
+  }
+
+  .lead {
+    max-width: 72ch;
+    color: var(--muted);
+    margin: 0 0 1.5rem;
+    line-height: 1.55;
+  }
+
+  .main-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-bottom: 1.25rem;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 0.75rem;
+  }
+
+  .tab-btn {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    padding: 0.55rem 1rem;
+    font-weight: 500;
+  }
+
+  .tab-btn[aria-selected='true'] {
+    background: var(--accent-soft);
+    border-color: var(--accent-line);
+    color: var(--accent);
+    font-weight: 600;
+  }
+
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 1.35rem 1.5rem;
+    margin-bottom: 1.25rem;
+  }
+
+  .card-title {
+    margin: 0 0 0.35rem;
+    font-size: 1.2rem;
+    color: var(--fg-strong);
+  }
+
+  .card-hint {
+    margin: 0 0 1rem;
+    color: var(--muted);
+    font-size: 0.93rem;
+    line-height: 1.5;
+  }
+
+  .readonly-hint {
+    margin: 0 0 1rem;
+    padding: 0.75rem 1rem;
+    border-radius: var(--radius-small);
+    background: var(--gold-soft);
+    border: 1px solid var(--border-strong);
+    color: var(--fg-strong);
+    font-size: 0.92rem;
+  }
+
+  .posted-receipt {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 1rem;
+    margin: 0 0 1.15rem;
+    padding: 0.95rem 1.1rem;
+    border-radius: var(--radius-small);
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-line);
+  }
+
+  .posted-receipt-main {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.75rem;
+  }
+
+  .posted-receipt-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.75rem;
+    height: 1.75rem;
+    border-radius: 999px;
+    background: var(--accent);
+    color: var(--accent-fg);
+    flex-shrink: 0;
+  }
+
+  .posted-receipt-title {
+    margin: 0;
+    font-weight: 600;
+    color: var(--fg-strong);
+  }
+
+  .posted-receipt-meta {
+    margin: 0.2rem 0 0.35rem;
+    font-size: 0.9rem;
+    color: var(--muted);
+  }
+
+  .posted-receipt-actions {
+    margin: 0;
+  }
+
+  .posted-receipt-close {
+    background: transparent;
+    border: none;
+    color: var(--muted);
+    font-size: 1.25rem;
+    line-height: 1;
+    cursor: pointer;
+    padding: 0.1rem 0.3rem;
+  }
+
+  .dropzone {
+    position: relative;
+    border: 1.5px dashed var(--border-strong);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+    padding: 1.35rem 1.2rem;
+    margin-bottom: 1.1rem;
+    text-align: center;
+    transition: border-color 140ms ease, background-color 140ms ease;
+  }
+
+  .dropzone.is-dragover,
+  .dropzone:hover {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+
+  .dropzone-input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0;
+    cursor: pointer;
+  }
+
+  .dropzone-label {
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+    pointer-events: none;
+  }
+
+  .dropzone-title {
+    font-weight: 600;
+    color: var(--fg-strong);
+  }
+
+  .dropzone-sub {
+    font-size: 0.88rem;
+    color: var(--muted);
+  }
+
+  .form-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 0.9rem 1rem;
+    margin-bottom: 1rem;
+  }
+
+  .field-wide {
+    grid-column: 1 / -1;
+  }
+
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+  }
+
+  .field > span {
+    font-size: 0.86rem;
+    font-weight: 500;
+    color: var(--fg-strong);
+  }
+
+  .field input,
+  .field select {
+    width: 100%;
+    padding: 0.55rem 0.7rem;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-small);
+    background: var(--bg);
+    color: var(--fg);
+    font: inherit;
+  }
+
+  .checkbox-field {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.55rem;
+    margin: 0.4rem 0 1rem;
+    font-size: 0.92rem;
+    color: var(--fg);
+    cursor: pointer;
+  }
+
+  .checkbox-field input {
+    margin-top: 0.2rem;
+  }
+
+  .form-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.65rem;
+    align-items: center;
+    margin-top: 1rem;
+  }
+
+  .preview-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 0.75rem;
+    margin-bottom: 0.9rem;
+  }
+
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.25rem 0.7rem;
+    border-radius: 999px;
+    font-size: 0.82rem;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  .pill-accent {
+    background: var(--accent-soft);
+    color: var(--accent);
+    border: 1px solid var(--accent-line);
+  }
+
+  .pill-positive {
+    background: var(--accent-soft);
+    color: var(--positive);
+    border: 1px solid var(--accent-line);
+  }
+
+  .pill-warn {
+    background: var(--gold-soft);
+    color: var(--gold);
+    border: 1px solid var(--border-strong);
+  }
+
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+    gap: 0.75rem;
+    margin-bottom: 1.1rem;
+  }
+
+  .kpi-grid-5 {
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  }
+
+  .kpi {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    padding: 0.8rem 0.95rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+  }
+
+  .kpi-strong {
+    border-color: var(--accent-line);
+    background: var(--accent-soft);
+  }
+
+  .kpi-label {
+    font-size: 0.8rem;
+    color: var(--muted);
+  }
+
+  .kpi-value {
+    font-size: 1.12rem;
+    color: var(--fg-strong);
+  }
+
+  .notice {
+    margin: 0 0 1rem;
+    padding: 0.8rem 1rem;
+    border-radius: var(--radius-small);
+    font-size: 0.9rem;
+    line-height: 1.45;
+  }
+
+  .notice-warn {
+    background: var(--gold-soft);
+    border: 1px solid var(--border-strong);
+    color: var(--fg-strong);
+  }
+
+  .notice-info {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    color: var(--fg);
+  }
+
+  .notice :global(ul) {
+    margin: 0.35rem 0 0 1.15rem;
+    padding: 0;
+  }
+
+  .sub-title {
+    margin: 0.2rem 0 0.5rem;
+    font-size: 1rem;
+    color: var(--fg-strong);
+  }
+
+  .small-note {
+    margin: 0;
+    font-size: 0.86rem;
+  }
+
+  .table-scroll {
+    overflow-x: auto;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    margin-bottom: 1rem;
+  }
+
+  .ledger-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.91rem;
+  }
+
+  .compact-table {
+    font-size: 0.85rem;
+  }
+
+  .ledger-table th,
+  .ledger-table :global(td) {
+    padding: 0.55rem 0.75rem;
+    border-bottom: 1px solid var(--border);
+    text-align: left;
+    vertical-align: top;
+  }
+
+  .ledger-table thead th {
+    background: var(--surface-2);
+    color: var(--muted);
+    font-weight: 600;
+    font-size: 0.82rem;
+  }
+
+  .ledger-table tbody :global(tr:last-child td) {
+    border-bottom: none;
+  }
+
+  .ledger-table tfoot .sum-row td {
+    background: var(--surface-2);
+    border-top: 1px solid var(--border-strong);
+    border-bottom: none;
+    font-weight: 600;
+    color: var(--fg-strong);
+  }
+
+  .num,
+  .ledger-table :global(.num) {
+    text-align: right;
+    font-family: var(--font-numeric);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .rows-details {
+    margin: 0.75rem 0 0.25rem;
+  }
+
+  .rows-summary {
+    cursor: pointer;
+    font-weight: 500;
+    color: var(--accent);
+    margin-bottom: 0.65rem;
+  }
+
+  .dyn-section {
+    border-top: 1px solid var(--border);
+    padding-top: 1rem;
+    margin-top: 1rem;
+  }
+
+  .dyn-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    margin-bottom: 0.75rem;
+  }
+
+  .dyn-rows {
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+  }
+
+  #z-sales-rows :global(.dyn-row),
+  #z-payment-rows :global(.dyn-row) {
+    display: grid;
+    grid-template-columns: minmax(180px, 1.4fr) minmax(130px, 0.9fr) minmax(180px, 1.3fr) auto;
+    gap: 0.6rem;
+    align-items: end;
+    padding: 0.7rem 0.8rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+  }
+
+  #z-sales-rows :global(.dyn-field),
+  #z-payment-rows :global(.dyn-field) {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+  }
+
+  #z-sales-rows :global(.dyn-field > span),
+  #z-payment-rows :global(.dyn-field > span) {
+    font-size: 0.78rem;
+    font-weight: 500;
+    color: var(--muted);
+  }
+
+  #z-sales-rows :global(input),
+  #z-sales-rows :global(select),
+  #z-payment-rows :global(input),
+  #z-payment-rows :global(select) {
+    width: 100%;
+    padding: 0.5rem 0.65rem;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-small);
+    background: var(--bg);
+    color: var(--fg);
+    font: inherit;
+    font-size: 0.91rem;
+  }
+
+  #z-sales-rows :global(.dyn-amount),
+  #z-payment-rows :global(.dyn-amount) {
+    font-family: var(--font-numeric);
+    text-align: right;
+  }
+
+  .balance-banner {
+    margin-top: 1.1rem;
+    padding: 0.9rem 1.05rem;
+    border-radius: var(--radius-small);
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem 1.25rem;
+  }
+
+  .balance-banner[data-state='balanced'] {
+    background: var(--accent-soft);
+    border-color: var(--accent-line);
+  }
+
+  .balance-banner[data-state='shortage'],
+  .balance-banner[data-state='overage'] {
+    background: var(--gold-soft);
+    border-color: var(--border-strong);
+  }
+
+  .balance-banner[data-state='invalid'] {
+    background: var(--danger-bg);
+    border-color: var(--danger-line);
+  }
+
+  .balance-metrics {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 1.25rem;
+    font-size: 0.92rem;
+  }
+
+  .balance-verdict {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.55rem;
+  }
+
+  .balance-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.2rem 0.65rem;
+    border-radius: 999px;
+    font-size: 0.8rem;
+    font-weight: 600;
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    color: var(--fg-strong);
+  }
+
+  .balance-banner[data-state='balanced'] .balance-pill {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-fg);
+  }
+
+  .balance-banner[data-state='invalid'] .balance-pill {
+    background: var(--danger);
+    border-color: var(--danger);
+    color: var(--accent-fg);
+  }
+
+  .balance-note {
+    font-size: 0.88rem;
+    color: var(--fg);
+  }
+
+  .variance-controls {
+    margin-top: 0.9rem;
+  }
+
+  @media (max-width: 780px) {
+    #z-sales-rows :global(.dyn-row),
+    #z-payment-rows :global(.dyn-row) {
+      grid-template-columns: 1fr;
+    }
+  }
+</style>
+
+<script>
+  import {
+    ApiError,
+    bookPaymentSettlement,
+    bookZReport,
+    getKontoplan,
+    listFinancialYears,
+    parsePaymentSettlement,
+    previewZReport,
+    type BookSettlementRequest,
+    type BookedOppgjorVoucher,
+    type Company,
+    type LedgerAccount,
+    type OppgjorVoucherLine,
+    type ProviderChoice,
+    type SettlementParsePreview,
+    type ZReportPaymentLineInput,
+    type ZReportPaymentMethod,
+    type ZReportPreview,
+    type ZReportRequest,
+    type ZReportSaleLineInput,
+  } from '../lib/api';
+  import { normaliseAmount } from '../lib/amount';
+  import { currentCompany, loadCompanies } from '../lib/company';
+  import { clearStatus, el, setStatus, show } from '../lib/dom';
+  import { fileSize, isoDate, kroner, orgnummer, todayIso } from '../lib/format';
+  import {
+    DEFAULT_PAYMENT_ACCOUNT,
+    PAYMENT_METHOD_LABELS,
+    ROW_KIND_LABELS,
+    ZREPORT_PAYMENT_ACCOUNTS,
+    availableSalesTaxCodes,
+    bilagUrl,
+    computeZReportBalance,
+    defaultIncomeAccountForTaxCode,
+    isVatActiveOn,
+  } from '../lib/oppgjor';
+  import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
+
+  const pageStatus = el<HTMLParagraphElement>('#page-status');
+  const loadingEl = el<HTMLDivElement>('#loading');
+  const mainTabs = el<HTMLDivElement>('#main-tabs');
+
+  const tabBetaling = el<HTMLButtonElement>('#tab-betaling');
+  const tabZrapport = el<HTMLButtonElement>('#tab-zrapport');
+  const panelBetaling = el<HTMLElement>('#panel-betaling');
+  const panelZrapport = el<HTMLElement>('#panel-zrapport');
+
+  // Fane 1: Betalingsoppgjør
+  const settlementForm = el<HTMLFormElement>('#settlement-form');
+  const settlementStatus = el<HTMLParagraphElement>('#settlement-status');
+  const settlementDropzone = el<HTMLDivElement>('#settlement-dropzone');
+  const settlementFileInput = el<HTMLInputElement>('#settlement-file');
+  const settlementFileInfo = el<HTMLSpanElement>('#settlement-file-info');
+  const settlementProviderSelect = el<HTMLSelectElement>('#settlement-provider');
+  const settlementTaxSelect = el<HTMLSelectElement>('#settlement-tax-code');
+  const settlementIncomeSelect = el<HTMLSelectElement>('#settlement-income-account');
+  const settlementFeeSelect = el<HTMLSelectElement>('#settlement-fee-account');
+  const settlementDescInput = el<HTMLInputElement>('#settlement-description');
+  const settlementClearingCheck = el<HTMLInputElement>('#settlement-use-clearing');
+  const btnParseSettlement = el<HTMLButtonElement>('#btn-parse-settlement');
+  const btnResetSettlement = el<HTMLButtonElement>('#btn-reset-settlement');
+  const settlementPreviewCard = el<HTMLDivElement>('#settlement-preview-card');
+  const btnBookSettlement = el<HTMLButtonElement>('#btn-book-settlement');
+
+  // Fane 2: Dagsoppgjør (Z-rapport)
+  const zForm = el<HTMLFormElement>('#z-form');
+  const zStatus = el<HTMLParagraphElement>('#z-status');
+  const zDateInput = el<HTMLInputElement>('#z-date');
+  const zNumberInput = el<HTMLInputElement>('#z-number');
+  const zDescInput = el<HTMLInputElement>('#z-description');
+  const zSalesRows = el<HTMLDivElement>('#z-sales-rows');
+  const zPaymentRows = el<HTMLDivElement>('#z-payment-rows');
+  const zBalanceBanner = el<HTMLDivElement>('#z-balance-banner');
+  const zAllowVariance = el<HTMLInputElement>('#z-allow-variance');
+  const zVarianceReasonWrap = el<HTMLLabelElement>('#z-variance-reason-wrap');
+  const zVarianceReason = el<HTMLInputElement>('#z-variance-reason');
+  const btnPreviewZ = el<HTMLButtonElement>('#btn-preview-z');
+  const zPreviewCard = el<HTMLDivElement>('#z-preview-card');
+  const btnBookZ = el<HTMLButtonElement>('#btn-book-z');
+
+  let company: Company;
+  let accounts: LedgerAccount[] = [];
+  let selectedFile: File | null = null;
+  let lastParsedSettlement: SettlementParsePreview | null = null;
+  let lastSettlementOptions: {
+    incomeAccount: string | null;
+    feeAccount: string;
+    useClearing: boolean;
+    description: string | null;
+  } | null = null;
+  let lastZRequest: ZReportRequest | null = null;
+  let lastZPreview: ZReportPreview | null = null;
+
+  /** Spurt der det tegnes, aldri lagret i en variabel: selskapet kan endres. */
+  const mayWrite = (): boolean => canInCompany(company, 'ledger:write');
+
+  function errMessage(error: unknown, fallback: string): string {
+    return error instanceof ApiError ? error.message : fallback;
+  }
+
+  function makeCell(text: string, numeric = false): HTMLTableCellElement {
+    const td = document.createElement('td');
+    td.textContent = text;
+    if (numeric) td.className = 'num';
+    return td;
+  }
+
+  function activeTab(): 'betaling' | 'zrapport' {
+    return tabZrapport.getAttribute('aria-selected') === 'true' ? 'zrapport' : 'betaling';
+  }
+
+  function switchTab(target: 'betaling' | 'zrapport'): void {
+    const isBetaling = target === 'betaling';
+    tabBetaling.setAttribute('aria-selected', isBetaling ? 'true' : 'false');
+    tabZrapport.setAttribute('aria-selected', isBetaling ? 'false' : 'true');
+    show(panelBetaling, isBetaling);
+    show(panelZrapport, !isBetaling);
+  }
+
+  function renderNoticeList(box: HTMLElement, heading: string, items: readonly string[]): void {
+    if (items.length === 0) {
+      box.replaceChildren();
+      show(box, false);
+      return;
+    }
+    const title = document.createElement('strong');
+    title.textContent = heading;
+    const ul = document.createElement('ul');
+    for (const item of items) {
+      const li = document.createElement('li');
+      li.textContent = item;
+      ul.append(li);
+    }
+    box.replaceChildren(title, ul);
+    show(box, true);
+  }
+
+  function renderVoucherLines(tbody: HTMLElement, lines: readonly OppgjorVoucherLine[]): void {
+    tbody.replaceChildren(
+      ...lines.map((line) => {
+        const tr = document.createElement('tr');
+        const taxLabel =
+          line.tax_code !== null
+            ? line.tax_rate !== null
+              ? `Kode ${line.tax_code} (${line.tax_rate} %)`
+              : `Kode ${line.tax_code}`
+            : '';
+        tr.append(
+          makeCell(`${line.account_number} ${line.account_description}`),
+          makeCell(line.description),
+          makeCell(taxLabel),
+          makeCell(Number(line.debit) > 0 ? kroner(line.debit) : '', true),
+          makeCell(Number(line.credit) > 0 ? kroner(line.credit) : '', true),
+        );
+        return tr;
+      }),
+    );
+  }
+
+  function revenueAccounts(): LedgerAccount[] {
+    return accounts
+      .filter((a) => a.is_active && a.number.startsWith('3'))
+      .sort((a, b) => a.number.localeCompare(b.number));
+  }
+
+  function feeAccounts(): Array<{ number: string; description: string }> {
+    const list = accounts
+      .filter((a) => a.is_active && (a.number.startsWith('7') || a.number.startsWith('6')))
+      .sort((a, b) => a.number.localeCompare(b.number))
+      .map((a) => ({ number: a.number, description: a.description }));
+    if (!list.some((a) => a.number === '7770')) {
+      list.unshift({
+        number: '7770',
+        description: 'Bank- og kortgebyr',
+      });
+    }
+    return list;
+  }
+
+  function populateSettlementControls(): void {
+    const vatActive = isVatActiveOn(company);
+    const taxOptions = availableSalesTaxCodes(vatActive);
+    settlementTaxSelect.replaceChildren(
+      ...taxOptions.map((opt) => {
+        const node = document.createElement('option');
+        node.value = opt.code;
+        node.textContent = opt.label;
+        return node;
+      }),
+    );
+    settlementTaxSelect.value = vatActive ? '3' : '0';
+
+    const autoOpt = document.createElement('option');
+    autoOpt.value = '';
+    autoOpt.textContent = 'Standard for mva-koden (3000 / 3100)';
+    settlementIncomeSelect.replaceChildren(
+      autoOpt,
+      ...revenueAccounts().map((acc) => {
+        const node = document.createElement('option');
+        node.value = acc.number;
+        node.textContent = `${acc.number} ${acc.description}`;
+        return node;
+      }),
+    );
+
+    settlementFeeSelect.replaceChildren(
+      ...feeAccounts().map((acc) => {
+        const node = document.createElement('option');
+        node.value = acc.number;
+        node.textContent = `${acc.number} ${acc.description}`;
+        return node;
+      }),
+    );
+    settlementFeeSelect.value = '7770';
+  }
+
+  // --- Fane 1: Betalingsoppgjør (CSV) ------------------------------------------
+
+  function updateSelectedFile(file: File | null): void {
+    selectedFile = file;
+    if (file === null) {
+      settlementFileInfo.textContent =
+        'Støtter Vipps MobilePay, Stripe og Klarna (UTF-8 eller Windows-1252, komma eller semikolon, inntil 5 MB)';
+    } else {
+      settlementFileInfo.textContent = `Valgt fil: ${file.name} (${fileSize(file.size)})`;
+    }
+    invalidateSettlementPreview();
+  }
+
+  function invalidateSettlementPreview(): void {
+    lastParsedSettlement = null;
+    lastSettlementOptions = null;
+    show(settlementPreviewCard, false);
+    show(btnResetSettlement, selectedFile !== null);
+  }
+
+  function renderSettlementPreview(result: SettlementParsePreview): void {
+    const { parsed, preview } = result;
+    el('#settlement-preview-title').textContent = `Forhåndsvisning: ${preview.description}`;
+    el('#settlement-preview-meta').textContent =
+      `Oppgjørsdato ${isoDate(parsed.settlement_date)} | Referanse ${parsed.settlement_reference || 'uten referanse'} | ${parsed.transaction_count} transaksjonsrader (${parsed.currency})`;
+    el('#settlement-provider-badge').textContent = parsed.provider_label;
+
+    el('#s-kpi-sales').textContent = kroner(parsed.gross_sales);
+    el('#s-kpi-refunds').textContent = kroner(parsed.refunds);
+    el('#s-kpi-fees').textContent = kroner(parsed.fees);
+    el('#s-kpi-net').textContent = kroner(parsed.net_payout);
+
+    const allWarnings = [...preview.warnings];
+    if (Number(parsed.discrepancy) !== 0) {
+      allWarnings.unshift(
+        `Avvik mellom beregnet netto utbetaling og rapportert beløp i filen: ${kroner(parsed.discrepancy)}. Kontroller filen før bokføring.`,
+      );
+    }
+    renderNoticeList(el('#settlement-warnings'), 'Merknader fra innlesingen', allWarnings);
+
+    const autoItems = preview.will_create_accounts.map(
+      (num) => `Konto ${num} opprettes automatisk i kontoplanen ved bokføring.`,
+    );
+    renderNoticeList(el('#settlement-autocreate'), 'Kontoplan', autoItems);
+
+    renderVoucherLines(el('#settlement-lines-body'), preview.lines);
+    el('#settlement-sum-debit').textContent = kroner(preview.total_debit);
+    el('#settlement-sum-credit').textContent = kroner(preview.total_credit);
+
+    const csvBody = el('#settlement-csv-rows-body');
+    el('#settlement-rows-summary').textContent =
+      `Vis leste transaksjonslinjer fra CSV (${parsed.rows.length} rader)`;
+    csvBody.replaceChildren(
+      ...parsed.rows.map((row) => {
+        const tr = document.createElement('tr');
+        tr.append(
+          makeCell(String(row.row_number), true),
+          makeCell(row.row_date ? isoDate(row.row_date) : ''),
+          makeCell(ROW_KIND_LABELS[row.kind] ?? row.raw_type),
+          makeCell(row.reference || row.description),
+          makeCell(kroner(row.gross_amount), true),
+          makeCell(kroner(row.fee_amount), true),
+          makeCell(kroner(row.net_amount), true),
+        );
+        return tr;
+      }),
+    );
+
+    show(btnBookSettlement, mayWrite());
+    show(settlementPreviewCard, true);
+    show(btnResetSettlement, true);
+  }
+
+  function showReceipt(
+    boxId: string,
+    titleId: string,
+    metaId: string,
+    linkId: string,
+    booked: BookedOppgjorVoucher,
+    headingPrefix: string,
+  ): void {
+    el(titleId).textContent = `${headingPrefix} bokført som bilag ${booked.voucher_no}`;
+    el(metaId).textContent =
+      `Dato ${isoDate(booked.settlement_date)} | Journal ${booked.journal_id} | Sum ${kroner(booked.total_debit)} (${booked.lines.length} linjer)`;
+    el<HTMLAnchorElement>(linkId).href = bilagUrl(booked.voucher_no);
+    const box = el(boxId);
+    show(box, true);
+    box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+
+  async function handleParseSettlement(event: SubmitEvent): Promise<void> {
+    event.preventDefault();
+    clearStatus(settlementStatus);
+    show(el('#settlement-receipt'), false);
+
+    if (selectedFile === null) {
+      setStatus(settlementStatus, 'Velg en CSV-fil fra Vipps, Stripe eller Klarna først.');
+      return;
+    }
+
+    const provider = settlementProviderSelect.value as ProviderChoice;
+    const taxCode = settlementTaxSelect.value || null;
+    const incomeAccount = settlementIncomeSelect.value || null;
+    const feeAccount = settlementFeeSelect.value || '7770';
+    const useClearing = settlementClearingCheck.checked;
+    const description = settlementDescInput.value.trim() || null;
+
+    btnParseSettlement.disabled = true;
+    btnParseSettlement.textContent = 'Leser fil …';
+    try {
+      const result = await parsePaymentSettlement(company.id, selectedFile, {
+        provider,
+        tax_code: taxCode,
+        income_account: incomeAccount,
+        fee_account: feeAccount,
+        use_clearing_account: useClearing,
+        description,
+      });
+      lastParsedSettlement = result;
+      lastSettlementOptions = { incomeAccount, feeAccount, useClearing, description };
+      renderSettlementPreview(result);
+    } catch (error) {
+      invalidateSettlementPreview();
+      setStatus(settlementStatus, errMessage(error, 'Kunne ikke lese oppgjørsfilen.'));
+    } finally {
+      btnParseSettlement.disabled = false;
+      btnParseSettlement.textContent = 'Les fil og forhåndsvis';
+    }
+  }
+
+  async function handleBookSettlement(): Promise<void> {
+    clearStatus(settlementStatus);
+    if (!mayWrite()) {
+      setStatus(settlementStatus, 'Du har ikke tilgang til å bokføre bilag i dette selskapet.');
+      return;
+    }
+    if (lastParsedSettlement === null || lastSettlementOptions === null) {
+      setStatus(settlementStatus, 'Les og forhåndsvis en oppgjørsfil før du bokfører.');
+      return;
+    }
+
+    const { parsed, preview } = lastParsedSettlement;
+    const payload: BookSettlementRequest = {
+      provider: parsed.provider,
+      settlement_reference: parsed.settlement_reference,
+      settlement_date: parsed.settlement_date,
+      gross_sales: parsed.gross_sales,
+      refunds: parsed.refunds,
+      fees: parsed.fees,
+      tax_code: preview.tax_code,
+      income_account: lastSettlementOptions.incomeAccount ?? preview.income_account,
+      payout_account: preview.payout_account,
+      fee_account: lastSettlementOptions.feeAccount,
+      use_clearing_account: lastSettlementOptions.useClearing,
+      description: lastSettlementOptions.description ?? preview.description,
+    };
+
+    btnBookSettlement.disabled = true;
+    btnBookSettlement.textContent = 'Bokfører …';
+    try {
+      const booked = await bookPaymentSettlement(company.id, payload);
+      showReceipt(
+        '#settlement-receipt',
+        '#settlement-receipt-title',
+        '#settlement-receipt-meta',
+        '#settlement-receipt-link',
+        booked,
+        'Betalingsoppgjøret er',
+      );
+      settlementFileInput.value = '';
+      updateSelectedFile(null);
+    } catch (error) {
+      setStatus(settlementStatus, errMessage(error, 'Kunne ikke bokføre betalingsoppgjøret.'));
+    } finally {
+      btnBookSettlement.disabled = false;
+      btnBookSettlement.textContent = 'Bokfør oppgjør';
+    }
+  }
+
+  // --- Fane 2: Dagsoppgjør (Z-rapport) -----------------------------------------
+
+  const PAYMENT_METHOD_CYCLE: readonly ZReportPaymentMethod[] = [
+    'kontant',
+    'bankkort',
+    'vipps',
+    'gavekort',
+    'annet',
+  ];
+
+  function invalidateZPreview(): void {
+    lastZRequest = null;
+    lastZPreview = null;
+    show(zPreviewCard, false);
+  }
+
+  function populateSaleTaxSelect(select: HTMLSelectElement, preferredCode?: string): void {
+    const vatActive = isVatActiveOn(company, zDateInput.value || todayIso());
+    const options = availableSalesTaxCodes(vatActive);
+    const current = preferredCode ?? select.value;
+    select.replaceChildren(
+      ...options.map((opt) => {
+        const node = document.createElement('option');
+        node.value = opt.code;
+        node.textContent = opt.label;
+        return node;
+      }),
+    );
+    if (options.some((o) => o.code === current)) {
+      select.value = current;
+    } else {
+      select.value = vatActive ? '3' : '0';
+    }
+  }
+
+  function addSaleRow(initialTaxCode?: string): void {
+    const row = document.createElement('div');
+    row.className = 'dyn-row';
+
+    const taxField = document.createElement('label');
+    taxField.className = 'dyn-field';
+    const taxSpan = document.createElement('span');
+    taxSpan.textContent = 'MVA-kode';
+    const taxSelect = document.createElement('select');
+    taxSelect.dataset.role = 'sale-tax';
+    populateSaleTaxSelect(taxSelect, initialTaxCode);
+    taxField.append(taxSpan, taxSelect);
+
+    const amountField = document.createElement('label');
+    amountField.className = 'dyn-field';
+    const amountSpan = document.createElement('span');
+    amountSpan.textContent = 'Brutto beløp (inkl. mva)';
+    const amountInput = document.createElement('input');
+    amountInput.type = 'text';
+    amountInput.inputMode = 'decimal';
+    amountInput.placeholder = '0,00';
+    amountInput.className = 'dyn-amount';
+    amountInput.dataset.role = 'sale-amount';
+    amountField.append(amountSpan, amountInput);
+
+    const accField = document.createElement('label');
+    accField.className = 'dyn-field';
+    const accSpan = document.createElement('span');
+    accSpan.textContent = 'Salgskonto';
+    const accSelect = document.createElement('select');
+    accSelect.dataset.role = 'sale-account';
+    const stdOpt = document.createElement('option');
+    stdOpt.value = '';
+    stdOpt.textContent = `Standard (${defaultIncomeAccountForTaxCode(taxSelect.value)})`;
+    accSelect.append(stdOpt);
+    for (const acc of revenueAccounts()) {
+      const opt = document.createElement('option');
+      opt.value = acc.number;
+      opt.textContent = `${acc.number} ${acc.description}`;
+      accSelect.append(opt);
+    }
+    accField.append(accSpan, accSelect);
+
+    const removeBtn = document.createElement('button');
+    removeBtn.type = 'button';
+    removeBtn.className = 'btn btn-ghost btn-small';
+    removeBtn.textContent = 'Fjern';
+    removeBtn.addEventListener('click', () => {
+      if (zSalesRows.children.length <= 1) return;
+      row.remove();
+      syncRemoveButtons();
+      refreshLiveBalance();
+      invalidateZPreview();
+    });
+
+    taxSelect.addEventListener('change', () => {
+      stdOpt.textContent = `Standard (${defaultIncomeAccountForTaxCode(taxSelect.value)})`;
+      invalidateZPreview();
+    });
+    amountInput.addEventListener('input', () => {
+      refreshLiveBalance();
+      invalidateZPreview();
+    });
+    accSelect.addEventListener('change', () => {
+      invalidateZPreview();
+    });
+
+    row.append(taxField, amountField, accField, removeBtn);
+    zSalesRows.append(row);
+    syncRemoveButtons();
+    refreshLiveBalance();
+  }
+
+  function addPaymentRow(initialMethod?: ZReportPaymentMethod): void {
+    const existingMethods = new Set(
+      Array.from(zPaymentRows.querySelectorAll<HTMLSelectElement>('[data-role="pay-method"]')).map(
+        (s) => s.value as ZReportPaymentMethod,
+      ),
+    );
+    const chosenMethod: ZReportPaymentMethod =
+      initialMethod ??
+      PAYMENT_METHOD_CYCLE.find((m) => !existingMethods.has(m)) ??
+      'bankkort';
+
+    const row = document.createElement('div');
+    row.className = 'dyn-row';
+
+    const methodField = document.createElement('label');
+    methodField.className = 'dyn-field';
+    const methodSpan = document.createElement('span');
+    methodSpan.textContent = 'Betalingsmåte';
+    const methodSelect = document.createElement('select');
+    methodSelect.dataset.role = 'pay-method';
+    for (const method of PAYMENT_METHOD_CYCLE) {
+      const opt = document.createElement('option');
+      opt.value = method;
+      opt.textContent = PAYMENT_METHOD_LABELS[method];
+      methodSelect.append(opt);
+    }
+    methodSelect.value = chosenMethod;
+    methodField.append(methodSpan, methodSelect);
+
+    const amountField = document.createElement('label');
+    amountField.className = 'dyn-field';
+    const amountSpan = document.createElement('span');
+    amountSpan.textContent = 'Beløp (kr)';
+    const amountInput = document.createElement('input');
+    amountInput.type = 'text';
+    amountInput.inputMode = 'decimal';
+    amountInput.placeholder = '0,00';
+    amountInput.className = 'dyn-amount';
+    amountInput.dataset.role = 'pay-amount';
+    amountField.append(amountSpan, amountInput);
+
+    const accField = document.createElement('label');
+    accField.className = 'dyn-field';
+    const accSpan = document.createElement('span');
+    accSpan.textContent = 'Konto';
+    const accSelect = document.createElement('select');
+    accSelect.dataset.role = 'pay-account';
+    for (const acc of ZREPORT_PAYMENT_ACCOUNTS) {
+      const opt = document.createElement('option');
+      opt.value = acc.number;
+      opt.textContent = acc.label;
+      accSelect.append(opt);
+    }
+    accSelect.value = DEFAULT_PAYMENT_ACCOUNT[chosenMethod];
+    accField.append(accSpan, accSelect);
+
+    const removeBtn = document.createElement('button');
+    removeBtn.type = 'button';
+    removeBtn.className = 'btn btn-ghost btn-small';
+    removeBtn.textContent = 'Fjern';
+    removeBtn.addEventListener('click', () => {
+      if (zPaymentRows.children.length <= 1) return;
+      row.remove();
+      syncRemoveButtons();
+      refreshLiveBalance();
+      invalidateZPreview();
+    });
+
+    methodSelect.addEventListener('change', () => {
+      const nextMethod = methodSelect.value as ZReportPaymentMethod;
+      accSelect.value = DEFAULT_PAYMENT_ACCOUNT[nextMethod];
+      invalidateZPreview();
+    });
+    amountInput.addEventListener('input', () => {
+      refreshLiveBalance();
+      invalidateZPreview();
+    });
+    accSelect.addEventListener('change', () => {
+      invalidateZPreview();
+    });
+
+    row.append(methodField, amountField, accField, removeBtn);
+    zPaymentRows.append(row);
+    syncRemoveButtons();
+    refreshLiveBalance();
+  }
+
+  function syncRemoveButtons(): void {
+    const saleButtons = zSalesRows.querySelectorAll<HTMLButtonElement>('button');
+    for (const btn of saleButtons) btn.disabled = zSalesRows.children.length <= 1;
+    const payButtons = zPaymentRows.querySelectorAll<HTMLButtonElement>('button');
+    for (const btn of payButtons) btn.disabled = zPaymentRows.children.length <= 1;
+  }
+
+  function refreshLiveBalance(): void {
+    const saleValues = Array.from(
+      zSalesRows.querySelectorAll<HTMLInputElement>('[data-role="sale-amount"]'),
+    ).map((i) => i.value);
+    const payValues = Array.from(
+      zPaymentRows.querySelectorAll<HTMLInputElement>('[data-role="pay-amount"]'),
+    ).map((i) => i.value);
+
+    const summary = computeZReportBalance(saleValues, payValues);
+    zBalanceBanner.dataset.state = summary.status;
+    el('#z-live-sales').textContent = kroner(summary.totalSalesDecimal);
+    el('#z-live-payments').textContent = kroner(summary.totalPaymentsDecimal);
+
+    const pill = el('#z-live-pill');
+    const note = el('#z-live-note');
+
+    if (summary.status === 'empty') {
+      pill.textContent = 'Ikke utfylt';
+      note.textContent = 'Fyll inn salg og betalingsmåter for å kontrollere balansen.';
+    } else if (summary.status === 'balanced') {
+      pill.textContent = 'I balanse';
+      note.textContent = 'Salg og betalinger stemmer på øret.';
+    } else if (summary.status === 'shortage') {
+      pill.textContent = 'Kassamanko';
+      note.textContent = `Manko ${kroner(summary.absVarianceDecimal)} føres til debet på konto 7790 (mva-kode 0).`;
+    } else if (summary.status === 'overage') {
+      pill.textContent = 'Kassaoverskudd';
+      note.textContent = `Overskudd ${kroner(summary.absVarianceDecimal)} føres til kredit på konto 3900 (mva-kode 0).`;
+    } else {
+      pill.textContent = 'Ugyldig tall';
+      note.textContent = 'Kontroller beløpene: bruk positive tall med inntil to desimaler.';
+    }
+
+    const hasVariance = summary.status === 'shortage' || summary.status === 'overage';
+    show(zVarianceReasonWrap, hasVariance && zAllowVariance.checked);
+  }
+
+  function collectZPayload(): ZReportRequest | null {
+    clearStatus(zStatus);
+    const settlementDate = zDateInput.value.trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(settlementDate)) {
+      setStatus(zStatus, 'Velg en gyldig oppgjørsdato.');
+      return null;
+    }
+
+    const salesLines: ZReportSaleLineInput[] = [];
+    for (const row of zSalesRows.querySelectorAll<HTMLDivElement>('.dyn-row')) {
+      const taxCode = row.querySelector<HTMLSelectElement>('[data-role="sale-tax"]')?.value ?? '';
+      const rawAmount =
+        row.querySelector<HTMLInputElement>('[data-role="sale-amount"]')?.value.trim() ?? '';
+      const incomeAccount =
+        row.querySelector<HTMLSelectElement>('[data-role="sale-account"]')?.value || null;
+      const amount = normaliseAmount(rawAmount, 2);
+      if (rawAmount === '' || amount === null || Number(amount) <= 0) {
+        setStatus(zStatus, 'Alle salgslinjer må ha et gyldig bruttobeløp større enn null.');
+        return null;
+      }
+      salesLines.push({
+        tax_code: taxCode,
+        gross_amount: amount,
+        income_account: incomeAccount,
+      });
+    }
+
+    const paymentLines: ZReportPaymentLineInput[] = [];
+    for (const row of zPaymentRows.querySelectorAll<HTMLDivElement>('.dyn-row')) {
+      const method = (row.querySelector<HTMLSelectElement>('[data-role="pay-method"]')?.value ??
+        'kontant') as ZReportPaymentMethod;
+      const rawAmount =
+        row.querySelector<HTMLInputElement>('[data-role="pay-amount"]')?.value.trim() ?? '';
+      const accountNumber =
+        row.querySelector<HTMLSelectElement>('[data-role="pay-account"]')?.value || null;
+      const amount = normaliseAmount(rawAmount, 2);
+      if (rawAmount === '' || amount === null || Number(amount) <= 0) {
+        setStatus(zStatus, 'Alle betalingslinjer må ha et gyldig beløp større enn null.');
+        return null;
+      }
+      paymentLines.push({
+        method,
+        amount,
+        account_number: accountNumber,
+      });
+    }
+
+    const zNumber = zNumberInput.value.trim() || null;
+    const description = zDescInput.value.trim();
+    const allowVariance = zAllowVariance.checked;
+    const varianceReason = zVarianceReason.value.trim() || null;
+
+    return {
+      settlement_date: settlementDate,
+      z_number: zNumber,
+      description,
+      sales_lines: salesLines,
+      payment_lines: paymentLines,
+      allow_variance: allowVariance,
+      variance_reason: varianceReason,
+    };
+  }
+
+  function renderZPreview(preview: ZReportPreview): void {
+    el('#z-preview-title').textContent = `Forhåndsvisning: ${preview.description}`;
+    el('#z-preview-meta').textContent =
+      `Oppgjørsdato ${isoDate(preview.settlement_date)}${preview.z_number ? ` | Z-nr ${preview.z_number}` : ''} | Journal BILAG`;
+
+    const badge = el('#z-preview-badge');
+    const varianceNum = Number(preview.variance);
+    if (varianceNum === 0) {
+      badge.textContent = 'I balanse';
+      badge.className = 'pill pill-positive';
+    } else if (varianceNum < 0) {
+      badge.textContent = `Kassamanko (${preview.variance_account ?? '7790'})`;
+      badge.className = 'pill pill-warn';
+    } else {
+      badge.textContent = `Kassaoverskudd (${preview.variance_account ?? '3900'})`;
+      badge.className = 'pill pill-warn';
+    }
+
+    el('#z-kpi-gross').textContent = kroner(preview.total_sales_gross);
+    el('#z-kpi-net').textContent = kroner(preview.total_sales_net);
+    el('#z-kpi-vat').textContent = kroner(preview.total_vat);
+    el('#z-kpi-payments').textContent = kroner(preview.total_payments);
+    el('#z-kpi-variance').textContent = kroner(preview.variance);
+
+    renderNoticeList(el('#z-warnings'), 'Merknader', preview.warnings);
+    const autoItems = preview.will_create_accounts.map(
+      (num) => `Konto ${num} opprettes automatisk i kontoplanen ved bokføring.`,
+    );
+    renderNoticeList(el('#z-autocreate'), 'Kontoplan', autoItems);
+
+    renderVoucherLines(el('#z-lines-body'), preview.lines);
+    el('#z-sum-debit').textContent = kroner(preview.total_debit);
+    el('#z-sum-credit').textContent = kroner(preview.total_credit);
+
+    show(btnBookZ, mayWrite());
+    show(zPreviewCard, true);
+  }
+
+  async function handlePreviewZ(event: SubmitEvent): Promise<void> {
+    event.preventDefault();
+    show(el('#z-receipt'), false);
+    const payload = collectZPayload();
+    if (payload === null) return;
+
+    btnPreviewZ.disabled = true;
+    btnPreviewZ.textContent = 'Beregner bilag …';
+    try {
+      const preview = await previewZReport(company.id, payload);
+      lastZRequest = payload;
+      lastZPreview = preview;
+      renderZPreview(preview);
+    } catch (error) {
+      invalidateZPreview();
+      setStatus(zStatus, errMessage(error, 'Kunne ikke forhåndsvise dagsoppgjøret.'));
+    } finally {
+      btnPreviewZ.disabled = false;
+      btnPreviewZ.textContent = 'Forhåndsvis bilag';
+    }
+  }
+
+  async function handleBookZ(): Promise<void> {
+    clearStatus(zStatus);
+    if (!mayWrite()) {
+      setStatus(zStatus, 'Du har ikke tilgang til å bokføre bilag i dette selskapet.');
+      return;
+    }
+    if (lastZRequest === null || lastZPreview === null) {
+      setStatus(zStatus, 'Forhåndsvis dagsoppgjøret før du bokfører.');
+      return;
+    }
+
+    btnBookZ.disabled = true;
+    btnBookZ.textContent = 'Bokfører …';
+    try {
+      const booked = await bookZReport(company.id, lastZRequest);
+      showReceipt(
+        '#z-receipt',
+        '#z-receipt-title',
+        '#z-receipt-meta',
+        '#z-receipt-link',
+        booked,
+        'Dagsoppgjøret er',
+      );
+      resetZForm();
+    } catch (error) {
+      setStatus(zStatus, errMessage(error, 'Kunne ikke bokføre dagsoppgjøret.'));
+    } finally {
+      btnBookZ.disabled = false;
+      btnBookZ.textContent = 'Bokfør dagsoppgjør';
+    }
+  }
+
+  function resetZForm(): void {
+    zDateInput.value = todayIso();
+    zNumberInput.value = '';
+    zDescInput.value = '';
+    zAllowVariance.checked = true;
+    zVarianceReason.value = '';
+    zSalesRows.replaceChildren();
+    zPaymentRows.replaceChildren();
+    addSaleRow(isVatActiveOn(company, zDateInput.value) ? '3' : '0');
+    addPaymentRow('kontant');
+    invalidateZPreview();
+    refreshLiveBalance();
+  }
+
+  // --- Hendelser og oppstart ----------------------------------------------------
+
+  tabBetaling.addEventListener('click', () => switchTab('betaling'));
+  tabZrapport.addEventListener('click', () => switchTab('zrapport'));
+
+  settlementFileInput.addEventListener('change', () => {
+    updateSelectedFile(settlementFileInput.files?.[0] ?? null);
+  });
+
+  settlementDropzone.addEventListener('dragover', (event) => {
+    event.preventDefault();
+    settlementDropzone.classList.add('is-dragover');
+  });
+  settlementDropzone.addEventListener('dragleave', () => {
+    settlementDropzone.classList.remove('is-dragover');
+  });
+  settlementDropzone.addEventListener('drop', (event) => {
+    event.preventDefault();
+    settlementDropzone.classList.remove('is-dragover');
+    const file = event.dataTransfer?.files?.[0] ?? null;
+    if (file !== null) updateSelectedFile(file);
+  });
+
+  for (const ctrl of [
+    settlementProviderSelect,
+    settlementTaxSelect,
+    settlementIncomeSelect,
+    settlementFeeSelect,
+    settlementDescInput,
+    settlementClearingCheck,
+  ]) {
+    ctrl.addEventListener('change', invalidateSettlementPreview);
+  }
+
+  settlementForm.addEventListener('submit', (event) => {
+    void handleParseSettlement(event);
+  });
+  btnBookSettlement.addEventListener('click', () => {
+    void handleBookSettlement();
+  });
+  btnResetSettlement.addEventListener('click', () => {
+    settlementFileInput.value = '';
+    settlementDescInput.value = '';
+    settlementClearingCheck.checked = false;
+    clearStatus(settlementStatus);
+    updateSelectedFile(null);
+  });
+  el('#settlement-receipt-close').addEventListener('click', () => {
+    show(el('#settlement-receipt'), false);
+  });
+
+  el('#btn-add-sale').addEventListener('click', () => {
+    addSaleRow();
+    invalidateZPreview();
+  });
+  el('#btn-add-payment').addEventListener('click', () => {
+    addPaymentRow();
+    invalidateZPreview();
+  });
+  zDateInput.addEventListener('change', () => {
+    for (const sel of zSalesRows.querySelectorAll<HTMLSelectElement>('[data-role="sale-tax"]')) {
+      populateSaleTaxSelect(sel);
+    }
+    invalidateZPreview();
+  });
+  zNumberInput.addEventListener('input', invalidateZPreview);
+  zDescInput.addEventListener('input', invalidateZPreview);
+  zAllowVariance.addEventListener('change', () => {
+    refreshLiveBalance();
+    invalidateZPreview();
+  });
+  zVarianceReason.addEventListener('input', invalidateZPreview);
+
+  zForm.addEventListener('submit', (event) => {
+    void handlePreviewZ(event);
+  });
+  btnBookZ.addEventListener('click', () => {
+    void handleBookZ();
+  });
+  el('#btn-reset-z').addEventListener('click', () => {
+    clearStatus(zStatus);
+    resetZForm();
+  });
+  el('#z-receipt-close').addEventListener('click', () => {
+    show(el('#z-receipt'), false);
+  });
+
+  async function mount(): Promise<void> {
+    const session = await loadSession();
+    if (session === null) {
+      redirectToLogin();
+      return;
+    }
+    const companies = await loadCompanies();
+    const active = currentCompany(companies);
+    if (active === undefined) {
+      show(loadingEl, false);
+      setStatus(pageStatus, 'Opprett et selskap før du bruker oppgjør og Z-rapport.');
+      return;
+    }
+    company = active;
+    el('#orgnr').textContent = `Org.nr. ${orgnummer(company.orgnr)}`;
+
+    try {
+      const currentYear = Number(todayIso().slice(0, 4));
+      const years = await listFinancialYears(company.id);
+      const chartYear =
+        years.find((y) => y.year === currentYear)?.year ?? years[0]?.year ?? currentYear;
+      const kontoplan = await getKontoplan(company.id, chartYear);
+      accounts = kontoplan.accounts;
+
+      populateSettlementControls();
+      resetZForm();
+
+      const readonly = !mayWrite();
+      show(el('#settlement-readonly-hint'), readonly);
+      show(el('#z-readonly-hint'), readonly);
+      show(loadingEl, false);
+      show(mainTabs, true);
+
+      const hash = window.location.hash.toLowerCase();
+      if (hash === '#dagsoppgjor' || hash === '#zrapport') {
+        switchTab('zrapport');
+      } else {
+        switchTab(activeTab());
+      }
+    } catch (error) {
+      show(loadingEl, false);
+      setStatus(pageStatus, errMessage(error, 'Kunne ikke laste kontoplan for oppgjør.'));
+    }
+  }
+
+  void mount();
+</script>

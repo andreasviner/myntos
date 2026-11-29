@@ -309,6 +309,29 @@ BANK_FEE_ACCOUNT = "7770"
 INTEREST_EXPENSE_ACCOUNT = "8150"
 DIVIDEND_DISPOSITION_ACCOUNT = "8920"
 
+# Payment-service settlements (Vipps, Stripe, Klarna) and daily cash Z-reports
+# (dagsoppgjør, myntos.domain.oppgjor). Posted as immutable balanced vouchers in
+# journal BILAG so multi-rate sales, VAT, payment fees, clearing receivables
+# (1580) and cash variances (7790/3900) stay auditable and reversible through
+# normal voucher reversal. "diverse" is seven characters, inside SAF-T's nine-
+# character limit for Journal/Type.
+OPPGJOR_JOURNAL_ID = "BILAG"
+OPPGJOR_JOURNAL_DESCRIPTION = "Betalings- og dagsoppgjør"
+OPPGJOR_JOURNAL_TYPE = "diverse"
+Z_REPORT_VOUCHER_TYPE = "dagsoppgjor"
+Z_REPORT_VOUCHER_LABEL = "Dagsoppgjør (Z-rapport)"
+PAYMENT_SETTLEMENT_VOUCHER_TYPE = "betalingsoppgjor"
+PAYMENT_SETTLEMENT_VOUCHER_LABEL = "Betalingsoppgjør"
+
+# Accounts used by payment-service settlements and daily cash Z-reports.
+# 1580 is created on demand from OPPGJOR_ACCOUNTS; 2900 comes from
+# PERIODISERING_ACCOUNTS; 1900, 1920, 3900, 7770 and 7790 are in STANDARD_ACCOUNTS.
+PAYMENT_CLEARING_ACCOUNT = "1580"
+PAYMENT_FEE_ACCOUNT = "7770"
+CASH_VARIANCE_EXPENSE_ACCOUNT = "7790"
+CASH_VARIANCE_INCOME_ACCOUNT = "3900"
+GIFT_CARD_LIABILITY_ACCOUNT = "2900"
+
 # VAT code meaning "no VAT treatment" — the default for wages, interest,
 # insurance and everything else outside the VAT system. Excluded from the
 # MVA-melding by NON_REPORTABLE_STANDARD_TAX_CODES.
@@ -1376,6 +1399,24 @@ EXTENDED_NS4102_ACCOUNTS_BY_NUMBER: dict[str, SeedAccount] = {
     a.number: a for a in EXTENDED_NS4102_ACCOUNTS
 }
 
+# --- Payment settlement and Z-report accounts (myntos.domain.oppgjor) ------------
+#
+# Created on demand the first time a company books card/Vipps clearing
+# receivables (1580), rather than seeded into every brand-new company. Mapped to
+# balanseverdiForOmloepsmiddel/1500 in Skatteetaten's 2025-2026 SAF-T grouping
+# list (:mod:`myntos.saft.codes`), matching kontoplan.default_grouping("1580").
+OPPGJOR_ACCOUNTS: tuple[SeedAccount, ...] = (
+    SeedAccount(
+        PAYMENT_CLEARING_ACCOUNT,
+        "Fordringer på kortselskap og betalingsformidlere",
+        AccountType.EIENDEL,
+        "balanseverdiForOmloepsmiddel",
+        "1500",
+    ),
+)
+
+OPPGJOR_ACCOUNTS_BY_NUMBER: dict[str, SeedAccount] = {a.number: a for a in OPPGJOR_ACCOUNTS}
+
 #: Every account Myntos itself knows how to create: the starter chart, and the
 #: add-ons'. What :func:`myntos.domain.ledger.kontoplan.ensure_seeded_account`
 #: and the catalogue check read, so a category can point at an add-on account,
@@ -1391,6 +1432,7 @@ KNOWN_ACCOUNTS: dict[str, SeedAccount] = (
     | REISE_ACCOUNTS_BY_NUMBER
     | LONN_ACCOUNTS_BY_NUMBER
     | LAAN_ACCOUNTS_BY_NUMBER
+    | OPPGJOR_ACCOUNTS_BY_NUMBER
     | EXTENDED_NS4102_ACCOUNTS_BY_NUMBER
 )
 
