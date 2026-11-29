@@ -307,6 +307,51 @@ import BaseLayout from '../layouts/BaseLayout.astro';
                   <span>Omvendt avgiftsplikt (kjøper beregner mva)</span>
                 </label>
                 <label class="field">
+                  <span>Valuta</span>
+                  <select name="currency_code">
+                    <option value="NOK">NOK (norske kroner)</option>
+                    <option value="EUR">EUR (euro)</option>
+                    <option value="USD">USD (amerikanske dollar)</option>
+                    <option value="GBP">GBP (britiske pund)</option>
+                    <option value="SEK">SEK (svenske kroner)</option>
+                    <option value="DKK">DKK (danske kroner)</option>
+                    <option value="CHF">CHF (sveitsiske franc)</option>
+                    <option value="CAD">CAD (kanadiske dollar)</option>
+                    <option value="AUD">AUD (australske dollar)</option>
+                    <option value="JPY">JPY (japanske yen)</option>
+                    <option value="PLN">PLN (polske zloty)</option>
+                    <option value="ISK">ISK (islandske kroner)</option>
+                  </select>
+                </label>
+                {/* Vises bare for utenlandsk valuta slik at NOK-fakturaer holdes enkle. */}
+                <div id="fx-rate-box" hidden>
+                  <div class="field-row">
+                    <label class="field">
+                      <span>Valutakurs (NOK per 1 <span id="fx-currency-unit">EUR</span>)</span>
+                      <div class="kid-row">
+                        <input
+                          type="text"
+                          name="exchange_rate"
+                          inputmode="decimal"
+                          autocomplete="off"
+                          placeholder="Hentes automatisk"
+                        />
+                        <button type="button" class="btn-link" id="fx-fetch-rate">
+                          Hent kurs fra Norges Bank
+                        </button>
+                      </div>
+                    </label>
+                    <label class="field">
+                      <span>Kursdato</span>
+                      <input type="date" name="exchange_rate_date" />
+                    </label>
+                  </div>
+                  <span class="field-hint" id="fx-rate-hint">
+                    La feltet stå tomt for å hente Norges Banks midkurs automatisk ved utstedelse,
+                    eller hent kurs nå for forhåndsvisning av mva i NOK (§ 5-1-1 nr. 6).
+                  </span>
+                </div>
+                <label class="field">
                   <span>Språk på faktura-PDF</span>
                   <select name="language">
                     <option value="nb">Norsk (bokmål)</option>
@@ -415,6 +460,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               <div><span>Sum eks. mva</span><strong id="total-net">-</strong></div>
               <div><span>Merverdiavgift</span><strong id="total-vat">-</strong></div>
               <div class="grand"><span>Å betale</span><strong id="total-gross">-</strong></div>
+              <div id="total-nok-vat-row" hidden>
+                <span>Mva i NOK (§ 5-1-1 nr. 6)</span><strong id="total-nok-vat">-</strong>
+              </div>
+              <div id="total-nok-gross-row" hidden>
+                <span>Totalt i NOK</span><strong id="total-nok-gross">-</strong>
+              </div>
             </div>
 
             {/* Én knapp. Utkastet lagres som en del av å se over. Det er ikke
@@ -560,7 +611,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             <input type="date" name="paid_on" required />
           </label>
           <label class="field">
-            <span>Beløp</span>
+            <span id="payment-amount-label">Beløp</span>
             <input type="text" name="amount" inputmode="decimal" autocomplete="off" required />
             <span class="field-hint" id="payment-amount-hint"></span>
           </label>
@@ -572,6 +623,29 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             </select>
           </label>
         </div>
+        {/* Valutafelt vises bare når fakturaen er i utenlandsk valuta, slik at
+            agio (8060) og disagio (8160) beregnes direkte fra faktisk innbetalt NOK. */}
+        <div id="payment-fx-row" hidden>
+          <div class="field-row">
+            <label class="field">
+              <span id="payment-foreign-label">Avregnet beløp i valuta</span>
+              <input
+                type="text"
+                name="settled_foreign_amount"
+                inputmode="decimal"
+                autocomplete="off"
+              />
+              <span class="field-hint" id="payment-foreign-hint">
+                La feltet stå tomt for å avregne hele det gjenstående beløpet i fakturavaluta.
+              </span>
+            </label>
+          </div>
+          <p class="card-hint" id="payment-fx-preview"></p>
+        </div>
+        <label class="check">
+          <input type="checkbox" name="allow_overpayment" id="payment-allow-overpayment" />
+          <span>Før overskytende beløp som forskudd fra kunde (konto 2900)</span>
+        </label>
         <div class="form-actions">
           <button class="btn btn-primary" type="submit" id="payment-submit"
             >Registrer innbetalingen</button
@@ -777,6 +851,76 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           <button class="btn btn-ghost" type="button" data-credit-close>Avbryt</button>
         </div>
       </form>
+    </div>
+
+    {/* Utbetaling / refusjon på en utstedt kreditnota: debiterer 1500 med
+        kreditnotaens kunde og krediterer 1920/1900, begrenset til kreditnotabeløpet. */}
+    <div class="card" id="refund-card" hidden>
+      <h2 class="card-title" id="refund-title">Utbetaling / refusjon på kreditnota</h2>
+      <p class="status" id="refund-status" hidden></p>
+      <dl class="summary" id="refund-summary"></dl>
+
+      <div id="refund-history" hidden>
+        <h3 class="findings-title">Registrerte utbetalinger</h3>
+        <ul class="payments" id="refund-list"></ul>
+      </div>
+
+      <form id="refund-form" novalidate hidden>
+        <p class="card-hint">
+          Registrer tilbakebetalingen til kunden med datoen og beløpet slik kontoutskriften viser
+          dem. Utbetalingen føres som debet 1500 / kredit 1920 (eller 1900).
+        </p>
+        <div class="field-row">
+          <label class="field">
+            <span>Dato</span>
+            <input type="date" name="refunded_on" required />
+          </label>
+          <label class="field">
+            <span id="refund-amount-label">Utbetalt beløp (kr)</span>
+            <input
+              type="text"
+              name="refund_amount"
+              inputmode="decimal"
+              autocomplete="off"
+              required
+            />
+            <span class="field-hint" id="refund-amount-hint"></span>
+          </label>
+          <label class="field">
+            <span>Utbetalt fra</span>
+            <select name="refund_payment_method">
+              <option value="bank">Bankkontoen (1920)</option>
+              <option value="kontant">Kontanter (1900)</option>
+            </select>
+          </label>
+        </div>
+        <div id="refund-fx-row" hidden>
+          <div class="field-row">
+            <label class="field">
+              <span id="refund-foreign-label">Avregnet beløp i valuta</span>
+              <input
+                type="text"
+                name="refund_settled_foreign"
+                inputmode="decimal"
+                autocomplete="off"
+              />
+              <span class="field-hint">
+                La feltet stå tomt for å utbetale hele gjenstående kreditnotabeløp i valuta.
+              </span>
+            </label>
+          </div>
+          <p class="card-hint" id="refund-fx-preview"></p>
+        </div>
+        <div class="form-actions">
+          <button class="btn btn-primary" type="submit" id="refund-submit">
+            Registrer utbetaling / refusjon
+          </button>
+          <button class="btn btn-ghost" type="button" data-refund-close>Lukk</button>
+        </div>
+      </form>
+      <div class="form-actions" id="refund-closed" hidden>
+        <button class="btn btn-ghost" type="button" data-refund-close>Lukk</button>
+      </div>
     </div>
 
     <div class="card">
@@ -1732,6 +1876,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     fetchFakturaPdf,
     generateDueRecurringDrafts,
     generateRecurringDraft,
+    getExchangeRate,
     getFakturaCatalogue,
     getForsendelse,
     getInvoiceReminders,
@@ -1745,6 +1890,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     listRecurringInvoices,
     lookupUnit,
     previewInvoiceReminder,
+    registerCreditNoteRefund,
     registerInvoicePayment,
     registerPeppol,
     reminderPdfUrl,
@@ -2095,12 +2241,100 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     return (node?.value ?? '').trim();
   }
 
+  function formatMoney(amount: string, currency = 'NOK'): string {
+    const code = (currency || 'NOK').toUpperCase();
+    if (code === 'NOK') return kroner(amount);
+    const digits = kroner(amount).replace(/\s*kr$/, '');
+    return `${code} ${digits}`;
+  }
+
+  function formatIbanDisplay(iban: string): string {
+    const compact = iban.replace(/[\s.-]/g, '').toUpperCase();
+    return compact.replace(/(.{4})(?=.)/g, '$1 ');
+  }
+
+  function selectedCurrency(): string {
+    return (value(form, 'currency_code') || 'NOK').toUpperCase();
+  }
+
+  function parsedExchangeRate(): number {
+    const raw = value(form, 'exchange_rate').replace(/\s+/g, '').replace(',', '.');
+    const num = Number(raw);
+    return Number.isFinite(num) && num > 0 ? num : 0;
+  }
+
+  function syncFxUI(): void {
+    const currency = selectedCurrency();
+    const isForeign = currency !== 'NOK';
+    show(el('#fx-rate-box'), isForeign);
+    el('#fx-currency-unit').textContent = currency;
+    if (!isForeign) {
+      setField('exchange_rate', '');
+      setField('exchange_rate_date', '');
+      el('#fx-rate-hint').textContent =
+        'La feltet stå tomt for å hente Norges Banks midkurs automatisk ved utstedelse, ' +
+        'eller hent kurs nå for forhåndsvisning av mva i NOK (§ 5-1-1 nr. 6).';
+    }
+    syncDocumentDiscountUI();
+  }
+
+  function fxPayload(): {
+    currency_code: string;
+    exchange_rate?: string;
+    exchange_rate_date?: string | null;
+  } {
+    const currency = selectedCurrency();
+    if (currency === 'NOK') {
+      return { currency_code: 'NOK' };
+    }
+    const rawRate = value(form, 'exchange_rate').replace(/\s+/g, '').replace(',', '.');
+    const rateDate = blank('exchange_rate_date');
+    if (rawRate === '') {
+      return { currency_code: currency };
+    }
+    return {
+      currency_code: currency,
+      exchange_rate: rawRate,
+      exchange_rate_date: rateDate,
+    };
+  }
+
+  async function fetchNorgesBankRate(): Promise<void> {
+    const currency = selectedCurrency();
+    if (currency === 'NOK') return;
+    const btn = el<HTMLButtonElement>('#fx-fetch-rate');
+    const hint = el('#fx-rate-hint');
+    const lookupDate = blank('delivery_date') ?? todayIso();
+    btn.disabled = true;
+    hint.textContent = `Henter kurs for ${currency} fra Norges Bank …`;
+    try {
+      const rate = await getExchangeRate(company.id, currency, lookupDate);
+      setField('exchange_rate', rate.exchange_rate.replace('.', ','));
+      setField('exchange_rate_date', rate.quoted_on);
+      hint.textContent =
+        `Norges Bank midkurs per ${isoDate(rate.quoted_on)}: ` +
+        `1 ${rate.currency_code} = ${rate.exchange_rate.replace('.', ',')} NOK.`;
+      recalculate();
+    } catch (error: unknown) {
+      hint.textContent =
+        error instanceof ApiError
+          ? error.message
+          : `Fant ikke kurs for ${currency} fra Norges Bank. Oppgi kurs manuelt.`;
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
   function syncDocumentDiscountUI(): void {
     const mode = value(form, 'document_discount_mode') || 'none';
     const wrap = el('#doc-discount-value-wrap');
     const label = el('#doc-discount-value-label');
+    const currency = selectedCurrency();
     show(wrap, mode !== 'none');
-    label.textContent = mode === 'percent' ? 'Prosentrabatt (%)' : 'Rabatt eks. mva (kr)';
+    label.textContent =
+      mode === 'percent'
+        ? 'Prosentrabatt (%)'
+        : `Rabatt eks. mva (${currency === 'NOK' ? 'kr' : currency})`;
     recalculate();
   }
 
@@ -2128,6 +2362,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
    * before saving, which is why nothing here is ever sent anywhere.
    */
   function recalculate(): void {
+    const currency = selectedCurrency();
     let lineSum = 0;
     const buckets = new Map<number, number>();
     for (const row of linesBox.querySelectorAll<HTMLDivElement>('.line')) {
@@ -2139,7 +2374,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       lineSum += lineNet;
       buckets.set(rate, (buckets.get(rate) ?? 0) + lineNet);
       const amount = row.querySelector<HTMLElement>('[data-line-amount]');
-      if (amount !== null) amount.textContent = kroner(lineNet.toFixed(2));
+      if (amount !== null) amount.textContent = formatMoney(lineNet.toFixed(2), currency);
     }
 
     const mode = value(form, 'document_discount_mode') || 'none';
@@ -2167,11 +2402,21 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     }
 
     const net = lineSum - allowance;
+    const gross = net + vat;
     show(el('#total-allowance-row'), allowance > 0);
-    el('#total-allowance').textContent = `-${kroner(allowance.toFixed(2))}`;
-    el('#total-net').textContent = kroner(net.toFixed(2));
-    el('#total-vat').textContent = kroner(vat.toFixed(2));
-    el('#total-gross').textContent = kroner((net + vat).toFixed(2));
+    el('#total-allowance').textContent = `-${formatMoney(allowance.toFixed(2), currency)}`;
+    el('#total-net').textContent = formatMoney(net.toFixed(2), currency);
+    el('#total-vat').textContent = formatMoney(vat.toFixed(2), currency);
+    el('#total-gross').textContent = formatMoney(gross.toFixed(2), currency);
+
+    const fxRate = currency === 'NOK' ? 0 : parsedExchangeRate();
+    const showNok = currency !== 'NOK' && fxRate > 0;
+    show(el('#total-nok-vat-row'), showNok);
+    show(el('#total-nok-gross-row'), showNok);
+    if (showNok) {
+      el('#total-nok-vat').textContent = kroner((vat * fxRate).toFixed(2));
+      el('#total-nok-gross').textContent = kroner((gross * fxRate).toFixed(2));
+    }
     show(el('#form-totals'), linesBox.children.length > 0);
   }
 
@@ -2209,6 +2454,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       buyer_reference: blank('buyer_reference'),
       ...kontoPayload(),
       ...kidPayload(),
+      ...fxPayload(),
       ...documentDiscountPayload(),
       language,
       note: blank('note'),
@@ -2231,6 +2477,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     clearKiMarks();
     orgnrHint.textContent = ORGNR_HINT;
     setDefaults();
+    setField('currency_code', 'NOK');
+    setField('exchange_rate', '');
+    setField('exchange_rate_date', '');
+    syncFxUI();
     setField('language', 'nb');
     setField('document_discount_mode', 'none');
     setField('document_discount_value', '');
@@ -2752,6 +3002,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     renderKid();
     setChecked('buyer_is_business', document_.buyer_is_business);
     setChecked('reverse_charge', document_.reverse_charge);
+    setField('currency_code', document_.currency_code || 'NOK');
+    setField(
+      'exchange_rate',
+      document_.currency_code !== 'NOK' && document_.exchange_rate
+        ? document_.exchange_rate.replace('.', ',')
+        : '',
+    );
+    setField('exchange_rate_date', document_.exchange_rate_date ?? '');
+    syncFxUI();
     setField('language', document_.language ?? 'nb');
     const docPct = Number(document_.document_discount_percent ?? '0');
     const docAmt = Number(document_.document_discount_amount ?? '0');
@@ -3038,16 +3297,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         `${saved.lines.length} ${saved.lines.length === 1 ? 'linje' : 'linjer'}` +
           (saved.lines.length > 0 ? `: ${saved.lines[0]?.description ?? ''}` : ''),
       ],
-      ['Sum eks. mva', kroner(saved.net_total)],
-      ['Merverdiavgift', kroner(saved.vat_total)],
-      ['Å betale', kroner(saved.gross_total), 'grand'],
+      ['Sum eks. mva', formatMoney(saved.net_total, saved.currency_code)],
+      ['Merverdiavgift', formatMoney(saved.vat_total, saved.currency_code)],
+      ['Å betale', formatMoney(saved.gross_total, saved.currency_code), 'grand'],
       ['Språk på PDF', LANGUAGE_LABELS[saved.language ?? 'nb'] ?? 'Norsk (bokmål)'],
-      // The two the invoice is paid by. Shown together because a KID without an
-      // account number is a number with nowhere to send the money.
-      //
-      // Read off the saved document and not off the company: the document is
-      // what the customer receives, and with several accounts on the company
-      // «which one» is a question only the document answers.
       [
         'Betales til',
         saved.seller_bank_account === null
@@ -3064,12 +3317,33 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             : 'ingen',
       ],
     ];
+    if (saved.currency_code !== 'NOK') {
+      const rateInfo =
+        saved.exchange_rate !== null && saved.exchange_rate !== undefined
+          ? `1 ${saved.currency_code} = ${saved.exchange_rate.replace('.', ',')} NOK` +
+            (saved.exchange_rate_date ? ` (${isoDate(saved.exchange_rate_date)})` : '')
+          : 'hentes automatisk fra Norges Bank ved utstedelse';
+      rows.push(['Valuta og kurs', `${saved.currency_code} (${rateInfo})`]);
+      if (saved.vat_total_nok !== null && saved.vat_total_nok !== undefined) {
+        rows.push(['Mva i NOK (§ 5-1-1 nr. 6)', kroner(saved.vat_total_nok)]);
+      }
+      if (saved.gross_total_nok !== null && saved.gross_total_nok !== undefined) {
+        rows.push(['Totalt i NOK', kroner(saved.gross_total_nok)]);
+      }
+    }
+    if (saved.seller_iban) {
+      const bicPart = saved.seller_bic ? ` · BIC/SWIFT ${saved.seller_bic}` : '';
+      rows.push(['IBAN / BIC', `${formatIbanDisplay(saved.seller_iban)}${bicPart}`]);
+    }
     const docDiscountNote = formatDocumentDiscount(
       saved.document_discount_percent,
       saved.document_discount_amount,
     );
     if (docDiscountNote !== null) {
-      rows.push(['Fakturarabatt', `${docDiscountNote} (-${kroner(saved.allowance_total ?? '0')})`]);
+      rows.push([
+        'Fakturarabatt',
+        `${docDiscountNote} (-${formatMoney(saved.allowance_total ?? '0', saved.currency_code)})`,
+      ]);
     }
     if (saved.markings.length > 0) rows.push(['Merking', saved.markings.join(' · ')]);
     if (saved.note !== null && saved.note !== '') rows.push(['Fritekst', saved.note]);
@@ -3097,7 +3371,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   function renderDone(issued: Faktura, how: Delivery, sending: boolean): void {
     el('#done-title').textContent = `Faktura ${issued.document_number ?? ''} er utstedt`;
     el('#done-hint').textContent =
-      `${kroner(issued.gross_total)} til ${issued.buyer_name}, forfall ` +
+      `${formatMoney(issued.gross_total, issued.currency_code)} til ${issued.buyer_name}, forfall ` +
       `${issued.due_date === null ? '-' : isoDate(issued.due_date)}` +
       `${issued.payment_reference === null ? '' : `, KID ${issued.payment_reference}`}. ` +
       // Said only when the answer carries the voucher, so the page never claims
@@ -3239,6 +3513,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       ) {
         actions.append(button('Krediter', () => openCredit(item)));
       }
+      if (
+        item.status === 'utstedt' &&
+        item.document_type === 'kreditnota'
+      ) {
+        const remRefund = Number(item.remaining_refundable ?? item.gross_total);
+        if (mayWrite && remRefund > 0) {
+          actions.append(button('Registrer utbetaling / refusjon', () => openRefund(item)));
+        } else if ((item.refunds?.length ?? 0) > 0) {
+          actions.append(button('Utbetalinger', () => openRefund(item)));
+        }
+      }
       if (mayWrite && sendable(item, peppol)) {
         const label = item.ehf_sending === null ? SEND_LABEL : SEND_AGAIN_LABEL;
         actions.append(button(label, () => void sendEhf(item, pageStatus)));
@@ -3248,7 +3533,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         cell(item.document_number ?? 'utkast'),
         cell(item.issue_date === null ? '-' : isoDate(item.issue_date)),
         cell(item.buyer_name || '-'),
-        cell(kroner(item.gross_total), 'num'),
+        cell(formatMoney(item.gross_total, item.currency_code), 'num'),
         statusCell(item),
         actions,
       );
@@ -3263,7 +3548,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   function documentLabel(item: Faktura): string {
-    if (item.document_type === 'kreditnota') return 'Kreditnota';
+    if (item.document_type === 'kreditnota') {
+      const refunded = Number(item.refunded_amount ?? '0');
+      const remaining = Number(item.remaining_refundable ?? item.gross_total);
+      if (refunded > 0 && remaining <= 0) return 'Kreditnota (utbetalt)';
+      if (refunded > 0) return 'Kreditnota (delvis utbetalt)';
+      return 'Kreditnota';
+    }
     if (item.status === 'utkast') return 'Utkast';
     const partialCredit =
       Number(item.credited_amount ?? '0') > 0 && item.payment_state !== 'kreditert';
@@ -3419,6 +3710,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     closeReminder();
     closeWriteOff();
     closeCredit();
+    closeRefund();
     paying = item;
     show(paymentStatus, false);
     renderPayment(item);
@@ -3429,8 +3721,22 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       // Ikke etter i dag: en innbetaling registreres når pengene har kommet.
       date.max = today;
     }
+    const isForeign = item.currency_code !== 'NOK';
     const amount = paymentForm.querySelector<HTMLInputElement>('[name="amount"]');
-    if (amount !== null) amount.value = item.outstanding ?? '';
+    if (amount !== null) {
+      amount.value = isForeign
+        ? (item.outstanding_nok ?? item.gross_total_nok ?? '')
+        : (item.outstanding ?? '');
+    }
+    const foreignInput = paymentForm.querySelector<HTMLInputElement>(
+      '[name="settled_foreign_amount"]',
+    );
+    if (foreignInput !== null) {
+      foreignInput.value = isForeign ? (item.outstanding ?? '') : '';
+    }
+    const overpayToggle = paymentForm.querySelector<HTMLInputElement>('[name="allow_overpayment"]');
+    if (overpayToggle !== null) overpayToggle.checked = false;
+    updatePaymentFxPreview();
     show(paymentCard, true);
     paymentCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
@@ -3440,18 +3746,74 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     show(paymentCard, false);
   }
 
+  function updatePaymentFxPreview(): void {
+    const preview = el('#payment-fx-preview');
+    if (paying === null || paying.currency_code === 'NOK') {
+      preview.textContent = '';
+      return;
+    }
+    const rawPaidNok = normaliseAmount(
+      paymentForm.querySelector<HTMLInputElement>('[name="amount"]')?.value ?? '',
+    );
+    const rawForeign = normaliseAmount(
+      paymentForm.querySelector<HTMLInputElement>('[name="settled_foreign_amount"]')?.value ?? '',
+    );
+    const paidNokNum = rawPaidNok === null ? NaN : Number(rawPaidNok);
+    const outstandingForeign = Number(paying.outstanding ?? '0');
+    const outstandingNok = Number(paying.outstanding_nok ?? '0');
+    const settledForeign = rawForeign === null ? outstandingForeign : Number(rawForeign);
+    const rate = Number(paying.exchange_rate ?? '0');
+    if (!Number.isFinite(paidNokNum) || paidNokNum <= 0 || settledForeign <= 0) {
+      preview.textContent = '';
+      return;
+    }
+    // På sluttbetaling avregnes eksakt gjenstående NOK på 1500 slik at kontoen nulles rent.
+    const carryingNok =
+      Math.abs(settledForeign - outstandingForeign) < 0.005 || settledForeign >= outstandingForeign
+        ? outstandingNok
+        : Math.min(outstandingNok, Math.round(settledForeign * rate * 100) / 100);
+    const diff = Math.round((paidNokNum - carryingNok) * 100) / 100;
+    if (diff > 0) {
+      preview.textContent =
+        `Beregnet valutagevinst (agio, konto 8060): ${kroner(diff.toFixed(2))} ` +
+        `(bokført fordring 1500: ${kroner(carryingNok.toFixed(2))}).`;
+    } else if (diff < 0) {
+      preview.textContent =
+        `Beregnet valutatap (disagio, konto 8160): ${kroner(Math.abs(diff).toFixed(2))} ` +
+        `(bokført fordring 1500: ${kroner(carryingNok.toFixed(2))}).`;
+    } else {
+      preview.textContent =
+        `Ingen kursdifferanse (0,00 kr mot bokført fordring ${kroner(carryingNok.toFixed(2))}).`;
+    }
+  }
+
   function renderPayment(item: Faktura): void {
+    const isForeign = item.currency_code !== 'NOK';
     el('#payment-title').textContent =
       `Innbetaling på faktura ${item.document_number ?? ''} til ${item.buyer_name}`;
     const rows: [string, string, 'grand' | 'warn' | null][] = [
-      ['Å betale', kroner(item.gross_total), null],
+      ['Å betale', formatMoney(item.gross_total, item.currency_code), null],
       ['Forfallsdato', item.due_date === null ? '-' : isoDate(item.due_date), null],
-      ['Betalt', kroner(item.paid_amount ?? '0'), null],
+      ['Betalt', formatMoney(item.paid_amount ?? '0', item.currency_code), null],
     ];
     if (item.payment_state === 'kreditert') {
       rows.push(['Status', 'Kreditert', null]);
     } else {
-      rows.push(['Står igjen', kroner(item.outstanding ?? '0'), item.overdue ? 'warn' : 'grand']);
+      rows.push([
+        'Står igjen',
+        formatMoney(item.outstanding ?? '0', item.currency_code),
+        item.overdue ? 'warn' : 'grand',
+      ]);
+      if (isForeign && item.outstanding_nok !== null && item.outstanding_nok !== undefined) {
+        rows.push(['Står igjen i NOK (1500)', kroner(item.outstanding_nok), null]);
+      }
+      if (isForeign && item.exchange_rate) {
+        rows.push([
+          'Låst valutakurs',
+          `1 ${item.currency_code} = ${item.exchange_rate.replace('.', ',')} NOK`,
+          null,
+        ]);
+      }
       if (item.payment_state !== null) {
         rows.push(['Status', paymentLabel(item.payment_state, item.overdue), null]);
       }
@@ -3474,31 +3836,58 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const li = document.createElement('li');
       const amount = document.createElement('span');
       amount.className = 'amount';
-      amount.textContent = kroner(payment.amount);
+      amount.textContent = formatMoney(payment.amount, item.currency_code);
       const where = payment.payment_account === '1900' ? 'kontant' : 'til banken';
+      const extras: string[] = [];
+      if (isForeign && payment.paid_nok) {
+        extras.push(`betalt ${kroner(payment.paid_nok)}`);
+      }
+      const fxNum = Number(payment.fx_gain_loss ?? '0');
+      if (fxNum > 0) {
+        extras.push(`agio 8060: ${kroner(fxNum.toFixed(2))}`);
+      } else if (fxNum < 0) {
+        extras.push(`disagio 8160: ${kroner(Math.abs(fxNum).toFixed(2))}`);
+      }
+      const overpayNum = Number(payment.overpayment_amount ?? '0');
+      if (overpayNum > 0) {
+        extras.push(`forskudd kunde 2900: ${kroner(overpayNum.toFixed(2))}`);
+      }
+      const extraText = extras.length > 0 ? ` (${extras.join(', ')})` : '';
       li.append(
         amount,
-        `${isoDate(payment.paid_on)}, ${where}, bilag ${payment.voucher_no}`,
+        `${isoDate(payment.paid_on)}, ${where}, bilag ${payment.voucher_no}${extraText}`,
       );
       if (mayWrite) li.append(button('Reverser', () => void undoPayment(item, payment.voucher_id)));
       list.append(li);
     }
     show(el('#payment-history'), item.payments.length > 0);
 
+    el('#payment-amount-label').textContent = isForeign ? 'Betalt i NOK' : 'Beløp';
+    el('#payment-foreign-label').textContent = `Avregnet beløp i ${item.currency_code}`;
+    show(el('#payment-fx-row'), isForeign);
+
     const open = mayWrite && owing(item);
     show(paymentForm, open);
     show(el('#payment-closed'), !open);
-    el('#payment-amount-hint').textContent =
-      item.payment_state === 'delvis_betalt' || item.payment_state === 'ubetalt'
-        ? `Står igjen ${kroner(item.outstanding ?? '0')}. Mindre er en delbetaling, og resten står åpen.`
-        : '';
+    if (item.payment_state === 'delvis_betalt' || item.payment_state === 'ubetalt') {
+      el('#payment-amount-hint').textContent = isForeign
+        ? `Faktisk beløp i norske kroner som kom inn på kontoen (bokført på 1500: ${kroner(item.outstanding_nok ?? '0')}).`
+        : `Står igjen ${kroner(item.outstanding ?? '0')}. Mindre er en delbetaling, og resten står åpen.`;
+    } else {
+      el('#payment-amount-hint').textContent = '';
+    }
   }
 
   async function submitPayment(): Promise<void> {
     if (paying === null) return;
+    const isForeign = paying.currency_code !== 'NOK';
     const data = new FormData(paymentForm);
     const paidOn = String(data.get('paid_on') ?? '');
     const amount = normaliseAmount(String(data.get('amount') ?? ''));
+    const settledForeignRaw = String(data.get('settled_foreign_amount') ?? '').trim();
+    const settledForeign = settledForeignRaw === '' ? null : normaliseAmount(settledForeignRaw);
+    const allowOverpayment =
+      paymentForm.querySelector<HTMLInputElement>('[name="allow_overpayment"]')?.checked ?? false;
     if (paidOn === '') {
       setStatus(paymentStatus, 'Skriv datoen pengene kom.');
       return;
@@ -3507,24 +3896,54 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     // et flyttall av et beløp, og denne siden skal heller ikke. Er det mer enn
     // det som står igjen, sier serveren det, regnet med Decimal.
     if (amount === null || amount.startsWith('-') || !/[1-9]/.test(amount)) {
-      setStatus(paymentStatus, 'Skriv beløpet som kom inn, for eksempel 1 250,00.');
+      setStatus(paymentStatus, 'Skriv beløpet i NOK som kom inn, for eksempel 1 250,00.');
+      return;
+    }
+    if (
+      isForeign &&
+      settledForeignRaw !== '' &&
+      (settledForeign === null || settledForeign.startsWith('-') || !/[1-9]/.test(settledForeign))
+    ) {
+      setStatus(
+        paymentStatus,
+        `Skriv et gyldig avregnet beløp i ${paying.currency_code}, eller la feltet stå tomt.`,
+      );
       return;
     }
     const method = String(data.get('payment_method')) === 'kontant' ? 'kontant' : 'bank';
     paymentSubmit.disabled = true;
     try {
-      const updated = await registerInvoicePayment(company.id, paying.id, {
-        paid_on: paidOn,
-        amount,
-        payment_method: method,
-      });
+      const updated = await registerInvoicePayment(
+        company.id,
+        paying.id,
+        isForeign
+          ? {
+              paid_on: paidOn,
+              paid_nok: amount,
+              settled_foreign_amount: settledForeign,
+              allow_overpayment: allowOverpayment,
+              payment_method: method,
+            }
+          : {
+              paid_on: paidOn,
+              amount,
+              allow_overpayment: allowOverpayment,
+              payment_method: method,
+            },
+      );
       paying = updated;
       renderPayment(updated);
+      const latest = updated.payments[updated.payments.length - 1];
+      const overpay = Number(latest?.overpayment_amount ?? '0');
+      const overpayNote =
+        overpay > 0
+          ? ` Overskytende ${kroner(overpay.toFixed(2))} er ført på konto 2900 Forskudd fra kunder.`
+          : '';
       setStatus(
         paymentStatus,
         updated.payment_state === 'betalt'
-          ? `Faktura ${updated.document_number} er betalt.`
-          : `Innbetalingen er registrert. Det står ${kroner(updated.outstanding ?? '0')} igjen.`,
+          ? `Faktura ${updated.document_number} er betalt.${overpayNote}`
+          : `Innbetalingen er registrert. Det står ${formatMoney(updated.outstanding ?? '0', updated.currency_code)} igjen.`,
         'ok',
       );
     } catch (error: unknown) {
@@ -3564,7 +3983,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const payment = item.payments.find((each) => each.voucher_id === voucherId);
     if (payment === undefined) return;
     const confirmed = window.confirm(
-      `Reversere innbetalingen på ${kroner(payment.amount)} fra ${isoDate(payment.paid_on)}?\n\n` +
+      `Reversere innbetalingen på ${formatMoney(payment.amount, item.currency_code)} fra ${isoDate(payment.paid_on)}?\n\n` +
         'Bilaget blir stående, og det føres et bilag som nuller det ut. Fakturaen står da ' +
         'ubetalt med beløpet igjen, og den riktige innbetalingen registreres på nytt.',
     );
@@ -3593,8 +4012,258 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     event.preventDefault();
     void submitPayment();
   });
+  paymentForm.querySelector('[name="amount"]')?.addEventListener('input', updatePaymentFxPreview);
+  paymentForm
+    .querySelector('[name="settled_foreign_amount"]')
+    ?.addEventListener('input', updatePaymentFxPreview);
   for (const close of document.querySelectorAll<HTMLButtonElement>('[data-payment-close]')) {
     close.addEventListener('click', closePayment);
+  }
+
+  // --- Utbetaling / refusjon på kreditnota -------------------------------------------
+
+  const refundCard = el<HTMLDivElement>('#refund-card');
+  const refundForm = el<HTMLFormElement>('#refund-form');
+  const refundStatus = el<HTMLParagraphElement>('#refund-status');
+  const refundSubmit = el<HTMLButtonElement>('#refund-submit');
+  let refunding: Faktura | null = null;
+
+  function closeRefund(): void {
+    refunding = null;
+    show(refundCard, false);
+  }
+
+  function updateRefundFxPreview(): void {
+    const preview = el('#refund-fx-preview');
+    if (refunding === null || refunding.currency_code === 'NOK') {
+      preview.textContent = '';
+      return;
+    }
+    const rawPaidNok = normaliseAmount(
+      refundForm.querySelector<HTMLInputElement>('[name="refund_amount"]')?.value ?? '',
+    );
+    const rawForeign = normaliseAmount(
+      refundForm.querySelector<HTMLInputElement>('[name="refund_settled_foreign"]')?.value ?? '',
+    );
+    const paidNokNum = rawPaidNok === null ? NaN : Number(rawPaidNok);
+    const remForeign = Number(refunding.remaining_refundable ?? refunding.gross_total);
+    const remNok = Number(refunding.remaining_refundable_nok ?? refunding.gross_total_nok ?? '0');
+    const settledForeign = rawForeign === null ? remForeign : Number(rawForeign);
+    const rate = Number(refunding.exchange_rate ?? '0');
+    if (!Number.isFinite(paidNokNum) || paidNokNum <= 0 || settledForeign <= 0) {
+      preview.textContent = '';
+      return;
+    }
+    const carryingNok =
+      Math.abs(settledForeign - remForeign) < 0.005 || settledForeign >= remForeign
+        ? remNok
+        : Math.min(remNok, Math.round(settledForeign * rate * 100) / 100);
+    // Ved utbetaling til kunde: betaler vi mindre i NOK enn bokført gjeld på 1500,
+    // er det valutagevinst (8060); betaler vi mer, er det valutatap (8160).
+    const diff = Math.round((carryingNok - paidNokNum) * 100) / 100;
+    if (diff > 0) {
+      preview.textContent =
+        `Beregnet valutagevinst (agio, konto 8060): ${kroner(diff.toFixed(2))} ` +
+        `(bokført på 1500: ${kroner(carryingNok.toFixed(2))}).`;
+    } else if (diff < 0) {
+      preview.textContent =
+        `Beregnet valutatap (disagio, konto 8160): ${kroner(Math.abs(diff).toFixed(2))} ` +
+        `(bokført på 1500: ${kroner(carryingNok.toFixed(2))}).`;
+    } else {
+      preview.textContent =
+        `Ingen kursdifferanse (0,00 kr mot bokført ${kroner(carryingNok.toFixed(2))}).`;
+    }
+  }
+
+  function renderRefund(item: Faktura): void {
+    const isForeign = item.currency_code !== 'NOK';
+    const rem = item.remaining_refundable ?? item.gross_total;
+    const refunded = item.refunded_amount ?? '0.00';
+    el('#refund-title').textContent =
+      `Utbetaling / refusjon på kreditnota ${item.document_number ?? ''} til ${item.buyer_name}`;
+    const rows: [string, string, 'grand' | 'warn' | null][] = [
+      ['Kreditnota totalt', formatMoney(item.gross_total, item.currency_code), null],
+      ['Allerede utbetalt', formatMoney(refunded, item.currency_code), null],
+      ['Gjenstår å utbetale', formatMoney(rem, item.currency_code), 'grand'],
+    ];
+    if (isForeign && item.remaining_refundable_nok !== null && item.remaining_refundable_nok !== undefined) {
+      rows.push(['Gjenstår i NOK (1500)', kroner(item.remaining_refundable_nok), null]);
+    }
+    fillDefinitionList(el<HTMLDListElement>('#refund-summary'), rows);
+
+    const list = el<HTMLUListElement>('#refund-list');
+    list.replaceChildren();
+    const refunds = item.refunds ?? [];
+    for (const entry of refunds) {
+      const li = document.createElement('li');
+      const amount = document.createElement('span');
+      amount.className = 'amount';
+      amount.textContent = formatMoney(entry.amount, item.currency_code);
+      const where = entry.payment_account === '1900' ? 'kontant' : 'fra banken';
+      const extras: string[] = [];
+      if (isForeign) extras.push(`utbetalt ${kroner(entry.paid_nok)}`);
+      const fxNum = Number(entry.fx_gain_loss ?? '0');
+      if (fxNum > 0) extras.push(`agio 8060: ${kroner(fxNum.toFixed(2))}`);
+      else if (fxNum < 0) extras.push(`disagio 8160: ${kroner(Math.abs(fxNum).toFixed(2))}`);
+      const extraText = extras.length > 0 ? ` (${extras.join(', ')})` : '';
+      li.append(
+        amount,
+        `${isoDate(entry.refunded_on)}, ${where}, bilag ${entry.voucher_no}${extraText}`,
+      );
+      if (mayWrite) li.append(button('Reverser', () => void undoRefund(item, entry.voucher_id)));
+      list.append(li);
+    }
+    show(el('#refund-history'), refunds.length > 0);
+
+    el('#refund-amount-label').textContent = isForeign ? 'Utbetalt i NOK' : 'Utbetalt beløp (kr)';
+    el('#refund-foreign-label').textContent = `Avregnet beløp i ${item.currency_code}`;
+    show(el('#refund-fx-row'), isForeign);
+
+    const open = mayWrite && Number(rem) > 0;
+    show(refundForm, open);
+    show(el('#refund-closed'), !open);
+    el('#refund-amount-hint').textContent = open
+      ? isForeign
+        ? `Faktisk beløp i norske kroner som ble utbetalt til kunden (bokført på 1500: ${kroner(item.remaining_refundable_nok ?? '0')}).`
+        : `Gjenstår ${kroner(rem)}. Du kan registrere delutbetaling eller hele beløpet.`
+      : '';
+  }
+
+  function openRefund(item: Faktura): void {
+    closePayment();
+    closeReminder();
+    closeWriteOff();
+    closeCredit();
+    refunding = item;
+    show(refundStatus, false);
+    renderRefund(item);
+    const today = todayIso();
+    const dateInput = refundForm.querySelector<HTMLInputElement>('[name="refunded_on"]');
+    if (dateInput !== null) {
+      dateInput.value = today;
+      dateInput.max = today;
+    }
+    const isForeign = item.currency_code !== 'NOK';
+    const amountInput = refundForm.querySelector<HTMLInputElement>('[name="refund_amount"]');
+    if (amountInput !== null) {
+      amountInput.value = isForeign
+        ? (item.remaining_refundable_nok ?? item.gross_total_nok ?? '')
+        : (item.remaining_refundable ?? item.gross_total);
+    }
+    const foreignInput = refundForm.querySelector<HTMLInputElement>(
+      '[name="refund_settled_foreign"]',
+    );
+    if (foreignInput !== null) {
+      foreignInput.value = isForeign ? (item.remaining_refundable ?? item.gross_total) : '';
+    }
+    updateRefundFxPreview();
+    show(refundCard, true);
+    refundCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  async function submitRefund(): Promise<void> {
+    if (refunding === null) return;
+    const isForeign = refunding.currency_code !== 'NOK';
+    const data = new FormData(refundForm);
+    const refundedOn = String(data.get('refunded_on') ?? '');
+    const amount = normaliseAmount(String(data.get('refund_amount') ?? ''));
+    const foreignRaw = String(data.get('refund_settled_foreign') ?? '').trim();
+    const settledForeign = foreignRaw === '' ? null : normaliseAmount(foreignRaw);
+    if (refundedOn === '') {
+      setStatus(refundStatus, 'Skriv datoen pengene ble utbetalt.');
+      return;
+    }
+    if (amount === null || amount.startsWith('-') || !/[1-9]/.test(amount)) {
+      setStatus(refundStatus, 'Skriv beløpet som ble utbetalt, for eksempel 1 250,00.');
+      return;
+    }
+    if (
+      isForeign &&
+      foreignRaw !== '' &&
+      (settledForeign === null || settledForeign.startsWith('-') || !/[1-9]/.test(settledForeign))
+    ) {
+      setStatus(
+        refundStatus,
+        `Skriv et gyldig beløp i ${refunding.currency_code}, eller la feltet stå tomt.`,
+      );
+      return;
+    }
+    const method = String(data.get('refund_payment_method')) === 'kontant' ? 'kontant' : 'bank';
+    refundSubmit.disabled = true;
+    try {
+      const updated = await registerCreditNoteRefund(
+        company.id,
+        refunding.id,
+        isForeign
+          ? {
+              refunded_on: refundedOn,
+              paid_nok: amount,
+              settled_foreign_amount: settledForeign,
+              payment_method: method,
+            }
+          : {
+              refunded_on: refundedOn,
+              amount,
+              payment_method: method,
+            },
+      );
+      refunding = updated;
+      renderRefund(updated);
+      const rem = Number(updated.remaining_refundable ?? '0');
+      setStatus(
+        refundStatus,
+        rem <= 0
+          ? `Kreditnota ${updated.document_number} er utbetalt i sin helhet.`
+          : `Utbetalingen er registrert. Det gjenstår ${formatMoney(updated.remaining_refundable ?? '0', updated.currency_code)}.`,
+        'ok',
+      );
+    } catch (error: unknown) {
+      setStatus(
+        refundStatus,
+        error instanceof ApiError ? error.message : 'Utbetalingen ble ikke registrert.',
+      );
+      return;
+    } finally {
+      refundSubmit.disabled = false;
+    }
+    await refreshAfterPayment();
+  }
+
+  async function undoRefund(item: Faktura, voucherId: number): Promise<void> {
+    const entry = (item.refunds ?? []).find((each) => each.voucher_id === voucherId);
+    if (entry === undefined) return;
+    const confirmed = window.confirm(
+      `Reversere utbetalingen på ${formatMoney(entry.amount, item.currency_code)} fra ${isoDate(entry.refunded_on)}?\n\n` +
+        'Bilaget blir stående, og det føres et bilag som nuller det ut slik at kreditnotaen kan utbetales på nytt.',
+    );
+    if (!confirmed) return;
+    try {
+      await reverseCashFlow(company.id, voucherId);
+    } catch (error: unknown) {
+      setStatus(refundStatus, error instanceof ApiError ? error.message : 'Reverseringen feilet.');
+      return;
+    }
+    await refreshAfterPayment();
+    const updated = documents.find((each) => each.id === item.id) ?? null;
+    if (updated !== null) {
+      refunding = updated;
+      renderRefund(updated);
+    }
+    setStatus(refundStatus, 'Utbetalingen er reversert.', 'ok');
+  }
+
+  refundForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    void submitRefund();
+  });
+  refundForm
+    .querySelector('[name="refund_amount"]')
+    ?.addEventListener('input', updateRefundFxPreview);
+  refundForm
+    .querySelector('[name="refund_settled_foreign"]')
+    ?.addEventListener('input', updateRefundFxPreview);
+  for (const close of document.querySelectorAll<HTMLButtonElement>('[data-refund-close]')) {
+    close.addEventListener('click', closeRefund);
   }
 
   // --- Purring, inkassovarsel og forsinkelsesrente ---------------------------------
@@ -3641,6 +4310,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     closePayment();
     closeWriteOff();
     closeCredit();
+    closeRefund();
     reminding = item;
     el('#reminder-title').textContent =
       `Purring og inkassovarsel for faktura ${item.document_number ?? ''} til ${item.buyer_name}`;
@@ -3986,6 +4656,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     closePayment();
     closeReminder();
     closeCredit();
+    closeRefund();
     writingOff = item;
     el('#writeoff-title').textContent =
       `Tapsfør fordring for faktura ${item.document_number ?? ''} til ${item.buyer_name}`;
@@ -4199,6 +4870,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     closePayment();
     closeReminder();
     closeWriteOff();
+    closeRefund();
     crediting = item;
     setStatus(creditStatus, '');
     el('#credit-title').textContent =
@@ -5071,6 +5743,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     updateBuyerContext();
   });
   form.querySelector('[name="reverse_charge"]')?.addEventListener('change', recalculate);
+  form.querySelector('[name="currency_code"]')?.addEventListener('change', syncFxUI);
+  form.querySelector('[name="exchange_rate"]')?.addEventListener('input', recalculate);
+  el('#fx-fetch-rate').addEventListener('click', () => void fetchNorgesBankRate());
   form
     .querySelector('[name="document_discount_mode"]')
     ?.addEventListener('change', syncDocumentDiscountUI);

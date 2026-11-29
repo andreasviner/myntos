@@ -248,6 +248,117 @@ def breakdown(document: SalesDocument, lines: Iterable[SalesDocumentLine]) -> li
     return subtotals
 
 
+@dataclass(frozen=True)
+class NokSubtotal:
+    """One § 5-1-5 VAT breakdown bucket restated in NOK (§ 5-1-1 nr. 6)."""
+
+    category: VatCategory
+    rate: Decimal
+    taxable_amount_nok: Decimal
+    tax_amount_nok: Decimal
+
+
+@dataclass(frozen=True)
+class NokTotals:
+    """NOK equivalents of a document's totals, balanced for GL posting and EHF.
+
+    ``tax_total_nok`` is the exact sum of the restated VAT buckets, matching
+    both GL account 2700 and the second ``cac:TaxTotal`` in Peppol BIS 3.0.
+    Any 0.01 kr rounding gap between ``round(payable * rate)`` and
+    ``sum(taxable_nok) + tax_total_nok`` is absorbed deterministically into the
+    largest taxable bucket so ``tax_exclusive_nok + tax_total_nok == payable_nok``
+    and the double entry balances to the exact øre.
+    """
+
+    exchange_rate: Decimal
+    tax_exclusive_nok: Decimal
+    tax_total_nok: Decimal
+    payable_nok: Decimal
+    subtotals: tuple[NokSubtotal, ...]
+
+
+def effective_exchange_rate(document: SalesDocument) -> Decimal | None:
+    """NOK per unit of ``document.currency_code``, or ``None`` if unset on an FX draft."""
+    currency = (getattr(document, "currency_code", None) or "NOK").upper()
+    if currency == "NOK":
+        return Decimal("1")
+    rate = getattr(document, "exchange_rate", None)
+    return rate if isinstance(rate, Decimal) else None
+
+
+def nok_restatement(
+    document: SalesDocument, computed: DocumentTotals | None = None
+) -> NokTotals | None:
+    """Restate ``document`` totals and VAT buckets in NOK using the locked exchange rate.
+
+    Returns ``None`` only when ``document`` is in a foreign currency and carries
+    no positive ``exchange_rate`` yet (an unpriced draft before issue).
+    """
+    doc_totals = computed if computed is not None else totals(document)
+    currency = (getattr(document, "currency_code", None) or "NOK").upper()
+    rate = effective_exchange_rate(document)
+    if rate is None or rate <= ZERO:
+        return None
+
+    if currency == "NOK":
+        return NokTotals(
+            exchange_rate=Decimal("1"),
+            tax_exclusive_nok=doc_totals.tax_exclusive,
+            tax_total_nok=doc_totals.tax_total,
+            payable_nok=doc_totals.payable,
+            subtotals=tuple(
+                NokSubtotal(
+                    category=sub.category,
+                    rate=sub.rate,
+                    taxable_amount_nok=sub.taxable_amount,
+                    tax_amount_nok=sub.tax_amount,
+                )
+                for sub in doc_totals.subtotals
+            ),
+        )
+
+    taxables_nok = [quantize_money(sub.taxable_amount * rate) for sub in doc_totals.subtotals]
+    taxes_nok = [quantize_money(sub.tax_amount * rate) for sub in doc_totals.subtotals]
+    tax_total_nok = sum(taxes_nok, start=ZERO)
+    target_gross_nok = quantize_money(doc_totals.payable * rate)
+    raw_taxable_sum = sum(taxables_nok, start=ZERO)
+    diff = target_gross_nok - (raw_taxable_sum + tax_total_nok)
+
+    if diff != ZERO and taxables_nok:
+        # Absorb the rounding øre onto the largest taxable bucket that can hold
+        # it without turning negative, keeping tax_total_nok untouched so
+        # sum(vat_nok) == EHF TaxTotal[NOK] == GL 2700 always holds.
+        candidates = [
+            (taxables_nok[idx], -idx, idx)
+            for idx in range(len(taxables_nok))
+            if taxables_nok[idx] + diff >= ZERO
+        ]
+        if candidates:
+            _, _, target_idx = max(candidates)
+            taxables_nok[target_idx] += diff
+
+    tax_exclusive_nok = sum(taxables_nok, start=ZERO)
+    payable_nok = tax_exclusive_nok + tax_total_nok
+    nok_subtotals = tuple(
+        NokSubtotal(
+            category=sub.category,
+            rate=sub.rate,
+            taxable_amount_nok=taxable_nok,
+            tax_amount_nok=tax_nok,
+        )
+        for sub, taxable_nok, tax_nok in zip(
+            doc_totals.subtotals, taxables_nok, taxes_nok, strict=True
+        )
+    )
+    return NokTotals(
+        exchange_rate=rate,
+        tax_exclusive_nok=tax_exclusive_nok,
+        tax_total_nok=tax_total_nok,
+        payable_nok=payable_nok,
+        subtotals=nok_subtotals,
+    )
+
+
 def totals(
     document: SalesDocument, lines: Iterable[SalesDocumentLine] | None = None
 ) -> DocumentTotals:

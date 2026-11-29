@@ -59,7 +59,7 @@ def validate_bank_account(value: str) -> str:
 
 
 def format_bank_account(account: str) -> str:
-    """``1506.20.33158`` — the grouping a Norwegian reads an account number in.
+    """``1506.20.33158`` -- the grouping a Norwegian reads an account number in.
 
     Anything that is not eleven digits is handed back untouched: this is called
     on stored values, and a stored value from before validation existed should be
@@ -69,3 +69,111 @@ def format_bank_account(account: str) -> str:
     if len(digits) != 11 or not digits.isdigit():
         return account
     return f"{digits[:4]}.{digits[4:6]}.{digits[6:]}"
+
+
+# ISO 13616 IBAN lengths for common European and EEA jurisdictions. Countries not
+# in this table still undergo the generic 15..34 length and mod-97 check.
+_IBAN_LENGTHS: dict[str, int] = {
+    "AT": 20,
+    "BE": 16,
+    "BG": 22,
+    "CH": 21,
+    "CY": 28,
+    "CZ": 24,
+    "DE": 22,
+    "DK": 18,
+    "EE": 20,
+    "ES": 24,
+    "FI": 18,
+    "FO": 18,
+    "FR": 27,
+    "GB": 22,
+    "GL": 18,
+    "GR": 27,
+    "HR": 21,
+    "HU": 28,
+    "IE": 22,
+    "IS": 26,
+    "IT": 27,
+    "LI": 21,
+    "LT": 20,
+    "LU": 20,
+    "LV": 21,
+    "MC": 27,
+    "MT": 31,
+    "NL": 18,
+    "NO": 15,
+    "PL": 28,
+    "PT": 25,
+    "RO": 24,
+    "SE": 24,
+    "SI": 19,
+    "SK": 24,
+}
+
+_IBAN_SHAPE = re.compile(r"^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$")
+# ISO 9362 (SWIFT/BIC): 4-letter bank code, 2-letter country code, 2-char
+# location code, and an optional 3-char branch code.
+_BIC_SHAPE = re.compile(r"^[A-Z]{4}[A-Z]{2}[A-Z0-9]{2}([A-Z0-9]{3})?$")
+
+
+def _iban_mod97(iban: str) -> int:
+    """ISO 7064 MOD 97-10 remainder over an already-normalised IBAN string."""
+    rearranged = iban[4:] + iban[:4]
+    remainder = 0
+    for ch in rearranged:
+        if ch.isdigit():
+            remainder = (remainder * 10 + int(ch)) % 97
+        else:
+            code = ord(ch) - ord("A") + 10
+            remainder = (remainder * 100 + code) % 97
+    return remainder
+
+
+def validate_iban(value: str) -> str:
+    """Normalise and check an ISO 13616 IBAN (structure + mod-97), or raise.
+
+    Returns the compact uppercase IBAN without spaces so EHF XML and storage
+    never disagree on formatting.
+    """
+    cleaned = _SEPARATORS.sub("", value.strip()).upper()
+    if not cleaned:
+        raise InvalidBankAccountError("IBAN er tomt")
+    if not _IBAN_SHAPE.match(cleaned):
+        raise InvalidBankAccountError(
+            "ugyldig IBAN-format. IBAN starter med to bokstaver for landkode, to "
+            "kontrollsiffer og mellom 11 og 30 tegn (for eksempel NO9386011117947)"
+        )
+    country = cleaned[:2]
+    expected_len = _IBAN_LENGTHS.get(country)
+    if expected_len is not None and len(cleaned) != expected_len:
+        raise InvalidBankAccountError(
+            f"IBAN for {country} må ha {expected_len} tegn, men fikk {len(cleaned)}"
+        )
+    if _iban_mod97(cleaned) != 1:
+        raise InvalidBankAccountError(
+            f"IBAN {format_iban(cleaned)} har feil kontrollsiffer (mod-97). "
+            "Kontroller det mot nettbanken"
+        )
+    return cleaned
+
+
+def format_iban(iban: str) -> str:
+    """Format a compact IBAN in groups of four characters for display on PDFs."""
+    cleaned = _SEPARATORS.sub("", iban.strip()).upper()
+    if not _IBAN_SHAPE.match(cleaned):
+        return iban
+    return " ".join(cleaned[i : i + 4] for i in range(0, len(cleaned), 4))
+
+
+def validate_bic(value: str) -> str:
+    """Normalise and check an ISO 9362 BIC/SWIFT code (8 or 11 chars), or raise."""
+    cleaned = _SEPARATORS.sub("", value.strip()).upper()
+    if not cleaned:
+        raise InvalidBankAccountError("BIC/SWIFT er tomt")
+    if not _BIC_SHAPE.match(cleaned):
+        raise InvalidBankAccountError(
+            "ugyldig BIC/SWIFT-kode. Koden må være 8 eller 11 tegn "
+            "(for eksempel DNBANOKK eller DNBANOKKXXX)"
+        )
+    return cleaned

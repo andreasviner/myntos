@@ -426,7 +426,13 @@ def test_peppol_setup_blocks_business_invoice_but_not_consumer_or_credit_note() 
     assert blocking(check(credit, today=TODAY, peppol_setup_required=True)) == []
 
 
-def test_foreign_currency_is_refused_while_vat_cannot_be_restated_in_nok() -> None:
-    """§ 5-1-1 nr. 6 wants the merverdiavgift in NOK; we do not compute that yet."""
-    document = make_document(currency_code="EUR")
-    assert [v.field for v in blocking(check(document, today=TODAY))] == ["currency_code"]
+def test_foreign_currency_requires_exchange_rate_for_nok_vat_restatement() -> None:
+    """§ 5-1-1 nr. 6 allows foreign currencies only with a valid positive NOK rate."""
+    missing_rate = make_document(currency_code="EUR", exchange_rate=None)
+    assert [v.field for v in blocking(check(missing_rate, today=TODAY))] == ["exchange_rate"]
+
+    with_rate = make_document(currency_code="EUR", exchange_rate=Decimal("11.50"))
+    assert blocking(check(with_rate, today=TODAY)) == []
+
+    unknown_currency = make_document(currency_code="ZZZ", exchange_rate=Decimal("10.00"))
+    assert [v.field for v in blocking(check(unknown_currency, today=TODAY))] == ["currency_code"]

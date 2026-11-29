@@ -419,9 +419,9 @@ and full digital bokføring from 2030-01-01. See docs/integrations/efaktura.md.
       owed before external customers rely on it: the signed data processing
       agreement with Ademico and updating existing users per `/personvern/` § 12
       (peppol.md «Before the first external customer»)
-- [ ] Foreign-currency invoicing: needs the § 5-1-1 nr. 6 restatement of VAT in
-      NOK plus `TaxCurrencyCode` and a second `TaxTotal` in the XML. Refused
-      outright until then, rather than issued without it
+- [x] **Foreign-currency invoicing, overpayment handling, and credit-note refunds (2026-11-29, migration `e4b7c9d2f1a8`):**
+      - Foreign-currency invoicing (`NOK`, `EUR`, `USD`, `GBP`, `SEK`, `DKK`, `CHF`, `CAD`, `AUD`, `JPY`, `PLN`, `ISK`, etc.) with `GET .../faktura/valutakurs` Norges Bank midkurs lookup + auto-fetch at issue, deterministic § 5-1-1 nr. 6 NOK VAT restatement (`totals.nok_restatement()`), SAF-T foreign-currency ledger lines on `1500` and `3xxx`, EHF/Peppol BIS Billing 3.0 `<cbc:TaxCurrencyCode>NOK</cbc:TaxCurrencyCode>` + dual `<cac:TaxTotal>` validated against OASIS UBL 2.1 XSD + CEN EN 16931 + Peppol BIS 3.0 Schematron, PDF «Mva i NOK» block (`nb`/`en`), and ISO 13616 IBAN / ISO 9362 BIC on `CompanyBankAccount` and `SalesDocument` (FEATURES.md #28)
+      - Realized FX settlement (`8060 Valutagevinst` / `8160 Valutatap`, VAT-free, exact `1500` zeroing on final settlement), explicit customer overpayment booking (`allow_overpayment=true` -> excess to `2900 Forskudd fra kunder`), and credit-note refund booking (`POST .../faktura/{credit_note_id}/refusjon`, `Dr 1500` / `Cr 1920` capped at credit note total) (FEATURES.md #6, #28)
 - [x] **Invoicing Suite v2 (2026-11-29, migration `d8a3f5c21e70`):**
       - Products register (`domain/produkter/`, `api/v1/produkter.py`, `/produkter/`) with product numbers, units, net/cost prices, SAF-T VAT codes, custom sales accounts, and invoice line quick-picker (FEATURES.md #24)
       - Line discounts (0..100 %) and document-level discounts (percentage or fixed NOK ex VAT allocated proportionally per VAT bucket), emitting UBL 2.1 `cac:AllowanceCharge` + `AllowanceTotalAmount` validated against XSD, CEN EN 16931 and Peppol BIS Billing 3.0 Schematron, matching voucher and PDF totals to the exact øre (FEATURES.md #27)

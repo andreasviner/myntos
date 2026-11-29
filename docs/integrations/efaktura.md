@@ -51,9 +51,19 @@ requirement, each carrying its own rule reference so the interface can say *why*
    issued late with terms counted from delivery produces one — so it warns rather
    than blocks, and there is deliberately no database constraint on it.
 6. **Merverdiavgift i norske kroner.** VAT must be stated in NOK even on a
-   foreign-currency invoice. This system is **NOK-only** for now and refuses
-   another currency outright rather than issuing a document without the NOK
-   restatement. Lifting that is the main known gap.
+   foreign-currency invoice. Supported ISO 4217 currencies (`NOK`, `EUR`,
+   `USD`, `GBP`, `SEK`, `DKK`, `CHF`, `CAD`, `AUD`, `JPY`, `PLN`, `ISK`, etc.)
+   lock a positive NOK exchange rate (`SalesDocument.exchange_rate` and
+   `exchange_rate_date`), auto-fetched from Norges Bank's midkurs at issue when
+   omitted (or looked up via `GET .../faktura/valutakurs`). Missing or
+   unreachable rates block issue under § 5-1-1 nr. 6. `totals.nok_restatement()`
+   computes balanced NOK VAT buckets (absorbing any 0.01 kr rounding gap
+   deterministically onto the largest taxable bucket so `sum(debit) ==
+   sum(credit)` and `sum(vat_nok) == TaxTotal[NOK] == GL 2700`), writes the
+   foreign currency metadata onto `1500` and `3xxx` ledger lines for automatic
+   SAF-T export, emits `<cbc:TaxCurrencyCode>NOK</cbc:TaxCurrencyCode>` + a
+   second `<cac:TaxTotal><cbc:TaxAmount currencyID="NOK">` in EHF/Peppol BIS
+   Billing 3.0 XML, and prints the explicit «Mva i NOK» block on the PDF.
 7. **Omvendt avgiftsplikt.** When it applies, the document must be marked. The
    prescribed wording is in `vat.REVERSE_CHARGE_MARKING`; it appears in the PDF
    and as a `cbc:Note` and `TaxExemptionReason` in the XML.
@@ -105,13 +115,15 @@ depends on:
   saved, the issued document beside it notices nothing.
 
 The number is eleven digits with a mod-11 check digit over the first ten,
-weighted 2, 3, 4, 5, 6, 7 from the right — the same arithmetic as a MOD11 KID,
+weighted 2, 3, 4, 5, 6, 7 from the right: the same arithmetic as a MOD11 KID,
 which is why `domain/ledger/bankkonto.py` borrows `kid.mod11_check_digit`
-instead of writing it twice. It is validated when entered, not at issue: a
-transposed pair is caught by the person typing it, and discovered otherwise by a
-customer whose payment went nowhere. A Norwegian IBAN is reduced to the eleven
-digits inside it; a foreign one is refused, because neither renderer can present
-it correctly yet.
+instead of writing it twice. Each `CompanyBankAccount` may additionally carry
+an optional ISO 13616 **IBAN** (mod-97 validated via `validate_iban`) and ISO
+9362 **BIC/SWIFT** (`validate_bic`), snapshotted onto `SalesDocument.seller_iban`
+and `seller_bic` at issue. When present, EHF emits `seller_iban` in
+`cac:PayeeFinancialAccount/cbc:ID` (falling back to the Norwegian BBAN) and
+`seller_bic` in `cac:FinancialInstitutionBranch/cbc:ID`, and the PDF prints
+both formatted on the international payment line.
 
 ### § 5-1-3 — numbering
 
@@ -411,13 +423,34 @@ extend issued sales invoices with Norwegian receivables follow-up:
   MVA-melding reports the deduction directly without double-counting under
   `/mva-justeringer/`.
 
+## Foreign-currency settlement, overpayments, and credit-note refunds
+
+`myntos.domain.faktura.payments` handles three receivables settlement flows on
+top of standard full and partial NOK payments:
+
+- **Agio (8060) / Disagio (8160) on foreign-currency invoices**: `POST
+  .../faktura/{id}/innbetalinger` accepts `paid_nok` (actual NOK received in
+  bank) and optional `settled_foreign_amount` (defaults to the remaining foreign
+  balance). On final settlement, exact remaining NOK on `1500` is relieved so
+  `1500` zeroes cleanly, and `paid_nok - settled_receivable_nok` posts VAT-free
+  to `8060 Valutagevinst` (Cr) or `8160 Valutatap` (Dr).
+- **Customer overpayments (`allow_overpayment: true`)**: by default paying more
+  than `outstanding` is refused (`payment_exceeds_outstanding`). When
+  `allow_overpayment=true` is explicitly supplied, `1500` is credited up to the
+  open receivable (closing the invoice as `betalt`) and the excess is credited
+  VAT-free to `2900 Forskudd fra kunder` (auto-seeded on demand) with the
+  customer's `party_id`.
+- **Credit-note refunds (`POST .../faktura/{credit_note_id}/refusjon`)**: posts
+  an immutable `refusjon_kreditnota` voucher in `KONTANT` (`Dr 1500` with
+  customer `party_id` and `settles_document_pk = credit_note.id` / `Cr 1920` or
+  `1900`, plus realized `8060`/`8160` for FX credit notes), capped at the
+  credit note total and fully reversible.
+
 ## Known gaps
 
 - **External customer readiness for Ademico PROD** ([peppol.md](peppol.md),
   «Before the first external customer»): first send and webhook receive succeeded
   in PROD, pending signed DPA and customer notice.
-- **NOK only.** Foreign currency needs the § 5-1-1 nr. 6 NOK restatement of VAT
-  and a `TaxCurrencyCode` + second `TaxTotal` in the XML.
 - **The KID-avtale is not modelled** (above), so the generated KID may not match
   the format the seller's bank agreed. A seller in that position types their own.
 - **Document-level charges (surcharges)** are not modelled; line-level discounts

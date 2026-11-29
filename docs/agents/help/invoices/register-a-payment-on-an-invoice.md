@@ -54,10 +54,19 @@ reconciles the line at the same time:
 4. Fill in:
    - «Dato»: the day the money came, as the bank statement shows it. It
      cannot be after today.
-   - «Beløp»: filled in with what is left. Change it if the customer paid
-     less; anything less is a part payment, and the rest stays open.
+   - «Beløp» (or «Betalt i NOK» on a foreign-currency invoice): filled in with
+     what is left. Change it if the customer paid less; anything less is a part
+     payment, and the rest stays open. On a foreign-currency invoice, also
+     check «Avregnet beløp i <valuta>» if it is a partial foreign payment; any
+     NOK exchange difference is booked automatically to **8060 Valutagevinst**
+     (agio) or **8160 Valutatap** (disagio).
    - «Betalt til»: «Bankkontoen (1920)» for a transfer, «Kontanter (1900)» for
      cash.
+   - If the customer paid more than is owed on the invoice and the excess
+     should be kept as a customer advance, tick «Før overskytende beløp som
+     forskudd fra kunde (konto 2900)». Account 1500 is then settled up to the
+     open balance (marking the invoice «Betalt») and the excess is credited to
+     **2900 Forskudd fra kunder** with the customer attached.
 5. Press «Registrer innbetalingen». The page says «Faktura … er betalt.», or
    for a part payment «Innbetalingen er registrert. Det står … igjen.» The
    payment appears under «Innbetalinger» on the card, and the invoice's
@@ -86,7 +95,7 @@ the invoice.
 | What they see | Why | What to do |
 | --- | --- | --- |
 | No «Registrer innbetaling» on the row | The invoice is a draft, a credit note, credited or paid, or their role is «Leser» | A draft is issued first: [Issue an invoice](https://myntos.no/llms/help/invoices/issue-an-invoice.md) |
-| «det står … kr igjen på faktura …, og innbetalingen er på … kr» | The amount is more than is left | Register what is left. If the customer paid too much, the rest is not a payment of this invoice; the person decides what it is (another invoice, or money to pay back) |
+| «det står … kr igjen på faktura …, og innbetalingen er på … kr» | The amount is more than is left and overpayment is not ticked | Either enter only what is left, or tick «Før overskytende beløp som forskudd fra kunde (konto 2900)» to book the excess as a customer advance |
 | «faktura … er allerede betalt» | Nothing is left to pay | Check «Innbetalinger» on the card: it may have been registered already |
 | «datoen … er fram i tid» | The date is after today | Use the date the money came |
 | «regnskapsåret … er avsluttet» | The payment's year is closed | An administrator must reopen the year under «Årsavslutning» first, or the payment is dated in the open year it actually came in |
@@ -103,12 +112,14 @@ the invoice.
 - One invoice may be paid in as many instalments as the customer likes. Each
   is its own voucher.
 - An invoice credited after it was paid shows «Kreditert», and the card still
-  shows what was paid. Paying the customer back is a separate entry, and it
-  is not linked to the invoice yet:
-  [Credit an invoice](https://myntos.no/llms/help/invoices/credit-an-invoice.md).
+  shows what was paid. When the company pays the customer back, register the
+  refund directly on the credit note with «Registrer utbetaling / refusjon»:
+  [Refund a credit note](https://myntos.no/llms/help/invoices/refund-a-credit-note.md).
 
 ## Related
 
+- [Invoice in a foreign currency](https://myntos.no/llms/help/invoices/invoice-in-foreign-currency.md)
+- [Refund a credit note](https://myntos.no/llms/help/invoices/refund-a-credit-note.md)
 - [Use a KID on an invoice](https://myntos.no/llms/help/invoices/use-a-kid-on-an-invoice.md)
 - [Read the overview](https://myntos.no/llms/help/overview/read-the-overview.md)
 - An agent with a key can register a payment through the API, if the person

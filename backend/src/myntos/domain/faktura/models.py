@@ -63,6 +63,10 @@ PRICE = Numeric(38, 4)
 # Quantities are fractional (7.5 hours, 0.25 tonnes) and are not money.
 QUANTITY = Numeric(24, 6)
 
+# Exchange rates carry 8 decimal places so currencies quoted per 100 units by
+# Norges Bank (such as JPY and ISK) keep full published precision.
+EXCHANGE_RATE = Numeric(18, 8)
+
 # UN/ECE Recommendation 20, which EN 16931 requires for the unit of measure.
 # "EA" (each) is the honest default for "one of something".
 DEFAULT_UNIT_CODE = "EA"
@@ -76,6 +80,47 @@ DEFAULT_PAYMENT_TERM_DAYS = 14
 # (orgnr MVA, Foretaksregisteret, reverse-charge wording) stay intact in all.
 SUPPORTED_LANGUAGES: frozenset[str] = frozenset({"nb", "en"})
 DEFAULT_LANGUAGE = "nb"
+
+# ISO 4217 currencies accepted on sales documents: NOK plus the currencies
+# published by Norges Bank and major international billing currencies.
+SUPPORTED_CURRENCIES: frozenset[str] = frozenset(
+    {
+        "NOK",
+        "EUR",
+        "USD",
+        "GBP",
+        "SEK",
+        "DKK",
+        "CHF",
+        "CAD",
+        "AUD",
+        "JPY",
+        "PLN",
+        "ISK",
+        "CZK",
+        "HUF",
+        "NZD",
+        "SGD",
+        "HKD",
+        "CNY",
+        "INR",
+        "KRW",
+        "MXN",
+        "BRL",
+        "ZAR",
+        "TRY",
+        "RON",
+        "BGN",
+        "THB",
+        "MYR",
+        "IDR",
+        "PHP",
+        "TWD",
+        "ILS",
+        "AED",
+        "SAR",
+    }
+)
 
 
 class DocumentType(enum.StrEnum):
@@ -138,6 +183,10 @@ class SalesDocument(Base):
             name="document_discount_amount_non_negative",
         ),
         CheckConstraint("language IN ('nb', 'en')", name="language_is_valid"),
+        CheckConstraint(
+            "exchange_rate IS NULL OR exchange_rate > 0",
+            name="exchange_rate_positive",
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -204,6 +253,11 @@ class SalesDocument(Base):
     # invoice claimed — that is the same rule the seller's name and address
     # follow.
     seller_bank_account: Mapped[str | None] = mapped_column(String(34))
+    # Snapshotted IBAN and BIC/SWIFT from the selected bank account at issue,
+    # kept beside seller_bank_account so international EHF/PDF rendering stays
+    # immutable even if the company edits or deletes its bank account later.
+    seller_iban: Mapped[str | None] = mapped_column(String(34))
+    seller_bic: Mapped[str | None] = mapped_column(String(11))
     # Which of the company's accounts this document is paid into — the *choice*,
     # as opposed to the snapshot above. NULL means "whichever is primary", which
     # is what a draft nobody picked for follows, and what an invoice issued
@@ -227,6 +281,13 @@ class SalesDocument(Base):
     due_date: Mapped[date | None] = mapped_column(Date)
 
     currency_code: Mapped[str] = mapped_column(String(3), default="NOK")
+    # NOK per 1 unit of currency_code, locked at issue for bokføringsforskriften
+    # § 5-1-1 nr. 6 NOK VAT restatement and GL posting. Left NULL on a foreign
+    # draft until the user supplies a rate or issue() fetches Norges Bank midkurs.
+    exchange_rate: Mapped[Decimal | None] = mapped_column(EXCHANGE_RATE)
+    # Date the exchange rate was quoted (e.g. Norges Bank business day on or
+    # before issue_date). NULL for NOK documents or user-supplied rates without date.
+    exchange_rate_date: Mapped[date | None] = mapped_column(Date)
     # KID, when the seller uses one. Carried into the e-invoice as PaymentID so
     # the payment reconciles automatically at the other end.
     #

@@ -41,8 +41,14 @@ from myntos.domain.faktura.models import (
     SalesDocument,
     SalesDocumentLine,
 )
-from myntos.domain.faktura.totals import DocumentTotals, totals
+from myntos.domain.faktura.totals import (
+    DocumentTotals,
+    effective_exchange_rate,
+    nok_restatement,
+    totals,
+)
 from myntos.domain.faktura.vat import VatCategory, percent
+from myntos.domain.ledger.bankkonto import format_iban
 from myntos.domain.ledger.posting import ZERO
 
 if TYPE_CHECKING:
@@ -107,7 +113,7 @@ _LABELS: dict[str, dict[str, str]] = {
         "col_unit": "Enhet",
         "col_price": "Pris",
         "col_vat": "Mva",
-        "col_amount": "Beløp NOK",
+        "col_amount_prefix": "Beløp",
         "line_discount": "Rabatt",
         "basis": "Grunnlag",
         "vat": "Merverdiavgift",
@@ -117,7 +123,15 @@ _LABELS: dict[str, dict[str, str]] = {
         "payable": "Å betale",
         "credited": "Krediteres",
         "currency_suffix": "kr",
+        "currency": "Valuta",
+        "exchange_rate": "Valutakurs",
+        "rate_date": "Kursdato",
+        "nok_vat_heading": "Mva i NOK (bokføringsforskriften § 5-1-1 nr. 6)",
+        "nok_vat_total": "Sum mva i NOK",
+        "nok_gross_total": "Totalt i NOK",
         "account": "Kontonummer",
+        "iban": "IBAN",
+        "bic": "BIC/SWIFT",
         "kid": "KID",
         "due": "Forfall",
         "reverse_charge_short": "OA",
@@ -142,7 +156,7 @@ _LABELS: dict[str, dict[str, str]] = {
         "col_unit": "Unit",
         "col_price": "Unit price",
         "col_vat": "VAT",
-        "col_amount": "Amount NOK",
+        "col_amount_prefix": "Amount",
         "line_discount": "Discount",
         "basis": "Taxable amount",
         "vat": "VAT",
@@ -152,7 +166,15 @@ _LABELS: dict[str, dict[str, str]] = {
         "payable": "Total due",
         "credited": "Total credited",
         "currency_suffix": "NOK",
+        "currency": "Currency",
+        "exchange_rate": "Exchange rate",
+        "rate_date": "Rate date",
+        "nok_vat_heading": "VAT in NOK (Norwegian Bookkeeping Regulation § 5-1-1 nr. 6)",
+        "nok_vat_total": "Total VAT in NOK",
+        "nok_gross_total": "Total in NOK",
         "account": "Account number",
+        "iban": "IBAN",
+        "bic": "BIC/SWIFT",
         "kid": "KID",
         "due": "Due date",
         "reverse_charge_short": "RC",
@@ -443,6 +465,19 @@ def _quantity(value: Decimal) -> str:
     return text.replace(".", ",")
 
 
+def _format_rate(rate: Decimal) -> str:
+    """Format an exchange rate with at least 4 decimals and Norwegian comma."""
+    text = format(rate.normalize(), "f")
+    whole, _, frac = text.partition(".")
+    if len(frac) < 4:
+        frac = frac.ljust(4, "0")
+    return f"{whole},{frac}"
+
+
+def _currency(document: SalesDocument) -> str:
+    return (getattr(document, "currency_code", None) or "NOK").upper()
+
+
 COLUMNS = {
     "description": MARGIN,
     "quantity": 330.0,
@@ -506,6 +541,15 @@ def _header(
         meta.append((labels["delivery_date"], document.delivery_date.isoformat()))
     if document.due_date is not None and not document.is_credit_note:
         meta.append((labels["due_date"], document.due_date.isoformat()))
+    currency = _currency(document)
+    if currency != "NOK":
+        meta.append((labels["currency"], currency))
+        rate = effective_exchange_rate(document)
+        if rate is not None and rate > ZERO:
+            meta.append((labels["exchange_rate"], _format_rate(rate)))
+        rate_date = getattr(document, "exchange_rate_date", None)
+        if rate_date is not None:
+            meta.append((labels["rate_date"], rate_date.isoformat()))
     if page_count > 1:
         meta.append((labels["page"], f"{page_no} {labels['page_sep']} {page_count}"))
 
@@ -555,12 +599,15 @@ def _header(
 
 def _table_head(page: _Page, document: SalesDocument, y: float) -> float:
     labels = _labels(document)
+    currency = _currency(document)
     page.text(COLUMNS["description"], y, labels["col_desc"], size=7.5, bold=True)
     page.right(COLUMNS["quantity"], y, labels["col_qty"], size=7.5, bold=True)
     page.text(COLUMNS["unit"], y, labels["col_unit"], size=7.5, bold=True)
     page.right(COLUMNS["price"], y, labels["col_price"], size=7.5, bold=True)
     page.right(COLUMNS["vat"], y, labels["col_vat"], size=7.5, bold=True)
-    page.right(COLUMNS["amount"], y, labels["col_amount"], size=7.5, bold=True)
+    page.right(
+        COLUMNS["amount"], y, f"{labels['col_amount_prefix']} {currency}", size=7.5, bold=True
+    )
     page.line(MARGIN, y - 5, PAGE_WIDTH - MARGIN)
     return y - 17
 
@@ -611,16 +658,74 @@ def _foot(page: _Page, document: SalesDocument, computed: DocumentTotals, y: flo
     page.line(MARGIN + 300, cursor_y - 6, right)
     cursor_y -= 20
     total_label = labels["payable"] if not document.is_credit_note else labels["credited"]
-    page.text(MARGIN + 300, cursor_y, total_label, size=11, bold=True)
-    page.right(
-        right,
-        cursor_y,
-        f"{_kroner(computed.payable)} {labels['currency_suffix']}",
-        size=11,
-        bold=True,
+    currency = _currency(document)
+    formatted_total = (
+        f"{_kroner(computed.payable)} {labels['currency_suffix']}"
+        if currency == "NOK"
+        else f"{currency} {_kroner(computed.payable)}"
     )
+    page.text(MARGIN + 300, cursor_y, total_label, size=11, bold=True)
+    page.right(right, cursor_y, formatted_total, size=11, bold=True)
 
     y = cursor_y - 24
+
+    # Bokføringsforskriften § 5-1-1 nr. 6: when billing in foreign currency,
+    # output VAT must be explicitly restated in NOK alongside the rate used.
+    if currency != "NOK":
+        nok = nok_restatement(document, computed)
+        if nok is not None:
+            page.line(MARGIN, y + 10, right, width=0.4, grey=0.8)
+            page.text(MARGIN, y, labels["nok_vat_heading"], size=8.5, bold=True)
+            y -= 12
+            rate_date = getattr(document, "exchange_rate_date", None)
+            rate_suffix = (
+                f" ({labels['rate_date'].lower()} {rate_date.isoformat()})"
+                if rate_date is not None
+                else ""
+            )
+            page.text(
+                MARGIN,
+                y,
+                f"{labels['exchange_rate']}: 1 {currency} = {_format_rate(nok.exchange_rate)} NOK"
+                f"{rate_suffix}",
+                size=7.5,
+            )
+            y -= 12
+            for sub_fx, sub_nok in zip(computed.subtotals, nok.subtotals, strict=True):
+                page.text(
+                    MARGIN,
+                    y,
+                    _subtotal_label(sub_fx.category, sub_fx.percent, lang=lang),
+                    size=8,
+                )
+                basis_text = (
+                    f"NOK {_kroner(sub_nok.taxable_amount_nok)}"
+                    if lang == "en"
+                    else f"{_kroner(sub_nok.taxable_amount_nok)} kr"
+                )
+                vat_text = (
+                    f"NOK {_kroner(sub_nok.tax_amount_nok)}"
+                    if lang == "en"
+                    else f"{_kroner(sub_nok.tax_amount_nok)} kr"
+                )
+                page.right(COLUMNS["price"], y, basis_text, size=8)
+                page.right(right, y, vat_text, size=8)
+                y -= 11
+            nok_vat_str = (
+                f"NOK {_kroner(nok.tax_total_nok)}"
+                if lang == "en"
+                else f"{_kroner(nok.tax_total_nok)} kr"
+            )
+            nok_gross_str = (
+                f"NOK {_kroner(nok.payable_nok)}"
+                if lang == "en"
+                else f"{_kroner(nok.payable_nok)} kr"
+            )
+            page.text(MARGIN, y, labels["nok_vat_total"], size=8.5, bold=True)
+            page.right(COLUMNS["price"], y, nok_vat_str, size=8.5, bold=True)
+            page.right(right, y, f"{labels['nok_gross_total']}: {nok_gross_str}", size=8.5)
+            y -= 18
+
     for reason in _exemption_reasons(computed):
         page.text(MARGIN, y, reason, size=7.5)
         y -= 10
@@ -646,6 +751,16 @@ def _foot(page: _Page, document: SalesDocument, computed: DocumentTotals, y: flo
     if payment:
         y -= 6
         page.text(MARGIN, y, "   ".join(payment), size=9, bold=True)
+        y -= 13
+    intl_payment = []
+    seller_iban = getattr(document, "seller_iban", None)
+    seller_bic = getattr(document, "seller_bic", None)
+    if seller_iban:
+        intl_payment.append(f"{labels['iban']} {format_iban(seller_iban)}")
+    if seller_bic:
+        intl_payment.append(f"{labels['bic']} {seller_bic}")
+    if intl_payment:
+        page.text(MARGIN, y, "   ".join(intl_payment), size=8.5, bold=True)
 
 
 def _note_lines(document: SalesDocument) -> list[str]:
@@ -691,9 +806,20 @@ def _foot_height(document: SalesDocument, computed: DocumentTotals) -> float:
     """How much vertical room the foot needs so lines never collide with totals."""
     extra_note_lines = max(0, len(_note_lines(document)) - 1)
     discount_rows = 28 if computed.allowance_total > ZERO else 0
+    nok_block = 0
+    if _currency(document) != "NOK" and nok_restatement(document, computed) is not None:
+        nok_block = 52 + 11 * len(computed.subtotals)
+    intl_payment = (
+        16
+        if not document.is_credit_note
+        and (getattr(document, "seller_iban", None) or getattr(document, "seller_bic", None))
+        else 0
+    )
     return (
         150
         + discount_rows
+        + nok_block
+        + intl_payment
         + 12 * len(computed.subtotals)
         + 10 * len(_exemption_reasons(computed))
         + 11 * extra_note_lines

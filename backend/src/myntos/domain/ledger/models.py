@@ -476,6 +476,11 @@ class CompanyBankAccount(Base):
     # because a company with one account does not need to name it, and required
     # naming would be a form field to skip rather than a fact to record.
     label: Mapped[str | None] = mapped_column(String(64))
+    # Optional IBAN (ISO 13616, compact uppercase) and BIC/SWIFT (ISO 9362, 8 or
+    # 11 chars) for international and foreign-currency invoices. Snapshotted onto
+    # SalesDocument at issue so editing the account later never alters issued docs.
+    iban: Mapped[str | None] = mapped_column(String(34))
+    bic: Mapped[str | None] = mapped_column(String(11))
     # The one an invoice is paid to when it names none itself. A Python-side
     # default only, like the booleans on Company: the migration carries the
     # server default that backfills the existing rows and then drops it.

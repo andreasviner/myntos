@@ -73,17 +73,20 @@ customer's accounting system updates the balance immediately.
 - It carries no KID: nothing is paid on it.
 - Partial credit notes reduce the invoice's open receivable automatically, so
   payment registration and reminders reflect only what is still owed.
-- If the customer has already paid more than remains after crediting, the
-  difference must be repaid separately from the bank and booked as a manual
-  voucher (debit 1500 and credit 1920). Do not register money already received
-  as a payment on a replacement invoice: it came once, and registering it again
-  would put it in the bank twice.
+- If the customer has already paid more than remains after crediting, transfer
+  the refund from the bank and register it directly on the credit note with
+  «Registrer utbetaling / refusjon» (which debits 1500 with the customer and
+  credits 1920):
+  [Refund a credit note](https://myntos.no/llms/help/invoices/refund-a-credit-note.md).
+  Do not register money already received as a payment on a replacement invoice:
+  it came once, and registering it again would put it in the bank twice.
 - To replace a wrong invoice altogether, issue a full credit note and write a
   new one:
   [Correct an issued invoice](https://myntos.no/llms/help/invoices/correct-an-issued-invoice.md).
 
 ## Related
 
+- [Refund a credit note](https://myntos.no/llms/help/invoices/refund-a-credit-note.md)
 - [Download an invoice](https://myntos.no/llms/help/invoices/download-an-invoice.md)
 - An agent with a key can issue full or partial credit notes through the API,
   if the person allowed it: [myntos-faktura](https://myntos.no/llms/skills/myntos-faktura.md)

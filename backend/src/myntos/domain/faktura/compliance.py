@@ -46,8 +46,13 @@ from dataclasses import dataclass
 from datetime import date
 
 from myntos.domain.faktura import kid
-from myntos.domain.faktura.models import DocumentType, SalesDocument, SalesDocumentLine
-from myntos.domain.faktura.totals import totals
+from myntos.domain.faktura.models import (
+    SUPPORTED_CURRENCIES,
+    DocumentType,
+    SalesDocument,
+    SalesDocumentLine,
+)
+from myntos.domain.faktura.totals import nok_restatement, totals
 from myntos.domain.faktura.vat import REVERSE_CHARGE_MARKING, VatCategory, is_sales_code
 from myntos.domain.ledger.posting import ZERO
 
@@ -337,18 +342,31 @@ def _check_payment_account(document: SalesDocument) -> list[Violation]:
     is the case this finding is about. So the fix is always the same one place,
     which is what the message says.
     """
-    if document.seller_bank_account:
-        return []
-    return [
-        Violation(
-            rule="Betalingsinformasjon",
-            field="seller_bank_account",
-            message=(
-                "selskapet har ikke noe kontonummer, så fakturaen ville blitt sendt uten "
-                "å si hvor den skal betales. Legg inn en konto under Organisasjon → Selskapet"
-            ),
-        )
-    ]
+    if not document.seller_bank_account:
+        return [
+            Violation(
+                rule="Betalingsinformasjon",
+                field="seller_bank_account",
+                message=(
+                    "selskapet har ikke noe kontonummer, så fakturaen ville blitt sendt uten "
+                    "å si hvor den skal betales. Legg inn en konto under Organisasjon → Selskapet"
+                ),
+            )
+        ]
+    if document.currency_code != "NOK" and not getattr(document, "seller_iban", None):
+        return [
+            Violation(
+                rule="Internasjonal betaling",
+                field="seller_iban",
+                message=(
+                    f"fakturaen er i {document.currency_code}, men valgt bankkonto mangler IBAN. "
+                    "Legg inn IBAN og BIC/SWIFT på bankkontoen slik at utenlandske kunder kan "
+                    "betale fakturaen"
+                ),
+                severity=Severity.ADVARSEL,
+            )
+        ]
+    return []
 
 
 def _check_payment_reference(document: SalesDocument) -> list[Violation]:
@@ -388,20 +406,34 @@ def _check_vat(document: SalesDocument, lines: list[SalesDocumentLine]) -> list[
     """§ 5-1-1 nr. 6 and nr. 7, and § 5-1-5's separate summing."""
     found: list[Violation] = []
 
-    # § 5-1-1 nr. 6: the merverdiavgift must be stated in NOK. The ledger carries
-    # NOK only, so the guard is on the document's currency rather than on a
-    # restatement we do not yet compute.
-    if document.currency_code != "NOK":
+    # § 5-1-1 nr. 6: foreign-currency invoices are lawful provided the currency
+    # is a recognised ISO 4217 code and a positive NOK exchange rate is locked
+    # so VAT and ledger postings can be restated in NOK.
+    if document.currency_code not in SUPPORTED_CURRENCIES:
         found.append(
             Violation(
                 rule="bokføringsforskriften § 5-1-1 nr. 6",
                 field="currency_code",
                 message=(
-                    "merverdiavgiften skal angis i norske kroner; "
-                    "fakturering i annen valuta støttes ikke ennå"
+                    f"valutaen {document.currency_code!r} støttes ikke; velg en gyldig "
+                    "ISO-4217-valutakode (for eksempel NOK, EUR, USD, GBP, SEK eller DKK)"
                 ),
             )
         )
+    elif document.currency_code != "NOK":
+        rate = getattr(document, "exchange_rate", None)
+        if rate is None or rate <= ZERO:
+            found.append(
+                Violation(
+                    rule="bokføringsforskriften § 5-1-1 nr. 6",
+                    field="exchange_rate",
+                    message=(
+                        f"merverdiavgiften på en faktura i {document.currency_code} skal angis "
+                        "i norske kroner, men valutakurs mangler eller kunne ikke hentes fra "
+                        "Norges Bank. Oppgi en gyldig valutakurs før utstedelse"
+                    ),
+                )
+            )
 
     for line in lines:
         if not is_sales_code(line.tax_code):
@@ -478,6 +510,16 @@ def _check_vat(document: SalesDocument, lines: list[SalesDocumentLine]) -> list[
                 message="salgsdokumentet har ikke noe vederlag",
             )
         )
+    elif document.currency_code != "NOK" and not document.is_credit_note:
+        nok = nok_restatement(document, computed)
+        if nok is not None and nok.payable_nok <= ZERO:
+            found.append(
+                Violation(
+                    rule="bokføringsforskriften § 5-1-1 nr. 5",
+                    field="lines",
+                    message="salgsdokumentet gir et omregnet beløp på 0,00 kr i NOK",
+                )
+            )
     return found
 
 

@@ -45,7 +45,12 @@ from myntos.domain.ledger import (
     posting,
     vatstatus,
 )
-from myntos.domain.ledger.bankkonto import format_bank_account, validate_bank_account
+from myntos.domain.ledger.bankkonto import (
+    format_bank_account,
+    validate_bank_account,
+    validate_bic,
+    validate_iban,
+)
 from myntos.domain.ledger.cashflow import CashFlowDirection
 from myntos.domain.ledger.chart import (
     ACCRUAL_JOURNAL_ID,
@@ -57,7 +62,11 @@ from myntos.domain.ledger.chart import (
     CASH_JOURNAL_TYPE,
     CLOSING_JOURNAL_ID,
     COUNT_JOURNAL_ID,
+    CREDIT_NOTE_REFUND_VOUCHER_TYPE,
+    CUSTOMER_ADVANCE_ACCOUNT,
     DEPRECIATION_JOURNAL_ID,
+    FX_GAIN_ACCOUNT,
+    FX_LOSS_ACCOUNT,
     IMPORT_JOURNAL_ID,
     INPUT_VAT_ACCOUNT,
     INVOICE_PAYMENT_VOUCHER_TYPE,
@@ -440,6 +449,8 @@ async def add_bank_account(
     company: Company,
     account: str,
     label: str | None = None,
+    iban: str | None = None,
+    bic: str | None = None,
     is_primary: bool = False,
 ) -> CompanyBankAccount:
     """Add a kontonummer to the company.
@@ -448,23 +459,29 @@ async def add_bank_account(
     a company with accounts and no default is a company whose next invoice has
     nowhere to be paid, and nobody would have chosen that on purpose.
 
-    The number is checked before it is stored, because it leaves the building on
-    every invoice and an issued salgsdokument can only be corrected with a
-    kreditnota — see :mod:`myntos.domain.ledger.bankkonto`.
+    The number (and optional IBAN/BIC) is checked before it is stored, because
+    it leaves the building on every invoice and an issued salgsdokument can only
+    be corrected with a kreditnota: see :mod:`myntos.domain.ledger.bankkonto`.
     """
     number = validate_bank_account(account)
     if _held_by(company, number):
         raise DuplicateBankAccountError(
             f"selskapet har allerede kontonummer {format_bank_account(number)}"
         )
+    normalised_iban = validate_iban(iban) if (iban and iban.strip()) else None
+    normalised_bic = validate_bic(bic) if (bic and bic.strip()) else None
     # Read before the append, so it counts the accounts as they were.
     wants_primary = is_primary or not company.bank_accounts
     # Inserted unmarked whatever the answer, and promoted afterwards. Carrying
     # the flag into the INSERT would put a second marked row in the table for
     # the length of one statement, because the unit of work writes inserts
-    # before updates — and the index does not care that the update was coming.
+    # before updates -- and the index does not care that the update was coming.
     added = CompanyBankAccount(
-        account=number, label=(label or "").strip() or None, is_primary=False
+        account=number,
+        label=(label or "").strip() or None,
+        iban=normalised_iban,
+        bic=normalised_bic,
+        is_primary=False,
     )
     company.bank_accounts.append(added)
     await db.flush()
@@ -480,14 +497,16 @@ async def update_bank_account(
     bank_account_pk: int,
     account: str | None = None,
     label: str | None = None,
+    iban: str | None = None,
+    bic: str | None = None,
     is_primary: bool | None = None,
 ) -> CompanyBankAccount:
-    """Correct an account, rename it, or make it the one invoices default to.
+    """Correct an account, rename it, update IBAN/BIC, or make it the default.
 
     Every field omitted is left alone, as everywhere else in this module. An
-    empty ``label`` is how a name is removed; an empty ``account`` is not
-    accepted, because an account row with no number is not a thing that can
-    exist — deleting it is.
+    empty ``label``, ``iban``, or ``bic`` clears the field; an empty ``account``
+    is not accepted, because an account row with no number is not a thing that
+    can exist: deleting it is.
 
     ``is_primary=False`` is refused on the account that currently is primary,
     and accepted everywhere else. That asymmetry is not a nicety: a form
@@ -504,6 +523,10 @@ async def update_bank_account(
         held.account = number
     if label is not None:
         held.label = label.strip() or None
+    if iban is not None:
+        held.iban = validate_iban(iban) if iban.strip() else None
+    if bic is not None:
+        held.bic = validate_bic(bic) if bic.strip() else None
     if is_primary is not None:
         if is_primary:
             await _make_primary(db, company, held)
@@ -1483,35 +1506,61 @@ async def record_invoice_payment(
     amount: Decimal,
     description: str,
     payment_method: PaymentMethod = PaymentMethod.BANK,
+    settled_receivable_nok: Decimal | None = None,
+    overpayment_nok: Decimal = ZERO,
+    fx_gain_loss_nok: Decimal = ZERO,
+    currency_code: str = "NOK",
+    currency_amount: Decimal | None = None,
+    exchange_rate: Decimal | None = None,
     created_by_user_id: int | None = None,
 ) -> Transaction:
     """Post a customer's payment of an issued invoice: money in, 1500 down.
 
-    Two lines and no VAT. The VAT was the invoice's, on the day it was issued;
-    the payment only turns the receivable into money, so it has no tax
-    information to carry and nothing here reaches the MVA-melding. The 1500
-    line carries the customer, as the invoice's own 1500 line does, so the
-    customer's sub-ledger nets to what is still owed, and it names the invoice
-    (``settles_document_pk``), which is what the invoice reads its payments off.
+    No VAT lines: VAT was the invoice's on the day it was issued. The 1500 line
+    carries the customer and ``settles_document_pk``, which is what the invoice
+    reads its payments off.
 
-    Only the ledger half. Whether the invoice may be paid at all, and how much,
-    is :func:`myntos.domain.faktura.payments.register_payment`'s to decide; this
-    is here because the cash journal, its numbering and the payment accounts
-    are.
-
-    In the cash journal, beside every other payment, so it counts in the year's
-    «inn», shows in the register and can be matched to a bank line like any
-    other. The register reverses it like any other entry too, but does not
-    correct it: a correction there posts one of its categories, and none of
-    them pays an invoice (:func:`reverse_cash_flow`).
+    When settling a foreign-currency invoice, ``amount`` is the actual NOK
+    received in the bank, ``settled_receivable_nok`` is the carrying NOK
+    relieved on 1500, and ``fx_gain_loss_nok`` posts realized agio to 8060 (Cr)
+    or disagio to 8160 (Dr), VAT-free. When the customer explicitly overpays,
+    ``overpayment_nok`` is credited to 2900 Forskudd fra kunder (auto-seeded on
+    demand) with the customer's ``party_id``.
     """
-    gross = _check_gross(amount)
+    paid_nok = _check_gross(amount)
+    settled_nok = (
+        paid_nok if settled_receivable_nok is None else _check_gross(settled_receivable_nok)
+    )
+    if overpayment_nok < ZERO:
+        raise InvalidAmountError("overbetaling kan ikke være negativ")
+    overpay = posting.quantize_money(overpayment_nok)
+    fx_diff = posting.quantize_money(fx_gain_loss_nok)
+
     financial_year = await ensure_financial_year(db, company, occurred_on.year, on=occurred_on)
     journal = await _cash_journal(db, company)
+
+    # Auto-seed optional accounts (2900 is in PERIODISERING_ACCOUNTS and may not
+    # be seeded yet; 8060/8160 are seeded on new companies but may be missing on
+    # imported charts).
+    if overpay > ZERO:
+        await kontoplan.ensure_seeded_account(db, company=company, number=CUSTOMER_ADVANCE_ACCOUNT)
+    if fx_diff > ZERO:
+        await kontoplan.ensure_seeded_account(db, company=company, number=FX_GAIN_ACCOUNT)
+    elif fx_diff < ZERO:
+        await kontoplan.ensure_seeded_account(db, company=company, number=FX_LOSS_ACCOUNT)
+
     accounts = await _accounts_by_number(db, company)
-    for number in (payment_method.account_number, RECEIVABLES_ACCOUNT):
+    required = [payment_method.account_number, RECEIVABLES_ACCOUNT]
+    if overpay > ZERO:
+        required.append(CUSTOMER_ADVANCE_ACCOUNT)
+    if fx_diff > ZERO:
+        required.append(FX_GAIN_ACCOUNT)
+    elif fx_diff < ZERO:
+        required.append(FX_LOSS_ACCOUNT)
+    for number in required:
         if number not in accounts:
             raise ChartIncompleteError(f"kontoplanen mangler konto {number}")
+
     # Through the company, like record_cash_flow, so a party id from another
     # tenant is not found rather than attached.
     party = (
@@ -1520,6 +1569,56 @@ async def record_invoice_payment(
         else await parties.get_party(db, company=company, party_pk=party_pk)
     )
     text = description.strip()
+    is_foreign = currency_code != "NOK" and currency_amount is not None
+
+    lines: list[TransactionLine] = [
+        TransactionLine(
+            account=accounts[payment_method.account_number],
+            description=text,
+            debit=paid_nok,
+            credit=ZERO,
+        ),
+        TransactionLine(
+            account=accounts[RECEIVABLES_ACCOUNT],
+            party=party,
+            description=text,
+            debit=ZERO,
+            credit=settled_nok,
+            settles_document_pk=document_pk,
+            currency_code=currency_code if is_foreign else "NOK",
+            currency_amount=currency_amount if is_foreign else None,
+            exchange_rate=exchange_rate if is_foreign else None,
+        ),
+    ]
+    if overpay > ZERO:
+        lines.append(
+            TransactionLine(
+                account=accounts[CUSTOMER_ADVANCE_ACCOUNT],
+                party=party,
+                description=f"Forskudd fra kunde (overbetaling), {text}"[:255],
+                debit=ZERO,
+                credit=overpay,
+            )
+        )
+    if fx_diff > ZERO:
+        lines.append(
+            TransactionLine(
+                account=accounts[FX_GAIN_ACCOUNT],
+                description=f"Valutagevinst (agio), {text}"[:255],
+                debit=ZERO,
+                credit=fx_diff,
+            )
+        )
+    elif fx_diff < ZERO:
+        lines.append(
+            TransactionLine(
+                account=accounts[FX_LOSS_ACCOUNT],
+                description=f"Valutatap (disagio), {text}"[:255],
+                debit=-fx_diff,
+                credit=ZERO,
+            )
+        )
+
     transaction = Transaction(
         journal_id=journal.id,
         transaction_id=await _next_voucher_number(db, journal.id, financial_year.year),
@@ -1531,24 +1630,117 @@ async def record_invoice_payment(
         voucher_type=INVOICE_PAYMENT_VOUCHER_TYPE,
         created_by_user_id=created_by_user_id,
     )
-    transaction.lines = _numbered(
-        [
-            TransactionLine(
-                account=accounts[payment_method.account_number],
-                description=text,
-                debit=gross,
-                credit=ZERO,
-            ),
-            TransactionLine(
-                account=accounts[RECEIVABLES_ACCOUNT],
-                party=party,
-                description=text,
-                debit=ZERO,
-                credit=gross,
-                settles_document_pk=document_pk,
-            ),
-        ]
+    transaction.lines = _numbered(lines)
+    posting.post(transaction)
+    db.add(transaction)
+    await db.flush()
+    return transaction
+
+
+async def record_credit_note_refund(
+    db: AsyncSession,
+    *,
+    company: Company,
+    credit_note_pk: int,
+    party_pk: int | None,
+    occurred_on: date,
+    paid_nok: Decimal,
+    settled_credit_nok: Decimal | None = None,
+    fx_gain_loss_nok: Decimal = ZERO,
+    currency_code: str = "NOK",
+    currency_amount: Decimal | None = None,
+    exchange_rate: Decimal | None = None,
+    description: str,
+    payment_method: PaymentMethod = PaymentMethod.BANK,
+    created_by_user_id: int | None = None,
+) -> Transaction:
+    """Post a bank/cash refund paid back to a customer against an issued credit note.
+
+    Debits 1500 Kundefordringer (with customer ``party_id`` and
+    ``settles_document_pk = credit_note_pk``) and credits 1920/1900, with
+    optional realized FX gain (Cr 8060) or loss (Dr 8160) when settling a
+    foreign-currency credit note.
+    """
+    outflow_nok = _check_gross(paid_nok)
+    settled_nok = outflow_nok if settled_credit_nok is None else _check_gross(settled_credit_nok)
+    fx_diff = posting.quantize_money(fx_gain_loss_nok)
+
+    financial_year = await ensure_financial_year(db, company, occurred_on.year, on=occurred_on)
+    journal = await _cash_journal(db, company)
+
+    if fx_diff > ZERO:
+        await kontoplan.ensure_seeded_account(db, company=company, number=FX_GAIN_ACCOUNT)
+    elif fx_diff < ZERO:
+        await kontoplan.ensure_seeded_account(db, company=company, number=FX_LOSS_ACCOUNT)
+
+    accounts = await _accounts_by_number(db, company)
+    required = [payment_method.account_number, RECEIVABLES_ACCOUNT]
+    if fx_diff > ZERO:
+        required.append(FX_GAIN_ACCOUNT)
+    elif fx_diff < ZERO:
+        required.append(FX_LOSS_ACCOUNT)
+    for number in required:
+        if number not in accounts:
+            raise ChartIncompleteError(f"kontoplanen mangler konto {number}")
+
+    party = (
+        None
+        if party_pk is None
+        else await parties.get_party(db, company=company, party_pk=party_pk)
     )
+    text = description.strip()
+    is_foreign = currency_code != "NOK" and currency_amount is not None
+
+    lines: list[TransactionLine] = [
+        TransactionLine(
+            account=accounts[RECEIVABLES_ACCOUNT],
+            party=party,
+            description=text,
+            debit=settled_nok,
+            credit=ZERO,
+            settles_document_pk=credit_note_pk,
+            currency_code=currency_code if is_foreign else "NOK",
+            currency_amount=currency_amount if is_foreign else None,
+            exchange_rate=exchange_rate if is_foreign else None,
+        ),
+        TransactionLine(
+            account=accounts[payment_method.account_number],
+            description=text,
+            debit=ZERO,
+            credit=outflow_nok,
+        ),
+    ]
+    if fx_diff > ZERO:
+        lines.append(
+            TransactionLine(
+                account=accounts[FX_GAIN_ACCOUNT],
+                description=f"Valutagevinst (agio), {text}"[:255],
+                debit=ZERO,
+                credit=fx_diff,
+            )
+        )
+    elif fx_diff < ZERO:
+        lines.append(
+            TransactionLine(
+                account=accounts[FX_LOSS_ACCOUNT],
+                description=f"Valutatap (disagio), {text}"[:255],
+                debit=-fx_diff,
+                credit=ZERO,
+            )
+        )
+
+    transaction = Transaction(
+        journal_id=journal.id,
+        transaction_id=await _next_voucher_number(db, journal.id, financial_year.year),
+        financial_year=financial_year.year,
+        period=occurred_on.month,
+        transaction_date=occurred_on,
+        gl_posting_date=occurred_on,
+        description=text,
+        voucher_type=CREDIT_NOTE_REFUND_VOUCHER_TYPE,
+        created_by_user_id=created_by_user_id,
+    )
+    transaction.lines = _numbered(lines)
     posting.post(transaction)
     db.add(transaction)
     await db.flush()
@@ -1851,6 +2043,11 @@ async def reverse_cash_flow(
             "en innbetaling på en faktura rettes ikke i registeret: reverser den, og "
             "registrer den riktige innbetalingen på fakturaen"
         )
+    if replacing and original.voucher_type == CREDIT_NOTE_REFUND_VOUCHER_TYPE:
+        raise CannotReverseHereError(
+            "en utbetaling av en kreditnota rettes ikke i registeret: reverser den, og "
+            "registrer den riktige utbetalingen på kreditnotaen"
+        )
     if replacing and original.voucher_type == SUPPLIER_PAYMENT_VOUCHER_TYPE:
         raise CannotReverseHereError(
             "en betaling av en leverandørfaktura rettes ikke i registeret: reverser den, og "
@@ -2092,15 +2289,28 @@ def describe(
             created_by_name=created_by_name,
             created_via=created_via,
         )
-    basis = next(
-        (
-            line
-            for line in transaction.lines
-            if line.account.account_number not in PAYMENT_ACCOUNTS
-            and line.account.account_number not in VAT_ACCOUNTS
-        ),
-        None,
-    )
+    if transaction.voucher_type in {
+        INVOICE_PAYMENT_VOUCHER_TYPE,
+        CREDIT_NOTE_REFUND_VOUCHER_TYPE,
+    }:
+        basis = next(
+            (
+                line
+                for line in transaction.lines
+                if line.account.account_number == RECEIVABLES_ACCOUNT
+            ),
+            None,
+        )
+    else:
+        basis = next(
+            (
+                line
+                for line in transaction.lines
+                if line.account.account_number not in PAYMENT_ACCOUNTS
+                and line.account.account_number not in VAT_ACCOUNTS
+            ),
+            None,
+        )
     # Border VAT paid on a tollpass (codes 14 and 15) has no basis account: the
     # whole payment went to 2710, and that line carries the tax information.
     # Without this fallback such a payment would vanish from the register while
@@ -2117,11 +2327,14 @@ def describe(
     is_settlement_voucher = transaction.voucher_type in {
         INVOICE_PAYMENT_VOUCHER_TYPE,
         SUPPLIER_PAYMENT_VOUCHER_TYPE,
+        CREDIT_NOTE_REFUND_VOUCHER_TYPE,
     }
     if is_settlement_voucher:
-        # A 1-to-many invoice or supplier payment carries one bank line and N
-        # settlement lines on 1500/2400 with zero VAT. Reading only the first
-        # 1500/2400 line as ``net`` would mistake the remaining invoices for VAT.
+        # Invoice settlements (including 1-to-many payments, FX agio/disagio
+        # lines on 8060/8160, and customer overpayments on 2900), supplier
+        # payments, and credit-note refunds carry zero VAT. Reading only the
+        # first 1500/2400 line as ``net`` would misreport the remaining lines
+        # as VAT via ``gross - net``.
         net = gross
         vat = ZERO
         settlement_parties = [

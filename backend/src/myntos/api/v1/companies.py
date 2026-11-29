@@ -64,6 +64,8 @@ class BankAccountResponse(BaseModel):
     id: int
     account: str
     label: str | None
+    iban: str | None = None
+    bic: str | None = None
     # The one an invoice is paid into when it names none itself. Exactly one
     # account carries it, for as long as the company has any at all.
     is_primary: bool
@@ -222,6 +224,8 @@ def _company_response(company: Company, membership: CompanyMembership) -> Compan
                 id=account.id,
                 account=account.account,
                 label=account.label,
+                iban=account.iban,
+                bic=account.bic,
                 is_primary=account.is_primary,
             )
             for account in sorted(
@@ -788,6 +792,10 @@ class CreateBankAccountRequest(BaseModel):
     # bound here is only the shape.
     account: str = Field(min_length=1, max_length=34)
     label: str | None = Field(default=None, max_length=64)
+    # Optional ISO 13616 IBAN and ISO 9362 BIC/SWIFT for international and
+    # foreign-currency invoices (validated in domain/ledger/bankkonto.py).
+    iban: str | None = Field(default=None, max_length=42)
+    bic: str | None = Field(default=None, max_length=16)
     # Omitted means "not the default", except on the first account, where the
     # domain makes it primary regardless: a company with accounts and no default
     # is a company whose next invoice has nowhere to be paid.
@@ -797,12 +805,15 @@ class CreateBankAccountRequest(BaseModel):
 class UpdateBankAccountRequest(BaseModel):
     """Every field omitted is left alone.
 
-    An empty ``label`` clears the name. An empty ``account`` is refused, because
-    an account row with no number is not a thing that can exist — deleting it is.
+    An empty ``label``, ``iban``, or ``bic`` clears the field. An empty
+    ``account`` is refused, because an account row with no number is not a thing
+    that can exist: deleting it is.
     """
 
     account: str | None = Field(default=None, min_length=1, max_length=34)
     label: str | None = Field(default=None, max_length=64)
+    iban: str | None = Field(default=None, max_length=42)
+    bic: str | None = Field(default=None, max_length=16)
     # ``true`` promotes this account and demotes whichever held it. ``false`` is
     # accepted on any other account, so a form that resubmits every field it
     # shows goes on working, and refused on the primary itself with
@@ -821,9 +832,9 @@ async def add_bank_account(
     future invoice tells the customer to send money, and an issued
     salgsdokument can only be corrected with a kreditnota.
 
-    Two refusals worth telling apart: 422 ``invalid_bank_account`` for a number
-    that fails its check digit, and 409 ``duplicate_bank_account`` for one the
-    company already holds.
+    Two refusals worth telling apart: 422 ``invalid_bank_account`` for a number,
+    IBAN, or BIC that fails validation, and 409 ``duplicate_bank_account`` for a
+    Norwegian account number the company already holds.
     """
     require_permission(context.membership.role, Permission.ORGANIZATION_MANAGE)
     await ledger_service.add_bank_account(
@@ -831,6 +842,8 @@ async def add_bank_account(
         company=context.company,
         account=payload.account,
         label=payload.label,
+        iban=payload.iban,
+        bic=payload.bic,
         is_primary=payload.is_primary,
     )
     return _company_response(context.company, context.membership)
@@ -843,7 +856,7 @@ async def update_bank_account(
     context: CurrentCompany,
     db: DbSession,
 ) -> CompanyResponse:
-    """Correct a number, rename an account, or make it the default.
+    """Correct a number, rename an account, update IBAN/BIC, or make it the default.
 
     An account belonging to another company is a 404 and not a 403, like every
     other sub-resource here: these ids are sequential, and confirming which of
@@ -856,6 +869,8 @@ async def update_bank_account(
         bank_account_pk=bank_account_id,
         account=payload.account,
         label=payload.label,
+        iban=payload.iban,
+        bic=payload.bic,
         is_primary=payload.is_primary,
     )
     return _company_response(context.company, context.membership)

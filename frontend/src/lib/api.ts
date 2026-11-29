@@ -643,8 +643,12 @@ export interface BankAccount {
   id: number;
   /** Eleven digits, no separators. `kontonummer()` in `lib/format.ts` groups it. */
   account: string;
-  /** What the owner calls it — «Drift», «Skattetrekk». Null when unnamed. */
+  /** What the owner calls it: «Drift», «Skattetrekk». Null when unnamed. */
   label: string | null;
+  /** Optional ISO 13616 IBAN for international and foreign-currency invoices. */
+  iban?: string | null;
+  /** Optional ISO 9362 BIC/SWIFT code. */
+  bic?: string | null;
   /**
    * The account an invoice is paid into when it names none itself.
    *
@@ -825,23 +829,35 @@ export const updateCompany = (
  */
 export const addBankAccount = (
   companyId: number,
-  payload: { account: string; label?: string | null; is_primary?: boolean },
+  payload: {
+    account: string;
+    label?: string | null;
+    iban?: string | null;
+    bic?: string | null;
+    is_primary?: boolean;
+  },
 ): Promise<Company> =>
   json<Company>(`/api/v1/companies/${companyId}/bankkontoer`, 'POST', payload);
 
 /**
- * Correct a number, rename an account, or make it the one invoices default to.
+ * Correct a number, rename an account, update IBAN/BIC, or make it the one invoices default to.
  *
- * Every omitted field is left alone; an empty `label` clears the name.
+ * Every omitted field is left alone; an empty `label`, `iban`, or `bic` clears the field.
  * `is_primary: true` promotes this account and demotes whichever held it.
  * `is_primary: false` is refused on the account that currently is primary, with
- * 409 `primary_bank_account_required` — the way to move the marking is to
+ * 409 `primary_bank_account_required`: the way to move the marking is to
  * promote the account it should move to.
  */
 export const updateBankAccount = (
   companyId: number,
   bankAccountId: number,
-  payload: { account?: string; label?: string | null; is_primary?: boolean },
+  payload: {
+    account?: string;
+    label?: string | null;
+    iban?: string | null;
+    bic?: string | null;
+    is_primary?: boolean;
+  },
 ): Promise<Company> =>
   json<Company>(`/api/v1/companies/${companyId}/bankkontoer/${bankAccountId}`, 'PATCH', payload);
 
@@ -2716,6 +2732,26 @@ export interface TaxSubtotal {
   reason: string | null;
   taxable_amount: string;
   tax_amount: string;
+  taxable_amount_nok?: string | null;
+  tax_amount_nok?: string | null;
+}
+
+export interface CreditNoteRefund {
+  voucher_id: number;
+  voucher_no: string;
+  refunded_on: string;
+  amount: string;
+  payment_account: string;
+  paid_nok: string;
+  settled_nok: string;
+  fx_gain_loss: string;
+}
+
+export interface ExchangeRate {
+  currency_code: string;
+  quoted_on: string;
+  exchange_rate: string;
+  source: string;
 }
 
 export interface Faktura {
@@ -2739,12 +2775,14 @@ export interface Faktura {
   seller_in_foretaksregisteret: boolean;
   /** What the document *says*, snapshotted at issue. Eleven digits, or null. */
   seller_bank_account: string | null;
+  seller_iban?: string | null;
+  seller_bic?: string | null;
   /**
    * Which of the company's accounts this document is paid into.
    *
    * Null means "whichever is primary", which is the answer for a company with
    * one account and for a draft nobody has picked for. On an issued document it
-   * can also mean the account has since been closed — the number above is what
+   * can also mean the account has since been closed: the number above is what
    * the customer was told, and it does not move.
    */
   bank_account_id: number | null;
@@ -2754,6 +2792,8 @@ export interface Faktura {
   delivery_place: string | null;
   due_date: string | null;
   currency_code: string;
+  exchange_rate?: string | null;
+  exchange_rate_date?: string | null;
   buyer_reference: string | null;
   order_reference: string | null;
   /** The KID. Null on a draft even when one is coming, since it carries the invoice number. */
@@ -2773,6 +2813,9 @@ export interface Faktura {
   net_total: string;
   vat_total: string;
   gross_total: string;
+  net_total_nok?: string | null;
+  vat_total_nok?: string | null;
+  gross_total_nok?: string | null;
 
   /** The sentences the document itself carries, so the UI shows the same text. */
   markings: string[];
@@ -2798,10 +2841,19 @@ export interface Faktura {
   paid_amount: string | null;
   /** What is still owed. Negative only on a credited invoice paid before the credit. */
   outstanding: string | null;
+  paid_nok?: string | null;
+  outstanding_nok?: string | null;
+  overpayment_amount?: string;
   /** Past the due date with something still owed, by Norway's calendar. */
   overdue: boolean;
   /** The payments that stand, each its own voucher in «Inn- og utbetalinger». */
   payments: InvoicePayment[];
+  /** Credit-note refund tracking (populated on issued credit notes). */
+  refunded_amount?: string | null;
+  remaining_refundable?: string | null;
+  refunded_nok?: string | null;
+  remaining_refundable_nok?: string | null;
+  refunds?: CreditNoteRefund[];
 }
 
 export type PaymentState = 'ubetalt' | 'delvis_betalt' | 'betalt' | 'kreditert' | 'tapsfort';
@@ -2935,6 +2987,10 @@ export interface InvoicePayment {
   amount: string;
   /** 1920 for the bank, 1900 for cash. */
   payment_account: string;
+  paid_nok?: string;
+  settled_nok?: string;
+  fx_gain_loss?: string;
+  overpayment_amount?: string;
 }
 
 /**
@@ -2975,6 +3031,9 @@ export interface FakturaPayload {
   delivery_date?: string | null;
   delivery_place?: string | null;
   due_date?: string | null;
+  currency_code?: string;
+  exchange_rate?: string | null;
+  exchange_rate_date?: string | null;
   buyer_reference?: string | null;
   order_reference?: string | null;
   /**
@@ -3355,17 +3414,55 @@ export const generateDueRecurringDrafts = (
     { method: 'POST' },
   );
 
+export interface RegisterPaymentPayload {
+  paid_on: string;
+  amount?: string | null;
+  paid_nok?: string | null;
+  settled_foreign_amount?: string | null;
+  allow_overpayment?: boolean;
+  payment_method: 'bank' | 'kontant';
+}
+
+export interface RegisterCreditNoteRefundPayload {
+  refunded_on: string;
+  amount?: string | null;
+  paid_nok?: string | null;
+  settled_foreign_amount?: string | null;
+  payment_method: 'bank' | 'kontant';
+}
+
+/** Look up Norges Bank's published midkurs for a currency on or before `dateIso`. */
+export const getExchangeRate = (
+  companyId: number,
+  currencyCode: string,
+  dateIso?: string,
+): Promise<ExchangeRate> => {
+  const params = new URLSearchParams({ valuta: currencyCode });
+  if (dateIso) params.set('dato', dateIso);
+  return request<ExchangeRate>(
+    `/api/v1/companies/${companyId}/faktura/valutakurs?${params.toString()}`,
+  );
+};
+
 /**
  * The customer paid, in full or in part, on `paid_on`. Final: undone only by
- * reversing the payment's voucher (`reverseCashFlow`). The amount is the
- * string the person typed, never a number, for the reason lib/format.ts gives.
+ * reversing the payment's voucher (`reverseCashFlow`). Amounts are decimal
+ * strings, never JS floats.
  */
 export const registerInvoicePayment = (
   companyId: number,
   documentId: number,
-  payload: { paid_on: string; amount: string; payment_method: 'bank' | 'kontant' },
+  payload: RegisterPaymentPayload,
 ): Promise<Faktura> =>
   json<Faktura>(`/api/v1/companies/${companyId}/faktura/${documentId}/innbetalinger`, 'POST', payload);
+
+/** Book a bank or cash refund paid back to the customer on an issued credit note. */
+export const registerCreditNoteRefund = (
+  companyId: number,
+  documentId: number,
+  payload: RegisterCreditNoteRefundPayload,
+): Promise<Faktura> =>
+  json<Faktura>(`/api/v1/companies/${companyId}/faktura/${documentId}/refusjon`, 'POST', payload);
 
 /** Reminder history and live Norwegian statutory eligibility for one issued invoice. */
 export const getInvoiceReminders = (

@@ -520,3 +520,82 @@ def test_partial_kreditnota_with_document_discount_validates(client: TestClient)
     assert "<cac:BillingReference>" in xml
     assert "<cbc:AllowanceTotalAmount" in xml
     assert_valid(xml)
+
+
+def test_eur_25_percent_vat_invoice_with_iban_and_bic_validates(client: TestClient) -> None:
+    """EUR 25% VAT invoice carries TaxCurrencyCode=NOK, dual TaxTotal, and IBAN/BIC."""
+    company = signed_in_company(client)
+    bank_id = company["bank_accounts"][0]["id"]
+    patched = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{company['id']}/bankkontoer/{bank_id}",
+        json={"iban": "NO93 8601 1117 947", "bic": "DNBANOKK"},
+    )
+    assert patched.status_code == 200, patched.text
+
+    _, xml = issued_ehf(
+        client,
+        company,
+        currency_code="EUR",
+        exchange_rate="11.5000",
+        exchange_rate_date="2026-03-10",
+        lines=[line("Consulting services", "3", "1000.00", quantity="1")],
+    )
+    assert "<cbc:DocumentCurrencyCode>EUR</cbc:DocumentCurrencyCode>" in xml
+    assert "<cbc:TaxCurrencyCode>NOK</cbc:TaxCurrencyCode>" in xml
+    assert '<cbc:TaxAmount currencyID="EUR">250.00</cbc:TaxAmount>' in xml
+    assert '<cbc:TaxAmount currencyID="NOK">2875.00</cbc:TaxAmount>' in xml
+    assert "<cbc:ID>NO9386011117947</cbc:ID>" in xml
+    assert "<cbc:ID>DNBANOKK</cbc:ID>" in xml
+    assert xml.count("<cac:TaxTotal>") == 2
+    assert_valid(xml)
+
+
+def test_usd_export_code_52_zero_vat_invoice_validates(client: TestClient) -> None:
+    """USD 0% export invoice (code 52 / category G) passes XSD, CEN, and Peppol."""
+    company = signed_in_company(client)
+    _, xml = issued_ehf(
+        client,
+        company,
+        currency_code="USD",
+        exchange_rate="10.8500",
+        exchange_rate_date="2026-03-10",
+        language="en",
+        lines=[line("Software license export", "52", "2500.00", quantity="1")],
+    )
+    assert "<cbc:DocumentCurrencyCode>USD</cbc:DocumentCurrencyCode>" in xml
+    assert "<cbc:TaxCurrencyCode>NOK</cbc:TaxCurrencyCode>" in xml
+    assert '<cbc:TaxAmount currencyID="USD">0.00</cbc:TaxAmount>' in xml
+    assert '<cbc:TaxAmount currencyID="NOK">0.00</cbc:TaxAmount>' in xml
+    assert xml.count("<cac:TaxTotal>") == 2
+    assert_valid(xml)
+
+
+def test_eur_credit_note_with_dual_tax_total_validates(client: TestClient) -> None:
+    """EUR credit note carries CreditNote UBL 2.1 dual TaxTotal and TaxCurrencyCode=NOK."""
+    company = signed_in_company(client)
+    invoice_id, _ = issued_ehf(
+        client,
+        company,
+        currency_code="EUR",
+        exchange_rate="11.5000",
+        exchange_rate_date="2026-03-10",
+        lines=[line("Advisory retainer", "3", "800.00", quantity="1")],
+    )
+    response = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/faktura/{invoice_id}/kreditnota",
+        json={"note": "Credit note for EUR invoice"},
+    )
+    assert response.status_code == 201, response.text
+
+    xml = ehf_of(client, company["id"], response.json()["id"])
+    assert "<cbc:DocumentCurrencyCode>EUR</cbc:DocumentCurrencyCode>" in xml
+    assert "<cbc:TaxCurrencyCode>NOK</cbc:TaxCurrencyCode>" in xml
+    assert '<cbc:TaxAmount currencyID="EUR">200.00</cbc:TaxAmount>' in xml
+    assert '<cbc:TaxAmount currencyID="NOK">2300.00</cbc:TaxAmount>' in xml
+    assert "<cac:BillingReference>" in xml
+    assert xml.count("<cac:TaxTotal>") == 2
+    assert_valid(xml)

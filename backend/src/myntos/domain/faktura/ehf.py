@@ -53,7 +53,12 @@ from myntos.domain.faktura.models import (
     SalesDocument,
     SalesDocumentLine,
 )
-from myntos.domain.faktura.totals import DocumentTotals, TaxSubtotal, totals
+from myntos.domain.faktura.totals import (
+    DocumentTotals,
+    TaxSubtotal,
+    nok_restatement,
+    totals,
+)
 from myntos.domain.faktura.vat import VatCategory, category_for, percent
 from myntos.domain.ledger.posting import ZERO, quantize_money
 
@@ -298,8 +303,18 @@ def _tax_category(parent: ET.Element, subtotal: TaxSubtotal) -> None:
     _sub(_sub(category, _cac("TaxScheme")), _cbc("ID"), VAT_SCHEME)
 
 
-def _tax_total(parent: ET.Element, computed: DocumentTotals, currency: str) -> None:
-    """``cac:TaxTotal`` with one ``TaxSubtotal`` per § 5-1-5 group."""
+def _tax_total(
+    parent: ET.Element, document: SalesDocument, computed: DocumentTotals, currency: str
+) -> None:
+    """``cac:TaxTotal`` in document currency, plus a second NOK ``cac:TaxTotal`` for FX.
+
+    Per Peppol BIS Billing 3.0 (PEPPOL-EN16931-R053 / R054 / R055):
+    - First ``cac:TaxTotal`` carries ``currencyID=<DocumentCurrencyCode>`` and
+      every ``cac:TaxSubtotal``.
+    - When ``TaxCurrencyCode=NOK`` is declared (``currency != "NOK"``), a second
+      ``cac:TaxTotal`` carries only ``<cbc:TaxAmount currencyID="NOK">`` and no
+      ``cac:TaxSubtotal``, restated at the locked exchange rate (§ 5-1-1 nr. 6).
+    """
     tax_total = _sub(parent, _cac("TaxTotal"))
     _sub(tax_total, _cbc("TaxAmount"), _money(computed.tax_total), currencyID=currency)
     for subtotal in computed.subtotals:
@@ -312,6 +327,15 @@ def _tax_total(parent: ET.Element, computed: DocumentTotals, currency: str) -> N
         )
         _sub(element, _cbc("TaxAmount"), _money(subtotal.tax_amount), currencyID=currency)
         _tax_category(element, subtotal)
+
+    if currency != "NOK":
+        nok = nok_restatement(document, computed)
+        if nok is None:
+            raise ValueError(
+                f"Cannot emit TaxCurrencyCode=NOK TaxTotal for {currency} without exchange_rate"
+            )
+        tax_total_nok = _sub(parent, _cac("TaxTotal"))
+        _sub(tax_total_nok, _cbc("TaxAmount"), _money(nok.tax_total_nok), currencyID="NOK")
 
 
 def _document_allowances(
@@ -418,14 +442,20 @@ def _payment(parent: ET.Element, document: SalesDocument) -> None:
     BR-49, which wants a means code on any that is present — so the choice is
     between a complete block and none, never a placeholder.
     """
-    if document.seller_bank_account:
+    seller_iban = getattr(document, "seller_iban", None)
+    seller_bic = getattr(document, "seller_bic", None)
+    account_id = seller_iban or document.seller_bank_account
+    if account_id:
         means = _sub(parent, _cac("PaymentMeans"))
         _sub(means, _cbc("PaymentMeansCode"), PAYMENT_MEANS_CREDIT_TRANSFER)
         # The KID. Carried here so the payment reconciles at the buyer's end
         # without anyone retyping it.
         _optional(means, _cbc("PaymentID"), document.payment_reference)
         account = _sub(means, _cac("PayeeFinancialAccount"))
-        _sub(account, _cbc("ID"), document.seller_bank_account)
+        _sub(account, _cbc("ID"), account_id)
+        if seller_bic:
+            branch = _sub(account, _cac("FinancialInstitutionBranch"))
+            _sub(branch, _cbc("ID"), seller_bic)
 
     if document.due_date is not None and not document.is_credit_note:
         terms = _sub(parent, _cac("PaymentTerms"))
@@ -520,6 +550,10 @@ def build(document: SalesDocument, credited: SalesDocument | None = None) -> ET.
     _optional(root, _cbc("Note"), NOTE_SEPARATOR.join(_notes(document)))
 
     _sub(root, _cbc("DocumentCurrencyCode"), currency)
+    # PEPPOL-EN16931-R005: TaxCurrencyCode must differ from DocumentCurrencyCode,
+    # so only declare NOK as accounting tax currency when billing in foreign currency.
+    if currency != "NOK":
+        _sub(root, _cbc("TaxCurrencyCode"), "NOK")
     # PEPPOL-EN16931-R003: a buyer reference or an order reference, one of the
     # two. See NO_BUYER_REFERENCE for why the fallback says "none" outright.
     buyer_reference = document.buyer_reference
@@ -540,7 +574,7 @@ def build(document: SalesDocument, credited: SalesDocument | None = None) -> ET.
 
     computed = totals(document)
     _document_allowances(root, document, computed, currency)
-    _tax_total(root, computed, currency)
+    _tax_total(root, document, computed, currency)
     _monetary_total(root, computed, currency)
     for line in document.lines:
         _line(root, document, line, currency)

@@ -50,7 +50,9 @@ from myntos.domain.faktura.catalogue import SALES_TAX_OPTIONS_BY_CODE, UNIT_CODE
 from myntos.domain.faktura.errors import (
     AlreadyCreditedError,
     CreditExceedsInvoiceError,
+    ExchangeRateUnavailableError,
     InvalidDiscountError,
+    InvalidExchangeRateError,
     InvalidLanguageError,
     InvalidLineError,
     InvoiceNotCompliantError,
@@ -64,6 +66,7 @@ from myntos.domain.faktura.models import (
     DEFAULT_LANGUAGE,
     DEFAULT_PAYMENT_TERM_DAYS,
     DEFAULT_UNIT_CODE,
+    SUPPORTED_CURRENCIES,
     SUPPORTED_LANGUAGES,
     DocumentSeries,
     DocumentType,
@@ -71,7 +74,13 @@ from myntos.domain.faktura.models import (
     SalesDocument,
     SalesDocumentLine,
 )
-from myntos.domain.faktura.totals import DocumentTotals, allocate_amount, line_net, totals
+from myntos.domain.faktura.totals import (
+    DocumentTotals,
+    allocate_amount,
+    line_net,
+    nok_restatement,
+    totals,
+)
 from myntos.domain.faktura.vat import VatCategory, category_for
 from myntos.domain.ledger import parties as party_service
 from myntos.domain.ledger import posting
@@ -97,6 +106,7 @@ from myntos.domain.ledger.models import (
     TransactionLine,
 )
 from myntos.domain.ledger.posting import ZERO
+from myntos.integrations import norgesbank
 from myntos.storage.base import DocumentStorage
 
 # A quantity may be fractional but not unbounded -- six decimals is what the
@@ -104,6 +114,7 @@ from myntos.storage.base import DocumentStorage
 _QUANTITY_EXPONENT = -6
 _PRICE_EXPONENT = -4
 _RATE_EXPONENT = -6
+_EXCHANGE_RATE_EXPONENT = -8
 _MONEY_EXPONENT = -2
 
 
@@ -126,6 +137,7 @@ class CreditSummary:
 
     document_ids: tuple[int, ...]
     credited_amount: Decimal
+    credited_amount_nok: Decimal = ZERO
 
 
 # --- Reading -----------------------------------------------------------------------
@@ -192,10 +204,16 @@ async def credit_summaries(
     for note in notes:
         if note.credits_document_pk is not None:
             grouped.setdefault(note.credits_document_pk, []).append(note)
+
+    def _note_nok(note: SalesDocument) -> Decimal:
+        restated = nok_restatement(note)
+        return restated.payable_nok if restated is not None else totals(note).payable
+
     return {
         invoice_id: CreditSummary(
             document_ids=tuple(note.id for note in cn_list),
             credited_amount=sum((totals(note).payable for note in cn_list), start=ZERO),
+            credited_amount_nok=sum((_note_nok(note) for note in cn_list), start=ZERO),
         )
         for invoice_id, cn_list in grouped.items()
     }
@@ -261,6 +279,8 @@ def _snapshot_seller(document: SalesDocument, company: Company) -> None:
     ):
         document.bank_account_id = None
     document.seller_bank_account = None if account is None else account.account
+    document.seller_iban = None if account is None else account.iban
+    document.seller_bic = None if account is None else account.bic
 
 
 def _snapshot_buyer(document: SalesDocument, party: Party) -> None:
@@ -309,6 +329,47 @@ def _validate_language(language: str) -> str:
     if cleaned not in SUPPORTED_LANGUAGES:
         raise InvalidLanguageError("støttede fakturaspråk er 'nb' (norsk) og 'en' (engelsk)")
     return cleaned
+
+
+def _validate_currency(currency_code: str) -> str:
+    cleaned = currency_code.strip().upper()
+    if len(cleaned) != 3 or cleaned not in SUPPORTED_CURRENCIES:
+        raise UnsupportedCurrencyError(
+            f"valutaen {currency_code!r} støttes ikke. Oppgi en gyldig ISO-4217-valutakode "
+            "(for eksempel NOK, EUR, USD, GBP, SEK, DKK eller CHF)"
+        )
+    return cleaned
+
+
+def _validate_exchange_rate(exchange_rate: Decimal) -> Decimal:
+    if not isinstance(exchange_rate, Decimal):  # pragma: no cover - pydantic coerces first
+        raise InvalidExchangeRateError("valutakurs må være et tall")
+    exponent = exchange_rate.as_tuple().exponent
+    if not isinstance(exponent, int):
+        raise InvalidExchangeRateError("valutakurs er ikke et gyldig tall")
+    if exponent < _EXCHANGE_RATE_EXPONENT:
+        raise InvalidExchangeRateError("valutakurs kan ha maksimalt 8 desimaler")
+    if exchange_rate <= ZERO:
+        raise InvalidExchangeRateError("valutakurs må være større enn null")
+    return exchange_rate
+
+
+async def lookup_exchange_rate(currency_code: str, *, on: date) -> norgesbank.Rate:
+    """Look up Norges Bank's published midkurs for ``currency_code`` on or before ``on``."""
+    currency = _validate_currency(currency_code)
+    if currency == "NOK":
+        return norgesbank.Rate(
+            currency_code="NOK",
+            quoted_on=on,
+            kroner_per_unit=Decimal("1"),
+        )
+    try:
+        return await norgesbank.rate_for(currency, on=on)
+    except norgesbank.RateUnavailableError as exc:
+        raise ExchangeRateUnavailableError(
+            f"fant ingen valutakurs for {currency} fra Norges Bank rundt {on.isoformat()}. "
+            "Oppgi valutakurs manuelt eller prøv igjen senere"
+        ) from exc
 
 
 def _validate_document_discount(
@@ -440,6 +501,9 @@ async def create_draft(
     document_discount_rate: Decimal = ZERO,
     document_discount_amount: Decimal = ZERO,
     language: str | None = None,
+    currency_code: str = "NOK",
+    exchange_rate: Decimal | None = None,
+    exchange_rate_date: date | None = None,
     lines: Sequence[LineInput] = (),
     today: date | None = None,
 ) -> SalesDocument:
@@ -465,6 +529,18 @@ async def create_draft(
             else DEFAULT_LANGUAGE
         )
     )
+    resolved_currency = _validate_currency(currency_code)
+    if resolved_currency == "NOK":
+        resolved_exchange_rate: Decimal | None = Decimal("1")
+        resolved_exchange_rate_date: date | None = None
+    else:
+        resolved_exchange_rate = (
+            _validate_exchange_rate(exchange_rate) if exchange_rate is not None else None
+        )
+        resolved_exchange_rate_date = (
+            exchange_rate_date if resolved_exchange_rate is not None else None
+        )
+
     built_lines = await _build_lines(db, company, lines, priced_on=delivery_date or now)
     checked_doc_rate, checked_doc_amount = _validate_document_discount(
         document_discount_rate, document_discount_amount, lines=built_lines
@@ -479,6 +555,9 @@ async def create_draft(
         delivery_date=delivery_date,
         delivery_place=delivery_place,
         due_date=due_date or now + timedelta(days=DEFAULT_PAYMENT_TERM_DAYS),
+        currency_code=resolved_currency,
+        exchange_rate=resolved_exchange_rate,
+        exchange_rate_date=resolved_exchange_rate_date,
         buyer_reference=buyer_reference,
         order_reference=order_reference,
         # A manual reference and an automatic one are mutually exclusive.
@@ -539,6 +618,9 @@ async def update_draft(
     document_discount_rate: Decimal | None = None,
     document_discount_amount: Decimal | None = None,
     language: str | None = None,
+    currency_code: str | None = None,
+    exchange_rate: Decimal | None = None,
+    exchange_rate_date: date | None = None,
     lines: Sequence[LineInput] | None = None,
     today: date | None = None,
 ) -> SalesDocument:
@@ -590,6 +672,24 @@ async def update_draft(
         document.reverse_charge = reverse_charge
     if language is not None:
         document.language = _validate_language(language)
+
+    previous_currency = document.currency_code
+    if currency_code is not None:
+        document.currency_code = _validate_currency(currency_code)
+    if document.currency_code == "NOK":
+        document.exchange_rate = Decimal("1")
+        document.exchange_rate_date = None
+    else:
+        if exchange_rate is not None:
+            document.exchange_rate = _validate_exchange_rate(exchange_rate)
+            document.exchange_rate_date = exchange_rate_date
+        elif document.currency_code != previous_currency:
+            # Drop the previous currency's rate so issue() fetches the new
+            # currency's Norges Bank rate rather than silently reusing a stale one.
+            document.exchange_rate = None
+            document.exchange_rate_date = None
+        elif exchange_rate_date is not None:
+            document.exchange_rate_date = exchange_rate_date
 
     next_lines: list[SalesDocumentLine] = list(document.lines)
     if lines is not None:
@@ -747,6 +847,13 @@ async def _build_voucher(
     with document-level discounts and custom product revenue accounts.
     """
     assert document.issue_date is not None  # noqa: S101 - set before this
+    nok = nok_restatement(document, computed)
+    if nok is None:  # pragma: no cover - compliance checks exchange_rate before issue
+        raise posting.PostingError(
+            f"mangler gyldig valutakurs for {document.currency_code} ved bokføring"
+        )
+    is_foreign = document.currency_code != "NOK"
+
     bucket_lines: dict[tuple[str, Decimal], list[SalesDocumentLine]] = {}
     all_tax_codes: set[str] = set()
     for line in document.lines:
@@ -770,8 +877,11 @@ async def _build_voucher(
         account=accounts[RECEIVABLES_ACCOUNT],
         party=party,
         description=f"{label}, {document.buyer_name}",
-        debit=ZERO if is_credit else computed.payable,
-        credit=computed.payable if is_credit else ZERO,
+        debit=ZERO if is_credit else nok.payable_nok,
+        credit=nok.payable_nok if is_credit else ZERO,
+        currency_code=document.currency_code,
+        currency_amount=computed.payable if is_foreign else None,
+        exchange_rate=nok.exchange_rate if is_foreign else None,
     )
     lines = [receivable]
 
@@ -781,7 +891,7 @@ async def _build_voucher(
     vat_total = ZERO
     next_record_id = 2
 
-    for subtotal in computed.subtotals:
+    for subtotal, nok_subtotal in zip(computed.subtotals, nok.subtotals, strict=True):
         bucket_key = (subtotal.category.value, subtotal.rate)
         group = bucket_lines.get(bucket_key, [])
         if not group:
@@ -797,36 +907,44 @@ async def _build_voucher(
         bucket_allowance = allowance_by_bucket.get(bucket_key, ZERO)
         sg_allowances = allocate_amount(bucket_allowance, sg_bases, caps=sg_bases)
         sg_nets = [basis - allow for basis, allow in zip(sg_bases, sg_allowances, strict=True)]
-        sg_vats = allocate_amount(subtotal.tax_amount, sg_nets)
+        if is_foreign:
+            sg_nets_nok = allocate_amount(nok_subtotal.taxable_amount_nok, sg_nets)
+            sg_vats_nok = allocate_amount(nok_subtotal.tax_amount_nok, sg_nets_nok)
+        else:
+            sg_nets_nok = sg_nets
+            sg_vats_nok = allocate_amount(subtotal.tax_amount, sg_nets)
 
-        for (tax_code, account_number), net, vat in zip(
-            [k for k, _ in ordered_sg], sg_nets, sg_vats, strict=True
+        for (tax_code, account_number), net_foreign, net_nok, vat_nok in zip(
+            [k for k, _ in ordered_sg], sg_nets, sg_nets_nok, sg_vats_nok, strict=True
         ):
-            if net == ZERO:
+            if net_nok == ZERO:
                 continue
-            vat_total += vat
+            vat_total += vat_nok
             income = TransactionLine(
                 record_id=str(next_record_id),
                 account=accounts[account_number],
                 party=party,
                 description=label,
-                debit=net if is_credit else ZERO,
-                credit=ZERO if is_credit else net,
+                debit=net_nok if is_credit else ZERO,
+                credit=ZERO if is_credit else net_nok,
+                currency_code=document.currency_code,
+                currency_amount=net_foreign if is_foreign else None,
+                exchange_rate=nok.exchange_rate if is_foreign else None,
             )
             posting.set_tax_information(
                 income,
                 tax_code=tax_codes[tax_code],
                 rate=subtotal.rate,
-                basis=net,
-                amount=vat,
+                basis=net_nok,
+                amount=vat_nok,
             )
             lines.append(income)
             next_record_id += 1
 
-    if vat_total != computed.tax_total:  # pragma: no cover - guards a partition bug
+    if vat_total != nok.tax_total_nok:  # pragma: no cover - guards a partition bug
         raise posting.PostingError(
             f"merverdiavgiften i bilaget ({vat_total}) er ikke den samme som på "
-            f"dokumentet ({computed.tax_total})"
+            f"dokumentet ({nok.tax_total_nok})"
         )
     if vat_total > ZERO:
         lines.append(
@@ -910,13 +1028,28 @@ async def issue(
     """
     document = await get_document(db, company=company, document_pk=document_pk)
     _assert_draft(document)
-    if document.currency_code != "NOK":
-        raise UnsupportedCurrencyError("bare fakturaer i norske kroner støttes foreløpig")
 
     issue_date = today or utc_now().date()
     # Re-snapshot: the company may have been corrected since the draft started,
     # and the document has to say what is true when it is issued.
     _snapshot_seller(document, company)
+
+    # Lock an exchange rate before compliance runs so foreign-currency invoices
+    # automatically use Norges Bank's midkurs on/before issue_date when the user
+    # did not supply a rate manually. If Norges Bank cannot be reached, leaving
+    # exchange_rate=None makes compliance.check() refuse under § 5-1-1 nr. 6.
+    if document.currency_code == "NOK":
+        if document.exchange_rate is None:
+            document.exchange_rate = Decimal("1")
+        document.exchange_rate_date = None
+    elif document.currency_code in SUPPORTED_CURRENCIES and document.exchange_rate is None:
+        try:
+            fetched = await norgesbank.rate_for(document.currency_code, on=issue_date)
+        except norgesbank.RateUnavailableError:
+            pass
+        else:
+            document.exchange_rate = fetched.kroner_per_unit
+            document.exchange_rate_date = fetched.quoted_on
 
     violations = compliance.check(
         document, today=issue_date, peppol_setup_required=peppol_setup_required
@@ -1058,12 +1191,13 @@ async def credit_note(
     issued_at = now or utc_now()
     is_partial_custom = lines is not None
 
+    unit_label = "kr" if original.currency_code == "NOK" else original.currency_code
     if not is_partial_custom:
         if existing_credits:
             raise CreditExceedsInvoiceError(
                 f"faktura {original.document_number} er allerede delvis kreditert med "
-                f"{credited_so_far:.2f} kr; oppgi egne linjer for å kreditere restbeløpet på "
-                f"{remaining_creditable:.2f} kr"
+                f"{credited_so_far:.2f} {unit_label}; oppgi egne linjer for å kreditere "
+                f"restbeløpet på {remaining_creditable:.2f} {unit_label}"
             )
         credit_lines = [
             SalesDocumentLine(
@@ -1126,10 +1260,14 @@ async def credit_note(
         seller_in_foretaksregisteret=original.seller_in_foretaksregisteret,
         seller_organisation_form=original.seller_organisation_form,
         seller_bank_account=original.seller_bank_account,
+        seller_iban=original.seller_iban,
+        seller_bic=original.seller_bic,
         bank_account_id=original.bank_account_id,
         delivery_date=original.delivery_date,
         delivery_place=original.delivery_place,
         currency_code=original.currency_code,
+        exchange_rate=original.exchange_rate,
+        exchange_rate_date=original.exchange_rate_date,
         buyer_reference=original.buyer_reference,
         order_reference=original.order_reference,
         payment_reference_auto=False,
@@ -1150,8 +1288,8 @@ async def credit_note(
         )
     if credit_computed.payable > remaining_creditable:
         raise CreditExceedsInvoiceError(
-            f"kreditnotaen ({credit_computed.payable:.2f} kr) overstiger gjenstående "
-            f"krediterbart beløp ({remaining_creditable:.2f} kr) på faktura "
+            f"kreditnotaen ({credit_computed.payable:.2f} {unit_label}) overstiger gjenstående "
+            f"krediterbart beløp ({remaining_creditable:.2f} {unit_label}) på faktura "
             f"{original.document_number}"
         )
 

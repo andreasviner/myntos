@@ -1625,6 +1625,9 @@ REQUESTS: dict[tuple[str, str], dict[str, Any]] = {
     ("POST", f"{_COMPANIES}/faktura/{{document_id}}/innbetalinger"): {
         "json": {"paid_on": f"{THIS_YEAR}-01-02", "amount": "100.00"}
     },
+    ("POST", f"{_COMPANIES}/faktura/{{document_id}}/refusjon"): {
+        "json": {"refunded_on": f"{THIS_YEAR}-01-02", "amount": "100.00"}
+    },
     ("GET", f"{_COMPANIES}/faktura/{{document_id}}/purringer"): {},
     ("POST", f"{_COMPANIES}/faktura/{{document_id}}/purringer/forhandsvis"): {
         "json": {"kind": "betalingspaminnelse"}

@@ -78,7 +78,14 @@ def test_the_account_given_at_signup_becomes_the_primary(client: TestClient) -> 
     )
     assert created.status_code == 201, created.text
     assert created.json()["bank_accounts"] == [
-        {"id": id_of(created.json(), DRIFT), "account": DRIFT, "label": None, "is_primary": True}
+        {
+            "id": id_of(created.json(), DRIFT),
+            "account": DRIFT,
+            "label": None,
+            "iban": None,
+            "bic": None,
+            "is_primary": True,
+        }
     ]
 
 

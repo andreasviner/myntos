@@ -1,6 +1,6 @@
 ---
 name: myntos-faktura
-description: Draft, check and issue sales invoices (faktura) and full or partial credit notes (kreditnota) with line and document discounts, English or Norwegian PDFs, company logo, and recurring invoice templates (faste fakturaer) for a Norwegian company in Myntos; send them as EHF over Peppol, register customer payments, and fetch PDF or EHF. Use when the person wants to bill a customer, apply invoice discounts, issue an English invoice, manage the company invoice logo, set up recurring subscriptions, create a full or partial credit note, send or check an EHF, record a customer payment, or list unpaid or overdue invoices.
+description: Draft, check and issue sales invoices (faktura) in NOK or foreign currencies (EUR, USD, GBP, SEK, DKK, CHF, etc. with Norges Bank rates, § 5-1-1 nr. 6 NOK VAT restatement, EHF dual TaxTotal and IBAN/BIC), full or partial credit notes (kreditnota) with bank refunds, line and document discounts, English or Norwegian PDFs, company logo, and recurring invoice templates (faste fakturaer) for a Norwegian company in Myntos; send them as EHF over Peppol, register customer payments (including agio/disagio on 8060/8160 and overpayments to 2900), and fetch PDF or EHF. Use when the person wants to bill a customer in NOK or foreign currency, look up a Norges Bank exchange rate, apply invoice discounts, issue an English invoice, manage the company invoice logo, set up recurring subscriptions, create or refund a credit note, send or check an EHF, record a customer payment or overpayment, or list unpaid or overdue invoices.
 ---
 
 # Faktura: sales invoices, credit notes and recurring templates
@@ -54,7 +54,9 @@ All paths are on `https://api.myntos.no`.
 - «gi 10 % fakturarabatt» / «trekk fra 500 kr i rabatt på hele fakturaen»
 - «lag fakturaen på engelsk» / «last opp firmalogo på fakturaene»
 - «sett opp en fast månedlig faktura til Bygg AS» / «opprett forfalte faste fakturaer»
-- «kunden har betalt faktura 12» / «Bygg AS betalte halvparten i dag»
+- «kunden har betalt faktura 12» / «Bygg AS betalte halvparten i dag» / «kunden betalte for mye på faktura 12»
+- «fakturer kunden i euro (EUR) eller dollar (USD)» / «hent dagens valutakurs fra Norges Bank»
+- «registrer utbetaling / refusjon på kreditnota 14»
 - «hvilke fakturaer er ikke betalt?» / «hvem skylder oss penger?» / «er noe forfalt?»
 
 ## Before you start
@@ -104,6 +106,10 @@ All paths are on `https://api.myntos.no`.
 | ubetalt / delvis betalt / betalt / tapsført | Unpaid / part paid / paid / written off as bad debt (`payment_state`: `ubetalt`, `delvis_betalt`, `betalt`, `tapsfort`) |
 | forfalt | Past its due date (forfallsdato) with money still owed (`overdue`) |
 | purring / inkassovarsel / tapsføring | Reminders, statutory default interest and bad-debt write-offs on overdue invoices; see [myntos-purring](https://myntos.no/llms/skills/myntos-purring.md) |
+| valutafaktura / valutakurs | Foreign-currency invoice (EUR, USD, GBP, SEK, DKK, etc.) with Norges Bank midkurs, § 5-1-1 nr. 6 NOK VAT restatement, EHF `TaxCurrencyCode=NOK` + dual `TaxTotal`, and IBAN/BIC |
+| agio (8060) / disagio (8160) | Realized foreign-currency gain (`8060 Valutagevinst`, Cr) or loss (`8160 Valutatap`, Dr), VAT-free, booked automatically on foreign-currency settlement |
+| forskudd fra kunde (2900) | Customer overpayment advance booked to `2900 Forskudd fra kunder` when `allow_overpayment: true` |
+| refusjon av kreditnota | Bank or cash refund paid back to a customer on an issued credit note (`Dr 1500` / `Cr 1920` or `1900`) |
 
 ## Steps: write and issue an invoice
 
@@ -248,6 +254,17 @@ All paths are on `https://api.myntos.no`.
      fills in the company's own `city`; do the same unless the person says
      otherwise.
    - `due_date` («Forfallsdato»): 14 days from today when left out.
+   - `currency_code` («Valuta»): default `"NOK"`. Supported ISO 4217 currencies
+     include `NOK`, `EUR`, `USD`, `GBP`, `SEK`, `DKK`, `CHF`, `CAD`, `AUD`,
+     `JPY`, `PLN`, `ISK`, and other Norges Bank currencies.
+   - `exchange_rate` («Valutakurs») and `exchange_rate_date` («Kursdato»):
+     optional on foreign-currency drafts (NOK per 1 unit of `currency_code`).
+     Look up Norges Bank's published midkurs beforehand with
+     `GET /api/v1/companies/{company_id}/faktura/valutakurs?valuta=EUR&dato=YYYY-MM-DD`
+     (needs `read`; automatically looks back up to 10 days over weekends and
+     holidays and divides out Norges Bank `UNIT_MULT`). If omitted on a foreign
+     draft, issuing automatically fetches Norges Bank's midkurs for `issue_date`
+     and locks it on the document.
    - `buyer_reference` («Deres referanse»): the buyer's own reference. Public
      sector buyers require one.
    - `order_reference`: the buyer's order number (not on the page).
@@ -344,6 +361,8 @@ All paths are on `https://api.myntos.no`.
    | `lines` | No lines, nothing to pay, or «Unntatt merverdiavgift» mixed with lines that carry VAT: split it into two invoices |
    | `seller_vat_registered` | VAT on a line, but the company is not VAT registered: use `tax_code` `"0"` |
    | `buyer_orgnr` | A business buyer without an orgnr, blocking from 2027: add it, or `buyer_is_business: false` if it really is a private person |
+   | `currency_code` | Unsupported currency code: pick a valid ISO 4217 code (e.g. `NOK`, `EUR`, `USD`, `GBP`, `SEK`, `DKK`) |
+   | `exchange_rate` | Foreign-currency invoice has no positive NOK rate (Norges Bank unavailable or rate missing): look up with `GET .../faktura/valutakurs` or supply `exchange_rate` via PATCH so VAT can be restated in NOK (§ 5-1-1 nr. 6) |
    | `seller_address_line`, `seller_in_foretaksregisteret` | The company's own details. The person corrects them in Myntos, under the company's settings |
 
 9. **Issue it.**
@@ -517,12 +536,27 @@ or sends over Peppol silently: review and issue each draft with steps 8 to 10.
   before today (`as_of` optional). Needs `write`; may answer 202
   `approval_pending`.
 
-An invoice the customer had already paid, credited, has `payment_state`
-`kreditert` and a negative `outstanding`: what was paid before the credit.
-Myntos has no route that pays it back yet. The person repays it from the bank
-and books that as a manual voucher (debit 1500 with the customer, credit
-1920; [myntos-manuelt-bilag](https://myntos.no/llms/skills/myntos-manuelt-bilag.md)),
-which does not change the invoice's figures.
+**Refund an issued credit note (utbetaling / refusjon).** When a customer has
+already paid an invoice that is later credited (in full or in part) and the
+company transfers the refund from the bank or cash till, book it directly on
+the credit note:
+- `POST /api/v1/companies/{company_id}/faktura/{document_id}/refusjon` with
+  ```json
+  {"refunded_on": "2026-04-05", "amount": "12500.00", "payment_method": "bank"}
+  ```
+  For a foreign-currency credit note, send `"paid_nok"` (actual NOK transferred)
+  and optionally `"settled_foreign_amount"` (defaults to `remaining_refundable`);
+  realized FX differences post VAT-free to `8060 Valutagevinst` (Cr) or `8160
+  Valutatap` (Dr).
+- Needs `post`; may answer 202 `approval_pending` (myntos-godkjenning).
+- Posts an immutable voucher (`Dr 1500` with customer `party_id` and
+  `settles_document_pk = credit_note.id`, `Cr 1920` or `1900`, VAT-free),
+  capped at the credit note total. The credit note response reports
+  `refunded_amount`, `remaining_refundable`, `refunded_nok`,
+  `remaining_refundable_nok`, and `refunds`.
+- To undo a wrong refund, reverse its voucher via
+  `POST /api/v1/companies/{company_id}/cashflow/{voucher_id}/reversal`, which
+  restores `remaining_refundable` automatically.
 
 **Register a payment (innbetaling).** When the customer has paid, in full or
 in part. **Only for money that has come**: read the date and the amount off
@@ -541,14 +575,24 @@ as having paid.
    ```json
    {"paid_on": "2026-04-02", "amount": "18750.00", "payment_method": "bank"}
    ```
-   `paid_on` («Dato») is the day the money came, not after today.
-   `amount` («Beløp») is a decimal string; less than `outstanding` is a part
-   payment, and the rest stays owed. `payment_method` is `bank` (1920, the
-   default) or `kontant` (cash, 1900). Needs `post`; may answer 202
-   `approval_pending` (myntos-godkjenning). Tell the person what you are
-   about to register (invoice, customer, date, amount) and wait for a yes.
+   - `paid_on` («Dato») is the day the money came, not after today.
+   - For a NOK invoice, `amount` («Beløp») is the NOK received; less than
+     `outstanding` is a part payment. To accept an overpayment explicitly, pass
+     `"allow_overpayment": true`: `1500` is settled up to `outstanding` (closing
+     the invoice as `betalt`) and the excess is credited to `2900 Forskudd fra
+     kunder` (with the customer's `party_id`, reported in `overpayment_amount`).
+   - For a foreign-currency invoice, pass `"paid_nok"` (actual NOK credited to
+     the bank) and optionally `"settled_foreign_amount"` (defaults to the
+     remaining foreign balance). On final settlement, exact remaining NOK on
+     `1500` is relieved so `1500` zeroes cleanly, and `paid_nok - settled_nok`
+     posts VAT-free to `8060 Valutagevinst` (Cr) or `8160 Valutatap` (Dr),
+     reported in `payments[].fx_gain_loss`.
+   - `payment_method` is `bank` (1920, the default) or `kontant` (cash, 1900).
+     Needs `post`; may answer 202 `approval_pending` (myntos-godkjenning). Tell
+     the person what you are about to register (invoice, customer, date, amount)
+     and wait for a yes.
 3. The answer, 201, is the invoice with its new `payment_state`,
-   `outstanding` and `payments`.
+   `outstanding`, `outstanding_nok`, `overpayment_amount` and `payments`.
 
 The payment is a voucher of its own in «Inn- og utbetalinger»: the bank (or
 cash) debited, 1500 credited with the customer, no VAT, since the VAT was the
@@ -589,13 +633,17 @@ corrected voucher would no longer name the invoice.
 | 409 `not_creditable` | A draft, or a kreditnota | Delete a draft instead; a kreditnota cannot be credited |
 | 409 `not_payable` | Registering a payment on a draft, a kreditnota or a credited invoice | Nothing is owed on it. A payment for a credited invoice belongs to the corrected invoice issued after it |
 | 409 `closed_financial_year` | The payment's date is in a closed year | Tell the person; the year has to be reopened (myntos-arsavslutning) |
-| 422 `payment_exceeds_outstanding` | More than is left on the invoice; `detail` says how much is left | Register what is owed. The excess is another invoice's or the customer's: ask the person which |
-| 422 `payment_in_future` | `paid_on` is after today | Use the day the money came, as the bank statement shows it |
+| 422 `payment_exceeds_outstanding` | More than is left on the invoice and `allow_overpayment` is false (or invoice is already paid); `detail` says how much is left | Register what is owed, or ask the person whether to pass `allow_overpayment: true` so the excess goes to `2900 Forskudd fra kunder` |
+| 409 `not_refundable` | Refund requested on a draft or sales invoice rather than an issued credit note | Issue a credit note first, then refund against the credit note's `id` |
+| 422 `refund_exceeds_credit_note` | Refund exceeds `remaining_refundable` on the credit note | Stay within `remaining_refundable` |
+| 422 `payment_in_future` | `paid_on` or `refunded_on` is after today | Use the day the money moved, as the bank statement shows it |
 | 422 `invoice_not_compliant` | Issue refused; `detail` lists what is missing | Read `…/kontroll`, fix with PATCH, show the person again |
-| 422 `invalid_line` | Zero quantity, negative price, too many decimals, unknown unit, discount outside 0–100 | `detail` says which; fix the line |
+| 422 `invalid_line` | Zero quantity, negative price, too many decimals, unknown unit, discount outside 0-100 | `detail` says which; fix the line |
 | 422 `unknown_tax_code` | Not a code a sales line may use | Use one from the catalogue |
 | 422 `not_a_customer` | `party_id` is a supplier | Use a customer, or register them as one (myntos-parter) |
-| 422 `unsupported_currency` | Only NOK is supported | Tell the person |
+| 422 `unsupported_currency` | Currency code is not a supported ISO 4217 currency | Use `NOK`, `EUR`, `USD`, `GBP`, `SEK`, `DKK`, `CHF`, etc. |
+| 422 `invalid_exchange_rate` | Supplied `exchange_rate` is zero, negative, or has more than 8 decimals | Supply a positive decimal rate or fetch one from `GET .../faktura/valutakurs` |
+| 502 `exchange_rate_unavailable` | Norges Bank could not return a rate for `valuta` around `dato` | Try again later or ask the person for an explicit contract rate |
 | 422 with a `detail` list | The body failed validation (a field too long, a wrong type) | Read `detail`, fix, send again |
 
 Sending as EHF (step 10) adds these. Each `detail` is a bokmål sentence

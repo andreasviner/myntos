@@ -89,13 +89,23 @@ class NotACustomerError(FakturaError):
 
 
 class UnsupportedCurrencyError(FakturaError):
-    """Only NOK is supported for now.
+    """The currency code is not a supported three-letter ISO 4217 currency."""
 
-    Foreign-currency invoicing is legal, but § 5-1-1 nr. 6 requires the
-    merverdiavgift to be restated in NOK on the document, and the ledger carries
-    NOK only. Accepting a EUR invoice without that restatement would produce a
-    document that looks fine and is not.
-    """
+
+class InvalidExchangeRateError(FakturaError):
+    """The supplied exchange rate is missing, non-positive, or has too many decimals."""
+
+
+class ExchangeRateUnavailableError(FakturaError):
+    """Norges Bank did not return an exchange rate for the requested currency and date."""
+
+
+class NotRefundableError(FakturaError):
+    """Only an issued credit note can have a bank or cash refund booked against it."""
+
+
+class RefundExceedsCreditNoteError(FakturaError):
+    """The requested refund exceeds what remains unrefunded on the credit note."""
 
 
 class NotPayableError(FakturaError):

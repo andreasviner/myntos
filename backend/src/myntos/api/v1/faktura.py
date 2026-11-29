@@ -39,7 +39,7 @@ from typing import Annotated
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, File, Query, Response, UploadFile, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from myntos.api.deps import (
     FAKTURA_INTEGRATION,
@@ -76,7 +76,7 @@ from myntos.domain.faktura.models import (
     SalesDocumentLine,
 )
 from myntos.domain.faktura.service import CreditSummary, LineInput
-from myntos.domain.faktura.totals import totals
+from myntos.domain.faktura.totals import nok_restatement, totals
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.ledger import parties as party_service
 from myntos.domain.ledger.chart import TAX_CODES_BY_CODE
@@ -180,6 +180,8 @@ class TaxSubtotalResponse(BaseModel):
     reason: str | None
     taxable_amount: Decimal
     tax_amount: Decimal
+    taxable_amount_nok: Decimal | None = None
+    tax_amount_nok: Decimal | None = None
 
 
 class ViolationResponse(BaseModel):
@@ -198,6 +200,36 @@ class InvoicePaymentResponse(BaseModel):
     amount: Decimal
     # 1920 (bank) or 1900 (cash): where the money came in.
     payment_account: str
+    # Actual NOK received in bank/cash.
+    paid_nok: Decimal = Decimal("0.00")
+    # Carrying NOK credited off 1500 Kundefordringer.
+    settled_nok: Decimal = Decimal("0.00")
+    # Realized FX difference in NOK: > 0 = agio (Cr 8060), < 0 = disagio (Dr 8160).
+    fx_gain_loss: Decimal = Decimal("0.00")
+    # Excess NOK credited to 2900 Forskudd fra kunder when allow_overpayment=True.
+    overpayment_amount: Decimal = Decimal("0.00")
+
+
+class CreditNoteRefundResponse(BaseModel):
+    """One standing bank/cash refund paid back to the customer on a credit note."""
+
+    voucher_id: int
+    voucher_no: str
+    refunded_on: date
+    amount: Decimal
+    payment_account: str
+    paid_nok: Decimal
+    settled_nok: Decimal
+    fx_gain_loss: Decimal = Decimal("0.00")
+
+
+class ExchangeRateResponse(BaseModel):
+    """Norges Bank midkurs for one unit of ``currency_code`` in NOK."""
+
+    currency_code: str
+    quoted_on: date
+    exchange_rate: Decimal
+    source: str = "Norges Bank"
 
 
 class FakturaResponse(BaseModel):
@@ -219,8 +251,10 @@ class FakturaResponse(BaseModel):
     seller_vat_registered: bool
     seller_in_foretaksregisteret: bool
     seller_bank_account: str | None
+    seller_iban: str | None = None
+    seller_bic: str | None = None
     # Which of the company's accounts this document is paid into. Null means
-    # "whichever is primary" — the answer for every company with one account,
+    # "whichever is primary": the answer for every company with one account,
     # and for a draft nobody has picked for. The number above is what the
     # document says; this is the choice it says it from.
     bank_account_id: int | None
@@ -230,6 +264,8 @@ class FakturaResponse(BaseModel):
     delivery_place: str | None
     due_date: date | None
     currency_code: str
+    exchange_rate: Decimal | None = None
+    exchange_rate_date: date | None = None
     buyer_reference: str | None
     order_reference: str | None
     payment_reference: str | None
@@ -250,6 +286,10 @@ class FakturaResponse(BaseModel):
     net_total: Decimal
     vat_total: Decimal
     gross_total: Decimal
+    # NOK equivalents locked at exchange_rate (§ 5-1-1 nr. 6 VAT restatement).
+    net_total_nok: Decimal | None = None
+    vat_total_nok: Decimal | None = None
+    gross_total_nok: Decimal | None = None
 
     # The markings the document itself carries ("Foretaksregisteret", the
     # omvendt-avgiftsplikt sentence). Returned so the interface shows the same
@@ -269,18 +309,25 @@ class FakturaResponse(BaseModel):
     # it never was. GET …/forsendelse asks the access point for news.
     ehf_sending: TransmissionResponse | None = None
 
-    # Whether the customer has paid. All four are null (and ``payments`` empty)
-    # on a draft and on a kreditnota, which nobody owes anything on.
-    # ``outstanding`` is negative only on a credited invoice that was paid
-    # first: what the customer paid before the credit. Paying it back is not
-    # linked to the invoice yet, so the figure stays after a refund is booked;
-    # it says what was paid, not that the refund is still owed.
+    # Whether the customer has paid. Null (and ``payments`` empty) on a draft
+    # and on a kreditnota, which nobody owes anything on.
     payment_state: faktura_payments.PaymentState | None = None
     paid_amount: Decimal | None = None
     outstanding: Decimal | None = None
+    paid_nok: Decimal | None = None
+    outstanding_nok: Decimal | None = None
+    overpayment_amount: Decimal = Decimal("0.00")
     # Past its due date with something still owed, counted in Norway's day.
     overdue: bool = False
     payments: list[InvoicePaymentResponse] = Field(default_factory=list)
+
+    # Credit-note refund tracking (populated on issued credit notes, null/empty
+    # on drafts and sales invoices).
+    refunded_amount: Decimal | None = None
+    remaining_refundable: Decimal | None = None
+    refunded_nok: Decimal | None = None
+    remaining_refundable_nok: Decimal | None = None
+    refunds: list[CreditNoteRefundResponse] = Field(default_factory=list)
 
 
 class CreateFakturaRequest(BaseModel):
@@ -293,13 +340,16 @@ class CreateFakturaRequest(BaseModel):
     buyer_postal_code: str | None = Field(default=None, max_length=16)
     buyer_city: str | None = Field(default=None, max_length=128)
     # Asked, not inferred: an orgnr proves a business, but its absence does not
-    # prove a consumer — and the answer decides whether the e-invoice
+    # prove a consumer, and the answer decides whether the e-invoice
     # requirement applies to this document at all.
     buyer_is_business: bool = True
 
     delivery_date: date | None = None
     delivery_place: str | None = Field(default=None, max_length=255)
     due_date: date | None = None
+    currency_code: str = Field(default="NOK", min_length=3, max_length=3)
+    exchange_rate: Decimal | None = Field(default=None, gt=0)
+    exchange_rate_date: date | None = None
     buyer_reference: str | None = Field(default=None, max_length=128)
     order_reference: str | None = Field(default=None, max_length=128)
     payment_reference: str | None = Field(default=None, max_length=32)
@@ -335,6 +385,9 @@ class UpdateFakturaRequest(BaseModel):
     delivery_date: date | None = None
     delivery_place: str | None = Field(default=None, max_length=255)
     due_date: date | None = None
+    currency_code: str | None = Field(default=None, min_length=3, max_length=3)
+    exchange_rate: Decimal | None = Field(default=None, gt=0)
+    exchange_rate_date: date | None = None
     buyer_reference: str | None = Field(default=None, max_length=128)
     order_reference: str | None = Field(default=None, max_length=128)
     # An empty string is the way to clear a KID: ``None`` means "leave it alone".
@@ -430,16 +483,43 @@ class GenerateRecurringResponse(BaseModel):
 
 
 class RegisterPaymentRequest(BaseModel):
-    """A payment as the bank statement or the cash receipt shows it.
+    """A payment as the bank statement or cash receipt shows it.
 
-    Both required, with no default to the full amount: what came in is read
-    off the statement, and a default would book the whole invoice as paid for
-    a caller that only forgot the field.
+    For NOK invoices, supply ``amount`` (or ``paid_nok``). For foreign-currency
+    invoices, supply ``paid_nok`` (actual NOK received in bank) and optionally
+    ``settled_foreign_amount`` (defaults to the remaining foreign balance). Set
+    ``allow_overpayment=true`` to book excess received onto 2900 Forskudd fra
+    kunder instead of refusing overpayment.
     """
 
     paid_on: date
-    amount: Decimal = Field(gt=0)
+    amount: Decimal | None = Field(default=None, gt=0)
+    paid_nok: Decimal | None = Field(default=None, gt=0)
+    settled_foreign_amount: Decimal | None = Field(default=None, gt=0)
+    allow_overpayment: bool = False
     payment_method: PaymentMethod = PaymentMethod.BANK
+
+    @model_validator(mode="after")
+    def _require_amount_or_paid_nok(self) -> "RegisterPaymentRequest":
+        if self.amount is None and self.paid_nok is None:
+            raise ValueError("oppgi enten amount eller paid_nok")
+        return self
+
+
+class RegisterCreditNoteRefundRequest(BaseModel):
+    """A bank or cash refund paid back to the customer against an issued credit note."""
+
+    refunded_on: date
+    amount: Decimal | None = Field(default=None, gt=0)
+    paid_nok: Decimal | None = Field(default=None, gt=0)
+    settled_foreign_amount: Decimal | None = Field(default=None, gt=0)
+    payment_method: PaymentMethod = PaymentMethod.BANK
+
+    @model_validator(mode="after")
+    def _require_amount_or_paid_nok(self) -> "RegisterCreditNoteRefundRequest":
+        if self.amount is None and self.paid_nok is None:
+            raise ValueError("oppgi enten amount eller paid_nok")
+        return self
 
 
 class NextNumberResponse(BaseModel):
@@ -639,10 +719,12 @@ def _faktura_response(
     credit_summary: CreditSummary | None = None,
     sending: PeppolTransmission | None = None,
     settlement: faktura_payments.Settlement | None = None,
+    refund_settlement: faktura_payments.RefundSettlement | None = None,
     today: date | None = None,
     peppol_setup_required: bool = False,
 ) -> FakturaResponse:
     computed = totals(document)
+    nok = nok_restatement(document, computed)
     owing = settlement is not None and settlement.state in {
         faktura_payments.PaymentState.UBETALT,
         faktura_payments.PaymentState.DELVIS_BETALT,
@@ -664,6 +746,9 @@ def _faktura_response(
         if document.is_issued and not document.is_credit_note
         else None
     )
+    nok_sub_by_key = (
+        {(sub.category, sub.rate): sub for sub in nok.subtotals} if nok is not None else {}
+    )
     return FakturaResponse(
         id=document.id,
         document_type=document.document_type,
@@ -681,12 +766,16 @@ def _faktura_response(
         seller_vat_registered=document.seller_vat_registered,
         seller_in_foretaksregisteret=document.seller_in_foretaksregisteret,
         seller_bank_account=document.seller_bank_account,
+        seller_iban=document.seller_iban,
+        seller_bic=document.seller_bic,
         bank_account_id=document.bank_account_id,
         issue_date=document.issue_date,
         delivery_date=document.delivery_date,
         delivery_place=document.delivery_place,
         due_date=document.due_date,
         currency_code=document.currency_code,
+        exchange_rate=document.exchange_rate,
+        exchange_rate_date=document.exchange_rate_date,
         buyer_reference=document.buyer_reference,
         order_reference=document.order_reference,
         payment_reference=document.payment_reference,
@@ -704,6 +793,16 @@ def _faktura_response(
                 reason=subtotal.reason,
                 taxable_amount=subtotal.taxable_amount,
                 tax_amount=subtotal.tax_amount,
+                taxable_amount_nok=(
+                    nok_sub_by_key[(subtotal.category, subtotal.rate)].taxable_amount_nok
+                    if (subtotal.category, subtotal.rate) in nok_sub_by_key
+                    else None
+                ),
+                tax_amount_nok=(
+                    nok_sub_by_key[(subtotal.category, subtotal.rate)].tax_amount_nok
+                    if (subtotal.category, subtotal.rate) in nok_sub_by_key
+                    else None
+                ),
             )
             for subtotal in computed.subtotals
         ],
@@ -712,6 +811,9 @@ def _faktura_response(
         net_total=computed.tax_exclusive,
         vat_total=computed.tax_total,
         gross_total=computed.payable,
+        net_total_nok=None if nok is None else nok.tax_exclusive_nok,
+        vat_total_nok=None if nok is None else nok.tax_total_nok,
+        gross_total_nok=None if nok is None else nok.payable_nok,
         markings=compliance.describe_markings(document),
         violations=[
             ViolationResponse(rule=v.rule, field=v.field, message=v.message, severity=v.severity)
@@ -728,6 +830,9 @@ def _faktura_response(
         payment_state=None if settlement is None else settlement.state,
         paid_amount=None if settlement is None else settlement.paid,
         outstanding=None if settlement is None else settlement.outstanding,
+        paid_nok=None if settlement is None else settlement.paid_nok,
+        outstanding_nok=None if settlement is None else settlement.outstanding_nok,
+        overpayment_amount=ZERO if settlement is None else settlement.overpayment_total,
         overdue=(
             owing and document.due_date is not None and document.due_date < (today or _oslo_today())
         ),
@@ -740,8 +845,35 @@ def _faktura_response(
                 paid_on=payment.paid_on,
                 amount=payment.amount,
                 payment_account=payment.payment_account,
+                paid_nok=payment.paid_nok,
+                settled_nok=payment.settled_nok,
+                fx_gain_loss=payment.fx_gain_loss,
+                overpayment_amount=payment.overpayment_amount,
             )
             for payment in settlement.payments
+        ],
+        refunded_amount=None if refund_settlement is None else refund_settlement.refunded,
+        remaining_refundable=(
+            None if refund_settlement is None else refund_settlement.remaining_refundable
+        ),
+        refunded_nok=None if refund_settlement is None else refund_settlement.refunded_nok,
+        remaining_refundable_nok=(
+            None if refund_settlement is None else refund_settlement.remaining_refundable_nok
+        ),
+        refunds=[]
+        if refund_settlement is None
+        else [
+            CreditNoteRefundResponse(
+                voucher_id=refund.voucher_id,
+                voucher_no=refund.voucher_no,
+                refunded_on=refund.refunded_on,
+                amount=refund.amount,
+                payment_account=refund.payment_account,
+                paid_nok=refund.paid_nok,
+                settled_nok=refund.settled_nok,
+                fx_gain_loss=refund.fx_gain_loss,
+            )
+            for refund in refund_settlement.refunds
         ],
     )
 
@@ -826,6 +958,10 @@ async def list_faktura(
         company=context.company,
         documents=documents,
         credited_amounts={doc_id: s.credited_amount for doc_id, s in summaries.items()},
+        credited_nok_amounts={doc_id: s.credited_amount_nok for doc_id, s in summaries.items()},
+    )
+    refunded = await faktura_payments.refund_settlements(
+        db, company=context.company, documents=documents
     )
     setup_required = await _peppol_setup_required(db, context.company)
     return [
@@ -834,6 +970,7 @@ async def list_faktura(
             credit_summary=summaries.get(document.id),
             sending=sent.get(document.id),
             settlement=settled.get(document.id),
+            refund_settlement=refunded.get(document.id),
             peppol_setup_required=setup_required,
         )
         for document in documents
@@ -873,6 +1010,9 @@ async def create_faktura(
         document_discount_rate=payload.document_discount_percent / 100,
         document_discount_amount=payload.document_discount_amount,
         language=payload.language,
+        currency_code=payload.currency_code,
+        exchange_rate=payload.exchange_rate,
+        exchange_rate_date=payload.exchange_rate_date,
         lines=[line.to_input() for line in payload.lines],
     )
     setup_required = await _peppol_setup_required(db, context.company)
@@ -975,6 +1115,34 @@ async def next_number(context: CurrentCompany, db: DbSession) -> NextNumberRespo
     return NextNumberResponse(
         document_number=str(upcoming),
         payment_reference=kid.preview_for_next(upcoming, issue_date=utc_now().date()),
+    )
+
+
+@router.get("/companies/{company_id}/faktura/valutakurs", openapi_extra=KEY_READ)
+async def get_exchange_rate(
+    context: CurrentCompany,
+    valuta: Annotated[str, Query(min_length=3, max_length=3)],
+    dato: Annotated[date | None, Query()] = None,
+) -> ExchangeRateResponse:
+    """Look up Norges Bank's published midkurs for foreign-currency invoicing.
+
+    Returns NOK per 1 unit of ``valuta`` on ``dato`` (defaulting to today in
+    Norway), automatically looking back up to 10 days over weekends and
+    Norwegian public holidays and dividing out Norges Bank's ``UNIT_MULT``
+    (e.g. JPY and ISK quoted per 100 units).
+
+    Registered before ``/faktura/{document_id}`` so the literal ``valutakurs``
+    segment never collides with the integer document id parameter. Refusals:
+    422 ``unsupported_currency`` for unknown currency codes, and 502
+    ``exchange_rate_unavailable`` when Norges Bank cannot be reached or has no
+    published rate around ``dato``. Requires ``ledger:read``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_READ)
+    rate = await faktura_service.lookup_exchange_rate(valuta, on=dato or _oslo_today())
+    return ExchangeRateResponse(
+        currency_code=rate.currency_code,
+        quoted_on=rate.quoted_on,
+        exchange_rate=rate.kroner_per_unit,
     )
 
 
@@ -1275,6 +1443,10 @@ async def get_faktura(document_id: int, context: CurrentCompany, db: DbSession) 
         company=context.company,
         documents=[document],
         credited_amounts={doc_id: s.credited_amount for doc_id, s in summaries.items()},
+        credited_nok_amounts={doc_id: s.credited_amount_nok for doc_id, s in summaries.items()},
+    )
+    refund_settlement = await faktura_payments.refund_settlement_of(
+        db, company=context.company, document=document
     )
     setup_required = await _peppol_setup_required(db, context.company)
     return _faktura_response(
@@ -1282,6 +1454,7 @@ async def get_faktura(document_id: int, context: CurrentCompany, db: DbSession) 
         credit_summary=summaries.get(document.id),
         sending=sent.get(document.id),
         settlement=settled.get(document.id),
+        refund_settlement=refund_settlement,
         peppol_setup_required=setup_required,
     )
 
@@ -1326,6 +1499,9 @@ async def update_faktura(
         ),
         document_discount_amount=payload.document_discount_amount,
         language=payload.language,
+        currency_code=payload.currency_code,
+        exchange_rate=payload.exchange_rate,
+        exchange_rate_date=payload.exchange_rate_date,
         lines=None if payload.lines is None else [line.to_input() for line in payload.lines],
     )
     setup_required = await _peppol_setup_required(db, context.company)
@@ -1450,7 +1626,10 @@ async def credit_faktura(
         document_discount_amount=payload.document_discount_amount,
         user_id=user.id,
     )
-    return _faktura_response(document)
+    refund_settlement = await faktura_payments.refund_settlement_of(
+        db, company=context.company, document=document
+    )
+    return _faktura_response(document, refund_settlement=refund_settlement)
 
 
 @router.post(
@@ -1467,34 +1646,27 @@ async def register_payment(
 ) -> FakturaResponse:
     """Register that the customer paid an issued invoice, in full or in part.
 
-    In Norwegian bookkeeping an invoice is income and a receivable (account
-    1500, kundefordringer) the day it is issued; the customer paying is a
-    second event, booked when the money arrives. This posts it: a voucher in
-    «Inn- og utbetalinger» that debits the bank (1920, ``payment_method``
-    ``bank``) or cash (1900, ``kontant``) and credits 1500 with the invoice's
-    customer, with no VAT, since the VAT was the invoice's. The voucher's 1500
-    line names the invoice, which is how the invoice knows it has been paid.
+    Posts a voucher in «Inn- og utbetalinger» debiting 1920 (bank) or 1900
+    (cash) and crediting 1500 Kundefordringer with the customer and
+    ``settles_document_pk``, with no VAT.
 
-    ``paid_on`` and ``amount`` are what the bank statement shows: the day the
-    money came, and how much. Less than ``outstanding`` is a part payment and
-    the invoice stays open for the rest; register each instalment as it comes.
-    Nothing is ever marked paid on the due date: a payment nobody has seen is
-    not one. When the bank statement has been imported, ``POST
-    /api/v1/companies/{company_id}/bank/linjer/{line_id}/faktura/{document_id}``
-    does the same from the bank line and links the two, which is better.
+    For foreign-currency invoices, supply ``paid_nok`` (actual NOK received in
+    bank) and optionally ``settled_foreign_amount`` (defaults to the remaining
+    foreign balance). Realized FX differences are booked VAT-free to 8060
+    Valutagevinst (Cr) or 8160 Valutatap (Dr), with exact remaining NOK on 1500
+    relieved on final settlement so 1500 zeroes cleanly.
 
-    Returns the invoice with ``payment_state``, ``outstanding`` and
-    ``payments`` as they now are; the new payment's voucher is in ``payments``.
-    A payment registered by mistake is undone by reversing that voucher with
-    ``POST /api/v1/companies/{company_id}/cashflow/{voucher_id}/reversal``, and
-    is never corrected in the register.
+    By default, paying more than ``outstanding`` is refused (422
+    ``payment_exceeds_outstanding``). Set ``allow_overpayment=true`` to settle
+    1500 up to the open receivable (closing the invoice as ``betalt``) and
+    credit the excess to 2900 Forskudd fra kunder with the customer's
+    ``party_id``; the excess is returned in ``overpayment_amount``.
 
-    Refuses a draft, a kreditnota and a credited invoice (409 ``not_payable``),
-    a date after today in Norway (422 ``payment_in_future``), more than is
-    still owed (422 ``payment_exceeds_outstanding``; the excess is not a
-    payment of this invoice), a closed financial year (409
-    ``closed_financial_year``), and an id that is not this company's (404
-    ``invoice_not_found``). Needs the role Medlem or above.
+    Refusals: 409 ``not_payable`` for drafts, credit notes, credited or
+    written-off invoices; 422 ``payment_in_future`` for future dates; 422
+    ``payment_exceeds_outstanding`` when overpaying without
+    ``allow_overpayment=true`` or on an already-paid invoice; 409
+    ``closed_financial_year``; 404 ``invoice_not_found``. Requires ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     document, _ = await faktura_payments.register_payment(
@@ -1503,6 +1675,9 @@ async def register_payment(
         document_pk=document_id,
         paid_on=payload.paid_on,
         amount=payload.amount,
+        paid_nok=payload.paid_nok,
+        settled_foreign_amount=payload.settled_foreign_amount,
+        allow_overpayment=payload.allow_overpayment,
         payment_method=payload.payment_method,
         created_by_user_id=user.id,
     )
@@ -1513,6 +1688,55 @@ async def register_payment(
     return _faktura_response(
         document, credit_summary=summaries.get(document.id), settlement=settlement
     )
+
+
+@router.post(
+    "/companies/{company_id}/faktura/{document_id}/refusjon",
+    status_code=status.HTTP_201_CREATED,
+    openapi_extra=key_post("registrere en utbetaling av en kreditnota"),
+)
+async def register_credit_note_refund(
+    document_id: int,
+    payload: RegisterCreditNoteRefundRequest,
+    context: CurrentCompany,
+    user: CurrentUser,
+    db: DbSession,
+) -> FakturaResponse:
+    """Book a bank or cash refund paid back to the customer on an issued credit note.
+
+    Posts an immutable voucher in «Inn- og utbetalinger»: Dr 1500
+    Kundefordringer (with customer ``party_id`` and
+    ``settles_document_pk = credit_note.id``) / Cr 1920 (bank) or 1900 (cash),
+    with no VAT. For foreign-currency credit notes, supply ``paid_nok`` (actual
+    NOK paid out) and optional ``settled_foreign_amount``; realized FX
+    differences are booked VAT-free to 8060 Valutagevinst (Cr) or 8160
+    Valutatap (Dr).
+
+    Cumulative refunds are capped at the credit note total and reversals via
+    ``POST /api/v1/companies/{company_id}/cashflow/{voucher_id}/reversal``
+    restore the refundable balance automatically.
+
+    Refusals: 409 ``not_refundable`` for drafts or sales invoices; 422
+    ``refund_exceeds_credit_note`` when exceeding ``remaining_refundable``; 422
+    ``payment_in_future`` for future dates; 409 ``closed_financial_year``; 404
+    ``invoice_not_found``. Requires ``ledger:write``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    document, _ = await faktura_payments.register_credit_note_refund(
+        db,
+        company=context.company,
+        credit_note_pk=document_id,
+        refunded_on=payload.refunded_on,
+        amount=payload.amount,
+        paid_nok=payload.paid_nok,
+        settled_foreign_amount=payload.settled_foreign_amount,
+        payment_method=payload.payment_method,
+        created_by_user_id=user.id,
+    )
+    refund_settlement = await faktura_payments.refund_settlement_of(
+        db, company=context.company, document=document
+    )
+    return _faktura_response(document, refund_settlement=refund_settlement)
 
 
 @router.get(

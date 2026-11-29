@@ -76,6 +76,11 @@ PAYABLES_ACCOUNT = "2400"
 REMINDER_FEE_ACCOUNT = "3900"
 INTEREST_INCOME_ACCOUNT = "8050"
 BAD_DEBT_ACCOUNT = "7830"
+# Customer overpayment advance liability (auto-seeded on demand from PERIODISERING_ACCOUNTS)
+# and realized foreign-currency gain/loss accounts (NS 4102 standard).
+CUSTOMER_ADVANCE_ACCOUNT = "2900"
+FX_GAIN_ACCOUNT = "8060"
+FX_LOSS_ACCOUNT = "8160"
 
 # The journal every cash-flow entry lands in. SAF-T wants entries grouped in
 # journals; one is enough until there is more than one source of vouchers.
@@ -195,6 +200,12 @@ REMINDER_VOUCHER_LABEL = "Purregebyr og forsinkelsesrente"
 # 2710 with vat_specification='tapPåKrav' when applicable (mval § 4-7).
 BAD_DEBT_VOUCHER_TYPE = "tap_pa_fordring"
 BAD_DEBT_VOUCHER_LABEL = "Tap på fordring"
+
+# Refund paid back to a customer against an issued credit note: Dr 1500
+# (settles_document_pk = credit_note.id, with customer party) / Cr 1920 or 1900,
+# plus optional realized FX gain/loss on 8060/8160.
+CREDIT_NOTE_REFUND_VOUCHER_TYPE = "refusjon_kreditnota"
+CREDIT_NOTE_REFUND_VOUCHER_LABEL = "Utbetaling av kreditnota"
 
 # Unpaid supplier invoices and supplier credit notes (myntos.domain.leverandor):
 # booked onto 2400 Leverandørgjeld when received, in their own journal so the

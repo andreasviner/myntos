@@ -88,6 +88,8 @@ from myntos.domain.ledger.cashflow import (
 from myntos.domain.ledger.chart import (
     BAD_DEBT_VOUCHER_LABEL,
     BAD_DEBT_VOUCHER_TYPE,
+    CREDIT_NOTE_REFUND_VOUCHER_LABEL,
+    CREDIT_NOTE_REFUND_VOUCHER_TYPE,
     IMPORT_VOUCHER_LABEL,
     IMPORT_VOUCHER_TYPE,
     INVOICE_PAYMENT_VOUCHER_LABEL,
@@ -917,6 +919,8 @@ def _label_for(type_code: str | None) -> str | None:
         return REMINDER_VOUCHER_LABEL
     if type_code == BAD_DEBT_VOUCHER_TYPE:
         return BAD_DEBT_VOUCHER_LABEL
+    if type_code == CREDIT_NOTE_REFUND_VOUCHER_TYPE:
+        return CREDIT_NOTE_REFUND_VOUCHER_LABEL
     entry_type = CASH_FLOW_TYPES.get(type_code) if type_code is not None else None
     return entry_type.label if entry_type is not None else None
 
