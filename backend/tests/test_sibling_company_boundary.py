@@ -67,6 +67,7 @@ from tests.conftest import (
     insert_ki_run,
     insert_mva_filing,
     insert_skattemelding_filing,
+    insert_skattemelding_validation_job,
     insert_system_user,
     is_send,
     register,
@@ -1889,6 +1890,102 @@ def _a_nav_refund(client: TestClient, company_id: int) -> tuple[int, Callable[[]
     return claim_id, readable
 
 
+def _a_security(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """An owned security belonging to the other client."""
+    made = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/verdipapirer",
+        json={
+            "security_type": "aksje_norsk",
+            "name": "Hemmelig Aksje AS",
+            "orgnr": CUSTOMER_ORGNR,
+            "quantity": "100",
+            "acquisition_cost": "50000.00",
+        },
+    )
+    assert made.status_code == 201, made.text
+    sec_id = int(made.json()["id"])
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/verdipapirer")
+        assert owner.status_code == 200, owner.text
+        assert sec_id in {item["id"] for item in owner.json()["securities"]}
+
+    return sec_id, readable
+
+
+def _a_formue_valuation(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """A tax-wealth (formue) valuation belonging to the other client."""
+    made = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/verdipapirer/formue",
+        json={
+            "tax_year": 2025,
+            "asset_kind": "eiendom",
+            "label": "Hemmelig Næringseiendom",
+            "kommune_nr": "0301",
+            "gnr_bnr": "10/20",
+            "book_value": "1000000.00",
+            "formue_value": "1500000.00",
+        },
+    )
+    assert made.status_code == 201, made.text
+    val_id = int(made.json()["id"])
+
+    def readable() -> None:
+        owner = client.get(
+            f"/api/v1/companies/{company_id}/verdipapirer/formue", params={"tax_year": 2025}
+        )
+        assert owner.status_code == 200, owner.text
+        assert val_id in {item["id"] for item in owner.json()["valuations"]}
+
+    return val_id, readable
+
+
+def _a_skattemelding_attachment(
+    client: TestClient, company_id: int
+) -> tuple[int, Callable[[], None]]:
+    """A skattemelding PDF attachment belonging to the other client."""
+    made = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/skattemelding/2025/vedlegg",
+        files={"file": ("hemmelig-vedlegg.pdf", PDF_BYTES, "application/pdf")},
+    )
+    assert made.status_code == 201, made.text
+    att_id = int(made.json()["id"])
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/skattemelding/2025/vedlegg")
+        assert owner.status_code == 200, owner.text
+        assert att_id in {item["id"] for item in owner.json()["attachments"]}
+
+    return att_id, readable
+
+
+def _a_skattemelding_validation_job(
+    client: TestClient, company_id: int
+) -> tuple[str, Callable[[], None]]:
+    """An asynchronous skattemelding validation job belonging to the other client."""
+    job_id = insert_skattemelding_validation_job(client, company_id, year=2025, status="failed")
+
+    def readable() -> None:
+        owner = client.get(
+            f"/api/v1/companies/{company_id}/skattemelding/2025/validering-jobb/{job_id}"
+        )
+        assert owner.status_code == 200, owner.text
+        assert owner.json()["job_id"] == job_id
+
+    return job_id, readable
+
+
+def _a_skattemelding_year(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    del client, company_id
+    return 2025, lambda: None
+
+
 FACTORIES: dict[str, Callable[[TestClient, int], tuple[int | str, Callable[[], None]]]] = {
     "document_id": _a_document,
     "voucher_id": _a_voucher,
@@ -1989,6 +2086,11 @@ FACTORIES: dict[str, Callable[[TestClient, int], tuple[int | str, Callable[[], N
     # Supplier prepayments and their invoice applications belonging to the other client.
     "prepayment_id": _a_supplier_prepayment,
     "application_id": _a_prepayment_application,
+    # Owned securities, tax formue valuations, and async skattemelding validation jobs.
+    "security_id": _a_security,
+    "valuation_id": _a_formue_valuation,
+    "job_id": _a_skattemelding_validation_job,
+    "year": _a_skattemelding_year,
 }
 
 # Two kinds of filing are both ``{filing_id}``: the MVA-melding's and the
@@ -2000,6 +2102,7 @@ FACTORIES_BY_SECTION: dict[
     tuple[str, str], Callable[[TestClient, int], tuple[int | str, Callable[[], None]]]
 ] = {
     ("/skattemelding/", "filing_id"): _a_skattemelding_filing,
+    ("/skattemelding/", "attachment_id"): _a_skattemelding_attachment,
     # The documents' uploads share the SAF-T imports' table and ``{import_id}``,
     # but each set of routes reads only its own kind.
     ("/saft/vedlegg/", "import_id"): _a_printout_upload,
@@ -2459,6 +2562,14 @@ REQUESTS: dict[tuple[str, str], dict[str, Any]] = {
     ("POST", f"{_COMPANIES}/lonn/nav-refusjon/{{claim_id}}/reverser"): {
         "json": {"reason": "Feilført NAV-refusjonskrav"}
     },
+    ("PATCH", f"{_COMPANIES}/verdipapirer/{{security_id}}"): {"json": {"name": "Rettet aksje"}},
+    ("DELETE", f"{_COMPANIES}/verdipapirer/{{security_id}}"): {},
+    ("PATCH", f"{_COMPANIES}/verdipapirer/formue/{{valuation_id}}"): {
+        "json": {"formue_value": "1600000.00"}
+    },
+    ("DELETE", f"{_COMPANIES}/verdipapirer/formue/{{valuation_id}}"): {},
+    ("DELETE", f"{_COMPANIES}/skattemelding/{{year}}/vedlegg/{{attachment_id}}"): {},
+    ("GET", f"{_COMPANIES}/skattemelding/{{year}}/validering-jobb/{{job_id}}"): {},
 }
 
 # Path parameters that name an entry in a fixed list in the code, the same for
@@ -2471,6 +2582,10 @@ NAMES_NOT_RECORDS: dict[str, str] = {
         "a calendar year (2000-2100), not a company-owned database id; sibling isolation "
         "for budgets is asserted explicitly in "
         "test_a_sibling_companys_budget_and_farm_tax_card_stay_isolated"
+    ),
+    "year": (
+        "a calendar income year (e.g. 2025/2026) on skattemelding attachment and async "
+        "validation job routes; record isolation is enforced on {attachment_id} and {job_id}"
     ),
 }
 

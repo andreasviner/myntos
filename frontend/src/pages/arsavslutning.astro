@@ -52,20 +52,40 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       <div class="setting"><span class="setting-label">Inntekter</span><span class="figure" id="revenue"></span></div>
       <div class="setting"><span class="setting-label">Kostnader</span><span class="figure" id="costs"></span></div>
       <div class="setting"><span class="setting-label">Resultat før skatt</span><span class="figure" id="before-tax"></span></div>
+      <div class="setting" id="deferred-tax-metric" hidden><span class="setting-label">Endring utsatt skatt (8320)</span><span class="figure" id="deferred-tax"></span></div>
       <div class="setting"><span class="setting-label">Årsresultat</span><span class="figure" id="result"></span></div>
       <div class="setting"><span class="setting-label">Organisasjonsform</span><span class="figure" id="form"></span></div>
     </div>
 
-    {/* Bare for aksjeselskap: et ENK betaler ikke skatt selv. Myntos regner
-        ikke ut skatten; den som avslutter året, oppgir den. */}
-    <label class="field" id="tax-field" hidden>
-      <span>Betalbar skatt for året</span>
-      <input type="text" id="tax" inputmode="decimal" placeholder="0,00" />
-      <span class="field-hint">
-        Føres som kostnad på 8300 og gjeld på 2500 før resultatet disponeres. Myntos beregner ikke
-        skatten, og heller ikke utsatt skatt.
-      </span>
-    </label>
+    {/* Bare for aksjeselskap: et ENK betaler ikke skatt selv. */}
+    <div id="as-tax-block" hidden>
+      <label class="field" id="tax-field">
+        <span>Betalbar skatt for året</span>
+        <input type="text" id="tax" inputmode="decimal" placeholder="0,00" />
+        <span class="field-hint">
+          Føres som kostnad på 8300 og gjeld på 2500 før resultatet disponeres.
+        </span>
+      </label>
+
+      <label class="field" id="temp-diff-field">
+        <span>Midlertidige forskjeller per 31.12 <span class="muted">(valgfritt, utsatt skatt 22 %)</span></span>
+        <input type="text" id="temp-diff" inputmode="decimal" placeholder="La stå tomt for uendret" />
+        <span class="field-hint">
+          Positivt tall gir utsatt skatteforpliktelse på konto 2120 (22 %). Negativt tall gir
+          grunnlag for utsatt skattefordel på konto 1070. Endringen føres mot konto 8320.
+        </span>
+      </label>
+
+      <label class="check" id="recognize-asset-wrap">
+        <input type="checkbox" id="recognize-asset" />
+        <span>
+          Balansefør utsatt skattefordel på konto 1070 (etter NRS 8 kan små foretak la denne stå
+          uavkrysset og sette 1070 til 0 kr).
+        </span>
+      </label>
+
+      <p class="card-hint" id="deferred-summary" hidden></p>
+    </div>
 
     <ul class="findings" id="errors" hidden></ul>
     <ul class="findings notes" id="notes" hidden></ul>
@@ -310,6 +330,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const pageStatus = el<HTMLParagraphElement>('#page-status');
   const planStatus = el<HTMLParagraphElement>('#plan-status');
   const taxInput = el<HTMLInputElement>('#tax');
+  const tempDiffInput = el<HTMLInputElement>('#temp-diff');
+  const recognizeAssetInput = el<HTMLInputElement>('#recognize-asset');
   const confirm = el<HTMLInputElement>('#confirm');
   const closeButton = el<HTMLButtonElement>('#close');
 
@@ -352,6 +374,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     return normaliseAmount(taxInput.value);
   }
 
+  /** Signerte midlertidige forskjeller, undefined når feltet er tomt, null når ugyldig. */
+  function temporaryDifferences(): string | null | undefined {
+    const raw = tempDiffInput.value.trim();
+    if (raw === '') return undefined;
+    const cleaned = raw.replace(/[\s\u00a0\u202f]/g, '').replace(',', '.');
+    if (!/^[+-]?\d+(?:\.\d{1,2})?$/.test(cleaned)) return null;
+    return cleaned.startsWith('+') ? cleaned.slice(1) : cleaned;
+  }
+
   function renderLog(status: FinancialYearStatus | undefined): void {
     const events = status?.events ?? [];
     show(el('#log-card'), events.length > 0);
@@ -380,9 +411,29 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     el('#revenue').textContent = kroner(current.revenue);
     el('#costs').textContent = kroner(current.costs);
     el('#before-tax').textContent = kroner(current.result_before_tax);
+    const hasDeferred =
+      current.organisation_form === 'AS' &&
+      ((current.deferred_tax !== undefined && current.deferred_tax !== '0.00') ||
+        current.temporary_differences != null);
+    show(el('#deferred-tax-metric'), hasDeferred);
+    if (hasDeferred) {
+      el('#deferred-tax').textContent = kroner(current.deferred_tax ?? '0.00');
+    }
     el('#result').textContent = kroner(current.result);
     el('#form').textContent = current.organisation_form ?? 'ukjent';
-    show(el('#tax-field'), current.organisation_form === 'AS' && !current.closed);
+    show(el('#as-tax-block'), current.organisation_form === 'AS' && !current.closed);
+    const deferredSummary = el('#deferred-summary');
+    const showDeferredSummary =
+      current.organisation_form === 'AS' &&
+      !current.closed &&
+      current.temporary_differences != null;
+    show(deferredSummary, showDeferredSummary);
+    if (showDeferredSummary) {
+      deferredSummary.textContent =
+        `Balanseført utsatt skatt (2120): ${kroner(current.deferred_tax_liability ?? '0.00')}. ` +
+        `Balanseført utsatt skattefordel (1070): ${kroner(current.deferred_tax_asset ?? '0.00')}. ` +
+        `Årets endring på 8320: ${kroner(current.deferred_tax ?? '0.00')}.`;
+    }
 
     const findings = current.closed ? [] : current.findings;
     list(el('#errors'), findings.filter((f) => f.severity === 'feil').map((f) => f.message));
@@ -460,8 +511,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       setStatus(planStatus, 'Skattebeløpet kan ikke leses.');
       return;
     }
+    const tempDiff = temporaryDifferences();
+    if (tempDiff === null) {
+      setStatus(planStatus, 'Midlertidige forskjeller må være et gyldig tall (kan være negativt).');
+      return;
+    }
     try {
-      renderPlan(await getClosingPlan(company.id, year, amount));
+      renderPlan(
+        await getClosingPlan(company.id, year, amount, {
+          temporaryDifferences: tempDiff ?? null,
+          recognizeDeferredTaxAsset: recognizeAssetInput.checked,
+        }),
+      );
       show(el('#plan'), true);
     } catch (error: unknown) {
       show(el('#plan'), false);
@@ -477,15 +538,25 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   function changeYear(step: number): void {
     year += step;
     taxInput.value = '';
+    tempDiffInput.value = '';
+    recognizeAssetInput.checked = false;
     confirm.checked = false;
     void refresh();
   }
 
   el('#year-prev').addEventListener('click', () => changeYear(-1));
   el('#year-next').addEventListener('click', () => changeYear(1));
-  // Planen hentes på nytt når skatten endres, så det som vises alltid er det
-  // backend vil føre.
+  // Planen hentes på nytt når skatten eller utsatt skatt endres, så det som
+  // vises alltid er det backend vil føre.
   taxInput.addEventListener('change', () => {
+    confirm.checked = false;
+    void refresh();
+  });
+  tempDiffInput.addEventListener('change', () => {
+    confirm.checked = false;
+    void refresh();
+  });
+  recognizeAssetInput.addEventListener('change', () => {
     confirm.checked = false;
     void refresh();
   });
@@ -495,9 +566,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   closeButton.addEventListener('click', () => {
     const amount = tax();
-    if (amount === null || plan === null) return;
+    const tempDiff = temporaryDifferences();
+    if (amount === null || tempDiff === null || plan === null) return;
     closeButton.disabled = true;
-    closeYear(company.id, plan.year, amount)
+    closeYear(company.id, plan.year, amount, {
+      temporaryDifferences: tempDiff ?? null,
+      recognizeDeferredTaxAsset: recognizeAssetInput.checked,
+    })
       .then(async (closed) => {
         confirm.checked = false;
         await reload();

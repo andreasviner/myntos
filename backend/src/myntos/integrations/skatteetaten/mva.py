@@ -34,6 +34,7 @@ from dataclasses import dataclass
 import httpx
 
 from myntos.core.config import Settings, get_settings
+from myntos.integrations.altinn.attachments import MVA_ATTACHMENT_RULES
 from myntos.integrations.altinn.instances import (
     AppInstanceClient,
     Instance,
@@ -236,9 +237,14 @@ class MvaMeldingClient:
         altinn_token: str,
         files: list[tuple[str, bytes, str]],
     ) -> None:
-        """Attach documents to the melding, within Altinn's limits."""
+        """Attach documents to the melding, sanitizing and deduplicating filenames."""
         await self._app.upload_attachments(
-            ref, token=altinn_token, data_type=ATTACHMENT_DATA_TYPE, files=files
+            ref,
+            token=altinn_token,
+            data_type=ATTACHMENT_DATA_TYPE,
+            files=files,
+            rules=MVA_ATTACHMENT_RULES,
+            deduplicate=True,
         )
 
     async def submit(self, ref: InstanceRef, *, id_porten_altinn_token: str) -> Instance:

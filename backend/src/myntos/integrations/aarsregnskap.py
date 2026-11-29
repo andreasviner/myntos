@@ -31,6 +31,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from myntos.core.urls import safe_https_url
+from myntos.integrations.altinn.attachments import AARSREGNSKAP_ATTACHMENT_RULES
 from myntos.integrations.altinn.instances import (
     AltinnInstanceError,
     AppInstanceClient,
@@ -223,6 +224,8 @@ class AarsregnskapClient:
                     token=token,
                     data_type=DATA_TYPE_VEDLEGG,
                     files=attachments,
+                    rules=AARSREGNSKAP_ATTACHMENT_RULES,
+                    deduplicate=True,
                 )
 
             issues = await self._apps.validate_instance(ref, token=token)

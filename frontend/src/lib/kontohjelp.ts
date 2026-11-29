@@ -91,6 +91,7 @@ export const APP_PATH_LABELS: Record<string, string> = {
   '/anlegg/': 'Registrer under Anlegg',
   '/arsavslutning/': 'Gå til Årsavslutning',
   '/skattemelding/': 'Gå til Skattemelding',
+  '/verdipapirer/': 'Gå til Verdipapirer og formue',
   '/aksjonaer/': 'Gå til Aksjonærregister',
   '/aarsregnskap/': 'Gå til Årsregnskap',
   '/kontoplan/': 'Åpne Kontoplan',
@@ -249,6 +250,13 @@ export const ROUTE_HELP_FALLBACK: Record<string, RouteHelpFallback> = {
     pageTitle: 'Skattemelding',
     summary: 'Bygg næringsspesifikasjon og skattemelding for AS eller ENK og lever via Altinn.',
     suggestedQueries: ['forskuddsskatt', 'hjemmekontor', 'representasjon'],
+  },
+  '/verdipapirer/': {
+    route: '/verdipapirer/',
+    pageTitle: 'Verdipapirer og formue',
+    summary:
+      'Registrer eide aksjer og fond med fritaksmetoden og årlige formuesverdier for fast eiendom og aksjer.',
+    suggestedQueries: ['utbytte', 'aksjekapital', 'forskuddsskatt'],
   },
   '/aksjonaer/': {
     route: '/aksjonaer/',

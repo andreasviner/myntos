@@ -53,7 +53,9 @@ from myntos.domain.reise import models as reise_models  # noqa: F401
 from myntos.domain.server_errors import models as server_error_models  # noqa: F401
 from myntos.domain.tilbud import models as tilbud_models  # noqa: F401
 from myntos.domain.timer import models as timer_models  # noqa: F401
+from myntos.domain.verdipapirer import models as verdipapirer_models  # noqa: F401
 from myntos.domain.webhooks import models as webhooks_models  # noqa: F401
+from myntos.skattemelding import models as skattemelding_models  # noqa: F401
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 

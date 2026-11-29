@@ -41,7 +41,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       knappen. */}
   <p class="status" id="not-registered" data-tone="error" hidden>
     Selskapet er ikke merket som registrert i Merverdiavgiftsregisteret, og da sendes det ingen
-    mva-melding. Er det feil, rett det under <a href="/organisasjon/#selskap">Selskapet</a>.
+    alminnelig mva-melding. Kjøper selskapet fjernleverbare tjenester fra utlandet, kan du velge
+    «Omvendt avgiftsplikt» under. Er registreringen feil, rett den under
+    <a href="/organisasjon/#selskap">Selskapet</a>.
   </p>
 
   <div class="empty" id="loading">Henter …</div>
@@ -60,10 +62,34 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       </div>
       <p class="card-hint setting-hint">
         Annenhver måned er det vanlige. Månedlig og årlig termin får man etter søknad hos
-        Skatteetaten, så velg det bare når de har sagt ja.
+        Skatteetaten. Selskaper som ikke er mva-registrert, men kjøper fjernleverbare tjenester fra
+        utlandet (mval § 3-30), velger «Omvendt avgiftsplikt» med kvartalsvis rapportering.
       </p>
       <p class="status" id="settings-status" hidden></p>
     </div>
+
+    <section class="card lookup-card" id="skatteetaten-oppslag" aria-labelledby="lookup-title">
+      <div class="lookup-head">
+        <div>
+          <h2 class="card-title" id="lookup-title">Oppslag mot Skatteetaten</h2>
+          <p class="card-hint">
+            Hent registreringsstatus i Merverdiavgiftsregisteret og innsendingsstatus per termin for
+            <span id="lookup-year"></span> via Maskinporten.
+          </p>
+        </div>
+        <div class="form-actions">
+          <button type="button" class="btn btn-ghost btn-small" id="btn-registerstatus">
+            Sjekk MVA-registerstatus
+          </button>
+          <button type="button" class="btn btn-ghost btn-small" id="btn-innsendingsstatus">
+            Hent innsendingsstatus
+          </button>
+        </div>
+      </div>
+      <p class="status" id="lookup-status" hidden></p>
+      <div class="lookup-result" id="registerstatus-result" hidden></div>
+      <div class="lookup-result" id="innsendingsstatus-result" hidden></div>
+    </section>
 
     {/* Den andre meldingen: et gårdsbruk med annen næring over 30 000 kroner
         leverer både primærnæringsmeldingen og en alminnelig melding. Hvilken
@@ -351,6 +377,21 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     flex-basis: 100%;
     margin: 0;
   }
+  .lookup-card {
+    margin-bottom: 1.5rem;
+  }
+  .lookup-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.75rem 1.5rem;
+  }
+  .lookup-result {
+    margin-top: 0.85rem;
+    padding-top: 0.85rem;
+    border-top: 1px solid var(--border);
+  }
   .second {
     margin-bottom: 1.5rem;
   }
@@ -583,6 +624,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     getMvaOverview,
     getMvaPeriod,
     getMvaReconciliation,
+    getMvaRegisterStatus,
+    getMvaSubmissionStatus,
     governmentLoginStartUrl,
     markMvaFiledElsewhere,
     mvaDocumentUrl,
@@ -602,7 +645,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type MvaPeriod,
     type MvaPeriodRow,
     type MvaReconciliationCheck,
+    type MvaRegisterStatus,
     type MvaSettings,
+    type MvaSubmissionStatus,
   } from '../lib/api';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
@@ -893,7 +938,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   function renderOverview(overview: MvaOverview): void {
     el('#year').textContent = String(overview.year);
-    show(el('#not-registered'), !overview.vat_registered);
+    el('#lookup-year').textContent = String(overview.year);
+    const isOmvendt = overview.settings.category === 'omvendtAvgiftsplikt';
+    show(el('#not-registered'), !overview.vat_registered && !isOmvendt);
     renderSettings(overview.settings);
     renderSecond(overview.settings);
     naeringer = overview.naeringer;
@@ -1552,6 +1599,135 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       }
     }
   }
+
+  // --- Maskinporten MVA-oppslag -------------------------------------------------
+
+  const LOOKUP_STATUS_LABELS: Record<string, string> = {
+    levert: 'Levert',
+    ikke_levert: 'Ikke levert',
+    forfalt: 'Forfalt',
+    fritatt: 'Fritatt',
+  };
+
+  function renderRegisterStatus(res: MvaRegisterStatus): void {
+    const box = el('#registerstatus-result');
+    const sourceText =
+      res.kilde === 'skatteetaten'
+        ? 'Hentet fra Skatteetaten (Merverdiavgiftsregisteret)'
+        : 'Lokal registreringsstatus (Maskinporten ikke konfigurert eller utilgjengelig)';
+    const parts: string[] = [
+      res.registered ? 'Registrert i Merverdiavgiftsregisteret' : 'Ikke registrert i Merverdiavgiftsregisteret',
+    ];
+    if (res.registration_date) parts.push(`registrert ${isoDate(res.registration_date)}`);
+    if (res.deregistration_date) parts.push(`slettet ${isoDate(res.deregistration_date)}`);
+    if (res.category) parts.push(`kategori: ${res.category}`);
+    if (res.period_type) parts.push(`termin: ${res.period_type}`);
+
+    const heading = document.createElement('p');
+    const strong = document.createElement('strong');
+    strong.textContent = parts.join(' · ');
+    heading.append(strong);
+    const meta = document.createElement('p');
+    meta.className = 'card-hint';
+    meta.textContent = res.melding ? `${sourceText}. ${res.melding}` : sourceText;
+    box.replaceChildren(heading, meta);
+    show(box, true);
+  }
+
+  function renderSubmissionStatus(res: MvaSubmissionStatus): void {
+    const box = el('#innsendingsstatus-result');
+    const sourceText =
+      res.kilde === 'skatteetaten'
+        ? `Innsendingsstatus for ${res.year} fra Skatteetaten`
+        : `Lokal innsendingsstatus for ${res.year} fra Myntos`;
+    const meta = document.createElement('p');
+    meta.className = 'card-hint';
+    meta.textContent = res.melding ? `${sourceText}. ${res.melding}` : sourceText;
+
+    if (res.terms.length === 0) {
+      const empty = document.createElement('p');
+      empty.textContent = `Ingen terminer funnet for ${res.year}.`;
+      box.replaceChildren(meta, empty);
+      show(box, true);
+      return;
+    }
+
+    const wrap = document.createElement('div');
+    wrap.className = 'table-scroll';
+    const table = document.createElement('table');
+    table.className = 'data';
+    const thead = document.createElement('thead');
+    const headRow = document.createElement('tr');
+    for (const label of ['Termin', 'Frist', 'Status', 'Referanse']) {
+      const th = document.createElement('th');
+      th.textContent = label;
+      headRow.append(th);
+    }
+    thead.append(headRow);
+    const tbody = document.createElement('tbody');
+    for (const term of res.terms) {
+      const tr = document.createElement('tr');
+      const termLabel =
+        term.period_name ?? (term.termin !== null ? `${term.termin}. termin` : String(term.year));
+      const statusCell = document.createElement('td');
+      const tone =
+        term.status === 'levert' ? 'ok' : term.status === 'forfalt' ? 'error' : undefined;
+      statusCell.append(badge(LOOKUP_STATUS_LABELS[term.status] ?? term.status, tone));
+      tr.append(
+        cell(termLabel),
+        cell(term.deadline ? isoDate(term.deadline) : ''),
+        statusCell,
+        cell(term.reference ?? ''),
+      );
+      tbody.append(tr);
+    }
+    table.append(thead, tbody);
+    wrap.append(table);
+    box.replaceChildren(meta, wrap);
+    show(box, true);
+  }
+
+  el('#btn-registerstatus').addEventListener('click', () => {
+    const btn = el<HTMLButtonElement>('#btn-registerstatus');
+    const statusEl = el<HTMLParagraphElement>('#lookup-status');
+    btn.disabled = true;
+    setStatus(statusEl, 'Sjekker MVA-registerstatus …', 'ok');
+    void getMvaRegisterStatus(company.id)
+      .then((res) => {
+        setStatus(statusEl, '');
+        renderRegisterStatus(res);
+      })
+      .catch((error: unknown) => {
+        setStatus(
+          statusEl,
+          error instanceof ApiError ? error.message : 'Klarte ikke å hente MVA-registerstatus.',
+        );
+      })
+      .finally(() => {
+        btn.disabled = false;
+      });
+  });
+
+  el('#btn-innsendingsstatus').addEventListener('click', () => {
+    const btn = el<HTMLButtonElement>('#btn-innsendingsstatus');
+    const statusEl = el<HTMLParagraphElement>('#lookup-status');
+    btn.disabled = true;
+    setStatus(statusEl, `Henter innsendingsstatus for ${year} …`, 'ok');
+    void getMvaSubmissionStatus(company.id, year)
+      .then((res) => {
+        setStatus(statusEl, '');
+        renderSubmissionStatus(res);
+      })
+      .catch((error: unknown) => {
+        setStatus(
+          statusEl,
+          error instanceof ApiError ? error.message : 'Klarte ikke å hente innsendingsstatus.',
+        );
+      })
+      .finally(() => {
+        btn.disabled = false;
+      });
+  });
 
   // --- År og adresse -----------------------------------------------------------
 

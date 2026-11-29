@@ -80,10 +80,24 @@ never floats, in requests and in answers.
 
    - **From the old program's SAF-T file** (best): see "From a SAF-T file"
      below. It brings the customers and suppliers with open items too.
-   - **From the old system's saldobalanse**:
+   - **From the old system's saldobalanse (preview first)**:
      `POST /api/v1/companies/{company_id}/inngaende-balanse/saldobalanse` as
      `multipart/form-data` with the file in the field `file`. It reads the
-     file into lines and checks them, and stores nothing, not even the file.
+     file into lines, returns `source_filename` and `source_sha256`, and checks
+     them without posting yet. Pass `source_kind: "saldobalanse"`,
+     `source_filename`, `source_sha256`, and `archive_saldobalanse: true` on
+     `POST /api/v1/companies/{company_id}/inngaende-balanse` to archive an A4
+     PDF copy of the imported saldobalanse directly onto the posted `IB`
+     voucher (bokføringsloven § 13 primary documentation).
+   - **Direct CSV import and post with archived PDF bilag**:
+     `POST /api/v1/companies/{company_id}/inngaende-balanse/csv` as
+     `multipart/form-data` with the CSV file in `file` (and optional query
+     `korriger=true` to replace a standing opening balance). Reads, checks,
+     posts the `IB` voucher, and archives the imported saldobalanse as an A4
+     PDF bilag attached to the `IB` voucher (`attachment_id`,
+     `attachment_filename`, `attachment_sha256` in the response). Only use
+     after the person has reviewed the figures and confirmed; needs `post` and
+     may answer 202 `approval_pending`.
      The file must be CSV (semicolon, tab or comma separated, at most 2 MB),
      first row headings, one of them «Konto» or «Kontonr», and the balance
      either in one column named «Utgående saldo», «UB» or «Saldo» (positive is

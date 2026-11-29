@@ -96,7 +96,8 @@ search this folder for the old label.
 | `myntos-arsavslutning` | Closing and reopening a financial year |
 | `myntos-avstemming` | Period and year-end reconciliation center across 6 areas (bank, customer/supplier sub-ledgers, VAT, payroll/feriepenger, corporate tax), auditor documentation ZIP, and guided forskuddsskatt and skatteoppgjør booking |
 | `myntos-perioder` | Monthly period locks (periodelås) and the chronological event log (hendelseslogg, JSON and Excel CSV) |
-| `myntos-skattemelding` | An aksjeselskap's (AS) or enkeltpersonforetak's (ENK) tax return and næringsspesifikasjon from a closed year; asking the person to file it |
+| `myntos-skattemelding` | An aksjeselskap's (AS) or enkeltpersonforetak's (ENK) tax return and næringsspesifikasjon from a closed year (including PDF attachments and async validation); asking the person to file it |
+| `myntos-verdipapirer` | Owned securities register (aksjer, fond, obligasjoner) under fritaksmetoden and annual tax-wealth (formue) valuations for real estate and shares |
 | `myntos-aksjonaer` | An aksjeselskap's shareholder register (aksjeeierbok), Altinn 3 systembruker status, Skatteetaten prefill, and Aksjonærregisteroppgaven (RF-1086) |
 | `myntos-aarsregnskap` | An aksjeselskap's annual accounts (årsregnskap, RR-0002), small-company notes, minutes PDFs, and Altinn 3 filing to Regnskapsregisteret |
 | `myntos-lonn` | Fixed-salary payroll (lønn): settings, employees, employments, 2026 Skattekort fetch/manual entry, AGA zones, feriepenger, OTP, immutable LONN runs/reversals, and payslip PDFs |

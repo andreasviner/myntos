@@ -52,6 +52,8 @@ from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from myntos.aksjonaer import compute as aksjonaer_compute
+from myntos.aksjonaer import service as aksjonaer_service
 from myntos.domain.identity.models import User
 from myntos.domain.ledger.chart import OPENING_JOURNAL_ID
 from myntos.domain.ledger.models import (
@@ -85,6 +87,7 @@ from myntos.saft.export import (
     Line,
     LineAnalysis,
     LineTax,
+    OwnerEntry,
     PartyEntry,
     PartyKind,
     TaxRatePeriod,
@@ -517,6 +520,40 @@ async def load(
         for pk, journal in sorted(journals.items(), key=lambda item: item[1].journal_id)
     )
 
+    # --- Owners (from aksjeeierbok at period end, zero personal fnr) -------------
+    owner_entries: list[OwnerEntry] = []
+    share_classes = await aksjonaer_service.list_share_classes(db, company)
+    if share_classes:
+        shareholders = await aksjonaer_service.list_shareholders(db, company)
+        computed_owners = aksjonaer_compute.compute_year(
+            company=company,
+            year=year,
+            share_classes=share_classes,
+            shareholders=shareholders,
+            ledger_share_capital=None,
+        )
+        share_capital_account = "2000" if any(a.account_id == "2000" for a in gl_accounts) else None
+        seen_owners: set[int] = set()
+        for cls_state in computed_owners.classes:
+            for sh_state in cls_state.shareholders:
+                sh = sh_state.shareholder
+                if sh_state.closing_shares <= 0 or sh.is_own_shares or sh.id in seen_owners:
+                    continue
+                seen_owners.add(sh.id)
+                # Corporate orgnr only; omit natural-person national_id (fnr) to
+                # avoid placing personal identity numbers into SAF-T exports.
+                reg_no = sh.orgnr if sh.kind == "selskap" and sh.orgnr else None
+                owner_entries.append(
+                    OwnerEntry(
+                        owner_id=f"SH-{sh.id}",
+                        name=sh.name,
+                        registration_number=reg_no,
+                        address=Address(sh.address, sh.postal_code, sh.city, sh.country_code),
+                        account_id=share_capital_account,
+                    )
+                )
+        owner_entries.sort(key=lambda item: item.owner_id)
+
     primary_first = sorted(company.bank_accounts, key=lambda b: (not b.is_primary, b.id))
     audit = AuditFile(
         year=year,
@@ -540,6 +577,7 @@ async def load(
         parties=tuple(party_entries),
         tax_rates=tuple(rates),
         analysis_values=analysis_values,
+        owners=tuple(owner_entries),
         journals=journal_entries,
     )
     return Snapshot(audit=audit, notes=tuple(notes))

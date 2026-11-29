@@ -641,7 +641,7 @@ async def set_openings(
         where = f"linje {number}"
         if row.saldogruppe not in OPENING_GROUPS:
             raise InvalidOpeningSaldoError(
-                f"{where}: inngående saldo føres for saldogruppe a, b, c, d og j og for "
+                f"{where}: inngående saldo føres for saldogruppe a, b, c, c2, d og j og for "
                 "gevinst- og tapskontoen; driftsmidler i gruppe e til i får sin verdi hver for seg"
             )
         if row.amount != row.amount.quantize(_CENT):

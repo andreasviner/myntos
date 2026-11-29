@@ -43,6 +43,16 @@ from typing import Any
 
 import httpx
 
+from myntos.integrations.altinn.attachments import (
+    DEFAULT_ALTINN_RULES,
+    DEFAULT_MAX_ATTACHMENT_BYTES,
+    DEFAULT_MAX_ATTACHMENTS,
+    AltinnAttachmentError,
+    AttachmentRules,
+    rfc5987_content_disposition,
+    validate_and_prepare_attachments,
+)
+
 # A melding with attachments is a slow upload against a service that is not
 # fast; the read timeout has to be generous or a working submission fails on the
 # clock. The connect timeout stays short — an unreachable Altinn should say so.
@@ -51,8 +61,8 @@ _HTTP_TIMEOUT = httpx.Timeout(120.0, connect=10.0)
 # Altinn's attachment rules, as documented for the MVA app: 57 files, 25 MB
 # each, and duplicate filenames within one instance are rejected. Checked here
 # rather than discovered from a 400 halfway through an upload set.
-MAX_ATTACHMENTS = 57
-MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024
+MAX_ATTACHMENTS = DEFAULT_MAX_ATTACHMENTS
+MAX_ATTACHMENT_BYTES = DEFAULT_MAX_ATTACHMENT_BYTES
 
 # Altinn instance ids are "{instanceOwnerPartyId}/{guid}". Parsed rather than
 # split blindly so a surprising id is an error here, not a malformed URL later.
@@ -255,40 +265,32 @@ class AppInstanceClient:
         token: str,
         data_type: str,
         files: list[tuple[str, bytes, str]],
+        rules: AttachmentRules = DEFAULT_ALTINN_RULES,
+        deduplicate: bool = False,
     ) -> list[DataElement]:
         """Upload several attachments, checking Altinn's limits first.
 
-        The count, the per-file size and the duplicate-filename rule are all
-        checked before the first byte is sent: a submission that fails on file
-        forty of fifty-seven leaves an instance in a state someone has to go and
+        The count, the per-file size, extensions, MIME types and filename
+        uniqueness are all checked via :mod:`myntos.integrations.altinn.attachments`
+        before the first byte is sent: a submission that fails on file forty of
+        fifty-seven leaves an instance in a state someone has to go and
         understand, and every one of these is knowable in advance.
         """
-        if len(files) > MAX_ATTACHMENTS:
-            raise AltinnInstanceError(
-                f"{len(files)} attachments — Altinn accepts at most {MAX_ATTACHMENTS}"
-            )
-        names = [name for name, _, _ in files]
-        duplicates = {name for name in names if names.count(name) > 1}
-        if duplicates:
-            raise AltinnInstanceError(
-                "Altinn rejects duplicate attachment filenames: " + ", ".join(sorted(duplicates))
-            )
-        for name, content, _ in files:
-            if len(content) > MAX_ATTACHMENT_BYTES:
-                raise AltinnInstanceError(
-                    f"'{name}' is {len(content)} bytes; Altinn's limit is {MAX_ATTACHMENT_BYTES}"
-                )
+        try:
+            prepared = validate_and_prepare_attachments(files, rules=rules, deduplicate=deduplicate)
+        except AltinnAttachmentError as error:
+            raise AltinnInstanceError(str(error)) from error
 
         uploaded: list[DataElement] = []
-        for name, content, content_type in files:
+        for item in prepared:
             uploaded.append(
                 await self.upload_data(
                     ref,
                     token=token,
                     data_type=data_type,
-                    content=content,
-                    content_type=content_type,
-                    filename=name,
+                    content=item.content,
+                    content_type=item.content_type,
+                    filename=item.filename,
                 )
             )
         return uploaded
@@ -424,25 +426,9 @@ _EXTENSIONS = {
 }
 
 
-# A filename RFC 6266 lets stand bare, as a token.
-_TOKEN_FILENAME = re.compile(r"^[A-Za-z0-9._-]+$")
-
-
 def content_disposition(filename: str) -> str:
-    """``attachment; filename=…``, bare where the name allows it and quoted only where it must be.
-
-    Skatteetaten's guide for the skattemelding app says the envelope's header
-    is ``attachment; filename=skattemelding.xml`` and that the quoted form
-    (``filename="skattemelding.xml"``) is refused. RFC 6266 allows both for a
-    name made of token characters, so the bare one is sent whenever it can be,
-    which is every name Myntos makes itself. A name with spaces or other
-    characters (a bilag's own filename) needs quotes, and gets them with any
-    quote or backslash in it escaped.
-    """
-    if _TOKEN_FILENAME.match(filename):
-        return f"attachment; filename={filename}"
-    escaped = filename.replace("\\", "\\\\").replace('"', '\\"')
-    return f'attachment; filename="{escaped}"'
+    """``attachment; filename=…``, bare where the name allows it and RFC 5987 when needed."""
+    return rfc5987_content_disposition(filename)
 
 
 def _default_filename(data_type: str, content_type: str) -> str:

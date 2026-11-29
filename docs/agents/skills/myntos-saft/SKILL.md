@@ -101,8 +101,23 @@ one financial year.
   bytes unchanged and hand the ZIP to the person. Contains:
   - `README.txt` (bokmål manifest with company info, folder counts, and SHA-256
     checksums for every file)
-  - `saft/` (SAF-T Financial XML per year with posted entries, or a `.txt` note
+  - `regnskap_<year>.xlsx` (a single-workbook Excel `.xlsx` per financial year
+    with sheets `Oversikt`, `Saldobalanse`, `Resultatregnskap`, `Balanse`,
+    `Hovedbok`, `Kunder`, and `Leverandoerer`)
+  - `saft/` (SAF-T Financial XML per year with posted entries, including
+    `MasterFiles/Owners` populated from the company's aksjeeierbok with
+    corporate orgnr only and zero personal fødselsnummer, or a `.txt` note
     explaining blocking errors / pre-2025 years instead of failing the export)
+
+### Single-workbook Excel export (.xlsx)
+
+- `GET /api/v1/companies/{company_id}/eksport/excel?year=2025`: returns a
+  standalone OOXML Excel workbook (`regnskap_<year>.xlsx`,
+  `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`) for the
+  given `year` (defaults to the latest financial year) containing the sheets
+  `Oversikt`, `Saldobalanse`, `Resultatregnskap`, `Balanse`, `Hovedbok`,
+  `Kunder`, and `Leverandoerer`. Formula-like cell strings are neutralized
+  automatically. Needs only `read`.
   - `bilag/` (archived voucher attachments named with voucher number and id,
     plus `begrunnelser.txt` for manual voucher explanations)
   - `fakturaer/` (rendered PDF and frozen EHF XML for every issued invoice and

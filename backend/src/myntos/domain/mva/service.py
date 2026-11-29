@@ -99,21 +99,50 @@ def category_of(company: Company) -> Meldingskategori:
 def update_settings(
     company: Company, *, period_type: str | None = None, category: str | None = None
 ) -> None:
-    if period_type is not None:
-        try:
-            company.vat_period_type = parse_period_type(period_type).value
-        except UnknownPeriodError as error:
-            raise InvalidPeriodError(str(error)) from error
+    chosen_category = category_of(company)
     if category is not None:
         try:
-            chosen = Meldingskategori(category)
+            chosen_category = Meldingskategori(category)
         except ValueError as error:
             raise UnsupportedCategoryError(f"ukjent meldingskategori: {category!r}") from error
-        if chosen not in SUPPORTED_CATEGORIES:
+        if chosen_category not in SUPPORTED_CATEGORIES:
             raise UnsupportedCategoryError(
-                f"Myntos sender ikke mva-melding av typen «{chosen.value}» ennå"
+                f"Myntos sender ikke mva-melding av typen «{chosen_category.value}» ennå"
             )
-        company.vat_category = chosen.value
+
+    chosen_period = period_type_of(company)
+    if period_type is not None:
+        try:
+            chosen_period = parse_period_type(period_type)
+        except UnknownPeriodError as error:
+            raise InvalidPeriodError(str(error)) from error
+    elif category is not None:
+        if chosen_category is Meldingskategori.OMVENDT_AVGIFTSPLIKT:
+            chosen_period = PeriodType.TRE_MAANEDER
+        elif chosen_period is PeriodType.TRE_MAANEDER:
+            chosen_period = (
+                PeriodType.AAR
+                if chosen_category is Meldingskategori.PRIMAERNAERING
+                else PeriodType.TO_MAANEDER
+            )
+
+    if (
+        chosen_category is Meldingskategori.OMVENDT_AVGIFTSPLIKT
+        and chosen_period is not PeriodType.TRE_MAANEDER
+    ):
+        raise InvalidPeriodError(
+            "mva-melding for omvendt avgiftsplikt leveres kvartalsvis (treMaaneder)"
+        )
+    if (
+        chosen_category is not Meldingskategori.OMVENDT_AVGIFTSPLIKT
+        and chosen_period is PeriodType.TRE_MAANEDER
+    ):
+        raise InvalidPeriodError(
+            "kvartalsvise terminer (treMaaneder) gjelder bare for omvendt avgiftsplikt"
+        )
+
+    company.vat_category = chosen_category.value
+    company.vat_period_type = chosen_period.value
 
 
 def termin_of(company: Company, year: int, index: int) -> Termin:

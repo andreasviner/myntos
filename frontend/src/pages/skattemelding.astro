@@ -112,6 +112,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       </p>
     </section>
 
+    <section class="card" id="fritaksmetoden-card" hidden>
+      <h2 class="card-title">Fritaksmetoden (eide verdipapirer)</h2>
+      <dl class="totals" id="fritaksmetoden-totals"></dl>
+      <p class="card-hint">
+        Beregnet automatisk fra verdipapirer merket med fritaksmetoden under
+        <a href="/verdipapirer/" id="fritak-link">Verdipapirer og formue</a> (skatteloven § 2-38).
+      </p>
+    </section>
+
     <section class="card">
       <h2 class="card-title">Formue</h2>
       <dl class="totals">
@@ -122,10 +131,26 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         <dt>Gjeld</dt>
         <dd id="formue-gjeld"></dd>
       </dl>
+      <div id="formue-valuations-block" hidden>
+        <h3>Registrerte skattemessige formuesverdier</h3>
+        <div class="table-scroll">
+          <table class="data">
+            <thead>
+              <tr>
+                <th>Eiendel</th>
+                <th>Type</th>
+                <th class="num">Bokført verdi</th>
+                <th class="num">Formuesverdi</th>
+              </tr>
+            </thead>
+            <tbody id="formue-valuations-rows"></tbody>
+          </table>
+        </div>
+      </div>
       <p class="card-hint" id="formue-hint">
         Verdiene i balansen per <span id="formue-dag">31. desember</span>, i hele kroner. Fast eiendom
-        og aksjer er ikke med, fordi verdien for formue ikke er den i regnskapet; merknadene over
-        sier hvilke.
+        og aksjer registreres med skattemessig formuesverdi under
+        <a href="/verdipapirer/" id="formue-verdipapir-link">Verdipapirer og formue</a>.
       </p>
     </section>
 
@@ -171,8 +196,60 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         </p>
       </div>
 
+      <div id="linear-assets-block" hidden>
+        <h3>Lineært avskrevne anleggsmidler</h3>
+        <div class="table-scroll">
+          <table class="data">
+            <thead>
+              <tr>
+                <th>Anleggsmiddel</th>
+                <th class="num">Kostpris</th>
+                <th class="num">Grunnlag</th>
+                <th class="num">Avskrivning</th>
+                <th class="num">Utgående verdi</th>
+              </tr>
+            </thead>
+            <tbody id="linear-assets"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div id="non-depreciable-block" hidden>
+        <h3>Ikke-avskrivbare anleggsmidler</h3>
+        <div class="table-scroll">
+          <table class="data">
+            <thead>
+              <tr>
+                <th>Anleggsmiddel</th>
+                <th class="num">Inngående</th>
+                <th class="num">Tilgang</th>
+                <th class="num">Utgående verdi</th>
+              </tr>
+            </thead>
+            <tbody id="non-depreciable-assets"></tbody>
+          </table>
+        </div>
+      </div>
+
       <h3 class="equity-title">Egenkapital</h3>
       <dl class="totals equity" id="equity"></dl>
+    </section>
+
+    <section class="card" id="vedlegg-card">
+      <h2 class="card-title">Vedlegg til skattemeldingen (PDF)</h2>
+      <p class="card-hint">
+        Last opp eventuelle PDF-vedlegg som skal følge med ved innsending i Altinn
+        (<code>skattemelding-vedlegg</code>). Filnavn renses og gjøres unike automatisk.
+      </p>
+      <ul class="vedlegg-list" id="vedlegg-list" hidden></ul>
+      <p class="card-hint" id="vedlegg-empty">Ingen PDF-vedlegg er lagt ved for dette året.</p>
+      <form id="vedlegg-form" class="vedlegg-form" hidden>
+        <input type="file" id="vedlegg-file" accept="application/pdf,.pdf" />
+        <button type="submit" class="btn btn-ghost btn-small" id="vedlegg-upload">
+          Last opp PDF-vedlegg
+        </button>
+      </form>
+      <p class="status" id="vedlegg-status" hidden></p>
     </section>
 
     <section class="card" id="file">
@@ -295,6 +372,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         </p>
       </form>
       <p class="status" id="action-status" hidden></p>
+
+      <div class="handoff" id="async-job-box" hidden>
+        <h3>Kontroll pågår hos Skatteetaten</h3>
+        <p id="async-job-text"></p>
+        <button type="button" class="btn btn-ghost btn-small" id="async-job-poll">
+          Sjekk status nå
+        </button>
+      </div>
 
       {/* Innsendingen er et steg og ikke en dialog: en sendt skattemelding kan
           ikke trekkes tilbake, bare erstattes av en ny. Kortet viser det
@@ -457,8 +542,35 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     }
   }
   .equity-title,
-  #saldi-block h3 {
+  #saldi-block h3,
+  #linear-assets-block h3,
+  #non-depreciable-block h3,
+  #formue-valuations-block h3 {
     margin-top: 1.5rem;
+  }
+  .vedlegg-list {
+    list-style: none;
+    padding: 0;
+    margin: 0.75rem 0;
+    display: grid;
+    gap: 0.45rem;
+  }
+  .vedlegg-list :global(li) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
+    padding: 0.45rem 0.75rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+  }
+  .vedlegg-form {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem;
+    margin-top: 0.75rem;
   }
   .question {
     border: 0;
@@ -565,18 +677,24 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     ApiError,
     checkEnkSkattemelding,
     checkSkattemelding,
+    deleteSkattemeldingAttachment,
     fetchSkattemeldingAnswer,
     getGovernmentLoginStatus,
     getSkattemeldingYear,
     governmentLoginStartUrl,
+    isSkattemeldingValidationJob,
+    pollSkattemeldingValidationJob,
     skattemeldingDocumentUrl,
     submitSkattemelding,
+    uploadSkattemeldingAttachment,
     type Company,
     type EnkCheckAnswers,
     type FinalYearAnswers,
     type GovernmentLoginStatus,
+    type SkattemeldingCheckResult,
     type SkattemeldingFinding,
     type SkattemeldingInnsendingstype,
+    type SkattemeldingValidationJob,
     type SkattemeldingYear,
   } from '../lib/api';
   import { currentCompany, loadCompanies } from '../lib/company';
@@ -584,6 +702,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   import { isoDate, kroner, orgnummer } from '../lib/format';
   import { safeExternalHttpsUrl } from '../lib/links';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
+  import { ASSET_KIND_LABELS, formatByteSize } from '../lib/verdipapirer';
   import {
     checkableFrom,
     fixLink,
@@ -710,13 +829,70 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       `Selskapet er oppløst, og regnskapet sluttet ${isoDate(current.last_day)}. Skattemeldingen ` +
       `for ${current.year} sendes nå, merket som fullt avviklet i inntektsåret, med det aksjonærene ` +
       'fikk utbetalt.';
-    el('#formue-hint').textContent = isEnk
-      ? 'Næringsformue og næringsgjeld som Skatteetaten overfører fra balansen (driftsmidler, ' +
-        'varelager, kundefordringer, leverandørgjeld og skyldig mva). Bankinnskudd (1920), ' +
-        'banklån (2220), fast eiendom og aksjer står i din personlige skattemelding.'
-      : `Verdiene i balansen per ${current.forhaandsfastsetting ? isoDate(current.last_day) : '31. desember'}, ` +
-        'i hele kroner. Fast eiendom og aksjer er ikke med, fordi verdien for formue ikke er den i ' +
-        'regnskapet; merknadene over sier hvilke.';
+    const formueHint = el('#formue-hint');
+    const vpLink = link(`/verdipapirer/?aar=${current.year}`, 'Verdipapirer og formue');
+    if (isEnk) {
+      formueHint.replaceChildren(
+        document.createTextNode(
+          'Næringsformue og næringsgjeld som Skatteetaten overfører fra balansen (driftsmidler, ' +
+            'varelager, kundefordringer, leverandørgjeld og skyldig mva). Bankinnskudd (1920), ' +
+            'banklån (2220), fast eiendom og aksjer står i din personlige skattemelding. Eventuelle ' +
+            'skattemessige formuesverdier kan registreres under ',
+        ),
+        vpLink,
+        document.createTextNode('.'),
+      );
+    } else {
+      formueHint.replaceChildren(
+        document.createTextNode(
+          `Verdiene i balansen per ${current.forhaandsfastsetting ? isoDate(current.last_day) : '31. desember'}, ` +
+            'i hele kroner. Fast eiendom og aksjer registreres med skattemessig formuesverdi under ',
+        ),
+        vpLink,
+        document.createTextNode('.'),
+      );
+    }
+
+    const fm = current.fritaksmetoden ?? null;
+    const showFritak = !isEnk && fm !== null && fm.security_count > 0;
+    show(el('#fritaksmetoden-card'), showFritak);
+    if (showFritak && fm !== null) {
+      el<HTMLAnchorElement>('#fritak-link').href = `/verdipapirer/?aar=${current.year}`;
+      const fmRows: [string, string][] = [
+        ['Skattefritt utbytte (tilbakeført)', kroner(fm.exempt_dividends)],
+        ['3 % skattepliktig sjablonginntekt', kroner(fm.taxable_three_percent)],
+        ['Skattefri realisasjonsgevinst', kroner(fm.exempt_realized_gain)],
+        ['Ikke-fradragsberettiget realisasjonstap', kroner(fm.non_deductible_realized_loss)],
+      ];
+      el('#fritaksmetoden-totals').replaceChildren(
+        ...fmRows.flatMap(([label, value]) => {
+          const dt = document.createElement('dt');
+          dt.textContent = label;
+          const dd = document.createElement('dd');
+          dd.textContent = value;
+          return [dt, dd];
+        }),
+      );
+    }
+
+    const valuations = current.formue_valuations ?? [];
+    show(el('#formue-valuations-block'), valuations.length > 0);
+    el<HTMLTableSectionElement>('#formue-valuations-rows').replaceChildren(
+      ...valuations.map((val) => {
+        const tr = document.createElement('tr');
+        const place = [val.kommune_nr, val.gnr_bnr].filter(Boolean).join(' / ');
+        const label = place ? `${val.label} (${place})` : val.label;
+        const kindLabel =
+          ASSET_KIND_LABELS[val.asset_kind as keyof typeof ASSET_KIND_LABELS] ?? val.asset_kind;
+        tr.append(
+          cell(label),
+          cell(kindLabel),
+          cell(kroner(val.book_value), 'num'),
+          cell(kroner(val.formue_value), 'num'),
+        );
+        return tr;
+      }),
+    );
     el('#aarsresultat').textContent = kroner(current.aarsresultat);
     el('#tillegg').textContent = kroner(current.tillegg);
     el('#fradrag').textContent = kroner(current.fradrag);
@@ -873,6 +1049,37 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       }),
     );
     show(el('#saldi-block'), current.saldi.length > 0);
+
+    const linear = current.linear_assets ?? [];
+    el<HTMLTableSectionElement>('#linear-assets').replaceChildren(
+      ...linear.map((asset) => {
+        const tr = document.createElement('tr');
+        tr.append(
+          cell(asset.label),
+          cell(kroner(asset.cost), 'num'),
+          cell(kroner(asset.basis), 'num'),
+          cell(kroner(asset.depreciation), 'num'),
+          cell(kroner(asset.closing), 'num'),
+        );
+        return tr;
+      }),
+    );
+    show(el('#linear-assets-block'), linear.length > 0);
+
+    const nonDep = current.non_depreciable_assets ?? [];
+    el<HTMLTableSectionElement>('#non-depreciable-assets').replaceChildren(
+      ...nonDep.map((asset) => {
+        const tr = document.createElement('tr');
+        tr.append(
+          cell(asset.label),
+          cell(kroner(asset.opening), 'num'),
+          cell(kroner(asset.additions), 'num'),
+          cell(kroner(asset.closing), 'num'),
+        );
+        return tr;
+      }),
+    );
+    show(el('#non-depreciable-block'), nonDep.length > 0);
 
     const equity = el('#equity');
     const rows: [string, string][] = [['Inngående egenkapital', kroner(current.equity_opening)]];
@@ -1183,6 +1390,142 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     show(el('#history'), current.filings.length > 0);
   }
 
+  function renderAttachments(current: SkattemeldingYear): void {
+    const items = current.attachments ?? [];
+    const list = el<HTMLUListElement>('#vedlegg-list');
+    const writable = mayWrite();
+    list.replaceChildren(
+      ...items.map((att) => {
+        const li = document.createElement('li');
+        const info = document.createElement('span');
+        info.textContent = `${att.filename} (${formatByteSize(att.byte_size)})`;
+        li.append(info);
+        if (writable) {
+          const del = document.createElement('button');
+          del.type = 'button';
+          del.className = 'btn-link';
+          del.textContent = 'Fjern';
+          del.addEventListener('click', () => {
+            del.disabled = true;
+            void deleteSkattemeldingAttachment(company.id, current.year, att.id)
+              .then(async () => {
+                setStatus(el<HTMLParagraphElement>('#vedlegg-status'), 'Vedlegget er fjernet.', 'ok');
+                await refresh();
+              })
+              .catch((error: unknown) => {
+                setStatus(
+                  el<HTMLParagraphElement>('#vedlegg-status'),
+                  error instanceof ApiError ? error.message : 'Klarte ikke å fjerne vedlegget.',
+                );
+                del.disabled = false;
+              });
+          });
+          li.append(del);
+        }
+        return li;
+      }),
+    );
+    show(list, items.length > 0);
+    show(el('#vedlegg-empty'), items.length === 0);
+    show(el('#vedlegg-form'), writable);
+  }
+
+  let activeAsyncJob: { year: number; jobId: string } | null = null;
+  let asyncPollTimer: number | null = null;
+
+  function clearAsyncPoll(): void {
+    if (asyncPollTimer !== null) {
+      window.clearTimeout(asyncPollTimer);
+      asyncPollTimer = null;
+    }
+  }
+
+  async function pollActiveJob(): Promise<void> {
+    if (activeAsyncJob === null) return;
+    const { year: jobYear, jobId } = activeAsyncJob;
+    const pollBtn = el<HTMLButtonElement>('#async-job-poll');
+    pollBtn.disabled = true;
+    try {
+      const status = await pollSkattemeldingValidationJob(company.id, jobYear, jobId);
+      if (status.status === 'completed') {
+        activeAsyncJob = null;
+        clearAsyncPoll();
+        show(el('#async-job-box'), false);
+        setStatus(actionStatus, '');
+        await refresh();
+        el('#review').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        return;
+      }
+      if (status.status === 'failed') {
+        activeAsyncJob = null;
+        clearAsyncPoll();
+        show(el('#async-job-box'), false);
+        setStatus(actionStatus, status.error ?? 'Asynkron kontroll hos Skatteetaten feilet.');
+        return;
+      }
+      el('#async-job-text').textContent =
+        `Skatteetaten kontrollerer den store skattemeldingen asynkront (jobb ${status.job_id}, status: ${status.status}). ` +
+        'Siden oppdaterer seg automatisk når svaret er klart.';
+      clearAsyncPoll();
+      asyncPollTimer = window.setTimeout(() => {
+        void pollActiveJob();
+      }, 3000);
+    } catch (error: unknown) {
+      setStatus(
+        actionStatus,
+        error instanceof ApiError ? error.message : 'Klarte ikke å sjekke status for kontrolljobben.',
+      );
+    } finally {
+      pollBtn.disabled = false;
+    }
+  }
+
+  function startAsyncJobPolling(job: SkattemeldingValidationJob): void {
+    activeAsyncJob = { year: job.year, jobId: job.job_id };
+    el('#async-job-text').textContent =
+      `Skattemeldingen er større enn grenseverdien for synkron kontroll (${formatByteSize(job.payload_bytes)}) ` +
+      `og kontrolleres asynkront hos Skatteetaten (jobb ${job.job_id}). Vi sjekker status automatisk.`;
+    show(el('#async-job-box'), true);
+    clearAsyncPoll();
+    asyncPollTimer = window.setTimeout(() => {
+      void pollActiveJob();
+    }, 3000);
+  }
+
+  el('#async-job-poll').addEventListener('click', () => {
+    void pollActiveJob();
+  });
+
+  el<HTMLFormElement>('#vedlegg-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (view === null) return;
+    const fileInput = el<HTMLInputElement>('#vedlegg-file');
+    const file = fileInput.files?.[0];
+    const statusEl = el<HTMLParagraphElement>('#vedlegg-status');
+    if (file === undefined) {
+      setStatus(statusEl, 'Velg en PDF-fil først.');
+      return;
+    }
+    const uploadBtn = el<HTMLButtonElement>('#vedlegg-upload');
+    uploadBtn.disabled = true;
+    setStatus(statusEl, 'Laster opp vedlegg …', 'ok');
+    void uploadSkattemeldingAttachment(company.id, view.year, file)
+      .then(async (saved) => {
+        fileInput.value = '';
+        setStatus(statusEl, `Vedlegget «${saved.filename}» er lagt ved for ${saved.year}.`, 'ok');
+        await refresh();
+      })
+      .catch((error: unknown) => {
+        setStatus(
+          statusEl,
+          error instanceof ApiError ? error.message : 'Klarte ikke å laste opp PDF-vedlegget.',
+        );
+      })
+      .finally(() => {
+        uploadBtn.disabled = false;
+      });
+  });
+
   function render(current: SkattemeldingYear): void {
     view = current;
     year = current.year;
@@ -1192,6 +1535,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     renderFindings(current);
     renderFigures(current);
     renderPosts(current);
+    renderAttachments(current);
     renderActions(current);
     renderReview(current);
     renderHandoff(current);
@@ -1217,7 +1561,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       revisorAnswer = revisor === 'ja';
     }
 
-    let request: Promise<unknown>;
+    let request: Promise<SkattemeldingCheckResult>;
     if (isEnk) {
       const naeringstype = el<HTMLSelectElement>('#enk-naeringstype').value;
       if (!naeringstype) {
@@ -1288,8 +1632,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       request = checkSkattemelding(company.id, current.year, answer === 'ja', extra);
     }
     void request
-      .then(async () => {
+      .then(async (result) => {
         setStatus(actionStatus, '');
+        if (isSkattemeldingValidationJob(result)) {
+          startAsyncJobPolling(result);
+          return;
+        }
         await refresh();
         el('#review').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
       })

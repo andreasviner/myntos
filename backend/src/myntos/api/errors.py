@@ -462,6 +462,12 @@ from myntos.domain.timer.errors import (
     TimeEntryNotFoundError,
     TimerError,
 )
+from myntos.domain.verdipapirer.errors import (
+    FormueValuationNotFoundError,
+    InvalidFormueValuationError,
+    InvalidOwnedSecurityError,
+    OwnedSecurityNotFoundError,
+)
 from myntos.domain.webhooks.errors import (
     InvalidWebhookDataError,
     InvalidWebhookEventsError,
@@ -489,12 +495,15 @@ from myntos.saft.jobs import (
 )
 from myntos.skattemelding.errors import (
     SkattemeldingAnswerRequiredError,
+    SkattemeldingAttachmentInvalidError,
+    SkattemeldingAttachmentNotFoundError,
     SkattemeldingChangedError,
     SkattemeldingConfirmationRequiredError,
     SkattemeldingFilingNotFoundError,
     SkattemeldingNotAvailableError,
     SkattemeldingNotReadyError,
     SkattemeldingNotSubmittableError,
+    SkattemeldingValidationJobNotFoundError,
     SkattemeldingYearNotSupportedError,
 )
 
@@ -1082,6 +1091,14 @@ _STATUS_BY_ERROR: dict[type[Exception], int] = {
     InvalidOppgjorError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     UnsupportedSettlementFormatError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     UnbalancedZReportError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    # --- Verdipapirer, formuesverdier og skattemelding-vedlegg ---
+    OwnedSecurityNotFoundError: status.HTTP_404_NOT_FOUND,
+    FormueValuationNotFoundError: status.HTTP_404_NOT_FOUND,
+    InvalidOwnedSecurityError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    InvalidFormueValuationError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    SkattemeldingAttachmentNotFoundError: status.HTTP_404_NOT_FOUND,
+    SkattemeldingAttachmentInvalidError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    SkattemeldingValidationJobNotFoundError: status.HTTP_404_NOT_FOUND,
 }
 
 _CAMEL_BOUNDARY = re.compile(r"(?<!^)(?=[A-Z])")

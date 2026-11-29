@@ -58,8 +58,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     <ul class="findings notes" id="notes" hidden></ul>
     <p class="card-hint" id="clean" hidden>Kontrollen fant ingenting å utsette på året.</p>
 
-    <div class="actions">
+    <div class="actions action-row">
       <a class="btn btn-primary" id="download" href="#" hidden>Last ned SAF-T-filen</a>
+      <a class="btn btn-ghost" id="download-excel" href="#" hidden>Last ned Excel-arbeidsbok (.xlsx)</a>
       <p class="status" id="blocked" data-tone="error" hidden>
         Filen lages ikke før feilene over er rettet. Den ville passert skjemakontrollen i Altinn og
         blitt avvist av revisor, og da er det bedre at den ikke finnes.
@@ -72,11 +73,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   <section class="card extra-card" id="komplett-eksport" aria-labelledby="komplett-tittel" hidden>
     <h2 class="card-title" id="komplett-tittel">Komplett eksport</h2>
     <p>
-      Last ned hele regnskapet som en samlet ZIP-fil: SAF-T-filer for alle år med føringer, alle
-      arkiverte bilag, utstedte fakturaer og kreditnotaer (PDF og EHF), importerte kontoutskrifter,
-      arkiverte innleveringer (mva-melding, skattemelding, RF-1086 og årsregnskap), mottatte
-      dokumenter og dokumenter fra tidligere regnskapsprogram. Arkivet inneholder en
-      <code>README.txt</code> med filoversikt og SHA-256-sjekksummer.
+      Last ned hele regnskapet som en samlet ZIP-fil: SAF-T-filer (inkludert eiere fra
+      aksjeeierboken) og en samlet Excel-arbeidsbok (<code>regnskap_ÅR.xlsx</code>) for hvert
+      regnskapsår, alle arkiverte bilag, utstedte fakturaer og kreditnotaer (PDF og EHF),
+      importerte kontoutskrifter, arkiverte innleveringer (mva-melding, skattemelding, RF-1086 og
+      årsregnskap), mottatte dokumenter og dokumenter fra tidligere regnskapsprogram. Arkivet
+      inneholder en <code>README.txt</code> med filoversikt og SHA-256-sjekksummer.
     </p>
     <div class="actions">
       <a class="btn btn-primary" id="download-komplett" href="#">Last ned alt (ZIP)</a>
@@ -193,6 +195,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   import {
     ApiError,
     checkSaft,
+    excelExportUrl,
     fullExportUrl,
     saftFileUrl,
     section75Url,
@@ -208,6 +211,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const pageStatus = el<HTMLParagraphElement>('#page-status');
   const versionSelect = el<HTMLSelectElement>('#version');
   const download = el<HTMLAnchorElement>('#download');
+  const downloadExcel = el<HTMLAnchorElement>('#download-excel');
   const downloadKomplett = el<HTMLAnchorElement>('#download-komplett');
   const download75Pdf = el<HTMLAnchorElement>('#download-7-5-pdf');
   const download75Txt = el<HTMLAnchorElement>('#download-7-5-txt');
@@ -259,7 +263,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     // revisor som bare har fått lese. Spurt her og ikke tatt vare på.
     const mayRead = canInCompany(company, 'ledger:read');
     download.href = saftFileUrl(company.id, check.year, chosen);
+    downloadExcel.href = excelExportUrl(company.id, check.year);
     show(download, check.exportable && mayRead);
+    show(downloadExcel, mayRead);
     show(el('#blocked'), !check.exportable);
   }
 

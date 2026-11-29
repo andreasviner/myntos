@@ -175,3 +175,71 @@ class SkattemeldingFilingDocument(Base):
     fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     filing: Mapped[SkattemeldingFiling] = relationship(back_populates="documents")
+
+
+class SkattemeldingAttachment(Base):
+    """A user-supplied PDF attachment queued for a company's tax return year.
+
+    Uploaded as Altinn data type ``skattemelding-vedlegg`` alongside the
+    base64 XML envelope when the skattemelding is submitted.
+    """
+
+    __tablename__ = "skattemelding_attachment"
+    __table_args__ = (Index("ix_skatt_attach_company_year", "company_id", "year"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("company.id", ondelete="CASCADE"))
+    year: Mapped[int] = mapped_column(Integer)
+    bilag_attachment_id: Mapped[int | None] = mapped_column(
+        ForeignKey("bilag_attachment.id", name="fk_skatt_attach_bilag", ondelete="SET NULL")
+    )
+    filename: Mapped[str] = mapped_column(String(255))
+    content_type: Mapped[str] = mapped_column(String(128))
+    byte_size: Mapped[int] = mapped_column(Integer)
+    sha256: Mapped[str] = mapped_column(String(64))
+    storage_key: Mapped[str] = mapped_column(String(512), unique=True)
+    created_by_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("app_user.id", ondelete="SET NULL")
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class SkattemeldingValidationJob(Base):
+    """An asynchronous Skatteetaten validation job (>10 MB payload threshold).
+
+    Persists the exact checked envelope, hash, answers, and preview metadata
+    while Skatteetaten validates asynchronously. Once the job finishes, a
+    standard :class:`SkattemeldingFiling` row is created and linked via
+    ``filing_id``.
+    """
+
+    __tablename__ = "skattemelding_validation_job"
+    __table_args__ = (
+        UniqueConstraint("company_id", "job_id", name="uq_skatt_val_job_company_job"),
+        Index("ix_skatt_val_job_company_year", "company_id", "year"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("company.id", ondelete="CASCADE"))
+    year: Mapped[int] = mapped_column(Integer)
+    job_id: Mapped[str] = mapped_column(String(128))
+    status: Mapped[str] = mapped_column(String(32))
+    melding_id: Mapped[str] = mapped_column(String(64))
+    partsnummer: Mapped[int] = mapped_column(BigInteger)
+    request_xml: Mapped[str] = mapped_column(Text)
+    content_hash: Mapped[str] = mapped_column(String(64))
+    answers: Mapped[dict[str, Any]] = mapped_column(JSON().with_variant(JSONB, "postgresql"))
+    has_auditor: Mapped[bool] = mapped_column(Boolean)
+    forhaandsfastsetting: Mapped[bool] = mapped_column(Boolean, default=False)
+    aarsresultat: Mapped[Decimal] = mapped_column(MONEY)
+    skattemessig_resultat: Mapped[Decimal] = mapped_column(MONEY)
+    findings: Mapped[list[dict[str, Any]]] = mapped_column(JSON().with_variant(JSONB, "postgresql"))
+    filing_id: Mapped[int | None] = mapped_column(
+        ForeignKey("skattemelding_filing.id", name="fk_skatt_val_job_filing", ondelete="SET NULL")
+    )
+    error: Mapped[str | None] = mapped_column(String(1000))
+    created_by_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("app_user.id", ondelete="SET NULL")
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

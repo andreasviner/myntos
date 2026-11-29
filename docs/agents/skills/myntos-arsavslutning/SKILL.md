@@ -81,13 +81,24 @@ never floats, in requests and in answers.
 
 2. `GET /api/v1/companies/{company_id}/arsavslutning?aar=2025&skattekostnad=0.00`:
    the plan. Nothing is posted. It holds `organisation_form`, `revenue`,
-   `costs`, `result_before_tax`, `tax`, `result`, the lines it would post
+   `costs`, `result_before_tax`, `tax`, `deferred_tax`,
+   `deferred_tax_liability`, `deferred_tax_asset`, `temporary_differences`,
+   `recognize_deferred_tax_asset`, `result`, the lines it would post
    (`tax_lines`, `disposition_lines`), `closable`, and `findings`.
 
-3. **For an AS, ask for the tax cost** («Hvor mye er betalbar skatt for
-   2025?»). It comes from the tax calculation, usually the accountant's; do not
-   work it out yourself and present it as the tax. Call the plan again with
-   `skattekostnad` set to it. An ENK sends `"0.00"`.
+3. **For an AS, ask for the tax cost and any temporary differences**
+   («Hvor mye er betalbar skatt for 2025, og har selskapet midlertidige
+   forskjeller for utsatt skatt?»). Call the plan again with `skattekostnad`
+   and optionally `midlertidige_forskjeller` (signed decimal string; positive
+   gives a 22 % deferred tax liability on `2120` Utsatt skatt, negative gives a
+   22 % deferred tax asset basis on `1070` Utsatt skattefordel, with the yearly
+   change posted on `8320` Endring i utsatt skatt against prior balances). By
+   default `balansefor_utsatt_skattefordel` is `false` (conservative NRS 8
+   small-company rule: negative temporary differences leave `1070` at `0.00`
+   with merknad `utsatt_skattefordel_ikke_balansefort`). Pass
+   `balansefor_utsatt_skattefordel=true` only when the person explicitly asks
+   to capitalize the deferred tax asset. An ENK sends `"0.00"` and no
+   `midlertidige_forskjeller`.
 
 4. **Show the plan to the person**: the figures, the organisation form, each
    line to be posted (account, text, debit, credit), and every finding,
@@ -97,12 +108,12 @@ never floats, in requests and in answers.
 
 5. **Ask for a yes.** Only then:
    `POST /api/v1/companies/{company_id}/arsavslutning` with
-   `{"aar": 2025, "skattekostnad": "48210.00", "bekreftet": true}`, the same
-   figure you showed. `bekreftet: true` is your statement that the person
-   reviewed this plan and agreed; never send it otherwise. **Irreversible**
-   except by reopening; needs `post`. The plan is worked out again on the
-   server, so if the books changed in between, the refusal says so. May answer
-   202 `approval_pending` (see
+   `{"aar": 2025, "skattekostnad": "48210.00", "midlertidige_forskjeller": "50000.00", "balansefor_utsatt_skattefordel": false, "bekreftet": true}`,
+   the same figures you showed (omit `midlertidige_forskjeller` when unused).
+   `bekreftet: true` is your statement that the person reviewed this plan and
+   agreed; never send it otherwise. **Irreversible** except by reopening; needs
+   `post`. The plan is worked out again on the server, so if the books changed
+   in between, the refusal says so. May answer 202 `approval_pending` (see
    [myntos-godkjenning](https://myntos.no/llms/skills/myntos-godkjenning.md)).
 
 6. On 201 the answer is the plan as posted, `closed` true, and `vouchers`

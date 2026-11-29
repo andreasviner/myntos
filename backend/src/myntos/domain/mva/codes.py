@@ -41,13 +41,9 @@ class CodeKind(enum.StrEnum):
 class Meldingskategori(enum.StrEnum):
     """The ``meldingskategori`` values the XSD accepts.
 
-    Only the first two are filed by Myntos today. ``kompensasjon`` is for
-    municipalities and non-profits claiming compensation rather than deducting,
-    and reads the same codes with a different meaning; ``omvendtAvgiftsplikt`` is
-    for a business that is *not* registered and bought services from abroad;
-    ``eHandel`` is VOEC, for foreign sellers. Each is a melding with rules of its
-    own, and filing one of them through the ordinary path would be a melding that
-    validates and says something untrue.
+    Myntos files ``alminnelig``, ``primaernaering`` and ``omvendtAvgiftsplikt``.
+    ``kompensasjon`` is for municipalities and non-profits claiming compensation
+    rather than deducting, and ``eHandel`` is VOEC for foreign sellers.
     """
 
     ALMINNELIG = "alminnelig"
@@ -57,7 +53,18 @@ class Meldingskategori(enum.StrEnum):
     EHANDEL = "eHandel"
 
 
-SUPPORTED_CATEGORIES = frozenset({Meldingskategori.ALMINNELIG, Meldingskategori.PRIMAERNAERING})
+SUPPORTED_CATEGORIES = frozenset(
+    {
+        Meldingskategori.ALMINNELIG,
+        Meldingskategori.PRIMAERNAERING,
+        Meldingskategori.OMVENDT_AVGIFTSPLIKT,
+    }
+)
+
+#: SAF-T VAT codes reportable on an ``omvendtAvgiftsplikt`` melding (mval § 3-30
+#: remotely deliverable services from abroad and domestic reverse-charge
+#: purchases for businesses not registered in Merverdiavgiftsregisteret).
+OMVENDT_AVGIFTSPLIKT_CODES = frozenset({"86", "87", "88", "89", "91", "92"})
 
 
 @dataclass(frozen=True)

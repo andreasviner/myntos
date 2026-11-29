@@ -36,11 +36,17 @@ from myntos.domain.mva.codes import Meldingskategori
 class PeriodType(enum.StrEnum):
     MAANED = "maaned"
     TO_MAANEDER = "toMaaneder"
+    TRE_MAANEDER = "treMaaneder"
     AAR = "aar"
 
     @property
     def months(self) -> int:
-        return {PeriodType.MAANED: 1, PeriodType.TO_MAANEDER: 2, PeriodType.AAR: 12}[self]
+        return {
+            PeriodType.MAANED: 1,
+            PeriodType.TO_MAANEDER: 2,
+            PeriodType.TRE_MAANEDER: 3,
+            PeriodType.AAR: 12,
+        }[self]
 
     @property
     def per_year(self) -> int:
@@ -53,6 +59,7 @@ class PeriodType(enum.StrEnum):
         return {
             PeriodType.MAANED: "skattleggingsperiodeMaaned",
             PeriodType.TO_MAANEDER: "skattleggingsperiodeToMaaneder",
+            PeriodType.TRE_MAANEDER: "skattleggingsperiodeTreMaaneder",
             PeriodType.AAR: "skattleggingsperiodeAar",
         }[self]
 
@@ -61,6 +68,7 @@ class PeriodType(enum.StrEnum):
         return {
             PeriodType.MAANED: "Månedlig",
             PeriodType.TO_MAANEDER: "Annenhver måned (vanlig)",
+            PeriodType.TRE_MAANEDER: "Kvartalsvis (omvendt avgiftsplikt)",
             PeriodType.AAR: "Årlig",
         }[self]
 

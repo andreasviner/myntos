@@ -35,7 +35,9 @@ lifecycle.
 
 from __future__ import annotations
 
+import base64
 import re
+import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from typing import Literal
 
@@ -43,6 +45,7 @@ import httpx
 
 from myntos.auth.maskinporten import TokenProvider, get_token_provider
 from myntos.core.config import Settings, get_settings
+from myntos.integrations.altinn.attachments import SKATTEMELDING_ATTACHMENT_RULES
 from myntos.integrations.altinn.instances import (
     AppInstanceClient,
     DataElement,
@@ -177,6 +180,34 @@ class ValidationResult:
 
     content: bytes
     content_type: str | None
+
+
+AsyncJobState = Literal["pending", "running", "completed", "failed"]
+
+
+@dataclass(frozen=True)
+class AsyncValidationJob:
+    """Handle returned by Skatteetaten's asynchronous validation endpoint (>10 MB)."""
+
+    job_id: str
+    status: AsyncJobState = "pending"
+    poll_after_seconds: int | None = None
+
+
+@dataclass(frozen=True)
+class AsyncValidationStatus:
+    """Current state of an asynchronous validation job at Skatteetaten."""
+
+    job_id: str
+    status: AsyncJobState
+    result: ValidationResult | None = None
+    error: str | None = None
+
+
+def should_use_async(payload: bytes, *, settings: Settings | None = None) -> bool:
+    """Return True when ``payload`` exceeds Skatteetaten's sync validation limit."""
+    cfg = settings or get_settings()
+    return len(payload) > cfg.skattemelding_async_threshold_bytes
 
 
 @dataclass(frozen=True)
@@ -328,6 +359,120 @@ class SkattemeldingClient:
             content_type=response.headers.get("content-type"),
         )
 
+    async def validate_async_start(
+        self,
+        *,
+        inntektsaar: int,
+        identifier: str,
+        payload: bytes,
+        id_porten_token: str | None = None,
+    ) -> AsyncValidationJob:
+        """Start an asynchronous validation job for envelopes larger than 10 MB.
+
+        Skatteetaten refuses synchronous ``POST /valider`` requests above the
+        10 MB payload threshold and requires starting an asynchronous validation
+        job instead. Accepts job IDs from JSON (``jobbId``/``jobId``/``id``),
+        XML (``<jobbId>``/``<id>``), or the HTTP ``Location`` header.
+        """
+        path = f"/api/skattemelding/v2/valider/asynkron/{inntektsaar}/{identifier}"
+        response = await self._request(
+            "POST",
+            path,
+            content=payload,
+            content_type=VALIDATION_CONTENT_TYPE,
+            accept="application/json, application/xml",
+            id_porten_token=id_porten_token,
+        )
+        job_id = _extract_job_id(response)
+        if not job_id:
+            raise SkatteetatenError(
+                f"POST {_redact_path(path)}: async validation response missing job id"
+            )
+        retry_after = response.headers.get("retry-after")
+        poll_after = int(retry_after) if retry_after and retry_after.isdigit() else None
+        return AsyncValidationJob(job_id=job_id, status="pending", poll_after_seconds=poll_after)
+
+    async def validate_async_status(
+        self,
+        *,
+        job_id: str,
+        id_porten_token: str | None = None,
+    ) -> AsyncValidationStatus:
+        """Poll an asynchronous validation job and return its result once ready.
+
+        Skatteetaten answers 202 (or JSON status ``pending``/``running``) while
+        processing, and 200 with the standard XML validation response (or a
+        JSON envelope carrying base64 XML or a completed status) when done.
+        """
+        safe_job_id = job_id.strip()
+        if not safe_job_id or "/" in safe_job_id or ".." in safe_job_id:
+            raise SkatteetatenError("invalid async validation job id")
+        path = f"/api/skattemelding/v2/valider/asynkron/{safe_job_id}"
+        response = await self._request(
+            "GET",
+            path,
+            accept="application/xml, application/json",
+            id_porten_token=id_porten_token,
+        )
+        ctype = (response.headers.get("content-type") or "").lower()
+        if response.status_code == httpx.codes.ACCEPTED:
+            return AsyncValidationStatus(job_id=safe_job_id, status="running")
+        if "xml" in ctype or response.content.lstrip().startswith(b"<"):
+            return AsyncValidationStatus(
+                job_id=safe_job_id,
+                status="completed",
+                result=ValidationResult(
+                    content=response.content,
+                    content_type=response.headers.get("content-type"),
+                ),
+            )
+        try:
+            body = response.json()
+        except ValueError as error:
+            raise SkatteetatenError(
+                f"GET {_redact_path(path)}: unreadable async validation status"
+            ) from error
+        if not isinstance(body, dict):
+            raise SkatteetatenError(
+                f"GET {_redact_path(path)}: async validation status must be an object"
+            )
+        raw_status = (
+            str(body.get("status") or body.get("tilstand") or body.get("state") or "running")
+            .strip()
+            .lower()
+        )
+        if raw_status in {"pending", "queued", "opprettet", "mottatt"}:
+            return AsyncValidationStatus(job_id=safe_job_id, status="pending")
+        if raw_status in {"running", "in_progress", "processing", "under_behandling", "paagaar"}:
+            return AsyncValidationStatus(job_id=safe_job_id, status="running")
+        if raw_status in {"failed", "error", "feilet", "avbrutt"}:
+            err = body.get("feilmelding") or body.get("error") or body.get("message")
+            return AsyncValidationStatus(
+                job_id=safe_job_id,
+                status="failed",
+                error=str(err)[:500]
+                if isinstance(err, str) and err.strip()
+                else "validering feilet",
+            )
+        # Completed JSON payload: either embedded XML / base64 XML, or fetch /resultat.
+        xml_bytes = _extract_async_xml(body)
+        if xml_bytes is None:
+            result_resp = await self._request(
+                "GET",
+                f"{path}/resultat",
+                accept="application/xml",
+                id_porten_token=id_porten_token,
+            )
+            xml_bytes = result_resp.content
+            result_ctype = result_resp.headers.get("content-type")
+        else:
+            result_ctype = "application/xml"
+        return AsyncValidationStatus(
+            job_id=safe_job_id,
+            status="completed",
+            result=ValidationResult(content=xml_bytes, content_type=result_ctype),
+        )
+
     # --- Altinn3-API (submission) --------------------------------------------------
 
     async def create_instance(
@@ -447,9 +592,15 @@ class SkattemeldingClient:
 
         Optional, and a machine may do it: the attachments are documentation, not
         the melding. Each entry is ``(filename, content, content_type)``.
+        Enforces ``SKATTEMELDING_ATTACHMENT_RULES`` and deduplicates filenames.
         """
         await self._app.upload_attachments(
-            ref, token=altinn_token, data_type=ATTACHMENT_DATA_TYPE, files=files
+            ref,
+            token=altinn_token,
+            data_type=ATTACHMENT_DATA_TYPE,
+            files=files,
+            rules=SKATTEMELDING_ATTACHMENT_RULES,
+            deduplicate=True,
         )
 
     # --- HTTP ----------------------------------------------------------------------
@@ -514,6 +665,56 @@ class SkattemeldingClient:
                 error_code=error_code,
             )
         return response
+
+
+def _extract_job_id(response: httpx.Response) -> str | None:
+    """Extract an async validation job identifier from JSON, XML, or Location header."""
+    try:
+        body = response.json()
+    except ValueError:
+        body = None
+    if isinstance(body, dict):
+        for key in ("jobbId", "jobId", "job_id", "id", "referanse"):
+            val = body.get(key)
+            if isinstance(val, str) and val.strip():
+                return val.strip()[:128]
+    if response.content.lstrip().startswith(b"<"):
+        try:
+            root = ET.fromstring(response.content)  # noqa: S314 - Skatteetaten API response
+        except ET.ParseError:
+            root = None
+        if root is not None:
+            for elem in root.iter():
+                local = elem.tag.rsplit("}", 1)[-1].lower()
+                if (
+                    local in {"jobbid", "jobid", "id", "referanse"}
+                    and elem.text
+                    and elem.text.strip()
+                ):
+                    return elem.text.strip()[:128]
+    location = response.headers.get("location")
+    if isinstance(location, str) and location:
+        tail = location.rstrip("/").rsplit("/", 1)[-1].strip()
+        if tail:
+            return str(tail[:128])
+    return None
+
+
+def _extract_async_xml(body: dict[str, object]) -> bytes | None:
+    """Decode embedded XML (plain or base64) from a completed async job JSON payload."""
+    for key in ("resultatXml", "resultXml", "xml", "resultat"):
+        raw = body.get(key)
+        if isinstance(raw, str) and raw.strip():
+            stripped = raw.strip()
+            if stripped.startswith("<"):
+                return stripped.encode("utf-8")
+            try:
+                decoded = base64.b64decode(stripped, validate=True)
+                if decoded.lstrip().startswith(b"<"):
+                    return decoded
+            except ValueError:
+                pass
+    return None
 
 
 def build_client(settings: Settings | None = None) -> SkattemeldingClient:

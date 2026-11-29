@@ -110,10 +110,27 @@ January). The answer:
   amounts; `subtracted` true where Skatteetaten subtracts it), and `accounts`
   (the account numbers behind it). Which post an account lands on is chosen
   per account and year in the chart of accounts (myntos-kontoplan).
-- `saldi`: the fixed assets per saldo group from the register
-  (myntos-anlegg), with the year's `depreciation` and `rate_percent`, which
-  is what is sent: Skatteetaten computes the depreciation from the basis and
-  the rate.
+- `saldi`: the fixed assets per saldo group (`a` to `j`, plus `c2` for zero-emission
+  vans at 30 %) from the register (myntos-anlegg), with the year's
+  `depreciation` and `rate_percent`, which is what is sent: Skatteetaten
+  computes the depreciation from the basis and the rate.
+- `linear_assets` (`lineaertavskrevetAnleggsmiddel`) and
+  `non_depreciable_assets` (`ikkeAvskrivbartAnleggsmiddel`): fixed assets
+  outside saldo groups `a` to `j` / `c2`, emitted directly in the
+  næringsspesifikasjon and included in ENK `skjermingsgrunnlag`.
+- `fritaksmetoden` (AS only): permanent-difference summary computed from
+  eligible owned securities in
+  [myntos-verdipapirer](https://myntos.no/llms/skills/myntos-verdipapirer.md)
+  (`exempt_dividends`, `taxable_three_percent`, `exempt_realized_gain`,
+  `non_deductible_realized_loss`).
+- `formue_valuations`: registered tax-wealth valuations for the year from
+  [myntos-verdipapirer](https://myntos.no/llms/skills/myntos-verdipapirer.md).
+  When present, real estate and share tax formue values are used directly in
+  `formue` (distinct from book value) instead of omitting them.
+- `attachments`: queued PDF attachments (`skattemelding-vedlegg`) that will be
+  uploaded with the submission.
+- `async_threshold_bytes`: payload byte threshold (default 10 MB) above which
+  validation runs asynchronously via Skatteetaten's async validation job API.
 - `equity_opening`, `equity_changes`, `equity_closing`: the equity
   reconciliation. For an ENK, private withdrawals (`2055`) and injections
   (`2060`) appear as `privatkonto` and `kontantinnskudd`. Any other change
@@ -249,6 +266,34 @@ which can take a minute: the request may come back `failed` with
 and asking for the check again a minute later works. A filed
 forhåndsfastsetting shows `forhaandsfastsetting: true` and the
 `likvidasjonsvederlag` that was sent.
+
+### PDF attachments (`skattemelding-vedlegg`)
+
+Supporting PDF documents (calculations, memos, statements) can be queued per
+income year and are uploaded automatically to Altinn as `skattemelding-vedlegg`
+with sanitized, unique filenames when the skattemelding is submitted:
+
+- `GET /api/v1/companies/{company_id}/skattemelding/{year}/vedlegg`: list
+  queued PDF attachments for `year` (needs `read`).
+- `POST /api/v1/companies/{company_id}/skattemelding/{year}/vedlegg`: attach a
+  PDF via `multipart/form-data` (`file`) or copy an existing PDF bilag via
+  `bilag_attachment_id` (needs `write`; may answer 202 `approval_pending`).
+- `DELETE /api/v1/companies/{company_id}/skattemelding/{year}/vedlegg/{attachment_id}`:
+  remove a queued PDF attachment (needs `write`; may answer 202
+  `approval_pending`).
+
+### Large-payload asynchronous validation (> 10 MB)
+
+When the compiled envelope exceeds `async_threshold_bytes` (default 10 MB),
+`POST /api/v1/companies/{company_id}/skattemelding/kontroll` starts an
+asynchronous validation job with Skatteetaten and returns HTTP **202** with
+`job_id`, `status`, `payload_bytes`, and `poll_url`:
+
+- `GET /api/v1/companies/{company_id}/skattemelding/{year}/validering-jobb/{job_id}`:
+  poll the asynchronous validation job (runs with the person's ID-porten login;
+  needs `post` and waits for the person's approval like `kontroll`). Once
+  `status` is `"completed"`, `filing` holds the validated or rejected
+  `SkattemeldingFiling` ready for step 4.
 
 ### 4. After the check and the filing
 
