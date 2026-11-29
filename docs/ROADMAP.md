@@ -702,6 +702,14 @@ the work packages and what each left out are in [analyse.md](analyse.md).
 - [x] WP8: afterwards («Slett KI-analysene» owner deletion, `rydding` vocabulary
       consolidation, bounded `free`-level staleness top-up, `/drift/` KI-analyse
       aggregate metrics; 2026-11-29)
+- [x] Multi-month Cash Flow Forecast (`likviditetsprognose`, FEATURES.md #45,
+      2026-11-29): zero-migration live derivation in `domain/likviditet/` and
+      `api/v1/likviditet.py` (`GET …/likviditet` and `…/likviditet/csv`, open
+      to `KEY_READ` and `revisor`/`viewer`), `/likviditet/` page with
+      30/60/90/180-day horizon, toggles for recurring invoices / payroll / MVA,
+      overdue items separation, negative-balance warnings, SVG charts via
+      `lib/charts.ts`, 90-day dashboard tile on `/`, and skill
+      `myntos-likviditet`
 
 ## Phase L — Landbruk, an add-on for farms (pilot: Reime Gard)
 

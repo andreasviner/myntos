@@ -476,6 +476,20 @@ const questions = [
         </div>
       </div>
 
+      {/* Kompakt sammendrag av likviditetsprognosen (90 dager). Hentes parallelt
+          og ikke-blokkerende slik at resten av oversikten aldri venter på den. */}
+      <div class="card forecast-tile" id="forecast-tile" hidden>
+        <div class="forecast-tile-head">
+          <div>
+            <h2 class="card-title">Likviditetsprognose (90 dager)</h2>
+            <p class="card-hint" id="forecast-tile-detail"></p>
+          </div>
+          <a class="btn btn-ghost btn-small" href="/likviditet/">Se hele prognosen →</a>
+        </div>
+        <dl class="forecast-tile-metrics" id="forecast-tile-metrics"></dl>
+        <p class="forecast-tile-warn" id="forecast-tile-warn" hidden></p>
+      </div>
+
       {/* Neste frister: det som er over fristen først, så det som gjenstår.
           Hele listen står på /frister/, som nås herfra og ikke fra menyen av
           samme grunn som mva-meldingen. Kortet står over betalingene fordi en
@@ -630,6 +644,8 @@ const questions = [
             sammenligner med «Inn i år» bør vite hvor forskjellen kommer fra. */}
         Inntekter og kostnader måned for måned, etter regnskapet og mot året før, ser du under
         <a href="/analyse/">Analyse</a>.
+        Forventet banksaldo fremover ut fra åpne fakturaer, mva og lønn ser du under
+        <a href="/likviditet/">Likviditetsprognose</a>.
         {/* KI leser bilagene bak flere av tallene over, så hvor den kjører,
             nivåene og selskapets KI-plan hører hjemme ved dem, også for den
             som aldri åpner firmamenyen. */}
@@ -992,16 +1008,62 @@ const questions = [
   .stat-value[data-stale='true'] {
     color: var(--muted);
   }
+  .forecast-tile {
+    margin-top: 1rem;
+  }
+  .forecast-tile[data-tone='danger'] {
+    border-color: var(--danger-line);
+    background: var(--danger-bg);
+  }
+  .forecast-tile-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.75rem 1.25rem;
+  }
+  .forecast-tile-metrics {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+    gap: 0.65rem 1.25rem;
+    margin: 0.85rem 0 0;
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--border);
+  }
+  .forecast-tile-metrics :global(div) {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+  }
+  .forecast-tile-metrics :global(dt) {
+    font-size: 0.8rem;
+    color: var(--muted);
+  }
+  .forecast-tile-metrics :global(dd) {
+    margin: 0;
+    font-size: 1rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    font-family: var(--font-numeric);
+  }
+  .forecast-tile-warn {
+    margin: 0.75rem 0 0;
+    font-size: 0.86rem;
+    color: var(--negative);
+    font-weight: 600;
+  }
 </style>
 
 <script>
   import {
     ApiError,
+    getCashForecast,
     getFrister,
     getSummary,
     listCashFlow,
     listSaftImports,
     type CashFlowEntry,
+    type CashForecast,
     type Company,
     type Frister,
     type Session,
@@ -1013,6 +1075,7 @@ const questions = [
   import { el, setStatus, show } from '../lib/dom';
   import { isoDate, kroner, orgnummer } from '../lib/format';
   import { distance, nextUp } from '../lib/frister';
+  import { isNegativeAmount, summariseForecastStatus } from '../lib/likviditet';
   import { booksBehind, type BooksBehind } from '../lib/regnskap';
   import { currentImport, isWorking } from '../lib/saftimport';
   import { can, canInCompany, loadSession, setActiveCompany } from '../lib/session';
@@ -1237,6 +1300,50 @@ const questions = [
       missed > DEADLINE_LIMIT ? `Alle frister, ${missed} over fristen →` : 'Alle frister →';
   }
 
+  function renderForecastTile(forecast: CashForecast): void {
+    const tile = el<HTMLDivElement>('#forecast-tile');
+    const summary = summariseForecastStatus(forecast);
+    tile.dataset.tone = summary.tone;
+    el('#forecast-tile-detail').textContent =
+      `Fra ${isoDate(forecast.as_of)} til ${isoDate(forecast.horizon_end)}.`;
+
+    const metrics: Array<[string, string, string?]> = [
+      ['Nåværende banksaldo', kroner(forecast.opening_balance)],
+      [
+        'Forventet sluttsaldo',
+        kroner(forecast.ending_balance),
+        isNegativeAmount(forecast.ending_balance) ? 'amount-out' : 'amount-in',
+      ],
+      [
+        `Laveste saldo (${isoDate(forecast.lowest_balance_date)})`,
+        kroner(forecast.lowest_balance),
+        forecast.goes_negative ? 'amount-out' : undefined,
+      ],
+      ['Forventet inn / ut', `${kroner(forecast.total_inflows)} / ${kroner(forecast.total_outflows)}`],
+    ];
+    el('#forecast-tile-metrics').replaceChildren(
+      ...metrics.map(([label, val, cls]) => {
+        const group = document.createElement('div');
+        const dt = document.createElement('dt');
+        dt.textContent = label;
+        const dd = document.createElement('dd');
+        if (cls !== undefined) dd.className = cls;
+        dd.textContent = val;
+        group.append(dt, dd);
+        return group;
+      }),
+    );
+
+    const warn = el<HTMLParagraphElement>('#forecast-tile-warn');
+    if (forecast.warnings.length > 0) {
+      warn.textContent = forecast.warnings[0] ?? '';
+      show(warn, true);
+    } else {
+      show(warn, false);
+    }
+    show(tile, true);
+  }
+
   async function showCompany(company: Company): Promise<void> {
     // The heading, the header at the top of every page, and the id the two
     // requests below are built from: one call, one record. This is what makes
@@ -1260,6 +1367,12 @@ const questions = [
         el('#deadlines').replaceChildren();
         el('#deadlines-empty').textContent = 'Fristene kunne ikke hentes nå.';
         show(el('#deadlines-empty'), true);
+      });
+    // Likviditetsprognosen er ikke-blokkerende: ved feil forblir kortet skjult.
+    void getCashForecast(company.id, { dager: 90 })
+      .then(renderForecastTile)
+      .catch(() => {
+        show(el('#forecast-tile'), false);
       });
     const [summary, recent] = await Promise.all([
       getSummary(company.id),

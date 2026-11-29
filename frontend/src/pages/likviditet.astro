@@ -1,0 +1,834 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+---
+
+<BaseLayout
+  title="Likviditetsprognose | Myntos"
+  description="Se forventet banksaldo de neste 30 til 180 dagene ut fra ubetalte fakturaer, leverandørgjeld, faste fakturaer, mva og lønn."
+  width="wide"
+>
+  <header class="page-head">
+    <div>
+      <p class="eyebrow">Likviditetsprognose</p>
+      {/* Selskapet er overskriften: prognosen gjelder ett regnskap om gangen. */}
+      <h1 data-session-company></h1>
+      <p class="muted orgnr" id="orgnr"></p>
+    </div>
+    <div class="head-actions" id="head-actions" hidden>
+      <a class="btn btn-ghost" id="export-csv" href="#">Last ned CSV</a>
+    </div>
+  </header>
+
+  <p class="lead">
+    Prognosen regner ut forventet banksaldo direkte fra bokført bank- og kontantsaldo, ubetalte
+    kunde- og leverandørfakturaer, faste fakturaer, merverdiavgift og lønnsforpliktelser. Ingenting
+    lagres separat, så tallene er alltid i takt med regnskapet.
+  </p>
+
+  <p class="status" id="page-status" hidden></p>
+  <div class="empty" id="loading">Henter likviditetsprognose …</div>
+
+  <div id="forecast-body" hidden>
+    {/* Kontroller for horisont, kilder og oppløsning på diagrammene. */}
+    <section class="card controls-card">
+      <div class="controls-row">
+        <div class="control-group">
+          <span class="control-label">Horisont</span>
+          <div class="segmented" id="horizon-buttons" role="group" aria-label="Velg prognosehorisont">
+            <button type="button" class="seg-btn" data-days="30">30 dager</button>
+            <button type="button" class="seg-btn" data-days="60">60 dager</button>
+            <button type="button" class="seg-btn active" data-days="90">90 dager</button>
+            <button type="button" class="seg-btn" data-days="180">180 dager</button>
+          </div>
+        </div>
+
+        <div class="control-group">
+          <span class="control-label">Inkluder i prognosen</span>
+          <div class="toggle-group">
+            <label class="toggle-check">
+              <input type="checkbox" id="toggle-faste" checked />
+              <span>Faste fakturaer</span>
+            </label>
+            <label class="toggle-check">
+              <input type="checkbox" id="toggle-lonn" checked />
+              <span>Lønn, skattetrekk og AGA</span>
+            </label>
+            <label class="toggle-check">
+              <input type="checkbox" id="toggle-mva" checked />
+              <span>Merverdiavgift (MVA)</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="control-group">
+          <span class="control-label">Diagramvisning</span>
+          <div class="segmented" id="granularity-buttons" role="group" aria-label="Velg tidsoppløsning">
+            <button type="button" class="seg-btn active" data-granularity="uke">Per uke</button>
+            <button type="button" class="seg-btn" data-granularity="maned">Per måned</button>
+          </div>
+        </div>
+      </div>
+      <p class="card-hint period-meta" id="period-meta"></p>
+    </section>
+
+    {/* Varsel ved negativ forventet saldo eller forfalte poster. */}
+    <section class="card alert-banner" id="warnings-card" role="alert" hidden>
+      <h2 class="alert-title" id="warnings-title">Viktig om likviditeten</h2>
+      <ul class="alert-list" id="warnings-list"></ul>
+    </section>
+
+    {/* Nøkkeltall: åpningssaldo, forventet sluttsaldo, laveste saldo og inn/ut. */}
+    <section class="kpi-grid" id="kpi-grid" aria-label="Nøkkeltall for likviditet"></section>
+
+    {/* Interaktive SVG-diagrammer tegnet med lib/charts.ts (med tilhørende talltabell). */}
+    <section class="charts-grid" id="charts-grid" aria-label="Diagrammer for likviditetsprognose"></section>
+
+    {/* Forfalte poster før i dag vises adskilt så de ikke forvrenger åpningssaldoen. */}
+    <details class="card overdue-details" id="overdue-section" hidden>
+      <summary class="overdue-summary">
+        <span class="overdue-title" id="overdue-summary-title">Forfalte poster</span>
+        <span class="overdue-totals" id="overdue-summary-totals"></span>
+      </summary>
+      <p class="card-hint overdue-note">
+        Forfalte poster ligger før dagens dato og er holdt utenfor åpningssaldoen og tidslinjen over,
+        slik at prognosen ikke antar automatisk betaling i dag. Følg dem opp direkte under kilden.
+      </p>
+      <div class="table-scroll">
+        <table class="data events-table">
+          <thead>
+            <tr>
+              <th>Forfallsdato</th>
+              <th>Kategori</th>
+              <th>Beskrivelse</th>
+              <th class="num">Beløp</th>
+              <th>Kilde</th>
+            </tr>
+          </thead>
+          <tbody id="overdue-rows"></tbody>
+        </table>
+      </div>
+    </details>
+
+    {/* Kronologisk liste over forventede inn- og utbetalinger i prognosevinduet. */}
+    <section class="card" id="events-section">
+      <div class="section-head">
+        <div>
+          <h2 class="card-title">Forventede bevegelser</h2>
+          <p class="card-hint" id="events-hint"></p>
+        </div>
+        <label class="inline-field">
+          <span>Filtrer kategori</span>
+          <select id="category-filter">
+            <option value="alle">Alle kategorier</option>
+            <option value="kundefordring">Kundefordring</option>
+            <option value="leverandorgjeld">Leverandørgjeld</option>
+            <option value="fast_faktura">Fast faktura</option>
+            <option value="mva">MVA</option>
+            <option value="lonn">Lønn</option>
+            <option value="forskuddstrekk">Forskuddstrekk</option>
+            <option value="aga">Arbeidsgiveravgift</option>
+          </select>
+        </label>
+      </div>
+
+      <p class="empty" id="events-empty" hidden>
+        Ingen forventede inn- eller utbetalinger i denne perioden. Prognosen oppdateres automatisk
+        når du utsteder fakturaer, registrerer leverandørfakturaer, legger inn faste fakturaer,
+        bokfører mva eller registrerer ansatte under Lønn.
+      </p>
+
+      <div class="table-scroll" id="events-table-wrap" hidden>
+        <table class="data events-table">
+          <thead>
+            <tr>
+              <th>Dato</th>
+              <th>Kategori</th>
+              <th>Beskrivelse</th>
+              <th class="num">Beløp</th>
+              <th class="num" id="running-col-head">Forventet saldo</th>
+              <th>Kilde</th>
+            </tr>
+          </thead>
+          <tbody id="events-rows"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <p class="meta-note">
+      Åpningssaldoen henter bokført saldo per i dag fra bank- og kontantkontoer (1920, 1900, andre
+      19xx-kontoer og kontoer merket som bankkonto). Forskuddstrekk legges på første norske virkedag
+      etter lønningsdag (2026-reglene), arbeidsgiveravgift på 15. i oddetallsmåneder og mva på
+      lovpålagt terminfrist justert for helg og norske helligdager.
+    </p>
+  </div>
+</BaseLayout>
+
+<style>
+  .head-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+    align-items: center;
+  }
+
+  .controls-card {
+    margin-bottom: 1.15rem;
+  }
+
+  .controls-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1.25rem 2rem;
+    align-items: flex-start;
+    justify-content: space-between;
+  }
+
+  .control-group {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+  }
+
+  .control-label {
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: var(--muted);
+  }
+
+  .segmented {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+  }
+
+  .seg-btn {
+    padding: 0.35rem 0.75rem;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--fg);
+    font: inherit;
+    font-size: 0.88rem;
+    cursor: pointer;
+  }
+
+  .seg-btn:hover {
+    border-color: var(--border-strong);
+  }
+
+  .seg-btn.active {
+    background: var(--accent-soft);
+    border-color: var(--accent-line);
+    color: var(--accent);
+    font-weight: 600;
+  }
+
+  .toggle-group {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem 1.15rem;
+    align-items: center;
+    padding-top: 0.25rem;
+  }
+
+  .toggle-check {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    font-size: 0.9rem;
+    cursor: pointer;
+  }
+
+  .period-meta {
+    margin: 0.85rem 0 0;
+    padding-top: 0.7rem;
+    border-top: 1px solid var(--border);
+    font-size: 0.86rem;
+  }
+
+  .alert-banner {
+    margin-bottom: 1.15rem;
+    background: var(--gold-soft);
+    border-color: var(--border-strong);
+  }
+
+  .alert-banner[data-tone='danger'] {
+    background: var(--danger-bg);
+    border-color: var(--danger-line);
+  }
+
+  .alert-title {
+    margin: 0 0 0.45rem;
+    font-size: 1rem;
+    color: var(--fg-strong);
+  }
+
+  .alert-banner[data-tone='danger'] .alert-title {
+    color: var(--danger);
+  }
+
+  .alert-list {
+    margin: 0;
+    padding-left: 1.2rem;
+    font-size: 0.92rem;
+  }
+
+  .alert-list :global(li + li) {
+    margin-top: 0.35rem;
+  }
+
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+    gap: 0.9rem;
+    margin-bottom: 1.25rem;
+  }
+
+  .kpi-grid :global(.kpi-tile) {
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 0.95rem 1.05rem;
+    background: var(--surface);
+  }
+
+  .kpi-grid :global(.kpi-tile[data-tone='danger']) {
+    border-color: var(--danger-line);
+    background: var(--danger-bg);
+  }
+
+  .kpi-grid :global(.kpi-tile h2) {
+    margin: 0 0 0.4rem;
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--muted);
+  }
+
+  .kpi-grid :global(.kpi-main) {
+    margin: 0;
+    font-size: 1.25rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    font-family: var(--font-numeric);
+  }
+
+  .kpi-grid :global(.kpi-main.is-positive) {
+    color: var(--positive);
+  }
+
+  .kpi-grid :global(.kpi-main.is-negative) {
+    color: var(--negative);
+  }
+
+  .kpi-grid :global(.kpi-sub) {
+    margin: 0.35rem 0 0;
+    font-size: 0.84rem;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .charts-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(24rem, 100%), 1fr));
+    gap: 1.15rem;
+    margin-bottom: 1.25rem;
+  }
+
+  .charts-grid :global(.forecast-chart-card) {
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 1rem;
+    background: var(--surface);
+  }
+
+  .overdue-details {
+    margin-bottom: 1.25rem;
+    border-color: var(--border-strong);
+  }
+
+  .overdue-summary {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 0.5rem 1rem;
+    cursor: pointer;
+    font-weight: 600;
+  }
+
+  .overdue-totals {
+    font-size: 0.88rem;
+    font-weight: 500;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .overdue-note {
+    margin: 0.75rem 0 0.9rem;
+  }
+
+  .section-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 1rem;
+    margin-bottom: 0.9rem;
+  }
+
+  .inline-field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+    font-size: 0.85rem;
+  }
+
+  .events-table :global(.ev-date) {
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .events-table :global(.ev-desc) {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+  }
+
+  .events-table :global(.ev-sub) {
+    font-size: 0.82rem;
+    color: var(--muted);
+  }
+
+  .events-table :global(.cat-badge) {
+    display: inline-block;
+    padding: 0.12rem 0.55rem;
+    border-radius: var(--radius-pill);
+    font-size: 0.78rem;
+    font-weight: 600;
+    white-space: nowrap;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--fg);
+  }
+
+  .events-table :global(.cat-badge[data-tone='in']) {
+    background: var(--accent-soft);
+    border-color: var(--accent-line);
+    color: var(--accent);
+  }
+
+  .events-table :global(.cat-badge[data-tone='out']) {
+    background: var(--danger-bg);
+    border-color: var(--danger-line);
+    color: var(--negative);
+  }
+
+  .events-table :global(.cat-badge[data-tone='tax']) {
+    background: var(--gold-soft);
+    border-color: var(--border-strong);
+    color: var(--gold);
+  }
+
+  .events-table :global(.proj-tag) {
+    display: inline-block;
+    margin-left: 0.4rem;
+    padding: 0.05rem 0.4rem;
+    border-radius: var(--radius-small);
+    font-size: 0.74rem;
+    background: var(--surface-2);
+    color: var(--muted);
+    border: 1px solid var(--border);
+  }
+
+  .events-table :global(.amount-in) {
+    color: var(--positive);
+    font-weight: 600;
+  }
+
+  .events-table :global(.amount-out) {
+    color: var(--negative);
+    font-weight: 600;
+  }
+
+  .events-table :global(.source-link) {
+    white-space: nowrap;
+    font-size: 0.86rem;
+  }
+
+  .meta-note {
+    margin-top: 1.5rem;
+    color: var(--faint);
+    font-size: 0.86rem;
+  }
+</style>
+
+<script>
+  import {
+    ApiError,
+    cashForecastCsvUrl,
+    getCashForecast,
+    type CashForecast,
+    type CashForecastCategory,
+    type CashForecastEvent,
+    type Company,
+  } from '../lib/api';
+  import { renderChart } from '../lib/charts';
+  import { currentCompany, loadCompanies } from '../lib/company';
+  import { el, setStatus, show } from '../lib/dom';
+  import { isoDate, kroner, orgnummer } from '../lib/format';
+  import {
+    buildBalanceLineChart,
+    buildCashFlowBarChart,
+    categoryTone,
+    filterEventsByCategory,
+    formatOre,
+    formatSignedKroner,
+    isNegativeAmount,
+    isPositiveAmount,
+    parseOre,
+    sourceRouteLabel,
+    type ForecastGranularity,
+    type HorizonOption,
+  } from '../lib/likviditet';
+  import { loadSession, redirectToLogin, setActiveCompany } from '../lib/session';
+
+  const pageStatus = el<HTMLParagraphElement>('#page-status');
+  const loading = el<HTMLDivElement>('#loading');
+  const forecastBody = el<HTMLDivElement>('#forecast-body');
+  const exportCsv = el<HTMLAnchorElement>('#export-csv');
+  const toggleFaste = el<HTMLInputElement>('#toggle-faste');
+  const toggleLonn = el<HTMLInputElement>('#toggle-lonn');
+  const toggleMva = el<HTMLInputElement>('#toggle-mva');
+  const categoryFilter = el<HTMLSelectElement>('#category-filter');
+
+  let company: Company;
+  let currentForecast: CashForecast | null = null;
+  let selectedDays: HorizonOption = 90;
+  let selectedGranularity: ForecastGranularity = 'uke';
+  let selectedCategory: CashForecastCategory | 'alle' = 'alle';
+
+  function currentOptions() {
+    return {
+      dager: selectedDays,
+      inkluder_faste: toggleFaste.checked,
+      inkluder_lonn: toggleLonn.checked,
+      inkluder_mva: toggleMva.checked,
+    };
+  }
+
+  function syncCsvLink(): void {
+    exportCsv.href = cashForecastCsvUrl(company.id, currentOptions());
+  }
+
+  function renderWarnings(forecast: CashForecast): void {
+    const card = el<HTMLElement>('#warnings-card');
+    const list = el<HTMLUListElement>('#warnings-list');
+    const title = el<HTMLHeadingElement>('#warnings-title');
+    if (forecast.warnings.length === 0) {
+      show(card, false);
+      return;
+    }
+    card.dataset.tone = forecast.goes_negative ? 'danger' : 'warn';
+    title.textContent = forecast.goes_negative
+      ? 'Varsel: forventet banksaldo går i minus'
+      : 'Merknader til likviditeten';
+    list.replaceChildren(
+      ...forecast.warnings.map((msg) => {
+        const li = document.createElement('li');
+        li.textContent = msg;
+        return li;
+      }),
+    );
+    show(card, true);
+  }
+
+  function buildKpiTile(
+    title: string,
+    mainText: string,
+    subText: string,
+    options: { mainClass?: string; tone?: 'danger' } = {},
+  ): HTMLElement {
+    const tile = document.createElement('div');
+    tile.className = 'kpi-tile';
+    if (options.tone !== undefined) tile.dataset.tone = options.tone;
+
+    const h2 = document.createElement('h2');
+    h2.textContent = title;
+
+    const main = document.createElement('p');
+    main.className = options.mainClass ? `kpi-main ${options.mainClass}` : 'kpi-main';
+    main.textContent = mainText;
+
+    const sub = document.createElement('p');
+    sub.className = 'kpi-sub';
+    sub.textContent = subText;
+
+    tile.append(h2, main, sub);
+    return tile;
+  }
+
+  function renderKpis(forecast: CashForecast): void {
+    const grid = el('#kpi-grid');
+    const accountsNote =
+      forecast.cash_accounts.length > 0
+        ? forecast.cash_accounts
+            .map((a) => `${a.account_number}: ${kroner(a.balance)}`)
+            .join(' · ')
+        : `Per ${isoDate(forecast.as_of)}`;
+
+    const endingClass = isNegativeAmount(forecast.ending_balance)
+      ? 'is-negative'
+      : isPositiveAmount(forecast.ending_balance)
+        ? 'is-positive'
+        : '';
+
+    const lowestClass = forecast.goes_negative ? 'is-negative' : '';
+
+    grid.replaceChildren(
+      buildKpiTile('Nåværende banksaldo', kroner(forecast.opening_balance), accountsNote, {
+        mainClass: isNegativeAmount(forecast.opening_balance) ? 'is-negative' : undefined,
+      }),
+      buildKpiTile(
+        'Forventet sluttsaldo',
+        kroner(forecast.ending_balance),
+        `Per ${isoDate(forecast.horizon_end)} (netto ${formatSignedKroner(forecast.net_change)})`,
+        { mainClass: endingClass || undefined },
+      ),
+      buildKpiTile(
+        'Laveste saldo',
+        kroner(forecast.lowest_balance),
+        `Forventet ${isoDate(forecast.lowest_balance_date)}`,
+        {
+          mainClass: lowestClass || undefined,
+          tone: forecast.goes_negative ? 'danger' : undefined,
+        },
+      ),
+      buildKpiTile(
+        'Inn / ut i perioden',
+        `${formatSignedKroner(forecast.total_inflows)}`,
+        `Ut: ${kroner(forecast.total_outflows)} · ${forecast.events.length} ${forecast.events.length === 1 ? 'bevegelse' : 'bevegelser'}`,
+      ),
+    );
+  }
+
+  function renderCharts(forecast: CashForecast): void {
+    const grid = el('#charts-grid');
+    const balanceCard = document.createElement('div');
+    balanceCard.className = 'forecast-chart-card';
+    balanceCard.append(renderChart(buildBalanceLineChart(forecast, selectedGranularity)));
+
+    const flowCard = document.createElement('div');
+    flowCard.className = 'forecast-chart-card';
+    flowCard.append(renderChart(buildCashFlowBarChart(forecast, selectedGranularity)));
+
+    grid.replaceChildren(balanceCard, flowCard);
+  }
+
+  function buildEventRow(ev: CashForecastEvent, runningBalance: string | null): HTMLTableRowElement {
+    const tr = document.createElement('tr');
+
+    const dateTd = document.createElement('td');
+    dateTd.className = 'ev-date';
+    dateTd.textContent = isoDate(ev.event_date);
+
+    const catTd = document.createElement('td');
+    const badge = document.createElement('span');
+    badge.className = 'cat-badge';
+    badge.dataset.tone = categoryTone(ev.category, ev.amount);
+    badge.textContent = ev.category_label;
+    catTd.append(badge);
+
+    const descTd = document.createElement('td');
+    const descWrap = document.createElement('div');
+    descWrap.className = 'ev-desc';
+
+    const titleLine = document.createElement('span');
+    titleLine.textContent = ev.description;
+    const tag = document.createElement('span');
+    tag.className = 'proj-tag';
+    tag.textContent = ev.is_projected ? 'Beregnet' : 'Bokført';
+    titleLine.append(tag);
+    descWrap.append(titleLine);
+
+    const subParts: string[] = [];
+    if (ev.counterparty !== null && ev.counterparty !== '') subParts.push(ev.counterparty);
+    if (ev.currency_note !== null && ev.currency_note !== '') subParts.push(ev.currency_note);
+    if (subParts.length > 0) {
+      const sub = document.createElement('span');
+      sub.className = 'ev-sub';
+      sub.textContent = subParts.join(' · ');
+      descWrap.append(sub);
+    }
+    descTd.append(descWrap);
+
+    const amountTd = document.createElement('td');
+    amountTd.className = `num ${isNegativeAmount(ev.amount) ? 'amount-out' : 'amount-in'}`;
+    amountTd.textContent = formatSignedKroner(ev.amount);
+
+    const linkTd = document.createElement('td');
+    const link = document.createElement('a');
+    link.className = 'source-link';
+    link.href = ev.source_route;
+    link.textContent = `${sourceRouteLabel(ev.source_route)} →`;
+    linkTd.append(link);
+
+    if (runningBalance !== null) {
+      const balTd = document.createElement('td');
+      balTd.className = `num ${isNegativeAmount(runningBalance) ? 'amount-out' : ''}`;
+      balTd.textContent = kroner(runningBalance);
+      tr.append(dateTd, catTd, descTd, amountTd, balTd, linkTd);
+    } else {
+      tr.append(dateTd, catTd, descTd, amountTd, linkTd);
+    }
+    return tr;
+  }
+
+  function renderOverdue(forecast: CashForecast): void {
+    const section = el<HTMLDetailsElement>('#overdue-section');
+    if (forecast.overdue_items.length === 0) {
+      show(section, false);
+      return;
+    }
+
+    el('#overdue-summary-title').textContent =
+      `Forfalte poster (${forecast.overdue_items.length})`;
+
+    const parts: string[] = [];
+    if (isPositiveAmount(forecast.overdue_receivables_total)) {
+      parts.push(`Inn til gode: ${kroner(forecast.overdue_receivables_total)}`);
+    }
+    if (isPositiveAmount(forecast.overdue_payables_total)) {
+      parts.push(`Ut å betale: ${kroner(forecast.overdue_payables_total)}`);
+    }
+    el('#overdue-summary-totals').textContent = parts.join(' · ');
+
+    el('#overdue-rows').replaceChildren(
+      ...forecast.overdue_items.map((ev) => buildEventRow(ev, null)),
+    );
+    show(section, true);
+  }
+
+  function renderEvents(forecast: CashForecast): void {
+    const filtered = filterEventsByCategory(forecast.events, selectedCategory);
+    const showRunning = selectedCategory === 'alle';
+    show(el('#running-col-head'), showRunning);
+
+    el('#events-hint').textContent =
+      filtered.length === forecast.events.length
+        ? `${filtered.length} forventede ${filtered.length === 1 ? 'bevegelse' : 'bevegelser'} mellom ${isoDate(forecast.as_of)} og ${isoDate(forecast.horizon_end)}.`
+        : `Viser ${filtered.length} av ${forecast.events.length} bevegelser for valgt kategori.`;
+
+    show(el('#events-empty'), filtered.length === 0);
+    show(el('#events-table-wrap'), filtered.length > 0);
+
+    let runningOre = parseOre(forecast.opening_balance);
+    el('#events-rows').replaceChildren(
+      ...filtered.map((ev) => {
+        if (showRunning) {
+          runningOre += parseOre(ev.amount);
+          return buildEventRow(ev, formatOre(runningOre));
+        }
+        return buildEventRow(ev, null);
+      }),
+    );
+  }
+
+  function renderForecast(forecast: CashForecast): void {
+    currentForecast = forecast;
+    el('#period-meta').textContent =
+      `Periode: ${isoDate(forecast.as_of)} til ${isoDate(forecast.horizon_end)} (${forecast.horizon_days} dager).`;
+    syncCsvLink();
+    renderWarnings(forecast);
+    renderKpis(forecast);
+    renderCharts(forecast);
+    renderOverdue(forecast);
+    renderEvents(forecast);
+    show(el('#head-actions'), true);
+    show(forecastBody, true);
+  }
+
+  async function refreshForecast(): Promise<void> {
+    setStatus(pageStatus, '');
+    try {
+      const forecast = await getCashForecast(company.id, currentOptions());
+      renderForecast(forecast);
+    } catch (error: unknown) {
+      setStatus(
+        pageStatus,
+        error instanceof ApiError
+          ? error.message
+          : 'Vi fikk ikke beregnet likviditetsprognosen akkurat nå.',
+      );
+    }
+  }
+
+  // Horisontknapper (30 / 60 / 90 / 180 dager)
+  for (const btn of document.querySelectorAll<HTMLButtonElement>('#horizon-buttons [data-days]')) {
+    btn.addEventListener('click', () => {
+      const days = Number(btn.dataset.days) as HorizonOption;
+      if (days === selectedDays) return;
+      selectedDays = days;
+      for (const other of document.querySelectorAll<HTMLButtonElement>(
+        '#horizon-buttons [data-days]',
+      )) {
+        other.classList.toggle('active', Number(other.dataset.days) === selectedDays);
+      }
+      void refreshForecast();
+    });
+  }
+
+  // Avkrysningsbokser for kilder
+  for (const box of [toggleFaste, toggleLonn, toggleMva]) {
+    box.addEventListener('change', () => {
+      void refreshForecast();
+    });
+  }
+
+  // Tidsoppløsning for diagrammer (uke / måned)
+  for (const btn of document.querySelectorAll<HTMLButtonElement>(
+    '#granularity-buttons [data-granularity]',
+  )) {
+    btn.addEventListener('click', () => {
+      const gran = btn.dataset.granularity as ForecastGranularity;
+      if (gran === selectedGranularity) return;
+      selectedGranularity = gran;
+      for (const other of document.querySelectorAll<HTMLButtonElement>(
+        '#granularity-buttons [data-granularity]',
+      )) {
+        other.classList.toggle('active', other.dataset.granularity === selectedGranularity);
+      }
+      if (currentForecast !== null) renderCharts(currentForecast);
+    });
+  }
+
+  categoryFilter.addEventListener('change', () => {
+    selectedCategory = categoryFilter.value as CashForecastCategory | 'alle';
+    if (currentForecast !== null) renderEvents(currentForecast);
+  });
+
+  void loadSession().then(async (session) => {
+    if (session === null) {
+      redirectToLogin();
+      return;
+    }
+    try {
+      const companies = await loadCompanies();
+      const found = currentCompany(companies);
+      if (found === undefined) {
+        loading.hidden = true;
+        setStatus(pageStatus, 'Du må sette opp et selskap før du kan se likviditetsprognosen.');
+        return;
+      }
+      company = found;
+      setActiveCompany(company);
+      el('#orgnr').textContent = orgnummer(company.orgnr);
+      await refreshForecast();
+    } catch (error: unknown) {
+      setStatus(
+        pageStatus,
+        error instanceof ApiError ? error.message : 'Vi fikk ikke lastet siden.',
+      );
+    } finally {
+      loading.hidden = true;
+    }
+  });
+</script>

@@ -70,6 +70,7 @@ search this folder for the old label.
 | `myntos-bilag` | Every posted voucher, from every journal; one account's movements with its balance |
 | `myntos-regnskap` | The accounts for every year: resultatregnskap and balanse, side by side |
 | `myntos-budsjett` | Annual and monthly budgets per account or NS 4102 group, seeding from prior year (+/- %), live budget vs. actual variance and charts, PDF/CSV export |
+| `myntos-likviditet` | Live multi-month cash flow forecast (likviditetsprognose) from bank balances, open customer/supplier invoices, recurring templates, MVA and payroll, plus Excel CSV export |
 | `myntos-analyse` | Income, costs and result before tax for any period, against a year earlier, as figures, sentences and charts |
 | `myntos-faktura` | Sales invoices, full and partial credit notes, line and document discounts, English PDFs, company logo, recurring invoice templates, and sending as EHF over Peppol |
 | `myntos-produkter` | Reusable product and service catalogue (produktregister) with net price, cost price, unit, VAT code and sales account |
@@ -235,7 +236,7 @@ features in the order a person does.
 | `payments` | `/kontantstrom/` | `myntos-kontantstrom` |
 | `travel` | `/reise/` | `myntos-reise` |
 | `vouchers` | `/bilag/` | `myntos-bilag` |
-| `reports` | `/regnskap/`, `/budsjett/` | `myntos-regnskap`, `myntos-budsjett` |
+| `reports` | `/regnskap/`, `/budsjett/`, `/likviditet/` | `myntos-regnskap`, `myntos-budsjett`, `myntos-likviditet` |
 | `analysis` | `/analyse/` | `myntos-analyse` |
 | `invoices` | `/faktura/`, `/produkter/`, `/tilbud/`, `/timer/`, `/innkommende/`, `/leverandorfaktura/`, `/attestering/` | `myntos-faktura`, `myntos-produkter`, `myntos-tilbud`, `myntos-timer`, `myntos-innkommende-efaktura`, `myntos-leverandorfaktura`, `myntos-attestering` |
 | `customers-and-suppliers` | `/parter/` | `myntos-parter` |

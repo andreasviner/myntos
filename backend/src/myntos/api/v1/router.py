@@ -33,6 +33,7 @@ from myntos.api.v1 import (
     landbruk,
     landbruk_arsoppgjor,
     leverandorfaktura,
+    likviditet,
     lonn,
     manuelt_bilag,
     meldinger,
@@ -102,6 +103,7 @@ api_router.include_router(saft_vedlegg.router)
 api_router.include_router(bilag.router)
 api_router.include_router(regnskap.router)
 api_router.include_router(budsjett.router)
+api_router.include_router(likviditet.router)
 api_router.include_router(analyse.router)
 api_router.include_router(account.router)
 api_router.include_router(bank.router)

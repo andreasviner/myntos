@@ -11172,3 +11172,102 @@ export const getCompanyKontohjelp = (
   request<KontohjelpResponse>(
     `/api/v1/companies/${companyId}/kontohjelp${buildKontohjelpQuery(params)}`,
   );
+
+// --- Cash flow forecast (likviditetsprognose, Tier 3 #45) -------------------
+
+export type CashForecastCategory =
+  | 'kundefordring'
+  | 'leverandorgjeld'
+  | 'fast_faktura'
+  | 'mva'
+  | 'lonn'
+  | 'forskuddstrekk'
+  | 'aga';
+
+export interface CashAccountBalance {
+  account_number: string;
+  description: string;
+  balance: string;
+}
+
+export interface CashForecastEvent {
+  event_date: string;
+  category: CashForecastCategory;
+  category_label: string;
+  description: string;
+  counterparty: string | null;
+  reference: string | null;
+  amount: string;
+  is_projected: boolean;
+  is_overdue: boolean;
+  source_route: string;
+  source_id: number | null;
+  currency_note: string | null;
+}
+
+export interface CashForecastPoint {
+  period: string;
+  label: string;
+  start_date: string;
+  end_date: string;
+  opening_balance: string;
+  inflows: string;
+  outflows: string;
+  net_change: string;
+  closing_balance: string;
+  event_count: number;
+}
+
+export interface CashForecast {
+  company_id: number;
+  as_of: string;
+  horizon_days: number;
+  horizon_end: string;
+  include_recurring: boolean;
+  include_payroll: boolean;
+  include_mva: boolean;
+  opening_balance: string;
+  ending_balance: string;
+  lowest_balance: string;
+  lowest_balance_date: string;
+  goes_negative: boolean;
+  total_inflows: string;
+  total_outflows: string;
+  net_change: string;
+  overdue_receivables_total: string;
+  overdue_payables_total: string;
+  cash_accounts: CashAccountBalance[];
+  weekly_points: CashForecastPoint[];
+  monthly_points: CashForecastPoint[];
+  events: CashForecastEvent[];
+  overdue_items: CashForecastEvent[];
+  warnings: string[];
+}
+
+export interface CashForecastOptions {
+  dager?: number;
+  inkluder_faste?: boolean;
+  inkluder_lonn?: boolean;
+  inkluder_mva?: boolean;
+}
+
+const cashForecastQuery = (options?: CashForecastOptions): string =>
+  queryString({
+    dager: options?.dager !== undefined ? String(options.dager) : undefined,
+    inkluder_faste: options?.inkluder_faste,
+    inkluder_lonn: options?.inkluder_lonn,
+    inkluder_mva: options?.inkluder_mva,
+  });
+
+/** Live deterministic cash flow forecast (likviditetsprognose). */
+export const getCashForecast = (
+  companyId: number,
+  options?: CashForecastOptions,
+): Promise<CashForecast> =>
+  request<CashForecast>(
+    `/api/v1/companies/${companyId}/likviditet${cashForecastQuery(options)}`,
+  );
+
+/** Download URL for the Norwegian Excel CSV cash flow forecast. */
+export const cashForecastCsvUrl = (companyId: number, options?: CashForecastOptions): string =>
+  `${API_BASE_URL}/api/v1/companies/${companyId}/likviditet/csv${cashForecastQuery(options)}`;
