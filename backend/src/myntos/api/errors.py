@@ -384,6 +384,28 @@ from myntos.domain.tilbud.errors import (
     QuoteNotFoundError,
     TilbudError,
 )
+from myntos.domain.timer.errors import (
+    DuplicateProjectCodeError,
+    EntryAlreadyInvoicedError,
+    ExpenseAlreadyInvoicedError,
+    InvalidTimerDataError,
+    NothingToInvoiceError,
+    ProjectCustomerRequiredError,
+    ProjectInactiveError,
+    ProjectInUseError,
+    ProjectNotFoundError,
+    RebillExpenseNotFoundError,
+    TimeEntryNotFoundError,
+    TimerError,
+)
+from myntos.domain.webhooks.errors import (
+    InvalidWebhookDataError,
+    InvalidWebhookEventsError,
+    InvalidWebhookUrlError,
+    WebhookError,
+    WebhookNotAvailableError,
+    WebhookNotFoundError,
+)
 from myntos.integrations.brreg import (
     BrregError,
     RegisterUnavailableError,
@@ -429,6 +451,8 @@ HandledError = (
     | OperatorError
     | ServerErrorLogError
     | KiError
+    | TimerError
+    | WebhookError
 )
 
 _STATUS_BY_ERROR: dict[type[Exception], int] = {
@@ -920,6 +944,24 @@ _STATUS_BY_ERROR: dict[type[Exception], int] = {
     AarsregnskapConfirmationRequiredError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     AarsregnskapSubmissionNotAvailableError: status.HTTP_503_SERVICE_UNAVAILABLE,
     AarsregnskapRemoteError: status.HTTP_502_BAD_GATEWAY,
+    # --- Timer, prosjekter og viderefakturering ---
+    ProjectNotFoundError: status.HTTP_404_NOT_FOUND,
+    TimeEntryNotFoundError: status.HTTP_404_NOT_FOUND,
+    RebillExpenseNotFoundError: status.HTTP_404_NOT_FOUND,
+    DuplicateProjectCodeError: status.HTTP_409_CONFLICT,
+    ProjectInUseError: status.HTTP_409_CONFLICT,
+    ProjectInactiveError: status.HTTP_409_CONFLICT,
+    EntryAlreadyInvoicedError: status.HTTP_409_CONFLICT,
+    ExpenseAlreadyInvoicedError: status.HTTP_409_CONFLICT,
+    NothingToInvoiceError: status.HTTP_409_CONFLICT,
+    ProjectCustomerRequiredError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    InvalidTimerDataError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    # --- Utgående webhooks ---
+    WebhookNotFoundError: status.HTTP_404_NOT_FOUND,
+    WebhookNotAvailableError: status.HTTP_503_SERVICE_UNAVAILABLE,
+    InvalidWebhookUrlError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    InvalidWebhookEventsError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    InvalidWebhookDataError: status.HTTP_422_UNPROCESSABLE_CONTENT,
 }
 
 _CAMEL_BOUNDARY = re.compile(r"(?<!^)(?=[A-Z])")

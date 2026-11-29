@@ -76,6 +76,8 @@ from myntos.domain.server_errors import (
     models as server_error_models,  # noqa: F401  (registers tables)
 )
 from myntos.domain.server_errors.recorder import RECORDER
+from myntos.domain.timer import models as timer_models  # noqa: F401  (registers tables)
+from myntos.domain.webhooks import models as webhooks_models  # noqa: F401  (registers tables)
 from myntos.integrations import brreg, loynd, norgesbank, peppol_smp
 from myntos.main import create_app
 from myntos.saft import models as saft_models  # noqa: F401  (registers tables)
@@ -143,6 +145,7 @@ def test_settings() -> Iterator[None]:
         "IDPORTEN_SCOPES",
         "GOVERNMENT_TOKEN_KEY",
         "TOTP_ENCRYPTION_KEY",
+        "WEBHOOK_ENCRYPTION_KEY",
         "MASKINPORTEN_CLIENT_ID",
         "MASKINPORTEN_JWK_PATH",
         "MASKINPORTEN_JWK",

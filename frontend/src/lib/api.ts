@@ -9770,3 +9770,357 @@ export const uploadTravelClaimReceipt = (
     body: form,
   });
 };
+
+// --- Time tracking, projects and re-invoicing (timer og prosjekter) ----------------
+
+export interface TimeProjectSummary {
+  total_hours: string;
+  billable_hours: string;
+  unbilled_hours: string;
+  billed_hours: string;
+  unbilled_hours_amount: string;
+  unbilled_expenses_total: string;
+  unbilled_amount: string;
+  budget_hours_remaining: string | null;
+  unbilled_entry_count: number;
+  unbilled_expense_count: number;
+}
+
+export interface TimeProject {
+  id: number;
+  company_id: number;
+  code: string;
+  name: string;
+  party_id: number | null;
+  party_name: string | null;
+  dimension_value_id: number | null;
+  dimension_label: string | null;
+  default_hourly_rate: string;
+  default_tax_code: string;
+  budget_hours: string | null;
+  active: boolean;
+  created_at: string;
+  summary: TimeProjectSummary;
+}
+
+export interface CreateTimeProjectPayload {
+  code?: string | null;
+  name: string;
+  party_id?: number | null;
+  dimension_value_id?: number | null;
+  default_hourly_rate?: string;
+  default_tax_code?: string | null;
+  budget_hours?: string | null;
+  active?: boolean;
+}
+
+export interface UpdateTimeProjectPayload {
+  code?: string;
+  name?: string;
+  party_id?: number | null;
+  dimension_value_id?: number | null;
+  default_hourly_rate?: string;
+  default_tax_code?: string;
+  budget_hours?: string | null;
+  active?: boolean;
+}
+
+export interface TimeEntry {
+  id: number;
+  company_id: number;
+  project_id: number;
+  project_code: string;
+  project_name: string;
+  user_id: number | null;
+  user_name: string | null;
+  worked_on: string;
+  hours: string;
+  hourly_rate: string;
+  amount: string;
+  billable: boolean;
+  activity: string;
+  description: string;
+  invoiced_document_id: number | null;
+  invoiced_at: string | null;
+  created_at: string;
+}
+
+export interface CreateTimeEntryPayload {
+  project_id: number;
+  worked_on: string;
+  hours: string;
+  hourly_rate?: string | null;
+  billable?: boolean;
+  activity: string;
+  description?: string;
+}
+
+export interface UpdateTimeEntryPayload {
+  worked_on?: string;
+  hours?: string;
+  hourly_rate?: string;
+  billable?: boolean;
+  activity?: string;
+  description?: string;
+}
+
+export interface RebillExpense {
+  id: number;
+  company_id: number;
+  project_id: number;
+  project_code: string;
+  project_name: string;
+  transaction_pk: number | null;
+  description: string;
+  cost_amount: string;
+  markup_percent: string;
+  billable_amount: string;
+  tax_code: string;
+  invoiced_document_id: number | null;
+  invoiced_at: string | null;
+  created_at: string;
+}
+
+export interface CreateRebillExpensePayload {
+  project_id: number;
+  transaction_pk?: number | null;
+  description: string;
+  cost_amount: string;
+  markup_percent?: string;
+  tax_code?: string | null;
+}
+
+export type TimeInvoiceGroupBy = 'aktivitet' | 'linje';
+
+export interface InvoiceProjectPayload {
+  group_by?: TimeInvoiceGroupBy;
+  entry_ids?: number[] | null;
+  expense_ids?: number[] | null;
+  include_expenses?: boolean;
+  party_id?: number | null;
+  delivery_date?: string | null;
+  due_date?: string | null;
+  note?: string | null;
+}
+
+export interface InvoiceProjectResult {
+  company_id: number;
+  document_id: number;
+  status: string;
+  buyer_name: string;
+  project_id: number;
+  project_code: string;
+  project_name: string;
+  billed_entry_count: number;
+  billed_hours: string;
+  billed_expense_count: number;
+  net_total: string;
+  vat_total: string;
+  gross_total: string;
+  line_count: number;
+}
+
+export const listTimeProjects = (
+  companyId: number,
+  options?: { activeOnly?: boolean },
+): Promise<TimeProject[]> => {
+  const query = options?.activeOnly ? '?active_only=true' : '';
+  return request<TimeProject[]>(`/api/v1/companies/${companyId}/timer/prosjekter${query}`);
+};
+
+export const getTimeProjectOverview = (
+  companyId: number,
+  projectId: number,
+): Promise<TimeProject> =>
+  request<TimeProject>(`/api/v1/companies/${companyId}/timer/prosjekter/${projectId}/oversikt`);
+
+export const createTimeProject = (
+  companyId: number,
+  payload: CreateTimeProjectPayload,
+): Promise<TimeProject> =>
+  json<TimeProject>(`/api/v1/companies/${companyId}/timer/prosjekter`, 'POST', payload);
+
+export const updateTimeProject = (
+  companyId: number,
+  projectId: number,
+  payload: UpdateTimeProjectPayload,
+): Promise<TimeProject> =>
+  json<TimeProject>(
+    `/api/v1/companies/${companyId}/timer/prosjekter/${projectId}`,
+    'PATCH',
+    payload,
+  );
+
+export const deleteTimeProject = (companyId: number, projectId: number): Promise<void> =>
+  request<void>(`/api/v1/companies/${companyId}/timer/prosjekter/${projectId}`, {
+    method: 'DELETE',
+  });
+
+export const billTimeProject = (
+  companyId: number,
+  projectId: number,
+  payload: InvoiceProjectPayload = {},
+): Promise<InvoiceProjectResult> =>
+  json<InvoiceProjectResult>(
+    `/api/v1/companies/${companyId}/timer/prosjekter/${projectId}/fakturer`,
+    'POST',
+    payload,
+  );
+
+export const listTimeEntries = (
+  companyId: number,
+  options?: { projectId?: number; unbilledOnly?: boolean; billableOnly?: boolean },
+): Promise<TimeEntry[]> => {
+  const params = new URLSearchParams();
+  if (options?.projectId !== undefined) params.set('project_id', String(options.projectId));
+  if (options?.unbilledOnly) params.set('ufakturert_only', 'true');
+  if (options?.billableOnly) params.set('billable_only', 'true');
+  const suffix = params.toString() ? `?${params.toString()}` : '';
+  return request<TimeEntry[]>(`/api/v1/companies/${companyId}/timer/registreringer${suffix}`);
+};
+
+export const createTimeEntry = (
+  companyId: number,
+  payload: CreateTimeEntryPayload,
+): Promise<TimeEntry> =>
+  json<TimeEntry>(`/api/v1/companies/${companyId}/timer/registreringer`, 'POST', payload);
+
+export const updateTimeEntry = (
+  companyId: number,
+  entryId: number,
+  payload: UpdateTimeEntryPayload,
+): Promise<TimeEntry> =>
+  json<TimeEntry>(`/api/v1/companies/${companyId}/timer/registreringer/${entryId}`, 'PATCH', payload);
+
+export const deleteTimeEntry = (companyId: number, entryId: number): Promise<void> =>
+  request<void>(`/api/v1/companies/${companyId}/timer/registreringer/${entryId}`, {
+    method: 'DELETE',
+  });
+
+export const listRebillExpenses = (
+  companyId: number,
+  options?: { projectId?: number; unbilledOnly?: boolean },
+): Promise<RebillExpense[]> => {
+  const params = new URLSearchParams();
+  if (options?.projectId !== undefined) params.set('project_id', String(options.projectId));
+  if (options?.unbilledOnly) params.set('ufakturert_only', 'true');
+  const suffix = params.toString() ? `?${params.toString()}` : '';
+  return request<RebillExpense[]>(`/api/v1/companies/${companyId}/timer/viderefakturering${suffix}`);
+};
+
+export const createRebillExpense = (
+  companyId: number,
+  payload: CreateRebillExpensePayload,
+): Promise<RebillExpense> =>
+  json<RebillExpense>(`/api/v1/companies/${companyId}/timer/viderefakturering`, 'POST', payload);
+
+export const deleteRebillExpense = (companyId: number, expenseId: number): Promise<void> =>
+  request<void>(`/api/v1/companies/${companyId}/timer/viderefakturering/${expenseId}`, {
+    method: 'DELETE',
+  });
+
+// --- Outbound webhooks -------------------------------------------------------------
+
+export type WebhookEventType =
+  | 'faktura.utstedt'
+  | 'faktura.betalt'
+  | 'bilag.bokfort'
+  | 'innkommende.mottatt'
+  | 'periodelas.endret';
+
+export type WebhookDeliveryStatus = 'queued' | 'delivered' | 'failed';
+
+export interface WebhookEndpoint {
+  id: number;
+  company_id: number;
+  name: string;
+  url: string;
+  events: WebhookEventType[];
+  secret_prefix: string;
+  active: boolean;
+  created_at: string;
+  rotated_at: string | null;
+  last_delivery_status: WebhookDeliveryStatus | null;
+  last_delivery_at: string | null;
+}
+
+export interface WebhookEndpointWithSecret {
+  company_id: number;
+  endpoint: WebhookEndpoint;
+  /** Shown once on create or secret rotation; never returned again. */
+  signing_secret: string;
+}
+
+export interface CreateWebhookPayload {
+  name: string;
+  url: string;
+  events: WebhookEventType[];
+  active?: boolean;
+}
+
+export interface UpdateWebhookPayload {
+  name?: string;
+  url?: string;
+  events?: WebhookEventType[];
+  active?: boolean;
+}
+
+export interface WebhookDelivery {
+  id: number;
+  company_id: number;
+  endpoint_id: number;
+  event_type: string;
+  event_id: string;
+  payload_json: string;
+  status: WebhookDeliveryStatus;
+  http_status: number | null;
+  attempts: number;
+  error_code: string | null;
+  created_at: string;
+  delivered_at: string | null;
+}
+
+export const listWebhooks = (companyId: number): Promise<WebhookEndpoint[]> =>
+  request<WebhookEndpoint[]>(`/api/v1/companies/${companyId}/webhooks`);
+
+export const createWebhook = (
+  companyId: number,
+  payload: CreateWebhookPayload,
+): Promise<WebhookEndpointWithSecret> =>
+  json<WebhookEndpointWithSecret>(`/api/v1/companies/${companyId}/webhooks`, 'POST', payload);
+
+export const updateWebhook = (
+  companyId: number,
+  webhookId: number,
+  payload: UpdateWebhookPayload,
+): Promise<WebhookEndpoint> =>
+  json<WebhookEndpoint>(`/api/v1/companies/${companyId}/webhooks/${webhookId}`, 'PATCH', payload);
+
+export const deleteWebhook = (companyId: number, webhookId: number): Promise<void> =>
+  request<void>(`/api/v1/companies/${companyId}/webhooks/${webhookId}`, { method: 'DELETE' });
+
+export const rotateWebhookSecret = (
+  companyId: number,
+  webhookId: number,
+): Promise<WebhookEndpointWithSecret> =>
+  request<WebhookEndpointWithSecret>(
+    `/api/v1/companies/${companyId}/webhooks/${webhookId}/roter`,
+    { method: 'POST' },
+  );
+
+export const sendWebhookTest = (
+  companyId: number,
+  webhookId: number,
+): Promise<WebhookDelivery> =>
+  request<WebhookDelivery>(`/api/v1/companies/${companyId}/webhooks/${webhookId}/test`, {
+    method: 'POST',
+  });
+
+export const listWebhookDeliveries = (
+  companyId: number,
+  webhookId: number,
+  limit = 50,
+): Promise<WebhookDelivery[]> =>
+  request<WebhookDelivery[]>(
+    `/api/v1/companies/${companyId}/webhooks/${webhookId}/leveringer?limit=${limit}`,
+  );

@@ -39,6 +39,8 @@ from myntos.domain.produkter import models as _produkter_models  # noqa: F401
 from myntos.domain.reise import models as _reise_models  # noqa: F401
 from myntos.domain.server_errors import models as _server_error_models  # noqa: F401
 from myntos.domain.tilbud import models as _tilbud_models  # noqa: F401
+from myntos.domain.timer import models as _timer_models  # noqa: F401
+from myntos.domain.webhooks import models as _webhooks_models  # noqa: F401
 from myntos.saft import models as _saft_models  # noqa: F401
 from myntos.skattemelding import models as _skattemelding_models  # noqa: F401
 

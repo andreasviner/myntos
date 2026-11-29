@@ -55,6 +55,8 @@ from myntos.api.v1 import (
     sletting,
     systembruker,
     tilbud,
+    timer,
+    webhooks,
 )
 
 api_router = APIRouter()
@@ -71,6 +73,7 @@ api_router.include_router(cashflow.router)
 api_router.include_router(faktura.router)
 api_router.include_router(produkter.router)
 api_router.include_router(tilbud.router)
+api_router.include_router(timer.router)
 api_router.include_router(purring.router)
 api_router.include_router(leverandorfaktura.router)
 api_router.include_router(peppol.router)
@@ -108,6 +111,7 @@ api_router.include_router(landbruk_arsoppgjor.router)
 api_router.include_router(mva_justering.router)
 api_router.include_router(agent.router)
 api_router.include_router(integration_keys.router)
+api_router.include_router(webhooks.router)
 api_router.include_router(approvals.router)
 api_router.include_router(feedback.router)
 api_router.include_router(operator.router)

@@ -34,6 +34,8 @@ is its code.
 | | Who locked or unlocked a monthly accounting period (`period_lock.locked_by_user_id`, `period_lock.unlocked_by_user_id`, and `period_lock_event.user_id`): part of the company's bookkeeping control and audit trail (`erasure.has_books` checks `period_lock_event`, and `erasure.is_named_by_records` keeps a tombstone so the event log stays answerable) |
 | | Revocable iCal deadline feed credential (`company_calendar_feed`, SHA-256 token hash only; `created_by_user_id` is `SET NULL` and does not trigger a tombstone). Deleted immediately on `closure.close_company` so closed books stop serving public `.ics` links; cascades on company purge |
 | | Annual and monthly budgets (`budget`, `budget_line`, `budget.created_by_user_id` `SET NULL`), quotes and order confirmations (`quote`, `quote_line`, `quote.created_by_user_id` `SET NULL`, detached on erasure), and ENK farm tax cards (`farm_tax_card`, `updated_by_user_id` `SET NULL`): mutable planning, pre-sale commercial offers, and draft tax-return inputs that post no ledger vouchers, so none of them triggers a user tombstone (`erasure.py` does not keep a tombstone for them; posted vouchers and filings keep their own actor). All cascade from `company` at retention purge |
+| | Time tracking, projects and rebill outlays (`time_project`, `time_entry`, `project_rebill_expense`) with `time_project.created_by_user_id`, `time_entry.user_id`, and `project_rebill_expense.created_by_user_id` all `ON DELETE SET NULL`: detached explicitly in `erasure.py` without triggering a user tombstone (once billed, the resulting `sales_document` carries its own statutory record). All three cascade from `company` at retention purge |
+| | Outbound webhook endpoints and delivery history (`webhook_endpoint`, `webhook_delivery`): `webhook_endpoint.created_by_user_id` is `ON DELETE SET NULL` and detached in `erasure.py` without triggering a tombstone. Signing secrets are Fernet-encrypted (`WEBHOOK_ENCRYPTION_KEY`), payloads hold only non-PII event metadata (IDs and event type), active endpoints are disabled immediately on `closure.close_company`, and both tables cascade from `company` at purge |
 | | The written reason beside a manual voucher or its reversal (`voucher_explanation`), which has no actor column: the voucher's own author is its author, so it names nobody the voucher does not |
 | | Who chose an account's næringsspesifikasjon post (`account_grouping.chosen_by_user_id`) |
 | | Who chose what the company shares with Myntos (`data_sharing_choice.chosen_by_user_id`), when they chose to share something: Myntos keeps what it was given on that choice and must be able to say who made it. The company's choice stands; it is the company's, not the person's ([data-sharing.md](data-sharing.md)) |
@@ -123,6 +125,19 @@ The name of the agent's software (`last_used_client`, the first word of the
 User-Agent it sent) is what the Tilgang page shows so a person can tell their
 own agent from somebody else's. Coarse on screen like the session list, and
 cleared on erasure, since only the person could ask what it was.
+
+## Outbound webhooks and the EEA rule
+
+Outbound webhooks (`/webhooks/`, `domain/webhooks/`) follow the same boundary
+as agent keys: Myntos itself runs in Norway and the EEA and sends only minimal,
+non-PII event metadata (`event_id`, `event_type`, `company_id`, `occurred_at`,
+`resource_type`, `resource_id`), never customer names, voucher prose, or
+attachments. Because the company itself chooses and configures the public HTTPS
+receiver URL, that receiver may sit outside the EEA; the company is responsible
+for the endpoint it connects, and `/webhooks/` states this explicitly. Webhook
+endpoints are managed exclusively by human owners and administrators
+(`organization:manage`) and are completely closed to all AI agent keys and
+integration keys so no compromised key can register an external receiver.
 
 ## Feedback is nobody's
 
@@ -216,7 +231,8 @@ deleted at 00:30 on 1 January, a company has entered something in the new year.
   and `/companies` leaves it out;
 - every membership but the owners' is deleted, pending invitations go, every
   key stops (`company_closed`) with its tokens, waiting approvals lose their
-  files, `agent_access_enabled` is switched off, and any active
+  files, `agent_access_enabled` is switched off, active `webhook_endpoint` rows
+  are deactivated so closed books stop emitting notifications, and any active
   `company_calendar_feed` row is deleted so the public `.ics` URL returns 404;
 - what the company shares with Myntos goes back to `none`, logged with who
   deleted it, and opening the books again does not bring the old level back

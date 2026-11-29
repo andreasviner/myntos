@@ -91,6 +91,18 @@ class Settings(BaseSettings):
     # the challenge is retired (wrong guesses also count toward account lockout).
     totp_challenge_max_attempts: int = 5
 
+    # --- Outbound webhooks (Phase 7 / docs/FEATURES.md #54) ---
+    # Fernet key (urlsafe base64, 32 bytes) used to encrypt per-endpoint HMAC
+    # signing secrets at rest in ``webhook_endpoint.secret_encrypted``. Falls
+    # back to ``TOTP_ENCRYPTION_KEY`` and then ``GOVERNMENT_TOKEN_KEY``; when
+    # none is set, creating or signing webhooks fails closed (503) rather than
+    # storing plaintext signing secrets.
+    webhook_encryption_key: str = ""
+    webhook_timeout_seconds: float = 10.0
+    # Test-only override to allow non-HTTPS/loopback URLs in isolated test runs.
+    # Never enabled in production.
+    webhook_allow_insecure_urls: bool = False
+
     # --- Keys for agents and integrations (docs/agents-and-api.md) ---
     # What a person copies off the Tilgang page and pastes into a conversation
     # with their agent. It is good for one exchange and nothing else, and the

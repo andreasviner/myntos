@@ -157,6 +157,11 @@ _DELETE_KI_DATA = (
     "Permanently deletes every stored KI analysis row for a company (summaries, tags, reports, "
     "dismissals and runs): an irreversible owner action on the Analyse page, never for agent keys."
 )
+_OUTBOUND_WEBHOOKS = (
+    "Managing outbound webhook endpoints, rotating HMAC signing secrets, testing URLs, and reading "
+    "delivery logs controls where company events leave Myntos: an admin security boundary, never "
+    "open to agent or integration keys (rule 5)."
+)
 
 # Routes no key may ever call, so no skill teaches them, each with its reason.
 # Every route is here or declares a key scope (myntos.api.deps.KEY_READ and its
@@ -215,6 +220,13 @@ _NOT_FOR_AGENTS: dict[str, str] = {
     "GET /api/v1/companies/{company_id}/integrasjonsnokler": _ACCESS,
     "POST /api/v1/companies/{company_id}/integrasjonsnokler": _ACCESS,
     "DELETE /api/v1/companies/{company_id}/integrasjonsnokler/{key_id}": _ACCESS,
+    "GET /api/v1/companies/{company_id}/webhooks": _OUTBOUND_WEBHOOKS,
+    "POST /api/v1/companies/{company_id}/webhooks": _OUTBOUND_WEBHOOKS,
+    "PATCH /api/v1/companies/{company_id}/webhooks/{webhook_id}": _OUTBOUND_WEBHOOKS,
+    "DELETE /api/v1/companies/{company_id}/webhooks/{webhook_id}": _OUTBOUND_WEBHOOKS,
+    "POST /api/v1/companies/{company_id}/webhooks/{webhook_id}/roter": _OUTBOUND_WEBHOOKS,
+    "POST /api/v1/companies/{company_id}/webhooks/{webhook_id}/test": _OUTBOUND_WEBHOOKS,
+    "GET /api/v1/companies/{company_id}/webhooks/{webhook_id}/leveringer": _OUTBOUND_WEBHOOKS,
     "GET /api/v1/companies/{company_id}/members": _ACCESS,
     "PATCH /api/v1/companies/{company_id}/members/{user_id}": _ACCESS,
     "DELETE /api/v1/companies/{company_id}/members/{user_id}": _ACCESS,

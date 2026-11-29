@@ -104,6 +104,8 @@ from myntos.domain.peppol.models import PeppolIncomingDocument
 from myntos.domain.periodisering.models import AccrualSchedule
 from myntos.domain.reise.models import TravelClaim
 from myntos.domain.tilbud.models import Quote
+from myntos.domain.timer.models import Project, ProjectRebillExpense, TimeEntry
+from myntos.domain.webhooks.models import WebhookEndpoint
 from myntos.skattemelding.models import SkattemeldingFiling
 
 # The address a tombstone is left with. ``.invalid`` is reserved (RFC 2606), so
@@ -438,8 +440,9 @@ async def erase_account(db: AsyncSession, user: User) -> ErasurePlan:
         .values(content=None)
     )
 
-    # Recurring invoice templates, commercial quotes, and bank rules are not
-    # statutory history: detach creator attribution on erasure (including for
+    # Recurring invoice templates, commercial quotes, bank rules, time tracking
+    # records, and webhook endpoints are operational configuration rather than
+    # statutory history: detach user attribution on erasure (including for
     # tombstones where ON DELETE SET NULL would not run).
     await db.execute(
         update(RecurringInvoice)
@@ -452,6 +455,26 @@ async def erase_account(db: AsyncSession, user: User) -> ErasurePlan:
     await db.execute(
         update(BankRule)
         .where(BankRule.created_by_user_id == user_id)
+        .values(created_by_user_id=None)
+    )
+    await db.execute(
+        update(Project)
+        .where(Project.created_by_user_id == user_id)
+        .values(created_by_user_id=None)
+    )
+    await db.execute(
+        update(TimeEntry)
+        .where(TimeEntry.user_id == user_id)
+        .values(user_id=None)
+    )
+    await db.execute(
+        update(ProjectRebillExpense)
+        .where(ProjectRebillExpense.created_by_user_id == user_id)
+        .values(created_by_user_id=None)
+    )
+    await db.execute(
+        update(WebhookEndpoint)
+        .where(WebhookEndpoint.created_by_user_id == user_id)
         .values(created_by_user_id=None)
     )
 

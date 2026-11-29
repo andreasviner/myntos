@@ -2048,6 +2048,36 @@ ordered to store in Norway after a compliance breach.
   passwords as Argon2id hashes, session, invitation, confirmation and reset
   tokens, agent keys and their tokens, and the operator key, as SHA-256
   digests of 256-bit random values.
+- **Outbound webhooks (`domain/webhooks/`, `api/v1/webhooks.py`, `/webhooks/`):**
+  company-scoped event subscriptions (`faktura.utstedt`, `faktura.betalt`,
+  `bilag.bokfort`, `innkommende.mottatt`, `periodelas.endret`) with
+  Fernet-encrypted `whsec_...` signing secrets (`WEBHOOK_ENCRYPTION_KEY`, with
+  fallback to `TOTP_ENCRYPTION_KEY` / `GOVERNMENT_TOKEN_KEY`; fail-closed 503
+  if none is configured; raw secret shown once on create or rotation). Every
+  HTTP `POST` signs `"{timestamp}.{body}"` with HMAC-SHA256 in
+  `X-Myntos-Signature: sha256=<hex>` alongside `X-Myntos-Event`,
+  `X-Myntos-Delivery` and `X-Myntos-Timestamp`. A strict SSRF guard
+  (`domain/webhooks/ssrf.py`) requires public HTTPS URLs, rejects credentials
+  in URLs, loopback, RFC 1918, CGNAT, link-local (`169.254.0.0/16`), IPv6 ULA
+  and local host suffixes both at save time and via DNS resolution before
+  delivery, and disables HTTP redirects (`follow_redirects=False`). Payloads
+  contain strictly non-PII event metadata (IDs and event type, never book
+  prose), and all webhook management routes require `organization:manage` and
+  are closed to every AI agent key and integration key. Just like agent keys,
+  the company chooses and is responsible for its own receiver URL (which may
+  lie outside the EEA).
+- **Time tracking, projects and re-invoicing (`domain/timer/`,
+  `api/v1/timer.py`, `/timer/`):** company-scoped projects (`time_project`,
+  optionally linked to a customer `party` and an analytical `dimension_value`),
+  decimal hour entries (`time_entry`), and billable outlays with markup
+  (`project_rebill_expense`). One-click billing
+  (`POST …/timer/prosjekter/{project_id}/fakturer`) aggregates unbilled hours
+  (grouped by activity + rate or per line) and outlays, delegates draft
+  creation to `faktura_service.create_draft(...)` without touching
+  `domain/faktura/`, and atomically stamps `invoiced_document_id` with a
+  conditional `WHERE invoiced_document_id IS NULL` update to prevent
+  double-billing; deleting an unissued draft on `/faktura/` cascades `SET NULL`
+  and unlocks the entries cleanly.
 - **Errors:** what fails is logged to the journal in full, next to uvicorn's
   access line with the client's address, so only somebody on the machine reads
   it. Each failure is also kept in the database without its data (the types,

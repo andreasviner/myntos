@@ -1,0 +1,958 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+---
+
+<BaseLayout
+  title="Utgående webhooks | Myntos"
+  description="Konfigurer signerte HTTPS-webhooks for hendelser i regnskapet, send test-hendelser og følg leveringsloggen."
+  width="wide"
+>
+  <header class="page-head">
+    <div>
+      <p class="eyebrow" id="company-name">Utgående webhooks</p>
+      <h1>Utgående webhooks</h1>
+    </div>
+    <div class="head-actions">
+      <a class="btn btn-ghost" href="/organisasjon/#selskap">Innstillinger for selskapet</a>
+    </div>
+  </header>
+
+  <p class="lead">
+    Få automatiske, signerte HTTPS-varsler til dine egne systemer når viktige hendelser skjer i
+    regnskapet. Webhooks administreres kun av selskapets eier eller administrator, og kan ikke
+    opprettes via API-nøkler.
+  </p>
+
+  <p class="status" id="page-status" hidden></p>
+  <div class="empty" id="loading">Henter …</div>
+
+  <div class="card" id="no-access" hidden>
+    <h2 class="card-title">Krever administrator- eller eierrolle</h2>
+    <p class="card-hint">
+      Du trenger rollen Administrator eller Eier i selskapet for å se eller konfigurere utgående
+      webhooks.
+    </p>
+  </div>
+
+  <div id="content" hidden>
+    <div class="card privacy-note">
+      <h2 class="card-title">Sikkerhet og personvern</h2>
+      <p class="card-hint">
+        Hendelsene inneholder bare hendelses-ID, hendelsestype, selskaps-ID, tidspunkt og
+        ressurs-ID, aldri personopplysninger, kundenavn, bilagstekster eller vedlegg. Selskapet
+        velger selv mottakeradressen (som kan ligge utenfor EØS), og kun offentlige HTTPS-adresser
+        godtas.
+      </p>
+    </div>
+
+    <div class="card secret-box" id="secret-box" hidden>
+      <div class="secret-head">
+        <h2 class="card-title" id="secret-box-title">Ny signeringshemmelighet</h2>
+        <div class="secret-actions">
+          <button class="btn btn-primary btn-small" type="button" id="copy-secret-btn">
+            Kopier hemmelighet
+          </button>
+          <button class="btn btn-ghost btn-small" type="button" id="hide-secret-btn">
+            Skjul hemmelighet
+          </button>
+        </div>
+      </div>
+      <p class="card-hint">
+        Lagre denne hemmeligheten i mottakersystemet nå. Den vises bare denne gangen og kan ikke
+        hentes frem senere. Trenger du en ny, kan du rotere hemmeligheten på endepunktet.
+      </p>
+      <pre class="secret-code"><code id="secret-value"></code></pre>
+      <p class="status" id="copy-status" hidden></p>
+      <p class="card-hint verify-hint">
+        Verifiser <code>X-Myntos-Signature</code> som <code>sha256=&lt;hex&gt;</code> beregnet med
+        HMAC-SHA256 over strengen <code>&lt;X-Myntos-Timestamp&gt;.&lt;rå JSON-kropp&gt;</code>.
+        Headerne <code>X-Myntos-Event</code> og <code>X-Myntos-Delivery</code> oppgir hendelsestype
+        og unik leverings-ID.
+      </p>
+    </div>
+
+    <div class="split">
+      <div class="card form-card">
+        <h2 class="card-title" id="form-title">Nytt webhook-endepunkt</h2>
+        <p class="status" id="form-status" hidden></p>
+        <form id="webhook-form">
+          <label class="field">
+            <span>Navn</span>
+            <input
+              type="text"
+              name="name"
+              required
+              maxlength="120"
+              placeholder="F.eks. Økonomi-integrasjon eller Slack-varsler"
+            />
+          </label>
+
+          <label class="field">
+            <span>Mottaker-URL (HTTPS)</span>
+            <input
+              type="url"
+              name="url"
+              required
+              maxlength="500"
+              placeholder="https://eksempel.no/webhooks/myntos"
+            />
+            <span class="field-hint">
+              Kun offentlige HTTPS-adresser tillates. Lokale og private nettverksadresser avvises.
+            </span>
+          </label>
+
+          <fieldset class="events-fieldset">
+            <legend>Hendelser</legend>
+            <div class="events-list" id="events-group"></div>
+          </fieldset>
+
+          <label class="check-field" id="active-row" hidden>
+            <input type="checkbox" name="active" checked />
+            <span>Aktivt endepunkt</span>
+          </label>
+
+          <div class="form-actions">
+            <button class="btn btn-primary" type="submit" id="webhook-submit">
+              Lagre endepunkt
+            </button>
+            <button class="btn btn-ghost" type="button" id="webhook-cancel" hidden>Avbryt</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="right-col">
+        <div class="card">
+          <h2 class="card-title">Registrerte endepunkter</h2>
+          <div class="endpoints-list" id="endpoints-list"></div>
+          <p class="empty" id="endpoints-empty" hidden>
+            Ingen webhook-endepunkter registrert ennå. Opprett et i skjemaet til venstre.
+          </p>
+        </div>
+
+        <div class="card deliveries-card" id="deliveries-card" hidden>
+          <div class="deliveries-head">
+            <h2 class="card-title" id="deliveries-title">Leveringslogg</h2>
+            <div class="deliveries-actions">
+              <button class="btn btn-ghost btn-small" type="button" id="deliveries-refresh">
+                Oppdater
+              </button>
+              <button class="btn btn-ghost btn-small" type="button" id="deliveries-close">
+                Lukk
+              </button>
+            </div>
+          </div>
+
+          <div class="table-scroll">
+            <table class="data" id="deliveries-table">
+              <thead>
+                <tr>
+                  <th>Tidspunkt</th>
+                  <th>Hendelse</th>
+                  <th>Status</th>
+                  <th>Resultat</th>
+                  <th class="num">Forsøk</th>
+                  <th>Nyttelast</th>
+                </tr>
+              </thead>
+              <tbody id="deliveries-body"></tbody>
+            </table>
+          </div>
+          <p class="empty" id="deliveries-empty" hidden>
+            Ingen leveringer registrert for dette endepunktet ennå. Trykk «Send test-hendelse» for å
+            teste mottakeren.
+          </p>
+        </div>
+      </div>
+    </div>
+  </div>
+</BaseLayout>
+
+<style>
+  .page-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-bottom: 1rem;
+  }
+  .page-head h1 {
+    margin: 0;
+    font-size: clamp(1.6rem, 1.2rem + 1.6vw, 2.2rem);
+  }
+  .head-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.6rem;
+  }
+  .eyebrow {
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: var(--muted);
+    margin: 0 0 0.4rem;
+  }
+  .privacy-note {
+    margin: 1.25rem 0;
+    background: var(--surface-2);
+  }
+  .secret-box {
+    margin: 1.25rem 0;
+    border-color: var(--accent-line);
+    background: var(--accent-soft);
+  }
+  .secret-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    margin-bottom: 0.5rem;
+  }
+  .secret-head .card-title {
+    margin: 0;
+  }
+  .secret-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+  .secret-code {
+    margin: 0.75rem 0;
+    padding: 0.75rem 1rem;
+    border-radius: var(--radius-small);
+    border: 1px solid var(--border-strong);
+    background: var(--surface);
+    overflow-x: auto;
+    font-family: var(--font-numeric);
+    font-size: 0.92rem;
+    user-select: all;
+  }
+  .verify-hint {
+    margin-top: 0.75rem;
+  }
+  .split {
+    display: grid;
+    gap: 1.5rem;
+    align-items: start;
+    grid-template-columns: minmax(19rem, 25rem) minmax(0, 1fr);
+    margin-top: 1.5rem;
+  }
+  @media (max-width: 64rem) {
+    .split {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  .right-col {
+    display: flex;
+    flex-direction: column;
+    gap: 1.5rem;
+  }
+  .events-fieldset {
+    border: 0;
+    padding: 0;
+    margin: 1rem 0;
+  }
+  .events-fieldset legend {
+    font-weight: 600;
+    font-size: 0.9rem;
+    margin-bottom: 0.5rem;
+  }
+  .events-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+  }
+  .check-field {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin: 0.75rem 0 1rem;
+    font-size: 0.92rem;
+    cursor: pointer;
+  }
+  .form-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+    margin-top: 1rem;
+  }
+  .deliveries-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    margin-bottom: 0.75rem;
+  }
+  .deliveries-head .card-title {
+    margin: 0;
+  }
+  .deliveries-actions {
+    display: flex;
+    gap: 0.5rem;
+  }
+  .num {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Elementer bygget i skriptet må styles via :global under en fast beholder. */
+  #events-group :global(.event-option) {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.55rem;
+    padding: 0.55rem 0.65rem;
+    border-radius: var(--radius-small);
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    cursor: pointer;
+  }
+  #events-group :global(.event-option input) {
+    margin-top: 0.2rem;
+  }
+  #events-group :global(.event-label) {
+    display: block;
+    font-weight: 600;
+    font-size: 0.9rem;
+    color: var(--fg-strong);
+  }
+  #events-group :global(.event-desc) {
+    display: block;
+    font-size: 0.82rem;
+    color: var(--muted);
+  }
+  #endpoints-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.85rem;
+  }
+  #endpoints-list :global(.ep-card) {
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+    padding: 1rem;
+    border-radius: var(--radius-small);
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+  }
+  #endpoints-list :global(.ep-card.ep-inactive) {
+    opacity: 0.72;
+  }
+  #endpoints-list :global(.ep-head) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+  }
+  #endpoints-list :global(.ep-name) {
+    margin: 0;
+    font-size: 1rem;
+    color: var(--fg-strong);
+  }
+  #endpoints-list :global(.ep-badges) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+  }
+  #endpoints-list :global(.ep-url) {
+    font-family: var(--font-numeric);
+    font-size: 0.84rem;
+    word-break: break-all;
+    color: var(--fg);
+  }
+  #endpoints-list :global(.ep-meta) {
+    margin: 0;
+    font-size: 0.82rem;
+    color: var(--muted);
+  }
+  #endpoints-list :global(.ep-events) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+  }
+  #endpoints-list :global(.ep-tag) {
+    font-size: 0.78rem;
+    padding: 0.15rem 0.5rem;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--fg);
+  }
+  #endpoints-list :global(.ep-actions) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.65rem;
+    padding-top: 0.5rem;
+    border-top: 1px solid var(--border);
+  }
+  #endpoints-list :global(.badge-ok),
+  #deliveries-table :global(.badge-ok) {
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  #endpoints-list :global(.badge-err),
+  #deliveries-table :global(.badge-err) {
+    background: var(--danger-bg);
+    color: var(--danger-fg);
+  }
+  #endpoints-list :global(.badge-muted),
+  #deliveries-table :global(.badge-muted) {
+    background: var(--surface-3);
+    color: var(--muted);
+  }
+  #deliveries-table :global(.payload-pre) {
+    margin: 0.4rem 0 0;
+    padding: 0.5rem;
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+    font-size: 0.78rem;
+    max-width: 24rem;
+    overflow-x: auto;
+  }
+</style>
+
+<script>
+  import {
+    ApiError,
+    createWebhook,
+    deleteWebhook,
+    listWebhookDeliveries,
+    listWebhooks,
+    rotateWebhookSecret,
+    sendWebhookTest,
+    updateWebhook,
+    type Company,
+    type WebhookDelivery,
+    type WebhookEndpoint,
+    type WebhookEventType,
+  } from '../lib/api';
+  import { currentCompany, loadCompanies } from '../lib/company';
+  import { el, setStatus, show } from '../lib/dom';
+  import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
+  import {
+    WEBHOOK_EVENT_OPTIONS,
+    deliveryErrorLabel,
+    deliveryStatusPresentation,
+    validateWebhookUrlClient,
+    webhookEventLabel,
+  } from '../lib/webhooks';
+
+  const pageStatus = el<HTMLParagraphElement>('#page-status');
+  const form = el<HTMLFormElement>('#webhook-form');
+  const formTitle = el<HTMLHeadingElement>('#form-title');
+  const formStatus = el<HTMLParagraphElement>('#form-status');
+  const eventsGroup = el<HTMLDivElement>('#events-group');
+  const activeRow = el<HTMLLabelElement>('#active-row');
+  const submitBtn = el<HTMLButtonElement>('#webhook-submit');
+  const cancelBtn = el<HTMLButtonElement>('#webhook-cancel');
+
+  const secretBox = el<HTMLDivElement>('#secret-box');
+  const secretBoxTitle = el<HTMLHeadingElement>('#secret-box-title');
+  const secretValueEl = el<HTMLElement>('#secret-value');
+  const copySecretBtn = el<HTMLButtonElement>('#copy-secret-btn');
+  const hideSecretBtn = el<HTMLButtonElement>('#hide-secret-btn');
+  const copyStatus = el<HTMLParagraphElement>('#copy-status');
+
+  const endpointsList = el<HTMLDivElement>('#endpoints-list');
+  const endpointsEmpty = el<HTMLParagraphElement>('#endpoints-empty');
+
+  const deliveriesCard = el<HTMLDivElement>('#deliveries-card');
+  const deliveriesTitle = el<HTMLHeadingElement>('#deliveries-title');
+  const deliveriesBody = el<HTMLTableSectionElement>('#deliveries-body');
+  const deliveriesEmpty = el<HTMLParagraphElement>('#deliveries-empty');
+  const deliveriesRefreshBtn = el<HTMLButtonElement>('#deliveries-refresh');
+  const deliveriesCloseBtn = el<HTMLButtonElement>('#deliveries-close');
+
+  const TIMESTAMP_FMT = new Intl.DateTimeFormat('nb-NO', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+
+  let company: Company;
+  let endpoints: WebhookEndpoint[] = [];
+  let editingId: number | null = null;
+  let selectedEndpointId: number | null = null;
+  let revealedSecret = '';
+
+  function mayManage(): boolean {
+    return canInCompany(company, 'organization:manage');
+  }
+
+  function formatTimestamp(iso: string): string {
+    const parsed = new Date(iso);
+    return Number.isNaN(parsed.getTime()) ? iso : TIMESTAMP_FMT.format(parsed);
+  }
+
+  function formControl(name: string): HTMLInputElement {
+    const item = form.elements.namedItem(name);
+    if (item instanceof HTMLInputElement) return item;
+    throw new Error(`Mangler felt ${name}`);
+  }
+
+  function renderEventCheckboxes(): void {
+    eventsGroup.replaceChildren();
+    for (const option of WEBHOOK_EVENT_OPTIONS) {
+      const label = document.createElement('label');
+      label.className = 'event-option';
+
+      const input = document.createElement('input');
+      input.type = 'checkbox';
+      input.name = 'events';
+      input.value = option.value;
+
+      const textWrap = document.createElement('span');
+      const title = document.createElement('span');
+      title.className = 'event-label';
+      title.textContent = option.label;
+      const desc = document.createElement('span');
+      desc.className = 'event-desc';
+      desc.textContent = option.description;
+      textWrap.append(title, desc);
+
+      label.append(input, textWrap);
+      eventsGroup.append(label);
+    }
+  }
+
+  function selectedEvents(): WebhookEventType[] {
+    const boxes = eventsGroup.querySelectorAll<HTMLInputElement>('input[name="events"]:checked');
+    return Array.from(boxes, (box) => box.value as WebhookEventType);
+  }
+
+  function setSelectedEvents(values: readonly string[]): void {
+    const wanted = new Set(values);
+    const boxes = eventsGroup.querySelectorAll<HTMLInputElement>('input[name="events"]');
+    for (const box of boxes) {
+      box.checked = wanted.has(box.value);
+    }
+  }
+
+  function revealSecret(title: string, secret: string): void {
+    revealedSecret = secret;
+    secretBoxTitle.textContent = title;
+    secretValueEl.textContent = secret;
+    setStatus(copyStatus, '');
+    show(secretBox, true);
+    secretBox.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+
+  function clearSecret(): void {
+    revealedSecret = '';
+    secretValueEl.textContent = '';
+    setStatus(copyStatus, '');
+    show(secretBox, false);
+  }
+
+  function resetForm(): void {
+    editingId = null;
+    form.reset();
+    formTitle.textContent = 'Nytt webhook-endepunkt';
+    submitBtn.textContent = 'Lagre endepunkt';
+    cancelBtn.hidden = true;
+    activeRow.hidden = true;
+    setSelectedEvents(['faktura.utstedt']);
+    setStatus(formStatus, '');
+  }
+
+  function startEdit(endpoint: WebhookEndpoint): void {
+    editingId = endpoint.id;
+    formTitle.textContent = `Rediger ${endpoint.name}`;
+    submitBtn.textContent = 'Oppdater endepunkt';
+    cancelBtn.hidden = false;
+    activeRow.hidden = false;
+    formControl('name').value = endpoint.name;
+    formControl('url').value = endpoint.url;
+    formControl('active').checked = endpoint.active;
+    setSelectedEvents(endpoint.events);
+    setStatus(formStatus, '');
+    form.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+
+  function renderEndpoints(): void {
+    endpointsList.replaceChildren();
+
+    for (const ep of endpoints) {
+      const card = document.createElement('article');
+      card.className = ep.active ? 'ep-card' : 'ep-card ep-inactive';
+
+      const head = document.createElement('div');
+      head.className = 'ep-head';
+
+      const name = document.createElement('h3');
+      name.className = 'ep-name';
+      name.textContent = ep.name;
+
+      const badges = document.createElement('div');
+      badges.className = 'ep-badges';
+
+      const activeBadge = document.createElement('span');
+      activeBadge.className = ep.active ? 'badge badge-ok' : 'badge badge-muted';
+      activeBadge.textContent = ep.active ? 'Aktiv' : 'Pauset';
+
+      const deliveryPres = deliveryStatusPresentation(ep.last_delivery_status);
+      const deliveryBadge = document.createElement('span');
+      deliveryBadge.className =
+        deliveryPres.tone === 'ok'
+          ? 'badge badge-ok'
+          : deliveryPres.tone === 'err'
+            ? 'badge badge-err'
+            : 'badge badge-muted';
+      deliveryBadge.textContent = `Siste: ${deliveryPres.label}`;
+
+      badges.append(activeBadge, deliveryBadge);
+      head.append(name, badges);
+
+      const urlEl = document.createElement('div');
+      urlEl.className = 'ep-url';
+      urlEl.textContent = ep.url;
+
+      const meta = document.createElement('p');
+      meta.className = 'ep-meta';
+      const rotatedInfo = ep.rotated_at ? ` · Rotert ${formatTimestamp(ep.rotated_at)}` : '';
+      meta.textContent = `Signering: ${ep.secret_prefix}…${rotatedInfo}`;
+
+      const eventsWrap = document.createElement('div');
+      eventsWrap.className = 'ep-events';
+      for (const evt of ep.events) {
+        const tag = document.createElement('span');
+        tag.className = 'ep-tag';
+        tag.textContent = webhookEventLabel(evt);
+        eventsWrap.append(tag);
+      }
+
+      const actions = document.createElement('div');
+      actions.className = 'ep-actions';
+
+      const testBtn = document.createElement('button');
+      testBtn.type = 'button';
+      testBtn.className = 'btn btn-ghost btn-small';
+      testBtn.textContent = 'Send test-hendelse';
+      testBtn.addEventListener('click', () => {
+        void handleTest(ep, testBtn);
+      });
+
+      const logBtn = document.createElement('button');
+      logBtn.type = 'button';
+      logBtn.className = 'btn-link';
+      logBtn.textContent = 'Leveringslogg';
+      logBtn.addEventListener('click', () => {
+        void openDeliveries(ep);
+      });
+
+      const rotateBtn = document.createElement('button');
+      rotateBtn.type = 'button';
+      rotateBtn.className = 'btn-link';
+      rotateBtn.textContent = 'Roter hemmelighet';
+      rotateBtn.addEventListener('click', () => {
+        void handleRotate(ep);
+      });
+
+      const editBtn = document.createElement('button');
+      editBtn.type = 'button';
+      editBtn.className = 'btn-link';
+      editBtn.textContent = 'Rediger';
+      editBtn.addEventListener('click', () => startEdit(ep));
+
+      const toggleBtn = document.createElement('button');
+      toggleBtn.type = 'button';
+      toggleBtn.className = 'btn-link';
+      toggleBtn.textContent = ep.active ? 'Paus' : 'Aktiver';
+      toggleBtn.addEventListener('click', () => {
+        void handleToggleActive(ep);
+      });
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'btn-link';
+      delBtn.textContent = 'Slett';
+      delBtn.addEventListener('click', () => {
+        void handleDelete(ep);
+      });
+
+      actions.append(testBtn, logBtn, rotateBtn, editBtn, toggleBtn, delBtn);
+      card.append(head, urlEl, meta, eventsWrap, actions);
+      endpointsList.append(card);
+    }
+
+    show(endpointsEmpty, endpoints.length === 0);
+  }
+
+  function renderDeliveries(deliveries: readonly WebhookDelivery[]): void {
+    deliveriesBody.replaceChildren();
+    for (const deliv of deliveries) {
+      const row = document.createElement('tr');
+
+      const timeCell = document.createElement('td');
+      timeCell.textContent = formatTimestamp(deliv.created_at);
+
+      const eventCell = document.createElement('td');
+      eventCell.textContent = webhookEventLabel(deliv.event_type);
+
+      const statusCell = document.createElement('td');
+      const pres = deliveryStatusPresentation(deliv.status);
+      const badge = document.createElement('span');
+      badge.className =
+        pres.tone === 'ok'
+          ? 'badge badge-ok'
+          : pres.tone === 'err'
+            ? 'badge badge-err'
+            : 'badge badge-muted';
+      badge.textContent = pres.label;
+      statusCell.append(badge);
+
+      const resultCell = document.createElement('td');
+      resultCell.textContent = deliveryErrorLabel(deliv.error_code, deliv.http_status);
+
+      const attemptsCell = document.createElement('td');
+      attemptsCell.className = 'num';
+      attemptsCell.textContent = String(deliv.attempts);
+
+      const payloadCell = document.createElement('td');
+      const details = document.createElement('details');
+      const summary = document.createElement('summary');
+      summary.textContent = 'Vis JSON';
+      const pre = document.createElement('pre');
+      pre.className = 'payload-pre';
+      try {
+        pre.textContent = JSON.stringify(JSON.parse(deliv.payload_json), null, 2);
+      } catch {
+        pre.textContent = deliv.payload_json;
+      }
+      details.append(summary, pre);
+      payloadCell.append(details);
+
+      row.append(timeCell, eventCell, statusCell, resultCell, attemptsCell, payloadCell);
+      deliveriesBody.append(row);
+    }
+    show(deliveriesEmpty, deliveries.length === 0);
+  }
+
+  async function openDeliveries(ep: WebhookEndpoint): Promise<void> {
+    selectedEndpointId = ep.id;
+    deliveriesTitle.textContent = `Leveringslogg for ${ep.name}`;
+    show(deliveriesCard, true);
+    try {
+      const deliveries = await listWebhookDeliveries(company.id, ep.id);
+      renderDeliveries(deliveries);
+    } catch (error: unknown) {
+      setStatus(
+        pageStatus,
+        error instanceof ApiError ? error.message : 'Kunne ikke hente leveringsloggen.',
+      );
+    }
+  }
+
+  async function refreshEndpoints(): Promise<void> {
+    endpoints = await listWebhooks(company.id);
+    renderEndpoints();
+    if (selectedEndpointId !== null) {
+      const stillExists = endpoints.find((e) => e.id === selectedEndpointId);
+      if (stillExists) {
+        await openDeliveries(stillExists);
+      } else {
+        selectedEndpointId = null;
+        show(deliveriesCard, false);
+      }
+    }
+  }
+
+  async function handleTest(ep: WebhookEndpoint, button: HTMLButtonElement): Promise<void> {
+    setStatus(pageStatus, '');
+    button.disabled = true;
+    try {
+      const delivery = await sendWebhookTest(company.id, ep.id);
+      const outcome =
+        delivery.status === 'delivered'
+          ? `Test-hendelse levert til ${ep.name} (HTTP ${delivery.http_status ?? 200}).`
+          : `Test-hendelse mot ${ep.name} feilet: ${deliveryErrorLabel(delivery.error_code, delivery.http_status)}.`;
+      setStatus(pageStatus, outcome, delivery.status === 'delivered' ? 'ok' : 'error');
+      selectedEndpointId = ep.id;
+      await refreshEndpoints();
+    } catch (error: unknown) {
+      setStatus(
+        pageStatus,
+        error instanceof ApiError ? error.message : 'Kunne ikke sende test-hendelse.',
+      );
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  async function handleRotate(ep: WebhookEndpoint): Promise<void> {
+    if (
+      !window.confirm(
+        `Rotere signeringshemmeligheten for «${ep.name}»? Den gamle hemmeligheten slutter å virke umiddelbart.`,
+      )
+    ) {
+      return;
+    }
+    setStatus(pageStatus, '');
+    try {
+      const rotated = await rotateWebhookSecret(company.id, ep.id);
+      revealSecret(`Ny signeringshemmelighet for ${rotated.endpoint.name}`, rotated.signing_secret);
+      await refreshEndpoints();
+    } catch (error: unknown) {
+      setStatus(
+        pageStatus,
+        error instanceof ApiError ? error.message : 'Kunne ikke rotere hemmeligheten.',
+      );
+    }
+  }
+
+  async function handleToggleActive(ep: WebhookEndpoint): Promise<void> {
+    setStatus(pageStatus, '');
+    try {
+      await updateWebhook(company.id, ep.id, { active: !ep.active });
+      await refreshEndpoints();
+    } catch (error: unknown) {
+      setStatus(
+        pageStatus,
+        error instanceof ApiError ? error.message : 'Kunne ikke oppdatere endepunktet.',
+      );
+    }
+  }
+
+  async function handleDelete(ep: WebhookEndpoint): Promise<void> {
+    if (!window.confirm(`Slette webhook-endepunktet «${ep.name}» og leveringsloggen?`)) return;
+    setStatus(pageStatus, '');
+    try {
+      await deleteWebhook(company.id, ep.id);
+      if (editingId === ep.id) resetForm();
+      if (selectedEndpointId === ep.id) {
+        selectedEndpointId = null;
+        show(deliveriesCard, false);
+      }
+      await refreshEndpoints();
+    } catch (error: unknown) {
+      setStatus(
+        pageStatus,
+        error instanceof ApiError ? error.message : 'Kunne ikke slette endepunktet.',
+      );
+    }
+  }
+
+  copySecretBtn.addEventListener('click', () => {
+    if (!revealedSecret) return;
+    void navigator.clipboard
+      .writeText(revealedSecret)
+      .then(() => {
+        setStatus(copyStatus, 'Signeringshemmeligheten er kopiert til utklippstavlen.', 'ok');
+      })
+      .catch(() => {
+        setStatus(copyStatus, 'Kunne ikke kopiere automatisk. Merk teksten og kopier manuelt.');
+      });
+  });
+
+  hideSecretBtn.addEventListener('click', clearSecret);
+  cancelBtn.addEventListener('click', resetForm);
+  deliveriesCloseBtn.addEventListener('click', () => {
+    selectedEndpointId = null;
+    show(deliveriesCard, false);
+  });
+  deliveriesRefreshBtn.addEventListener('click', () => {
+    const ep = endpoints.find((item) => item.id === selectedEndpointId);
+    if (ep) void openDeliveries(ep);
+  });
+
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    setStatus(formStatus, '');
+    const name = formControl('name').value.trim();
+    const url = formControl('url').value.trim();
+    const urlError = validateWebhookUrlClient(url);
+    if (urlError !== null) {
+      setStatus(formStatus, urlError);
+      return;
+    }
+    const events = selectedEvents();
+    if (events.length === 0) {
+      setStatus(formStatus, 'Velg minst en hendelse som endepunktet skal motta.');
+      return;
+    }
+
+    submitBtn.disabled = true;
+    if (editingId === null) {
+      void createWebhook(company.id, { name, url, events })
+        .then(async (created) => {
+          resetForm();
+          revealSecret(
+            `Signeringshemmelighet for ${created.endpoint.name}`,
+            created.signing_secret,
+          );
+          setStatus(formStatus, `Opprettet endepunktet «${created.endpoint.name}».`, 'ok');
+          await refreshEndpoints();
+        })
+        .catch((error: unknown) => {
+          setStatus(
+            formStatus,
+            error instanceof ApiError ? error.message : 'Kunne ikke opprette endepunktet.',
+          );
+        })
+        .finally(() => {
+          submitBtn.disabled = false;
+        });
+    } else {
+      const active = formControl('active').checked;
+      void updateWebhook(company.id, editingId, { name, url, events, active })
+        .then(async (saved) => {
+          resetForm();
+          setStatus(formStatus, `Oppdaterte endepunktet «${saved.name}».`, 'ok');
+          await refreshEndpoints();
+        })
+        .catch((error: unknown) => {
+          setStatus(
+            formStatus,
+            error instanceof ApiError ? error.message : 'Kunne ikke oppdatere endepunktet.',
+          );
+        })
+        .finally(() => {
+          submitBtn.disabled = false;
+        });
+    }
+  });
+
+  void loadSession().then(async (session) => {
+    if (session === null) {
+      redirectToLogin();
+      return;
+    }
+    try {
+      const companies = await loadCompanies();
+      if (companies.length === 0) {
+        window.location.href = '/';
+        return;
+      }
+      const current = currentCompany(companies);
+      if (current === undefined) return;
+      company = current;
+
+      el('#company-name').textContent = company.name;
+      el('#loading').hidden = true;
+
+      if (!mayManage()) {
+        show(el('#no-access'), true);
+        return;
+      }
+
+      renderEventCheckboxes();
+      setSelectedEvents(['faktura.utstedt']);
+      await refreshEndpoints();
+      el('#content').hidden = false;
+    } catch (error: unknown) {
+      el('#loading').hidden = true;
+      setStatus(
+        pageStatus,
+        error instanceof ApiError ? error.message : 'Kunne ikke hente webhooks.',
+      );
+    }
+  });
+</script>

@@ -652,7 +652,12 @@ to every feature from now on, not only to this phase.
       `f5c2a8d19e74`, `api/v1/integration_keys.py`, `beta 1.4.1`)
 - [ ] OAuth 2.1 with PKCE and a remote MCP server, so agents connect without a
       pasted key
-- [ ] Developers: webhooks, sandbox companies, a developer page
+- [x] Outbound webhooks (built 2026-11-29; migration `e4b9c1a73f20`,
+      `domain/webhooks/`, `api/v1/webhooks.py`, `/webhooks/`): SSRF-safe public
+      HTTPS endpoints, Fernet-encrypted `whsec_...` signing secrets shown once
+      on create/rotate, HMAC-SHA256 signed non-PII event payloads, test-ping
+      and delivery history, admin/owner-only (closed to API keys)
+- [ ] Developers: sandbox companies, a developer page
 
 ## Phase A: Analyse
 

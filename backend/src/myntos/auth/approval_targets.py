@@ -65,6 +65,8 @@ from myntos.domain.reise.models import ClaimType
 from myntos.domain.tilbud import service as tilbud_service
 from myntos.domain.tilbud.errors import TilbudError
 from myntos.domain.tilbud.models import QuoteKind
+from myntos.domain.timer import service as timer_service
+from myntos.domain.timer.errors import TimerError
 from myntos.saft.jobs import ImportNotFoundError
 from myntos.saft.models import ImportPurpose, SaftImport
 from myntos.skattemelding import service as skattemelding_service
@@ -311,6 +313,27 @@ async def _travel_claim(db: AsyncSession, company: Company, path: str, pk: int) 
     )
 
 
+async def _project(db: AsyncSession, company: Company, path: str, pk: int) -> str:
+    project = await timer_service.get_project(db, company=company, project_id=pk)
+    return f"Prosjektet {project.code} «{project.name}»"
+
+
+async def _time_entry(db: AsyncSession, company: Company, path: str, pk: int) -> str:
+    entry = await timer_service.get_time_entry(db, company=company, entry_id=pk)
+    return (
+        f"Timeregistreringen {_dato(entry.worked_on)} på {entry.project.code} "
+        f"({entry.hours} timer, {entry.activity})"
+    )
+
+
+async def _rebill_expense(db: AsyncSession, company: Company, path: str, pk: int) -> str:
+    expense = await timer_service.get_rebill_expense(db, company=company, expense_id=pk)
+    return (
+        f"Utlegget «{expense.description}» på {expense.project.code} "
+        f"({_kroner(expense.cost_amount)} kr)"
+    )
+
+
 _DESCRIBE: dict[str, Describe] = {
     "voucher_id": _voucher,
     "document_id": _document,
@@ -339,6 +362,9 @@ _DESCRIBE: dict[str, Describe] = {
     "aarsregnskap_filing_id": _aarsregnskap_filing,
     "schedule_id": _accrual_schedule,
     "claim_id": _travel_claim,
+    "project_id": _project,
+    "entry_id": _time_entry,
+    "expense_id": _rebill_expense,
 }
 
 # Records with no lookup of their own above, named so the person at least
@@ -377,6 +403,9 @@ _GONE: dict[str, str] = {
     "aarsregnskap_filing_id": "Årsregnskapet",
     "schedule_id": "Periodiseringsplanen",
     "claim_id": "Reiseregningen",
+    "project_id": "Prosjektet",
+    "entry_id": "Timeregistreringen",
+    "expense_id": "Utlegget",
 }
 
 
@@ -427,6 +456,7 @@ async def describe(
             PeppolError,
             MottakError,
             KiError,
+            TimerError,
         ):
             lines.append(f"{_GONE[name]} finnes ikke i regnskapet")
     return lines

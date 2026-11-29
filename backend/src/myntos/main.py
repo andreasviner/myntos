@@ -54,6 +54,8 @@ from myntos.domain.server_errors import recorder
 from myntos.domain.server_errors import service as server_error_service
 from myntos.domain.server_errors.errors import ServerErrorLogError
 from myntos.domain.tilbud.errors import TilbudError
+from myntos.domain.timer.errors import TimerError
+from myntos.domain.webhooks.errors import WebhookError
 from myntos.integrations import peppol_sync
 from myntos.integrations.brreg import BrregError
 from myntos.saft import intake, jobs, reader
@@ -356,6 +358,8 @@ def create_app() -> FastAPI:
     app.add_exception_handler(OperatorError, domain_error_handler)
     app.add_exception_handler(ServerErrorLogError, domain_error_handler)
     app.add_exception_handler(KiError, domain_error_handler)
+    app.add_exception_handler(TimerError, domain_error_handler)
+    app.add_exception_handler(WebhookError, domain_error_handler)
     # Not an error: a key's request stored to wait for its person (rule 13).
     app.add_exception_handler(ApprovalHeld, approval_held_handler)
     # FastAPI 422 validation failures (e.g. frontend/backend contract mismatch)

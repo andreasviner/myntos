@@ -74,6 +74,7 @@ search this folder for the old label.
 | `myntos-faktura` | Sales invoices, full and partial credit notes, line and document discounts, English PDFs, company logo, recurring invoice templates, and sending as EHF over Peppol |
 | `myntos-produkter` | Reusable product and service catalogue (produktregister) with net price, cost price, unit, VAT code and sales account |
 | `myntos-tilbud` | Quotes (`tilbud`) and order confirmations (`ordrebekreftelse`) with product picker, discounts, Norwegian/English PDFs with company logo, lifecycle tracking, and 1-click conversion to draft invoices |
+| `myntos-timer` | Time tracking, projects, hour budgets, rebill expenses with markup, and 1-click billing to a draft sales invoice |
 | `myntos-purring` | Payment reminders (`betalingspåminnelse`), formal `purring`, `inkassovarsel`, statutory `forsinkelsesrente`, and bad-debt write-offs (`tap på fordring`, 7830) |
 | `myntos-leverandorfaktura` | Unpaid supplier invoices and credit notes on 2400, due dates, partial and full payments, reversals |
 | `myntos-integrasjon` | A server's integration key (rule 15): customers, invoices issued and sent as EHF with no approval, the PDF, the payment state |
@@ -232,7 +233,7 @@ features in the order a person does.
 | `vouchers` | `/bilag/` | `myntos-bilag` |
 | `reports` | `/regnskap/`, `/budsjett/` | `myntos-regnskap`, `myntos-budsjett` |
 | `analysis` | `/analyse/` | `myntos-analyse` |
-| `invoices` | `/faktura/`, `/produkter/`, `/tilbud/`, `/innkommende/`, `/leverandorfaktura/` | `myntos-faktura`, `myntos-produkter`, `myntos-tilbud`, `myntos-innkommende-efaktura`, `myntos-leverandorfaktura` |
+| `invoices` | `/faktura/`, `/produkter/`, `/tilbud/`, `/timer/`, `/innkommende/`, `/leverandorfaktura/` | `myntos-faktura`, `myntos-produkter`, `myntos-tilbud`, `myntos-timer`, `myntos-innkommende-efaktura`, `myntos-leverandorfaktura` |
 | `customers-and-suppliers` | `/parter/` | `myntos-parter` |
 | `bank` | `/bank/` | `myntos-bank` |
 | `vat` | `/mva/`, `/mva-justeringer/` | `myntos-mva`, `myntos-mva-justering` |
@@ -245,7 +246,7 @@ features in the order a person does.
 | `farming` | The «Landbruk» card on `/kontoplan/`, the farm types on `/kontantstrom/`, NIBIO's driftsgrener on `/avdelinger/`, the year-end count and ENK tax cards on `/buskap/`, `/skattemelding/` and `/private-uttak/` | `myntos-landbruk`, `myntos-avdelinger`, `myntos-landbruk-arsoppgjor` |
 | `saf-t` | `/saft/` | `myntos-saft` |
 | `company-and-access` | `/klienter/`, `/organisasjon/`, `/slett-selskap/`, `/datadeling/` | `myntos-selskap` |
-| `ai` | `/ki/`, `/godkjenning/`, the KI part of `/organisasjon/` and «Integrasjoner» there, the «KI-nivå» under every KI box | `myntos-ki`, `myntos-godkjenning`, `myntos-connect`, `myntos-integrasjon` |
+| `ai` | `/ki/`, `/godkjenning/`, `/webhooks/`, the KI part of `/organisasjon/` and «Integrasjoner» there, the «KI-nivå» under every KI box | `myntos-ki`, `myntos-godkjenning`, `myntos-connect`, `myntos-integrasjon` |
 | `your-account` | `/konto/`, `/bytt-til-epost/` | – |
 | `feedback` | `/tilbakemelding/`, and the «Si fra» link on `/funksjoner/` | `myntos-tilbakemelding` |
 

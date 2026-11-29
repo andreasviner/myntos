@@ -80,6 +80,7 @@ from myntos.domain.leverandor.models import SupplierInvoice
 from myntos.domain.mottak.models import CompanyInboxAddress, IncomingMailDocument
 from myntos.domain.mva.models import MvaFiling, MvaFilingDocument
 from myntos.domain.peppol.models import PeppolRegistration
+from myntos.domain.webhooks.models import WebhookEndpoint
 from myntos.saft.models import ImportedDocument, ImportStatus, SaftImport, SaftImportFile
 from myntos.skattemelding.models import SkattemeldingFiling, SkattemeldingFilingDocument
 from myntos.storage.base import DocumentStorage
@@ -299,6 +300,13 @@ async def close_company(
     await db.execute(
         update(RecurringInvoice)
         .where(RecurringInvoice.company_id == company.id, RecurringInvoice.active.is_(True))
+        .values(active=False)
+        .execution_options(synchronize_session="fetch")
+    )
+    # Closed books stop emitting outbound webhooks; reopening does not re-arm them.
+    await db.execute(
+        update(WebhookEndpoint)
+        .where(WebhookEndpoint.company_id == company.id, WebhookEndpoint.active.is_(True))
         .values(active=False)
         .execution_options(synchronize_session="fetch")
     )

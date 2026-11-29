@@ -39,9 +39,11 @@ from typing import Any
 
 import httpx
 import pytest
+from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 
 from myntos.api.v1 import approvals as approvals_api
+from myntos.api.v1 import webhooks as webhooks_api
 from myntos.core.clock import utc_now
 from myntos.core.config import get_settings
 from myntos.domain.altinn import dialoger as dialoger_domain
@@ -98,6 +100,12 @@ def access_point(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
         ademico,
         "_client",
         lambda timeout=None: httpx.AsyncClient(transport=httpx.MockTransport(refuse)),
+    )
+    monkeypatch.setenv("WEBHOOK_ENCRYPTION_KEY", Fernet.generate_key().decode("ascii"))
+    monkeypatch.setattr(
+        webhooks_api,
+        "_default_transport",
+        lambda: httpx.MockTransport(refuse),
     )
     get_settings.cache_clear()
     yield
@@ -1281,6 +1289,105 @@ def _a_travel_claim(client: TestClient, company_id: int) -> tuple[int, Callable[
     return claim_id, readable
 
 
+def _a_project(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """A time-tracking project belonging to the sibling company."""
+    created = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/timer/prosjekter",
+        json={
+            "code": f"P-{company_id}",
+            "name": "Hemmelig kundeprosjekt",
+            "default_hourly_rate": "1200.00",
+            "default_tax_code": "3",
+        },
+    )
+    assert created.status_code == 201, created.text
+    project_id = int(created.json()["id"])
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/timer/prosjekter/{project_id}/oversikt")
+        assert owner.status_code == 200, owner.text
+        assert owner.json()["id"] == project_id
+
+    return project_id, readable
+
+
+def _a_time_entry(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """A time entry recorded on a project belonging to the sibling company."""
+    project_id, _ = _a_project(client, company_id)
+    created = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/timer/registreringer",
+        json={
+            "project_id": project_id,
+            "worked_on": f"{THIS_YEAR}-04-10",
+            "hours": "3.50",
+            "activity": "Utvikling",
+            "description": "Hemmelig timeføring",
+        },
+    )
+    assert created.status_code == 201, created.text
+    entry_id = int(created.json()["id"])
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/timer/registreringer")
+        assert owner.status_code == 200, owner.text
+        assert any(item["id"] == entry_id for item in owner.json())
+
+    return entry_id, readable
+
+
+def _a_rebill_expense(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """A project rebill expense belonging to the sibling company."""
+    project_id, _ = _a_project(client, company_id)
+    created = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/timer/viderefakturering",
+        json={
+            "project_id": project_id,
+            "description": "Hemmelig reiseutlegg",
+            "cost_amount": "800.00",
+            "markup_percent": "10.00",
+            "tax_code": "3",
+        },
+    )
+    assert created.status_code == 201, created.text
+    expense_id = int(created.json()["id"])
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/timer/viderefakturering")
+        assert owner.status_code == 200, owner.text
+        assert any(item["id"] == expense_id for item in owner.json())
+
+    return expense_id, readable
+
+
+def _a_webhook(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """An outbound webhook endpoint belonging to the sibling company."""
+    created = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/webhooks",
+        json={
+            "name": "Hemmelig ERP-integrasjon",
+            "url": "https://hooks.example.com/myntos",
+            "events": ["faktura.utstedt"],
+        },
+    )
+    assert created.status_code == 201, created.text
+    webhook_id = int(created.json()["endpoint"]["id"])
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/webhooks")
+        assert owner.status_code == 200, owner.text
+        assert any(item["id"] == webhook_id for item in owner.json())
+
+    return webhook_id, readable
+
+
 FACTORIES: dict[str, Callable[[TestClient, int], tuple[int | str, Callable[[], None]]]] = {
     "document_id": _a_document,
     "voucher_id": _a_voucher,
@@ -1358,6 +1465,12 @@ FACTORIES: dict[str, Callable[[TestClient, int], tuple[int | str, Callable[[], N
     "quote_id": _a_quote,
     # A travel claim / utlegg / ENK kjørebok belonging to the other client.
     "claim_id": _a_travel_claim,
+    # Time tracking projects, entries, and rebill outlays belonging to the other client.
+    "project_id": _a_project,
+    "entry_id": _a_time_entry,
+    "expense_id": _a_rebill_expense,
+    # Outbound webhook endpoints belonging to the other client.
+    "webhook_id": _a_webhook,
 }
 
 # Two kinds of filing are both ``{filing_id}``: the MVA-melding's and the
@@ -1531,6 +1644,20 @@ REQUESTS: dict[tuple[str, str], dict[str, Any]] = {
     ("POST", f"{_COMPANIES}/tilbud/{{quote_id}}/status"): {"json": {"status": "sendt"}},
     ("POST", f"{_COMPANIES}/tilbud/{{quote_id}}/til-faktura"): {},
     ("GET", f"{_COMPANIES}/tilbud/{{quote_id}}/pdf"): {},
+    ("GET", f"{_COMPANIES}/timer/prosjekter/{{project_id}}/oversikt"): {},
+    ("PATCH", f"{_COMPANIES}/timer/prosjekter/{{project_id}}"): {
+        "json": {"name": "Rettet prosjekt"}
+    },
+    ("DELETE", f"{_COMPANIES}/timer/prosjekter/{{project_id}}"): {},
+    ("POST", f"{_COMPANIES}/timer/prosjekter/{{project_id}}/fakturer"): {"json": {}},
+    ("PATCH", f"{_COMPANIES}/timer/registreringer/{{entry_id}}"): {"json": {"hours": "2.00"}},
+    ("DELETE", f"{_COMPANIES}/timer/registreringer/{{entry_id}}"): {},
+    ("DELETE", f"{_COMPANIES}/timer/viderefakturering/{{expense_id}}"): {},
+    ("PATCH", f"{_COMPANIES}/webhooks/{{webhook_id}}"): {"json": {"name": "Rettet webhook"}},
+    ("DELETE", f"{_COMPANIES}/webhooks/{{webhook_id}}"): {},
+    ("POST", f"{_COMPANIES}/webhooks/{{webhook_id}}/roter"): {},
+    ("POST", f"{_COMPANIES}/webhooks/{{webhook_id}}/test"): {},
+    ("GET", f"{_COMPANIES}/webhooks/{{webhook_id}}/leveringer"): {},
     ("PATCH", f"{_COMPANIES}/faste-fakturaer/{{recurring_id}}"): {
         "json": {"title": "Rettet abonnement"}
     },
