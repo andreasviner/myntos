@@ -46,6 +46,7 @@ from myntos.domain.mva import models as mva_models  # noqa: F401
 from myntos.domain.periodisering import models as periodisering_models  # noqa: F401
 from myntos.domain.produkter import models as produkter_models  # noqa: F401
 from myntos.domain.server_errors import models as server_error_models  # noqa: F401
+from myntos.domain.tilbud import models as tilbud_models  # noqa: F401
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 
@@ -945,4 +946,41 @@ def test_invoicing_suite_v2_migration_roundtrips_upgrade_and_downgrade() -> None
         assert reupgraded["sales_document"] == upgraded["sales_document"]
         assert reupgraded["product"] == upgraded["product"]
         assert reupgraded["recurring_invoice"] == upgraded["recurring_invoice"]
+    engine.dispose()
+
+
+def test_quotes_and_orders_migration_roundtrips_upgrade_and_downgrade() -> None:
+    """Migration ``e3c9a4b72f18`` upgrades and downgrades cleanly on SQLite."""
+    engine = sa.create_engine("sqlite://")
+    with engine.begin() as connection:
+        config = Config(str(BACKEND_ROOT / "alembic.ini"))
+        config.set_main_option("script_location", str(BACKEND_ROOT / "migrations"))
+        script = ScriptDirectory.from_config(config)
+        context = MigrationContext.configure(connection, opts={"target_metadata": Base.metadata})
+        revisions = list(reversed(list(script.walk_revisions())))
+        target = next(item for item in revisions if item.revision == "e3c9a4b72f18")
+
+        with Operations.context(context):
+            for revision in revisions:
+                revision.module.upgrade()
+                if revision is target:
+                    break
+
+        upgraded = _reflect(connection)
+        assert "quote" in upgraded
+        assert "quote_line" in upgraded
+
+        with Operations.context(context):
+            target.module.downgrade()
+
+        downgraded = _reflect(connection)
+        assert "quote" not in downgraded
+        assert "quote_line" not in downgraded
+
+        with Operations.context(context):
+            target.module.upgrade()
+
+        reupgraded = _reflect(connection)
+        assert reupgraded["quote"] == upgraded["quote"]
+        assert reupgraded["quote_line"] == upgraded["quote_line"]
     engine.dispose()

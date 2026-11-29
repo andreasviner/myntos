@@ -59,6 +59,9 @@ from myntos.domain.peppol.models import IncomingDocumentType
 from myntos.domain.periodisering import service as periodisering_service
 from myntos.domain.produkter import service as produkt_service
 from myntos.domain.produkter.errors import ProduktError
+from myntos.domain.tilbud import service as tilbud_service
+from myntos.domain.tilbud.errors import TilbudError
+from myntos.domain.tilbud.models import QuoteKind
 from myntos.saft.jobs import ImportNotFoundError
 from myntos.saft.models import ImportPurpose, SaftImport
 from myntos.skattemelding import service as skattemelding_service
@@ -272,6 +275,12 @@ async def _product(db: AsyncSession, company: Company, path: str, pk: int) -> st
     return f"Produktet {product.product_number} «{product.name}» ({_kroner(product.unit_price)} kr)"
 
 
+async def _quote(db: AsyncSession, company: Company, path: str, pk: int) -> str:
+    quote = await tilbud_service.get_quote(db, company=company, quote_id=pk)
+    label = "Ordrebekreftelse" if quote.kind is QuoteKind.ORDREBEKREFTELSE else "Tilbud"
+    return f"{label} {quote.quote_number} til {quote.buyer_name}"
+
+
 async def _recurring_invoice(db: AsyncSession, company: Company, path: str, pk: int) -> str:
     template = await recurring_service.get_recurring(db, company=company, recurring_id=pk)
     return (
@@ -285,6 +294,7 @@ _DESCRIBE: dict[str, Describe] = {
     "document_id": _document,
     "reminder_id": _reminder,
     "product_id": _product,
+    "quote_id": _quote,
     "recurring_id": _recurring_invoice,
     "supplier_invoice_id": _supplier_invoice,
     "filing_id": _filing,
@@ -320,6 +330,7 @@ _GONE: dict[str, str] = {
     "document_id": "Fakturaen",
     "reminder_id": "Purringen",
     "product_id": "Produktet",
+    "quote_id": "Tilbudet",
     "recurring_id": "Den faste fakturaen",
     "supplier_invoice_id": "Leverandørfakturaen",
     "filing_id": "Meldingen",
@@ -385,6 +396,7 @@ async def describe(
             AksjonaerError,
             FakturaError,
             ProduktError,
+            TilbudError,
             LeverandorError,
             PeppolError,
             MottakError,

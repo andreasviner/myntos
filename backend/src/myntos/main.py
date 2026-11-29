@@ -53,6 +53,7 @@ from myntos.domain.produkter.errors import ProduktError
 from myntos.domain.server_errors import recorder
 from myntos.domain.server_errors import service as server_error_service
 from myntos.domain.server_errors.errors import ServerErrorLogError
+from myntos.domain.tilbud.errors import TilbudError
 from myntos.integrations import peppol_sync
 from myntos.integrations.brreg import BrregError
 from myntos.saft import intake, jobs, reader
@@ -346,6 +347,7 @@ def create_app() -> FastAPI:
     app.add_exception_handler(LedgerError, domain_error_handler)
     app.add_exception_handler(FakturaError, domain_error_handler)
     app.add_exception_handler(ProduktError, domain_error_handler)
+    app.add_exception_handler(TilbudError, domain_error_handler)
     app.add_exception_handler(LeverandorError, domain_error_handler)
     app.add_exception_handler(PeppolError, domain_error_handler)
     app.add_exception_handler(MottakError, domain_error_handler)

@@ -102,6 +102,7 @@ from myntos.domain.mottak.models import IncomingMailDocument
 from myntos.domain.mva.models import MvaFiling, MvaFilingElsewhere
 from myntos.domain.peppol.models import PeppolIncomingDocument
 from myntos.domain.periodisering.models import AccrualSchedule
+from myntos.domain.tilbud.models import Quote
 from myntos.skattemelding.models import SkattemeldingFiling
 
 # The address a tombstone is left with. ``.invalid`` is reserved (RFC 2606), so
@@ -427,13 +428,16 @@ async def erase_account(db: AsyncSession, user: User) -> ErasurePlan:
         .values(content=None)
     )
 
-    # Recurring invoice templates are operational configuration rather than
-    # statutory history: detach creator attribution on erasure (including for
-    # tombstones where ON DELETE SET NULL would not run).
+    # Recurring invoice templates and commercial quotes are not statutory
+    # vouchers: detach creator attribution on erasure (including for tombstones
+    # where ON DELETE SET NULL would not run).
     await db.execute(
         update(RecurringInvoice)
         .where(RecurringInvoice.created_by_user_id == user_id)
         .values(created_by_user_id=None)
+    )
+    await db.execute(
+        update(Quote).where(Quote.created_by_user_id == user_id).values(created_by_user_id=None)
     )
 
     # Everything that is the person rather than the books. Sessions go

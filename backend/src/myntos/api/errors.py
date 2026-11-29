@@ -359,6 +359,15 @@ from myntos.domain.produkter.errors import (
 from myntos.domain.server_errors.errors import ServerErrorLogError, ServerErrorNotFoundError
 from myntos.domain.server_errors.recorder import ROUTE_ATTRIBUTE
 from myntos.domain.skatt.krav import InvalidKravPeriodError
+from myntos.domain.tilbud.errors import (
+    InvalidQuoteError,
+    InvalidQuoteTransitionError,
+    QuoteAlreadyInvoicedError,
+    QuoteNotDeletableError,
+    QuoteNotEditableError,
+    QuoteNotFoundError,
+    TilbudError,
+)
 from myntos.integrations.brreg import (
     BrregError,
     RegisterUnavailableError,
@@ -395,6 +404,7 @@ HandledError = (
     | LedgerError
     | FakturaError
     | ProduktError
+    | TilbudError
     | LeverandorError
     | PeppolError
     | MottakError
@@ -702,6 +712,13 @@ _STATUS_BY_ERROR: dict[type[Exception], int] = {
     ProductNotFoundError: status.HTTP_404_NOT_FOUND,
     DuplicateProductError: status.HTTP_409_CONFLICT,
     InvalidProductError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    # --- Tilbud og ordrebekreftelse ---
+    QuoteNotFoundError: status.HTTP_404_NOT_FOUND,
+    QuoteNotEditableError: status.HTTP_409_CONFLICT,
+    QuoteNotDeletableError: status.HTTP_409_CONFLICT,
+    QuoteAlreadyInvoicedError: status.HTTP_409_CONFLICT,
+    InvalidQuoteTransitionError: status.HTTP_409_CONFLICT,
+    InvalidQuoteError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     # --- Leverandørfakturaer (leverandørreskontro) ---
     SupplierInvoiceNotFoundError: status.HTTP_404_NOT_FOUND,
     NotASupplierError: status.HTTP_422_UNPROCESSABLE_CONTENT,

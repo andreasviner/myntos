@@ -1194,6 +1194,36 @@ def _a_recurring_invoice(client: TestClient, company_id: int) -> tuple[int, Call
     return recurring_id, readable
 
 
+def _a_quote(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """A quote (tilbud) belonging to the sibling company."""
+    created = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/tilbud",
+        json={
+            "buyer_name": "Hemmelig Tilbudskunde AS",
+            "buyer_orgnr": CUSTOMER_ORGNR,
+            "lines": [
+                {
+                    "description": "Prosjektleveranse",
+                    "quantity": "2",
+                    "unit": "time",
+                    "unit_price": "1400.00",
+                    "tax_code": "3",
+                }
+            ],
+        },
+    )
+    assert created.status_code == 201, created.text
+    quote_id = int(created.json()["id"])
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/tilbud/{quote_id}")
+        assert owner.status_code == 200, owner.text
+
+    return quote_id, readable
+
+
 FACTORIES: dict[str, Callable[[TestClient, int], tuple[int | str, Callable[[], None]]]] = {
     "document_id": _a_document,
     "voucher_id": _a_voucher,
@@ -1266,6 +1296,8 @@ FACTORIES: dict[str, Callable[[TestClient, int], tuple[int | str, Callable[[], N
     "product_id": _a_product,
     # A recurring invoice template belonging to the other client.
     "recurring_id": _a_recurring_invoice,
+    # A quote or order confirmation belonging to the other client.
+    "quote_id": _a_quote,
 }
 
 # Two kinds of filing are both ``{filing_id}``: the MVA-melding's and the
@@ -1433,6 +1465,12 @@ REQUESTS: dict[tuple[str, str], dict[str, Any]] = {
     },
     ("PATCH", f"{_COMPANIES}/produkter/{{product_id}}"): {"json": {"name": "Rettet produkt"}},
     ("DELETE", f"{_COMPANIES}/produkter/{{product_id}}"): {},
+    ("GET", f"{_COMPANIES}/tilbud/{{quote_id}}"): {},
+    ("PATCH", f"{_COMPANIES}/tilbud/{{quote_id}}"): {"json": {"intro_text": "Endret tekst"}},
+    ("DELETE", f"{_COMPANIES}/tilbud/{{quote_id}}"): {},
+    ("POST", f"{_COMPANIES}/tilbud/{{quote_id}}/status"): {"json": {"status": "sendt"}},
+    ("POST", f"{_COMPANIES}/tilbud/{{quote_id}}/til-faktura"): {},
+    ("GET", f"{_COMPANIES}/tilbud/{{quote_id}}/pdf"): {},
     ("PATCH", f"{_COMPANIES}/faste-fakturaer/{{recurring_id}}"): {
         "json": {"title": "Rettet abonnement"}
     },

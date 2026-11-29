@@ -53,6 +53,7 @@ from myntos.api.v1 import (
     skattemelding,
     sletting,
     systembruker,
+    tilbud,
 )
 
 api_router = APIRouter()
@@ -68,6 +69,7 @@ api_router.include_router(parties.router)
 api_router.include_router(cashflow.router)
 api_router.include_router(faktura.router)
 api_router.include_router(produkter.router)
+api_router.include_router(tilbud.router)
 api_router.include_router(purring.router)
 api_router.include_router(leverandorfaktura.router)
 api_router.include_router(peppol.router)

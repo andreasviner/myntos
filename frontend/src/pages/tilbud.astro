@@ -1,0 +1,1527 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+---
+
+<BaseLayout
+  title="Tilbud og ordrebekreftelse | Myntos"
+  description="Lag tilbud og ordrebekreftelser med produktvelger, rabatter, norsk eller engelsk PDF og omgjøring til fakturautkast med ett klikk."
+  width="wide"
+>
+  <header class="page-head">
+    <div>
+      <p class="eyebrow" data-session-company id="company-name">Tilbud og ordrebekreftelse</p>
+      <h1>Tilbud og ordrebekreftelse</h1>
+    </div>
+    <div class="head-actions">
+      <a class="btn btn-ghost" href="/produkter/">Produkter</a>
+      <a class="btn btn-ghost" href="/faktura/">Til faktura</a>
+    </div>
+  </header>
+
+  <p class="lead">
+    Skriv tilbud med svarfrist eller ordrebekreftelser med forventet leveringsdato. Tilbud og
+    ordrebekreftelser bokføres ikke i regnskapet, og kan gjøres om til fakturautkast med ett klikk.
+  </p>
+
+  <p class="status" id="page-status" hidden></p>
+
+  <div class="converted-banner" id="converted-banner" hidden role="status">
+    <p id="converted-text"></p>
+    <a class="btn btn-primary btn-small" href="/faktura/">Åpne fakturautkast i Faktura →</a>
+  </div>
+
+  <div class="empty" id="loading">Henter …</div>
+
+  <div id="tilbud-workspace" hidden>
+    <div class="card readonly-note" id="readonly" hidden>
+      <h2 class="card-title">Du har lesetilgang</h2>
+      <p class="card-hint">
+        Rollen din lar deg lese og laste ned tilbud og ordrebekreftelser, men ikke opprette eller
+        endre dem.
+      </p>
+    </div>
+
+    <div class="card editor-card" id="form-card" hidden>
+      <div class="section-head">
+        <h2 class="card-title" id="form-title">Nytt tilbud eller ordrebekreftelse</h2>
+        <button type="button" class="btn btn-ghost btn-small" id="cancel-edit" hidden>
+          Avbryt redigering
+        </button>
+      </div>
+
+      <p class="status" id="form-status" hidden></p>
+
+      <form id="quote-form" novalidate>
+        <div class="field-grid-3">
+          <label class="field">
+            <span>Dokumenttype</span>
+            <select name="kind" id="quote-kind">
+              <option value="tilbud">Tilbud</option>
+              <option value="ordrebekreftelse">Ordrebekreftelse</option>
+            </select>
+          </label>
+
+          <label class="field">
+            <span>Språk på PDF</span>
+            <select name="language" id="quote-language">
+              <option value="nb">Norsk (bokmål)</option>
+              <option value="en">Engelsk (English)</option>
+            </select>
+          </label>
+
+          <label class="field">
+            <span>Deres referanse <span class="muted">(valgfritt)</span></span>
+            <input
+              type="text"
+              name="buyer_reference"
+              maxlength="128"
+              placeholder="F.eks. kontaktperson eller prosjekt"
+            />
+          </label>
+        </div>
+
+        <div class="field-grid-2">
+          <label class="field">
+            <span>Kunde</span>
+            <select name="party_id" id="party-select"></select>
+          </label>
+
+          <div class="field-grid-3 date-row">
+            <label class="field">
+              <span>Dato</span>
+              <input type="date" name="issue_date" id="issue-date" />
+            </label>
+
+            <label class="field" id="valid-until-wrap">
+              <span>Svarfrist (gyldig til)</span>
+              <input type="date" name="valid_until" id="valid-until" />
+            </label>
+
+            <label class="field">
+              <span>Leveringsdato <span class="muted">(valgfritt)</span></span>
+              <input type="date" name="delivery_date" id="delivery-date" />
+            </label>
+          </div>
+        </div>
+
+        <div class="manual-buyer" id="manual-buyer">
+          <div class="field-grid-2">
+            <label class="field">
+              <span>Kundenavn</span>
+              <input
+                type="text"
+                name="buyer_name"
+                maxlength="255"
+                placeholder="F.eks. Fjord Design AS"
+              />
+            </label>
+            <label class="field">
+              <span>Org.nr. <span class="muted">(valgfritt)</span></span>
+              <input type="text" name="buyer_orgnr" maxlength="11" placeholder="9 sifre" />
+            </label>
+          </div>
+          <div class="field-grid-3">
+            <label class="field">
+              <span>Adresse <span class="muted">(valgfritt)</span></span>
+              <input type="text" name="buyer_address_line" maxlength="255" />
+            </label>
+            <label class="field">
+              <span>Postnr.</span>
+              <input type="text" name="buyer_postal_code" maxlength="16" />
+            </label>
+            <label class="field">
+              <span>Poststed</span>
+              <input type="text" name="buyer_city" maxlength="128" />
+            </label>
+          </div>
+          <label class="check-field">
+            <input type="checkbox" name="buyer_is_business" checked />
+            <span>Bedriftskunde</span>
+          </label>
+        </div>
+
+        <label class="field">
+          <span>Innledningstekst <span class="muted">(valgfritt)</span></span>
+          <textarea
+            name="intro_text"
+            rows="2"
+            maxlength="4000"
+            placeholder="Kort introduksjon som vises over varelinjene på PDF-en"
+          ></textarea>
+        </label>
+
+        <fieldset class="lines-fieldset">
+          <legend>Linjer</legend>
+          <div class="table-scroll">
+            <table class="data lines-table" id="quote-lines-table">
+              <thead>
+                <tr>
+                  <th>Beskrivelse</th>
+                  <th class="num">Antall</th>
+                  <th>Enhet</th>
+                  <th class="num">Pris eks. mva</th>
+                  <th class="num">Rabatt %</th>
+                  <th>Mva-kode</th>
+                  <th class="num">Sum eks. mva</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody id="quote-lines-body"></tbody>
+            </table>
+          </div>
+          <div class="line-actions">
+            <button type="button" class="btn btn-ghost btn-small" id="add-line">
+              Legg til linje
+            </button>
+            <select
+              id="product-picker"
+              class="product-picker"
+              aria-label="Legg til linje fra produktregisteret"
+              hidden
+            ></select>
+          </div>
+        </fieldset>
+
+        <div class="summary-grid">
+          <div class="discount-and-terms">
+            <div class="field-grid-2">
+              <label class="field">
+                <span>Dokumentrabatt</span>
+                <select name="document_discount_mode" id="doc-discount-mode">
+                  <option value="none">Ingen</option>
+                  <option value="percent">Prosent (%)</option>
+                  <option value="amount">Beløp eks. mva (kr)</option>
+                </select>
+              </label>
+
+              <label class="field" id="doc-discount-value-wrap" hidden>
+                <span id="doc-discount-value-label">Rabatt</span>
+                <input
+                  type="text"
+                  name="document_discount_value"
+                  id="doc-discount-value"
+                  inputmode="decimal"
+                  placeholder="0"
+                />
+              </label>
+            </div>
+
+            <label class="field">
+              <span>Vilkår <span class="muted">(valgfritt)</span></span>
+              <textarea
+                name="terms_text"
+                rows="2"
+                maxlength="4000"
+                placeholder="F.eks. betalingsbetingelser, leveringstid eller forbehold"
+              ></textarea>
+            </label>
+          </div>
+
+          <div class="totals-box" aria-live="polite">
+            <dl class="totals-list">
+              <div class="totals-row" id="live-line-total-row" hidden>
+                <dt>Sum linjer eks. mva</dt>
+                <dd id="live-line-total">0,00 kr</dd>
+              </div>
+              <div class="totals-row" id="live-discount-row" hidden>
+                <dt>Dokumentrabatt</dt>
+                <dd id="live-discount">0,00 kr</dd>
+              </div>
+              <div class="totals-row">
+                <dt>Sum eks. mva</dt>
+                <dd id="live-net">0,00 kr</dd>
+              </div>
+              <div class="totals-row">
+                <dt>Merverdiavgift</dt>
+                <dd id="live-vat">0,00 kr</dd>
+              </div>
+              <div class="totals-row totals-grand">
+                <dt>Totalt inkl. mva</dt>
+                <dd id="live-gross">0,00 kr</dd>
+              </div>
+            </dl>
+          </div>
+        </div>
+
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary" id="quote-submit">Lagre utkast</button>
+          <button type="button" class="btn btn-ghost" id="reset-form">Tøm skjema</button>
+        </div>
+      </form>
+    </div>
+
+    <div class="card list-card" id="list-card">
+      <div class="section-head">
+        <h2 class="card-title">Oversikt over tilbud og ordrer</h2>
+      </div>
+
+      <div class="filter-bar">
+        <input
+          type="search"
+          id="filter-search"
+          class="search-input"
+          placeholder="Søk etter nr., kunde eller tekst …"
+          aria-label="Søk i tilbud og ordrer"
+        />
+        <select id="filter-kind" aria-label="Filtrer på dokumenttype">
+          <option value="">Alle typer</option>
+          <option value="tilbud">Tilbud</option>
+          <option value="ordrebekreftelse">Ordrebekreftelse</option>
+        </select>
+        <select id="filter-status" aria-label="Filtrer på status">
+          <option value="">Alle statuser</option>
+          <option value="utkast">Utkast</option>
+          <option value="sendt">Sendt</option>
+          <option value="akseptert">Akseptert</option>
+          <option value="avslatt">Avslått</option>
+          <option value="utlopt">Utløpt</option>
+          <option value="fakturert">Fakturert</option>
+        </select>
+      </div>
+
+      <div class="table-scroll">
+        <table class="data" id="quotes-table">
+          <thead>
+            <tr>
+              <th>Nr.</th>
+              <th>Type</th>
+              <th>Kunde</th>
+              <th>Dato / frist</th>
+              <th class="num">Totalt inkl. mva</th>
+              <th>Status</th>
+              <th>Handlinger</th>
+            </tr>
+          </thead>
+          <tbody id="quotes-body"></tbody>
+        </table>
+      </div>
+
+      <p class="empty" id="quotes-empty" hidden>
+        Ingen tilbud eller ordrebekreftelser ennå. Lag ditt første tilbud i skjemaet over.
+      </p>
+    </div>
+
+    <div class="card preview-card" id="pdf-preview-card" hidden>
+      <div class="section-head">
+        <h2 class="card-title" id="pdf-preview-title">Forhåndsvisning av PDF</h2>
+        <div class="head-actions">
+          <a class="btn btn-ghost btn-small" id="pdf-preview-download" href="#" download>
+            Last ned PDF
+          </a>
+          <button type="button" class="btn btn-ghost btn-small" id="pdf-preview-close">
+            Lukk
+          </button>
+        </div>
+      </div>
+      <p class="status" id="pdf-preview-status" hidden></p>
+      <iframe
+        id="pdf-preview-frame"
+        class="pdf-frame"
+        title="Forhåndsvisning av tilbud eller ordrebekreftelse"
+        hidden
+      ></iframe>
+    </div>
+  </div>
+</BaseLayout>
+
+<style>
+  .page-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-bottom: 1rem;
+  }
+  .page-head h1 {
+    margin: 0;
+    font-size: clamp(1.6rem, 1.2rem + 1.6vw, 2.2rem);
+  }
+  .head-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.6rem;
+  }
+  .eyebrow {
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: var(--muted);
+    margin: 0 0 0.4rem;
+  }
+  .section-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    margin-bottom: 1rem;
+  }
+  .section-head .card-title {
+    margin: 0;
+  }
+  .editor-card,
+  .list-card,
+  .preview-card,
+  .readonly-note {
+    margin-top: 1.25rem;
+  }
+  .converted-banner {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.9rem 1.1rem;
+    margin: 1rem 0;
+    border-radius: var(--radius-small);
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-line);
+    color: var(--fg-strong);
+  }
+  .converted-banner p {
+    margin: 0;
+    font-weight: 500;
+  }
+  .field-grid-2 {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.85rem;
+  }
+  .field-grid-3 {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.85rem;
+  }
+  @media (max-width: 56rem) {
+    .field-grid-2,
+    .field-grid-3 {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  .manual-buyer {
+    padding: 0.9rem 1rem;
+    margin: 0.5rem 0 1rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+  }
+  .check-field {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-top: 0.5rem;
+    font-size: 0.92rem;
+    cursor: pointer;
+  }
+  .lines-fieldset {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    padding: 0.9rem 1rem;
+    margin: 1rem 0;
+  }
+  .lines-fieldset legend {
+    font-weight: 600;
+    padding: 0 0.35rem;
+    font-size: 0.92rem;
+  }
+  .line-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.65rem;
+    margin-top: 0.75rem;
+  }
+  .product-picker {
+    max-width: 20rem;
+    font-size: 0.9rem;
+    padding: 0.35rem 0.6rem;
+  }
+  .summary-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.3fr) minmax(16rem, 0.9fr);
+    gap: 1.25rem;
+    align-items: start;
+    margin-top: 1rem;
+  }
+  @media (max-width: 56rem) {
+    .summary-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  .totals-box {
+    padding: 1rem 1.1rem;
+    border-radius: var(--radius-small);
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+  }
+  .totals-list {
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+  }
+  .totals-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 1rem;
+    font-size: 0.93rem;
+  }
+  .totals-row dt {
+    color: var(--muted);
+  }
+  .totals-row dd {
+    margin: 0;
+    font-family: var(--font-numeric);
+    font-variant-numeric: tabular-nums;
+  }
+  .totals-grand {
+    padding-top: 0.55rem;
+    margin-top: 0.25rem;
+    border-top: 1px solid var(--border-strong);
+    font-weight: 700;
+    font-size: 1.02rem;
+  }
+  .totals-grand dt {
+    color: var(--fg-strong);
+  }
+  .form-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+    margin-top: 1.15rem;
+  }
+  .filter-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem;
+    margin-bottom: 1rem;
+  }
+  .search-input {
+    flex: 1 1 16rem;
+    min-width: 12rem;
+  }
+  .num {
+    text-align: right;
+  }
+  .pdf-frame {
+    width: 100%;
+    height: 44rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+  }
+
+  /* Genererte rader må styles med :global for å nå elementer laget i skriptet. */
+  #quote-lines-table :global(.line-desc) {
+    min-width: 14rem;
+    width: 100%;
+  }
+  #quote-lines-table :global(.line-qty),
+  #quote-lines-table :global(.line-disc) {
+    width: 5.2rem;
+    text-align: right;
+  }
+  #quote-lines-table :global(.line-unit) {
+    width: 5.5rem;
+  }
+  #quote-lines-table :global(.line-price) {
+    width: 7.5rem;
+    text-align: right;
+  }
+  #quote-lines-table :global(.line-tax) {
+    min-width: 9rem;
+  }
+  #quote-lines-table :global(.line-net) {
+    font-family: var(--font-numeric);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  #quotes-table :global(.quote-num) {
+    font-family: var(--font-numeric);
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  #quotes-table :global(.quote-sub) {
+    display: block;
+    font-size: 0.82rem;
+    color: var(--muted);
+    margin-top: 0.15rem;
+  }
+  #quotes-table :global(.quote-expired-note) {
+    display: block;
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--gold);
+    margin-top: 0.15rem;
+  }
+  #quotes-table :global(.quote-actions) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    align-items: center;
+  }
+  #quotes-table :global(.badge-kind) {
+    background: var(--surface-3);
+    color: var(--fg);
+  }
+  #quotes-table :global(.badge-status-utkast) {
+    background: var(--surface-3);
+    color: var(--muted);
+  }
+  #quotes-table :global(.badge-status-sendt) {
+    background: var(--gold-soft);
+    color: var(--gold);
+  }
+  #quotes-table :global(.badge-status-akseptert),
+  #quotes-table :global(.badge-status-fakturert) {
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  #quotes-table :global(.badge-status-avslatt),
+  #quotes-table :global(.badge-status-utlopt) {
+    background: var(--danger-bg);
+    color: var(--danger);
+  }
+  #quotes-table :global(.detail-row td) {
+    background: var(--surface-2);
+    padding: 0.9rem 1rem;
+  }
+  #quotes-table :global(.detail-actions) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 0.75rem;
+  }
+  #quotes-table :global(.detail-meta) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1.25rem;
+    font-size: 0.88rem;
+    color: var(--muted);
+    margin-bottom: 0.5rem;
+  }
+</style>
+
+<script>
+  import {
+    ApiError,
+    convertQuoteToInvoice,
+    createQuote,
+    deleteQuote,
+    fetchQuotePdf,
+    getFakturaCatalogue,
+    listParties,
+    listProducts,
+    listQuotes,
+    quotePdfUrl,
+    updateQuote,
+    updateQuoteStatus,
+    type Company,
+    type FakturaCatalogue,
+    type InvoiceLanguage,
+    type Party,
+    type Product,
+    type QuoteKind,
+    type QuoteResponse,
+    type QuoteStatus,
+    type QuoteStatusAction,
+  } from '../lib/api';
+  import { normaliseAmount } from '../lib/amount';
+  import { currentCompany, loadCompanies } from '../lib/company';
+  import { el, setStatus, show } from '../lib/dom';
+  import { isoDate, kroner, todayIso } from '../lib/format';
+  import { PRODUCT_UNITS } from '../lib/produkter';
+  import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
+  import {
+    QUOTE_KIND_LABELS,
+    QUOTE_STATUS_LABELS,
+    addDaysIso,
+    allowedStatusActions,
+    canConvertQuote,
+    canDeleteQuote,
+    canEditQuote,
+    computeQuoteTotals,
+    filterQuotes,
+    productToQuoteLine,
+    toQuoteLinePayload,
+    type DocumentDiscountMode,
+    type EditableQuoteLine,
+  } from '../lib/tilbud';
+
+  const pageStatus = el<HTMLParagraphElement>('#page-status');
+  const formStatus = el<HTMLParagraphElement>('#form-status');
+  const formTitle = el<HTMLHeadingElement>('#form-title');
+  const form = el<HTMLFormElement>('#quote-form');
+  const submitBtn = el<HTMLButtonElement>('#quote-submit');
+  const cancelEditBtn = el<HTMLButtonElement>('#cancel-edit');
+  const resetFormBtn = el<HTMLButtonElement>('#reset-form');
+  const kindSelect = el<HTMLSelectElement>('#quote-kind');
+  const languageSelect = el<HTMLSelectElement>('#quote-language');
+  const partySelect = el<HTMLSelectElement>('#party-select');
+  const manualBuyerWrap = el<HTMLDivElement>('#manual-buyer');
+  const issueDateInput = el<HTMLInputElement>('#issue-date');
+  const validUntilWrap = el<HTMLLabelElement>('#valid-until-wrap');
+  const validUntilInput = el<HTMLInputElement>('#valid-until');
+  const deliveryDateInput = el<HTMLInputElement>('#delivery-date');
+  const linesBody = el<HTMLTableSectionElement>('#quote-lines-body');
+  const addLineBtn = el<HTMLButtonElement>('#add-line');
+  const productPicker = el<HTMLSelectElement>('#product-picker');
+  const docDiscountMode = el<HTMLSelectElement>('#doc-discount-mode');
+  const docDiscountValueWrap = el<HTMLLabelElement>('#doc-discount-value-wrap');
+  const docDiscountValueLabel = el<HTMLSpanElement>('#doc-discount-value-label');
+  const docDiscountValueInput = el<HTMLInputElement>('#doc-discount-value');
+  const liveLineTotalRow = el<HTMLDivElement>('#live-line-total-row');
+  const liveDiscountRow = el<HTMLDivElement>('#live-discount-row');
+  const liveLineTotal = el<HTMLElement>('#live-line-total');
+  const liveDiscount = el<HTMLElement>('#live-discount');
+  const liveNet = el<HTMLElement>('#live-net');
+  const liveVat = el<HTMLElement>('#live-vat');
+  const liveGross = el<HTMLElement>('#live-gross');
+  const filterSearch = el<HTMLInputElement>('#filter-search');
+  const filterKind = el<HTMLSelectElement>('#filter-kind');
+  const filterStatus = el<HTMLSelectElement>('#filter-status');
+  const quotesBody = el<HTMLTableSectionElement>('#quotes-body');
+  const quotesEmpty = el<HTMLParagraphElement>('#quotes-empty');
+  const convertedBanner = el<HTMLDivElement>('#converted-banner');
+  const convertedText = el<HTMLParagraphElement>('#converted-text');
+  const pdfPreviewCard = el<HTMLDivElement>('#pdf-preview-card');
+  const pdfPreviewTitle = el<HTMLHeadingElement>('#pdf-preview-title');
+  const pdfPreviewDownload = el<HTMLAnchorElement>('#pdf-preview-download');
+  const pdfPreviewClose = el<HTMLButtonElement>('#pdf-preview-close');
+  const pdfPreviewStatus = el<HTMLParagraphElement>('#pdf-preview-status');
+  const pdfPreviewFrame = el<HTMLIFrameElement>('#pdf-preview-frame');
+
+  let company: Company;
+  let catalogue: FakturaCatalogue;
+  let customers: Party[] = [];
+  let activeProducts: Product[] = [];
+  let allQuotes: QuoteResponse[] = [];
+  let editingQuoteId: number | null = null;
+  let expandedQuoteId: number | null = null;
+  let previewObjectUrl: string | null = null;
+  let editableLines: EditableQuoteLine[] = [];
+
+  /** Spør alltid rett fra gjeldende selskap i stedet for å lagre rettigheten i en variabel. */
+  function mayWrite(): boolean {
+    return canInCompany(company, 'ledger:write');
+  }
+
+  function defaultTaxCode(): string {
+    return company.vat_registered ? '3' : '0';
+  }
+
+  function formControl(name: string): HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement {
+    const control = form.elements.namedItem(name);
+    if (
+      control instanceof HTMLInputElement ||
+      control instanceof HTMLTextAreaElement ||
+      control instanceof HTMLSelectElement
+    ) {
+      return control;
+    }
+    throw new Error(`Mangler felt ${name}`);
+  }
+
+  function blankLine(): EditableQuoteLine {
+    return {
+      product_id: null,
+      description: '',
+      quantity: '1',
+      unit: 'stk',
+      unit_price: '',
+      discount_percent: '0',
+      tax_code: defaultTaxCode(),
+      income_account_number: null,
+    };
+  }
+
+  function populateCustomers(): void {
+    partySelect.replaceChildren();
+    const manualOpt = document.createElement('option');
+    manualOpt.value = '';
+    manualOpt.textContent = 'Skriv inn kunde manuelt';
+    partySelect.append(manualOpt);
+
+    for (const party of customers) {
+      const opt = document.createElement('option');
+      opt.value = String(party.id);
+      opt.textContent = party.orgnr ? `${party.name} (${party.orgnr})` : party.name;
+      partySelect.append(opt);
+    }
+    syncBuyerVisibility();
+  }
+
+  function populateProductPicker(): void {
+    productPicker.replaceChildren();
+    const placeholder = document.createElement('option');
+    placeholder.value = '';
+    placeholder.textContent = 'Legg til produkt …';
+    productPicker.append(placeholder);
+
+    for (const product of activeProducts) {
+      const opt = document.createElement('option');
+      opt.value = String(product.id);
+      opt.textContent = `${product.product_number} ${product.name} (${kroner(product.unit_price)})`;
+      productPicker.append(opt);
+    }
+    show(productPicker, activeProducts.length > 0);
+  }
+
+  function syncBuyerVisibility(): void {
+    const isManual = partySelect.value === '';
+    show(manualBuyerWrap, isManual);
+    if (!isManual && editingQuoteId === null) {
+      const chosen = customers.find((p) => String(p.id) === partySelect.value);
+      if (chosen?.invoice_language) {
+        languageSelect.value = chosen.invoice_language;
+      }
+    }
+  }
+
+  function syncKindVisibility(): void {
+    const isQuote = kindSelect.value === 'tilbud';
+    show(validUntilWrap, isQuote);
+  }
+
+  function syncDiscountVisibility(): void {
+    const mode = docDiscountMode.value as DocumentDiscountMode;
+    show(docDiscountValueWrap, mode !== 'none');
+    docDiscountValueLabel.textContent =
+      mode === 'percent' ? 'Dokumentrabatt (%)' : 'Dokumentrabatt eks. mva (kr)';
+    recalculateLiveTotals();
+  }
+
+  /** Oppdaterer alle live-summer med eksakt BigInt øre-aritmetikk på hvert tastetrykk. */
+  function recalculateLiveTotals(): void {
+    const mode = docDiscountMode.value as DocumentDiscountMode;
+    const computed = computeQuoteTotals(
+      editableLines,
+      catalogue.tax_options,
+      mode,
+      docDiscountValueInput.value,
+    );
+
+    const netCells = linesBody.querySelectorAll<HTMLElement>('[data-line-net]');
+    netCells.forEach((cell, idx) => {
+      cell.textContent = kroner(computed.lineNets[idx] ?? '0.00');
+    });
+
+    const hasAllowance = computed.allowanceTotal !== '0.00';
+    show(liveLineTotalRow, hasAllowance);
+    show(liveDiscountRow, hasAllowance);
+    liveLineTotal.textContent = kroner(computed.lineTotal);
+    liveDiscount.textContent = `-${kroner(computed.allowanceTotal)}`;
+    liveNet.textContent = kroner(computed.netTotal);
+    liveVat.textContent = kroner(computed.vatTotal);
+    liveGross.textContent = kroner(computed.grossTotal);
+  }
+
+  function renderLinesEditor(): void {
+    linesBody.replaceChildren();
+    editableLines.forEach((line, index) => {
+      const tr = document.createElement('tr');
+
+      const descTd = document.createElement('td');
+      const descInput = document.createElement('input');
+      descInput.type = 'text';
+      descInput.className = 'line-desc';
+      descInput.maxLength = 500;
+      descInput.placeholder = 'Vare eller tjeneste';
+      descInput.value = line.description;
+      descInput.addEventListener('input', () => {
+        line.description = descInput.value;
+      });
+      descTd.append(descInput);
+
+      const qtyTd = document.createElement('td');
+      qtyTd.className = 'num';
+      const qtyInput = document.createElement('input');
+      qtyInput.type = 'text';
+      qtyInput.inputMode = 'decimal';
+      qtyInput.className = 'line-qty';
+      qtyInput.value = line.quantity;
+      qtyInput.addEventListener('input', () => {
+        line.quantity = qtyInput.value;
+        recalculateLiveTotals();
+      });
+      qtyTd.append(qtyInput);
+
+      const unitTd = document.createElement('td');
+      const unitSelect = document.createElement('select');
+      unitSelect.className = 'line-unit';
+      for (const unitOpt of PRODUCT_UNITS) {
+        const opt = document.createElement('option');
+        opt.value = unitOpt.value;
+        opt.textContent = unitOpt.value;
+        unitSelect.append(opt);
+      }
+      if (!PRODUCT_UNITS.some((u) => u.value === line.unit)) {
+        const customOpt = document.createElement('option');
+        customOpt.value = line.unit;
+        customOpt.textContent = line.unit;
+        unitSelect.append(customOpt);
+      }
+      unitSelect.value = line.unit;
+      unitSelect.addEventListener('change', () => {
+        line.unit = unitSelect.value;
+      });
+      unitTd.append(unitSelect);
+
+      const priceTd = document.createElement('td');
+      priceTd.className = 'num';
+      const priceInput = document.createElement('input');
+      priceInput.type = 'text';
+      priceInput.inputMode = 'decimal';
+      priceInput.className = 'line-price';
+      priceInput.placeholder = '0,00';
+      priceInput.value = line.unit_price;
+      priceInput.addEventListener('input', () => {
+        line.unit_price = priceInput.value;
+        recalculateLiveTotals();
+      });
+      priceTd.append(priceInput);
+
+      const discTd = document.createElement('td');
+      discTd.className = 'num';
+      const discInput = document.createElement('input');
+      discInput.type = 'text';
+      discInput.inputMode = 'decimal';
+      discInput.className = 'line-disc';
+      discInput.placeholder = '0';
+      discInput.value = line.discount_percent;
+      discInput.addEventListener('input', () => {
+        line.discount_percent = discInput.value;
+        recalculateLiveTotals();
+      });
+      discTd.append(discInput);
+
+      const taxTd = document.createElement('td');
+      const taxSelect = document.createElement('select');
+      taxSelect.className = 'line-tax';
+      for (const option of catalogue.tax_options) {
+        const opt = document.createElement('option');
+        opt.value = option.tax_code;
+        opt.textContent = `${option.tax_code}: ${Number(option.rate_percent)} %`;
+        opt.title = option.label;
+        taxSelect.append(opt);
+      }
+      taxSelect.value = line.tax_code;
+      taxSelect.addEventListener('change', () => {
+        line.tax_code = taxSelect.value;
+        const matched = catalogue.tax_options.find((o) => o.tax_code === taxSelect.value);
+        if (matched) {
+          line.income_account_number = matched.income_account;
+        }
+        recalculateLiveTotals();
+      });
+      taxTd.append(taxSelect);
+
+      const netTd = document.createElement('td');
+      netTd.className = 'num line-net';
+      netTd.setAttribute('data-line-net', String(index));
+      netTd.textContent = kroner('0.00');
+
+      const rmTd = document.createElement('td');
+      const rmBtn = document.createElement('button');
+      rmBtn.type = 'button';
+      rmBtn.className = 'btn-link';
+      rmBtn.textContent = 'Fjern';
+      rmBtn.disabled = editableLines.length === 1;
+      rmBtn.addEventListener('click', () => {
+        editableLines.splice(index, 1);
+        if (editableLines.length === 0) editableLines.push(blankLine());
+        renderLinesEditor();
+      });
+      rmTd.append(rmBtn);
+
+      tr.append(descTd, qtyTd, unitTd, priceTd, discTd, taxTd, netTd, rmTd);
+      linesBody.append(tr);
+    });
+    recalculateLiveTotals();
+  }
+
+  function resetEditor(): void {
+    editingQuoteId = null;
+    form.reset();
+    formTitle.textContent = 'Nytt tilbud eller ordrebekreftelse';
+    submitBtn.textContent = 'Lagre utkast';
+    show(cancelEditBtn, false);
+
+    const today = todayIso();
+    kindSelect.value = 'tilbud';
+    languageSelect.value = 'nb';
+    partySelect.value = '';
+    issueDateInput.value = today;
+    validUntilInput.value = addDaysIso(today, 14);
+    deliveryDateInput.value = '';
+    docDiscountMode.value = 'none';
+    docDiscountValueInput.value = '';
+
+    const bizCheck = formControl('buyer_is_business');
+    if (bizCheck instanceof HTMLInputElement) bizCheck.checked = true;
+
+    editableLines = [blankLine()];
+    syncBuyerVisibility();
+    syncKindVisibility();
+    syncDiscountVisibility();
+    renderLinesEditor();
+    setStatus(formStatus, '');
+  }
+
+  function loadQuoteIntoEditor(quote: QuoteResponse): void {
+    editingQuoteId = quote.id;
+    const label = quote.kind === 'ordrebekreftelse' ? 'ordrebekreftelse' : 'tilbud';
+    formTitle.textContent = `Rediger ${label} ${quote.quote_number}`;
+    submitBtn.textContent = 'Lagre endringer';
+    show(cancelEditBtn, true);
+
+    kindSelect.value = quote.kind;
+    languageSelect.value = quote.language;
+    partySelect.value = quote.party_id !== null ? String(quote.party_id) : '';
+    formControl('buyer_name').value = quote.buyer_name;
+    formControl('buyer_orgnr').value = quote.buyer_orgnr ?? '';
+    formControl('buyer_address_line').value = quote.buyer_address_line ?? '';
+    formControl('buyer_postal_code').value = quote.buyer_postal_code ?? '';
+    formControl('buyer_city').value = quote.buyer_city ?? '';
+    const bizCheck = formControl('buyer_is_business');
+    if (bizCheck instanceof HTMLInputElement) bizCheck.checked = quote.buyer_is_business;
+    formControl('buyer_reference').value = quote.buyer_reference ?? '';
+
+    issueDateInput.value = quote.issue_date;
+    validUntilInput.value = quote.valid_until ?? '';
+    deliveryDateInput.value = quote.delivery_date ?? '';
+    formControl('intro_text').value = quote.intro_text ?? '';
+    formControl('terms_text').value = quote.terms_text ?? '';
+
+    if (Number(quote.document_discount_percent) > 0) {
+      docDiscountMode.value = 'percent';
+      docDiscountValueInput.value = quote.document_discount_percent.replace('.', ',');
+    } else if (Number(quote.document_discount_amount) > 0) {
+      docDiscountMode.value = 'amount';
+      docDiscountValueInput.value = quote.document_discount_amount.replace('.', ',');
+    } else {
+      docDiscountMode.value = 'none';
+      docDiscountValueInput.value = '';
+    }
+
+    editableLines =
+      quote.lines.length > 0
+        ? quote.lines.map((line) => ({
+            product_id: line.product_id,
+            description: line.description,
+            quantity: line.quantity.replace('.', ','),
+            unit: line.unit,
+            unit_price: line.unit_price.replace('.', ','),
+            discount_percent: line.discount_percent.replace('.', ','),
+            tax_code: line.tax_code,
+            income_account_number: line.income_account_number,
+          }))
+        : [blankLine()];
+
+    syncBuyerVisibility();
+    syncKindVisibility();
+    syncDiscountVisibility();
+    renderLinesEditor();
+    setStatus(formStatus, '');
+    form.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  function closePdfPreview(): void {
+    if (previewObjectUrl !== null) {
+      URL.revokeObjectURL(previewObjectUrl);
+      previewObjectUrl = null;
+    }
+    pdfPreviewFrame.src = 'about:blank';
+    show(pdfPreviewFrame, false);
+    show(pdfPreviewCard, false);
+    setStatus(pdfPreviewStatus, '');
+  }
+
+  async function openPdfPreview(quote: QuoteResponse): Promise<void> {
+    closePdfPreview();
+    pdfPreviewTitle.textContent = `${QUOTE_KIND_LABELS[quote.kind]} ${quote.quote_number} (PDF)`;
+    pdfPreviewDownload.href = quotePdfUrl(company.id, quote.id);
+    show(pdfPreviewCard, true);
+
+    if (!navigator.pdfViewerEnabled) {
+      setStatus(
+        pdfPreviewStatus,
+        'Nettleseren din viser ikke PDF direkte inne på siden. Bruk «Last ned PDF» i stedet.',
+      );
+      return;
+    }
+
+    setStatus(pdfPreviewStatus, 'Henter PDF …');
+    try {
+      const blob = await fetchQuotePdf(company.id, quote.id);
+      if (blob === null) {
+        setStatus(pdfPreviewStatus, 'Vi fikk ikke vist PDF-en her. Bruk «Last ned PDF» i stedet.');
+        return;
+      }
+      previewObjectUrl = URL.createObjectURL(blob);
+      pdfPreviewFrame.src = previewObjectUrl;
+      setStatus(pdfPreviewStatus, '');
+      show(pdfPreviewFrame, true);
+      pdfPreviewCard.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    } catch (error: unknown) {
+      setStatus(
+        pdfPreviewStatus,
+        error instanceof ApiError ? error.message : 'Kunne ikke hente PDF.',
+      );
+    }
+  }
+
+  async function runStatusAction(quote: QuoteResponse, action: QuoteStatusAction): Promise<void> {
+    setStatus(pageStatus, '');
+    try {
+      await updateQuoteStatus(company.id, quote.id, action);
+      await refreshQuotes();
+    } catch (error: unknown) {
+      setStatus(
+        pageStatus,
+        error instanceof ApiError ? error.message : 'Kunne ikke oppdatere status.',
+      );
+    }
+  }
+
+  async function runConvert(quote: QuoteResponse, trigger: HTMLButtonElement): Promise<void> {
+    setStatus(pageStatus, '');
+    trigger.disabled = true;
+    const originalText = trigger.textContent;
+    trigger.textContent = 'Oppretter fakturautkast …';
+    try {
+      const result = await convertQuoteToInvoice(company.id, quote.id);
+      convertedText.textContent =
+        `${QUOTE_KIND_LABELS[quote.kind]} ${quote.quote_number} er gjort om til fakturautkast ` +
+        `(${kroner(result.invoice_gross_total)} inkl. mva). Ingenting er bokført ennå.`;
+      show(convertedBanner, true);
+      if (editingQuoteId === quote.id) resetEditor();
+      await refreshQuotes();
+      convertedBanner.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    } catch (error: unknown) {
+      setStatus(
+        pageStatus,
+        error instanceof ApiError
+          ? error.message
+          : 'Kunne ikke opprette fakturautkast fra tilbudet.',
+      );
+    } finally {
+      trigger.disabled = false;
+      trigger.textContent = originalText;
+    }
+  }
+
+  async function runDelete(quote: QuoteResponse): Promise<void> {
+    if (
+      !window.confirm(
+        `Slette utkastet ${quote.quote_number} til ${quote.buyer_name}? Dette kan ikke angres.`,
+      )
+    ) {
+      return;
+    }
+    setStatus(pageStatus, '');
+    try {
+      await deleteQuote(company.id, quote.id);
+      if (editingQuoteId === quote.id) resetEditor();
+      if (expandedQuoteId === quote.id) expandedQuoteId = null;
+      await refreshQuotes();
+    } catch (error: unknown) {
+      setStatus(
+        pageStatus,
+        error instanceof ApiError ? error.message : 'Kunne ikke slette utkastet.',
+      );
+    }
+  }
+
+  function statusButtonLabel(action: QuoteStatusAction): string {
+    if (action === 'sendt') return 'Marker sendt';
+    if (action === 'akseptert') return 'Akseptert';
+    if (action === 'avslatt') return 'Avslått';
+    if (action === 'ordrebekreftelse') return 'Lag ordrebekreftelse';
+    return 'Marker utløpt';
+  }
+
+  function renderQuotesTable(): void {
+    const visible = filterQuotes(allQuotes, {
+      kind: filterKind.value as QuoteKind | '',
+      status: filterStatus.value as QuoteStatus | '',
+      query: filterSearch.value,
+    });
+    quotesBody.replaceChildren();
+    const canWrite = mayWrite();
+
+    for (const quote of visible) {
+      const tr = document.createElement('tr');
+
+      const numTd = document.createElement('td');
+      numTd.className = 'quote-num';
+      numTd.textContent = quote.quote_number;
+
+      const kindTd = document.createElement('td');
+      const kindBadge = document.createElement('span');
+      kindBadge.className = 'badge badge-kind';
+      kindBadge.textContent = QUOTE_KIND_LABELS[quote.kind];
+      kindTd.append(kindBadge);
+
+      const buyerTd = document.createElement('td');
+      const buyerStrong = document.createElement('strong');
+      buyerStrong.textContent = quote.buyer_name;
+      buyerTd.append(buyerStrong);
+      if (quote.buyer_reference) {
+        const refSpan = document.createElement('span');
+        refSpan.className = 'quote-sub';
+        refSpan.textContent = `Ref.: ${quote.buyer_reference}`;
+        buyerTd.append(refSpan);
+      }
+
+      const dateTd = document.createElement('td');
+      dateTd.textContent = isoDate(quote.issue_date);
+      if (quote.kind === 'tilbud' && quote.valid_until) {
+        const deadlineSpan = document.createElement('span');
+        deadlineSpan.className = quote.is_expired ? 'quote-expired-note' : 'quote-sub';
+        deadlineSpan.textContent = quote.is_expired
+          ? `Utløpt ${isoDate(quote.valid_until)}`
+          : `Frist ${isoDate(quote.valid_until)}`;
+        dateTd.append(deadlineSpan);
+      } else if (quote.delivery_date) {
+        const delivSpan = document.createElement('span');
+        delivSpan.className = 'quote-sub';
+        delivSpan.textContent = `Levering ${isoDate(quote.delivery_date)}`;
+        dateTd.append(delivSpan);
+      }
+
+      const totalTd = document.createElement('td');
+      totalTd.className = 'num';
+      totalTd.textContent = kroner(quote.gross_total);
+      const netSub = document.createElement('span');
+      netSub.className = 'quote-sub';
+      netSub.textContent = `${kroner(quote.net_total)} eks. mva`;
+      totalTd.append(netSub);
+
+      const statusTd = document.createElement('td');
+      const statusBadge = document.createElement('span');
+      statusBadge.className = `badge badge-status-${quote.status}`;
+      statusBadge.textContent = QUOTE_STATUS_LABELS[quote.status];
+      statusTd.append(statusBadge);
+
+      const actionTd = document.createElement('td');
+      const actionWrap = document.createElement('div');
+      actionWrap.className = 'quote-actions';
+
+      const pdfLink = document.createElement('a');
+      pdfLink.className = 'btn-link';
+      pdfLink.href = quotePdfUrl(company.id, quote.id);
+      pdfLink.textContent = 'Last ned PDF';
+      actionWrap.append(pdfLink);
+
+      const toggleBtn = document.createElement('button');
+      toggleBtn.type = 'button';
+      toggleBtn.className = 'btn-link';
+      toggleBtn.textContent = expandedQuoteId === quote.id ? 'Skjul' : 'Handlinger';
+      toggleBtn.addEventListener('click', () => {
+        expandedQuoteId = expandedQuoteId === quote.id ? null : quote.id;
+        renderQuotesTable();
+      });
+      actionWrap.append(toggleBtn);
+
+      if (canWrite && canConvertQuote(quote)) {
+        const convertBtn = document.createElement('button');
+        convertBtn.type = 'button';
+        convertBtn.className = 'btn btn-primary btn-small';
+        convertBtn.textContent = 'Opprett fakturautkast →';
+        convertBtn.addEventListener('click', () => {
+          void runConvert(quote, convertBtn);
+        });
+        actionWrap.append(convertBtn);
+      } else if (quote.status === 'fakturert') {
+        const invLink = document.createElement('a');
+        invLink.className = 'btn btn-ghost btn-small';
+        invLink.href = '/faktura/';
+        invLink.textContent = 'Åpne i Faktura →';
+        actionWrap.append(invLink);
+      }
+
+      actionTd.append(actionWrap);
+      tr.append(numTd, kindTd, buyerTd, dateTd, totalTd, statusTd, actionTd);
+      quotesBody.append(tr);
+
+      if (expandedQuoteId === quote.id) {
+        const detailTr = document.createElement('tr');
+        detailTr.className = 'detail-row';
+        const detailTd = document.createElement('td');
+        detailTd.colSpan = 7;
+
+        const metaDiv = document.createElement('div');
+        metaDiv.className = 'detail-meta';
+        const langSpan = document.createElement('span');
+        langSpan.textContent = `Språk: ${quote.language === 'en' ? 'Engelsk' : 'Norsk'}`;
+        const linesSpan = document.createElement('span');
+        linesSpan.textContent = `${quote.lines.length} linje${quote.lines.length === 1 ? '' : 'r'}`;
+        metaDiv.append(langSpan, linesSpan);
+        if (quote.allowance_total !== '0.00') {
+          const discSpan = document.createElement('span');
+          discSpan.textContent = `Dokumentrabatt: -${kroner(quote.allowance_total)}`;
+          metaDiv.append(discSpan);
+        }
+        detailTd.append(metaDiv);
+
+        if (quote.intro_text) {
+          const introP = document.createElement('p');
+          introP.textContent = quote.intro_text;
+          detailTd.append(introP);
+        }
+
+        const btnRow = document.createElement('div');
+        btnRow.className = 'detail-actions';
+
+        const previewBtn = document.createElement('button');
+        previewBtn.type = 'button';
+        previewBtn.className = 'btn btn-ghost btn-small';
+        previewBtn.textContent = 'Forhåndsvis PDF';
+        previewBtn.addEventListener('click', () => {
+          void openPdfPreview(quote);
+        });
+        btnRow.append(previewBtn);
+
+        if (canWrite && canEditQuote(quote)) {
+          const editBtn = document.createElement('button');
+          editBtn.type = 'button';
+          editBtn.className = 'btn btn-ghost btn-small';
+          editBtn.textContent = 'Rediger';
+          editBtn.addEventListener('click', () => loadQuoteIntoEditor(quote));
+          btnRow.append(editBtn);
+        }
+
+        if (canWrite) {
+          for (const action of allowedStatusActions(quote)) {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'btn btn-ghost btn-small';
+            btn.textContent = statusButtonLabel(action);
+            btn.addEventListener('click', () => {
+              void runStatusAction(quote, action);
+            });
+            btnRow.append(btn);
+          }
+
+          if (canDeleteQuote(quote)) {
+            const delBtn = document.createElement('button');
+            delBtn.type = 'button';
+            delBtn.className = 'btn btn-ghost btn-small';
+            delBtn.textContent = 'Slett';
+            delBtn.addEventListener('click', () => {
+              void runDelete(quote);
+            });
+            btnRow.append(delBtn);
+          }
+        }
+
+        detailTd.append(btnRow);
+        detailTr.append(detailTd);
+        quotesBody.append(detailTr);
+      }
+    }
+
+    show(quotesEmpty, visible.length === 0);
+  }
+
+  async function refreshQuotes(): Promise<void> {
+    allQuotes = await listQuotes(company.id);
+    renderQuotesTable();
+  }
+
+  partySelect.addEventListener('change', syncBuyerVisibility);
+  kindSelect.addEventListener('change', syncKindVisibility);
+  docDiscountMode.addEventListener('change', syncDiscountVisibility);
+  docDiscountValueInput.addEventListener('input', recalculateLiveTotals);
+  pdfPreviewClose.addEventListener('click', closePdfPreview);
+  cancelEditBtn.addEventListener('click', resetEditor);
+  resetFormBtn.addEventListener('click', resetEditor);
+  filterSearch.addEventListener('input', renderQuotesTable);
+  filterKind.addEventListener('change', renderQuotesTable);
+  filterStatus.addEventListener('change', renderQuotesTable);
+
+  addLineBtn.addEventListener('click', () => {
+    editableLines.push(blankLine());
+    renderLinesEditor();
+  });
+
+  productPicker.addEventListener('change', () => {
+    const selectedId = Number(productPicker.value);
+    if (!selectedId) return;
+    const product = activeProducts.find((item) => item.id === selectedId);
+    if (product) {
+      const nextLine = productToQuoteLine(product);
+      // Erstatt første tomme linje slik at brukeren ikke blir sittende med en blindlinje øverst.
+      const onlyEmptyLine =
+        editableLines.length === 1 &&
+        editableLines[0] !== undefined &&
+        editableLines[0].description.trim() === '' &&
+        editableLines[0].unit_price.trim() === '';
+      if (onlyEmptyLine) {
+        editableLines[0] = nextLine;
+      } else {
+        editableLines.push(nextLine);
+      }
+      renderLinesEditor();
+    }
+    productPicker.value = '';
+  });
+
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    setStatus(formStatus, '');
+
+    const kind = kindSelect.value as QuoteKind;
+    const language = languageSelect.value as InvoiceLanguage;
+    const rawPartyId = partySelect.value.trim();
+    const partyId = rawPartyId ? Number(rawPartyId) : null;
+
+    const buyerName = formControl('buyer_name').value.trim();
+    if (partyId === null && !buyerName) {
+      setStatus(formStatus, 'Velg en registrert kunde eller fyll inn kundenavn.');
+      return;
+    }
+
+    const linePayloads = [];
+    for (let i = 0; i < editableLines.length; i += 1) {
+      const item = editableLines[i];
+      if (!item) continue;
+      const converted = toQuoteLinePayload(item);
+      if (converted === null) {
+        setStatus(
+          formStatus,
+          `Sjekk linje ${i + 1}: fyll inn beskrivelse, gyldig antall over 0, pris og rabatt.`,
+        );
+        return;
+      }
+      linePayloads.push(converted);
+    }
+
+    const mode = docDiscountMode.value as DocumentDiscountMode;
+    let docDiscountPercent = '0';
+    let docDiscountAmount = '0.00';
+    if (mode === 'percent') {
+      const parsed = normaliseAmount(docDiscountValueInput.value.trim() || '0', 4);
+      if (parsed === null || parsed.startsWith('-')) {
+        setStatus(formStatus, 'Skriv en gyldig prosentrabatt mellom 0 og 100.');
+        return;
+      }
+      docDiscountPercent = parsed;
+    } else if (mode === 'amount') {
+      const parsed = normaliseAmount(docDiscountValueInput.value.trim() || '0', 2);
+      if (parsed === null || parsed.startsWith('-')) {
+        setStatus(formStatus, 'Skriv et gyldig rabattbeløp i kroner eks. mva.');
+        return;
+      }
+      docDiscountAmount = parsed;
+    }
+
+    const bizCheck = formControl('buyer_is_business');
+    const buyerIsBusiness = bizCheck instanceof HTMLInputElement ? bizCheck.checked : true;
+
+    const commonPayload = {
+      kind,
+      party_id: partyId,
+      buyer_name: partyId === null ? buyerName : undefined,
+      buyer_orgnr: partyId === null ? formControl('buyer_orgnr').value.trim() || null : undefined,
+      buyer_address_line:
+        partyId === null ? formControl('buyer_address_line').value.trim() || null : undefined,
+      buyer_postal_code:
+        partyId === null ? formControl('buyer_postal_code').value.trim() || null : undefined,
+      buyer_city: partyId === null ? formControl('buyer_city').value.trim() || null : undefined,
+      buyer_is_business: buyerIsBusiness,
+      buyer_reference: formControl('buyer_reference').value.trim() || null,
+      issue_date: issueDateInput.value || todayIso(),
+      valid_until: kind === 'tilbud' ? validUntilInput.value || null : null,
+      delivery_date: deliveryDateInput.value || null,
+      language,
+      document_discount_percent: docDiscountPercent,
+      document_discount_amount: docDiscountAmount,
+      intro_text: formControl('intro_text').value.trim() || null,
+      terms_text: formControl('terms_text').value.trim() || null,
+      lines: linePayloads,
+    };
+
+    const wasEdit = editingQuoteId !== null;
+    submitBtn.disabled = true;
+    submitBtn.textContent = wasEdit ? 'Lagrer endringer …' : 'Lagrer utkast …';
+
+    const requestPromise =
+      editingQuoteId === null
+        ? createQuote(company.id, commonPayload)
+        : updateQuote(company.id, editingQuoteId, commonPayload);
+
+    void requestPromise
+      .then(async (saved) => {
+        resetEditor();
+        expandedQuoteId = saved.id;
+        setStatus(
+          formStatus,
+          wasEdit
+            ? `${QUOTE_KIND_LABELS[saved.kind]} ${saved.quote_number} er oppdatert.`
+            : `${QUOTE_KIND_LABELS[saved.kind]} ${saved.quote_number} er lagret som utkast.`,
+          'ok',
+        );
+        await refreshQuotes();
+      })
+      .catch((error: unknown) => {
+        setStatus(
+          formStatus,
+          error instanceof ApiError ? error.message : 'Kunne ikke lagre dokumentet.',
+        );
+      })
+      .finally(() => {
+        submitBtn.disabled = false;
+        submitBtn.textContent = editingQuoteId === null ? 'Lagre utkast' : 'Lagre endringer';
+      });
+  });
+
+  void loadSession().then(async (session) => {
+    if (session === null) {
+      redirectToLogin();
+      return;
+    }
+    try {
+      const companies = await loadCompanies();
+      if (companies.length === 0) {
+        window.location.href = '/';
+        return;
+      }
+      const current = currentCompany(companies);
+      if (current === undefined) return;
+      company = current;
+
+      el('#company-name').textContent = company.name;
+      show(el('#form-card'), mayWrite());
+      show(el('#readonly'), !mayWrite());
+
+      const [loadedCatalogue, loadedParties, loadedProducts] = await Promise.all([
+        getFakturaCatalogue(),
+        listParties(company.id),
+        listProducts(company.id, { activeOnly: true }),
+      ]);
+      catalogue = loadedCatalogue;
+      customers = loadedParties.filter((party) => party.party_type === 'kunde');
+      activeProducts = loadedProducts;
+
+      populateCustomers();
+      populateProductPicker();
+      resetEditor();
+      await refreshQuotes();
+
+      show(el('#loading'), false);
+      show(el('#tilbud-workspace'), true);
+    } catch (error: unknown) {
+      show(el('#loading'), false);
+      setStatus(
+        pageStatus,
+        error instanceof ApiError ? error.message : 'Kunne ikke hente tilbud og ordrer.',
+      );
+    }
+  });
+</script>
