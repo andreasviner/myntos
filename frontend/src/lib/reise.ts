@@ -1,0 +1,420 @@
+/**
+ * Pure presentation, live preview calculation, and workflow eligibility helpers
+ * for travel claims (reiseregning), employee outlays (utlegg), and ENK kjørebok.
+ *
+ * Kept free of DOM and network calls so rate previews, ENK 6 000 km progress
+ * thresholds, voucher links, and action guards are unit-tested directly in Vitest.
+ * All preview arithmetic uses integer øre (1 NOK = 100 øre) so the client-side
+ * estimate matches the backend's exact Decimal rounding without IEEE-754 drift.
+ * The server remains the authoritative source of truth on save and booking.
+ */
+
+import type {
+  TravelClaim,
+  TravelClaimStatus,
+  TravelClaimType,
+  TravelDiettType,
+  TravelItemKind,
+  TravelRateScheme,
+  TravelRatesResponse,
+} from './api';
+
+export interface SplitEstimate {
+  gross: string;
+  taxFree: string;
+  taxable: string;
+  grossOre: number;
+  taxFreeOre: number;
+  taxableOre: number;
+}
+
+/** Fallback 2026 Norwegian statutory rates used before the server response arrives. */
+export const DEFAULT_RATES_2026: Omit<TravelRatesResponse, 'company_id' | 'is_enk'> = {
+  year: 2026,
+  provisional: false,
+  km_tax_free: '3.50',
+  km_statens: '5.30',
+  km_excess: '1.80',
+  km_passenger_supplement: '1.00',
+  km_trailer_supplement: '1.00',
+  km_off_road_supplement: '1.00',
+  enk_km_cap: '6000',
+  nattillegg_ulegitimert: '452.00',
+  meal_deduction_breakfast: '0.20',
+  meal_deduction_lunch: '0.30',
+  meal_deduction_dinner: '0.50',
+  diett: [
+    {
+      code: 'dag_6_12',
+      label: 'Dagsreise 6 til 12 timer',
+      tax_free: '200.00',
+      statens: '397.00',
+      excess: '197.00',
+    },
+    {
+      code: 'dag_over_12',
+      label: 'Dagsreise over 12 timer',
+      tax_free: '400.00',
+      statens: '736.00',
+      excess: '336.00',
+    },
+    {
+      code: 'over_hotell',
+      label: 'Overnatting på hotell (uten måltider)',
+      tax_free: '693.00',
+      statens: '1012.00',
+      excess: '319.00',
+    },
+    {
+      code: 'over_hybel_uten_kok',
+      label: 'Overnatting på hybel uten kokemulighet / pensjonat / brakke',
+      tax_free: '400.00',
+      statens: '400.00',
+      excess: '0.00',
+    },
+    {
+      code: 'over_hybel_med_kok',
+      label: 'Overnatting på hybel med kokemulighet eller privat',
+      tax_free: '107.00',
+      statens: '107.00',
+      excess: '0.00',
+    },
+    {
+      code: 'langtransport',
+      label: 'Langtransportsjåfør (døgn)',
+      tax_free: '400.00',
+      statens: '400.00',
+      excess: '0.00',
+    },
+  ],
+};
+
+export const ENK_KM_CAP = 6000;
+export const ENK_APPROACHING_KM = 5000;
+
+export const OUTLAY_ACCOUNTS = [
+  { number: '7140', description: 'Reisekostnad, ikke opplysningspliktig (billetter, hotell, bom)' },
+  { number: '7160', description: 'Diettkostnad, ikke opplysningspliktig (faktisk mat på reise)' },
+  { number: '7130', description: 'Reisekostnad, opplysningspliktig' },
+  { number: '7100', description: 'Bilgodtgjørelse, opplysningspliktig' },
+] as const;
+
+export const OUTLAY_TAX_CODES = [
+  { code: '0', label: '0 - Ingen mva (mat/servering, bompenger, utland, ikke mva-reg.)' },
+  { code: '13', label: '13 - Inngående mva 12 % (persontransport, hotell, kino)' },
+  { code: '1', label: '1 - Inngående mva 25 % (ordinære kjøp)' },
+  { code: '11', label: '11 - Inngående mva 15 % (næringsmidler)' },
+  { code: '12', label: '12 - Inngående mva 11,11 % (råfisk)' },
+] as const;
+
+/** Parse a canonical decimal string (e.g. "3.50" or "1234.56") into integer øre. */
+export function decimalToOre(value: string): number {
+  const clean = value.trim().replace(',', '.');
+  if (!/^-?\d+(\.\d+)?$/.test(clean)) return 0;
+  const negative = clean.startsWith('-');
+  const unsigned = negative ? clean.slice(1) : clean;
+  const [wholePart = '0', fracPart = ''] = unsigned.split('.');
+  const fracPadded = (fracPart + '000').slice(0, 3);
+  const twoDigits = Number(fracPadded.slice(0, 2));
+  const thirdDigit = Number(fracPadded[2] ?? '0');
+  const rounded = twoDigits + (thirdDigit >= 5 ? 1 : 0);
+  const ore = Number(wholePart) * 100 + rounded;
+  return negative ? -ore : ore;
+}
+
+/** Format integer øre back to a canonical 2-decimal string ("1234.50"). */
+export function oreToDecimal(ore: number): string {
+  const negative = ore < 0;
+  const abs = Math.abs(Math.round(ore));
+  const whole = Math.floor(abs / 100);
+  const cents = abs % 100;
+  return `${negative ? '-' : ''}${whole}.${String(cents).padStart(2, '0')}`;
+}
+
+/** Round half-up for positive integer division (numerator / denominator). */
+function roundHalfUp(numerator: number, denominator: number): number {
+  return Math.floor((numerator + Math.floor(denominator / 2)) / denominator);
+}
+
+/**
+ * Preview mileage allowance (kilometergodtgjørelse) using exact integer arithmetic.
+ * Mirrors backend `domain/reise/rates.py::calculate_kjoring`.
+ */
+export function estimateKjoring(
+  input: {
+    km: string;
+    scheme: TravelRateScheme;
+    passengers?: number;
+    trailer?: boolean;
+    offRoad?: boolean;
+  },
+  rates: Pick<
+    TravelRatesResponse,
+    | 'km_tax_free'
+    | 'km_statens'
+    | 'km_passenger_supplement'
+    | 'km_trailer_supplement'
+    | 'km_off_road_supplement'
+  > = DEFAULT_RATES_2026,
+): SplitEstimate {
+  const kmScaled = decimalToOre(input.km); // km * 100
+  if (kmScaled <= 0) {
+    return zeroSplit();
+  }
+  const baseTaxFreeOre = decimalToOre(rates.km_tax_free);
+  const baseAppliedOre =
+    input.scheme === 'statens_sats' ? decimalToOre(rates.km_statens) : baseTaxFreeOre;
+  const passengers = Math.max(0, Math.floor(input.passengers ?? 0));
+  const supplementOre =
+    passengers * decimalToOre(rates.km_passenger_supplement) +
+    (input.trailer ? decimalToOre(rates.km_trailer_supplement) : 0) +
+    (input.offRoad ? decimalToOre(rates.km_off_road_supplement) : 0);
+
+  const grossOre = roundHalfUp(kmScaled * (baseAppliedOre + supplementOre), 100);
+  const taxFreeOre = roundHalfUp(kmScaled * (baseTaxFreeOre + supplementOre), 100);
+  const taxableOre = Math.max(0, grossOre - taxFreeOre);
+  return toSplit(grossOre, taxFreeOre, taxableOre);
+}
+
+/**
+ * Preview per-diem allowance (diett) with statutory meal deductions (20% / 30% / 50%).
+ * Mirrors backend `domain/reise/rates.py::calculate_diett`.
+ */
+export function estimateDiett(
+  input: {
+    diettType: TravelDiettType;
+    scheme: TravelRateScheme;
+    quantity?: number;
+    breakfastCovered?: boolean;
+    lunchCovered?: boolean;
+    dinnerCovered?: boolean;
+  },
+  rates: Pick<
+    TravelRatesResponse,
+    'diett' | 'meal_deduction_breakfast' | 'meal_deduction_lunch' | 'meal_deduction_dinner'
+  > = DEFAULT_RATES_2026,
+): SplitEstimate {
+  const qty = Math.max(1, Math.floor(input.quantity ?? 1));
+  const row = rates.diett.find((r) => r.code === input.diettType);
+  if (!row) return zeroSplit();
+
+  const bPct = input.breakfastCovered ? decimalToOre(rates.meal_deduction_breakfast) : 0; // 20 = 20%
+  const lPct = input.lunchCovered ? decimalToOre(rates.meal_deduction_lunch) : 0; // 30 = 30%
+  const dPct = input.dinnerCovered ? decimalToOre(rates.meal_deduction_dinner) : 0; // 50 = 50%
+  const remainingPct = Math.max(0, 100 - bPct - lPct - dPct);
+
+  const baseTaxFreeOre = decimalToOre(row.tax_free);
+  const baseAppliedOre =
+    input.scheme === 'statens_sats' ? decimalToOre(row.statens) : baseTaxFreeOre;
+
+  const perDayGross = roundHalfUp(baseAppliedOre * remainingPct, 100);
+  const perDayTaxFree = roundHalfUp(baseTaxFreeOre * remainingPct, 100);
+  const grossOre = perDayGross * qty;
+  const taxFreeOre = Math.min(grossOre, perDayTaxFree * qty);
+  const taxableOre = Math.max(0, grossOre - taxFreeOre);
+  return toSplit(grossOre, taxFreeOre, taxableOre);
+}
+
+/**
+ * Preview unsubstantiated overnight allowance (ulegitimert nattillegg, 452 kr/night).
+ * Mirrors backend `domain/reise/rates.py::calculate_nattillegg`.
+ */
+export function estimateNattillegg(
+  quantity = 1,
+  rates: Pick<TravelRatesResponse, 'nattillegg_ulegitimert'> = DEFAULT_RATES_2026,
+): SplitEstimate {
+  const qty = Math.max(1, Math.floor(quantity));
+  const grossOre = decimalToOre(rates.nattillegg_ulegitimert) * qty;
+  return toSplit(grossOre, grossOre, 0);
+}
+
+/** Preview a documented receipt outlay (always tax-free reimbursement). */
+export function estimateUtlegg(grossAmount: string): SplitEstimate {
+  const grossOre = Math.max(0, decimalToOre(grossAmount));
+  return toSplit(grossOre, grossOre, 0);
+}
+
+export function sumSplits(splits: SplitEstimate[]): SplitEstimate {
+  let grossOre = 0;
+  let taxFreeOre = 0;
+  let taxableOre = 0;
+  for (const s of splits) {
+    grossOre += s.grossOre;
+    taxFreeOre += s.taxFreeOre;
+    taxableOre += s.taxableOre;
+  }
+  return toSplit(grossOre, taxFreeOre, taxableOre);
+}
+
+function zeroSplit(): SplitEstimate {
+  return toSplit(0, 0, 0);
+}
+
+function toSplit(grossOre: number, taxFreeOre: number, taxableOre: number): SplitEstimate {
+  return {
+    gross: oreToDecimal(grossOre),
+    taxFree: oreToDecimal(taxFreeOre),
+    taxable: oreToDecimal(taxableOre),
+    grossOre,
+    taxFreeOre,
+    taxableOre,
+  };
+}
+
+// --- Labels and tones ------------------------------------------------------------
+
+export function claimTypeLabel(claimType: TravelClaimType): string {
+  switch (claimType) {
+    case 'reiseregning':
+      return 'Reiseregning';
+    case 'utlegg':
+      return 'Utleggsrapport';
+    case 'kjorebok':
+      return 'Kjørebok (ENK)';
+  }
+}
+
+export function claimStatusLabel(status: TravelClaimStatus): string {
+  switch (status) {
+    case 'utkast':
+      return 'Utkast';
+    case 'godkjent':
+      return 'Godkjent';
+    case 'bokfort':
+      return 'Bokført';
+    case 'utbetalt':
+      return 'Utbetalt';
+    case 'reversert':
+      return 'Reversert';
+  }
+}
+
+export function claimStatusTone(
+  status: TravelClaimStatus,
+): 'ok' | 'warn' | 'muted' | 'danger' {
+  switch (status) {
+    case 'utbetalt':
+      return 'ok';
+    case 'bokfort':
+      return 'ok';
+    case 'godkjent':
+      return 'warn';
+    case 'utkast':
+      return 'muted';
+    case 'reversert':
+      return 'danger';
+  }
+}
+
+export function rateSchemeLabel(scheme: TravelRateScheme): string {
+  return scheme === 'statens_sats'
+    ? 'Statens reiseregulativ'
+    : 'Skatteetatens trekkfrie sats';
+}
+
+export function itemKindLabel(kind: TravelItemKind): string {
+  switch (kind) {
+    case 'kjoring':
+      return 'Kjøring';
+    case 'diett':
+      return 'Diett';
+    case 'nattillegg':
+      return 'Nattillegg';
+    case 'utlegg':
+      return 'Utlegg';
+  }
+}
+
+export function diettTypeLabel(code: TravelDiettType | null): string {
+  if (!code) return '';
+  const found = DEFAULT_RATES_2026.diett.find((d) => d.code === code);
+  return found ? found.label : code;
+}
+
+// --- ENK 6 000 km progress helpers -----------------------------------------------
+
+export function kjorebokProgressPercent(bookedKm: string, capKm = ENK_KM_CAP): number {
+  const km = Number(bookedKm);
+  if (!Number.isFinite(km) || km <= 0 || capKm <= 0) return 0;
+  return Math.min(100, Math.round((km / capKm) * 1000) / 10);
+}
+
+export function kjorebokCapTone(
+  bookedKm: string,
+  capKm = ENK_KM_CAP,
+  approachingKm = ENK_APPROACHING_KM,
+): 'ok' | 'warn' | 'danger' {
+  const km = Number(bookedKm);
+  if (!Number.isFinite(km) || km < approachingKm) return 'ok';
+  if (km >= capKm) return 'danger';
+  return 'warn';
+}
+
+/** True when adding `additionalKm` to `bookedKm` would reach or exceed 6 000 km. */
+export function wouldExceedEnkCap(
+  bookedKm: string,
+  additionalKm: string,
+  capKm = ENK_KM_CAP,
+): boolean {
+  const totalOre = decimalToOre(bookedKm) + decimalToOre(additionalKm);
+  return totalOre >= capKm * 100;
+}
+
+// --- Action eligibility and links ------------------------------------------------
+
+export function canEditClaim(claim: Pick<TravelClaim, 'status'>): boolean {
+  return claim.status === 'utkast';
+}
+
+export function canDeleteClaim(claim: Pick<TravelClaim, 'status'>): boolean {
+  return claim.status === 'utkast' || claim.status === 'godkjent';
+}
+
+export function canApproveClaim(claim: Pick<TravelClaim, 'status'>): boolean {
+  return claim.status === 'utkast';
+}
+
+export function canBookClaim(claim: Pick<TravelClaim, 'status' | 'claim_type'>): boolean {
+  if (claim.claim_type === 'kjorebok') {
+    return claim.status === 'utkast' || claim.status === 'godkjent';
+  }
+  return claim.status === 'godkjent';
+}
+
+export function canPayoutClaim(claim: Pick<TravelClaim, 'status' | 'claim_type'>): boolean {
+  return claim.status === 'bokfort' && claim.claim_type !== 'kjorebok';
+}
+
+export function canReverseClaim(claim: Pick<TravelClaim, 'status'>): boolean {
+  return claim.status === 'bokfort' || claim.status === 'utbetalt';
+}
+
+export function canAttachReceipt(
+  claim: Pick<TravelClaim, 'status' | 'transaction_id'>,
+): boolean {
+  return (
+    claim.transaction_id !== null &&
+    (claim.status === 'bokfort' || claim.status === 'utbetalt')
+  );
+}
+
+/** Link to a posted REISE voucher on the /bilag/ ledger page. */
+export function reiseVoucherUrl(voucherNo: string): string {
+  const yearMatch = /^(\d{4})-/.exec(voucherNo);
+  const params = new URLSearchParams({ journal: 'REISE', sok: voucherNo });
+  if (yearMatch?.[1]) {
+    params.set('aar', yearMatch[1]);
+  }
+  return `/bilag/?${params.toString()}`;
+}
+
+export function formatKm(km: string | null): string {
+  if (!km) return '0 km';
+  const value = Number(km);
+  if (!Number.isFinite(value)) return `${km} km`;
+  const formatted = new Intl.NumberFormat('nb-NO', {
+    minimumFractionDigits: Number.isInteger(value) ? 0 : 1,
+    maximumFractionDigits: 2,
+  }).format(value);
+  return `${formatted} km`;
+}

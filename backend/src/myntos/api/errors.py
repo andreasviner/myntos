@@ -356,6 +356,19 @@ from myntos.domain.produkter.errors import (
     ProductNotFoundError,
     ProduktError,
 )
+from myntos.domain.reise.errors import (
+    ClaimNotApprovableError,
+    ClaimNotBookableError,
+    ClaimNotDeletableError,
+    ClaimNotEditableError,
+    ClaimNotPayableError,
+    ClaimNotReversibleError,
+    EnkDiettNotAllowedError,
+    EnkKmCapExceededError,
+    InvalidTravelClaimError,
+    TravelClaimNotFoundError,
+    UnsupportedRateYearError,
+)
 from myntos.domain.server_errors.errors import ServerErrorLogError, ServerErrorNotFoundError
 from myntos.domain.server_errors.recorder import ROUTE_ATTRIBUTE
 from myntos.domain.skatt.krav import InvalidKravPeriodError
@@ -825,6 +838,18 @@ _STATUS_BY_ERROR: dict[type[Exception], int] = {
     AccrualNothingToPostError: status.HTTP_409_CONFLICT,
     AccrualNotCancellableError: status.HTTP_409_CONFLICT,
     AccrualNothingToReverseError: status.HTTP_409_CONFLICT,
+    # --- Reise, utlegg og kjørebok ---
+    TravelClaimNotFoundError: status.HTTP_404_NOT_FOUND,
+    InvalidTravelClaimError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    UnsupportedRateYearError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    EnkDiettNotAllowedError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    EnkKmCapExceededError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    ClaimNotEditableError: status.HTTP_409_CONFLICT,
+    ClaimNotDeletableError: status.HTTP_409_CONFLICT,
+    ClaimNotApprovableError: status.HTTP_409_CONFLICT,
+    ClaimNotBookableError: status.HTTP_409_CONFLICT,
+    ClaimNotPayableError: status.HTTP_409_CONFLICT,
+    ClaimNotReversibleError: status.HTTP_409_CONFLICT,
     # --- Enhetsregisteret ---
     UnitNotFoundError: status.HTTP_404_NOT_FOUND,
     UnitDeletedError: status.HTTP_410_GONE,

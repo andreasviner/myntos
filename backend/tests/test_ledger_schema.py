@@ -45,6 +45,7 @@ from myntos.domain.leverandor import models as leverandor_models  # noqa: F401
 from myntos.domain.mva import models as mva_models  # noqa: F401
 from myntos.domain.periodisering import models as periodisering_models  # noqa: F401
 from myntos.domain.produkter import models as produkter_models  # noqa: F401
+from myntos.domain.reise import models as reise_models  # noqa: F401
 from myntos.domain.server_errors import models as server_error_models  # noqa: F401
 from myntos.domain.tilbud import models as tilbud_models  # noqa: F401
 

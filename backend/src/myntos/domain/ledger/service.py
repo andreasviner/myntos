@@ -70,6 +70,7 @@ from myntos.domain.ledger.chart import (
     PURCHASE_JOURNAL_ID,
     PURCHASE_JOURNAL_TYPE,
     RECEIVABLES_ACCOUNT,
+    REISE_JOURNAL_ID,
     REMINDER_VOUCHER_TYPE,
     SETTLEMENT_JOURNAL_ID,
     SETTLEMENT_VOUCHER_TYPE,
@@ -1897,6 +1898,11 @@ async def reverse_cash_flow(
         raise CannotReverseHereError(
             "periodiseringsbilag reverseres under Periodisering, med en begrunnelse"
         )
+    if journal_code == REISE_JOURNAL_ID:
+        raise CannotReverseHereError(
+            "reiseregninger, utlegg og kjørebok reverseres under Reise og kjørebok, "
+            "med en begrunnelse"
+        )
     already = await db.scalar(
         select(Transaction.id).where(Transaction.reverses_transaction_pk == original.id)
     )
@@ -2293,6 +2299,7 @@ async def list_cash_flows(
                 DEPRECIATION_JOURNAL_ID,
                 PURCHASE_JOURNAL_ID,
                 ACCRUAL_JOURNAL_ID,
+                REISE_JOURNAL_ID,
             )
         ),
     )

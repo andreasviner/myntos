@@ -45,6 +45,7 @@ from myntos.api.v1 import (
     produkter,
     purring,
     regnskap,
+    reise,
     saft,
     saft_import,
     saft_innlesing,
@@ -98,6 +99,7 @@ api_router.include_router(arsoppgjor.router)
 api_router.include_router(perioder.router)
 api_router.include_router(manuelt_bilag.router)
 api_router.include_router(periodisering.router)
+api_router.include_router(reise.router)
 api_router.include_router(anlegg.router)
 api_router.include_router(kontoplan.router)
 api_router.include_router(dimensjoner.router)

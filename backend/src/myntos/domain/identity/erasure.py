@@ -102,6 +102,7 @@ from myntos.domain.mottak.models import IncomingMailDocument
 from myntos.domain.mva.models import MvaFiling, MvaFilingElsewhere
 from myntos.domain.peppol.models import PeppolIncomingDocument
 from myntos.domain.periodisering.models import AccrualSchedule
+from myntos.domain.reise.models import TravelClaim
 from myntos.domain.tilbud.models import Quote
 from myntos.skattemelding.models import SkattemeldingFiling
 
@@ -200,6 +201,8 @@ async def has_books(db: AsyncSession, company_id: int) -> bool:
         exists().where(AccrualSchedule.company_id == company_id),
         # Recurring invoice templates reference a customer party and billing terms.
         exists().where(RecurringInvoice.company_id == company_id),
+        # Travel claims, employee outlays and ENK kjørebok are primary expense documentation (§ 13).
+        exists().where(TravelClaim.company_id == company_id),
     )
     for check in checks:
         if await db.scalar(select(check)):
@@ -274,6 +277,13 @@ async def is_named_by_records(db: AsyncSession, user_id: int) -> bool:
         exists().where(AccrualSchedule.created_by_user_id == user_id),
         # Who issued a payment reminder, purring, or inkassovarsel (§ 13 archive).
         exists().where(InvoiceReminder.created_by_user_id == user_id),
+        # Who created or approved a travel claim, outlay report, or ENK kjørebok.
+        exists().where(
+            or_(
+                TravelClaim.created_by_user_id == user_id,
+                TravelClaim.approved_by_user_id == user_id,
+            )
+        ),
     )
     for check in checks:
         if await db.scalar(select(check)):

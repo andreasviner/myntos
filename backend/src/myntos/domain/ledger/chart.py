@@ -225,6 +225,28 @@ ACCRUAL_JOURNAL_TYPE = "period"
 ACCRUAL_DEFERRAL_VOUCHER_TYPE = "periodisering_avsetning"
 ACCRUAL_RELEASE_VOUCHER_TYPE = "periodisering_resultat"
 
+# Travel claims, employee outlays and ENK mileage logbooks (myntos.domain.reise).
+# Kept in its own journal so travel vouchers, payouts and reversals stay linked
+# to their TravelClaim record and are reversed together with a written reason.
+# "reise" is five characters, inside SAF-T's nine-character limit for Journal/Type.
+REISE_JOURNAL_ID = "REISE"
+REISE_JOURNAL_DESCRIPTION = "Reiseregninger og kjørebok"
+REISE_JOURNAL_TYPE = "reise"
+REISE_CLAIM_VOUCHER_TYPE = "reiseregning"
+REISE_OUTLAY_VOUCHER_TYPE = "utlegg"
+REISE_KJOREBOK_VOUCHER_TYPE = "kjorebok"
+REISE_PAYOUT_VOUCHER_TYPE = "utbetaling_reise"
+
+# Accounts used by travel claims, outlays and ENK kjørebok.
+EMPLOYEE_PAYABLES_ACCOUNT = "2910"
+CAR_ALLOWANCE_ACCOUNT = "7100"
+TRAVEL_REPORTABLE_ACCOUNT = "7130"
+TRAVEL_NON_REPORTABLE_ACCOUNT = "7140"
+DIETT_REPORTABLE_ACCOUNT = "7150"
+DIETT_NON_REPORTABLE_ACCOUNT = "7160"
+ENK_PRIVATE_CAR_ACCOUNT = "7080"
+PRIVATE_ACCOUNT = "2060"
+
 # VAT code meaning "no VAT treatment" — the default for wages, interest,
 # insurance and everything else outside the VAT system. Excluded from the
 # MVA-melding by NON_REPORTABLE_STANDARD_TAX_CODES.
@@ -913,6 +935,63 @@ PERIODISERING_ACCOUNTS_BY_NUMBER: dict[str, SeedAccount] = {
     a.number: a for a in PERIODISERING_ACCOUNTS
 }
 
+# --- Travel, employee outlays and ENK kjørebok accounts (myntos.domain.reise) ----
+#
+# Created on demand the first time a travel claim, outlay or ENK kjørebok posts
+# to one of these NS 4102 numbers, rather than seeded into every new company.
+# Reportable allowances (7100, 7130, 7150) group to næringsspesifikasjon post
+# 7155 ("Reise-, diett- og bilgodtgjørelser, med opplysningsplikt"), while
+# non-reportable meal receipts (7160, beside seeded 7140) group to 7165, ENK
+# private car deduction (7080) maps to its own post 7080, and employee payables
+# (2910) maps to kortsiktigGjeld/2910. Every pair is verified against
+# myntos.saft.codes (naeringsspesifikasjon_2025_2026.csv).
+REISE_ACCOUNTS: tuple[SeedAccount, ...] = (
+    SeedAccount(
+        "7100",
+        "Bilgodtgjørelse, opplysningspliktig",
+        AccountType.KOSTNAD,
+        "annenDriftskostnad",
+        "7155",
+    ),
+    SeedAccount(
+        "7130",
+        "Reisekostnad, opplysningspliktig",
+        AccountType.KOSTNAD,
+        "annenDriftskostnad",
+        "7155",
+    ),
+    SeedAccount(
+        "7150",
+        "Diettkostnad, opplysningspliktig",
+        AccountType.KOSTNAD,
+        "annenDriftskostnad",
+        "7155",
+    ),
+    SeedAccount(
+        "7160",
+        "Diettkostnad, ikke opplysningspliktig",
+        AccountType.KOSTNAD,
+        "annenDriftskostnad",
+        "7165",
+    ),
+    SeedAccount(
+        "7080",
+        "Bruk av privat bil i næring (ENK)",
+        AccountType.KOSTNAD,
+        "annenDriftskostnad",
+        "7080",
+    ),
+    SeedAccount(
+        "2910",
+        "Gjeld til ansatte (utlegg og reiseregninger)",
+        AccountType.GJELD,
+        "kortsiktigGjeld",
+        "2910",
+    ),
+)
+
+REISE_ACCOUNTS_BY_NUMBER: dict[str, SeedAccount] = {a.number: a for a in REISE_ACCOUNTS}
+
 #: Every account Myntos itself knows how to create: the starter chart, and the
 #: add-ons'. What :func:`myntos.domain.ledger.kontoplan.ensure_seeded_account`
 #: and the catalogue check read, so a category can point at an add-on account,
@@ -925,6 +1004,7 @@ KNOWN_ACCOUNTS: dict[str, SeedAccount] = (
     | LANDBRUK_ACCOUNTS_BY_NUMBER
     | ANLEGG_ACCOUNTS_BY_NUMBER
     | PERIODISERING_ACCOUNTS_BY_NUMBER
+    | REISE_ACCOUNTS_BY_NUMBER
 )
 
 # Internal code == standard code. Keeping them equal costs nothing and removes

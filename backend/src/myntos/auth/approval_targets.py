@@ -59,6 +59,8 @@ from myntos.domain.peppol.models import IncomingDocumentType
 from myntos.domain.periodisering import service as periodisering_service
 from myntos.domain.produkter import service as produkt_service
 from myntos.domain.produkter.errors import ProduktError
+from myntos.domain.reise import service as reise_service
+from myntos.domain.reise.models import ClaimType
 from myntos.domain.tilbud import service as tilbud_service
 from myntos.domain.tilbud.errors import TilbudError
 from myntos.domain.tilbud.models import QuoteKind
@@ -289,6 +291,20 @@ async def _recurring_invoice(db: AsyncSession, company: Company, path: str, pk: 
     )
 
 
+async def _travel_claim(db: AsyncSession, company: Company, path: str, pk: int) -> str:
+    claim = await reise_service.get_claim_row(db, company=company, claim_id=pk)
+    labels = {
+        ClaimType.REISEREGNING.value: "Reiseregningen",
+        ClaimType.UTLEGG.value: "Utleggsrapporten",
+        ClaimType.KJOREBOK.value: "Kjøreboken",
+    }
+    label = labels.get(claim.claim_type, "Reisekravet")
+    return (
+        f"{label} nr. {claim.claim_number} «{claim.title}» "
+        f"({claim.claimant_name}, {_kroner(claim.total_amount)} kr)"
+    )
+
+
 _DESCRIBE: dict[str, Describe] = {
     "voucher_id": _voucher,
     "document_id": _document,
@@ -315,6 +331,7 @@ _DESCRIBE: dict[str, Describe] = {
     "aksjonaer_filing_id": _aksjonaer_filing,
     "aarsregnskap_filing_id": _aarsregnskap_filing,
     "schedule_id": _accrual_schedule,
+    "claim_id": _travel_claim,
 }
 
 # Records with no lookup of their own above, named so the person at least
@@ -351,6 +368,7 @@ _GONE: dict[str, str] = {
     "aksjonaer_filing_id": "Aksjonærregisteroppgaven",
     "aarsregnskap_filing_id": "Årsregnskapet",
     "schedule_id": "Periodiseringsplanen",
+    "claim_id": "Reiseregningen",
 }
 
 

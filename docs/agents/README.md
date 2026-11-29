@@ -86,6 +86,7 @@ search this folder for the old label.
 | `myntos-tidligere-program` | The previous program's books from its SAF-T files, read and posted on the server, earlier years too; and the two programs compared |
 | `myntos-manuelt-bilag` | Manual vouchers: year-end adjustments and corrections typed as debit and credit |
 | `myntos-periodisering` | Monthly accruals (periodisering): spread prepaid costs and deferred income across months, post due installments, cancel or reverse |
+| `myntos-reise` | Travel claims (reiseregning), employee outlays (utlegg), and ENK kjørebok with 2026 Norwegian statutory rates, 6 000 km cap, PDFs, and double-entry booking |
 | `myntos-anlegg` | The fixed asset register, the saldo per group and the year's depreciation |
 | `myntos-arsavslutning` | Closing and reopening a financial year |
 | `myntos-perioder` | Monthly period locks (periodelås) and the chronological event log (hendelseslogg, JSON and Excel CSV) |
@@ -227,6 +228,7 @@ features in the order a person does.
 | `getting-started` | `/registrer/`, `/logg-inn/`, `/bekreft-epost/`, `/glemt-passord/`, `/nytt-passord/`, `/fullfor-registrering/`, `/invitasjon/`, `/nytt-selskap/`, `/kom-i-gang/` | – |
 | `overview` | `/`, `/frister/`, `/meldinger/` | `myntos-selskap`, `myntos-frister`, `myntos-meldinger` |
 | `payments` | `/kontantstrom/` | `myntos-kontantstrom` |
+| `travel` | `/reise/` | `myntos-reise` |
 | `vouchers` | `/bilag/` | `myntos-bilag` |
 | `reports` | `/regnskap/`, `/budsjett/` | `myntos-regnskap`, `myntos-budsjett` |
 | `analysis` | `/analyse/` | `myntos-analyse` |

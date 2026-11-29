@@ -1224,6 +1224,39 @@ def _a_quote(client: TestClient, company_id: int) -> tuple[int, Callable[[], Non
     return quote_id, readable
 
 
+def _a_travel_claim(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """A travel claim (reiseregning) belonging to the sibling company."""
+    created = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/reise",
+        json={
+            "claim_type": "reiseregning",
+            "claimant_name": "Kari Reisende",
+            "title": "Hemmelig kundebesøk",
+            "purpose": "Prosjektmøte",
+            "rate_scheme": "skatteetaten_trekkfri",
+            "items": [
+                {
+                    "item_kind": "kjoring",
+                    "occurred_on": f"{THIS_YEAR}-03-10",
+                    "from_place": "Oslo",
+                    "to_place": "Drammen",
+                    "km": "80",
+                }
+            ],
+        },
+    )
+    assert created.status_code == 201, created.text
+    claim_id = int(created.json()["id"])
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/reise/{claim_id}")
+        assert owner.status_code == 200, owner.text
+
+    return claim_id, readable
+
+
 FACTORIES: dict[str, Callable[[TestClient, int], tuple[int | str, Callable[[], None]]]] = {
     "document_id": _a_document,
     "voucher_id": _a_voucher,
@@ -1298,6 +1331,8 @@ FACTORIES: dict[str, Callable[[TestClient, int], tuple[int | str, Callable[[], N
     "recurring_id": _a_recurring_invoice,
     # A quote or order confirmation belonging to the other client.
     "quote_id": _a_quote,
+    # A travel claim / utlegg / ENK kjørebok belonging to the other client.
+    "claim_id": _a_travel_claim,
 }
 
 # Two kinds of filing are both ``{filing_id}``: the MVA-melding's and the
@@ -1613,6 +1648,19 @@ REQUESTS: dict[tuple[str, str], dict[str, Any]] = {
         "params": {"type": "hovedskjema"}
     },
     ("GET", f"{_COMPANIES}/altinn/dialoger/{{dialog_id}}"): {},
+    ("GET", f"{_COMPANIES}/reise/{{claim_id}}"): {},
+    ("PATCH", f"{_COMPANIES}/reise/{{claim_id}}"): {"json": {"title": "Endret tittel"}},
+    ("DELETE", f"{_COMPANIES}/reise/{{claim_id}}"): {},
+    ("POST", f"{_COMPANIES}/reise/{{claim_id}}/godkjenn"): {},
+    ("POST", f"{_COMPANIES}/reise/{{claim_id}}/bokfor"): {"json": {}},
+    ("POST", f"{_COMPANIES}/reise/{{claim_id}}/utbetal"): {"json": {}},
+    ("POST", f"{_COMPANIES}/reise/{{claim_id}}/reverser"): {
+        "json": {"explanation": "Reverseres fordi beløpet ble ført feil."}
+    },
+    ("GET", f"{_COMPANIES}/reise/{{claim_id}}/pdf"): {},
+    ("POST", f"{_COMPANIES}/reise/{{claim_id}}/vedlegg"): {
+        "files": {"file": ("kvittering.pdf", PDF_BYTES, "application/pdf")}
+    },
 }
 
 # Path parameters that name an entry in a fixed list in the code, the same for

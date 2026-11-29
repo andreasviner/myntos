@@ -1,0 +1,2483 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+---
+
+<BaseLayout
+  title="Reise og kjørebok | Myntos"
+  description="Registrer reiseregning, utlegg og ENK kjørebok med 2026-satser, automatisk fordeling mellom trekkfritt og trekkpliktig, PDF og dobbel bokføring."
+  width="wide"
+>
+  <header class="page-head">
+    <div>
+      <p class="eyebrow">Reise, utlegg og kjørebok</p>
+      {/* Selskapet er overskriften: krav og kjørebok hører til et bestemt regnskap. */}
+      <h1 data-session-company></h1>
+      <p class="muted orgnr" id="orgnr"></p>
+    </div>
+    <div class="year-picker">
+      <label class="inline-field">
+        <span>Inntektsår</span>
+        <input type="number" id="year-select" min="2026" max="2035" value="2026" />
+      </label>
+    </div>
+  </header>
+
+  <p class="lead">
+    Registrer reiseregninger, dokumenterte utlegg og kjørebok etter norske 2026-satser. Godkjente
+    krav bokføres som balanserte bilag i journalen <code>REISE</code>, og du kan laste ned en
+    utskriftsvennlig PDF til dokumentasjon og signering.
+  </p>
+
+  <p class="status" id="page-status" hidden></p>
+  <div class="empty" id="loading">Henter …</div>
+
+  {/* Hovedfaner: skiller reiseregning/utlegg fra ENK kjørebok med 6 000 km-grense. */}
+  <div class="main-tabs" id="main-tabs" role="tablist" aria-label="Velg visning" hidden>
+    <button
+      type="button"
+      class="btn btn-ghost tab-btn"
+      id="tab-reise"
+      role="tab"
+      aria-selected="true"
+    >
+      Reiseregning og utlegg
+    </button>
+    <button
+      type="button"
+      class="btn btn-ghost tab-btn"
+      id="tab-kjorebok"
+      role="tab"
+      aria-selected="false"
+    >
+      Kjørebok (ENK)
+    </button>
+  </div>
+
+  {/* Direkte satskalkulator og 2026-satsoversikt (Skatteetaten trekkfri vs. Statens sats). */}
+  <section class="card" id="rates-card" hidden>
+    <details class="rates-details">
+      <summary class="rates-summary">
+        <span>2026-satser og satskalkulator (trekkfri sats vs. Statens reiseregulativ)</span>
+        <span class="muted" id="rates-year-badge"></span>
+      </summary>
+
+      <div class="rates-content">
+        <p class="card-hint" id="rates-provisional" hidden>
+          Merk: Satsene for valgt år er foreløpige og bygger på siste bekreftede år (2026).
+        </p>
+
+        <div class="calc-grid">
+          <div class="calc-panel">
+            <h3 class="sub">Prøv satskalkulator</h3>
+            <div class="form-grid">
+              <label class="field">
+                <span>Kilometer</span>
+                <input type="text" id="calc-km" inputmode="decimal" value="100" />
+              </label>
+              <label class="field">
+                <span>Passasjerer (+1,00 kr/km)</span>
+                <input type="number" id="calc-passengers" min="0" max="10" value="0" />
+              </label>
+              <label class="field">
+                <span>Diettype</span>
+                <select id="calc-diett-type">
+                  <option value="">Ingen diett</option>
+                  <option value="dag_6_12">Dagsreise 6 til 12 timer</option>
+                  <option value="dag_over_12">Dagsreise over 12 timer</option>
+                  <option value="over_hotell" selected>Overnatting på hotell (uten måltider)</option>
+                  <option value="over_hybel_uten_kok">Hybel uten kokemulighet / pensjonat</option>
+                  <option value="over_hybel_med_kok">Hybel med kokemulighet / privat</option>
+                  <option value="langtransport">Langtransport (døgn)</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Døgn / dager</span>
+                <input type="number" id="calc-diett-qty" min="1" max="60" value="1" />
+              </label>
+              <label class="field">
+                <span>Ulegitimert nattillegg (netter)</span>
+                <input type="number" id="calc-nights" min="0" max="60" value="0" />
+              </label>
+            </div>
+            <div class="inline-checks">
+              <label class="check">
+                <input type="checkbox" id="calc-trailer" />
+                <span>Tilhenger / utstyr (+1,00 kr/km)</span>
+              </label>
+              <label class="check">
+                <input type="checkbox" id="calc-offroad" />
+                <span>Skogs- / anleggsvei (+1,00 kr/km)</span>
+              </label>
+              <label class="check">
+                <input type="checkbox" id="calc-breakfast" />
+                <span>Frokost dekket (-20 %)</span>
+              </label>
+              <label class="check">
+                <input type="checkbox" id="calc-lunch" />
+                <span>Lunsj dekket (-30 %)</span>
+              </label>
+              <label class="check">
+                <input type="checkbox" id="calc-dinner" />
+                <span>Middag dekket (-50 %)</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="calc-result" aria-live="polite">
+            <h3 class="sub">Sammenligning</h3>
+            <div class="table-scroll">
+              <table class="lines">
+                <thead>
+                  <tr>
+                    <th>Ordning</th>
+                    <th class="num">Trekkfritt</th>
+                    <th class="num">Trekkpliktig (AGA)</th>
+                    <th class="num">Totalt</th>
+                  </tr>
+                </thead>
+                <tbody id="calc-result-body"></tbody>
+              </table>
+            </div>
+            <p class="field-hint">
+              Overskytende beløp over Skatteetatens trekkfrie sats er trekkpliktig og gir grunnlag
+              for arbeidsgiveravgift (AGA) i a-meldingen.
+            </p>
+          </div>
+        </div>
+
+        <h3 class="sub">Lovfestede satser</h3>
+        <div class="table-scroll">
+          <table class="lines">
+            <thead>
+              <tr>
+                <th>Ytelse</th>
+                <th class="num">Skatteetaten trekkfri</th>
+                <th class="num">Statens reiseregulativ</th>
+                <th class="num">Trekkpliktig tillegg</th>
+              </tr>
+            </thead>
+            <tbody id="rates-table-body"></tbody>
+          </table>
+        </div>
+      </div>
+    </details>
+  </section>
+
+  {/* Fane 1: Reiseregning og utlegg. */}
+  <div id="panel-reise" hidden>
+    <p class="card-hint legal-note" id="enk-diett-note" hidden>
+      <strong>Enkeltpersonforetak (ENK):</strong> Innehaver i ENK kan ikke kreve diett eller
+      ulegitimert nattillegg etter fast sats (skatteloven § 6-1). Faktiske, dokumenterte utgifter
+      til kost og hotell på yrkesreise føres som <strong>utlegg med kvittering</strong> på konto
+      <code>7140</code> eller <code>7160</code>. Privat bil i næring føres i fanen
+      <strong>Kjørebok (ENK)</strong>.
+    </p>
+
+    <section class="card" id="reise-form-card">
+      <div class="card-head">
+        <h2 class="card-title" id="reise-form-title">Ny reiseregning eller utleggsrapport</h2>
+        <button type="button" class="btn btn-ghost btn-small" id="btn-cancel-edit" hidden>
+          Avbryt redigering
+        </button>
+      </div>
+
+      <p class="card-hint" id="reise-readonly-hint" hidden>
+        Du har lesetilgang til dette regnskapet. Medlemmer med skrivetilgang kan opprette, godkjenne
+        og bokføre reiseregninger og utlegg.
+      </p>
+
+      <form id="reise-form" novalidate hidden>
+        <div class="form-grid">
+          <label class="field">
+            <span>Type krav</span>
+            <select id="r-claim-type">
+              <option value="reiseregning">Reiseregning (kjøring, diett og utlegg)</option>
+              <option value="utlegg">Utleggsrapport (kun kvitteringsutlegg)</option>
+            </select>
+          </label>
+
+          <label class="field" id="r-scheme-field">
+            <span>Satsordning</span>
+            <select id="r-rate-scheme">
+              <option value="skatteetaten_trekkfri">Skatteetatens trekkfrie sats (3,50 kr/km)</option>
+              <option value="statens_sats">Statens reiseregulativ (5,30 kr/km)</option>
+            </select>
+            <span class="field-hint">
+              Statens sats gir trekkpliktig overskudd som rapporteres i a-meldingen.
+            </span>
+          </label>
+
+          <label class="field">
+            <span>Navn på den som krever</span>
+            <input type="text" id="r-claimant" maxlength="200" required />
+          </label>
+
+          <label class="field span-2">
+            <span>Tittel</span>
+            <input
+              type="text"
+              id="r-title"
+              maxlength="255"
+              placeholder="For eksempel Kundebesøk Bergen eller Kontorutlegg mars"
+              required
+            />
+          </label>
+
+          <label class="field">
+            <span>Reisemål (valgfritt)</span>
+            <input type="text" id="r-destination" maxlength="255" placeholder="Bergen" />
+          </label>
+
+          <label class="field span-2">
+            <span>Formål med reisen eller utlegget</span>
+            <input
+              type="text"
+              id="r-purpose"
+              maxlength="500"
+              placeholder="Prosjektmøte med kunde og befaring på anlegg"
+            />
+          </label>
+
+          <label class="field">
+            <span>Avreise (valgfritt)</span>
+            <input type="datetime-local" id="r-departure" />
+          </label>
+
+          <label class="field">
+            <span>Hjemkomst (valgfritt)</span>
+            <input type="datetime-local" id="r-return" />
+          </label>
+        </div>
+
+        <div class="lines-head">
+          <h3 class="sub">Linjer</h3>
+          <button type="button" class="btn btn-ghost btn-small" id="btn-add-line">
+            + Legg til linje
+          </button>
+        </div>
+
+        <div id="line-items"></div>
+
+        <div class="live-summary" id="reise-live-summary" aria-live="polite">
+          <div>
+            <span class="meta-label">Trekkfritt</span>
+            <strong id="r-sum-taxfree">kr 0,00</strong>
+          </div>
+          <div>
+            <span class="meta-label">Trekkpliktig (AGA-grunnlag)</span>
+            <strong id="r-sum-taxable">kr 0,00</strong>
+          </div>
+          <div>
+            <span class="meta-label">Totalt krav</span>
+            <strong id="r-sum-total">kr 0,00</strong>
+          </div>
+        </div>
+
+        <div class="actions">
+          <button type="submit" class="btn btn-primary" id="btn-save-reise">Lagre utkast</button>
+        </div>
+        <p class="status" id="reise-form-status" hidden></p>
+      </form>
+    </section>
+  </div>
+
+  {/* Fane 2: Kjørebok (ENK) med 6 000 km fremdriftsmåler per bil. */}
+  <div id="panel-kjorebok" hidden>
+    <section class="card" id="kjorebok-not-enk" hidden>
+      <h2 class="card-title">Kjørebok for privat bil i næring (kun ENK)</h2>
+      <p>
+        Standardfradraget på <code>3,50 kr/km</code> ført på konto <code>7080</code> mot
+        <code>2060 Privatkonto</code> gjelder kun enkeltpersonforetak (ENK) inntil 6 000 km per år.
+        For aksjeselskap (AS) og andre arbeidsgivere føres bilgodtgjørelse som kjørelinje i en vanlig
+        reiseregning på konto <code>7100</code>.
+      </p>
+    </section>
+
+    <div id="kjorebok-enk-wrap" hidden>
+      <section class="card" id="kjorebok-status-card">
+        <div class="card-head">
+          <h2 class="card-title" id="kjorebok-status-title">Kjørebokstatus (grense 6 000 km per bil)</h2>
+          <span class="muted" id="kjorebok-rate-pill"></span>
+        </div>
+
+        <p class="card-hint">
+          Grensen på <strong>under 6 000 km per inntektsår</strong> gjelder per bil. Kommer
+          næringskjøringen opp i 6 000 km eller mer, regnes bilen som <em>yrkesbil</em> og kan ikke
+          lenger bruke kilometersatsen på 3,50 kr/km.
+        </p>
+
+        <div class="live-summary" id="kjorebok-totals">
+          <div>
+            <span class="meta-label">Bokført i år</span>
+            <strong id="kb-total-booked">0 km</strong>
+          </div>
+          <div>
+            <span class="meta-label">I utkast / godkjent</span>
+            <strong id="kb-total-draft">0 km</strong>
+          </div>
+          <div>
+            <span class="meta-label">Bokført fradrag (7080)</span>
+            <strong id="kb-total-amount">kr 0,00</strong>
+          </div>
+        </div>
+
+        <div id="vehicles-list"></div>
+      </section>
+
+      <section class="card" id="kjorebok-form-card">
+        <h2 class="card-title">Ny kjørebokføring (ENK)</h2>
+        <p class="card-hint" id="kb-readonly-hint" hidden>
+          Du har lesetilgang til dette regnskapet. Medlemmer med skrivetilgang kan registrere og
+          bokføre kjørebok.
+        </p>
+
+        <form id="kjorebok-form" novalidate hidden>
+          <div class="form-grid">
+            <label class="field">
+              <span>Sjåfør / innehaver</span>
+              <input type="text" id="kb-claimant" maxlength="200" required />
+            </label>
+            <label class="field">
+              <span>Tittel</span>
+              <input
+                type="text"
+                id="kb-title"
+                maxlength="255"
+                placeholder="For eksempel Kjørebok mars 2026"
+                required
+              />
+            </label>
+            <label class="field">
+              <span>Registreringsnummer (valgfritt)</span>
+              <input type="text" id="kb-reg" maxlength="32" placeholder="EK12345" />
+              <span class="field-hint">Bruk samme reg.nr. per bil for riktig 6 000 km-kontroll.</span>
+            </label>
+            <label class="field span-2">
+              <span>Overordnet formål (valgfri standardtekst for turene)</span>
+              <input
+                type="text"
+                id="kb-purpose"
+                maxlength="500"
+                placeholder="Kundebesøk og befaringer"
+              />
+            </label>
+          </div>
+
+          <div class="lines-head">
+            <h3 class="sub">Kjøreturer</h3>
+            <button type="button" class="btn btn-ghost btn-small" id="btn-add-trip">
+              + Legg til tur
+            </button>
+          </div>
+
+          <div id="trip-items"></div>
+
+          <p class="status warn-banner" id="kb-cap-warning" hidden></p>
+
+          <div class="live-summary" aria-live="polite">
+            <div>
+              <span class="meta-label">Sum kilometer</span>
+              <strong id="kb-sum-km">0 km</strong>
+            </div>
+            <div>
+              <span class="meta-label">Beregnet fradrag (7080 / 2060)</span>
+              <strong id="kb-sum-amount">kr 0,00</strong>
+            </div>
+          </div>
+
+          <div class="actions">
+            <button type="submit" class="btn btn-primary" id="btn-save-kb">
+              Lagre kjørebok som utkast
+            </button>
+          </div>
+          <p class="status" id="kb-form-status" hidden></p>
+        </form>
+      </section>
+    </div>
+  </div>
+
+  {/* Oversikt over lagrede krav (filtrert til aktiv fane + status). */}
+  <section class="card" id="claims-card" hidden>
+    <div class="card-head">
+      <h2 class="card-title" id="claims-card-title">Reiseregninger og utlegg</h2>
+      <div class="filter-tabs" id="status-filters" role="group" aria-label="Filtrer etter status">
+        <button type="button" class="btn btn-ghost btn-small" data-filter="" aria-pressed="true">
+          Alle
+        </button>
+        <button
+          type="button"
+          class="btn btn-ghost btn-small"
+          data-filter="utkast"
+          aria-pressed="false"
+        >
+          Utkast
+        </button>
+        <button
+          type="button"
+          class="btn btn-ghost btn-small"
+          data-filter="godkjent"
+          aria-pressed="false"
+        >
+          Godkjent
+        </button>
+        <button
+          type="button"
+          class="btn btn-ghost btn-small"
+          data-filter="bokfort"
+          aria-pressed="false"
+        >
+          Bokført
+        </button>
+        <button
+          type="button"
+          class="btn btn-ghost btn-small"
+          data-filter="utbetalt"
+          aria-pressed="false"
+        >
+          Utbetalt
+        </button>
+        <button
+          type="button"
+          class="btn btn-ghost btn-small"
+          data-filter="reversert"
+          aria-pressed="false"
+        >
+          Reversert
+        </button>
+      </div>
+    </div>
+
+    <p class="status" id="list-status" hidden></p>
+    <p class="empty" id="no-claims" hidden>Ingen registreringer funnet for valgt filter.</p>
+    <div id="claims-list"></div>
+  </section>
+</BaseLayout>
+
+<style>
+  .page-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-end;
+    gap: 1rem;
+    margin-bottom: 1rem;
+  }
+  .page-head h1 {
+    margin: 0;
+    font-size: clamp(1.6rem, 1.2rem + 1.6vw, 2.2rem);
+  }
+  .orgnr {
+    margin: 0.2rem 0 0;
+  }
+  .year-picker .inline-field {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-weight: 600;
+  }
+  .year-picker input {
+    width: 6rem;
+  }
+  .lead {
+    max-width: 56rem;
+  }
+  .main-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin: 1rem 0 1.2rem;
+  }
+  .tab-btn[aria-selected='true'] {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    color: var(--fg-strong);
+    font-weight: 650;
+  }
+  .legal-note {
+    max-width: 56rem;
+    padding: 0.75rem 0.95rem;
+    border-left: 3px solid var(--accent);
+    background: var(--surface-2);
+    border-radius: var(--radius-small);
+    margin: 0 0 1.2rem;
+  }
+  .card + .card,
+  div + .card {
+    margin-top: 1.2rem;
+  }
+  .card-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.75rem;
+    margin-bottom: 0.75rem;
+  }
+  .rates-details summary {
+    cursor: pointer;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0.5rem;
+    font-weight: 650;
+    color: var(--fg-strong);
+  }
+  .rates-content {
+    margin-top: 0.9rem;
+  }
+  .calc-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr));
+    gap: 1.25rem;
+    margin-bottom: 1rem;
+  }
+  .calc-panel,
+  .calc-result {
+    padding: 0.8rem 0.95rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+  }
+  .form-grid {
+    display: grid;
+    gap: 0.25rem 1rem;
+    grid-template-columns: repeat(auto-fit, minmax(13.5rem, 1fr));
+    align-items: start;
+  }
+  .span-2 {
+    grid-column: span 2;
+  }
+  @media (max-width: 44rem) {
+    .span-2 {
+      grid-column: auto;
+    }
+  }
+  .inline-checks {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.55rem 1rem;
+    margin-top: 0.65rem;
+  }
+  .check {
+    display: inline-flex;
+    gap: 0.45rem;
+    align-items: center;
+    cursor: pointer;
+    font-size: 0.92rem;
+  }
+  .lines-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.75rem;
+    margin: 1rem 0 0.6rem;
+  }
+  .sub {
+    font-size: 1rem;
+    margin: 0.4rem 0;
+  }
+  .live-summary {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+    gap: 0.6rem 1rem;
+    margin: 0.9rem 0;
+    padding: 0.7rem 0.9rem;
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    font-variant-numeric: tabular-nums;
+  }
+  .meta-label,
+  #claims-list :global(.meta-label),
+  #vehicles-list :global(.meta-label) {
+    display: block;
+    font-size: 0.76rem;
+    color: var(--muted);
+  }
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 0.65rem;
+  }
+  .warn-banner {
+    padding: 0.65rem 0.85rem;
+    border: 1px solid var(--danger-line);
+    background: var(--danger-bg);
+    color: var(--danger-fg);
+    border-radius: var(--radius-small);
+  }
+  .filter-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+  }
+  .filter-tabs button[aria-pressed='true'] {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    color: var(--fg-strong);
+  }
+
+  /* Dynamiske skjema-rader, bil-kort og krav-kort bygges av skriptet og styles med :global(). */
+  #line-items :global(.line-row),
+  #trip-items :global(.line-row) {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    padding: 0.75rem 0.85rem;
+    background: var(--surface);
+    margin-bottom: 0.7rem;
+  }
+  #line-items :global(.line-row-head),
+  #trip-items :global(.line-row-head) {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem;
+    margin-bottom: 0.5rem;
+  }
+  #line-items :global(.line-row-preview),
+  #trip-items :global(.line-row-preview) {
+    font-size: 0.88rem;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  #line-items :global(.line-fields),
+  #trip-items :global(.line-fields) {
+    display: grid;
+    gap: 0.25rem 0.85rem;
+    grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+    align-items: start;
+  }
+  #line-items :global(.line-checks),
+  #trip-items :global(.line-checks) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 1rem;
+    margin-top: 0.45rem;
+  }
+
+  #vehicles-list :global(.vehicle-card) {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    padding: 0.75rem 0.9rem;
+    margin-top: 0.65rem;
+    background: var(--surface);
+  }
+  #vehicles-list :global(.vehicle-top) {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin-bottom: 0.45rem;
+    font-variant-numeric: tabular-nums;
+  }
+  #vehicles-list :global(.progress-track) {
+    height: 0.7rem;
+    width: 100%;
+    border-radius: var(--radius-pill);
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    overflow: hidden;
+  }
+  #vehicles-list :global(.progress-fill) {
+    height: 100%;
+    background: var(--positive);
+    transition: width 0.2s ease;
+  }
+  #vehicles-list :global(.progress-fill[data-tone='warn']) {
+    background: var(--gold);
+  }
+  #vehicles-list :global(.progress-fill[data-tone='danger']) {
+    background: var(--negative);
+  }
+  #vehicles-list :global(.vehicle-note) {
+    margin: 0.45rem 0 0;
+    font-size: 0.86rem;
+    color: var(--muted);
+  }
+
+  .lines,
+  #claims-list :global(.lines) {
+    width: 100%;
+    border-collapse: collapse;
+    font-variant-numeric: tabular-nums;
+  }
+  .lines :global(th),
+  .lines :global(td),
+  #claims-list :global(.lines th),
+  #claims-list :global(.lines td) {
+    text-align: left;
+    padding: 0.38rem 0.55rem;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+  .lines :global(.num),
+  #claims-list :global(.lines .num) {
+    text-align: right;
+    white-space: nowrap;
+  }
+
+  #claims-list :global(.claim-card) {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    padding: 0.9rem 1rem;
+    background: var(--surface);
+  }
+  #claims-list :global(.claim-card + .claim-card) {
+    margin-top: 0.85rem;
+  }
+  #claims-list :global(.claim-top) {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 0.75rem;
+  }
+  #claims-list :global(.claim-title) {
+    margin: 0;
+    font-size: 1.05rem;
+    color: var(--fg-strong);
+  }
+  #claims-list :global(.badges) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    margin-top: 0.3rem;
+    align-items: center;
+  }
+  #claims-list :global(.badge) {
+    display: inline-block;
+    padding: 0.08rem 0.55rem;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--border-strong);
+    font-size: 0.76rem;
+    font-weight: 650;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  #claims-list :global(.badge[data-tone='ok']) {
+    border-color: var(--positive);
+    color: var(--positive);
+  }
+  #claims-list :global(.badge[data-tone='warn']) {
+    border-color: var(--gold);
+    background: var(--gold-soft);
+    color: var(--fg-strong);
+  }
+  #claims-list :global(.badge[data-tone='danger']) {
+    border-color: var(--danger-line);
+    background: var(--danger-bg);
+    color: var(--danger-fg);
+  }
+  #claims-list :global(.claim-meta) {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(10.5rem, 1fr));
+    gap: 0.5rem 1rem;
+    margin: 0.7rem 0;
+    padding: 0.6rem 0.75rem;
+    background: var(--surface-2);
+    border-radius: var(--radius-small);
+    font-size: 0.9rem;
+    font-variant-numeric: tabular-nums;
+  }
+  #claims-list :global(.claim-actions) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    margin: 0.65rem 0;
+    align-items: center;
+  }
+  #claims-list :global(.inline-panel) {
+    margin: 0.65rem 0;
+    padding: 0.75rem 0.85rem;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+  }
+  #claims-list :global(.claim-details) {
+    margin-top: 0.65rem;
+  }
+  #claims-list :global(.claim-details summary) {
+    cursor: pointer;
+    font-weight: 600;
+    font-size: 0.92rem;
+    color: var(--fg-strong);
+    margin-bottom: 0.45rem;
+  }
+  #claims-list :global(.attachment-list) {
+    margin: 0.5rem 0 0;
+    padding-left: 1.2rem;
+    font-size: 0.88rem;
+    color: var(--muted);
+  }
+</style>
+
+<script>
+  import {
+    ApiError,
+    approveTravelClaim,
+    bookTravelClaim,
+    createTravelClaim,
+    deleteTravelClaim,
+    getKjorebokStatus,
+    getTravelRates,
+    listTravelClaims,
+    payoutTravelClaim,
+    reverseTravelClaim,
+    travelClaimPdfUrl,
+    updateTravelClaim,
+    uploadTravelClaimReceipt,
+    type Company,
+    type KjorebokStatusResponse,
+    type TravelClaim,
+    type TravelClaimItemPayload,
+    type TravelClaimStatus,
+    type TravelClaimType,
+    type TravelDiettType,
+    type TravelItemKind,
+    type TravelRateScheme,
+    type TravelRatesResponse,
+  } from '../lib/api';
+  import { normaliseAmount } from '../lib/amount';
+  import { currentCompany, loadCompanies } from '../lib/company';
+  import { clearStatus, el, setStatus, show } from '../lib/dom';
+  import { fileSize, isoDate, kroner, orgnummer, todayIso } from '../lib/format';
+  import {
+    DEFAULT_RATES_2026,
+    OUTLAY_ACCOUNTS,
+    OUTLAY_TAX_CODES,
+    canApproveClaim,
+    canAttachReceipt,
+    canBookClaim,
+    canDeleteClaim,
+    canEditClaim,
+    canPayoutClaim,
+    canReverseClaim,
+    claimStatusLabel,
+    claimStatusTone,
+    claimTypeLabel,
+    decimalToOre,
+    diettTypeLabel,
+    estimateDiett,
+    estimateKjoring,
+    estimateNattillegg,
+    estimateUtlegg,
+    formatKm,
+    itemKindLabel,
+    kjorebokCapTone,
+    kjorebokProgressPercent,
+    oreToDecimal,
+    rateSchemeLabel,
+    reiseVoucherUrl,
+    sumSplits,
+    wouldExceedEnkCap,
+    type SplitEstimate,
+  } from '../lib/reise';
+  import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
+
+  interface DraftLineState {
+    item_kind: TravelItemKind;
+    occurred_on: string;
+    description: string;
+    from_place: string;
+    to_place: string;
+    vehicle_reg: string;
+    km: string;
+    passengers: number;
+    trailer: boolean;
+    off_road: boolean;
+    diett_type: TravelDiettType;
+    quantity: number;
+    breakfast_covered: boolean;
+    lunch_covered: boolean;
+    dinner_covered: boolean;
+    gross_amount: string;
+    tax_code: string;
+    account_number: string;
+  }
+
+  const pageStatus = el<HTMLParagraphElement>('#page-status');
+  const reiseFormStatus = el<HTMLParagraphElement>('#reise-form-status');
+  const kbFormStatus = el<HTMLParagraphElement>('#kb-form-status');
+  const listStatus = el<HTMLParagraphElement>('#list-status');
+  const yearInput = el<HTMLInputElement>('#year-select');
+
+  const tabReise = el<HTMLButtonElement>('#tab-reise');
+  const tabKjorebok = el<HTMLButtonElement>('#tab-kjorebok');
+
+  const claimTypeSelect = el<HTMLSelectElement>('#r-claim-type');
+  const schemeField = el<HTMLLabelElement>('#r-scheme-field');
+  const rateSchemeSelect = el<HTMLSelectElement>('#r-rate-scheme');
+  const claimantInput = el<HTMLInputElement>('#r-claimant');
+  const titleInput = el<HTMLInputElement>('#r-title');
+  const destInput = el<HTMLInputElement>('#r-destination');
+  const purposeInput = el<HTMLInputElement>('#r-purpose');
+  const departureInput = el<HTMLInputElement>('#r-departure');
+  const returnInput = el<HTMLInputElement>('#r-return');
+  const lineItemsContainer = el<HTMLDivElement>('#line-items');
+
+  const kbClaimantInput = el<HTMLInputElement>('#kb-claimant');
+  const kbTitleInput = el<HTMLInputElement>('#kb-title');
+  const kbRegInput = el<HTMLInputElement>('#kb-reg');
+  const kbPurposeInput = el<HTMLInputElement>('#kb-purpose');
+  const tripItemsContainer = el<HTMLDivElement>('#trip-items');
+
+  let company: Company;
+  let userFullName = '';
+  let selectedYear = Math.max(2026, Number(todayIso().slice(0, 4)));
+  let activeTab: 'reise' | 'kjorebok' = 'reise';
+  let activeStatusFilter: TravelClaimStatus | '' = '';
+  let editingClaimId: number | null = null;
+
+  let ratesData: TravelRatesResponse | null = null;
+  let kjorebokData: KjorebokStatusResponse | null = null;
+  let claimsList: TravelClaim[] = [];
+
+  let draftLines: DraftLineState[] = [];
+  let tripLines: DraftLineState[] = [];
+
+  /** Spurt der det tegnes, aldri lagret i en variabel: selskapet kan byttes. */
+  const mayWrite = (): boolean => canInCompany(company, 'ledger:write');
+
+  function currentRates(): Omit<TravelRatesResponse, 'company_id' | 'is_enk'> {
+    return ratesData ?? DEFAULT_RATES_2026;
+  }
+
+  function companyIsEnk(): boolean {
+    if (ratesData !== null) return ratesData.is_enk;
+    return (company.organisation_form ?? '').toUpperCase() === 'ENK';
+  }
+
+  function message(error: unknown, fallback: string): string {
+    return error instanceof ApiError ? error.message : fallback;
+  }
+
+  function cell(text: string, numeric = false): HTMLTableCellElement {
+    const td = document.createElement('td');
+    td.textContent = text;
+    if (numeric) td.className = 'num';
+    return td;
+  }
+
+  function defaultLine(kind: TravelItemKind): DraftLineState {
+    return {
+      item_kind: kind,
+      occurred_on: todayIso(),
+      description: '',
+      from_place: '',
+      to_place: '',
+      vehicle_reg: '',
+      km: '',
+      passengers: 0,
+      trailer: false,
+      off_road: false,
+      diett_type: 'over_hotell',
+      quantity: 1,
+      breakfast_covered: false,
+      lunch_covered: false,
+      dinner_covered: false,
+      gross_amount: '',
+      tax_code: '0',
+      account_number: '7140',
+    };
+  }
+
+  // --- Satsoversikt og direkte 2026-kalkulator ---------------------------------
+
+  function renderRatesTable(): void {
+    const r = currentRates();
+    el('#rates-year-badge').textContent = r.provisional
+      ? `${r.year} (foreløpige satser)`
+      : `Bekreftede satser for ${r.year}`;
+    show(el('#rates-provisional'), r.provisional);
+
+    const tbody = el<HTMLTableSectionElement>('#rates-table-body');
+    const rows: Array<[string, string, string, string]> = [
+      [
+        'Kilometergodtgjørelse privat bil (inkl. elbil)',
+        `${r.km_tax_free.replace('.', ',')} kr/km`,
+        `${r.km_statens.replace('.', ',')} kr/km`,
+        `${r.km_excess.replace('.', ',')} kr/km`,
+      ],
+      [
+        'Tillegg: passasjer, tilhenger/utstyr, skogs-/anleggsvei',
+        `+${r.km_passenger_supplement.replace('.', ',')} kr/km per tillegg`,
+        `+${r.km_passenger_supplement.replace('.', ',')} kr/km per tillegg`,
+        '0,00 kr/km',
+      ],
+      [
+        'Ulegitimert nattillegg (innland)',
+        kroner(r.nattillegg_ulegitimert),
+        kroner(r.nattillegg_ulegitimert),
+        kroner('0.00'),
+      ],
+      ...r.diett.map((d): [string, string, string, string] => [
+        `Diett: ${d.label}`,
+        kroner(d.tax_free),
+        kroner(d.statens),
+        kroner(d.excess),
+      ]),
+      [
+        'Måltidstrekk (prosent av diettsats)',
+        'Frokost -20 %, lunsj -30 %, middag -50 %',
+        'Frokost -20 %, lunsj -30 %, middag -50 %',
+        'Trekkes før fordeling',
+      ],
+      [
+        'ENK kjørebok (konto 7080 / 2060)',
+        `${r.km_tax_free.replace('.', ',')} kr/km (under 6 000 km/år)`,
+        'Ikke tillatt for ENK',
+        '0,00 kr/km',
+      ],
+    ];
+
+    tbody.replaceChildren(
+      ...rows.map(([label, taxFree, statens, excess]) => {
+        const tr = document.createElement('tr');
+        tr.append(cell(label), cell(taxFree, true), cell(statens, true), cell(excess, true));
+        return tr;
+      }),
+    );
+  }
+
+  function updateCalculator(): void {
+    const r = currentRates();
+    const kmRaw = normaliseAmount(el<HTMLInputElement>('#calc-km').value, 2) ?? '0';
+    const passengers = Math.max(0, Number(el<HTMLInputElement>('#calc-passengers').value) || 0);
+    const trailer = el<HTMLInputElement>('#calc-trailer').checked;
+    const offRoad = el<HTMLInputElement>('#calc-offroad').checked;
+    const diettCode = el<HTMLSelectElement>('#calc-diett-type').value as TravelDiettType | '';
+    const diettQty = Math.max(1, Number(el<HTMLInputElement>('#calc-diett-qty').value) || 1);
+    const nights = Math.max(0, Number(el<HTMLInputElement>('#calc-nights').value) || 0);
+    const breakfast = el<HTMLInputElement>('#calc-breakfast').checked;
+    const lunch = el<HTMLInputElement>('#calc-lunch').checked;
+    const dinner = el<HTMLInputElement>('#calc-dinner').checked;
+
+    const buildFor = (scheme: TravelRateScheme): SplitEstimate => {
+      const parts: SplitEstimate[] = [
+        estimateKjoring({ km: kmRaw, scheme, passengers, trailer, offRoad }, r),
+      ];
+      if (diettCode) {
+        parts.push(
+          estimateDiett(
+            {
+              diettType: diettCode,
+              scheme,
+              quantity: diettQty,
+              breakfastCovered: breakfast,
+              lunchCovered: lunch,
+              dinnerCovered: dinner,
+            },
+            r,
+          ),
+        );
+      }
+      if (nights > 0) {
+        parts.push(estimateNattillegg(nights, r));
+      }
+      return sumSplits(parts);
+    };
+
+    const skatteetaten = buildFor('skatteetaten_trekkfri');
+    const statens = buildFor('statens_sats');
+
+    const tbody = el<HTMLTableSectionElement>('#calc-result-body');
+    const tr1 = document.createElement('tr');
+    tr1.append(
+      cell('Skatteetatens trekkfrie sats'),
+      cell(kroner(skatteetaten.taxFree), true),
+      cell(kroner(skatteetaten.taxable), true),
+      cell(kroner(skatteetaten.gross), true),
+    );
+    const tr2 = document.createElement('tr');
+    tr2.append(
+      cell('Statens reiseregulativ'),
+      cell(kroner(statens.taxFree), true),
+      cell(kroner(statens.taxable), true),
+      cell(kroner(statens.gross), true),
+    );
+    tbody.replaceChildren(tr1, tr2);
+  }
+
+  // --- Reiseregning / utlegg skjema og linjeberegning ---------------------------
+
+  function allowedKindsForReiseForm(): TravelItemKind[] {
+    if (claimTypeSelect.value === 'utlegg') return ['utlegg'];
+    if (companyIsEnk()) return ['kjoring', 'utlegg'];
+    return ['kjoring', 'diett', 'nattillegg', 'utlegg'];
+  }
+
+  function estimateDraftLine(line: DraftLineState, scheme: TravelRateScheme): SplitEstimate {
+    const r = currentRates();
+    switch (line.item_kind) {
+      case 'kjoring': {
+        const km = normaliseAmount(line.km, 2) ?? '0';
+        return estimateKjoring(
+          {
+            km,
+            scheme,
+            passengers: line.passengers,
+            trailer: line.trailer,
+            offRoad: line.off_road,
+          },
+          r,
+        );
+      }
+      case 'diett':
+        return estimateDiett(
+          {
+            diettType: line.diett_type,
+            scheme,
+            quantity: line.quantity,
+            breakfastCovered: line.breakfast_covered,
+            lunchCovered: line.lunch_covered,
+            dinnerCovered: line.dinner_covered,
+          },
+          r,
+        );
+      case 'nattillegg':
+        return estimateNattillegg(line.quantity, r);
+      case 'utlegg': {
+        const gross = normaliseAmount(line.gross_amount, 2) ?? '0';
+        return estimateUtlegg(gross);
+      }
+    }
+  }
+
+  function selectedScheme(): TravelRateScheme {
+    return rateSchemeSelect.value === 'statens_sats' ? 'statens_sats' : 'skatteetaten_trekkfri';
+  }
+
+  function updateReiseSummary(): void {
+    const scheme = claimTypeSelect.value === 'utlegg' ? 'skatteetaten_trekkfri' : selectedScheme();
+    const total = sumSplits(draftLines.map((line) => estimateDraftLine(line, scheme)));
+    el('#r-sum-taxfree').textContent = kroner(total.taxFree);
+    el('#r-sum-taxable').textContent = kroner(total.taxable);
+    el('#r-sum-total').textContent = kroner(total.gross);
+  }
+
+  function syncClaimTypeUi(): void {
+    const isUtlegg = claimTypeSelect.value === 'utlegg';
+    show(schemeField, !isUtlegg);
+    const allowed = allowedKindsForReiseForm();
+    for (const line of draftLines) {
+      if (!allowed.includes(line.item_kind)) {
+        line.item_kind = allowed[0] ?? 'utlegg';
+      }
+    }
+    renderDraftLines();
+  }
+
+  function buildField(labelText: string, control: HTMLElement): HTMLLabelElement {
+    const label = document.createElement('label');
+    label.className = 'field';
+    const span = document.createElement('span');
+    span.textContent = labelText;
+    label.append(span, control);
+    return label;
+  }
+
+  function buildCheck(labelText: string, checked: boolean, onChange: (val: boolean) => void): HTMLLabelElement {
+    const label = document.createElement('label');
+    label.className = 'check';
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.checked = checked;
+    input.addEventListener('change', () => onChange(input.checked));
+    const span = document.createElement('span');
+    span.textContent = labelText;
+    label.append(input, span);
+    return label;
+  }
+
+  function renderDraftLines(): void {
+    const allowed = allowedKindsForReiseForm();
+    const scheme = claimTypeSelect.value === 'utlegg' ? 'skatteetaten_trekkfri' : selectedScheme();
+    const r = currentRates();
+
+    lineItemsContainer.replaceChildren(
+      ...draftLines.map((line, index) => {
+        const row = document.createElement('div');
+        row.className = 'line-row';
+
+        const head = document.createElement('div');
+        head.className = 'line-row-head';
+        const heading = document.createElement('strong');
+        heading.textContent = `Linje ${index + 1}`;
+        const previewSpan = document.createElement('span');
+        previewSpan.className = 'line-row-preview';
+
+        const refreshPreview = (): void => {
+          const split = estimateDraftLine(line, scheme);
+          previewSpan.textContent =
+            split.taxableOre > 0
+              ? `Trekkfritt ${kroner(split.taxFree)} + trekkpliktig ${kroner(split.taxable)} = ${kroner(split.gross)}`
+              : `Sum: ${kroner(split.gross)}`;
+          updateReiseSummary();
+        };
+
+        const removeBtn = document.createElement('button');
+        removeBtn.type = 'button';
+        removeBtn.className = 'btn btn-ghost btn-small';
+        removeBtn.textContent = 'Fjern';
+        removeBtn.disabled = draftLines.length <= 1;
+        removeBtn.addEventListener('click', () => {
+          draftLines.splice(index, 1);
+          renderDraftLines();
+        });
+
+        head.append(heading, previewSpan, removeBtn);
+
+        const fields = document.createElement('div');
+        fields.className = 'line-fields';
+
+        const kindSelect = document.createElement('select');
+        for (const kind of allowed) {
+          const opt = document.createElement('option');
+          opt.value = kind;
+          opt.textContent = itemKindLabel(kind);
+          kindSelect.append(opt);
+        }
+        kindSelect.value = line.item_kind;
+        kindSelect.addEventListener('change', () => {
+          line.item_kind = kindSelect.value as TravelItemKind;
+          renderDraftLines();
+        });
+
+        const dateInput = document.createElement('input');
+        dateInput.type = 'date';
+        dateInput.value = line.occurred_on;
+        dateInput.addEventListener('input', () => {
+          line.occurred_on = dateInput.value;
+        });
+
+        fields.append(buildField('Linjetype', kindSelect), buildField('Dato', dateInput));
+
+        const checksWrap = document.createElement('div');
+        checksWrap.className = 'line-checks';
+
+        if (line.item_kind === 'kjoring') {
+          const fromIn = document.createElement('input');
+          fromIn.type = 'text';
+          fromIn.value = line.from_place;
+          fromIn.placeholder = 'Oslo kontor';
+          fromIn.addEventListener('input', () => {
+            line.from_place = fromIn.value;
+          });
+
+          const toIn = document.createElement('input');
+          toIn.type = 'text';
+          toIn.value = line.to_place;
+          toIn.placeholder = 'Drammen kunde';
+          toIn.addEventListener('input', () => {
+            line.to_place = toIn.value;
+          });
+
+          const kmIn = document.createElement('input');
+          kmIn.type = 'text';
+          kmIn.inputMode = 'decimal';
+          kmIn.value = line.km;
+          kmIn.placeholder = '85';
+          kmIn.addEventListener('input', () => {
+            line.km = kmIn.value;
+            refreshPreview();
+          });
+
+          const passIn = document.createElement('input');
+          passIn.type = 'number';
+          passIn.min = '0';
+          passIn.max = '20';
+          passIn.value = String(line.passengers);
+          passIn.addEventListener('input', () => {
+            line.passengers = Math.max(0, Number(passIn.value) || 0);
+            refreshPreview();
+          });
+
+          const regIn = document.createElement('input');
+          regIn.type = 'text';
+          regIn.value = line.vehicle_reg;
+          regIn.placeholder = 'EK12345';
+          regIn.addEventListener('input', () => {
+            line.vehicle_reg = regIn.value;
+          });
+
+          const descIn = document.createElement('input');
+          descIn.type = 'text';
+          descIn.value = line.description;
+          descIn.placeholder = 'Formål / beskrivelse';
+          descIn.addEventListener('input', () => {
+            line.description = descIn.value;
+          });
+
+          fields.append(
+            buildField('Fra', fromIn),
+            buildField('Til', toIn),
+            buildField('Kilometer', kmIn),
+            buildField('Passasjerer', passIn),
+            buildField('Reg.nr (valgfritt)', regIn),
+            buildField('Beskrivelse', descIn),
+          );
+
+          checksWrap.append(
+            buildCheck('Tilhenger / utstyr (+1,00 kr/km)', line.trailer, (v) => {
+              line.trailer = v;
+              refreshPreview();
+            }),
+            buildCheck('Skogs- / anleggsvei (+1,00 kr/km)', line.off_road, (v) => {
+              line.off_road = v;
+              refreshPreview();
+            }),
+          );
+        } else if (line.item_kind === 'diett') {
+          const diettSelect = document.createElement('select');
+          for (const d of r.diett) {
+            const opt = document.createElement('option');
+            opt.value = d.code;
+            opt.textContent = `${d.label} (${kroner(d.tax_free)})`;
+            diettSelect.append(opt);
+          }
+          diettSelect.value = line.diett_type;
+          diettSelect.addEventListener('change', () => {
+            line.diett_type = diettSelect.value as TravelDiettType;
+            refreshPreview();
+          });
+
+          const qtyIn = document.createElement('input');
+          qtyIn.type = 'number';
+          qtyIn.min = '1';
+          qtyIn.max = '365';
+          qtyIn.value = String(line.quantity);
+          qtyIn.addEventListener('input', () => {
+            line.quantity = Math.max(1, Number(qtyIn.value) || 1);
+            refreshPreview();
+          });
+
+          const descIn = document.createElement('input');
+          descIn.type = 'text';
+          descIn.value = line.description;
+          descIn.placeholder = 'Valgfri kommentar';
+          descIn.addEventListener('input', () => {
+            line.description = descIn.value;
+          });
+
+          fields.append(
+            buildField('Diettype', diettSelect),
+            buildField('Antall døgn/dager', qtyIn),
+            buildField('Beskrivelse', descIn),
+          );
+
+          checksWrap.append(
+            buildCheck('Frokost dekket (-20 %)', line.breakfast_covered, (v) => {
+              line.breakfast_covered = v;
+              refreshPreview();
+            }),
+            buildCheck('Lunsj dekket (-30 %)', line.lunch_covered, (v) => {
+              line.lunch_covered = v;
+              refreshPreview();
+            }),
+            buildCheck('Middag dekket (-50 %)', line.dinner_covered, (v) => {
+              line.dinner_covered = v;
+              refreshPreview();
+            }),
+          );
+        } else if (line.item_kind === 'nattillegg') {
+          const qtyIn = document.createElement('input');
+          qtyIn.type = 'number';
+          qtyIn.min = '1';
+          qtyIn.max = '365';
+          qtyIn.value = String(line.quantity);
+          qtyIn.addEventListener('input', () => {
+            line.quantity = Math.max(1, Number(qtyIn.value) || 1);
+            refreshPreview();
+          });
+
+          const descIn = document.createElement('input');
+          descIn.type = 'text';
+          descIn.value = line.description;
+          descIn.placeholder = 'Overnatting privat eller uten kvittering';
+          descIn.addEventListener('input', () => {
+            line.description = descIn.value;
+          });
+
+          fields.append(buildField('Antall netter (452 kr/natt)', qtyIn), buildField('Beskrivelse', descIn));
+        } else {
+          // Utlegg med kvittering
+          const descIn = document.createElement('input');
+          descIn.type = 'text';
+          descIn.value = line.description;
+          descIn.placeholder = 'Flybillett, hotell, parkering eller servering';
+          descIn.addEventListener('input', () => {
+            line.description = descIn.value;
+          });
+
+          const grossIn = document.createElement('input');
+          grossIn.type = 'text';
+          grossIn.inputMode = 'decimal';
+          grossIn.value = line.gross_amount;
+          grossIn.placeholder = '1 250,00';
+          grossIn.addEventListener('input', () => {
+            line.gross_amount = grossIn.value;
+            refreshPreview();
+          });
+
+          const accSelect = document.createElement('select');
+          for (const acc of OUTLAY_ACCOUNTS) {
+            const opt = document.createElement('option');
+            opt.value = acc.number;
+            opt.textContent = `${acc.number} ${acc.description}`;
+            accSelect.append(opt);
+          }
+          accSelect.value = line.account_number;
+          accSelect.addEventListener('change', () => {
+            line.account_number = accSelect.value;
+          });
+
+          const vatSelect = document.createElement('select');
+          for (const tc of OUTLAY_TAX_CODES) {
+            const opt = document.createElement('option');
+            opt.value = tc.code;
+            opt.textContent = tc.label;
+            vatSelect.append(opt);
+          }
+          vatSelect.value = line.tax_code;
+          vatSelect.addEventListener('change', () => {
+            line.tax_code = vatSelect.value;
+          });
+
+          fields.append(
+            buildField('Beskrivelse', descIn),
+            buildField('Bruttobeløp (kr)', grossIn),
+            buildField('Konto', accSelect),
+            buildField('Mva-kode', vatSelect),
+          );
+        }
+
+        row.append(head, fields);
+        if (checksWrap.childElementCount > 0) {
+          row.append(checksWrap);
+        }
+        refreshPreview();
+        return row;
+      }),
+    );
+    updateReiseSummary();
+  }
+
+  function draftLineToPayload(line: DraftLineState): TravelClaimItemPayload {
+    if (line.item_kind === 'kjoring') {
+      const km = normaliseAmount(line.km, 2);
+      if (km === null || Number(km) <= 0) {
+        throw new Error('Oppgi et gyldig antall kilometer over 0 på kjørelinjen.');
+      }
+      return {
+        item_kind: 'kjoring',
+        occurred_on: line.occurred_on,
+        description: line.description.trim(),
+        from_place: line.from_place.trim() || null,
+        to_place: line.to_place.trim() || null,
+        vehicle_reg: line.vehicle_reg.trim() || null,
+        km,
+        passengers: line.passengers,
+        trailer: line.trailer,
+        off_road: line.off_road,
+      };
+    }
+    if (line.item_kind === 'diett') {
+      return {
+        item_kind: 'diett',
+        occurred_on: line.occurred_on,
+        description: line.description.trim(),
+        diett_type: line.diett_type,
+        quantity: line.quantity,
+        breakfast_covered: line.breakfast_covered,
+        lunch_covered: line.lunch_covered,
+        dinner_covered: line.dinner_covered,
+      };
+    }
+    if (line.item_kind === 'nattillegg') {
+      return {
+        item_kind: 'nattillegg',
+        occurred_on: line.occurred_on,
+        description: line.description.trim(),
+        quantity: line.quantity,
+      };
+    }
+    const gross = normaliseAmount(line.gross_amount, 2);
+    if (gross === null || Number(gross) <= 0) {
+      throw new Error('Oppgi et gyldig beløp over 0 på utleggslinjen.');
+    }
+    return {
+      item_kind: 'utlegg',
+      occurred_on: line.occurred_on,
+      description: line.description.trim(),
+      gross_amount: gross,
+      tax_code: line.tax_code,
+      account_number: line.account_number,
+    };
+  }
+
+  function resetReiseForm(): void {
+    editingClaimId = null;
+    el('#reise-form-title').textContent = 'Ny reiseregning eller utleggsrapport';
+    el('#btn-save-reise').textContent = 'Lagre utkast';
+    show(el('#btn-cancel-edit'), false);
+    claimTypeSelect.disabled = false;
+    claimTypeSelect.value = companyIsEnk() ? 'utlegg' : 'reiseregning';
+    rateSchemeSelect.value = 'skatteetaten_trekkfri';
+    claimantInput.value = userFullName;
+    titleInput.value = '';
+    destInput.value = '';
+    purposeInput.value = '';
+    departureInput.value = '';
+    returnInput.value = '';
+    draftLines = [defaultLine(companyIsEnk() ? 'utlegg' : 'kjoring')];
+    clearStatus(reiseFormStatus);
+    syncClaimTypeUi();
+  }
+
+  function loadClaimIntoForm(claim: TravelClaim): void {
+    if (claim.claim_type === 'kjorebok') return;
+    setActiveTab('reise');
+    editingClaimId = claim.id;
+    el('#reise-form-title').textContent = `Rediger utkast #${claim.claim_number}`;
+    el('#btn-save-reise').textContent = 'Oppdater utkast';
+    show(el('#btn-cancel-edit'), true);
+    claimTypeSelect.value = claim.claim_type;
+    claimTypeSelect.disabled = true;
+    rateSchemeSelect.value = claim.rate_scheme;
+    claimantInput.value = claim.claimant_name;
+    titleInput.value = claim.title;
+    destInput.value = claim.destination ?? '';
+    purposeInput.value = claim.purpose ?? '';
+    departureInput.value = claim.departure_at ? claim.departure_at.slice(0, 16) : '';
+    returnInput.value = claim.return_at ? claim.return_at.slice(0, 16) : '';
+    draftLines = claim.items.map((item) => ({
+      item_kind: item.item_kind,
+      occurred_on: item.occurred_on,
+      description: item.description,
+      from_place: item.from_place ?? '',
+      to_place: item.to_place ?? '',
+      vehicle_reg: item.vehicle_reg ?? '',
+      km: item.km ?? '',
+      passengers: item.passengers,
+      trailer: item.trailer,
+      off_road: item.off_road,
+      diett_type: item.diett_type ?? 'over_hotell',
+      quantity: item.quantity,
+      breakfast_covered: item.breakfast_covered,
+      lunch_covered: item.lunch_covered,
+      dinner_covered: item.dinner_covered,
+      gross_amount: item.gross_amount,
+      tax_code: item.tax_code ?? '0',
+      account_number: item.account_number,
+    }));
+    clearStatus(reiseFormStatus);
+    syncClaimTypeUi();
+    el('#reise-form-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  async function submitReiseForm(event: Event): Promise<void> {
+    event.preventDefault();
+    clearStatus(reiseFormStatus);
+    const btn = el<HTMLButtonElement>('#btn-save-reise');
+    btn.disabled = true;
+    try {
+      const items = draftLines.map(draftLineToPayload);
+      const claimType = claimTypeSelect.value as TravelClaimType;
+      const scheme = claimType === 'utlegg' ? 'skatteetaten_trekkfri' : selectedScheme();
+      const base = {
+        claimant_name: claimantInput.value.trim(),
+        title: titleInput.value.trim(),
+        purpose: purposeInput.value.trim() || null,
+        destination: destInput.value.trim() || null,
+        departure_at: departureInput.value ? `${departureInput.value}:00` : null,
+        return_at: returnInput.value ? `${returnInput.value}:00` : null,
+        rate_scheme: scheme,
+        items,
+      };
+      if (!base.claimant_name || !base.title) {
+        throw new Error('Fyll ut både navn og tittel.');
+      }
+
+      if (editingClaimId !== null) {
+        await updateTravelClaim(company.id, editingClaimId, base);
+        setStatus(reiseFormStatus, 'Utkastet er oppdatert.', 'ok');
+      } else {
+        await createTravelClaim(company.id, { claim_type: claimType, ...base });
+        setStatus(reiseFormStatus, 'Utkastet er lagret. Godkjenn eller bokfør i listen under.', 'ok');
+      }
+      resetReiseForm();
+      await refreshClaimsAndKjorebok();
+    } catch (error) {
+      setStatus(reiseFormStatus, message(error, (error as Error).message || 'Kunne ikke lagre.'));
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  // --- ENK Kjørebok status og skjema --------------------------------------------
+
+  function renderKjorebokStatus(): void {
+    const isEnk = companyIsEnk();
+    show(el('#kjorebok-not-enk'), !isEnk);
+    show(el('#kjorebok-enk-wrap'), isEnk);
+    if (!isEnk || kjorebokData === null) return;
+
+    el('#kjorebok-status-title').textContent = `Kjørebokstatus ${kjorebokData.year} (grense 6 000 km per bil)`;
+    el('#kjorebok-rate-pill').textContent = `Sats: ${kjorebokData.km_rate.replace('.', ',')} kr/km`;
+    el('#kb-total-booked').textContent = formatKm(kjorebokData.total_booked_km);
+    el('#kb-total-draft').textContent = formatKm(kjorebokData.total_draft_km);
+    el('#kb-total-amount').textContent = kroner(kjorebokData.total_booked_amount);
+
+    const container = el<HTMLDivElement>('#vehicles-list');
+    if (kjorebokData.vehicles.length === 0) {
+      const p = document.createElement('p');
+      p.className = 'muted';
+      p.textContent = `Ingen bokførte kjørebokturer registrert i ${kjorebokData.year} ennå.`;
+      container.replaceChildren(p);
+      return;
+    }
+
+    container.replaceChildren(
+      ...kjorebokData.vehicles.map((v) => {
+        const card = document.createElement('div');
+        card.className = 'vehicle-card';
+
+        const top = document.createElement('div');
+        top.className = 'vehicle-top';
+        const title = document.createElement('strong');
+        title.textContent = v.vehicle_reg ? `Bil ${v.vehicle_reg}` : 'Privat bil (uten reg.nr.)';
+        const stats = document.createElement('span');
+        stats.textContent = `${formatKm(v.booked_km)} av 6 000 km (${v.percent_used.replace('.', ',')} %)`;
+        top.append(title, stats);
+
+        const track = document.createElement('div');
+        track.className = 'progress-track';
+        track.setAttribute('role', 'progressbar');
+        track.setAttribute('aria-valuemin', '0');
+        track.setAttribute('aria-valuemax', '6000');
+        track.setAttribute('aria-valuenow', String(Math.round(Number(v.booked_km))));
+
+        const fill = document.createElement('div');
+        fill.className = 'progress-fill';
+        fill.dataset.tone = kjorebokCapTone(v.booked_km);
+        fill.style.width = `${kjorebokProgressPercent(v.booked_km)}%`;
+        track.append(fill);
+
+        const note = document.createElement('p');
+        note.className = 'vehicle-note';
+        if (v.cap_reached) {
+          note.textContent =
+            'Grensen på 6 000 km er nådd for denne bilen. Bilen regnes nå som yrkesbil, og videre kjøring kan ikke bokføres etter kilometersats.';
+        } else if (v.approaching_cap) {
+          note.textContent = `Nærmer seg grensen: ${formatKm(v.remaining_km)} gjenstår før bilen blir yrkesbil (utkast: ${formatKm(v.draft_km)}).`;
+        } else {
+          note.textContent = `Gjenstår: ${formatKm(v.remaining_km)} (bokført fradrag ${kroner(v.booked_amount)}, i utkast ${formatKm(v.draft_km)}).`;
+        }
+
+        card.append(top, track, note);
+        return card;
+      }),
+    );
+  }
+
+  function updateKjorebokSummary(): void {
+    const r = currentRates();
+    let totalKmOre = 0;
+    const splits: SplitEstimate[] = [];
+    for (const trip of tripLines) {
+      const km = normaliseAmount(trip.km, 2) ?? '0';
+      totalKmOre += Math.max(0, decimalToOre(km));
+      splits.push(
+        estimateKjoring(
+          {
+            km,
+            scheme: 'skatteetaten_trekkfri',
+            passengers: trip.passengers,
+            trailer: trip.trailer,
+            offRoad: trip.off_road,
+          },
+          r,
+        ),
+      );
+    }
+    const sum = sumSplits(splits);
+    const totalKmStr = oreToDecimal(totalKmOre);
+    el('#kb-sum-km').textContent = formatKm(totalKmStr);
+    el('#kb-sum-amount').textContent = kroner(sum.gross);
+
+    // Sjekker direkte om turene ville nå 6 000 km for valgt bil.
+    const warnEl = el<HTMLParagraphElement>('#kb-cap-warning');
+    const regNorm = kbRegInput.value.trim().toUpperCase().replace(/\s+/g, '') || null;
+    const existing = kjorebokData?.vehicles.find((v) => v.vehicle_reg === regNorm);
+    const bookedSoFar = existing?.booked_km ?? '0';
+    if (totalKmOre > 0 && wouldExceedEnkCap(bookedSoFar, totalKmStr)) {
+      warnEl.textContent = `Advarsel: Med ${formatKm(bookedSoFar)} allerede bokført i år vil denne føringen nå eller passere 6 000 km. Bokføring etter kilometersats vil bli avvist fordi bilen da blir yrkesbil.`;
+      show(warnEl, true);
+    } else {
+      show(warnEl, false);
+    }
+  }
+
+  function renderTripLines(): void {
+    const r = currentRates();
+    tripItemsContainer.replaceChildren(
+      ...tripLines.map((trip, index) => {
+        const row = document.createElement('div');
+        row.className = 'line-row';
+
+        const head = document.createElement('div');
+        head.className = 'line-row-head';
+        const heading = document.createElement('strong');
+        heading.textContent = `Tur ${index + 1}`;
+        const previewSpan = document.createElement('span');
+        previewSpan.className = 'line-row-preview';
+
+        const refreshTrip = (): void => {
+          const km = normaliseAmount(trip.km, 2) ?? '0';
+          const split = estimateKjoring(
+            {
+              km,
+              scheme: 'skatteetaten_trekkfri',
+              passengers: trip.passengers,
+              trailer: trip.trailer,
+              offRoad: trip.off_road,
+            },
+            r,
+          );
+          previewSpan.textContent = `${formatKm(km)} = ${kroner(split.gross)}`;
+          updateKjorebokSummary();
+        };
+
+        const removeBtn = document.createElement('button');
+        removeBtn.type = 'button';
+        removeBtn.className = 'btn btn-ghost btn-small';
+        removeBtn.textContent = 'Fjern';
+        removeBtn.disabled = tripLines.length <= 1;
+        removeBtn.addEventListener('click', () => {
+          tripLines.splice(index, 1);
+          renderTripLines();
+        });
+
+        head.append(heading, previewSpan, removeBtn);
+
+        const fields = document.createElement('div');
+        fields.className = 'line-fields';
+
+        const dateIn = document.createElement('input');
+        dateIn.type = 'date';
+        dateIn.value = trip.occurred_on;
+        dateIn.addEventListener('input', () => {
+          trip.occurred_on = dateIn.value;
+        });
+
+        const fromIn = document.createElement('input');
+        fromIn.type = 'text';
+        fromIn.value = trip.from_place;
+        fromIn.placeholder = 'Storgata 1, Oslo';
+        fromIn.addEventListener('input', () => {
+          trip.from_place = fromIn.value;
+        });
+
+        const toIn = document.createElement('input');
+        toIn.type = 'text';
+        toIn.value = trip.to_place;
+        toIn.placeholder = 'Industriveien 12, Lillestrøm';
+        toIn.addEventListener('input', () => {
+          trip.to_place = toIn.value;
+        });
+
+        const purposeIn = document.createElement('input');
+        purposeIn.type = 'text';
+        purposeIn.value = trip.description;
+        purposeIn.placeholder = 'Kundemøte / befaring';
+        purposeIn.addEventListener('input', () => {
+          trip.description = purposeIn.value;
+        });
+
+        const kmIn = document.createElement('input');
+        kmIn.type = 'text';
+        kmIn.inputMode = 'decimal';
+        kmIn.value = trip.km;
+        kmIn.placeholder = '48';
+        kmIn.addEventListener('input', () => {
+          trip.km = kmIn.value;
+          refreshTrip();
+        });
+
+        const passIn = document.createElement('input');
+        passIn.type = 'number';
+        passIn.min = '0';
+        passIn.max = '20';
+        passIn.value = String(trip.passengers);
+        passIn.addEventListener('input', () => {
+          trip.passengers = Math.max(0, Number(passIn.value) || 0);
+          refreshTrip();
+        });
+
+        fields.append(
+          buildField('Dato', dateIn),
+          buildField('Fra-adresse', fromIn),
+          buildField('Til-adresse', toIn),
+          buildField('Formål', purposeIn),
+          buildField('Kilometer', kmIn),
+          buildField('Passasjerer', passIn),
+        );
+
+        const checksWrap = document.createElement('div');
+        checksWrap.className = 'line-checks';
+        checksWrap.append(
+          buildCheck('Tilhenger / utstyr (+1,00 kr/km)', trip.trailer, (v) => {
+            trip.trailer = v;
+            refreshTrip();
+          }),
+          buildCheck('Skogs- / anleggsvei (+1,00 kr/km)', trip.off_road, (v) => {
+            trip.off_road = v;
+            refreshTrip();
+          }),
+        );
+
+        row.append(head, fields, checksWrap);
+        refreshTrip();
+        return row;
+      }),
+    );
+    updateKjorebokSummary();
+  }
+
+  function resetKjorebokForm(): void {
+    kbClaimantInput.value = userFullName;
+    kbTitleInput.value = '';
+    kbPurposeInput.value = '';
+    tripLines = [defaultLine('kjoring')];
+    clearStatus(kbFormStatus);
+    renderTripLines();
+  }
+
+  async function submitKjorebokForm(event: Event): Promise<void> {
+    event.preventDefault();
+    clearStatus(kbFormStatus);
+    const btn = el<HTMLButtonElement>('#btn-save-kb');
+    btn.disabled = true;
+    try {
+      const reg = kbRegInput.value.trim() || null;
+      const items: TravelClaimItemPayload[] = tripLines.map((trip) => {
+        const km = normaliseAmount(trip.km, 2);
+        if (km === null || Number(km) <= 0) {
+          throw new Error('Oppgi et gyldig antall kilometer over 0 på hver kjøretur.');
+        }
+        return {
+          item_kind: 'kjoring',
+          occurred_on: trip.occurred_on,
+          description: trip.description.trim() || kbPurposeInput.value.trim(),
+          from_place: trip.from_place.trim() || null,
+          to_place: trip.to_place.trim() || null,
+          vehicle_reg: reg,
+          km,
+          passengers: trip.passengers,
+          trailer: trip.trailer,
+          off_road: trip.off_road,
+        };
+      });
+      const claimant = kbClaimantInput.value.trim();
+      const title = kbTitleInput.value.trim();
+      if (!claimant || !title) {
+        throw new Error('Fyll ut både navn og tittel på kjøreboken.');
+      }
+      await createTravelClaim(company.id, {
+        claim_type: 'kjorebok',
+        claimant_name: claimant,
+        title,
+        purpose: kbPurposeInput.value.trim() || null,
+        rate_scheme: 'skatteetaten_trekkfri',
+        items,
+      });
+      setStatus(kbFormStatus, 'Kjøreboken er lagret som utkast. Bokfør den i listen under.', 'ok');
+      resetKjorebokForm();
+      await refreshClaimsAndKjorebok();
+    } catch (error) {
+      setStatus(kbFormStatus, message(error, (error as Error).message || 'Kunne ikke lagre kjørebok.'));
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  // --- Liste over krav og arbeidsflyt-handlinger --------------------------------
+
+  function renderClaims(): void {
+    const container = el<HTMLDivElement>('#claims-list');
+    el('#claims-card-title').textContent =
+      activeTab === 'kjorebok' ? 'Kjørebokføringer (ENK)' : 'Reiseregninger og utlegg';
+
+    const visible = claimsList.filter((c) => {
+      const matchesTab = activeTab === 'kjorebok' ? c.claim_type === 'kjorebok' : c.claim_type !== 'kjorebok';
+      const matchesStatus = activeStatusFilter === '' || c.status === activeStatusFilter;
+      return matchesTab && matchesStatus;
+    });
+
+    show(el('#no-claims'), visible.length === 0);
+    if (visible.length === 0) {
+      container.replaceChildren();
+      return;
+    }
+
+    const write = mayWrite();
+
+    container.replaceChildren(
+      ...visible.map((claim) => {
+        const card = document.createElement('article');
+        card.className = 'claim-card';
+
+        const top = document.createElement('div');
+        top.className = 'claim-top';
+
+        const left = document.createElement('div');
+        const h3 = document.createElement('h3');
+        h3.className = 'claim-title';
+        h3.textContent = `#${claim.claim_number} ${claim.title}`;
+
+        const badges = document.createElement('div');
+        badges.className = 'badges';
+        const statusBadge = document.createElement('span');
+        statusBadge.className = 'badge';
+        statusBadge.dataset.tone = claimStatusTone(claim.status);
+        statusBadge.textContent = claimStatusLabel(claim.status);
+
+        const typeBadge = document.createElement('span');
+        typeBadge.className = 'badge';
+        typeBadge.textContent = claimTypeLabel(claim.claim_type);
+        badges.append(statusBadge, typeBadge);
+
+        if (claim.claim_type === 'reiseregning') {
+          const schemeBadge = document.createElement('span');
+          schemeBadge.className = 'badge';
+          schemeBadge.textContent = rateSchemeLabel(claim.rate_scheme);
+          badges.append(schemeBadge);
+        }
+
+        left.append(h3, badges);
+
+        const amountBox = document.createElement('strong');
+        amountBox.textContent = kroner(claim.total_amount);
+
+        top.append(left, amountBox);
+
+        // Nøkkelinformasjon
+        const meta = document.createElement('div');
+        meta.className = 'claim-meta';
+        const metaPairs: Array<[string, string | HTMLElement]> = [
+          ['Kravstiller', claim.claimant_name],
+          ['Trekkfritt', kroner(claim.tax_free_amount)],
+          ['Trekkpliktig (AGA)', kroner(claim.taxable_amount)],
+        ];
+        if (claim.destination) {
+          metaPairs.push(['Reisemål', claim.destination]);
+        }
+        if (claim.voucher_no) {
+          const link = document.createElement('a');
+          link.href = reiseVoucherUrl(claim.voucher_no);
+          link.textContent = `Bilag ${claim.voucher_no}`;
+          metaPairs.push(['Bokføringsbilag', link]);
+        }
+        if (claim.payout_voucher_no) {
+          const link = document.createElement('a');
+          link.href = reiseVoucherUrl(claim.payout_voucher_no);
+          link.textContent = `Bilag ${claim.payout_voucher_no}`;
+          metaPairs.push(['Utbetalingsbilag', link]);
+        }
+        if (claim.reversal_voucher_no) {
+          const link = document.createElement('a');
+          link.href = reiseVoucherUrl(claim.reversal_voucher_no);
+          link.textContent = `Bilag ${claim.reversal_voucher_no}`;
+          metaPairs.push(['Reversering', link]);
+        }
+        if (claim.approved_by_name) {
+          metaPairs.push(['Godkjent av', claim.approved_by_name]);
+        }
+
+        for (const [label, value] of metaPairs) {
+          const box = document.createElement('div');
+          const lbl = document.createElement('span');
+          lbl.className = 'meta-label';
+          lbl.textContent = label;
+          box.append(lbl);
+          if (typeof value === 'string') {
+            const strong = document.createElement('span');
+            strong.textContent = value;
+            box.append(strong);
+          } else {
+            box.append(value);
+          }
+          meta.append(box);
+        }
+
+        // Handlinger
+        const actions = document.createElement('div');
+        actions.className = 'claim-actions';
+        const inlineHost = document.createElement('div');
+
+        const pdfLink = document.createElement('a');
+        pdfLink.className = 'btn btn-ghost btn-small';
+        pdfLink.href = travelClaimPdfUrl(company.id, claim.id);
+        pdfLink.target = '_blank';
+        pdfLink.rel = 'noopener';
+        pdfLink.textContent = 'Last ned PDF';
+        actions.append(pdfLink);
+
+        if (write && canEditClaim(claim) && claim.claim_type !== 'kjorebok') {
+          const editBtn = document.createElement('button');
+          editBtn.type = 'button';
+          editBtn.className = 'btn btn-ghost btn-small';
+          editBtn.textContent = 'Rediger';
+          editBtn.addEventListener('click', () => loadClaimIntoForm(claim));
+          actions.append(editBtn);
+        }
+
+        if (write && canApproveClaim(claim)) {
+          const approveBtn = document.createElement('button');
+          approveBtn.type = 'button';
+          approveBtn.className = 'btn btn-ghost btn-small';
+          approveBtn.textContent = 'Godkjenn';
+          approveBtn.addEventListener('click', () => {
+            void runSimpleAction(approveBtn, async () => {
+              await approveTravelClaim(company.id, claim.id);
+              setStatus(listStatus, `Krav #${claim.claim_number} er godkjent.`, 'ok');
+            });
+          });
+          actions.append(approveBtn);
+        }
+
+        if (write && canBookClaim(claim)) {
+          const bookBtn = document.createElement('button');
+          bookBtn.type = 'button';
+          bookBtn.className = 'btn btn-primary btn-small';
+          bookBtn.textContent = 'Bokfør';
+          bookBtn.addEventListener('click', () => {
+            openBookPanel(inlineHost, claim);
+          });
+          actions.append(bookBtn);
+        }
+
+        if (write && canPayoutClaim(claim)) {
+          const payoutBtn = document.createElement('button');
+          payoutBtn.type = 'button';
+          payoutBtn.className = 'btn btn-primary btn-small';
+          payoutBtn.textContent = 'Registrer utbetaling';
+          payoutBtn.addEventListener('click', () => {
+            openPayoutPanel(inlineHost, claim);
+          });
+          actions.append(payoutBtn);
+        }
+
+        if (write && canAttachReceipt(claim)) {
+          const fileInput = document.createElement('input');
+          fileInput.type = 'file';
+          fileInput.accept = '.pdf,image/*';
+          fileInput.hidden = true;
+          const uploadBtn = document.createElement('button');
+          uploadBtn.type = 'button';
+          uploadBtn.className = 'btn btn-ghost btn-small';
+          uploadBtn.textContent = 'Last opp kvittering';
+          uploadBtn.addEventListener('click', () => fileInput.click());
+          fileInput.addEventListener('change', () => {
+            const file = fileInput.files?.[0];
+            if (!file) return;
+            void runSimpleAction(uploadBtn, async () => {
+              await uploadTravelClaimReceipt(company.id, claim.id, file);
+              setStatus(listStatus, `Kvittering «${file.name}» er lagt til på krav #${claim.claim_number}.`, 'ok');
+            });
+          });
+          actions.append(uploadBtn, fileInput);
+        }
+
+        if (write && canReverseClaim(claim)) {
+          const revBtn = document.createElement('button');
+          revBtn.type = 'button';
+          revBtn.className = 'btn btn-ghost btn-small';
+          revBtn.textContent = 'Reverser';
+          revBtn.addEventListener('click', () => {
+            openReversePanel(inlineHost, claim);
+          });
+          actions.append(revBtn);
+        }
+
+        if (write && canDeleteClaim(claim)) {
+          const delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.className = 'btn btn-ghost btn-small';
+          delBtn.textContent = 'Slett';
+          delBtn.addEventListener('click', () => {
+            void runSimpleAction(delBtn, async () => {
+              await deleteTravelClaim(company.id, claim.id);
+              setStatus(listStatus, `Krav #${claim.claim_number} er slettet.`, 'ok');
+            });
+          });
+          actions.append(delBtn);
+        }
+
+        // Linjedetaljer og vedlegg
+        const details = document.createElement('details');
+        details.className = 'claim-details';
+        const summary = document.createElement('summary');
+        summary.textContent = `Linjer (${claim.items.length})${claim.attachments.length > 0 ? ` og vedlegg (${claim.attachments.length})` : ''}`;
+        details.append(summary);
+
+        const tableWrap = document.createElement('div');
+        tableWrap.className = 'table-scroll';
+        const table = document.createElement('table');
+        table.className = 'lines';
+        const thead = document.createElement('thead');
+        const headRow = document.createElement('tr');
+        headRow.append(
+          cell('Dato'),
+          cell('Type'),
+          cell('Detaljer'),
+          cell('Konto'),
+          cell('Mva'),
+          cell('Trekkfritt', true),
+          cell('Trekkpliktig', true),
+          cell('Beløp', true),
+        );
+        thead.append(headRow);
+
+        const tbody = document.createElement('tbody');
+        for (const item of claim.items) {
+          const tr = document.createElement('tr');
+          const detailParts: string[] = [];
+          if (item.item_kind === 'kjoring') {
+            if (item.from_place || item.to_place) {
+              detailParts.push(`${item.from_place ?? ''} til ${item.to_place ?? ''}`.trim());
+            }
+            if (item.km) detailParts.push(formatKm(item.km));
+            if (item.vehicle_reg) detailParts.push(item.vehicle_reg);
+            if (item.passengers > 0) detailParts.push(`${item.passengers} pass.`);
+            if (item.trailer) detailParts.push('tilhenger');
+            if (item.off_road) detailParts.push('skogs-/anleggsvei');
+          } else if (item.item_kind === 'diett') {
+            detailParts.push(diettTypeLabel(item.diett_type));
+            if (item.quantity > 1) detailParts.push(`${item.quantity} døgn`);
+            const meals: string[] = [];
+            if (item.breakfast_covered) meals.push('frokost');
+            if (item.lunch_covered) meals.push('lunsj');
+            if (item.dinner_covered) meals.push('middag');
+            if (meals.length > 0) detailParts.push(`måltidstrekk: ${meals.join(', ')}`);
+          } else if (item.item_kind === 'nattillegg') {
+            detailParts.push(`${item.quantity} ${item.quantity === 1 ? 'natt' : 'netter'}`);
+          }
+          if (item.description) detailParts.push(item.description);
+
+          tr.append(
+            cell(isoDate(item.occurred_on)),
+            cell(itemKindLabel(item.item_kind)),
+            cell(detailParts.join(' | ')),
+            cell(item.account_number),
+            cell(item.tax_code ?? '0'),
+            cell(kroner(item.tax_free_amount), true),
+            cell(kroner(item.taxable_amount), true),
+            cell(kroner(item.gross_amount), true),
+          );
+          tbody.append(tr);
+        }
+        table.append(thead, tbody);
+        tableWrap.append(table);
+        details.append(tableWrap);
+
+        if (claim.attachments.length > 0) {
+          const ul = document.createElement('ul');
+          ul.className = 'attachment-list';
+          for (const att of claim.attachments) {
+            const li = document.createElement('li');
+            li.textContent = `${att.filename} (${fileSize(att.byte_size)})`;
+            ul.append(li);
+          }
+          details.append(ul);
+        }
+
+        card.append(top, meta, actions, inlineHost, details);
+        return card;
+      }),
+    );
+  }
+
+  async function runSimpleAction(btn: HTMLButtonElement, fn: () => Promise<void>): Promise<void> {
+    clearStatus(listStatus);
+    btn.disabled = true;
+    try {
+      await fn();
+      await refreshClaimsAndKjorebok();
+    } catch (error) {
+      setStatus(listStatus, message(error, 'Handlingen feilet.'));
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  function openBookPanel(host: HTMLDivElement, claim: TravelClaim): void {
+    const panel = document.createElement('div');
+    panel.className = 'inline-panel';
+    const dateIn = document.createElement('input');
+    dateIn.type = 'date';
+    dateIn.value = todayIso();
+
+    const confirmBtn = document.createElement('button');
+    confirmBtn.type = 'button';
+    confirmBtn.className = 'btn btn-primary btn-small';
+    confirmBtn.textContent = 'Bekreft bokføring';
+
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'btn btn-ghost btn-small';
+    cancelBtn.textContent = 'Avbryt';
+    cancelBtn.addEventListener('click', () => host.replaceChildren());
+
+    confirmBtn.addEventListener('click', () => {
+      void runSimpleAction(confirmBtn, async () => {
+        const res = await bookTravelClaim(company.id, claim.id, dateIn.value || null);
+        setStatus(
+          listStatus,
+          `Krav #${claim.claim_number} er bokført som bilag ${res.voucher_nos.join(', ')}.`,
+          'ok',
+        );
+      });
+    });
+
+    const row = document.createElement('div');
+    row.className = 'actions';
+    row.append(confirmBtn, cancelBtn);
+    panel.append(buildField('Bokføringsdato', dateIn), row);
+    host.replaceChildren(panel);
+  }
+
+  function openPayoutPanel(host: HTMLDivElement, claim: TravelClaim): void {
+    const panel = document.createElement('div');
+    panel.className = 'inline-panel';
+
+    const dateIn = document.createElement('input');
+    dateIn.type = 'date';
+    dateIn.value = todayIso();
+
+    const methodSelect = document.createElement('select');
+    const optBank = document.createElement('option');
+    optBank.value = 'bank';
+    optBank.textContent = '1920 Bankinnskudd';
+    const optCash = document.createElement('option');
+    optCash.value = 'kontant';
+    optCash.textContent = '1900 Kontanter';
+    methodSelect.append(optBank, optCash);
+
+    const confirmBtn = document.createElement('button');
+    confirmBtn.type = 'button';
+    confirmBtn.className = 'btn btn-primary btn-small';
+    confirmBtn.textContent = 'Bekreft utbetaling';
+
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'btn btn-ghost btn-small';
+    cancelBtn.textContent = 'Avbryt';
+    cancelBtn.addEventListener('click', () => host.replaceChildren());
+
+    confirmBtn.addEventListener('click', () => {
+      void runSimpleAction(confirmBtn, async () => {
+        const res = await payoutTravelClaim(company.id, claim.id, {
+          paid_on: dateIn.value || null,
+          payment_method: methodSelect.value === 'kontant' ? 'kontant' : 'bank',
+        });
+        setStatus(
+          listStatus,
+          `Utbetaling registrert som bilag ${res.voucher_nos.join(', ')}.`,
+          'ok',
+        );
+      });
+    });
+
+    const grid = document.createElement('div');
+    grid.className = 'form-grid';
+    grid.append(buildField('Utbetalingsdato', dateIn), buildField('Betalingskonto', methodSelect));
+    const row = document.createElement('div');
+    row.className = 'actions';
+    row.append(confirmBtn, cancelBtn);
+    panel.append(grid, row);
+    host.replaceChildren(panel);
+  }
+
+  function openReversePanel(host: HTMLDivElement, claim: TravelClaim): void {
+    const panel = document.createElement('div');
+    panel.className = 'inline-panel';
+
+    const reasonIn = document.createElement('textarea');
+    reasonIn.rows = 2;
+    reasonIn.maxLength = 4000;
+    reasonIn.placeholder = 'Begrunnelse for reversering (minst 10 tegn, lagres på bilaget)';
+
+    const confirmBtn = document.createElement('button');
+    confirmBtn.type = 'button';
+    confirmBtn.className = 'btn btn-primary btn-small';
+    confirmBtn.textContent = 'Bekreft reversering';
+
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'btn btn-ghost btn-small';
+    cancelBtn.textContent = 'Avbryt';
+    cancelBtn.addEventListener('click', () => host.replaceChildren());
+
+    confirmBtn.addEventListener('click', () => {
+      const reason = reasonIn.value.trim();
+      if (reason.length < 10) {
+        setStatus(listStatus, 'Begrunnelsen må være minst 10 tegn.');
+        return;
+      }
+      void runSimpleAction(confirmBtn, async () => {
+        const res = await reverseTravelClaim(company.id, claim.id, reason);
+        setStatus(
+          listStatus,
+          `Krav #${claim.claim_number} er reversert (bilag ${res.voucher_nos.join(', ')}).`,
+          'ok',
+        );
+      });
+    });
+
+    const row = document.createElement('div');
+    row.className = 'actions';
+    row.append(confirmBtn, cancelBtn);
+    panel.append(buildField('Begrunnelse (bokføringsforskriften § 5-12)', reasonIn), row);
+    host.replaceChildren(panel);
+  }
+
+  // --- Fanestyring og datalasting -----------------------------------------------
+
+  function setActiveTab(tab: 'reise' | 'kjorebok'): void {
+    activeTab = tab;
+    tabReise.setAttribute('aria-selected', tab === 'reise' ? 'true' : 'false');
+    tabKjorebok.setAttribute('aria-selected', tab === 'kjorebok' ? 'true' : 'false');
+    show(el('#panel-reise'), tab === 'reise');
+    show(el('#panel-kjorebok'), tab === 'kjorebok');
+    renderClaims();
+  }
+
+  async function refreshClaimsAndKjorebok(): Promise<void> {
+    const [ratesRes, statusRes, listRes] = await Promise.all([
+      getTravelRates(company.id, selectedYear),
+      getKjorebokStatus(company.id, selectedYear),
+      listTravelClaims(company.id, { year: selectedYear }),
+    ]);
+    ratesData = ratesRes;
+    kjorebokData = statusRes;
+    claimsList = listRes.claims;
+
+    show(el('#enk-diett-note'), companyIsEnk());
+    renderRatesTable();
+    updateCalculator();
+    renderKjorebokStatus();
+    updateKjorebokSummary();
+    renderClaims();
+  }
+
+  // --- Hendelser og oppstart ----------------------------------------------------
+
+  tabReise.addEventListener('click', () => setActiveTab('reise'));
+  tabKjorebok.addEventListener('click', () => setActiveTab('kjorebok'));
+
+  yearInput.addEventListener('change', () => {
+    const parsed = Number(yearInput.value);
+    if (!Number.isInteger(parsed) || parsed < 2026) return;
+    selectedYear = parsed;
+    void refreshClaimsAndKjorebok().catch((err: unknown) => {
+      setStatus(pageStatus, message(err, 'Kunne ikke hente satser for valgt år.'));
+    });
+  });
+
+  for (const id of [
+    '#calc-km',
+    '#calc-passengers',
+    '#calc-diett-type',
+    '#calc-diett-qty',
+    '#calc-nights',
+    '#calc-trailer',
+    '#calc-offroad',
+    '#calc-breakfast',
+    '#calc-lunch',
+    '#calc-dinner',
+  ]) {
+    el(id).addEventListener('input', updateCalculator);
+    el(id).addEventListener('change', updateCalculator);
+  }
+
+  claimTypeSelect.addEventListener('change', syncClaimTypeUi);
+  rateSchemeSelect.addEventListener('change', renderDraftLines);
+  el('#btn-add-line').addEventListener('click', () => {
+    const allowed = allowedKindsForReiseForm();
+    draftLines.push(defaultLine(allowed[0] ?? 'utlegg'));
+    renderDraftLines();
+  });
+  el('#btn-cancel-edit').addEventListener('click', resetReiseForm);
+  el('#reise-form').addEventListener('submit', (e) => {
+    void submitReiseForm(e);
+  });
+
+  kbRegInput.addEventListener('input', updateKjorebokSummary);
+  el('#btn-add-trip').addEventListener('click', () => {
+    tripLines.push(defaultLine('kjoring'));
+    renderTripLines();
+  });
+  el('#kjorebok-form').addEventListener('submit', (e) => {
+    void submitKjorebokForm(e);
+  });
+
+  for (const btn of el('#status-filters').querySelectorAll<HTMLButtonElement>('button')) {
+    btn.addEventListener('click', () => {
+      activeStatusFilter = (btn.dataset.filter ?? '') as TravelClaimStatus | '';
+      for (const other of el('#status-filters').querySelectorAll<HTMLButtonElement>('button')) {
+        other.setAttribute('aria-pressed', other === btn ? 'true' : 'false');
+      }
+      renderClaims();
+    });
+  }
+
+  async function mount(): Promise<void> {
+    const session = await loadSession();
+    if (session === null) {
+      redirectToLogin();
+      return;
+    }
+    userFullName = session.user.full_name;
+    const companies = await loadCompanies();
+    const active = currentCompany(companies);
+    if (active === undefined) {
+      show(el('#loading'), false);
+      setStatus(pageStatus, 'Opprett et selskap før du bruker reise og kjørebok.');
+      return;
+    }
+    company = active;
+    el('#orgnr').textContent = `Org.nr. ${orgnummer(company.orgnr)}`;
+    yearInput.value = String(selectedYear);
+
+    try {
+      await refreshClaimsAndKjorebok();
+      resetReiseForm();
+      resetKjorebokForm();
+
+      const write = mayWrite();
+      show(el('#loading'), false);
+      show(el('#main-tabs'), true);
+      show(el('#rates-card'), true);
+      show(el('#claims-card'), true);
+      show(el('#reise-form'), write);
+      show(el('#reise-readonly-hint'), !write);
+      show(el('#kjorebok-form'), write);
+      show(el('#kb-readonly-hint'), !write);
+
+      const urlTab = new URLSearchParams(window.location.search).get('fane');
+      if (urlTab === 'kjorebok' || (urlTab === null && companyIsEnk())) {
+        setActiveTab('kjorebok');
+      } else {
+        setActiveTab('reise');
+      }
+    } catch (error) {
+      show(el('#loading'), false);
+      setStatus(pageStatus, message(error, 'Kunne ikke hente reiseregninger og kjørebok.'));
+    }
+  }
+
+  void mount();
+</script>

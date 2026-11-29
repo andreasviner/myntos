@@ -9288,3 +9288,288 @@ export const fetchQuotePdf = async (companyId: number, quoteId: number): Promise
     return null;
   }
 };
+
+// --- Travel claims, employee outlays, and ENK kjørebok (reise) ---------------------
+
+export type TravelClaimType = 'reiseregning' | 'utlegg' | 'kjorebok';
+export type TravelClaimStatus = 'utkast' | 'godkjent' | 'bokfort' | 'utbetalt' | 'reversert';
+export type TravelRateScheme = 'skatteetaten_trekkfri' | 'statens_sats';
+export type TravelItemKind = 'kjoring' | 'diett' | 'nattillegg' | 'utlegg';
+export type TravelDiettType =
+  | 'dag_6_12'
+  | 'dag_over_12'
+  | 'over_hotell'
+  | 'over_hybel_uten_kok'
+  | 'over_hybel_med_kok'
+  | 'langtransport';
+
+export interface TravelDiettRate {
+  code: TravelDiettType;
+  label: string;
+  tax_free: string;
+  statens: string;
+  excess: string;
+}
+
+export interface TravelRatesResponse {
+  company_id: number;
+  year: number;
+  provisional: boolean;
+  is_enk: boolean;
+  km_tax_free: string;
+  km_statens: string;
+  km_excess: string;
+  km_passenger_supplement: string;
+  km_trailer_supplement: string;
+  km_off_road_supplement: string;
+  enk_km_cap: string;
+  nattillegg_ulegitimert: string;
+  meal_deduction_breakfast: string;
+  meal_deduction_lunch: string;
+  meal_deduction_dinner: string;
+  diett: TravelDiettRate[];
+}
+
+export interface VehicleKmStatus {
+  vehicle_reg: string | null;
+  booked_km: string;
+  draft_km: string;
+  booked_amount: string;
+  cap_km: string;
+  remaining_km: string;
+  percent_used: string;
+  approaching_cap: boolean;
+  cap_reached: boolean;
+}
+
+export interface KjorebokStatusResponse {
+  company_id: number;
+  year: number;
+  is_enk: boolean;
+  km_rate: string;
+  cap_km: string;
+  total_booked_km: string;
+  total_draft_km: string;
+  total_booked_amount: string;
+  vehicles: VehicleKmStatus[];
+}
+
+export interface TravelClaimItemPayload {
+  item_kind: TravelItemKind;
+  occurred_on: string;
+  description?: string;
+  from_place?: string | null;
+  to_place?: string | null;
+  vehicle_reg?: string | null;
+  km?: string | null;
+  passengers?: number;
+  trailer?: boolean;
+  off_road?: boolean;
+  diett_type?: TravelDiettType | null;
+  quantity?: number;
+  breakfast_covered?: boolean;
+  lunch_covered?: boolean;
+  dinner_covered?: boolean;
+  gross_amount?: string | null;
+  tax_code?: string | null;
+  account_number?: string | null;
+}
+
+export interface CreateTravelClaimPayload {
+  claim_type: TravelClaimType;
+  claimant_name: string;
+  title: string;
+  purpose?: string | null;
+  departure_at?: string | null;
+  return_at?: string | null;
+  destination?: string | null;
+  rate_scheme?: TravelRateScheme;
+  items: TravelClaimItemPayload[];
+}
+
+export interface UpdateTravelClaimPayload {
+  claimant_name?: string | null;
+  title?: string | null;
+  purpose?: string | null;
+  departure_at?: string | null;
+  return_at?: string | null;
+  destination?: string | null;
+  rate_scheme?: TravelRateScheme | null;
+  items?: TravelClaimItemPayload[] | null;
+}
+
+export interface TravelClaimAttachment {
+  id: number;
+  filename: string;
+  content_type: string;
+  byte_size: number;
+}
+
+export interface TravelClaimItem {
+  id: number;
+  line_no: number;
+  item_kind: TravelItemKind;
+  occurred_on: string;
+  description: string;
+  from_place: string | null;
+  to_place: string | null;
+  vehicle_reg: string | null;
+  km: string | null;
+  passengers: number;
+  trailer: boolean;
+  off_road: boolean;
+  diett_type: TravelDiettType | null;
+  quantity: number;
+  breakfast_covered: boolean;
+  lunch_covered: boolean;
+  dinner_covered: boolean;
+  gross_amount: string;
+  tax_code: string | null;
+  account_number: string;
+  tax_free_amount: string;
+  taxable_amount: string;
+}
+
+export interface TravelClaim {
+  company_id: number;
+  id: number;
+  claim_number: number;
+  claim_type: TravelClaimType;
+  status: TravelClaimStatus;
+  journal: string;
+  claimant_name: string;
+  title: string;
+  purpose: string | null;
+  departure_at: string | null;
+  return_at: string | null;
+  destination: string | null;
+  rate_scheme: TravelRateScheme;
+  total_amount: string;
+  tax_free_amount: string;
+  taxable_amount: string;
+  transaction_id: number | null;
+  voucher_no: string | null;
+  payout_transaction_id: number | null;
+  payout_voucher_no: string | null;
+  reversal_transaction_id: number | null;
+  reversal_voucher_no: string | null;
+  payout_reversal_transaction_id: number | null;
+  payout_reversal_voucher_no: string | null;
+  approved_by_id: number | null;
+  approved_by_name: string | null;
+  approved_at: string | null;
+  created_by_id: number | null;
+  created_by_name: string | null;
+  created_at: string;
+  items: TravelClaimItem[];
+  attachments: TravelClaimAttachment[];
+}
+
+export interface TravelClaimListResponse {
+  company_id: number;
+  journal: string;
+  is_enk: boolean;
+  claims: TravelClaim[];
+}
+
+export interface TravelClaimActionResponse {
+  company_id: number;
+  claim: TravelClaim;
+  voucher_ids: number[];
+  voucher_nos: string[];
+}
+
+export const getTravelRates = (companyId: number, year?: number): Promise<TravelRatesResponse> =>
+  request<TravelRatesResponse>(
+    `/api/v1/companies/${companyId}/reise/satser${year !== undefined ? `?aar=${year}` : ''}`,
+  );
+
+export const getKjorebokStatus = (
+  companyId: number,
+  year?: number,
+): Promise<KjorebokStatusResponse> =>
+  request<KjorebokStatusResponse>(
+    `/api/v1/companies/${companyId}/reise/kjorebok/status${year !== undefined ? `?aar=${year}` : ''}`,
+  );
+
+export const listTravelClaims = (
+  companyId: number,
+  filters?: { claim_type?: TravelClaimType; status?: TravelClaimStatus; year?: number },
+): Promise<TravelClaimListResponse> => {
+  const params = new URLSearchParams();
+  if (filters?.claim_type) params.set('type', filters.claim_type);
+  if (filters?.status) params.set('status', filters.status);
+  if (filters?.year !== undefined) params.set('aar', String(filters.year));
+  const query = params.toString();
+  return request<TravelClaimListResponse>(
+    `/api/v1/companies/${companyId}/reise${query ? `?${query}` : ''}`,
+  );
+};
+
+export const getTravelClaim = (companyId: number, claimId: number): Promise<TravelClaim> =>
+  request<TravelClaim>(`/api/v1/companies/${companyId}/reise/${claimId}`);
+
+export const createTravelClaim = (
+  companyId: number,
+  payload: CreateTravelClaimPayload,
+): Promise<TravelClaim> => json<TravelClaim>(`/api/v1/companies/${companyId}/reise`, 'POST', payload);
+
+export const updateTravelClaim = (
+  companyId: number,
+  claimId: number,
+  payload: UpdateTravelClaimPayload,
+): Promise<TravelClaim> =>
+  json<TravelClaim>(`/api/v1/companies/${companyId}/reise/${claimId}`, 'PATCH', payload);
+
+export const deleteTravelClaim = (companyId: number, claimId: number): Promise<void> =>
+  request<void>(`/api/v1/companies/${companyId}/reise/${claimId}`, { method: 'DELETE' });
+
+export const approveTravelClaim = (companyId: number, claimId: number): Promise<TravelClaim> =>
+  json<TravelClaim>(`/api/v1/companies/${companyId}/reise/${claimId}/godkjenn`, 'POST', {});
+
+export const bookTravelClaim = (
+  companyId: number,
+  claimId: number,
+  postingDate?: string | null,
+): Promise<TravelClaimActionResponse> =>
+  json<TravelClaimActionResponse>(`/api/v1/companies/${companyId}/reise/${claimId}/bokfor`, 'POST', {
+    posting_date: postingDate ?? null,
+  });
+
+export const payoutTravelClaim = (
+  companyId: number,
+  claimId: number,
+  payload: { paid_on?: string | null; payment_method?: 'bank' | 'kontant' } = {},
+): Promise<TravelClaimActionResponse> =>
+  json<TravelClaimActionResponse>(
+    `/api/v1/companies/${companyId}/reise/${claimId}/utbetal`,
+    'POST',
+    payload,
+  );
+
+export const reverseTravelClaim = (
+  companyId: number,
+  claimId: number,
+  explanation: string,
+): Promise<TravelClaimActionResponse> =>
+  json<TravelClaimActionResponse>(
+    `/api/v1/companies/${companyId}/reise/${claimId}/reverser`,
+    'POST',
+    { explanation },
+  );
+
+export const travelClaimPdfUrl = (companyId: number, claimId: number): string =>
+  `${API_BASE_URL}/api/v1/companies/${companyId}/reise/${claimId}/pdf`;
+
+export const uploadTravelClaimReceipt = (
+  companyId: number,
+  claimId: number,
+  file: File,
+): Promise<TravelClaimAttachment> => {
+  const form = new FormData();
+  form.append('file', file);
+  return request<TravelClaimAttachment>(`/api/v1/companies/${companyId}/reise/${claimId}/vedlegg`, {
+    method: 'POST',
+    body: form,
+  });
+};
