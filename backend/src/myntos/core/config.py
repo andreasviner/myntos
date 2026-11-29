@@ -469,6 +469,15 @@ class Settings(BaseSettings):
     #                  Endpoints); the -test host answers the same path.
     #                  prod: https://idporten.api.skatteetaten.no
     skatteetaten_mva_api_base_url: str | None = None
+    # Optional dedicated overrides for Skatteetaten's Maskinporten MVA lookup APIs:
+    # mvaregisteravgiftssubjekt and mvameldinginnsendingstatus. When unset, both
+    # fall back to {skatteetaten_api_base_url}/api/mva/... paths.
+    skatteetaten_mva_register_api_base_url: str | None = None
+    skatteetaten_mva_status_api_base_url: str | None = None
+    # Payload size threshold (bytes) above which skattemelding validation uses
+    # Skatteetaten's asynchronous validation job API instead of the synchronous
+    # endpoint (default 10 MB per Skatteetaten's v2 limit).
+    skattemelding_async_threshold_bytes: int = 10 * 1024 * 1024
 
     # --- Løynd (the model that reads an uploaded bilag) ---
     # Optional in the same sense as the sign-in providers: without a key the

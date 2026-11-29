@@ -237,6 +237,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 <script>
   import {
     ApiError,
+    documentUrl,
     getOpeningState,
     listParties,
     createAccount,
@@ -247,6 +248,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     reverseOpening,
     reviewOpening,
     type Company,
+    type OpeningArchiveSource,
     type OpeningLine,
     type OpeningLineInput,
     type OpeningState,
@@ -273,6 +275,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   // Linjene slik de ble kontrollert. Det er disse som føres, ikke skjemaet
   // slik det ser ut etter at noen har trykket «Tilbake».
   let reviewed: OpeningLineInput[] = [];
+  // Kildeinformasjon fra opplastet saldobalanse CSV / SAF-T slik at saldobalansen
+  // arkiveres som PDF-bilag på IB-bilaget (bokføringsloven § 13).
+  let archiveSource: OpeningArchiveSource | undefined = undefined;
 
   function cell(text: string, numeric = false): HTMLTableCellElement {
     const td = document.createElement('td');
@@ -468,13 +473,31 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   postButton.addEventListener('click', () => {
     postButton.disabled = true;
-    postOpening(company.id, reviewed, correcting)
+    postOpening(company.id, reviewed, correcting, archiveSource)
       .then(async (posted) => {
         correcting = false;
+        archiveSource = undefined;
         rows.replaceChildren();
         show(el('#review'), false);
         await load();
-        setStatus(pageStatus, `Inngående balanse er ført som bilag ${posted.voucher_no}.`, 'ok');
+        if (posted.attachment_id != null) {
+          pageStatus.dataset.tone = 'ok';
+          pageStatus.hidden = false;
+          const pdfLink = document.createElement('a');
+          pdfLink.href = documentUrl(company.id, posted.attachment_id);
+          pdfLink.textContent = posted.attachment_filename ?? 'saldobalanse.pdf';
+          pdfLink.target = '_blank';
+          pdfLink.rel = 'noopener noreferrer';
+          pageStatus.replaceChildren(
+            document.createTextNode(
+              `Inngående balanse er ført som bilag ${posted.voucher_no}, og saldobalansen er arkivert som bilag (`,
+            ),
+            pdfLink,
+            document.createTextNode(').'),
+          );
+        } else {
+          setStatus(pageStatus, `Inngående balanse er ført som bilag ${posted.voucher_no}.`, 'ok');
+        }
       })
       .catch((error: unknown) => {
         postButton.disabled = false;
@@ -534,6 +557,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const read = await readSaft(company.id, file);
     saftFile = file;
     saftRead = read;
+    archiveSource = {
+      source_kind: 'saft',
+      source_filename: read.source_filename ?? file.name,
+      source_sha256: read.source_sha256 ?? null,
+      archive_saldobalanse: true,
+    };
     fill(read.lines);
     renderSaft(read);
     const which = read.source.balances === 'inngaende' ? 'inngående' : 'utgående';
@@ -541,7 +570,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     setStatus(
       formStatus,
       `Leste ${read.lines.length} linjer fra SAF-T-filen${read.source.software ? ` fra ${read.source.software}` : ''} ` +
-        `(${which} saldoer for ${year}). Se over linjene og kontroller.`,
+        `(${which} saldoer for ${year}). Saldobalansen arkiveres automatisk som PDF-bilag ved føring.`,
       'ok',
     );
   }
@@ -552,14 +581,21 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     setStatus(formStatus, '');
     saftFile = null;
     saftRead = null;
+    archiveSource = undefined;
     renderSaft(null);
     const reading = /\.(xml|zip)$/i.test(file.name)
       ? readSaftFile(file)
       : readSaldobalanse(company.id, file).then((review) => {
+          archiveSource = {
+            source_kind: 'saldobalanse',
+            source_filename: review.source_filename ?? file.name,
+            source_sha256: review.source_sha256 ?? null,
+            archive_saldobalanse: true,
+          };
           fill(review.lines);
           setStatus(
             formStatus,
-            `Leste ${review.lines.length} kontoer fra filen. Se over linjene, fordel 1500 og 2400 på kunder og leverandører hvis du vil, og kontroller.`,
+            `Leste ${review.lines.length} kontoer fra filen. Saldobalansen arkiveres automatisk som PDF-bilag ved føring.`,
             'ok',
           );
         });

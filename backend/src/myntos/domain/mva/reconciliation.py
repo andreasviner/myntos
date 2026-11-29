@@ -517,7 +517,12 @@ async def reconcile_term(
     findings: list[Finding] = []
 
     # --- 1. Ledger vs. Melding balance check -----------------------------------------
-    if not company.vat_registered and (utgaaende_konto != ZERO or inngaaende_konto != ZERO):
+    is_omvendt = chosen.category is Meldingskategori.OMVENDT_AVGIFTSPLIKT
+    if (
+        not company.vat_registered
+        and not is_omvendt
+        and (utgaaende_konto != ZERO or inngaaende_konto != ZERO)
+    ):
         findings.append(
             Finding(
                 kode="mva_uten_registrering",
@@ -580,7 +585,7 @@ async def reconcile_term(
         )
 
     # --- 2. Unsettled prior MVA terms & open 2740 balance ----------------------------
-    if company.vat_registered and termin.index > 1:
+    if (company.vat_registered or is_omvendt) and termin.index > 1:
         earliest = await _earliest_posting_date(db, company)
         if earliest is not None:
             closing_year = await mva_service.closing_filings(

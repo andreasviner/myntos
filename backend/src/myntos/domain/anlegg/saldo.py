@@ -187,6 +187,11 @@ class SaldoYear:
     #: True when a rest under the limit may be deducted whole (§ 14-47).
     small_rest: bool
     accounts: tuple[AccountShare, ...]
+    #: Per-asset metadata for linear and non-depreciable specifications (None for collective saldi).
+    acquired_on: date | None = None
+    disposed_on: date | None = None
+    cost: Decimal | None = None
+    useful_life_years: int | None = None
 
 
 @dataclass(frozen=True)
@@ -549,6 +554,18 @@ def _compute_year(
                 closing=closing,
                 small_rest=small,
                 accounts=shares,
+                acquired_on=state.asset.acquired_on if state.asset is not None else None,
+                disposed_on=(
+                    state.asset.disposed_on
+                    if state.asset is not None
+                    and state.asset.disposed_on is not None
+                    and state.asset.disposed_on.year == year
+                    else None
+                ),
+                cost=state.asset.cost if state.asset is not None else None,
+                useful_life_years=(
+                    state.asset.useful_life_years if state.asset is not None else None
+                ),
             )
         )
 

@@ -59,7 +59,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -81,6 +81,10 @@ from myntos.domain.ledger.chart import (
     CLOSING_JOURNAL_DESCRIPTION,
     CLOSING_JOURNAL_ID,
     CLOSING_JOURNAL_TYPE,
+    DEFERRED_TAX_ACCOUNTS_BY_NUMBER,
+    DEFERRED_TAX_ASSET_ACCOUNT,
+    DEFERRED_TAX_CHANGE_ACCOUNT,
+    DEFERRED_TAX_LIABILITY_ACCOUNT,
     DIVIDEND_DISPOSITION_ACCOUNT,
     IMPORT_JOURNAL_ID,
     TAX_JOURNAL_ID,
@@ -105,6 +109,10 @@ UNCOVERED_LOSS = "2080"  # Udekket tap (balance)
 PRIVATE_ACCOUNT = "2060"  # Privatkonto
 TAX_PAYABLE = "2500"  # Betalbar skatt, ikke fastsatt
 TAX_COST = "8300"  # Betalbar skatt
+DEFERRED_TAX_ASSET = DEFERRED_TAX_ASSET_ACCOUNT  # 1070 Utsatt skattefordel
+DEFERRED_TAX_LIABILITY = DEFERRED_TAX_LIABILITY_ACCOUNT  # 2120 Utsatt skatt
+DEFERRED_TAX_CHANGE = DEFERRED_TAX_CHANGE_ACCOUNT  # 8320 Endring i utsatt skatt
+CORPORATE_TAX_RATE = Decimal("0.22")
 ENK_RESULT = "8800"  # Årsresultat overført egenkapital
 AS_TRANSFER = "8960"  # Overføringer annen egenkapital
 AS_UNCOVERED = "8990"  # Udekket tap (disposition)
@@ -112,7 +120,7 @@ AS_UNCOVERED = "8990"  # Udekket tap (disposition)
 # Accounts the closing itself posts to on the P&L side. Kept out of the
 # result it computes, so a reopened year (closing plus reversal, netting to
 # zero) and a year never closed read the same.
-CLOSING_ACCOUNTS = frozenset({TAX_COST, ENK_RESULT, AS_TRANSFER, AS_UNCOVERED})
+CLOSING_ACCOUNTS = frozenset({TAX_COST, DEFERRED_TAX_CHANGE, ENK_RESULT, AS_TRANSFER, AS_UNCOVERED})
 
 TAX_VOUCHER_TYPE = "skattekostnad"
 DISPOSITION_VOUCHER_TYPE = "arsavslutning"
@@ -141,6 +149,11 @@ class ClosingPlan:
     tax_lines: list[PlannedLine]
     disposition_lines: list[PlannedLine]
     findings: list[Finding] = field(default_factory=list)
+    deferred_tax: Decimal = ZERO
+    deferred_tax_liability: Decimal = ZERO
+    deferred_tax_asset: Decimal = ZERO
+    temporary_differences: Decimal | None = None
+    recognize_deferred_tax_asset: bool = False
 
     @property
     def closable(self) -> bool:
@@ -336,7 +349,14 @@ async def _final_year_findings(
 
 
 async def plan_closing(
-    db: AsyncSession, *, company: Company, year: int, today: date, tax: Decimal = ZERO
+    db: AsyncSession,
+    *,
+    company: Company,
+    year: int,
+    today: date,
+    tax: Decimal = ZERO,
+    temporary_differences: Decimal | None = None,
+    recognize_deferred_tax_asset: bool = False,
 ) -> ClosingPlan:
     """Everything the review step shows, and everything :func:`close_year` will post."""
     financial_year = await _financial_year(db, company, year)
@@ -401,6 +421,23 @@ async def plan_closing(
             )
         )
         tax = ZERO
+    if temporary_differences is not None:
+        if temporary_differences != temporary_differences.quantize(_CENT):
+            findings.append(
+                feil(
+                    "ugyldig_utsatt_skatt",
+                    "Midlertidige forskjeller har brøkdeler av et øre.",
+                )
+            )
+            temporary_differences = None
+        elif form == "ENK":
+            findings.append(
+                feil(
+                    "utsatt_skatt_for_enk",
+                    "Et enkeltpersonforetak fører ikke utsatt skatt i foretakets regnskap.",
+                )
+            )
+            temporary_differences = None
 
     this_year = await _net_by_account(db, company, year=year)
     # A year brought over from the previous program (myntos.saft.move) was
@@ -433,7 +470,7 @@ async def plan_closing(
             booked = imported.get(number, ZERO)
             settled = tax_settlements.get(number, ZERO) if number == TAX_COST else ZERO
             already += net - booked - settled
-            if number == TAX_COST:
+            if number in {TAX_COST, DEFERRED_TAX_CHANGE}:
                 imported_tax += booked
                 settlement_tax += settled
             else:
@@ -476,40 +513,144 @@ async def plan_closing(
             )
         )
     result_before_tax = revenue - costs
-    # What is left to dispose: after the tax stated here, prior-year tax
-    # settlement adjustments on 8300, anything the old program booked, and any
-    # AS dividend already provisioned on 8920 for the year.
-    result = (
-        result_before_tax
-        - tax
-        - imported_tax
-        - settlement_tax
-        - imported_disposed
-        - dividend_disposed
-    )
 
     cumulative = await _net_by_account(db, company, up_to=year)
     free_equity = -cumulative.get(SHARE_EQUITY, ZERO)
     uncovered = cumulative.get(UNCOVERED_LOSS, ZERO)
     private = cumulative.get(PRIVATE_ACCOUNT, ZERO)
+    prior_deferred_liability = -cumulative.get(DEFERRED_TAX_LIABILITY, ZERO)
+    prior_deferred_asset = cumulative.get(DEFERRED_TAX_ASSET, ZERO)
 
+    deferred_tax_expense = ZERO
+    target_deferred_liability = prior_deferred_liability
+    target_deferred_asset = prior_deferred_asset
     tax_lines: list[PlannedLine] = []
     disposition: list[PlannedLine] = []
+
     if form == "AS":
         if tax > ZERO:
-            tax_lines = [
-                PlannedLine(TAX_COST, f"Betalbar skatt {year}", debit=tax),
-                PlannedLine(TAX_PAYABLE, f"Betalbar skatt {year}", credit=tax),
-            ]
-        elif result_before_tax > ZERO and imported_tax == ZERO:
+            tax_lines.extend(
+                [
+                    PlannedLine(TAX_COST, f"Betalbar skatt {year}", debit=tax),
+                    PlannedLine(TAX_PAYABLE, f"Betalbar skatt {year}", credit=tax),
+                ]
+            )
+        elif result_before_tax > ZERO and imported_tax == ZERO and temporary_differences is None:
             findings.append(
                 merknad(
                     "ingen_skattekostnad",
                     "Det er ikke ført noen skattekostnad. Et aksjeselskap med overskudd skal "
-                    "normalt kostnadsføre betalbar skatt før resultatet disponeres. Myntos "
-                    "beregner ikke skatten, og heller ikke utsatt skatt.",
+                    "normalt kostnadsføre betalbar skatt (og eventuelt utsatt skatt) før "
+                    "resultatet disponeres.",
                 )
             )
+
+        if temporary_differences is not None:
+            if temporary_differences > ZERO:
+                target_deferred_liability = (temporary_differences * CORPORATE_TAX_RATE).quantize(
+                    _CENT, rounding=ROUND_HALF_UP
+                )
+                target_deferred_asset = ZERO
+            elif temporary_differences < ZERO:
+                target_deferred_liability = ZERO
+                computed_asset = ((-temporary_differences) * CORPORATE_TAX_RATE).quantize(
+                    _CENT, rounding=ROUND_HALF_UP
+                )
+                if recognize_deferred_tax_asset:
+                    target_deferred_asset = computed_asset
+                else:
+                    target_deferred_asset = ZERO
+                    findings.append(
+                        merknad(
+                            "utsatt_skattefordel_ikke_balansefort",
+                            f"Negative midlertidige forskjeller gir en beregnet utsatt "
+                            f"skattefordel på {_kr(computed_asset)} kr (22 %). Etter NRS 8 kan "
+                            "små foretak la være å balanseføre utsatt skattefordel, så konto "
+                            "1070 settes til 0,00 kr.",
+                        )
+                    )
+            else:
+                target_deferred_liability = ZERO
+                target_deferred_asset = ZERO
+
+            delta_liability = target_deferred_liability - prior_deferred_liability
+            delta_asset = target_deferred_asset - prior_deferred_asset
+            deferred_tax_expense = delta_liability - delta_asset
+
+            if delta_liability > ZERO:
+                tax_lines.extend(
+                    [
+                        PlannedLine(
+                            DEFERRED_TAX_CHANGE,
+                            f"Endring i utsatt skatt {year}",
+                            debit=delta_liability,
+                        ),
+                        PlannedLine(
+                            DEFERRED_TAX_LIABILITY,
+                            f"Utsatt skatt {year}",
+                            credit=delta_liability,
+                        ),
+                    ]
+                )
+            elif delta_liability < ZERO:
+                tax_lines.extend(
+                    [
+                        PlannedLine(
+                            DEFERRED_TAX_LIABILITY,
+                            f"Reduksjon i utsatt skatt {year}",
+                            debit=-delta_liability,
+                        ),
+                        PlannedLine(
+                            DEFERRED_TAX_CHANGE,
+                            f"Endring i utsatt skatt {year}",
+                            credit=-delta_liability,
+                        ),
+                    ]
+                )
+
+            if delta_asset > ZERO:
+                tax_lines.extend(
+                    [
+                        PlannedLine(
+                            DEFERRED_TAX_ASSET,
+                            f"Utsatt skattefordel {year}",
+                            debit=delta_asset,
+                        ),
+                        PlannedLine(
+                            DEFERRED_TAX_CHANGE,
+                            f"Endring i utsatt skattefordel {year}",
+                            credit=delta_asset,
+                        ),
+                    ]
+                )
+            elif delta_asset < ZERO:
+                tax_lines.extend(
+                    [
+                        PlannedLine(
+                            DEFERRED_TAX_CHANGE,
+                            f"Endring i utsatt skattefordel {year}",
+                            debit=-delta_asset,
+                        ),
+                        PlannedLine(
+                            DEFERRED_TAX_ASSET,
+                            f"Reduksjon i utsatt skattefordel {year}",
+                            credit=-delta_asset,
+                        ),
+                    ]
+                )
+
+        # What is left to dispose: after payable tax, deferred tax change,
+        # prior-year tax settlement adjustments on 8300, anything the old
+        # program booked, and any AS dividend already provisioned on 8920.
+        result = (
+            result_before_tax
+            - tax
+            - deferred_tax_expense
+            - imported_tax
+            - settlement_tax
+            - imported_disposed
+            - dividend_disposed
+        )
         disposition = _as_disposition(result, free_equity, uncovered)
         if private != ZERO:
             findings.append(
@@ -521,8 +662,17 @@ async def plan_closing(
                     "urørt ved avslutningen.",
                 )
             )
-    elif form == "ENK":
-        disposition = _enk_disposition(result, private)
+    else:
+        result = (
+            result_before_tax
+            - tax
+            - imported_tax
+            - settlement_tax
+            - imported_disposed
+            - dividend_disposed
+        )
+        if form == "ENK":
+            disposition = _enk_disposition(result, private)
 
     unsettled = await _unsettled_terms(db, company, year)
     if unsettled:
@@ -573,11 +723,16 @@ async def plan_closing(
         revenue=revenue,
         costs=costs,
         result_before_tax=result_before_tax,
-        tax=tax + imported_tax + settlement_tax,
+        tax=tax + deferred_tax_expense + imported_tax + settlement_tax,
         result=result,
         tax_lines=tax_lines,
         disposition_lines=disposition,
         findings=findings,
+        deferred_tax=deferred_tax_expense,
+        deferred_tax_liability=target_deferred_liability,
+        deferred_tax_asset=target_deferred_asset,
+        temporary_differences=temporary_differences,
+        recognize_deferred_tax_asset=recognize_deferred_tax_asset,
     )
 
 
@@ -614,7 +769,16 @@ async def _post_lines(
     created_by_user_id: int | None,
 ) -> Transaction:
     accounts = await ledger_service._accounts_by_number(db, company)
-    missing = sorted({line.account_number for line in lines} - set(accounts))
+    needed = {line.account_number for line in lines}
+    on_demand = sorted((needed - set(accounts)) & set(DEFERRED_TAX_ACCOUNTS_BY_NUMBER))
+    if on_demand:
+        from myntos.domain.ledger import kontoplan
+
+        for account_no in on_demand:
+            accounts[account_no] = await kontoplan.ensure_seeded_account(
+                db, company=company, number=account_no
+            )
+    missing = sorted(needed - set(accounts))
     if missing:
         raise ChartIncompleteError(
             "kontoplanen mangler " + ", ".join(missing) + ", som årsavslutningen fører på"
@@ -657,6 +821,8 @@ async def close_year(
     year: int,
     today: date,
     tax: Decimal = ZERO,
+    temporary_differences: Decimal | None = None,
+    recognize_deferred_tax_asset: bool = False,
     created_by_user_id: int | None = None,
 ) -> tuple[ClosingPlan, list[Transaction]]:
     """Post the plan, lock the year, log it, and open the next one.
@@ -665,7 +831,15 @@ async def close_year(
     what is posted is what the rules say on the moment of posting, not what a
     page showed a minute ago.
     """
-    plan = await plan_closing(db, company=company, year=year, today=today, tax=tax)
+    plan = await plan_closing(
+        db,
+        company=company,
+        year=year,
+        today=today,
+        tax=tax,
+        temporary_differences=temporary_differences,
+        recognize_deferred_tax_asset=recognize_deferred_tax_asset,
+    )
     problems = blocking(plan.findings)
     if problems:
         raise YearNotClosableError(
@@ -709,6 +883,7 @@ async def close_year(
             user_id=created_by_user_id,
             result=plan.result,
             tax=plan.tax,
+            deferred_tax=plan.deferred_tax if plan.temporary_differences is not None else None,
         )
     )
     await db.flush()

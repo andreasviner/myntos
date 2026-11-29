@@ -47,6 +47,7 @@ from myntos.domain.ledger.vatstatus import registered_on
 from myntos.domain.lonn.models import Employee, Employment, PayrollRun, PayrollRunStatus
 from myntos.domain.mva import naering as naering_module
 from myntos.domain.mva import service as mva_service
+from myntos.domain.mva.codes import Meldingskategori
 from myntos.domain.mva.models import FilingStatus, MvaFiling, MvaSecondNaering
 from myntos.domain.mva.periods import PeriodType, UnknownPeriodError, parse_period_type
 from myntos.integrations.altinn import systemregister
@@ -528,7 +529,12 @@ async def for_companies(
 
     years = list(range((today - WINDOW).year - 1, (today + WINDOW).year + 1))
 
-    vat_ids = [company.id for company in companies if company.vat_registered]
+    vat_ids = [
+        company.id
+        for company in companies
+        if company.vat_registered
+        or naering_module.main_category(company) is Meldingskategori.OMVENDT_AVGIFTSPLIKT
+    ]
     second_by_company: dict[int, MvaSecondNaering] = {}
     mva_filings_by_company: dict[int, list[MvaFiling]] = {}
     if vat_ids:
@@ -651,7 +657,10 @@ async def for_companies(
     for company in companies:
         snapshot = snapshots.get(company.id)
         found: list[Frist] = []
-        if company.vat_registered:
+        if (
+            company.vat_registered
+            or naering_module.main_category(company) is Meldingskategori.OMVENDT_AVGIFTSPLIKT
+        ):
             setup = _naeringer_without_accounts(company, second_by_company.get(company.id))
             found.extend(
                 _mva_from_loaded(
@@ -777,7 +786,10 @@ def _mva_from_loaded(
             for termin in naering.terminer(year):
                 # Registered by the term's last day: the term registration
                 # starts in is the first melding, with the days before it in.
-                if not registered_on(company, termin.end):
+                # ``omvendtAvgiftsplikt`` applies to companies NOT registered in
+                # Merverdiavgiftsregisteret, so it skips the registration gate.
+                is_omvendt = naering.category is Meldingskategori.OMVENDT_AVGIFTSPLIKT
+                if not is_omvendt and not registered_on(company, termin.end):
                     continue
                 if company.wound_up_on is not None and termin.start > company.wound_up_on:
                     continue

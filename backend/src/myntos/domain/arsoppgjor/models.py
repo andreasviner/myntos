@@ -57,3 +57,4 @@ class FinancialYearEvent(Base):
     # on its own after a reopening has reversed the vouchers that carried them.
     result: Mapped[Decimal | None] = mapped_column(MONEY)
     tax: Mapped[Decimal | None] = mapped_column(MONEY)
+    deferred_tax: Mapped[Decimal | None] = mapped_column(MONEY)

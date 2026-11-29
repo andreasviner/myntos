@@ -60,17 +60,24 @@ from myntos.domain.ledger.models import (
     Transaction,
     TransactionLine,
 )
+from myntos.domain.verdipapirer import service as verdipapirer_service
+from myntos.domain.verdipapirer.models import FormueValuation
+from myntos.domain.verdipapirer.service import FritaksmetodenSummary
 from myntos.saft import service as saft_service
 from myntos.skattemelding import codes, personlig, schema, upersonlig, xmlwriter
 from myntos.skattemelding.envelope import FetchedMelding, Innsendingstype, Validering
 from myntos.skattemelding.errors import (
+    SkattemeldingAttachmentNotFoundError,
     SkattemeldingFilingNotFoundError,
+    SkattemeldingValidationJobNotFoundError,
     SkattemeldingYearNotSupportedError,
 )
 from myntos.skattemelding.models import (
+    SkattemeldingAttachment,
     SkattemeldingFiling,
     SkattemeldingFilingDocument,
     SkattemeldingStatus,
+    SkattemeldingValidationJob,
 )
 from myntos.skattemelding.naeringsspesifikasjon import (
     ZERO,
@@ -361,6 +368,13 @@ async def grunnlag(
                         deduction=tk.fradragsfoering,
                         closing=tk.utgaaende_saldo,
                     )
+    fritaksmetoden_summary: FritaksmetodenSummary | None = None
+    if not is_enk(company):
+        securities = await verdipapirer_service.list_securities(db, company=company)
+        if securities:
+            fritaksmetoden_summary = verdipapirer_service.summarize_fritaksmetoden(
+                securities, year=year
+            )
     return Grunnlag(
         year=year,
         start=financial_year.start_date,
@@ -376,6 +390,7 @@ async def grunnlag(
         farm_count_totals=farm_count_totals,
         jordbrukskonto=jordbrukskonto_spec,
         toemmerkonto=toemmerkonto_spec,
+        fritaksmetoden=fritaksmetoden_summary,
     )
 
 
@@ -396,6 +411,8 @@ class Prepared:
     antall_maaneder_forslag: int | None = None
     andel_innehaver_forslag: Decimal | None = None
     farm_tax_card: skattekort.FarmTaxCardState | None = None
+    formue_valuations: tuple[FormueValuation, ...] = ()
+    fritaksmetoden: FritaksmetodenSummary | None = None
 
     @property
     def blocked(self) -> bool:
@@ -415,6 +432,10 @@ async def prepare(
     found = await auditor(db, company, answer=auditor_answer)
     raw = await grunnlag(db, company=company, year=year, user=user, found=found)
     nsp = build(raw)
+    valuations = await verdipapirer_service.list_formue_valuations(
+        db, company=company, tax_year=year
+    )
+    formue_entries = verdipapirer_service.to_formue_entries(valuations)
     if nsp.is_enk:
         naeringstype_forslag = personlig.suggest_naeringstype(
             industry_code=found.industry_code, landbruk_enabled=landbruk.is_enabled(company)
@@ -454,7 +475,7 @@ async def prepare(
             antall_maaneder=antall_maaneder_forslag,
             andel_innehaver=andel_innehaver_forslag,
         )
-        formue_values, formue_findings = personlig.formue(nsp)
+        formue_values, formue_findings = personlig.formue(nsp, valuations=formue_entries)
         pi, pi_findings = personlig.compute_personinntekt(
             nsp, accounts=raw.accounts, answers=effective
         )
@@ -471,14 +492,18 @@ async def prepare(
             antall_maaneder_forslag=antall_maaneder_forslag,
             andel_innehaver_forslag=andel_innehaver_forslag,
             farm_tax_card=farm_card,
+            formue_valuations=tuple(valuations),
+            fritaksmetoden=raw.fritaksmetoden,
         )
-    formue_values, formue_findings = upersonlig.formue(nsp)
+    formue_values, formue_findings = upersonlig.formue(nsp, valuations=formue_entries)
     return Prepared(
         nsp=nsp,
         auditor=found,
         findings=(*nsp.findings, *_auditor_findings(found), *formue_findings),
         formue=formue_values,
         accounts=raw.accounts,
+        formue_valuations=tuple(valuations),
+        fritaksmetoden=raw.fritaksmetoden,
     )
 
 
@@ -691,3 +716,176 @@ async def record_document(
     filing.documents.append(stored)
     await db.flush()
     return stored
+
+
+# --- User PDF attachments (skattemelding-vedlegg) ---------------------------------
+
+
+async def list_attachments(
+    db: AsyncSession, *, company: Company, year: int
+) -> list[SkattemeldingAttachment]:
+    return list(
+        await db.scalars(
+            select(SkattemeldingAttachment)
+            .where(
+                SkattemeldingAttachment.company_id == company.id,
+                SkattemeldingAttachment.year == year,
+            )
+            .order_by(SkattemeldingAttachment.id)
+        )
+    )
+
+
+async def get_attachment(
+    db: AsyncSession, *, company: Company, year: int, attachment_id: int
+) -> SkattemeldingAttachment:
+    row = await db.scalar(
+        select(SkattemeldingAttachment).where(
+            SkattemeldingAttachment.id == attachment_id,
+            SkattemeldingAttachment.company_id == company.id,
+            SkattemeldingAttachment.year == year,
+        )
+    )
+    if row is None:
+        raise SkattemeldingAttachmentNotFoundError("finner ikke vedlegget til skattemeldingen")
+    return row
+
+
+async def create_attachment(
+    db: AsyncSession,
+    *,
+    company: Company,
+    year: int,
+    filename: str,
+    content_type: str,
+    content: bytes,
+    storage_key: str,
+    user_id: int | None,
+    bilag_attachment_id: int | None = None,
+) -> SkattemeldingAttachment:
+    row = SkattemeldingAttachment(
+        company_id=company.id,
+        year=year,
+        bilag_attachment_id=bilag_attachment_id,
+        filename=filename[:255],
+        content_type=content_type[:128],
+        byte_size=len(content),
+        sha256=hashlib.sha256(content).hexdigest(),
+        storage_key=storage_key,
+        created_by_user_id=user_id,
+    )
+    db.add(row)
+    await db.flush()
+    return row
+
+
+async def delete_attachment(
+    db: AsyncSession, *, company: Company, year: int, attachment_id: int
+) -> SkattemeldingAttachment:
+    row = await get_attachment(db, company=company, year=year, attachment_id=attachment_id)
+    await db.delete(row)
+    await db.flush()
+    return row
+
+
+# --- Asynchronous validation jobs (>10 MB) ----------------------------------------
+
+
+async def create_validation_job(
+    db: AsyncSession,
+    *,
+    company: Company,
+    prepared: Prepared,
+    melding: FetchedMelding,
+    partsnummer: int,
+    answers: upersonlig.Answers | personlig.EnkAnswers,
+    nsp_xml: bytes,
+    request_xml: bytes,
+    job_id: str,
+    status_value: str,
+    user_id: int | None,
+    forhaandsfastsetting: bool = False,
+) -> SkattemeldingValidationJob:
+    nsp = prepared.nsp
+    stored_answers = (
+        enk_answers_json(answers)
+        if isinstance(answers, personlig.EnkAnswers)
+        else answers_json(answers, forhaandsfastsetting=forhaandsfastsetting)
+    )
+    job = SkattemeldingValidationJob(
+        company_id=company.id,
+        year=nsp.year,
+        job_id=job_id[:128],
+        status=status_value[:32],
+        melding_id=melding.id[:64],
+        partsnummer=partsnummer,
+        request_xml=request_xml.decode("utf-8"),
+        content_hash=content_hash(nsp_xml),
+        answers=stored_answers,
+        has_auditor=bool(prepared.auditor.has_auditor),
+        forhaandsfastsetting=forhaandsfastsetting,
+        aarsresultat=nsp.result,
+        skattemessig_resultat=nsp.taxable_result,
+        findings=[
+            {"severity": f.severity.value, "code": f.code, "message": f.message}
+            for f in prepared.findings
+        ],
+        created_by_user_id=user_id,
+    )
+    db.add(job)
+    await db.flush()
+    return job
+
+
+async def get_validation_job(
+    db: AsyncSession, *, company: Company, year: int, job_id: str
+) -> SkattemeldingValidationJob:
+    job = await db.scalar(
+        select(SkattemeldingValidationJob).where(
+            SkattemeldingValidationJob.company_id == company.id,
+            SkattemeldingValidationJob.year == year,
+            SkattemeldingValidationJob.job_id == job_id,
+        )
+    )
+    if job is None:
+        raise SkattemeldingValidationJobNotFoundError("finner ikke den asynkrone valideringsjobben")
+    return job
+
+
+async def record_validation_from_job(
+    db: AsyncSession,
+    *,
+    job: SkattemeldingValidationJob,
+    validation_xml: bytes,
+    result: Validering,
+) -> SkattemeldingFiling:
+    filing = SkattemeldingFiling(
+        company_id=job.company_id,
+        year=job.year,
+        status=(
+            SkattemeldingStatus.VALIDERT if result.accepted else SkattemeldingStatus.AVVIST
+        ).value,
+        melding_id=job.melding_id,
+        partsnummer=job.partsnummer,
+        request_xml=job.request_xml,
+        content_hash=job.content_hash,
+        answers=job.answers,
+        has_auditor=job.has_auditor,
+        aarsresultat=job.aarsresultat,
+        skattemessig_resultat=job.skattemessig_resultat,
+        beregnet_skatt=result.computed_tax,
+        findings=job.findings,
+        validation_status=result.result[:64],
+        validation_xml=validation_xml.decode("utf-8", errors="replace"),
+        validated_at=utc_now(),
+        created_by_user_id=job.created_by_user_id,
+        documents=[],
+    )
+    db.add(filing)
+    await db.flush()
+    job.filing_id = filing.id
+    job.status = "completed"
+    job.error = None
+    job.updated_at = utc_now()
+    await db.flush()
+    return filing

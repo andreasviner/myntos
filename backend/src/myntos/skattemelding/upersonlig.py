@@ -43,10 +43,12 @@ A section the utkast already has is kept as Skatteetaten wrote it
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
 
 from myntos.domain.arsoppgjor.findings import Finding, merknad
+from myntos.domain.verdipapirer.service import FormueEntry
 from myntos.skattemelding import codes, schema, xmlwriter
 from myntos.skattemelding.envelope import FetchedMelding
 from myntos.skattemelding.naeringsspesifikasjon import Naeringsspesifikasjon
@@ -92,8 +94,18 @@ def _kroner(value: Decimal) -> int:
     return int(value.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
 
 
-def formue(nsp: Naeringsspesifikasjon) -> tuple[Formue, list[Finding]]:
-    """The formue the balance gives, and what was left out of it."""
+def formue(
+    nsp: Naeringsspesifikasjon,
+    *,
+    valuations: Sequence[FormueEntry] = (),
+) -> tuple[Formue, list[Finding]]:
+    """The formue the balance gives, plus registered tax formue values for real estate and shares.
+
+    Real estate (1105..1180) and shares/funds (1350, 1800, 1810) are never taken
+    at accounting book value. When the company has registered tax formue
+    valuations for the year (``FormueValuation``), those tax values are included
+    in ``formueOgGjeld`` instead of omitting the assets.
+    """
     posts = codes.posts(nsp.year)
     with_discount = without_discount = debt = ZERO
     left_out: dict[str, list[str]] = {"eiendom": [], "aksjer": []}
@@ -119,32 +131,69 @@ def formue(nsp: Naeringsspesifikasjon) -> tuple[Formue, list[Finding]]:
             with_discount += post.natural
         else:
             without_discount += post.natural
+
+    eiendom_vals = [v for v in valuations if v.asset_kind == "eiendom"]
+    verdipapir_vals = [v for v in valuations if v.asset_kind == "verdipapir"]
+    annet_vals = [v for v in valuations if v.asset_kind == "annet"]
+
     findings: list[Finding] = []
-    if left_out["eiendom"]:
+    if eiendom_vals:
+        eiendom_total = sum((v.formue_value for v in eiendom_vals), ZERO)
+        with_discount += eiendom_total
+        findings.append(
+            merknad(
+                "formue_eiendom_fra_register",
+                f"Registrert skattemessig formuesverdi for fast eiendom ({_kroner(eiendom_total)}"
+                " kr før verdsettingsrabatt) er tatt med i formuen i stedet for bokført verdi.",
+            )
+        )
+    elif left_out["eiendom"]:
         findings.append(
             merknad(
                 "formue_eiendom_utelatt",
                 "Fast eiendom er ikke med i formuen Myntos sender ("
                 + ", ".join(left_out["eiendom"])
                 + "). Formuesverdien settes etter Skatteetatens egne regler, ikke etter "
-                "regnskapsverdien. Legg eiendommen til under «Faste eiendommer» på "
-                "skatteetaten.no etter innsendingen.",
+                "regnskapsverdien. Registrer formuesverdien under Verdipapirer og formue, "
+                "eller legg eiendommen til under «Faste eiendommer» på skatteetaten.no.",
             )
         )
-    if left_out["aksjer"]:
+    if verdipapir_vals:
+        verdipapir_total = sum((v.formue_value for v in verdipapir_vals), ZERO)
+        with_discount += verdipapir_total
+        findings.append(
+            merknad(
+                "formue_aksjer_fra_register",
+                f"Registrert skattemessig formuesverdi for aksjer og verdipapirer "
+                f"({_kroner(verdipapir_total)} kr før verdsettingsrabatt) er tatt med i "
+                "formuen i stedet for bokført verdi.",
+            )
+        )
+    elif left_out["aksjer"]:
         findings.append(
             merknad(
                 "formue_aksjer_utelatt",
                 "Aksjer og fondsandeler er ikke med i formuen Myntos sender ("
                 + ", ".join(left_out["aksjer"])
                 + "). Verdien for formue er selskapets formuesverdi eller kursen, ikke "
-                "kostprisen. Legg dem til på skatteetaten.no etter innsendingen.",
+                "kostprisen. Registrer formuesverdien under Verdipapirer og formue, eller "
+                "legg dem til på skatteetaten.no etter innsendingen.",
+            )
+        )
+    if annet_vals:
+        annet_total = sum((v.formue_value for v in annet_vals), ZERO)
+        without_discount += annet_total
+        findings.append(
+            merknad(
+                "formue_annet_fra_register",
+                f"Registrert skattemessig formuesverdi for andre eiendeler ({_kroner(annet_total)}"
+                " kr) er tatt med i formuen uten verdsettingsrabatt.",
             )
         )
     findings.append(
         merknad(
             "formue_fra_regnskapet",
-            "Formuen i skattemeldingen er satt til verdiene i balansen. For driftsmidler "
+            "Øvrig formue i skattemeldingen er satt til verdiene i balansen. For driftsmidler "
             "følger regnskapet i Myntos skatteverdiene, og for bank, fordringer og varer er "
             "det normalt det samme. Er en verdi en annen for skatt, rett den på "
             "skatteetaten.no etter innsendingen.",
@@ -154,10 +203,13 @@ def formue(nsp: Naeringsspesifikasjon) -> tuple[Formue, list[Finding]]:
 
 
 def additions(
-    nsp: Naeringsspesifikasjon, answers: Answers
+    nsp: Naeringsspesifikasjon,
+    answers: Answers,
+    *,
+    valuations: Sequence[FormueEntry] = (),
 ) -> tuple[dict[str, object], list[Finding]]:
     """The sections Myntos adds to the utkast, and what the review should say about them."""
-    values, findings = formue(nsp)
+    values, findings = formue(nsp, valuations=valuations)
     objects = [
         {
             "id": kind,
@@ -196,10 +248,14 @@ def additions(
 
 
 def complete(
-    melding: FetchedMelding, nsp: Naeringsspesifikasjon, answers: Answers
+    melding: FetchedMelding,
+    nsp: Naeringsspesifikasjon,
+    answers: Answers,
+    *,
+    valuations: Sequence[FormueEntry] = (),
 ) -> tuple[bytes, list[Finding]]:
     """The utkast with Myntos's sections added, and the review's notes about them."""
-    sections, findings = additions(nsp, answers)
+    sections, findings = additions(nsp, answers, valuations=valuations)
     content, added = xmlwriter.merge(
         schema.skattemelding_upersonlig(nsp.year), melding.content, sections
     )

@@ -42,6 +42,7 @@ _LIMITS: dict[str, int] = {
     "VoucherType": 70,  # SAFmiddle2textType
     "AnalysisType": 9,  # SAFcodeType
     "AnalysisID": 35,  # SAFmiddle1textType
+    "OwnerID": 35,  # SAFmiddle1textType
 }
 
 # The two standard codes whose TaxInformation legitimately sits on the VAT
@@ -146,6 +147,18 @@ def check(audit: AuditFile) -> list[Finding]:
             feil(
                 "for_lang_dimensjon",
                 f"Dimensjonen {value.analysis_type}/{value.analysis_id} er for lang for SAF-T.",
+            )
+
+    for owner in audit.owners:
+        if _too_long("OwnerID", owner.owner_id):
+            feil(
+                "for_lang_eierid",
+                f"Eier-ID {owner.owner_id} er lengre enn 35 tegn.",
+            )
+        if owner.account_id is not None and owner.account_id not in account_ids:
+            feil(
+                "ukjent_eierkonto",
+                f"Eier {owner.name} peker til konto {owner.account_id}, som ikke er i kontoplanen.",
             )
 
     # --- Entries ---------------------------------------------------------------

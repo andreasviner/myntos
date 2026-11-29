@@ -65,7 +65,10 @@ from myntos.api.deps import (
 )
 from myntos.api.files import file_response
 from myntos.api.v1.skatt import government_login_for
+from myntos.auth.maskinporten.client import MaskinportenError, get_token_provider
 from myntos.core.clock import utc_now
+from myntos.core.config import get_settings
+from myntos.domain.altinn import service as systemuser_service
 from myntos.domain.identity import service as identity_service
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.identity.models import User
@@ -93,6 +96,7 @@ from myntos.domain.mva.periods import PeriodType, Termin
 from myntos.integrations.altinn.instances import AltinnInstanceError, InstanceRef
 from myntos.integrations.altinn.tokens import AltinnError, exchange_id_porten_token
 from myntos.integrations.skatteetaten import mva as mva_integration
+from myntos.integrations.skatteetaten import mva_lookup
 
 router = APIRouter(tags=["mva"])
 logger = logging.getLogger(__name__)
@@ -564,13 +568,21 @@ def _proposal_response(proposal: elsewhere.Proposal | None) -> ProposalResponse 
     )
 
 
-def _is_overdue(company: Company, deadline: date, closed: bool, today: date) -> bool:
+def _is_overdue(
+    company: Company,
+    deadline: date,
+    closed: bool,
+    today: date,
+    *,
+    category: Meldingskategori = Meldingskategori.ALMINNELIG,
+) -> bool:
     """Past the deadline with nothing filed: what the page marks «Over fristen».
 
     A term recorded as filed from another program is not overdue, which is
     half the reason the statement exists.
     """
-    return company.vat_registered and not closed and deadline < today
+    active = company.vat_registered or category is Meldingskategori.OMVENDT_AVGIFTSPLIKT
+    return active and not closed and deadline < today
 
 
 _NaeringQuery = Annotated[
@@ -578,15 +590,20 @@ _NaeringQuery = Annotated[
     Query(
         max_length=32,
         description=(
-            "Which melding, by its category (``alminnelig`` or ``primaernaering``), for a "
-            "company that files two. Left out, the main melding."
+            "Which melding, by its category (``alminnelig``, ``primaernaering`` or "
+            "``omvendtAvgiftsplikt``). Left out, the main melding."
         ),
     ),
 ]
 
 
 def _blockers(
-    company: Company, termin: Termin, melding: Melding | None, *, filed_elsewhere: bool = False
+    company: Company,
+    termin: Termin,
+    melding: Melding | None,
+    *,
+    category: Meldingskategori = Meldingskategori.ALMINNELIG,
+    filed_elsewhere: bool = False,
 ) -> list[BlockerResponse]:
     """What stands between this period and a filing, as the backend sees it.
 
@@ -605,13 +622,14 @@ def _blockers(
                 ),
             )
         )
-    if not company.vat_registered:
+    if not company.vat_registered and category is not Meldingskategori.OMVENDT_AVGIFTSPLIKT:
         blockers.append(
             BlockerResponse(
                 code="not_vat_registered",
                 message=(
                     "Selskapet er ikke merket som registrert i Merverdiavgiftsregisteret. "
-                    "Et selskap som ikke er registrert, sender ikke mva-melding."
+                    "Et selskap som ikke er registrert, sender ikke ordinær mva-melding "
+                    "(velg omvendt avgiftsplikt for kjøp av fjernleverbare tjenester fra utlandet)."
                 ),
             )
         )
@@ -629,17 +647,24 @@ def _blockers(
         blockers.append(
             BlockerResponse(
                 code="not_buildable",
-                message="Regnskapet har en mva-kode som ikke kan rapporteres ennå.",
+                message=(
+                    "Regnskapet har en mva-kode som ikke kan rapporteres i denne meldingstypen."
+                ),
             )
         )
     return blockers
 
 
-def _require_fileable(company: Company, termin: Termin) -> None:
-    if not company.vat_registered:
+def _require_fileable(
+    company: Company,
+    termin: Termin,
+    *,
+    category: Meldingskategori = Meldingskategori.ALMINNELIG,
+) -> None:
+    if not company.vat_registered and category is not Meldingskategori.OMVENDT_AVGIFTSPLIKT:
         raise NotVatRegisteredError(
             "selskapet er ikke registrert i Merverdiavgiftsregisteret, så det sendes ingen "
-            "mva-melding"
+            "ordinær mva-melding"
         )
     if not service.is_past(termin, _today()):
         raise PeriodNotOverError(
@@ -810,7 +835,9 @@ async def overview(
                 end=summary.termin.end,
                 deadline=summary.deadline,
                 is_over=service.is_past(summary.termin, today),
-                is_overdue=_is_overdue(company, summary.deadline, summary.closed, today),
+                is_overdue=_is_overdue(
+                    company, summary.deadline, summary.closed, today, category=chosen.category
+                ),
                 fastsatt_merverdiavgift=fastsatt,
                 line_count=len(summary.melding.lines),
                 status=latest.status if latest is not None else None,
@@ -847,6 +874,19 @@ class SettingsPayload(BaseModel):
     category: str | None = Field(default=None, max_length=32)
 
 
+async def _apply_settings_update(
+    payload: SettingsPayload, context: CurrentCompany, db: DbSession
+) -> SettingsResponse:
+    require_permission(context.membership.role, Permission.ORGANIZATION_MANAGE)
+    if payload.category is not None:
+        await naering_module.guard_main_category(db, context.company, payload.category)
+    service.update_settings(
+        context.company, period_type=payload.period_type, category=payload.category
+    )
+    await db.flush()
+    return await _settings_response(db, context.company)
+
+
 @router.patch(
     "/companies/{company_id}/mva/innstillinger", openapi_extra=key_write("endre mva-innstillingene")
 )
@@ -856,10 +896,12 @@ async def update_settings(
     """Change the main melding's period length («Terminlengde») or category («Meldingstype»).
 
     ``period_type`` is ``toMaaneder`` (every two months, the default),
-    ``maaned`` or ``aar``; ``category`` is ``alminnelig`` or
-    ``primaernaering`` (a farm, forest or fishery). Either may be left out.
-    Both are what Skatteetaten has decided about the company, so set them to
-    what Skatteetaten's letter says rather than to a preference.
+    ``maaned``, ``treMaaneder`` (quarterly, for ``omvendtAvgiftsplikt``) or
+    ``aar``; ``category`` is ``alminnelig``, ``primaernaering`` (a farm, forest
+    or fishery) or ``omvendtAvgiftsplikt`` (quarterly reverse-charge reporting
+    under mval § 3-30 for companies not registered in Merverdiavgiftsregisteret).
+    Either field may be left out; selecting ``omvendtAvgiftsplikt`` without
+    ``period_type`` defaults to ``treMaaneder``.
 
     ``organization:manage``, like VAT registration on ``/organisasjon``: how
     often a company files is something Skatteetaten decided about the company,
@@ -870,14 +912,23 @@ async def update_settings(
     two meldinger and has filed for them, because changing the main category
     swaps the two and would move filed terms between them.
     """
-    require_permission(context.membership.role, Permission.ORGANIZATION_MANAGE)
-    if payload.category is not None:
-        await naering_module.guard_main_category(db, context.company, payload.category)
-    service.update_settings(
-        context.company, period_type=payload.period_type, category=payload.category
-    )
-    await db.flush()
-    return await _settings_response(db, context.company)
+    return await _apply_settings_update(payload, context, db)
+
+
+@router.put(
+    "/companies/{company_id}/mva/innstillinger", openapi_extra=key_write("endre mva-innstillingene")
+)
+async def replace_settings(
+    payload: SettingsPayload, context: CurrentCompany, db: DbSession
+) -> SettingsResponse:
+    """Update the main melding's period length («Terminlengde») or category («Meldingstype»).
+
+    Accepts the same payload and enforces the same validation rules as
+    ``PATCH /companies/{company_id}/mva/innstillinger``, including selecting
+    ``category="omvendtAvgiftsplikt"`` with quarterly ``period_type="treMaaneder"``.
+    Needs ``organization:manage``; a key needs ``write``.
+    """
+    return await _apply_settings_update(payload, context, db)
 
 
 class SecondNaeringPayload(BaseModel):
@@ -1091,7 +1142,13 @@ async def period(
             input_account=balances.input,
             difference=balances.net - reconciled,
         ),
-        blockers=_blockers(company, period_, melding, filed_elsewhere=marked is not None),
+        blockers=_blockers(
+            company,
+            period_,
+            melding,
+            category=chosen.category,
+            filed_elsewhere=marked is not None,
+        ),
         submission_available=_submission_configured(),
         changed_since_filed=(
             filed is not None
@@ -1099,7 +1156,11 @@ async def period(
             and filed.content_hash != service.content_hash(melding)
         ),
         is_overdue=_is_overdue(
-            company, deadline, filed is not None or marked is not None, _today()
+            company,
+            deadline,
+            filed is not None or marked is not None,
+            _today(),
+            category=chosen.category,
         ),
         filed_elsewhere=(
             None
@@ -1331,7 +1392,7 @@ async def validate_period(
     setup = await naering_module.load(db, company)
     chosen = setup.get(payload.naering)
     period_ = chosen.termin(payload.aar, payload.termin)
-    _require_fileable(company, period_)
+    _require_fileable(company, period_, category=chosen.category)
     filings = await service.filings_for(db, company, period_, chosen, setup)
     _refuse_if_filed_elsewhere(filings, period_)
     melding = await service.build_melding(db, company, period_, chosen, setup)
@@ -1515,12 +1576,12 @@ async def submit_filing(
             "bekreft beløpet i meldingen du kontrollerte før den sendes"
         )
     termin = service.termin_of_filing(filing)
-    _require_fileable(company, termin)
     setup = await naering_module.load(db, company)
     # With one melding it is the company's, as it always was: a category
     # changed since the check shows up as a changed melding below. With two,
     # the filing's own category says which of them it is.
     chosen = setup.get(filing.category) if setup.is_split else setup.main
+    _require_fileable(company, termin, category=chosen.category)
     filings = await service.filings_for(db, company, termin, chosen, setup)
     _refuse_if_filed_elsewhere(filings, termin)
     current = await service.build_melding(db, company, termin, chosen, setup)
@@ -1722,7 +1783,7 @@ async def mark_filed_elsewhere(
     setup = await naering_module.load(db, company)
     chosen = setup.get(payload.naering)
     period_ = chosen.termin(payload.aar, payload.termin)
-    _require_fileable(company, period_)
+    _require_fileable(company, period_, category=chosen.category)
     # A melding can only be filed once its period is over, and a statement
     # about tomorrow is not a statement about something that happened.
     if payload.filed_on > _today() or payload.filed_on <= period_.end:
@@ -1891,4 +1952,294 @@ async def filed_document(
         filename=document.filename,
         disposition="attachment",
         fallback="mva-dokument",
+    )
+
+
+# --- Maskinporten MVA lookup endpoints -------------------------------------------
+
+
+class MvaRegisterStatusResponse(BaseModel):
+    """MVA register status from Skatteetaten (``mvaregisteravgiftssubjekt``) or local fallback."""
+
+    company_id: int
+    orgnr: str
+    kilde: Literal["skatteetaten", "lokal"]
+    oppslag_status: Literal["hentet", "ikke_konfigurert", "utilgjengelig"]
+    melding: str | None = None
+    registered: bool
+    register_status: str
+    registration_date: date | None = None
+    deregistration_date: date | None = None
+    category: str | None = None
+    categories: list[str] = Field(default_factory=list)
+    period_type: str | None = None
+    fetched_at: str | None = None
+
+
+class MvaTermSubmissionStatusResponse(BaseModel):
+    """Submission status for one MVA term."""
+
+    year: int
+    termin: int | None
+    period_name: str | None
+    category: str | None
+    status: str
+    submitted_at: str | None = None
+    deadline: date | None = None
+    reference: str | None = None
+
+
+class MvaSubmissionStatusResponse(BaseModel):
+    """Submission status across terms of one year (``mvameldinginnsendingstatus``)."""
+
+    company_id: int
+    orgnr: str
+    year: int
+    kilde: Literal["skatteetaten", "lokal"]
+    oppslag_status: Literal["hentet", "ikke_konfigurert", "utilgjengelig"]
+    melding: str | None = None
+    terms: list[MvaTermSubmissionStatusResponse] = Field(default_factory=list)
+    fetched_at: str | None = None
+
+
+async def _lookup_token(db: DbSession, company: Company, scope: str) -> str:
+    """Obtain a Maskinporten token (systembruker when approved, else machine token)."""
+    sysuser = await systemuser_service.approved_for_company(db, company)
+    provider = get_token_provider()
+    if sysuser is not None:
+        return await provider.get_access_token(
+            [scope],
+            systemuser_org=company.orgnr,
+            external_ref=sysuser.external_ref,
+        )
+    return await provider.get_access_token([scope])
+
+
+def _local_register_fallback(
+    company: Company,
+    *,
+    oppslag_status: Literal["ikke_konfigurert", "utilgjengelig"],
+    melding: str,
+) -> MvaRegisterStatusResponse:
+    category = service.category_of(company).value
+    return MvaRegisterStatusResponse(
+        company_id=company.id,
+        orgnr=company.orgnr,
+        kilde="lokal",
+        oppslag_status=oppslag_status,
+        melding=melding,
+        registered=company.vat_registered,
+        register_status="registrert" if company.vat_registered else "ikke_registrert",
+        registration_date=company.vat_registered_from,
+        deregistration_date=None,
+        category=category,
+        categories=[category],
+        period_type=service.period_type_of(company).value,
+        fetched_at=None,
+    )
+
+
+async def _local_submission_status_fallback(
+    db: DbSession,
+    company: Company,
+    year: int,
+    *,
+    oppslag_status: Literal["ikke_konfigurert", "utilgjengelig"],
+    melding: str,
+) -> MvaSubmissionStatusResponse:
+    today = _today()
+    setup = await naering_module.load(db, company)
+    summaries = await service.year_overview(db, company, year, setup.main, setup)
+    terms: list[MvaTermSubmissionStatusResponse] = []
+    for summary in summaries:
+        if summary.closed:
+            term_status = "levert"
+            submitted_at = (
+                summary.filed.submitted_at.isoformat()
+                if summary.filed is not None and summary.filed.submitted_at is not None
+                else None
+            )
+            reference = (
+                summary.filed.altinn_instance_id or summary.filed.reference
+                if summary.filed is not None
+                else None
+            )
+        elif summary.deadline < today:
+            term_status = "forfalt"
+            submitted_at = None
+            reference = None
+        else:
+            term_status = "ikke_levert"
+            submitted_at = None
+            reference = None
+        terms.append(
+            MvaTermSubmissionStatusResponse(
+                year=summary.termin.year,
+                termin=summary.termin.index,
+                period_name=summary.termin.name,
+                category=setup.main.category.value,
+                status=term_status,
+                submitted_at=submitted_at,
+                deadline=summary.deadline,
+                reference=reference,
+            )
+        )
+    return MvaSubmissionStatusResponse(
+        company_id=company.id,
+        orgnr=company.orgnr,
+        year=year,
+        kilde="lokal",
+        oppslag_status=oppslag_status,
+        melding=melding,
+        terms=terms,
+        fetched_at=None,
+    )
+
+
+@router.get("/companies/{company_id}/mva/registerstatus", openapi_extra=KEY_READ)
+async def get_mva_register_status(
+    context: CurrentCompany,
+    db: DbSession,
+) -> MvaRegisterStatusResponse:
+    """Query whether this company is registered in Merverdiavgiftsregisteret.
+
+    Calls Skatteetaten's Maskinporten API ``mvaregisteravgiftssubjekt`` scoped
+    strictly to ``company.orgnr`` (using the company's approved Altinn 3
+    systembruker when available, otherwise a machine token). Returns
+    registration status, registration and deregistration dates, reporting
+    category (``alminnelig``, ``primaernaering``, ``omvendtAvgiftsplikt``) and
+    term length.
+
+    When Maskinporten or the MVA register API URL is not configured in this
+    deployment (or if Skatteetaten is temporarily unreachable), returns a
+    graceful local fallback based on the company's stored settings with
+    ``kilde="lokal"`` and ``oppslag_status="ikke_konfigurert"`` or
+    ``"utilgjengelig"``.
+
+    Needs ``ledger:read``; a key needs ``read``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_READ)
+    company = context.company
+    settings = get_settings()
+    if not mva_lookup.is_register_configured(settings):
+        return _local_register_fallback(
+            company,
+            oppslag_status="ikke_konfigurert",
+            melding=(
+                "Maskinporten eller Skatteetatens MVA-register API er ikke konfigurert i denne "
+                "installasjonen. Viser lagret lokal registreringsstatus."
+            ),
+        )
+    try:
+        token = await _lookup_token(db, company, mva_lookup.REGISTER_SCOPE)
+        remote = await mva_lookup.fetch_mva_register_status(
+            token, orgnr=company.orgnr, settings=settings
+        )
+    except (MaskinportenError, mva_lookup.SkatteetatenMvaLookupError) as err:
+        logger.warning(
+            "Skatteetaten mvaregisteravgiftssubjekt lookup failed for company %s: %s",
+            company.id,
+            err,
+        )
+        return _local_register_fallback(
+            company,
+            oppslag_status="utilgjengelig",
+            melding=(
+                "Klarte ikke å hente registreringsstatus fra Skatteetaten akkurat nå. "
+                "Viser lagret lokal registreringsstatus."
+            ),
+        )
+    return MvaRegisterStatusResponse(
+        company_id=company.id,
+        orgnr=remote.orgnr,
+        kilde="skatteetaten",
+        oppslag_status="hentet",
+        melding=None,
+        registered=remote.registered,
+        register_status=remote.status,
+        registration_date=remote.registration_date,
+        deregistration_date=remote.deregistration_date,
+        category=remote.category,
+        categories=list(remote.categories),
+        period_type=remote.period_type,
+        fetched_at=remote.fetched_at.isoformat(),
+    )
+
+
+@router.get("/companies/{company_id}/mva/innsendingsstatus", openapi_extra=KEY_READ)
+async def get_mva_submission_status(
+    context: CurrentCompany,
+    db: DbSession,
+    year: Annotated[int | None, Query(ge=2000, le=2100)] = None,
+) -> MvaSubmissionStatusResponse:
+    """Query MVA submission status per term for one year from Skatteetaten.
+
+    Calls Skatteetaten's Maskinporten API ``mvameldinginnsendingstatus`` scoped
+    strictly to ``company.orgnr`` and ``year`` (defaulting to the current year
+    in Norway). Returns each term's status (``levert``, ``ikke_levert``,
+    ``forfalt``, ``fritatt``), deadline, submission timestamp, and reference.
+
+    When Maskinporten or the submission-status API URL is not configured (or if
+    Skatteetaten is temporarily unreachable), falls back gracefully to Myntos's
+    local filing history for ``year`` with ``kilde="lokal"``.
+
+    Needs ``ledger:read``; a key needs ``read``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_READ)
+    company = context.company
+    target_year = year or _today().year
+    settings = get_settings()
+    if not mva_lookup.is_status_configured(settings):
+        return await _local_submission_status_fallback(
+            db,
+            company,
+            target_year,
+            oppslag_status="ikke_konfigurert",
+            melding=(
+                "Maskinporten eller Skatteetatens API for innsendingsstatus er ikke konfigurert "
+                "i denne installasjonen. Viser lokal leveringsstatus fra Myntos."
+            ),
+        )
+    try:
+        token = await _lookup_token(db, company, mva_lookup.STATUS_SCOPE)
+        remote = await mva_lookup.fetch_mva_submission_status(
+            token, orgnr=company.orgnr, year=target_year, settings=settings
+        )
+    except (MaskinportenError, mva_lookup.SkatteetatenMvaLookupError) as err:
+        logger.warning(
+            "Skatteetaten mvameldinginnsendingstatus lookup failed for company %s: %s",
+            company.id,
+            err,
+        )
+        return await _local_submission_status_fallback(
+            db,
+            company,
+            target_year,
+            oppslag_status="utilgjengelig",
+            melding=(
+                "Klarte ikke å hente innsendingsstatus fra Skatteetaten akkurat nå. "
+                "Viser lokal leveringsstatus fra Myntos."
+            ),
+        )
+    return MvaSubmissionStatusResponse(
+        company_id=company.id,
+        orgnr=remote.orgnr,
+        year=remote.year,
+        kilde="skatteetaten",
+        oppslag_status="hentet",
+        melding=None,
+        terms=[
+            MvaTermSubmissionStatusResponse(
+                year=term.year,
+                termin=term.termin,
+                period_name=term.period_name,
+                category=term.category,
+                status=term.status,
+                submitted_at=term.submitted_at.isoformat() if term.submitted_at else None,
+                deadline=term.deadline,
+                reference=term.reference,
+            )
+            for term in remote.terms
+        ],
+        fetched_at=remote.fetched_at.isoformat(),
     )

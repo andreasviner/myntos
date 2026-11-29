@@ -21,8 +21,10 @@ nothing else.
 from __future__ import annotations
 
 from collections.abc import Iterator
+from datetime import date
 from decimal import Decimal
 from typing import Annotated, Literal
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Query, Response, status
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -33,7 +35,7 @@ from myntos.api.deps import KEY_READ, CurrentCompany, CurrentUser, DbSession, St
 from myntos.api.files import FILE_SECURITY_HEADERS, content_disposition, file_response
 from myntos.core.clock import utc_now
 from myntos.domain.identity.access import Permission, require_permission
-from myntos.saft import export, repatriation, service
+from myntos.saft import export, repatriation, service, xlsx_export
 from myntos.saft.check import Finding, Severity
 from myntos.saft.errors import UnsupportedSaftVersionError
 
@@ -326,4 +328,53 @@ async def download_section_7_5_letter(
         filename=name,
         disposition="attachment",
         fallback="paragraf-7-5.pdf",
+    )
+
+
+def _today_norway() -> date:
+    return utc_now().astimezone(ZoneInfo("Europe/Oslo")).date()
+
+
+@router.get(
+    "/companies/{company_id}/eksport/excel",
+    response_model=None,
+    openapi_extra=KEY_READ,
+)
+async def download_excel_workbook(
+    context: CurrentCompany,
+    user: CurrentUser,
+    db: DbSession,
+    year: Annotated[int | None, Query(ge=2000, le=2100)] = None,
+) -> Response:
+    """Download a single-workbook Excel (``.xlsx``) export of one financial year.
+
+    Generates a standards-compliant OOXML ``.xlsx`` file containing seven sheets
+    (``Oversikt``, ``Saldobalanse``, ``Resultatregnskap``, ``Balanse``,
+    ``Hovedbok``, ``Kunder``, ``Leverandoerer``) directly from the company's
+    ledger for ``year`` (defaulting to the current calendar year in Norway).
+    All text cells are sanitized against spreadsheet formula injection and all
+    amounts are written directly from exact ``Decimal`` balances.
+
+    Refusals: 404 ``saft_year_not_found`` when the company has no financial year
+    for ``year``. Strictly scoped to ``company_id``. Needs ``ledger:read`` only
+    (any role) and ``read`` scope for agent keys.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_READ)
+    target_year = year or _today_norway().year
+    snapshot = await service.load(
+        db,
+        company=context.company,
+        year=target_year,
+        exported_by=user,
+        software_version=__version__,
+        created_at=utc_now(),
+    )
+    content = xlsx_export.build_workbook(snapshot.audit)
+    name = xlsx_export.workbook_filename(context.company.orgnr, target_year)
+    return file_response(
+        content,
+        media_type=xlsx_export.XLSX_MEDIA_TYPE,
+        filename=name,
+        disposition="attachment",
+        fallback=f"regnskap_{target_year}.xlsx",
     )

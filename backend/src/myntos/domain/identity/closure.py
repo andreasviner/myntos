@@ -90,7 +90,11 @@ from myntos.domain.mva.models import MvaFiling, MvaFilingDocument
 from myntos.domain.peppol.models import PeppolRegistration
 from myntos.domain.webhooks.models import WebhookEndpoint
 from myntos.saft.models import ImportedDocument, ImportStatus, SaftImport, SaftImportFile
-from myntos.skattemelding.models import SkattemeldingFiling, SkattemeldingFilingDocument
+from myntos.skattemelding.models import (
+    SkattemeldingAttachment,
+    SkattemeldingFiling,
+    SkattemeldingFilingDocument,
+)
 from myntos.storage.base import DocumentStorage
 from myntos.storage.keys import KEY_PATTERN, thumbnail_key
 
@@ -501,6 +505,11 @@ async def _stored_keys(db: AsyncSession, company_id: int) -> list[str]:
         select(AarsregnskapFilingDocument.storage_key)
         .join(AarsregnskapFiling, AarsregnskapFiling.id == AarsregnskapFilingDocument.filing_id)
         .where(AarsregnskapFiling.company_id == company_id)
+    )
+    keys += await db.scalars(
+        select(SkattemeldingAttachment.storage_key).where(
+            SkattemeldingAttachment.company_id == company_id
+        )
     )
     # The documents kept from the old program's export: the books'
     # documentation from before Myntos, purged with the rest of it.

@@ -201,10 +201,20 @@ published grouping list (2027 today: the list is year-versioned, and checking
 the positive-equity post, TaxInformation on a VAT account line, a period that
 disagrees with the date, and the derived result above.
 
-**Not exported yet:** `Owners` (Myntos does not store them), `Assets`,
-`TaxDeclarationPeriod`, `ValueDate`. All optional in the schema, and none of them
-is data the database holds, so the "optional becomes mandatory when you hold
-it" rule does not bite. `Header/Company/Contact` is mandatory and names the
+**Owners, Excel workbook export, and saldobalanse PDF archiving (built 2026-11-29):**
+`MasterFiles/Owners` is populated from the company's aksjeeierbok (period-end
+shareholders with `OwnerID`, name, address, and corporate `RegistrationNumber`
+only; natural-person `fnr` is strictly omitted to keep exports zero-PII),
+validated against both v1.30 and v1.40 XSDs. Pure-Python OOXML workbook export
+(`saft/xlsx_export.py`, formula-injection neutralized, 7 sheets) is included as
+`regnskap_{year}.xlsx` inside `GET .../eksport/komplett` and downloadable
+standalone via `GET .../eksport/excel`. Opening-balance imports (`POST
+.../inngaende-balanse/csv` and `POST .../inngaende-balanse` with source
+metadata) archive a clean A4 PDF copy of the imported saldobalanse as a bilag on
+the posted `IB` voucher.
+
+**Not exported yet:** `Assets`, `TaxDeclarationPeriod`, `ValueDate`. All
+optional in the schema. `Header/Company/Contact` is mandatory and names the
 person who produced the file.
 
 **Tests.** The XSDs and Skatteetaten's example files are in

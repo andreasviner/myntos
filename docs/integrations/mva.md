@@ -245,11 +245,26 @@ UI requirement: the user must see the full aggregated melding (all lines +
   Skatteetaten's portal accepts as an upload: the way to file while this
   installation cannot.
 
-Not built: the `kompensasjon`, `omvendtAvgiftsplikt` and `eHandel` categories,
-attachments, the Maskinporten lookups above (`mvaregisteravgiftssubjekt`,
-`mvameldinginnsendingstatus`), public holidays in deadlines, a line-level
-`merknad`, and tilbakegående avgiftsoppgjør (§ 8-6) for purchases made before
-registration.
+- **Omvendt avgiftsplikt (`omvendtAvgiftsplikt`) and Maskinporten lookups (built 2026-11-29):**
+  - Companies NOT registered in Merverdiavgiftsregisteret buying remotely
+    deliverable services from abroad (`fjernleverbare tjenester`, mval § 3-30)
+    can select `meldingskategori="omvendtAvgiftsplikt"` via `PUT` or `PATCH
+    .../mva/innstillinger` (automatically using quarterly `treMaaneder` terms
+    due 1 month + 10 days after quarter end, adjusted for Norwegian public
+    holidays via `core/holidays.py`). Output VAT only for reverse-charge codes
+    (`86`/`88` etc., zero input deduction), validated against Skatteetaten's
+    MVA XSD.
+  - Maskinporten read-only lookup clients live in
+    `integrations/skatteetaten/mva_lookup.py` (`mvaregisteravgiftssubjekt` and
+    `mvameldinginnsendingstatus`) exposed at `GET .../mva/registerstatus` and
+    `GET .../mva/innsendingsstatus?year=`, with graceful local fallback when
+    Maskinporten is not configured.
+  - Altinn 3 attachment filename sanitization, deduplication, size/count limits
+    and RFC 5987 `Content-Disposition` rules are enforced via
+    `integrations/altinn/attachments.py`.
+
+Not built: the `kompensasjon` and `eHandel` categories, a line-level `merknad`,
+and tilbakegående avgiftsoppgjør (§ 8-6) for purchases made before registration.
 
 ### Spesifikasjon: uttak, tap på krav, justering, tilbakeføring (built 2026-10-09)
 

@@ -68,6 +68,12 @@ ROUNDING_ACCOUNT = "7740"
 RECEIVABLES_ACCOUNT = "1500"
 PAYABLES_ACCOUNT = "2400"
 
+# Tax accounts created on demand (myntos.domain.avstemming.skatt_booking &
+# myntos.domain.arsoppgjor.closing).
+DEFERRED_TAX_ASSET_ACCOUNT = "1070"
+DEFERRED_TAX_LIABILITY_ACCOUNT = "2120"
+DEFERRED_TAX_CHANGE_ACCOUNT = "8320"
+
 # Accounts used by invoice reminders (purring/inkassovarsel) and bad-debt
 # write-offs (tap på fordring). Reminder fees (purregebyr) and statutory
 # default interest (forsinkelsesrente) are exempt from VAT (merverdiavgiftsloven
@@ -1447,6 +1453,42 @@ SKATT_ACCOUNTS: tuple[SeedAccount, ...] = (
 
 SKATT_ACCOUNTS_BY_NUMBER: dict[str, SeedAccount] = {a.number: a for a in SKATT_ACCOUNTS}
 
+# --- Deferred tax accounts created on demand (myntos.domain.arsoppgjor.closing) --
+#
+# Created on demand when an AS records deferred tax (utsatt skatt / utsatt
+# skattefordel) during årsavslutning. Every pair is verified against
+# Skatteetaten's 2025-2026 SAF-T grouping list (naeringsspesifikasjon_2025_2026.csv):
+# 1070 maps to balanseverdiForAnleggsmiddel/1070, 2120 to langsiktigGjeld/2120,
+# and NS 4102 8320 («Endring i utsatt skatt») maps to skattekostnad/8321
+# («Økning i utsatt skatt/nedgang i utsatt skattefordel på ordinært resultat»).
+DEFERRED_TAX_ACCOUNTS: tuple[SeedAccount, ...] = (
+    SeedAccount(
+        DEFERRED_TAX_ASSET_ACCOUNT,
+        "Utsatt skattefordel",
+        AccountType.EIENDEL,
+        "balanseverdiForAnleggsmiddel",
+        "1070",
+    ),
+    SeedAccount(
+        DEFERRED_TAX_LIABILITY_ACCOUNT,
+        "Utsatt skatt",
+        AccountType.GJELD,
+        "langsiktigGjeld",
+        "2120",
+    ),
+    SeedAccount(
+        DEFERRED_TAX_CHANGE_ACCOUNT,
+        "Endring i utsatt skatt",
+        AccountType.KOSTNAD,
+        "skattekostnad",
+        "8321",
+    ),
+)
+
+DEFERRED_TAX_ACCOUNTS_BY_NUMBER: dict[str, SeedAccount] = {
+    a.number: a for a in DEFERRED_TAX_ACCOUNTS
+}
+
 #: Every account Myntos itself knows how to create: the starter chart, and the
 #: add-ons'. What :func:`myntos.domain.ledger.kontoplan.ensure_seeded_account`
 #: and the catalogue check read, so a category can point at an add-on account,
@@ -1464,6 +1506,7 @@ KNOWN_ACCOUNTS: dict[str, SeedAccount] = (
     | LAAN_ACCOUNTS_BY_NUMBER
     | OPPGJOR_ACCOUNTS_BY_NUMBER
     | SKATT_ACCOUNTS_BY_NUMBER
+    | DEFERRED_TAX_ACCOUNTS_BY_NUMBER
     | EXTENDED_NS4102_ACCOUNTS_BY_NUMBER
 )
 

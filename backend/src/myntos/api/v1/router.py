@@ -64,6 +64,7 @@ from myntos.api.v1 import (
     systembruker,
     tilbud,
     timer,
+    verdipapirer,
     webhooks,
 )
 
@@ -100,6 +101,7 @@ api_router.include_router(aarsregnskap.router)
 api_router.include_router(mva.router)
 api_router.include_router(frister.router)
 api_router.include_router(skattemelding.router)
+api_router.include_router(verdipapirer.router)
 api_router.include_router(saft.router)
 api_router.include_router(saft_import.router)
 api_router.include_router(saft_innlesing.router)

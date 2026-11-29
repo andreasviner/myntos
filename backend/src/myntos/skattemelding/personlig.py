@@ -28,6 +28,7 @@ from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
 
 from myntos.domain.arsoppgjor.findings import Finding, merknad
+from myntos.domain.verdipapirer.service import FormueEntry
 from myntos.skattemelding import codes, schema, upersonlig, xmlwriter
 from myntos.skattemelding.envelope import FetchedMelding, Innsendingstype
 from myntos.skattemelding.naeringsspesifikasjon import (
@@ -52,6 +53,7 @@ _SALDO_SKJERMING: dict[str, str] = {
     "a": "saldogruppeA",
     "b": "saldogruppeB",
     "c": "saldogruppeC",
+    "c2": "saldogruppeC",
     "d": "saldogruppeD",
     "e": "saldogruppeE",
     "f": "saldogruppeF",
@@ -150,14 +152,19 @@ def suggest_naeringstype(*, industry_code: str | None, landbruk_enabled: bool) -
     return DEFAULT_NAERINGSTYPE
 
 
-def formue(nsp: Naeringsspesifikasjon) -> tuple[upersonlig.Formue, list[Finding]]:
+def formue(
+    nsp: Naeringsspesifikasjon,
+    *,
+    valuations: Sequence[FormueEntry] = (),
+) -> tuple[upersonlig.Formue, list[Finding]]:
     """Business wealth and debt Skatteetaten transfers from an ENK's balance sheet.
 
     Mirrors ``BalanseFormueOgGjeld2025.kt``: only posts marked ``overfoeresTilSME``
     in Skatteetaten's code list are summed into business wealth and debt. Bank
     deposits (1920), bank loans (2220), real estate, shares, and tax-exempt
-    self-produced farm feed (1401) are intentionally excluded because banks and
-    property valuations populate the owner's personal tax return directly.
+    self-produced farm feed (1401) are intentionally excluded at book value;
+    when explicit tax formue valuations are registered for the year, their
+    skattemessig formuesverdi (never book value) is included.
     """
     posts = codes.posts(nsp.year)
     with_discount = without_discount = debt = ZERO
@@ -187,8 +194,23 @@ def formue(nsp: Naeringsspesifikasjon) -> tuple[upersonlig.Formue, list[Finding]
         else:
             without_discount += post.natural
 
+    eiendom_vals = [v for v in valuations if v.asset_kind == "eiendom"]
+    verdipapir_vals = [v for v in valuations if v.asset_kind == "verdipapir"]
+    annet_vals = [v for v in valuations if v.asset_kind == "annet"]
+
     findings: list[Finding] = []
-    if left_out["eiendom"]:
+    if eiendom_vals:
+        eiendom_total = sum((v.formue_value for v in eiendom_vals), ZERO)
+        with_discount += eiendom_total
+        findings.append(
+            merknad(
+                "formue_eiendom_fra_register",
+                f"Registrert skattemessig formuesverdi for fast eiendom ({_kroner(eiendom_total)}"
+                " kr før verdsettingsrabatt) er tatt med i næringsformuen i stedet for"
+                " bokført verdi.",
+            )
+        )
+    elif left_out["eiendom"]:
         findings.append(
             merknad(
                 "formue_eiendom_utelatt",
@@ -198,7 +220,18 @@ def formue(nsp: Naeringsspesifikasjon) -> tuple[upersonlig.Formue, list[Finding]
                 "personlige skattemelding.",
             )
         )
-    if left_out["aksjer"]:
+    if verdipapir_vals:
+        verdipapir_total = sum((v.formue_value for v in verdipapir_vals), ZERO)
+        with_discount += verdipapir_total
+        findings.append(
+            merknad(
+                "formue_aksjer_fra_register",
+                f"Registrert skattemessig formuesverdi for aksjer og verdipapirer "
+                f"({_kroner(verdipapir_total)} kr før verdsettingsrabatt) er tatt med i "
+                "næringsformuen i stedet for bokført verdi.",
+            )
+        )
+    elif left_out["aksjer"]:
         findings.append(
             merknad(
                 "formue_aksjer_utelatt",
@@ -206,6 +239,16 @@ def formue(nsp: Naeringsspesifikasjon) -> tuple[upersonlig.Formue, list[Finding]
                 + ", ".join(left_out["aksjer"])
                 + "). Kontroller at de står riktig i din personlige skattemelding på "
                 "skatteetaten.no.",
+            )
+        )
+    if annet_vals:
+        annet_total = sum((v.formue_value for v in annet_vals), ZERO)
+        without_discount += annet_total
+        findings.append(
+            merknad(
+                "formue_annet_fra_register",
+                f"Registrert skattemessig formuesverdi for andre eiendeler ({_kroner(annet_total)}"
+                " kr) er tatt med i næringsformuen uten verdsettingsrabatt.",
             )
         )
     findings.append(
@@ -235,14 +278,21 @@ def compute_personinntekt(
     opening_by_type: dict[str, Decimal] = defaultdict(lambda: ZERO)
     closing_by_type: dict[str, Decimal] = defaultdict(lambda: ZERO)
 
-    # 1. Fixed assets: from anleggsregister saldi when present, else from balance accounts.
-    if nsp.saldi:
+    # 1. Fixed assets: from anleggsregister saldi, linear & non-depreciable assets when present,
+    # else from balance accounts.
+    if nsp.saldi or nsp.linear_assets or nsp.non_depreciable_assets:
         for saldo in nsp.saldi:
             stype = _SALDO_SKJERMING.get(saldo.saldogruppe)
             if stype is None:
                 continue
             opening_by_type[stype] += max(ZERO, saldo.opening)
             closing_by_type[stype] += max(ZERO, saldo.closing)
+        for linear in nsp.linear_assets:
+            opening_by_type["lineaertavskrevetAnleggsmiddel"] += max(ZERO, linear.opening)
+            closing_by_type["lineaertavskrevetAnleggsmiddel"] += max(ZERO, linear.closing)
+        for non_dep in nsp.non_depreciable_assets:
+            opening_by_type["ikkeAvskrivbartAnleggsmiddel"] += max(ZERO, non_dep.opening)
+            closing_by_type["ikkeAvskrivbartAnleggsmiddel"] += max(ZERO, non_dep.closing)
     else:
         for account in accounts:
             if (
@@ -273,13 +323,19 @@ def compute_personinntekt(
 
     # Build ordered skjermingsgrunnlag lines, clamping negative debt/asset totals to zero
     # (N_SKJERMINGSGRUNNLAG_GJELD_NEGATIVT warns against negative debt values).
-    ordered_types = [
-        *_SALDO_SKJERMING.values(),
-        "varelager",
-        "kundefordring",
-        "leverandoergjeld",
-        "foretaksgjeld",
-    ]
+    ordered_types = list(
+        dict.fromkeys(
+            [
+                *_SALDO_SKJERMING.values(),
+                "lineaertavskrevetAnleggsmiddel",
+                "ikkeAvskrivbartAnleggsmiddel",
+                "varelager",
+                "kundefordring",
+                "leverandoergjeld",
+                "foretaksgjeld",
+            ]
+        )
+    )
     lines: list[SkjermingsgrunnlagLine] = []
     for stype in ordered_types:
         opening = _money(max(ZERO, opening_by_type.get(stype, ZERO)))

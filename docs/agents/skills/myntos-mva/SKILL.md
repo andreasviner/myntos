@@ -53,8 +53,9 @@ and a negative one is a refund to the company («til gode»).
 
 `GET /api/v1/companies/{company_id}/mva?aar=2026` (`aar` is optional; it
 defaults to this year). The answer has `vat_registered`, the `settings`
-(`period_type`: `toMaaneder`, `maaned` or `aar`; `category`: `alminnelig` or
-`primaernaering`), and `periods`, one row per termin: `termin` (its number in
+(`period_type`: `toMaaneder`, `treMaaneder`, `maaned` or `aar`; `category`:
+`alminnelig`, `primaernaering` or `omvendtAvgiftsplikt`), and `periods`, one
+row per termin: `termin` (its number in
 the year, which every other call takes), `label` («5. termin 2026
 (september-oktober)», say this to the person), `start`, `end`, `deadline`,
 `is_over`, `is_overdue`, `fastsatt_merverdiavgift`, `status`,
@@ -86,11 +87,16 @@ there is nothing to file: the check and the filing are refused with 409
 `nothing_new_to_file`, because a second melding with the same figures would
 replace the first and correct nothing.
 
-If `vat_registered` is false, the company files no MVA-melding at all. Tell
-the person; if that is wrong, an «Administrator» or «Eier» corrects it in
+If `vat_registered` is false, the company files no ordinary MVA-melding.
+However, a non-VAT-registered company that buys remotely deliverable services
+from abroad (fjernleverbare tjenester, mval § 3-30) can set `category` to
+`omvendtAvgiftsplikt` (which reports reverse-charge codes `86`/`88` output VAT
+only, without input deduction, quarterly with `treMaaneder` terms due 1 month +
+10 days after quarter end, shifted off weekends and Norwegian public holidays).
+If `vat_registered` is wrong, an «Administrator» or «Eier» corrects it in
 Myntos under «Selskapet», on the line «Merverdiavgift»
 ([Set the VAT registration](https://myntos.no/llms/help/company-and-access/set-vat-registration.md)).
-No key can change it.
+No key can change `vat_registered`.
 
 **Deadlines.** Read `deadline`; do not work it out. For orientation: one month
 and ten days after the termin ends (1. termin, January–February, is due
@@ -361,13 +367,33 @@ portal accepts. When `submission_available` is false, this installation cannot
 file, and the person files by uploading this file in Skatteetaten's portal for
 the MVA-melding. You may fetch it and hand it over; the upload is theirs.
 
+### Maskinporten lookups with Skatteetaten
+
+Two read-only lookup endpoints (needing only `read`) query Skatteetaten's
+Maskinporten MVA APIs strictly for this company's `orgnr`, falling back
+gracefully to Myntos's local state (`kilde: "lokal"`,
+`oppslag_status: "ikke_konfigurert"` or `"utilgjengelig"`) when Maskinporten is
+not configured:
+
+- `GET /api/v1/companies/{company_id}/mva/registerstatus`: queries
+  `mvaregisteravgiftssubjekt` for whether the company is registered in
+  Merverdiavgiftsregisteret, returning `registered`, `register_status`,
+  `registration_date`, `deregistration_date`, `category`, `categories`, and
+  `period_type`.
+- `GET /api/v1/companies/{company_id}/mva/innsendingsstatus?year=2026`: queries
+  `mvameldinginnsendingstatus` for `year` (defaults to the current year),
+  returning per-term submission statuses (`levert`, `ikke_levert`, `forfalt`,
+  `fritatt`), deadlines, and references.
+
 ### Changing the period length or category
 
-`PATCH /api/v1/companies/{company_id}/mva/innstillinger` with
-`{"period_type": "maaned"}` (or `toMaaneder`, `aar`) and/or
-`{"category": "primaernaering"}` (or `alminnelig`). Needs `write` and the
-role «Administrator» or «Eier». May answer 202 `approval_pending`
-(see myntos-godkjenning).
+`PATCH /api/v1/companies/{company_id}/mva/innstillinger` or
+`PUT /api/v1/companies/{company_id}/mva/innstillinger` with
+`{"period_type": "maaned"}` (or `toMaaneder`, `treMaaneder`, `aar`) and/or
+`{"category": "primaernaering"}` (or `alminnelig`, `omvendtAvgiftsplikt`).
+Selecting `omvendtAvgiftsplikt` automatically sets `period_type` to
+`treMaaneder`. Needs `write` and the role «Administrator» or «Eier». May
+answer 202 `approval_pending` (see myntos-godkjenning).
 
 Change it only when Skatteetaten has decided it: one month and a year are
 granted on application, and the person will have a letter. The setting

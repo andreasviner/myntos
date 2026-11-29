@@ -1324,3 +1324,51 @@ def insert_system_user(
     portal = client.portal
     assert portal is not None, "insert_system_user needs the client inside its with-block"
     return portal.call(insert)
+
+
+def insert_skattemelding_validation_job(
+    client: TestClient,
+    company_id: int,
+    *,
+    year: int = 2025,
+    job_id: str | None = None,
+    status: str = "completed",
+) -> str:
+    """An asynchronous skattemelding validation job written directly into the app's DB."""
+    from myntos.skattemelding.models import SkattemeldingValidationJob
+
+    override = client.app.dependency_overrides[get_session]  # type: ignore[attr-defined]
+    chosen_job_id = job_id or f"job-{company_id}-{uuid.uuid4().hex[:10]}"
+
+    async def insert() -> str:
+        sessions = override()
+        session = await sessions.__anext__()
+        row = SkattemeldingValidationJob(
+            company_id=company_id,
+            year=year,
+            job_id=chosen_job_id,
+            status=status,
+            melding_id="SKI:755:99999",
+            partsnummer=3001570199,
+            request_xml="<skattemeldingOgNaeringsspesifikasjonRequest/>",
+            content_hash="a" * 64,
+            answers={"ytelser_til_aksjonaerer": False, "innsendingstype": "komplett"},
+            has_auditor=False,
+            forhaandsfastsetting=False,
+            aarsresultat=Decimal("100000.00"),
+            skattemessig_resultat=Decimal("100000.00"),
+            findings=[],
+            filing_id=None,
+            error="validering feilet" if status == "failed" else None,
+        )
+        session.add(row)
+        await session.flush()
+        with contextlib.suppress(StopAsyncIteration):
+            await sessions.__anext__()
+        return chosen_job_id
+
+    portal = client.portal
+    assert portal is not None, (
+        "insert_skattemelding_validation_job needs the client inside its with-block"
+    )
+    return portal.call(insert)

@@ -82,6 +82,23 @@ def sammenstillingsoppgave_deadline(year: int) -> date:
     return next_norwegian_business_day(date(year + 1, 2, 1))
 
 
+def mva_omvendt_avgiftsplikt_deadlines(year: int) -> list[tuple[int, date]]:
+    """Quarterly reverse-charge MVA deadlines for ``year`` (1 month + 10 days after quarter end).
+
+    Covers companies not registered in Merverdiavgiftsregisteret buying remotely
+    deliverable services from abroad (mval § 3-30, skatteforvaltningsforskriften
+    § 8-3-9): 10 May, 10 August, 10 November and 10 February next year, each
+    shifted off weekends and official Norwegian public holidays.
+    """
+    from myntos.domain.mva.codes import Meldingskategori
+    from myntos.domain.mva.periods import PeriodType, terminer
+
+    return [
+        (t.index, t.deadline(Meldingskategori.OMVENDT_AVGIFTSPLIKT))
+        for t in terminer(PeriodType.TRE_MAANEDER, year)
+    ]
+
+
 #: Aksjeselskap and allmennaksjeselskap: the same yearly duties.
 AKSJESELSKAP_FORMS = frozenset({"AS", "ASA"})
 #: The forms Myntos files the skattemelding for. An ASA reaches the same

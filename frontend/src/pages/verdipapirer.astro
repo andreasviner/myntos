@@ -1,0 +1,843 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+---
+
+<BaseLayout
+  title="Verdipapirer og formue | Myntos"
+  description="Registrer eide aksjer, fond og obligasjoner med fritaksmetoden og årlige skattemessige formuesverdier for eiendom og verdipapirer."
+  width="wide"
+>
+  <header class="page-head">
+    <div>
+      <p class="eyebrow">Verdipapirer og formue</p>
+      <h1 data-session-company></h1>
+      <p class="muted orgnr" id="orgnr"></p>
+    </div>
+    <div class="head-actions">
+      <div class="year-nav" role="group" aria-label="Inntektsår for formuesverdier">
+        <button type="button" class="btn btn-ghost btn-small" id="year-prev" aria-label="Året før"
+          >‹</button
+        >
+        <span class="year" id="year"></span>
+        <button type="button" class="btn btn-ghost btn-small" id="year-next" aria-label="Året etter"
+          >›</button
+        >
+      </div>
+      <a class="btn btn-ghost btn-small" href="/skattemelding/" id="to-skattemelding"
+        >Til Skattemelding</a
+      >
+    </div>
+  </header>
+
+  <p class="lead">
+    Hold oversikt over aksjer, fond og andre verdipapirer selskapet eier, samt skattemessige
+    formuesverdier for fast eiendom og aksjer når formuesverdien skiller seg fra bokført verdi.
+    Tallene brukes direkte i <a href="/skattemelding/">skattemeldingen</a> (permanente forskjeller
+    etter fritaksmetoden og formuesberegning).
+  </p>
+
+  <p class="status" id="page-status" hidden></p>
+  <div class="empty" id="loading">Henter …</div>
+
+  <div id="content" hidden>
+    <section class="card summary-card" aria-label="Sammendrag">
+      <div class="summary-grid">
+        <div class="metric">
+          <span class="metric-label">Kostpris verdipapirer</span>
+          <span class="metric-value" id="sum-cost">0,00 kr</span>
+        </div>
+        <div class="metric">
+          <span class="metric-label">Utbytte (fritaksmetoden)</span>
+          <span class="metric-value" id="sum-exempt-div">0,00 kr</span>
+          <span class="metric-hint" id="sum-three-pct">3 %-regel: 0,00 kr</span>
+        </div>
+        <div class="metric">
+          <span class="metric-label">Bokført verdi (formueposter)</span>
+          <span class="metric-value" id="sum-book">0,00 kr</span>
+        </div>
+        <div class="metric">
+          <span class="metric-label">Skattemessig formuesverdi (<span id="sum-year"></span>)</span>
+          <span class="metric-value" id="sum-formue">0,00 kr</span>
+          <span class="metric-hint" id="sum-diff">Forskjell: 0,00 kr</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="card" aria-labelledby="securities-heading">
+      <div class="section-head">
+        <div>
+          <h2 class="card-title" id="securities-heading">Eide verdipapirer</h2>
+          <p class="card-hint">
+            For aksjeselskap gir aksjer innenfor fritaksmetoden (skatteloven § 2-38) skattefritt
+            utbytte (med 3 % sjablonginntekt) og skattefri gevinst ved realisasjon.
+          </p>
+        </div>
+      </div>
+
+      <div class="table-scroll">
+        <table class="data">
+          <thead>
+            <tr>
+              <th>Navn</th>
+              <th>Type</th>
+              <th>Konto</th>
+              <th class="num">Antall</th>
+              <th class="num">Kostpris</th>
+              <th class="num">Utbytte</th>
+              <th class="num">Realisert gevinst/tap</th>
+              <th>Fritaksmetoden</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="securities-body"></tbody>
+        </table>
+      </div>
+      <p class="empty" id="securities-empty" hidden>Ingen eide verdipapirer er registrert ennå.</p>
+
+      <details class="form-details" id="security-details" hidden>
+        <summary id="security-form-summary">Legg til verdipapir</summary>
+        <form id="security-form" class="grid-form" novalidate>
+          <input type="hidden" id="sec-id" />
+          <label class="field">
+            <span>Navn</span>
+            <input type="text" id="sec-name" required maxlength="255" placeholder="f.eks. Equinor ASA" />
+          </label>
+          <label class="field">
+            <span>Type</span>
+            <select id="sec-type">
+              <option value="aksje_norsk">Norsk aksje</option>
+              <option value="aksje_utenlandsk">Utenlandsk aksje</option>
+              <option value="aksjefond">Aksjefond</option>
+              <option value="rentefond">Rentefond</option>
+              <option value="obligasjon">Obligasjon</option>
+              <option value="annet">Annet verdipapir</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Org.nr. <span class="muted">(valgfritt)</span></span>
+            <input type="text" id="sec-orgnr" inputmode="numeric" maxlength="16" placeholder="9 sifre" />
+          </label>
+          <label class="field">
+            <span>ISIN <span class="muted">(valgfritt)</span></span>
+            <input type="text" id="sec-isin" maxlength="32" placeholder="f.eks. NO0010096985" />
+          </label>
+          <label class="field">
+            <span>Landkode</span>
+            <input type="text" id="sec-country" value="NO" maxlength="2" />
+          </label>
+          <label class="field">
+            <span>Regnskapskonto</span>
+            <input type="text" id="sec-account" value="1350" maxlength="32" />
+          </label>
+          <label class="field">
+            <span>Antall</span>
+            <input type="text" id="sec-quantity" inputmode="decimal" value="0" />
+          </label>
+          <label class="field">
+            <span>Kostpris (inngangsverdi)</span>
+            <input type="text" id="sec-cost" inputmode="decimal" value="0,00" />
+          </label>
+          <label class="field">
+            <span>Mottatt utbytte i året</span>
+            <input type="text" id="sec-dividends" inputmode="decimal" value="0,00" />
+          </label>
+          <label class="field">
+            <span>Realisert gevinst / tap (-)</span>
+            <input type="text" id="sec-gain" inputmode="decimal" value="0,00" />
+          </label>
+          <label class="field">
+            <span>Anskaffet dato <span class="muted">(valgfritt)</span></span>
+            <input type="date" id="sec-acquired" />
+          </label>
+          <label class="field">
+            <span>Realisert dato <span class="muted">(valgfritt)</span></span>
+            <input type="date" id="sec-disposed" />
+          </label>
+          <label class="check full-width">
+            <input type="checkbox" id="sec-fritak" checked />
+            <span>Omfattet av fritaksmetoden (skatteloven § 2-38, gjelder aksjeselskap)</span>
+          </label>
+          <label class="field full-width">
+            <span>Merknad <span class="muted">(valgfritt)</span></span>
+            <input type="text" id="sec-note" maxlength="1000" />
+          </label>
+          <div class="form-actions full-width">
+            <button type="submit" class="btn btn-primary" id="sec-save">Lagre verdipapir</button>
+            <button type="button" class="btn btn-ghost" id="sec-cancel" hidden>Avbryt redigering</button>
+          </div>
+        </form>
+        <p class="status" id="sec-status" hidden></p>
+      </details>
+    </section>
+
+    <section class="card" aria-labelledby="formue-heading">
+      <div class="section-head">
+        <div>
+          <h2 class="card-title" id="formue-heading">
+            Skattemessige formuesverdier for <span id="formue-year"></span>
+          </h2>
+          <p class="card-hint">
+            For fast eiendom og aksjer brukes skattemessig formuesverdi i stedet for bokført verdi i
+            skattemeldingen. Når en verdi er registrert her, tas den automatisk inn i formuespostene
+            for inntektsåret.
+          </p>
+        </div>
+      </div>
+
+      <div class="table-scroll">
+        <table class="data">
+          <thead>
+            <tr>
+              <th>Beskrivelse</th>
+              <th>Type</th>
+              <th>Kommune / gnr/bnr</th>
+              <th class="num">Bokført verdi</th>
+              <th class="num">Formuesverdi</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="formue-body"></tbody>
+        </table>
+      </div>
+      <p class="empty" id="formue-empty" hidden>
+        Ingen skattemessige formuesverdier er registrert for dette inntektsåret.
+      </p>
+
+      <details class="form-details" id="formue-details" hidden>
+        <summary id="formue-form-summary">Registrer formuesverdi</summary>
+        <form id="formue-form" class="grid-form" novalidate>
+          <input type="hidden" id="val-id" />
+          <label class="field">
+            <span>Type eiendel</span>
+            <select id="val-kind">
+              <option value="eiendom">Fast eiendom</option>
+              <option value="verdipapir">Verdipapir / aksje</option>
+              <option value="annet">Annen eiendel</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Beskrivelse</span>
+            <input
+              type="text"
+              id="val-label"
+              required
+              maxlength="255"
+              placeholder="f.eks. Næringseiendom Storgata 10 eller Equinor ASA"
+            />
+          </label>
+          <label class="field" id="val-security-wrap">
+            <span>Knytt til verdipapir <span class="muted">(valgfritt)</span></span>
+            <select id="val-security">
+              <option value="">Ingen</option>
+            </select>
+          </label>
+          <label class="field" id="val-kommune-wrap">
+            <span>Kommunenummer <span class="muted">(eiendom, 4 sifre)</span></span>
+            <input type="text" id="val-kommune" inputmode="numeric" maxlength="4" placeholder="f.eks. 0301" />
+          </label>
+          <label class="field" id="val-gnr-wrap">
+            <span>Gnr/bnr <span class="muted">(eiendom)</span></span>
+            <input type="text" id="val-gnr" maxlength="64" placeholder="f.eks. 12/34" />
+          </label>
+          <label class="field">
+            <span>Bokført verdi i balansen</span>
+            <input type="text" id="val-book" inputmode="decimal" value="0,00" />
+          </label>
+          <label class="field">
+            <span>Skattemessig formuesverdi</span>
+            <input type="text" id="val-formue" inputmode="decimal" required placeholder="0,00" />
+          </label>
+          <label class="field full-width">
+            <span>Merknad <span class="muted">(valgfritt)</span></span>
+            <input type="text" id="val-note" maxlength="1000" />
+          </label>
+          <div class="form-actions full-width">
+            <button type="submit" class="btn btn-primary" id="val-save">Lagre formuesverdi</button>
+            <button type="button" class="btn btn-ghost" id="val-cancel" hidden>Avbryt redigering</button>
+          </div>
+        </form>
+        <p class="status" id="val-status" hidden></p>
+      </details>
+    </section>
+  </div>
+</BaseLayout>
+
+<style>
+  .page-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-bottom: 1rem;
+  }
+  .page-head h1 {
+    margin: 0;
+    font-size: clamp(1.6rem, 1.2rem + 1.6vw, 2.2rem);
+  }
+  .orgnr {
+    margin: 0.2rem 0 0;
+  }
+  .head-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem;
+  }
+  .year-nav {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .year {
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    min-width: 3.5rem;
+    text-align: center;
+  }
+  .card + .card {
+    margin-top: 1.25rem;
+  }
+  .summary-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+    gap: 1rem;
+  }
+  .metric {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+  }
+  .metric-label {
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+  }
+  .metric-value {
+    font-size: 1.2rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+  .metric-hint {
+    font-size: 0.85rem;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .form-details {
+    margin-top: 1.25rem;
+    border-top: 1px solid var(--border);
+    padding-top: 1rem;
+  }
+  .form-details summary {
+    font-weight: 600;
+    cursor: pointer;
+    margin-bottom: 0.75rem;
+  }
+  .grid-form {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+    gap: 0.85rem 1rem;
+    margin-top: 0.75rem;
+  }
+  .full-width {
+    grid-column: 1 / -1;
+  }
+  .check {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .form-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 0.25rem;
+  }
+  .row-actions {
+    display: flex;
+    gap: 0.5rem;
+    justify-content: flex-end;
+    white-space: nowrap;
+  }
+</style>
+
+<script>
+  import {
+    ApiError,
+    createFormueValuation,
+    createSecurity,
+    deleteFormueValuation,
+    deleteSecurity,
+    listFormueValuations,
+    listSecurities,
+    updateFormueValuation,
+    updateSecurity,
+    type Company,
+    type FormueAssetKind,
+    type FormueValuation,
+    type OwnedSecurity,
+    type SecurityType,
+  } from '../lib/api';
+  import { currentCompany, loadCompanies } from '../lib/company';
+  import { el, setStatus, show } from '../lib/dom';
+  import { kroner, orgnummer } from '../lib/format';
+  import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
+  import {
+    ASSET_KIND_LABELS,
+    SECURITY_TYPE_LABELS,
+    computeFormueSummary,
+    computeFritaksmetodenPreview,
+    oreToDecimalString,
+    parseDecimalToOre,
+    validateKommuneNr,
+    validateOptionalOrgnr,
+  } from '../lib/verdipapirer';
+
+  const pageStatus = el<HTMLParagraphElement>('#page-status');
+  const secStatus = el<HTMLParagraphElement>('#sec-status');
+  const valStatus = el<HTMLParagraphElement>('#val-status');
+  const secForm = el<HTMLFormElement>('#security-form');
+  const valForm = el<HTMLFormElement>('#formue-form');
+
+  let company: Company;
+  const asked = Number(new URLSearchParams(window.location.search).get('aar'));
+  let year =
+    Number.isInteger(asked) && asked >= 2000 && asked <= 2100
+      ? asked
+      : new Date().getFullYear() - 1;
+  let securities: OwnedSecurity[] = [];
+  let valuations: FormueValuation[] = [];
+
+  const mayWrite = (): boolean => canInCompany(company, 'ledger:write');
+
+  function cell(text: string, className?: string): HTMLTableCellElement {
+    const td = document.createElement('td');
+    td.textContent = text;
+    if (className !== undefined) td.className = className;
+    return td;
+  }
+
+  function decimalInput(value: string): string {
+    return value.replace('.', ',');
+  }
+
+  function renderSummary(): void {
+    let totalCostOre = 0n;
+    for (const sec of securities) {
+      totalCostOre += parseDecimalToOre(sec.acquisition_cost) ?? 0n;
+    }
+    const fm = computeFritaksmetodenPreview(securities);
+    const fv = computeFormueSummary(valuations);
+    el('#sum-cost').textContent = kroner(oreToDecimalString(totalCostOre));
+    el('#sum-exempt-div').textContent = kroner(fm.exemptDividends);
+    el('#sum-three-pct').textContent = `3 %-regel: ${kroner(fm.taxableThreePercent)}`;
+    el('#sum-book').textContent = kroner(fv.totalBookValue);
+    el('#sum-year').textContent = String(year);
+    el('#sum-formue').textContent = kroner(fv.totalFormueValue);
+    el('#sum-diff').textContent = `Forskjell: ${kroner(fv.difference)}`;
+  }
+
+  function refreshSecuritySelect(): void {
+    const select = el<HTMLSelectElement>('#val-security');
+    const prev = select.value;
+    const none = document.createElement('option');
+    none.value = '';
+    none.textContent = 'Ingen';
+    select.replaceChildren(
+      none,
+      ...securities.map((sec) => {
+        const option = document.createElement('option');
+        option.value = String(sec.id);
+        option.textContent = `${sec.name} (${SECURITY_TYPE_LABELS[sec.security_type] ?? sec.security_type})`;
+        return option;
+      }),
+    );
+    if (prev !== '') select.value = prev;
+  }
+
+  function resetSecurityForm(): void {
+    el<HTMLInputElement>('#sec-id').value = '';
+    secForm.reset();
+    el<HTMLInputElement>('#sec-country').value = 'NO';
+    el<HTMLInputElement>('#sec-account').value = '1350';
+    el<HTMLInputElement>('#sec-quantity').value = '0';
+    el<HTMLInputElement>('#sec-cost').value = '0,00';
+    el<HTMLInputElement>('#sec-dividends').value = '0,00';
+    el<HTMLInputElement>('#sec-gain').value = '0,00';
+    el<HTMLInputElement>('#sec-fritak').checked = true;
+    el('#security-form-summary').textContent = 'Legg til verdipapir';
+    el('#sec-save').textContent = 'Lagre verdipapir';
+    show(el('#sec-cancel'), false);
+  }
+
+  function editSecurity(sec: OwnedSecurity): void {
+    el<HTMLInputElement>('#sec-id').value = String(sec.id);
+    el<HTMLInputElement>('#sec-name').value = sec.name;
+    el<HTMLSelectElement>('#sec-type').value = sec.security_type;
+    el<HTMLInputElement>('#sec-orgnr').value = sec.orgnr ?? '';
+    el<HTMLInputElement>('#sec-isin').value = sec.isin ?? '';
+    el<HTMLInputElement>('#sec-country').value = sec.country_code;
+    el<HTMLInputElement>('#sec-account').value = sec.account_code;
+    el<HTMLInputElement>('#sec-quantity').value = decimalInput(sec.quantity);
+    el<HTMLInputElement>('#sec-cost').value = decimalInput(sec.acquisition_cost);
+    el<HTMLInputElement>('#sec-dividends').value = decimalInput(sec.dividends_received);
+    el<HTMLInputElement>('#sec-gain').value = decimalInput(sec.realized_gain_loss);
+    el<HTMLInputElement>('#sec-acquired').value = sec.acquired_on ?? '';
+    el<HTMLInputElement>('#sec-disposed').value = sec.disposed_on ?? '';
+    el<HTMLInputElement>('#sec-fritak').checked = sec.fritaksmetoden_eligible;
+    el<HTMLInputElement>('#sec-note').value = sec.note ?? '';
+    el('#security-form-summary').textContent = `Rediger ${sec.name}`;
+    el('#sec-save').textContent = 'Oppdater verdipapir';
+    show(el('#sec-cancel'), true);
+    el<HTMLDetailsElement>('#security-details').open = true;
+    el('#security-details').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+
+  function renderSecurities(): void {
+    const tbody = el<HTMLTableSectionElement>('#securities-body');
+    const writable = mayWrite();
+    tbody.replaceChildren(
+      ...securities.map((sec) => {
+        const tr = document.createElement('tr');
+        const nameCell = document.createElement('td');
+        const strong = document.createElement('strong');
+        strong.textContent = sec.name;
+        nameCell.append(strong);
+        const subParts: string[] = [];
+        if (sec.orgnr) subParts.push(`Org.nr. ${orgnummer(sec.orgnr)}`);
+        if (sec.isin) subParts.push(`ISIN ${sec.isin}`);
+        if (subParts.length > 0) {
+          const sub = document.createElement('div');
+          sub.className = 'muted';
+          sub.textContent = subParts.join(' · ');
+          nameCell.append(sub);
+        }
+
+        const actions = document.createElement('td');
+        actions.className = 'row-actions';
+        if (writable) {
+          const editBtn = document.createElement('button');
+          editBtn.type = 'button';
+          editBtn.className = 'btn-link';
+          editBtn.textContent = 'Rediger';
+          editBtn.addEventListener('click', () => editSecurity(sec));
+
+          const delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.className = 'btn-link';
+          delBtn.textContent = 'Slett';
+          delBtn.addEventListener('click', () => {
+            if (!window.confirm(`Slette verdipapiret «${sec.name}»?`)) return;
+            void deleteSecurity(company.id, sec.id)
+              .then(async () => {
+                setStatus(secStatus, 'Verdipapiret er slettet.', 'ok');
+                await refresh();
+              })
+              .catch((error: unknown) => {
+                setStatus(
+                  secStatus,
+                  error instanceof ApiError ? error.message : 'Klarte ikke å slette verdipapiret.',
+                );
+              });
+          });
+          actions.append(editBtn, delBtn);
+        }
+
+        tr.append(
+          nameCell,
+          cell(SECURITY_TYPE_LABELS[sec.security_type] ?? sec.security_type),
+          cell(sec.account_code),
+          cell(decimalInput(sec.quantity), 'num'),
+          cell(kroner(sec.acquisition_cost), 'num'),
+          cell(kroner(sec.dividends_received), 'num'),
+          cell(kroner(sec.realized_gain_loss), 'num'),
+          cell(sec.fritaksmetoden_eligible ? 'Ja' : 'Nei'),
+          actions,
+        );
+        return tr;
+      }),
+    );
+    show(el('#securities-empty'), securities.length === 0);
+    show(el('#security-details'), writable);
+    refreshSecuritySelect();
+  }
+
+  function resetFormueForm(): void {
+    el<HTMLInputElement>('#val-id').value = '';
+    valForm.reset();
+    el<HTMLInputElement>('#val-book').value = '0,00';
+    el<HTMLInputElement>('#val-formue').value = '';
+    el('#formue-form-summary').textContent = 'Registrer formuesverdi';
+    el('#val-save').textContent = 'Lagre formuesverdi';
+    show(el('#val-cancel'), false);
+    syncAssetKindFields();
+  }
+
+  function syncAssetKindFields(): void {
+    const kind = el<HTMLSelectElement>('#val-kind').value as FormueAssetKind;
+    show(el('#val-kommune-wrap'), kind === 'eiendom');
+    show(el('#val-gnr-wrap'), kind === 'eiendom');
+    show(el('#val-security-wrap'), kind === 'verdipapir');
+  }
+
+  function editValuation(val: FormueValuation): void {
+    el<HTMLInputElement>('#val-id').value = String(val.id);
+    el<HTMLSelectElement>('#val-kind').value = val.asset_kind;
+    el<HTMLInputElement>('#val-label').value = val.label;
+    el<HTMLSelectElement>('#val-security').value = val.security_id === null ? '' : String(val.security_id);
+    el<HTMLInputElement>('#val-kommune').value = val.kommune_nr ?? '';
+    el<HTMLInputElement>('#val-gnr').value = val.gnr_bnr ?? '';
+    el<HTMLInputElement>('#val-book').value = decimalInput(val.book_value);
+    el<HTMLInputElement>('#val-formue').value = decimalInput(val.formue_value);
+    el<HTMLInputElement>('#val-note').value = val.note ?? '';
+    el('#formue-form-summary').textContent = `Rediger ${val.label}`;
+    el('#val-save').textContent = 'Oppdater formuesverdi';
+    show(el('#val-cancel'), true);
+    syncAssetKindFields();
+    el<HTMLDetailsElement>('#formue-details').open = true;
+    el('#formue-details').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+
+  function renderValuations(): void {
+    el('#formue-year').textContent = String(year);
+    const tbody = el<HTMLTableSectionElement>('#formue-body');
+    const writable = mayWrite();
+    tbody.replaceChildren(
+      ...valuations.map((val) => {
+        const tr = document.createElement('tr');
+        const place = [val.kommune_nr, val.gnr_bnr].filter(Boolean).join(' / ');
+        const actions = document.createElement('td');
+        actions.className = 'row-actions';
+        if (writable) {
+          const editBtn = document.createElement('button');
+          editBtn.type = 'button';
+          editBtn.className = 'btn-link';
+          editBtn.textContent = 'Rediger';
+          editBtn.addEventListener('click', () => editValuation(val));
+
+          const delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.className = 'btn-link';
+          delBtn.textContent = 'Slett';
+          delBtn.addEventListener('click', () => {
+            if (!window.confirm(`Slette formuesverdien «${val.label}»?`)) return;
+            void deleteFormueValuation(company.id, val.id)
+              .then(async () => {
+                setStatus(valStatus, 'Formuesverdien er slettet.', 'ok');
+                await refresh();
+              })
+              .catch((error: unknown) => {
+                setStatus(
+                  valStatus,
+                  error instanceof ApiError ? error.message : 'Klarte ikke å slette formuesverdien.',
+                );
+              });
+          });
+          actions.append(editBtn, delBtn);
+        }
+
+        tr.append(
+          cell(val.label),
+          cell(ASSET_KIND_LABELS[val.asset_kind] ?? val.asset_kind),
+          cell(place),
+          cell(kroner(val.book_value), 'num'),
+          cell(kroner(val.formue_value), 'num'),
+          actions,
+        );
+        return tr;
+      }),
+    );
+    show(el('#formue-empty'), valuations.length === 0);
+    show(el('#formue-details'), writable);
+  }
+
+  async function refresh(): Promise<void> {
+    el('#year').textContent = String(year);
+    el<HTMLAnchorElement>('#to-skattemelding').href = `/skattemelding/#${year}`;
+    const [secList, valList] = await Promise.all([
+      listSecurities(company.id),
+      listFormueValuations(company.id, year),
+    ]);
+    securities = secList.securities;
+    valuations = valList.valuations;
+    renderSecurities();
+    renderValuations();
+    renderSummary();
+  }
+
+  el('#val-kind').addEventListener('change', syncAssetKindFields);
+  el('#sec-cancel').addEventListener('click', () => {
+    resetSecurityForm();
+    setStatus(secStatus, '');
+  });
+  el('#val-cancel').addEventListener('click', () => {
+    resetFormueForm();
+    setStatus(valStatus, '');
+  });
+
+  secForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    setStatus(secStatus, '');
+    const name = el<HTMLInputElement>('#sec-name').value.trim();
+    if (name === '') {
+      setStatus(secStatus, 'Oppgi navn på verdipapiret.');
+      return;
+    }
+    const orgnrRaw = el<HTMLInputElement>('#sec-orgnr').value.trim();
+    const orgnrErr = validateOptionalOrgnr(orgnrRaw);
+    if (orgnrErr !== null) {
+      setStatus(secStatus, orgnrErr);
+      return;
+    }
+    const costOre = parseDecimalToOre(el<HTMLInputElement>('#sec-cost').value);
+    const divOre = parseDecimalToOre(el<HTMLInputElement>('#sec-dividends').value);
+    const gainOre = parseDecimalToOre(el<HTMLInputElement>('#sec-gain').value);
+    const qtyRaw = el<HTMLInputElement>('#sec-quantity').value.trim().replace(/\s+/g, '').replace(',', '.');
+    if (costOre === null || divOre === null || gainOre === null || !/^\d+(?:\.\d+)?$/.test(qtyRaw || '0')) {
+      setStatus(secStatus, 'Kontroller at antall og beløp er gyldige tall.');
+      return;
+    }
+
+    const payload = {
+      security_type: el<HTMLSelectElement>('#sec-type').value as SecurityType,
+      name,
+      orgnr: orgnrRaw === '' ? null : orgnrRaw.replace(/\s+/g, ''),
+      isin: el<HTMLInputElement>('#sec-isin').value.trim().toUpperCase() || null,
+      country_code: (el<HTMLInputElement>('#sec-country').value.trim() || 'NO').toUpperCase(),
+      account_code: el<HTMLInputElement>('#sec-account').value.trim() || '1350',
+      quantity: qtyRaw || '0',
+      acquisition_cost: oreToDecimalString(costOre),
+      dividends_received: oreToDecimalString(divOre),
+      realized_gain_loss: oreToDecimalString(gainOre),
+      acquired_on: el<HTMLInputElement>('#sec-acquired').value || null,
+      disposed_on: el<HTMLInputElement>('#sec-disposed').value || null,
+      fritaksmetoden_eligible: el<HTMLInputElement>('#sec-fritak').checked,
+      note: el<HTMLInputElement>('#sec-note').value.trim() || null,
+    };
+
+    const existingId = el<HTMLInputElement>('#sec-id').value;
+    const saveBtn = el<HTMLButtonElement>('#sec-save');
+    saveBtn.disabled = true;
+    const req =
+      existingId === ''
+        ? createSecurity(company.id, payload)
+        : updateSecurity(company.id, Number(existingId), payload);
+
+    void req
+      .then(async () => {
+        resetSecurityForm();
+        setStatus(secStatus, 'Verdipapiret er lagret.', 'ok');
+        await refresh();
+      })
+      .catch((error: unknown) => {
+        setStatus(
+          secStatus,
+          error instanceof ApiError ? error.message : 'Klarte ikke å lagre verdipapiret.',
+        );
+      })
+      .finally(() => {
+        saveBtn.disabled = false;
+      });
+  });
+
+  valForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    setStatus(valStatus, '');
+    const kind = el<HTMLSelectElement>('#val-kind').value as FormueAssetKind;
+    const label = el<HTMLInputElement>('#val-label').value.trim();
+    if (label === '') {
+      setStatus(valStatus, 'Oppgi beskrivelse av eiendelen.');
+      return;
+    }
+    const kommuneRaw = el<HTMLInputElement>('#val-kommune').value.trim();
+    const kommuneErr = kind === 'eiendom' ? validateKommuneNr(kommuneRaw) : null;
+    if (kommuneErr !== null) {
+      setStatus(valStatus, kommuneErr);
+      return;
+    }
+    const bookOre = parseDecimalToOre(el<HTMLInputElement>('#val-book').value);
+    const formueOre = parseDecimalToOre(el<HTMLInputElement>('#val-formue').value);
+    if (bookOre === null || formueOre === null || el<HTMLInputElement>('#val-formue').value.trim() === '') {
+      setStatus(valStatus, 'Oppgi gyldige beløp for bokført verdi og skattemessig formuesverdi.');
+      return;
+    }
+
+    const secIdRaw = el<HTMLSelectElement>('#val-security').value;
+    const payload = {
+      tax_year: year,
+      asset_kind: kind,
+      security_id: kind === 'verdipapir' && secIdRaw !== '' ? Number(secIdRaw) : null,
+      label,
+      kommune_nr: kind === 'eiendom' && kommuneRaw !== '' ? kommuneRaw : null,
+      gnr_bnr: kind === 'eiendom' ? el<HTMLInputElement>('#val-gnr').value.trim() || null : null,
+      book_value: oreToDecimalString(bookOre),
+      formue_value: oreToDecimalString(formueOre),
+      note: el<HTMLInputElement>('#val-note').value.trim() || null,
+    };
+
+    const existingId = el<HTMLInputElement>('#val-id').value;
+    const saveBtn = el<HTMLButtonElement>('#val-save');
+    saveBtn.disabled = true;
+    const req =
+      existingId === ''
+        ? createFormueValuation(company.id, payload)
+        : updateFormueValuation(company.id, Number(existingId), payload);
+
+    void req
+      .then(async () => {
+        resetFormueForm();
+        setStatus(valStatus, 'Formuesverdien er lagret.', 'ok');
+        await refresh();
+      })
+      .catch((error: unknown) => {
+        setStatus(
+          valStatus,
+          error instanceof ApiError ? error.message : 'Klarte ikke å lagre formuesverdien.',
+        );
+      })
+      .finally(() => {
+        saveBtn.disabled = false;
+      });
+  });
+
+  function changeYear(step: number): void {
+    year += step;
+    resetFormueForm();
+    void refresh().catch((error: unknown) => {
+      setStatus(pageStatus, error instanceof ApiError ? error.message : 'Vi fikk ikke hentet året.');
+    });
+  }
+
+  el('#year-prev').addEventListener('click', () => changeYear(-1));
+  el('#year-next').addEventListener('click', () => changeYear(1));
+
+  void loadSession().then(async (session) => {
+    if (session === null) {
+      redirectToLogin();
+      return;
+    }
+    try {
+      const companies = await loadCompanies();
+      if (companies.length === 0) {
+        window.location.href = '/';
+        return;
+      }
+      const current = currentCompany(companies);
+      if (current === undefined) return;
+      company = current;
+      el('#orgnr').textContent = `Org.nr. ${orgnummer(company.orgnr)}`;
+      syncAssetKindFields();
+      await refresh();
+      el('#loading').hidden = true;
+      el('#content').hidden = false;
+    } catch (error: unknown) {
+      el('#loading').hidden = true;
+      setStatus(
+        pageStatus,
+        error instanceof ApiError ? error.message : 'Vi fikk ikke hentet verdipapirer og formue.',
+      );
+    }
+  });
+</script>

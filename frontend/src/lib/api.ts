@@ -4340,6 +4340,57 @@ export const getMvaFiling = (companyId: number, filingId: number): Promise<MvaFi
 export const mvaDocumentUrl = (companyId: number, filingId: number, dataType: string): string =>
   `${API_BASE_URL}/api/v1/companies/${companyId}/mva/innsendinger/${filingId}/dokument?type=${encodeURIComponent(dataType)}`;
 
+export interface MvaRegisterStatus {
+  company_id: number;
+  orgnr: string;
+  kilde: 'skatteetaten' | 'lokal';
+  oppslag_status: 'hentet' | 'ikke_konfigurert' | 'utilgjengelig';
+  melding: string | null;
+  registered: boolean;
+  register_status: string;
+  registration_date: string | null;
+  deregistration_date: string | null;
+  category: string | null;
+  categories: string[];
+  period_type: string | null;
+  fetched_at: string | null;
+}
+
+export interface MvaTermSubmissionStatus {
+  year: number;
+  termin: number | null;
+  period_name: string | null;
+  category: string | null;
+  status: string;
+  submitted_at: string | null;
+  deadline: string | null;
+  reference: string | null;
+}
+
+export interface MvaSubmissionStatus {
+  company_id: number;
+  orgnr: string;
+  year: number;
+  kilde: 'skatteetaten' | 'lokal';
+  oppslag_status: 'hentet' | 'ikke_konfigurert' | 'utilgjengelig';
+  melding: string | null;
+  terms: MvaTermSubmissionStatus[];
+  fetched_at: string | null;
+}
+
+/** Query Skatteetaten's mvaregisteravgiftssubjekt API (or local fallback when unconfigured). */
+export const getMvaRegisterStatus = (companyId: number): Promise<MvaRegisterStatus> =>
+  request<MvaRegisterStatus>(`/api/v1/companies/${companyId}/mva/registerstatus`);
+
+/** Query Skatteetaten's mvameldinginnsendingstatus API for a year (or local fallback). */
+export const getMvaSubmissionStatus = (
+  companyId: number,
+  year?: number,
+): Promise<MvaSubmissionStatus> =>
+  request<MvaSubmissionStatus>(
+    `/api/v1/companies/${companyId}/mva/innsendingsstatus${year === undefined ? '' : `?year=${year}`}`,
+  );
+
 // --- Skattemelding ---------------------------------------------------------------
 //
 // An aksjeselskap's or enkeltpersonforetak's skattemelding and næringsspesifikasjon
@@ -4505,6 +4556,91 @@ export interface LandbrukSkattekortSummary {
   ektefelle_andel_prosent: string;
 }
 
+export interface SkattemeldingLinearAsset {
+  key: string;
+  label: string;
+  acquired_on: string | null;
+  disposed_on: string | null;
+  opening: string;
+  additions: string;
+  cost: string;
+  useful_life_years: number | null;
+  grants: string;
+  disposals: string;
+  basis: string;
+  depreciation: string;
+  closing: string;
+}
+
+export interface SkattemeldingNonDepreciableAsset {
+  key: string;
+  label: string;
+  acquired_on: string | null;
+  disposed_on: string | null;
+  opening: string;
+  additions: string;
+  grants: string;
+  disposals: string;
+  basis: string;
+  closing: string;
+}
+
+export interface SkattemeldingAttachment {
+  id: number;
+  company_id: number;
+  year: number;
+  bilag_attachment_id: number | null;
+  filename: string;
+  content_type: string;
+  byte_size: number;
+  sha256: string;
+  created_at: string;
+}
+
+export interface SkattemeldingAttachmentList {
+  company_id: number;
+  year: number;
+  attachments: SkattemeldingAttachment[];
+}
+
+export interface SkattemeldingFormueValuationSummary {
+  id: number;
+  tax_year: number;
+  asset_kind: string;
+  label: string;
+  kommune_nr: string | null;
+  gnr_bnr: string | null;
+  book_value: string;
+  formue_value: string;
+}
+
+export interface SkattemeldingFritaksmetodenSummary {
+  exempt_dividends: string;
+  taxable_three_percent: string;
+  exempt_realized_gain: string;
+  non_deductible_realized_loss: string;
+  security_count: number;
+}
+
+export interface SkattemeldingValidationJob {
+  company_id: number;
+  year: number;
+  job_id: string;
+  status: 'pending' | 'running' | 'completed' | 'failed';
+  payload_bytes: number;
+  poll_url: string;
+  filing: SkattemeldingFiling | null;
+  error: string | null;
+}
+
+export type SkattemeldingCheckResult = SkattemeldingFiling | SkattemeldingValidationJob;
+
+export function isSkattemeldingValidationJob(
+  result: SkattemeldingCheckResult,
+): result is SkattemeldingValidationJob {
+  return 'job_id' in result && typeof result.job_id === 'string';
+}
+
 export interface SkattemeldingYear {
   company_id: number;
   year: number;
@@ -4554,6 +4690,12 @@ export interface SkattemeldingYear {
   andel_innehaver_forslag?: string | null;
   personinntekt?: SkattemeldingPersoninntekt | null;
   landbruk_skattekort?: LandbrukSkattekortSummary | null;
+  linear_assets?: SkattemeldingLinearAsset[];
+  non_depreciable_assets?: SkattemeldingNonDepreciableAsset[];
+  attachments?: SkattemeldingAttachment[];
+  formue_valuations?: SkattemeldingFormueValuationSummary[];
+  fritaksmetoden?: SkattemeldingFritaksmetodenSummary | null;
+  async_threshold_bytes?: number;
 }
 
 /** The year as the books have it now, or last year when `year` is left out. */
@@ -4594,8 +4736,8 @@ export const checkSkattemelding = (
   year: number,
   ytelserTilAksjonaerer: boolean,
   finalYear?: FinalYearAnswers,
-): Promise<SkattemeldingFiling> =>
-  json<SkattemeldingFiling>(`/api/v1/companies/${companyId}/skattemelding/kontroll`, 'POST', {
+): Promise<SkattemeldingCheckResult> =>
+  json<SkattemeldingCheckResult>(`/api/v1/companies/${companyId}/skattemelding/kontroll`, 'POST', {
     aar: year,
     ytelser_til_aksjonaerer: ytelserTilAksjonaerer,
     ...(finalYear ?? {}),
@@ -4611,11 +4753,55 @@ export const checkEnkSkattemelding = (
   companyId: number,
   year: number,
   answers: EnkCheckAnswers,
-): Promise<SkattemeldingFiling> =>
-  json<SkattemeldingFiling>(`/api/v1/companies/${companyId}/skattemelding/kontroll`, 'POST', {
+): Promise<SkattemeldingCheckResult> =>
+  json<SkattemeldingCheckResult>(`/api/v1/companies/${companyId}/skattemelding/kontroll`, 'POST', {
     aar: year,
     ...answers,
   });
+
+/** Poll an asynchronous (>10 MB) Skatteetaten validation job until completion. */
+export const pollSkattemeldingValidationJob = (
+  companyId: number,
+  year: number,
+  jobId: string,
+): Promise<SkattemeldingValidationJob> =>
+  request<SkattemeldingValidationJob>(
+    `/api/v1/companies/${companyId}/skattemelding/${year}/validering-jobb/${encodeURIComponent(jobId)}`,
+  );
+
+/** List queued PDF attachments (skattemelding-vedlegg) for a tax year. */
+export const listSkattemeldingAttachments = (
+  companyId: number,
+  year: number,
+): Promise<SkattemeldingAttachmentList> =>
+  request<SkattemeldingAttachmentList>(
+    `/api/v1/companies/${companyId}/skattemelding/${year}/vedlegg`,
+  );
+
+/** Upload a PDF attachment to be included with the year's skattemelding submission. */
+export const uploadSkattemeldingAttachment = (
+  companyId: number,
+  year: number,
+  file: File,
+): Promise<SkattemeldingAttachment> => {
+  const form = new FormData();
+  form.append('file', file);
+  return request<SkattemeldingAttachment>(
+    `/api/v1/companies/${companyId}/skattemelding/${year}/vedlegg`,
+    { method: 'POST', body: form },
+  );
+};
+
+/** Remove a queued PDF attachment from a tax year. */
+export const deleteSkattemeldingAttachment = (
+  companyId: number,
+  year: number,
+  attachmentId: number,
+): Promise<void> =>
+  request<void>(
+    `/api/v1/companies/${companyId}/skattemelding/${year}/vedlegg/${attachmentId}`,
+    { method: 'DELETE' },
+  );
 
 /**
  * Irreversible: files the checked skattemelding through Altinn.
@@ -4698,11 +4884,19 @@ export const saftFileUrl = (companyId: number, year: number, version: SaftVersio
   `${API_BASE_URL}/api/v1/companies/${companyId}/saft/fil?${saftQuery(year, version)}`;
 
 /**
- * Complete repatriation ZIP (SAF-T for all years, bilag, issued invoices, bank
- * statements, statutory filings, imported documents, and a SHA-256 README).
+ * Complete repatriation ZIP (SAF-T and Excel workbook per year, bilag, issued
+ * invoices, bank statements, statutory filings, imported documents, and a
+ * SHA-256 README).
  */
 export const fullExportUrl = (companyId: number): string =>
   `${API_BASE_URL}/api/v1/companies/${companyId}/eksport/komplett`;
+
+/**
+ * Single-workbook Excel (.xlsx) export of one financial year (Oversikt,
+ * Saldobalanse, Resultatregnskap, Balanse, Hovedbok, Kunder, Leverandoerer).
+ */
+export const excelExportUrl = (companyId: number, year?: number): string =>
+  `${API_BASE_URL}/api/v1/companies/${companyId}/eksport/excel${year === undefined ? '' : `?year=${year}`}`;
 
 /**
  * Ready-to-send bokføringsforskriften § 7-5 EEA storage notification letter
@@ -5260,6 +5454,8 @@ export interface OpeningReview {
   difference: string;
   postable: boolean;
   findings: YearFinding[];
+  source_filename?: string | null;
+  source_sha256?: string | null;
 }
 
 export interface OpeningVoucher {
@@ -5290,6 +5486,16 @@ export interface PostedYearVoucher {
   transaction_date: string;
   description: string;
   total: string;
+  attachment_id?: number | null;
+  attachment_filename?: string | null;
+  attachment_sha256?: string | null;
+}
+
+export interface OpeningArchiveSource {
+  source_kind?: 'saldobalanse' | 'saft' | 'manuell';
+  source_filename?: string | null;
+  source_sha256?: string | null;
+  archive_saldobalanse?: boolean;
 }
 
 const openingPath = (companyId: number): string => `/api/v1/companies/${companyId}/inngaende-balanse`;
@@ -5902,8 +6108,13 @@ export const postOpening = (
   companyId: number,
   lines: OpeningLineInput[],
   correct: boolean,
+  source?: OpeningArchiveSource,
 ): Promise<PostedYearVoucher> =>
-  json<PostedYearVoucher>(openingPath(companyId), 'POST', { lines, korriger: correct });
+  json<PostedYearVoucher>(openingPath(companyId), 'POST', {
+    lines,
+    korriger: correct,
+    ...(source ?? {}),
+  });
 
 export const reverseOpening = (companyId: number): Promise<PostedYearVoucher> =>
   request<PostedYearVoucher>(`${openingPath(companyId)}/reversering`, { method: 'POST' });
@@ -5916,6 +6127,7 @@ export interface YearEvent {
   reason: string | null;
   result: string | null;
   tax: string | null;
+  deferred_tax?: string | null;
 }
 
 export interface FinancialYearStatus {
@@ -5948,6 +6160,11 @@ export interface ClosingPlan {
   costs: string;
   result_before_tax: string;
   tax: string;
+  deferred_tax?: string;
+  deferred_tax_liability?: string;
+  deferred_tax_asset?: string;
+  temporary_differences?: string | null;
+  recognize_deferred_tax_asset?: boolean;
   result: string;
   tax_lines: PlannedLine[];
   disposition_lines: PlannedLine[];
@@ -5955,19 +6172,44 @@ export interface ClosingPlan {
   findings: YearFinding[];
 }
 
+export interface DeferredTaxInput {
+  temporaryDifferences?: string | null;
+  recognizeDeferredTaxAsset?: boolean;
+}
+
 const closingPath = (companyId: number): string => `/api/v1/companies/${companyId}/arsavslutning`;
 
-export const getClosingPlan = (companyId: number, year: number, tax: string): Promise<ClosingPlan> =>
-  request<ClosingPlan>(
-    `${closingPath(companyId)}?${new URLSearchParams({ aar: String(year), skattekostnad: tax || '0' })}`,
-  );
+export const getClosingPlan = (
+  companyId: number,
+  year: number,
+  tax: string,
+  deferred?: DeferredTaxInput,
+): Promise<ClosingPlan> => {
+  const params = new URLSearchParams({ aar: String(year), skattekostnad: tax || '0' });
+  if (deferred?.temporaryDifferences !== undefined && deferred.temporaryDifferences !== null) {
+    params.set('midlertidige_forskjeller', deferred.temporaryDifferences);
+  }
+  if (deferred?.recognizeDeferredTaxAsset === true) {
+    params.set('balansefor_utsatt_skattefordel', 'true');
+  }
+  return request<ClosingPlan>(`${closingPath(companyId)}?${params.toString()}`);
+};
 
 export const closeYear = (
   companyId: number,
   year: number,
   tax: string,
+  deferred?: DeferredTaxInput,
 ): Promise<ClosingPlan & { vouchers: PostedYearVoucher[] }> =>
-  json(closingPath(companyId), 'POST', { aar: year, skattekostnad: tax || '0', bekreftet: true });
+  json(closingPath(companyId), 'POST', {
+    aar: year,
+    skattekostnad: tax || '0',
+    ...(deferred?.temporaryDifferences !== undefined && deferred.temporaryDifferences !== null
+      ? { midlertidige_forskjeller: deferred.temporaryDifferences }
+      : {}),
+    balansefor_utsatt_skattefordel: deferred?.recognizeDeferredTaxAsset === true,
+    bekreftet: true,
+  });
 
 export const reopenYear = (
   companyId: number,
@@ -12102,3 +12344,156 @@ export const bookSkatteoppgjor = (
     'POST',
     payload,
   );
+
+// --- Verdipapirer og formuesverdier ----------------------------------------------
+
+export type SecurityType =
+  | 'aksje_norsk'
+  | 'aksje_utenlandsk'
+  | 'aksjefond'
+  | 'rentefond'
+  | 'obligasjon'
+  | 'annet';
+
+export interface OwnedSecurity {
+  id: number;
+  company_id: number;
+  security_type: SecurityType;
+  name: string;
+  orgnr: string | null;
+  isin: string | null;
+  country_code: string;
+  quantity: string;
+  acquisition_cost: string;
+  account_code: string;
+  fritaksmetoden_eligible: boolean;
+  acquired_on: string | null;
+  disposed_on: string | null;
+  realized_gain_loss: string;
+  dividends_received: string;
+  note: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface OwnedSecurityCreate {
+  security_type: SecurityType;
+  name: string;
+  orgnr?: string | null;
+  isin?: string | null;
+  country_code?: string;
+  quantity?: string;
+  acquisition_cost?: string;
+  account_code?: string;
+  fritaksmetoden_eligible?: boolean;
+  acquired_on?: string | null;
+  disposed_on?: string | null;
+  realized_gain_loss?: string;
+  dividends_received?: string;
+  note?: string | null;
+}
+
+export type OwnedSecurityPatch = Partial<OwnedSecurityCreate>;
+
+export interface SecuritiesList {
+  company_id: number;
+  securities: OwnedSecurity[];
+  total_acquisition_cost: string;
+  total_dividends_received: string;
+  total_realized_gain_loss: string;
+}
+
+export type FormueAssetKind = 'eiendom' | 'verdipapir' | 'annet';
+
+export interface FormueValuation {
+  id: number;
+  company_id: number;
+  tax_year: number;
+  asset_kind: FormueAssetKind;
+  security_id: number | null;
+  fixed_asset_id: number | null;
+  label: string;
+  kommune_nr: string | null;
+  gnr_bnr: string | null;
+  book_value: string;
+  formue_value: string;
+  note: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface FormueValuationCreate {
+  tax_year: number;
+  asset_kind: FormueAssetKind;
+  security_id?: number | null;
+  fixed_asset_id?: number | null;
+  label: string;
+  kommune_nr?: string | null;
+  gnr_bnr?: string | null;
+  book_value?: string;
+  formue_value: string;
+  note?: string | null;
+}
+
+export type FormueValuationPatch = Partial<FormueValuationCreate>;
+
+export interface FormueValuationList {
+  company_id: number;
+  tax_year: number | null;
+  valuations: FormueValuation[];
+  total_book_value: string;
+  total_formue_value: string;
+}
+
+export const listSecurities = (companyId: number): Promise<SecuritiesList> =>
+  request<SecuritiesList>(`/api/v1/companies/${companyId}/verdipapirer`);
+
+export const createSecurity = (
+  companyId: number,
+  payload: OwnedSecurityCreate,
+): Promise<OwnedSecurity> =>
+  json<OwnedSecurity>(`/api/v1/companies/${companyId}/verdipapirer`, 'POST', payload);
+
+export const updateSecurity = (
+  companyId: number,
+  securityId: number,
+  payload: OwnedSecurityPatch,
+): Promise<OwnedSecurity> =>
+  json<OwnedSecurity>(
+    `/api/v1/companies/${companyId}/verdipapirer/${securityId}`,
+    'PATCH',
+    payload,
+  );
+
+export const deleteSecurity = (companyId: number, securityId: number): Promise<void> =>
+  request<void>(`/api/v1/companies/${companyId}/verdipapirer/${securityId}`, { method: 'DELETE' });
+
+export const listFormueValuations = (
+  companyId: number,
+  taxYear?: number,
+): Promise<FormueValuationList> =>
+  request<FormueValuationList>(
+    `/api/v1/companies/${companyId}/verdipapirer/formue${taxYear === undefined ? '' : `?tax_year=${taxYear}`}`,
+  );
+
+export const createFormueValuation = (
+  companyId: number,
+  payload: FormueValuationCreate,
+): Promise<FormueValuation> =>
+  json<FormueValuation>(`/api/v1/companies/${companyId}/verdipapirer/formue`, 'POST', payload);
+
+export const updateFormueValuation = (
+  companyId: number,
+  valuationId: number,
+  payload: FormueValuationPatch,
+): Promise<FormueValuation> =>
+  json<FormueValuation>(
+    `/api/v1/companies/${companyId}/verdipapirer/formue/${valuationId}`,
+    'PATCH',
+    payload,
+  );
+
+export const deleteFormueValuation = (companyId: number, valuationId: number): Promise<void> =>
+  request<void>(`/api/v1/companies/${companyId}/verdipapirer/formue/${valuationId}`, {
+    method: 'DELETE',
+  });

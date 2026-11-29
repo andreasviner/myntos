@@ -62,6 +62,7 @@ from myntos.domain.mva.models import MvaFiling
 from myntos.domain.peppol.models import PeppolIncomingDocument
 from myntos.saft import export as saft_export
 from myntos.saft import service as saft_service
+from myntos.saft import xlsx_export
 from myntos.saft.check import Severity
 from myntos.saft.models import ImportedDocument
 from myntos.skattemelding.models import SkattemeldingFiling
@@ -198,6 +199,7 @@ async def build_complete_export(
     warnings: list[str] = []
     section_counts: dict[str, int] = {
         "saft": 0,
+        "excel": 0,
         "bilag": 0,
         "fakturaer": 0,
         "bank": 0,
@@ -235,6 +237,18 @@ async def build_complete_export(
                 )
             )
             for year in years:
+                snapshot = await saft_service.load(
+                    db,
+                    company=company,
+                    year=year,
+                    exported_by=exported_by,
+                    software_version=__version__,
+                    created_at=moment,
+                )
+                # Always include a human-readable Excel workbook for every financial year.
+                xlsx_bytes = xlsx_export.build_workbook(snapshot.audit)
+                add_bytes(f"regnskap_{year}.xlsx", xlsx_bytes, section="excel")
+
                 if year < saft_export.FIRST_EXPORTABLE_YEAR:
                     note = (
                         f"SAF-T Financial for {year} er ikke eksportert som XML.\n\n"
@@ -253,14 +267,6 @@ async def build_complete_export(
                     continue
 
                 version = saft_export.version_for_year(year)
-                snapshot = await saft_service.load(
-                    db,
-                    company=company,
-                    year=year,
-                    exported_by=exported_by,
-                    software_version=__version__,
-                    created_at=moment,
-                )
                 findings = saft_service.findings(snapshot)
                 blocking = [f for f in findings if f.severity is Severity.FEIL]
                 if blocking:
@@ -818,6 +824,7 @@ def _build_manifest(
     ]
     section_labels = (
         ("saft/", "saft", "SAF-T Financial XML / merknader"),
+        ("regnskap_<år>.xlsx", "excel", "samlet Excel-arbeidsbok per regnskapsår"),
         ("bilag/", "bilag", "arkiverte bilag og begrunnelser"),
         ("fakturaer/", "fakturaer", "utstedte fakturaer (PDF og EHF XML) og purringer"),
         ("bank/", "bank", "importerte kontoutskrifter"),

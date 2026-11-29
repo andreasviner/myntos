@@ -66,3 +66,15 @@ class SkattemeldingNotAvailableError(SkattemeldingError):
     asking), or it refused to prepare one; the message says which, in
     Skatteetaten's terms translated, and what to do.
     """
+
+
+class SkattemeldingAttachmentNotFoundError(SkattemeldingError):
+    """No such skattemelding attachment in this company."""
+
+
+class SkattemeldingAttachmentInvalidError(SkattemeldingError):
+    """The uploaded attachment violates Altinn/Skatteetaten rules (type, size, count)."""
+
+
+class SkattemeldingValidationJobNotFoundError(SkattemeldingError):
+    """No such asynchronous validation job in this company."""

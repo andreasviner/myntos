@@ -44,6 +44,7 @@ class Saldogruppe(enum.StrEnum):
     A = "a"  # kontormaskiner o.l.
     B = "b"  # ervervet forretningsverdi
     C = "c"  # vogntog, lastebiler, busser, varebiler, drosjebiler
+    C2 = "c2"  # varebiler som bare bruker elektrisitet til framdrift (nullutslipp, 30 %)
     D = "d"  # personbiler, traktorer, maskiner, redskap, instrumenter, inventar
     E = "e"  # skip, fartøyer, rigger
     F = "f"  # fly, helikopter
@@ -65,6 +66,7 @@ GROUP_LABELS: dict[Saldogruppe, str] = {
     Saldogruppe.A: "Saldogruppe a: kontormaskiner o.l.",
     Saldogruppe.B: "Saldogruppe b: ervervet forretningsverdi",
     Saldogruppe.C: "Saldogruppe c: varebiler, lastebiler, busser, vogntog, drosjer",
+    Saldogruppe.C2: "Saldogruppe c2: varebiler nullutslipp (30 %)",
     Saldogruppe.D: "Saldogruppe d: personbiler, traktorer, maskiner, redskap, inventar",
     Saldogruppe.E: "Saldogruppe e: skip, fartøyer, rigger",
     Saldogruppe.F: "Saldogruppe f: fly, helikopter",
@@ -79,7 +81,7 @@ GROUP_LABELS: dict[Saldogruppe, str] = {
 #: Avskrives under ett: one saldo for the whole group (§ 14-41 fjerde ledd).
 #: The law says per næring and per kommune; Myntos keeps one per company
 #: (docs/anlegg.md, What is not built).
-COLLECTIVE = frozenset({Saldogruppe.A, Saldogruppe.B, Saldogruppe.C, Saldogruppe.D})
+COLLECTIVE = frozenset({Saldogruppe.A, Saldogruppe.B, Saldogruppe.C, Saldogruppe.C2, Saldogruppe.D})
 #: Hvert driftsmiddel på egen saldo (§ 14-41 fjerde ledd).
 PER_ASSET = frozenset({Saldogruppe.E, Saldogruppe.F, Saldogruppe.G, Saldogruppe.H, Saldogruppe.I})
 #: Under ett for hver bygning (§ 14-41 fjerde ledd siste punktum).
@@ -89,7 +91,9 @@ SALE_REDUCES_SALDO = COLLECTIVE | PER_BUILDING
 #: A negative saldo is taken to income, at least at the group's rate (§ 14-46).
 #: Group b's negative saldo goes to the gevinst- og tapskonto instead
 #: (§ 14-44 tredje ledd annet punktum).
-NEGATIVE_INCOME = frozenset({Saldogruppe.A, Saldogruppe.C, Saldogruppe.D, Saldogruppe.J})
+NEGATIVE_INCOME = frozenset(
+    {Saldogruppe.A, Saldogruppe.C, Saldogruppe.C2, Saldogruppe.D, Saldogruppe.J}
+)
 #: The groups a building may belong to, for a j saldo to hang off.
 BUILDING_GROUPS = frozenset({Saldogruppe.H, Saldogruppe.I})
 #: Depreciated at all, by a rate on a saldo.
@@ -147,6 +151,7 @@ _RATES_FROM_2024: dict[Saldogruppe, Decimal] = {
     Saldogruppe.A: Decimal("0.30"),
     Saldogruppe.B: Decimal("0.20"),
     Saldogruppe.C: Decimal("0.24"),
+    Saldogruppe.C2: Decimal("0.30"),
     Saldogruppe.D: Decimal("0.20"),
     Saldogruppe.E: Decimal("0.14"),
     Saldogruppe.F: Decimal("0.12"),
@@ -251,6 +256,7 @@ DEPRECIATION_ACCOUNT: dict[Saldogruppe, str] = {
     Saldogruppe.A: "6015",
     Saldogruppe.B: "6020",
     Saldogruppe.C: "6010",
+    Saldogruppe.C2: "6010",
     Saldogruppe.D: "6015",
     Saldogruppe.E: "6010",
     Saldogruppe.F: "6010",

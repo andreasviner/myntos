@@ -347,19 +347,28 @@ and `api/v1/skattemelding.py`:
 - **No forhåndsfastsetting:** Skatteetaten refuses `PART_TYPE_ER_IKKE_STOETTET`
   for personal returns, so `service.is_final` is always false for ENK.
 
+- **Owned securities, formue valuations, saldo c2/linear/non-depreciable, PDF attachments & async validation (built 2026-11-29):**
+  - `domain/verdipapirer/` (`OwnedSecurity`, `FormueValuation`) + `/verdipapirer/`
+    UI and `api/v1/verdipapirer.py` CRUD routes feed AS fritaksmetoden permanent
+    differences (100 % dividend reversal + 3 % taxable share + realized
+    gain/loss) into `naeringsspesifikasjon.py` and distinct tax formue values
+    for real estate and shares into `upersonlig.py` and `personlig.py`.
+  - Fixed-asset register and næringsspesifikasjon now support saldo group `c2`
+    (30 % zero-emission vans), `lineaertavskrevetAnleggsmiddel`, and
+    `ikkeAvskrivbartAnleggsmiddel` (including ENK `skjermingsgrunnlag`), all
+    validated against vendored 2025 v6 and 2026 v7 XSDs.
+  - Supporting PDF attachments (`GET/POST/DELETE .../skattemelding/{year}/vedlegg`)
+    are sanitized and deduplicated via `integrations/altinn/attachments.py` and
+    uploaded as `skattemelding-vedlegg` during submission.
+  - Payloads exceeding `skattemelding_async_threshold_bytes` (default 10 MB)
+    automatically start Skatteetaten's async validation API (HTTP 202) and are
+    polled via `GET .../skattemelding/{year}/validering-jobb/{job_id}` until
+    completed.
+
 **Not built**, and what each means for a user:
 
 - **Other organisation forms (ANS, DA, SA, NUF, ...):** refused with
   `organisasjonsform_ikke_stottet`; only AS and ENK are filed from Myntos.
-- **Real estate and shares in the formue**: their formue value is not their
-  book value, so they are left out and named in the findings; the person adds
-  them on skatteetaten.no after filing.
-- **Saldo groups beyond a–j** (time-limited rights, non-depreciable assets,
-  `anlegg_ikke_stottet`), and attachments (PDF `skattemelding-vedlegg`).
-- **The async job API** (`…/v2/jobb/…`), mandatory above 10 MB of base64
-  næringsspesifikasjon. A small company's is a few kilobytes (the TT02 one was
-  6 KB); one that large would be refused by Altinn at upload, not
-  truncated.
 - **Klage and endringsanmodning**: only `egenfastsetting` is sent. A
   correction before the deadline is a new egenfastsetting from the same page.
 - **A forhåndsfastsetting in last year's format** (`fjoraaretsSkattemelding`),

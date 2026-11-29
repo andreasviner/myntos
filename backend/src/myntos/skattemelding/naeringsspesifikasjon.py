@@ -54,6 +54,7 @@ from typing import cast
 from myntos.domain.anlegg.rules import Saldogruppe
 from myntos.domain.anlegg.saldo import SaldoSpecification, SaldoYear
 from myntos.domain.arsoppgjor.findings import Finding, Severity, feil, merknad
+from myntos.domain.verdipapirer.service import FritaksmetodenSummary
 from myntos.skattemelding import codes
 from myntos.skattemelding.xmlwriter import Node
 
@@ -89,6 +90,7 @@ _SALDO_BALANCE_POST: dict[str, str] = {
     "a": "1280",
     "b": "1080",
     "c": "1238",
+    "c2": "1238",
     "d": "1205",
     "e": "1221",
     "f": "1225",
@@ -97,7 +99,7 @@ _SALDO_BALANCE_POST: dict[str, str] = {
     "i": "1105",
     "j": "1120",
 }
-_NEGATIVE_SALDO_EQUITY_GROUPS = frozenset({"a", "c", "d", "j"})
+_NEGATIVE_SALDO_EQUITY_GROUPS = frozenset({"a", "c", "c2", "d", "j"})
 
 # Posts the controls refuse with a minus sign (N_FEIL_NEGATIV_*). Others may be
 # negative: a bank account overdrawn at year end is a negative 1920.
@@ -276,6 +278,8 @@ class Grunnlag:
     #: skogOgToemmerkonto (§ 14-81) cards configured for the year.
     jordbrukskonto: JordbrukskontoSpec | None = None
     toemmerkonto: ToemmerkontoSpec | None = None
+    #: AS only: fritaksmetoden permanent differences derived from owned_security.
+    fritaksmetoden: FritaksmetodenSummary | None = None
 
 
 @dataclass(frozen=True)
@@ -354,6 +358,43 @@ class SaldoLine:
 
 
 @dataclass(frozen=True)
+class LinearAssetLine:
+    """Linearly depreciated time-limited right (§ 14-50) for ``lineaertavskrevetAnleggsmiddel``."""
+
+    key: str
+    label: str
+    acquired_on: date | None
+    disposed_on: date | None
+    opening: Decimal
+    additions: Decimal
+    cost: Decimal
+    useful_life_years: int | None
+    grants: Decimal
+    disposals: Decimal
+    basis: Decimal
+    depreciation: Decimal
+    to_gain_loss_account: Decimal
+    closing: Decimal
+
+
+@dataclass(frozen=True)
+class NonDepreciableAssetLine:
+    """One non-depreciable asset (land, milk quota, art) for ``ikkeAvskrivbartAnleggsmiddel``."""
+
+    key: str
+    label: str
+    acquired_on: date | None
+    disposed_on: date | None
+    opening: Decimal
+    additions: Decimal
+    grants: Decimal
+    disposals: Decimal
+    basis: Decimal
+    to_gain_loss_account: Decimal
+    closing: Decimal
+
+
+@dataclass(frozen=True)
 class GainLossLine:
     opening: Decimal
     gains: Decimal
@@ -412,6 +453,8 @@ class Naeringsspesifikasjon:
     toemmerkonto: ToemmerkontoSpec | None = None
     private_withdrawals: Decimal = ZERO
     private_injections: Decimal = ZERO
+    linear_assets: tuple[LinearAssetLine, ...] = ()
+    non_depreciable_assets: tuple[NonDepreciableAssetLine, ...] = ()
 
     @property
     def is_enk(self) -> bool:
@@ -573,9 +616,14 @@ def _rate(part: Decimal, whole: Decimal) -> Decimal:
 
 def _saldi(
     spec: SaldoSpecification | None, findings: list[Finding]
-) -> tuple[list[SaldoLine], GainLossLine | None]:
+) -> tuple[
+    list[SaldoLine],
+    list[LinearAssetLine],
+    list[NonDepreciableAssetLine],
+    GainLossLine | None,
+]:
     if spec is None or not spec.saldi:
-        return [], None
+        return [], [], [], None
     if not spec.posted:
         findings.append(
             feil(
@@ -585,16 +633,14 @@ def _saldi(
             )
         )
     lines: list[SaldoLine] = []
+    linear_lines: list[LinearAssetLine] = []
+    non_dep_lines: list[NonDepreciableAssetLine] = []
     for saldo in spec.saldi:
-        if saldo.saldogruppe in (Saldogruppe.LINEAER, Saldogruppe.IKKE_AVSKRIVBAR):
-            findings.append(
-                feil(
-                    "anlegg_ikke_stottet",
-                    f"«{saldo.label}» er en tidsbegrenset rettighet eller et anleggsmiddel som "
-                    "ikke avskrives. Myntos sender ennå bare saldogruppene a til j i "
-                    "næringsspesifikasjonen.",
-                )
-            )
+        if saldo.saldogruppe is Saldogruppe.LINEAER:
+            linear_lines.append(_linear_line(saldo))
+            continue
+        if saldo.saldogruppe is Saldogruppe.IKKE_AVSKRIVBAR:
+            non_dep_lines.append(_non_depreciable_line(saldo))
             continue
         lines.append(_saldo_line(saldo))
     gtk = spec.gain_loss_account
@@ -611,7 +657,45 @@ def _saldi(
             closing=_money(gtk.closing),
             rate_percent=_rate(abs(taken), abs(base)),
         )
-    return lines, gain_loss
+    return lines, linear_lines, non_dep_lines, gain_loss
+
+
+def _linear_line(saldo: SaldoYear) -> LinearAssetLine:
+    cost = (
+        _money(saldo.cost) if saldo.cost is not None else _money(saldo.additions or saldo.opening)
+    )
+    return LinearAssetLine(
+        key=saldo.key,
+        label=saldo.label,
+        acquired_on=saldo.acquired_on,
+        disposed_on=saldo.disposed_on,
+        opening=_money(saldo.opening),
+        additions=_money(saldo.additions),
+        cost=cost,
+        useful_life_years=saldo.useful_life_years,
+        grants=_money(saldo.grants),
+        disposals=_money(saldo.disposals),
+        basis=_money(saldo.basis),
+        depreciation=_money(saldo.depreciation),
+        to_gain_loss_account=_money(saldo.to_gain_loss_account),
+        closing=_money(saldo.closing),
+    )
+
+
+def _non_depreciable_line(saldo: SaldoYear) -> NonDepreciableAssetLine:
+    return NonDepreciableAssetLine(
+        key=saldo.key,
+        label=saldo.label,
+        acquired_on=saldo.acquired_on,
+        disposed_on=saldo.disposed_on,
+        opening=_money(saldo.opening),
+        additions=_money(saldo.additions),
+        grants=_money(saldo.grants),
+        disposals=_money(saldo.disposals),
+        basis=_money(saldo.basis),
+        to_gain_loss_account=_money(saldo.to_gain_loss_account),
+        closing=_money(saldo.closing),
+    )
 
 
 def _saldo_line(saldo: SaldoYear) -> SaldoLine:
@@ -712,10 +796,13 @@ def build(grunnlag: Grunnlag) -> Naeringsspesifikasjon:
             )
         )
 
-    saldi, gain_loss = _saldi(grunnlag.saldo, findings)
+    saldi, linear_assets, non_depreciable_assets, gain_loss = _saldi(grunnlag.saldo, findings)
 
-    if regnskapsplikt is Regnskapsplikt.INGEN and saldi:
-        saldo_depreciation = _money(sum((s.depreciation for s in saldi), ZERO))
+    if regnskapsplikt is Regnskapsplikt.INGEN and (saldi or linear_assets):
+        saldo_depreciation = _money(
+            sum((s.depreciation for s in saldi), ZERO)
+            + sum((a.depreciation for a in linear_assets), ZERO)
+        )
         booked_6000 = _money(
             sum(
                 (
@@ -742,18 +829,53 @@ def build(grunnlag: Grunnlag) -> Naeringsspesifikasjon:
     # fullRegnskapsplikt.
     tax = sum((p.natural for p in posts if p.category == _TAX), ZERO)
     permanent: list[PermanentDifference] = []
-    if regnskapsplikt is Regnskapsplikt.FULL and tax:
+    if regnskapsplikt is Regnskapsplikt.FULL:
         types = codes.by_code(grunnlag.year, codes.PERMANENT_DIFFERENCE)
-        name = "positivSkattekostnad" if tax > 0 else "negativSkattekostnad"
-        entry = types[name]
-        permanent.append(
-            PermanentDifference(
-                type=name,
-                name=entry.name,
-                amount=_money(abs(tax)),
-                adds=entry.kategori == "tillegg",
+        if tax:
+            name = "positivSkattekostnad" if tax > 0 else "negativSkattekostnad"
+            entry = types[name]
+            permanent.append(
+                PermanentDifference(
+                    type=name,
+                    name=entry.name,
+                    amount=_money(abs(tax)),
+                    adds=entry.kategori == "tillegg",
+                )
             )
-        )
+        # AS fritaksmetoden (skatteloven § 2-38): permanent differences from
+        # qualifying equity holdings registered under Verdipapirer.
+        fm = grunnlag.fritaksmetoden if business_type is Virksomhetstype.OEVRIG_SELSKAP else None
+        if fm is not None and fm.has_adjustments:
+            for code_name, raw_amount in (
+                ("tilbakefoeringAvInntektsfoertUtbytte", fm.exempt_dividends),
+                ("skattepliktigDelAvUtbytterOgUtdelinger", fm.taxable_three_percent),
+                (
+                    "regnskapsmessigGevinstVedRealisasjonAvFinansielleInstrumenter",
+                    fm.exempt_realized_gain,
+                ),
+                (
+                    "regnskapsmessigTapVedRealisasjonAvFinansielleInstrumenter",
+                    fm.non_deductible_realized_loss,
+                ),
+            ):
+                if raw_amount > ZERO and code_name in types:
+                    entry = types[code_name]
+                    permanent.append(
+                        PermanentDifference(
+                            type=code_name,
+                            name=entry.name,
+                            amount=_money(raw_amount),
+                            adds=entry.kategori == "tillegg",
+                        )
+                    )
+            findings.append(
+                merknad(
+                    "fritaksmetoden_fra_verdipapirer",
+                    "Permanente forskjeller etter fritaksmetoden (skatteloven § 2-38) er tatt "
+                    "med fra verdipapirregisteret (utbytte med 3 %-sjablong og realisert "
+                    "gevinst/tap).",
+                )
+            )
     additions = sum((d.amount for d in permanent if d.adds), ZERO)
     deductions = sum((d.amount for d in permanent if not d.adds), ZERO)
     temporary_change = ZERO
@@ -843,6 +965,8 @@ def build(grunnlag: Grunnlag) -> Naeringsspesifikasjon:
         toemmerkonto=active_tk,
         private_withdrawals=_money(max(ZERO, grunnlag.private_withdrawals)),
         private_injections=_money(max(ZERO, grunnlag.private_injections)),
+        linear_assets=tuple(linear_assets),
+        non_depreciable_assets=tuple(non_depreciable_assets),
     )
 
 
@@ -1046,9 +1170,13 @@ def _auto_derived_posts(
     if nsp.regnskapsplikt is not Regnskapsplikt.INGEN:
         return set()
     omitted = set(omloeps_omitted)
-    if nsp.saldi:
-        if sum((s.depreciation for s in nsp.saldi), ZERO) > 0:
+    if nsp.saldi or nsp.linear_assets:
+        total_dep = sum((s.depreciation for s in nsp.saldi), ZERO) + sum(
+            (a.depreciation for a in nsp.linear_assets), ZERO
+        )
+        if total_dep > 0:
             omitted.add(("annenDriftskostnad", "6000"))
+    if nsp.saldi:
         if sum((s.income for s in nsp.saldi), ZERO) > 0:
             omitted.add(("annenDriftsinntekt", "3895"))
         positive_by_group: dict[str, Decimal] = defaultdict(lambda: ZERO)
@@ -1103,10 +1231,18 @@ def document(
             }
         )
 
-    if nsp.saldi or nsp.gain_loss:
+    if nsp.non_depreciable_assets or nsp.saldi or nsp.linear_assets or nsp.gain_loss:
         spec: dict[str, object] = {}
+        if nsp.non_depreciable_assets:
+            spec["ikkeAvskrivbartAnleggsmiddel"] = [
+                _ikke_avskrivbart_node(line) for line in nsp.non_depreciable_assets
+            ]
         if nsp.saldi:
             spec["saldoavskrevetAnleggsmiddel"] = [_saldo_node(line) for line in nsp.saldi]
+        if nsp.linear_assets:
+            spec["lineaertavskrevetAnleggsmiddel"] = [
+                _lineaert_node(line) for line in nsp.linear_assets
+            ]
         if nsp.gain_loss:
             spec["gevinstOgTapskonto"] = [_gain_loss_node(nsp.gain_loss)]
         tree["spesifikasjonAvAnleggsmiddel"] = spec
@@ -1290,6 +1426,62 @@ def _saldo_node(line: SaldoLine) -> Node:
         node["gevinstOverfoertTilGevinstOgTapskonto"] = _beloep(line.to_gain_loss_account)
     elif line.to_gain_loss_account < 0:
         node["tapOverfoertTilGevinstOgTapskonto"] = _beloep(-line.to_gain_loss_account)
+    return node
+
+
+def _lineaert_node(line: LinearAssetLine) -> Node:
+    """Non-derived inputs of ``LineaertavskrevetAnleggsmiddel`` (XSD v6/v7)."""
+    node: dict[str, object] = {
+        "id": f"lineaer-{line.key}",
+        "objektidentifikator": {"tekst": line.key},
+        "objektbeskrivelse": {"tekst": line.label},
+    }
+    if line.acquired_on is not None:
+        node["ervervsdato"] = {"dato": line.acquired_on}
+    if line.disposed_on is not None:
+        node["realisasjonsdato"] = {"dato": line.disposed_on}
+    if line.opening:
+        node["inngaaendeVerdi"] = _beloep(line.opening)
+    if line.grants:
+        node["offentligTilskudd"] = _beloep(line.grants)
+    if line.disposals:
+        node["vederlagVedRealisasjonOgUttak"] = _beloep(line.disposals)
+    if line.to_gain_loss_account > 0:
+        node["gevinstOverfoertTilGevinstOgTapskonto"] = _beloep(line.to_gain_loss_account)
+    elif line.to_gain_loss_account < 0:
+        node["tapOverfoertTilGevinstOgTapskonto"] = _beloep(-line.to_gain_loss_account)
+    if line.cost:
+        node["anskaffelseskost"] = _beloep(line.cost)
+    if line.useful_life_years is not None:
+        node["levetid"] = {"heltall": line.useful_life_years}
+    if line.depreciation:
+        node["aaretsAvskrivning"] = _beloep(line.depreciation)
+    return node
+
+
+def _ikke_avskrivbart_node(line: NonDepreciableAssetLine) -> Node:
+    """Non-derived inputs of ``IkkeAvskrivbartAnleggsmiddel`` (XSD v6/v7)."""
+    node: dict[str, object] = {
+        "id": f"ikkeavskrivbar-{line.key}",
+        "objektidentifikator": {"tekst": line.key},
+        "objektbeskrivelse": {"tekst": line.label},
+    }
+    if line.acquired_on is not None:
+        node["ervervsdato"] = {"dato": line.acquired_on}
+    if line.disposed_on is not None:
+        node["realisasjonsdato"] = {"dato": line.disposed_on}
+    if line.opening:
+        node["inngaaendeVerdi"] = _beloep(line.opening)
+    if line.grants:
+        node["offentligTilskudd"] = _beloep(line.grants)
+    if line.disposals:
+        node["vederlagVedRealisasjonOgUttak"] = _beloep(line.disposals)
+    if line.to_gain_loss_account > 0:
+        node["gevinstOverfoertTilGevinstOgTapskonto"] = _beloep(line.to_gain_loss_account)
+    elif line.to_gain_loss_account < 0:
+        node["tapOverfoertTilGevinstOgTapskonto"] = _beloep(-line.to_gain_loss_account)
+    if line.additions:
+        node["nyanskaffelse"] = _beloep(line.additions)
     return node
 
 

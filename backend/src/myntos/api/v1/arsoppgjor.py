@@ -38,12 +38,13 @@ company wall that ``get_company_context`` has not already settled.
 
 from __future__ import annotations
 
+import hashlib
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Literal
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, File, Query, UploadFile, status
+from fastapi import APIRouter, File, Form, Query, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
@@ -54,16 +55,19 @@ from myntos.api.deps import (
     CurrentCompany,
     CurrentUser,
     DbSession,
+    Storage,
     key_post,
 )
 from myntos.core.clock import utc_now
-from myntos.domain.arsoppgjor import closing, opening, winding_up
+from myntos.domain.arsoppgjor import closing, opening, saldobalanse_pdf, winding_up
 from myntos.domain.arsoppgjor.errors import (
     InvalidOpeningBalanceError,
     YearNotClosableError,
 )
 from myntos.domain.arsoppgjor.findings import Finding
 from myntos.domain.arsoppgjor.saldobalanse import MAX_BYTES
+from myntos.domain.bilag import service as bilag_service
+from myntos.domain.bilag.models import PDF_CONTENT_TYPE
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.ledger.models import AccountType, PartyType, Transaction
 from myntos.saft import opening_import, reader
@@ -133,6 +137,14 @@ class PostOpeningRequest(OpeningLinesRequest):
     # mean; without it a second post is refused rather than doubling every
     # balance.
     korriger: bool = False
+    # Optional metadata from a prior saldobalanse CSV / SAF-T preview; when set
+    # (or when archive_saldobalanse is True alongside a source), Myntos renders
+    # and archives an A4 PDF of the opening saldobalanse as primary bilag on
+    # the posted IB voucher (bokføringsloven § 13).
+    source_kind: Literal["saldobalanse", "saft", "manuell"] | None = None
+    source_filename: str | None = Field(default=None, max_length=200)
+    source_sha256: str | None = Field(default=None, max_length=64)
+    archive_saldobalanse: bool = False
 
 
 class OpeningLineResponse(BaseModel):
@@ -223,9 +235,19 @@ class PostedVoucherResponse(BaseModel):
     transaction_date: date
     description: str
     total: Decimal
+    attachment_id: int | None = None
+    attachment_filename: str | None = None
+    attachment_sha256: str | None = None
 
 
-def _posted(company_id: int, transaction: Transaction) -> PostedVoucherResponse:
+def _posted(
+    company_id: int,
+    transaction: Transaction,
+    *,
+    attachment_id: int | None = None,
+    attachment_filename: str | None = None,
+    attachment_sha256: str | None = None,
+) -> PostedVoucherResponse:
     return PostedVoucherResponse(
         company_id=company_id,
         id=transaction.id,
@@ -233,6 +255,9 @@ def _posted(company_id: int, transaction: Transaction) -> PostedVoucherResponse:
         transaction_date=transaction.transaction_date,
         description=transaction.description,
         total=sum((line.debit for line in transaction.lines), Decimal("0.00")),
+        attachment_id=attachment_id,
+        attachment_filename=attachment_filename,
+        attachment_sha256=attachment_sha256,
     )
 
 
@@ -324,7 +349,8 @@ async def review_opening(
 
 
 class SaldobalanseResponse(OpeningReviewResponse):
-    pass
+    source_filename: str | None = None
+    source_sha256: str | None = None
 
 
 @router.post("/companies/{company_id}/inngaende-balanse/saldobalanse", openapi_extra=KEY_PREVIEW)
@@ -342,19 +368,124 @@ async def read_saldobalanse(
     «Konto» or «Kontonr», and the balance either in one signed column
     («Utgående saldo», «UB» or «Saldo»; positive is debit) or in a «Debet» and
     «Kredit» pair. The answer is the same review as ``/kontroll``, with the
-    lines to send on to it; ``party_id`` is never filled, since the file does
+    lines to send on to it, plus ``source_filename`` and ``source_sha256`` so
+    ``POST /inngaende-balanse`` can archive a primary-documentation PDF bilag on
+    the posted ``IB`` voucher. ``party_id`` is never filled, since the file does
     not say which customer an open item belongs to. 422
     ``invalid_saldobalanse`` names the line or column it could not read.
-
-    The file is not kept: it is a CSV export, not the bilag. The documentation
-    of the opening balance is the previous year's approved årsregnskap and
-    saldobalanse, which belong in the archive as the documents they are.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     content = await file.read(MAX_BYTES + 1)
     _, checked = await opening.from_saldobalanse(db, company=context.company, content=content)
     response = _review(context.company.id, checked)
-    return SaldobalanseResponse(**response.model_dump())
+    return SaldobalanseResponse(
+        **response.model_dump(),
+        source_filename=file.filename,
+        source_sha256=hashlib.sha256(content).hexdigest(),
+    )
+
+
+async def _archive_opening_pdf(
+    db: DbSession,
+    storage: Storage,
+    *,
+    company: CurrentCompany,
+    transaction: Transaction,
+    user_id: int,
+    source_kind: str,
+    source_filename: str | None,
+    source_sha256: str | None,
+) -> tuple[int, str, str]:
+    now = utc_now()
+    pdf_bytes = saldobalanse_pdf.render_saldobalanse_pdf(
+        company=company.company,
+        transaction=transaction,
+        year=transaction.financial_year,
+        source_kind=source_kind,
+        source_filename=source_filename,
+        source_sha256=source_sha256,
+        archived_at=now,
+    )
+    stem = f"saldobalanse-ib-{transaction.financial_year}"
+    if source_filename:
+        clean_src = bilag_service.sanitise_filename(source_filename)
+        base = clean_src.rsplit(".", maxsplit=1)[0] if "." in clean_src else clean_src
+        if base:
+            stem = f"{base}-ib-{transaction.financial_year}"
+    attachment = await bilag_service.attach_document(
+        db,
+        storage,
+        company=company.company,
+        transaction=transaction,
+        content=pdf_bytes,
+        filename=f"{stem}.pdf",
+        uploaded_by_user_id=user_id,
+        content_type=PDF_CONTENT_TYPE,
+    )
+    return attachment.id, attachment.filename, attachment.sha256
+
+
+@router.post(
+    "/companies/{company_id}/inngaende-balanse/csv",
+    status_code=status.HTTP_201_CREATED,
+    response_model=None,
+    openapi_extra=key_post("importere og føre inngående balanse fra saldobalanse CSV"),
+)
+async def import_saldobalanse_csv(
+    context: CurrentCompany,
+    db: DbSession,
+    user: CurrentUser,
+    storage: Storage,
+    file: Annotated[UploadFile, File()],
+    korriger: Annotated[bool, Form()] = False,
+) -> PostedVoucherResponse | JSONResponse:
+    """Import a saldobalanse CSV, post the ``IB`` opening voucher, and archive a PDF bilag.
+
+    Parses the uploaded saldobalanse CSV (same format as ``/saldobalanse``),
+    posts the opening-balance voucher into the ``IB`` journal (optionally
+    replacing a standing one when ``korriger=true``), renders a printable A4 PDF
+    copy carrying the original CSV filename and SHA-256 digest, and archives it
+    into the append-only bilag store attached to the posted ``IB`` voucher
+    (bokføringsloven § 13 primary documentation).
+
+    Answers 201 with the posted voucher plus ``attachment_id``,
+    ``attachment_filename``, and ``attachment_sha256``. Refusals: 422
+    ``invalid_saldobalanse`` or ``invalid_opening_balance``; 409
+    ``opening_balance_exists`` / ``no_opening_balance`` /
+    ``opening_balance_not_allowed``. Needs ``ledger:write``; an API key needs
+    ``post``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    content = await file.read(MAX_BYTES + 1)
+    source_sha256 = hashlib.sha256(content).hexdigest()
+    lines, _ = await opening.from_saldobalanse(db, company=context.company, content=content)
+    try:
+        transaction = await opening.post_opening(
+            db,
+            company=context.company,
+            lines=lines,
+            correct=korriger,
+            created_by_user_id=user.id,
+        )
+    except InvalidOpeningBalanceError as error:
+        return _refused(str(error), "invalid_opening_balance", error.findings)
+    att_id, att_name, att_sha = await _archive_opening_pdf(
+        db,
+        storage,
+        company=context,
+        transaction=transaction,
+        user_id=user.id,
+        source_kind="saldobalanse",
+        source_filename=file.filename,
+        source_sha256=source_sha256,
+    )
+    return _posted(
+        context.company.id,
+        transaction,
+        attachment_id=att_id,
+        attachment_filename=att_name,
+        attachment_sha256=att_sha,
+    )
 
 
 class SaftSourceResponse(BaseModel):
@@ -391,6 +522,8 @@ class SaftOpeningResponse(OpeningReviewResponse):
     source: SaftSourceResponse
     accounts_to_add: list[AccountToAddResponse]
     parties_to_add: list[PartyToAddResponse]
+    source_filename: str | None = None
+    source_sha256: str | None = None
 
 
 @router.post("/companies/{company_id}/inngaende-balanse/saft", openapi_extra=KEY_PREVIEW)
@@ -459,6 +592,11 @@ async def read_saft(
             "filen er større enn 200 MB, som er det største Altinn tar imot av en SAF-T-fil"
         )
     found = await run_in_threadpool(reader.read, file.file)
+    file.file.seek(0)
+    hasher = hashlib.sha256()
+    while chunk := file.file.read(65536):
+        hasher.update(chunk)
+    source_sha256 = hasher.hexdigest()
     result = await opening_import.from_balances(db, company=context.company, found=found)
     response = _review(context.company.id, result.review)
     return SaftOpeningResponse(
@@ -496,6 +634,8 @@ async def read_saft(
             )
             for add in result.parties_to_add
         ],
+        source_filename=file.filename,
+        source_sha256=source_sha256,
     )
 
 
@@ -506,7 +646,11 @@ async def read_saft(
     openapi_extra=key_post("føre inngående balanse"),
 )
 async def post_opening(
-    payload: PostOpeningRequest, context: CurrentCompany, db: DbSession, user: CurrentUser
+    payload: PostOpeningRequest,
+    context: CurrentCompany,
+    db: DbSession,
+    user: CurrentUser,
+    storage: Storage,
 ) -> PostedVoucherResponse | JSONResponse:
     """Post the opening balance (inngående balanse). Cannot be undone, only reversed.
 
@@ -523,6 +667,12 @@ async def post_opening(
     replacement in the same request, so there is never a moment with two
     opening balances or with none. Without it a second post is refused rather
     than doubling every balance.
+
+    When ``source_kind`` (``saldobalanse`` or ``saft``), ``source_filename``,
+    or ``archive_saldobalanse: true`` is provided, Myntos also renders an A4
+    PDF of the opening saldobalanse (including source filename and SHA-256) and
+    archives it as an append-only bilag attached to the posted ``IB`` voucher
+    (bokføringsloven § 13).
 
     Answers 201 with the voucher. Refusals:
 
@@ -549,7 +699,32 @@ async def post_opening(
         )
     except InvalidOpeningBalanceError as error:
         return _refused(str(error), "invalid_opening_balance", error.findings)
-    return _posted(context.company.id, transaction)
+    should_archive = (
+        payload.archive_saldobalanse
+        or payload.source_filename is not None
+        or payload.source_kind in ("saldobalanse", "saft")
+    )
+    att_id: int | None = None
+    att_name: str | None = None
+    att_sha: str | None = None
+    if should_archive:
+        att_id, att_name, att_sha = await _archive_opening_pdf(
+            db,
+            storage,
+            company=context,
+            transaction=transaction,
+            user_id=user.id,
+            source_kind=payload.source_kind or "saldobalanse",
+            source_filename=payload.source_filename,
+            source_sha256=payload.source_sha256,
+        )
+    return _posted(
+        context.company.id,
+        transaction,
+        attachment_id=att_id,
+        attachment_filename=att_name,
+        attachment_sha256=att_sha,
+    )
 
 
 @router.post(
@@ -596,6 +771,7 @@ class YearEventResponse(BaseModel):
     reason: str | None
     result: Decimal | None
     tax: Decimal | None
+    deferred_tax: Decimal | None = None
 
 
 class YearResponse(BaseModel):
@@ -635,6 +811,7 @@ async def list_years(context: CurrentCompany, db: DbSession) -> list[YearRespons
                     reason=e.reason,
                     result=e.result,
                     tax=e.tax,
+                    deferred_tax=e.deferred_tax,
                 )
                 for e in item.events
             ],
@@ -660,6 +837,11 @@ class ClosingPlanResponse(BaseModel):
     costs: Decimal
     result_before_tax: Decimal
     tax: Decimal
+    deferred_tax: Decimal = Decimal("0.00")
+    deferred_tax_liability: Decimal = Decimal("0.00")
+    deferred_tax_asset: Decimal = Decimal("0.00")
+    temporary_differences: Decimal | None = None
+    recognize_deferred_tax_asset: bool = False
     result: Decimal
     tax_lines: list[PlannedLineResponse]
     disposition_lines: list[PlannedLineResponse]
@@ -689,6 +871,11 @@ def _plan(company_id: int, plan: closing.ClosingPlan) -> ClosingPlanResponse:
         costs=plan.costs,
         result_before_tax=plan.result_before_tax,
         tax=plan.tax,
+        deferred_tax=plan.deferred_tax,
+        deferred_tax_liability=plan.deferred_tax_liability,
+        deferred_tax_asset=plan.deferred_tax_asset,
+        temporary_differences=plan.temporary_differences,
+        recognize_deferred_tax_asset=plan.recognize_deferred_tax_asset,
         result=plan.result,
         tax_lines=lines(plan.tax_lines),
         disposition_lines=lines(plan.disposition_lines),
@@ -706,24 +893,34 @@ async def closing_plan(
     context: CurrentCompany,
     db: DbSession,
     skattekostnad: Annotated[Decimal, Query()] = Decimal("0.00"),
+    midlertidige_forskjeller: Annotated[Decimal | None, Query()] = None,
+    balansefor_utsatt_skattefordel: Annotated[bool, Query()] = False,
 ) -> ClosingPlanResponse:
     """What closing financial year ``aar`` would do (årsavslutning), without doing it.
 
     Closing a year moves its result (income minus costs) onto equity, so the
     next year opens its income and cost accounts at zero, and then locks the
     year so nothing more can be posted in it. This is the review step: the
-    year's ``revenue``, ``costs``, ``result_before_tax``, ``tax`` and
-    ``result``, the vouchers the close would post (``tax_lines``,
-    ``disposition_lines``) and ``findings``. Show it to the person before
-    ``POST /arsavslutning``, with the same ``skattekostnad``.
+    year's ``revenue``, ``costs``, ``result_before_tax``, ``tax``,
+    ``deferred_tax``, and ``result``, the vouchers the close would post
+    (``tax_lines``, ``disposition_lines``) and ``findings``. Show it to the
+    person before ``POST /arsavslutning``, with the same ``skattekostnad`` and
+    optional deferred tax parameters.
+
+    For an AS, optional ``midlertidige_forskjeller`` calculates deferred tax
+    (utsatt skatt) at 22 % against existing balances on ``2120`` (Utsatt skatt)
+    and ``1070`` (Utsatt skattefordel), posting the change on ``8320`` (Endring
+    i utsatt skatt). Negative temporary differences (net deferred tax asset) are
+    only capitalized onto ``1070`` when ``balansefor_utsatt_skattefordel=true``
+    (default false per NRS 8 small-company rule).
 
     How the result is placed depends on the organisation form, read off the
     company's registration in Enhetsregisteret rather than asked:
 
-    - AS (aksjeselskap, limited company): first the tax cost the person states
-      in ``skattekostnad`` (8300 against 2500; Myntos does not calculate tax).
-      A profit then covers any uncovered loss from earlier years (udekket tap,
-      8990/2080) and the rest goes to other equity (8960/2050). A loss is
+    - AS (aksjeselskap, limited company): payable tax cost in ``skattekostnad``
+      (8300 against 2500) and optional deferred tax change (8320 against 2120 or
+      1070). A profit then covers any uncovered loss from earlier years (udekket
+      tap, 8990/2080) and the rest goes to other equity (8960/2050). A loss is
       covered by other equity as far as it goes and the rest is carried as
       udekket tap, rather than driving 2050 negative.
     - ENK (enkeltpersonforetak, sole proprietorship): no tax, since the owner
@@ -736,9 +933,11 @@ async def closing_plan(
     ``aaret_er_ikke_over`` (a year closes after its last day, Oslo time),
     ``tidligere_aar_aapent`` (years close in order, because a year's opening
     equity comes from the one before), ``ukjent_organisasjonsform``,
-    ``organisasjonsform_ikke_stottet``, ``ugyldig_skatt``, ``skatt_for_enk`` and
+    ``organisasjonsform_ikke_stottet``, ``ugyldig_skatt``, ``skatt_for_enk``,
+    ``ugyldig_utsatt_skatt``, ``utsatt_skatt_for_enk`` and
     ``allerede_disponert`` (the closing accounts already carry postings).
-    Notes (``merknad``) to show: ``ingen_skattekostnad``, ``privatkonto_i_as``,
+    Notes (``merknad``) to show: ``ingen_skattekostnad``,
+    ``utsatt_skattefordel_ikke_balansefort``, ``privatkonto_i_as``,
     ``mva_ikke_gjort_opp`` (a VAT period of the year is not settled, and cannot
     be once the year is closed), ``ingen_inngaende_balanse``, and
     ``avskrivning_ikke_fort`` / ``avskrivning_utdatert`` (the anleggsregister's
@@ -750,7 +949,13 @@ async def closing_plan(
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
     plan = await closing.plan_closing(
-        db, company=context.company, year=aar, today=_today(), tax=skattekostnad
+        db,
+        company=context.company,
+        year=aar,
+        today=_today(),
+        tax=skattekostnad,
+        temporary_differences=midlertidige_forskjeller,
+        recognize_deferred_tax_asset=balansefor_utsatt_skattefordel,
     )
     return _plan(context.company.id, plan)
 
@@ -758,6 +963,8 @@ async def closing_plan(
 class CloseYearRequest(BaseModel):
     aar: int = Field(ge=2000, le=2100)
     skattekostnad: Decimal = Decimal("0.00")
+    midlertidige_forskjeller: Decimal | None = None
+    balansefor_utsatt_skattefordel: bool = False
     # The review step's confirmation. A close posts vouchers and locks the year
     # for every colleague; a request that did not come through the review is
     # refused rather than taken as consent.
@@ -818,6 +1025,8 @@ async def close_year(
             year=payload.aar,
             today=_today(),
             tax=payload.skattekostnad,
+            temporary_differences=payload.midlertidige_forskjeller,
+            recognize_deferred_tax_asset=payload.balansefor_utsatt_skattefordel,
             created_by_user_id=user.id,
         )
     except YearNotClosableError as error:

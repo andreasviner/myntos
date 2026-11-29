@@ -391,10 +391,20 @@ async def set_second(
     account_numbers: list[str],
 ) -> Naeringer:
     """Set up the second melding, or change it. Replaces the list of accounts whole."""
+    before = await load(db, company)
+    if before.main.category is Meldingskategori.OMVENDT_AVGIFTSPLIKT:
+        raise InvalidNaeringSetupError(
+            "et selskap som leverer melding for omvendt avgiftsplikt kan ikke ha en andre "
+            "mva-melding ved siden av"
+        )
     try:
         parsed = parse_period_type(period_type)
     except UnknownPeriodError as error:
         raise InvalidPeriodError(str(error)) from error
+    if parsed is PeriodType.TRE_MAANEDER:
+        raise InvalidPeriodError(
+            "kvartalsvise terminer (treMaaneder) gjelder bare for omvendt avgiftsplikt"
+        )
     if not 2000 <= valid_from.year <= 2100:
         raise InvalidNaeringSetupError(f"året {valid_from.year} er utenfor det Myntos regner med")
     wanted = sorted({number.strip() for number in account_numbers if number.strip()})
@@ -418,7 +428,6 @@ async def set_second(
             f"kontoplanen har ikke konto {', '.join(unknown)}; legg den til under Kontoplan først"
         )
 
-    before = await load(db, company)
     after = Naeringer(
         main=before.main,
         second=Naering(
@@ -494,6 +503,10 @@ async def guard_main_category(db: AsyncSession, company: Company, category: str)
         chosen = Meldingskategori(category)
     except ValueError:
         return  # the caller refuses an unknown category with its own words
+    if chosen is Meldingskategori.OMVENDT_AVGIFTSPLIKT:
+        raise InvalidNaeringSetupError(
+            "fjern den andre mva-meldingen før du bytter hovedmelding til omvendt avgiftsplikt"
+        )
     closing = [s.value for s in FilingStatus if s.closes_term]
     filed = await db.scalar(
         select(MvaFiling.id)

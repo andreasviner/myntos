@@ -180,6 +180,21 @@ class AnalysisValue:
 
 
 @dataclass(frozen=True)
+class OwnerEntry:
+    """One company owner/shareholder exported under ``MasterFiles/Owners``.
+
+    ``registration_number`` carries only a corporate organisasjonsnummer (never
+    a natural person's fødselsnummer) to preserve the zero-PII export invariant.
+    """
+
+    owner_id: str
+    name: str
+    registration_number: str | None = None
+    address: Address = Address(None, None, None, None)
+    account_id: str | None = None
+
+
+@dataclass(frozen=True)
 class LineAnalysis:
     analysis_type: str
     analysis_id: str
@@ -250,6 +265,7 @@ class AuditFile:
     parties: tuple[PartyEntry, ...] = ()
     tax_rates: tuple[TaxRatePeriod, ...] = ()
     analysis_values: tuple[AnalysisValue, ...] = ()
+    owners: tuple[OwnerEntry, ...] = ()
     journals: tuple[JournalEntries, ...] = field(default_factory=tuple)
 
     @property
@@ -467,6 +483,21 @@ def _analysis_table(master: ET.Element, values: Sequence[AnalysisValue]) -> None
         _opt(entry, "Status", value.status)
 
 
+def _owners(master: ET.Element, owners: Sequence[OwnerEntry]) -> None:
+    if not owners:
+        return
+    container = _sub(master, "Owners")
+    for owner in owners:
+        element = _sub(container, "Owner")
+        # CompanyStructure sequence first: RegistrationNumber, Name, Address...
+        _opt(element, "RegistrationNumber", owner.registration_number)
+        _sub(element, "Name", owner.name or NOT_AVAILABLE)
+        _address(element, owner.address)
+        # Owner extension sequence: OwnerID, AccountID
+        _opt(element, "OwnerID", owner.owner_id)
+        _opt(element, "AccountID", owner.account_id)
+
+
 def _amount(parent: ET.Element, name: str, amount: Decimal, line: Line | None = None) -> None:
     element = _sub(parent, name)
     _sub(element, "Amount", money(amount))
@@ -559,6 +590,7 @@ def build_xml(audit: AuditFile, version: SaftVersion) -> bytes:
     _parties(master, audit.parties, PartyKind.SUPPLIER)
     _tax_table(master, audit.tax_rates)
     _analysis_table(master, audit.analysis_values)
+    _owners(master, audit.owners)
     _entries(root, audit)
     return bytes(ET.tostring(root, encoding="utf-8", xml_declaration=True))
 

@@ -52,9 +52,10 @@ from decimal import Decimal
 from typing import Annotated, Literal
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, HTTPException, Query, Response, status
+from fastapi import APIRouter, File, Form, HTTPException, Query, Response, UploadFile, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
+from sqlalchemy import select
 
 from myntos.api.deps import (
     KEY_READ,
@@ -63,6 +64,7 @@ from myntos.api.deps import (
     DbSession,
     Storage,
     key_send,
+    key_write,
 )
 from myntos.api.files import file_response
 from myntos.api.v1.skatt import government_login_for
@@ -70,10 +72,19 @@ from myntos.core.clock import utc_now
 from myntos.core.config import get_settings
 from myntos.core.urls import safe_https_url
 from myntos.domain.arsoppgjor.findings import Finding, Severity
+from myntos.domain.bilag.errors import AttachmentNotFoundError
+from myntos.domain.bilag.models import Attachment
 from myntos.domain.identity import service as identity_service
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.identity.models import GovernmentLoginAttempt, User
 from myntos.domain.ledger.models import Company
+from myntos.domain.verdipapirer import service as verdipapirer_service
+from myntos.integrations.altinn.attachments import (
+    SKATTEMELDING_ATTACHMENT_RULES,
+    AltinnAttachmentError,
+    deduplicate_filenames,
+    validate_and_prepare_attachments,
+)
 from myntos.integrations.altinn.instances import AltinnInstanceError, InstanceRef
 from myntos.integrations.altinn.tokens import AltinnError, exchange_id_porten_token
 from myntos.integrations.skatteetaten import client as skattemelding_integration
@@ -89,13 +100,19 @@ from myntos.skattemelding import (
 )
 from myntos.skattemelding.errors import (
     SkattemeldingAnswerRequiredError,
+    SkattemeldingAttachmentInvalidError,
     SkattemeldingChangedError,
     SkattemeldingConfirmationRequiredError,
     SkattemeldingNotReadyError,
     SkattemeldingNotSubmittableError,
     SkattemeldingYearNotSupportedError,
 )
-from myntos.skattemelding.models import SkattemeldingFiling, SkattemeldingStatus
+from myntos.skattemelding.models import (
+    SkattemeldingAttachment,
+    SkattemeldingFiling,
+    SkattemeldingStatus,
+    SkattemeldingValidationJob,
+)
 
 router = APIRouter(tags=["skattemelding"])
 logger = logging.getLogger(__name__)
@@ -160,6 +177,83 @@ class SaldoResponse(BaseModel):
     closing: Decimal
     # What is sent: the depreciation as a percentage of the basis.
     rate_percent: Decimal
+
+
+class LinearAssetResponse(BaseModel):
+    key: str
+    label: str
+    acquired_on: date | None
+    disposed_on: date | None
+    opening: Decimal
+    additions: Decimal
+    cost: Decimal
+    useful_life_years: int | None
+    grants: Decimal
+    disposals: Decimal
+    basis: Decimal
+    depreciation: Decimal
+    closing: Decimal
+
+
+class NonDepreciableAssetResponse(BaseModel):
+    key: str
+    label: str
+    acquired_on: date | None
+    disposed_on: date | None
+    opening: Decimal
+    additions: Decimal
+    grants: Decimal
+    disposals: Decimal
+    basis: Decimal
+    closing: Decimal
+
+
+class SkattemeldingAttachmentResponse(BaseModel):
+    id: int
+    company_id: int
+    year: int
+    bilag_attachment_id: int | None
+    filename: str
+    content_type: str
+    byte_size: int
+    sha256: str
+    created_at: datetime
+
+
+class SkattemeldingAttachmentListResponse(BaseModel):
+    company_id: int
+    year: int
+    attachments: list[SkattemeldingAttachmentResponse]
+
+
+class FormueValuationSummaryResponse(BaseModel):
+    id: int
+    tax_year: int
+    asset_kind: str
+    label: str
+    kommune_nr: str | None
+    gnr_bnr: str | None
+    book_value: Decimal
+    formue_value: Decimal
+
+
+class FritaksmetodenSummaryResponse(BaseModel):
+    exempt_dividends: Decimal
+    taxable_three_percent: Decimal
+    exempt_realized_gain: Decimal
+    non_deductible_realized_loss: Decimal
+    security_count: int
+
+
+class AsyncValidationJobResponse(BaseModel):
+    company_id: int
+    year: int
+    job_id: str
+    status: str
+    payload_bytes: int
+    poll_url: str
+    filing: FilingResponse | None = None
+    error: str | None = None
 
 
 class DifferenceResponse(BaseModel):
@@ -341,6 +435,49 @@ class YearResponse(BaseModel):
     # ENK with landbruk add-on: summary of jordbrukskonto, tømmerkonto, and
     # jordbruksfradrag wired into næringsspesifikasjon and personlig skattemelding.
     landbruk_skattekort: LandbrukSkattekortSummaryResponse | None = None
+    # Linear and non-depreciable fixed assets outside saldo groups a-j/c2.
+    linear_assets: list[LinearAssetResponse] = Field(default_factory=list)
+    non_depreciable_assets: list[NonDepreciableAssetResponse] = Field(default_factory=list)
+    # Queued PDF attachments (skattemelding-vedlegg) for this year.
+    attachments: list[SkattemeldingAttachmentResponse] = Field(default_factory=list)
+    # Registered tax formue valuations (distinct from book value) for this year.
+    formue_valuations: list[FormueValuationSummaryResponse] = Field(default_factory=list)
+    # AS fritaksmetoden permanent-difference summary from owned securities.
+    fritaksmetoden: FritaksmetodenSummaryResponse | None = None
+    # Payload size limit above which validation runs asynchronously.
+    async_threshold_bytes: int = 10 * 1024 * 1024
+
+
+def _attachment_response(row: SkattemeldingAttachment) -> SkattemeldingAttachmentResponse:
+    return SkattemeldingAttachmentResponse(
+        id=row.id,
+        company_id=row.company_id,
+        year=row.year,
+        bilag_attachment_id=row.bilag_attachment_id,
+        filename=row.filename,
+        content_type=row.content_type,
+        byte_size=row.byte_size,
+        sha256=row.sha256,
+        created_at=row.created_at,
+    )
+
+
+def _async_job_response(
+    job: SkattemeldingValidationJob,
+    *,
+    filing: SkattemeldingFiling | None = None,
+    is_enk: bool = False,
+) -> AsyncValidationJobResponse:
+    return AsyncValidationJobResponse(
+        company_id=job.company_id,
+        year=job.year,
+        job_id=job.job_id,
+        status=job.status,
+        payload_bytes=len(job.request_xml.encode("utf-8")),
+        poll_url=f"/api/v1/companies/{job.company_id}/skattemelding/{job.year}/validering-jobb/{job.job_id}",
+        filing=_filing_response(filing, is_enk=is_enk) if filing is not None else None,
+        error=job.error,
+    )
 
 
 def _finding(finding: Finding) -> FindingResponse:
@@ -637,6 +774,7 @@ async def year_overview(
     today = _today()
     year = aar if aar is not None else _default_year(company, today)
     filings = await service.filings_for(db, company, year)
+    attachments = await service.list_attachments(db, company=company, year=year)
     # A deleted company's revisor is the person's answer at the last check; the
     # register no longer says.
     prepared = await service.prepare(
@@ -765,6 +903,65 @@ async def year_overview(
             if prepared.farm_tax_card is not None
             else None
         ),
+        linear_assets=[
+            LinearAssetResponse(
+                key=a.key,
+                label=a.label,
+                acquired_on=a.acquired_on,
+                disposed_on=a.disposed_on,
+                opening=a.opening,
+                additions=a.additions,
+                cost=a.cost,
+                useful_life_years=a.useful_life_years,
+                grants=a.grants,
+                disposals=a.disposals,
+                basis=a.basis,
+                depreciation=a.depreciation,
+                closing=a.closing,
+            )
+            for a in nsp.linear_assets
+        ],
+        non_depreciable_assets=[
+            NonDepreciableAssetResponse(
+                key=a.key,
+                label=a.label,
+                acquired_on=a.acquired_on,
+                disposed_on=a.disposed_on,
+                opening=a.opening,
+                additions=a.additions,
+                grants=a.grants,
+                disposals=a.disposals,
+                basis=a.basis,
+                closing=a.closing,
+            )
+            for a in nsp.non_depreciable_assets
+        ],
+        attachments=[_attachment_response(a) for a in attachments],
+        formue_valuations=[
+            FormueValuationSummaryResponse(
+                id=v.id,
+                tax_year=v.tax_year,
+                asset_kind=v.asset_kind,
+                label=v.label,
+                kommune_nr=v.kommune_nr,
+                gnr_bnr=v.gnr_bnr,
+                book_value=v.book_value,
+                formue_value=v.formue_value,
+            )
+            for v in prepared.formue_valuations
+        ],
+        fritaksmetoden=(
+            FritaksmetodenSummaryResponse(
+                exempt_dividends=prepared.fritaksmetoden.exempt_dividends,
+                taxable_three_percent=prepared.fritaksmetoden.taxable_three_percent,
+                exempt_realized_gain=prepared.fritaksmetoden.exempt_realized_gain,
+                non_deductible_realized_loss=prepared.fritaksmetoden.non_deductible_realized_loss,
+                security_count=prepared.fritaksmetoden.security_count,
+            )
+            if prepared.fritaksmetoden is not None
+            else None
+        ),
+        async_threshold_bytes=get_settings().skattemelding_async_threshold_bytes,
     )
 
 
@@ -799,6 +996,7 @@ class ValidationPayload(BaseModel):
 
 @router.post(
     "/companies/{company_id}/skattemelding/kontroll",
+    response_model=None,
     openapi_extra=key_send("sende skattemeldingen til kontroll hos Skatteetaten", id_porten=True),
 )
 async def validate_year(
@@ -806,7 +1004,7 @@ async def validate_year(
     context: CurrentCompany,
     user: CurrentUser,
     db: DbSession,
-) -> FilingResponse:
+) -> FilingResponse | JSONResponse:
     """Have Skatteetaten check the skattemelding («Kontroller hos Skatteetaten»). Files nothing.
 
     **A key's request always waits for its person** (``key_send``): 202
@@ -974,6 +1172,55 @@ async def validate_year(
             tin=None,
             forhaandsfastsetting=False,
         )
+        prepared = replace(
+            prepared,
+            findings=(
+                *prepared.findings,
+                *(f for f in (*pi_findings, *added_findings) if f not in prepared.findings),
+            ),
+        )
+        if skattemelding_integration.should_use_async(request):
+            try:
+                async_handle = await client.validate_async_start(
+                    inntektsaar=year,
+                    identifier=pid,
+                    payload=request,
+                    id_porten_token=government_token,
+                )
+            except skattemelding_integration.SkatteetatenError as error:
+                logger.error(
+                    "skattemelding async validation start failed for company %s "
+                    "(%s, status=%s, code=%s)",
+                    company.id,
+                    type(error).__name__,
+                    getattr(error, "status_code", None),
+                    getattr(error, "error_code", None),
+                )
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail=(
+                        "Skatteetatens asynkrone kontroll av skattemeldingen svarte ikke. "
+                        "Prøv igjen om litt."
+                    ),
+                ) from error
+            job = await service.create_validation_job(
+                db,
+                company=company,
+                prepared=prepared,
+                melding=fetched,
+                partsnummer=partsnummer,
+                answers=enk_answers,
+                nsp_xml=nsp_xml,
+                request_xml=request,
+                job_id=async_handle.job_id,
+                status_value=async_handle.status,
+                user_id=user.id,
+                forhaandsfastsetting=False,
+            )
+            return JSONResponse(
+                status_code=status.HTTP_202_ACCEPTED,
+                content=_async_job_response(job, is_enk=True).model_dump(mode="json"),
+            )
         try:
             answer = await client.validate(
                 inntektsaar=year,
@@ -994,13 +1241,6 @@ async def validate_year(
                 status_code=status.HTTP_502_BAD_GATEWAY,
                 detail="Skatteetatens kontroll av skattemeldingen svarte ikke. Prøv igjen om litt.",
             ) from error
-        prepared = replace(
-            prepared,
-            findings=(
-                *prepared.findings,
-                *(f for f in (*pi_findings, *added_findings) if f not in prepared.findings),
-            ),
-        )
         filing = await service.record_validation(
             db,
             company=company,
@@ -1073,7 +1313,12 @@ async def validate_year(
     )
     try:
         nsp_xml = service.naeringsspesifikasjon_xml(prepared.nsp, partsnummer=partsnummer)
-        completed, added_findings = upersonlig.complete(fetched, prepared.nsp, answers)
+        completed, added_findings = upersonlig.complete(
+            fetched,
+            prepared.nsp,
+            answers,
+            valuations=verdipapirer_service.to_formue_entries(prepared.formue_valuations),
+        )
     except xmlwriter.DocumentError as error:
         # A builder bug, never the person's doing: said as one, and logged
         # with the path the writer refused.
@@ -1090,6 +1335,56 @@ async def validate_year(
         tin=company.orgnr,
         forhaandsfastsetting=early,
     )
+    # The merknader about sections the melding already had go with the rest.
+    prepared = replace(
+        prepared,
+        findings=(
+            *prepared.findings,
+            *(f for f in added_findings if f not in prepared.findings),
+        ),
+    )
+    if skattemelding_integration.should_use_async(request):
+        try:
+            async_handle = await client.validate_async_start(
+                inntektsaar=year,
+                identifier=company.orgnr,
+                payload=request,
+                id_porten_token=government_token,
+            )
+        except skattemelding_integration.SkatteetatenError as error:
+            logger.error(
+                "skattemelding async validation start failed for company %s "
+                "(%s, status=%s, code=%s)",
+                company.id,
+                type(error).__name__,
+                getattr(error, "status_code", None),
+                getattr(error, "error_code", None),
+            )
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=(
+                    "Skatteetatens asynkrone kontroll av skattemeldingen svarte ikke. "
+                    "Prøv igjen om litt."
+                ),
+            ) from error
+        job = await service.create_validation_job(
+            db,
+            company=company,
+            prepared=prepared,
+            melding=fetched,
+            partsnummer=partsnummer,
+            answers=answers,
+            nsp_xml=nsp_xml,
+            request_xml=request,
+            job_id=async_handle.job_id,
+            status_value=async_handle.status,
+            user_id=user.id,
+            forhaandsfastsetting=early,
+        )
+        return JSONResponse(
+            status_code=status.HTTP_202_ACCEPTED,
+            content=_async_job_response(job).model_dump(mode="json"),
+        )
     try:
         answer = await client.validate(
             inntektsaar=year,
@@ -1110,14 +1405,6 @@ async def validate_year(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail="Skatteetatens kontroll av skattemeldingen svarte ikke. Prøv igjen om litt.",
         ) from error
-    # The merknader about sections the melding already had go with the rest.
-    prepared = replace(
-        prepared,
-        findings=(
-            *prepared.findings,
-            *(f for f in added_findings if f not in prepared.findings),
-        ),
-    )
     filing = await service.record_validation(
         db,
         company=company,
@@ -1133,6 +1420,247 @@ async def validate_year(
         forhaandsfastsetting=early,
     )
     return _filing_response(filing)
+
+
+@router.get(
+    "/companies/{company_id}/skattemelding/{year}/validering-jobb/{job_id}",
+    openapi_extra=key_send("sjekke status på asynkron kontroll av skattemeldingen", id_porten=True),
+)
+async def poll_validation_job(
+    year: int,
+    job_id: str,
+    context: CurrentCompany,
+    user: CurrentUser,
+    db: DbSession,
+) -> AsyncValidationJobResponse:
+    """Poll an asynchronous Skatteetaten validation job (>10 MB skattemelding envelope).
+
+    When ``POST /companies/{company_id}/skattemelding/kontroll`` builds an
+    envelope larger than Skatteetaten's synchronous limit (default 10 MB), it
+    starts an asynchronous validation job and returns HTTP 202 with ``job_id``
+    and ``poll_url``. Poll this route until ``status`` is ``completed`` (with
+    ``filing`` populated as a standard validated or rejected filing) or
+    ``failed``. Needs ``ledger:write`` and the person's ID-porten login while
+    polling Skatteetaten.
+
+    Refusals: 404 ``skattemelding_validation_job_not_found``; 409 without a
+    code when the ID-porten login is missing or expired; 502 when Skatteetaten
+    does not answer or returns unreadable XML; 503 when not configured.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    company = context.company
+    er_enk = service.is_enk(company)
+    job = await service.get_validation_job(db, company=company, year=year, job_id=job_id)
+    if job.status == "completed" and job.filing_id is not None:
+        filing = await service.get_filing(db, company, job.filing_id)
+        return _async_job_response(job, filing=filing, is_enk=er_enk)
+    if job.status == "failed":
+        return _async_job_response(job, is_enk=er_enk)
+
+    client = _client()
+    _, government_token = await government_login_for(db, user, missing=_NO_LOGIN)
+    try:
+        remote = await client.validate_async_status(
+            job_id=job.job_id, id_porten_token=government_token
+        )
+    except skattemelding_integration.SkatteetatenError as error:
+        logger.error(
+            "skattemelding async validation poll failed for company %s (%s, status=%s, code=%s)",
+            company.id,
+            type(error).__name__,
+            getattr(error, "status_code", None),
+            getattr(error, "error_code", None),
+        )
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=(
+                "Skatteetaten svarte ikke på statusforespørsel for asynkron kontroll. "
+                "Prøv igjen om litt."
+            ),
+        ) from error
+
+    if remote.status == "failed":
+        job.status = "failed"
+        job.error = (remote.error or "asynkron validering feilet hos Skatteetaten")[:1000]
+        await db.flush()
+        return _async_job_response(job, is_enk=er_enk)
+
+    if remote.status == "completed" and remote.result is not None:
+        try:
+            parsed = envelope.parse_validation(remote.result.content)
+        except envelope.EnvelopeError as error:
+            logger.error("company %s: unreadable async validation XML", company.id)
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="Skatteetaten returnerte et uleselig valideringsresultat.",
+            ) from error
+        filing = await service.record_validation_from_job(
+            db, job=job, validation_xml=remote.result.content, result=parsed
+        )
+        return _async_job_response(job, filing=filing, is_enk=er_enk)
+
+    job.status = remote.status
+    await db.flush()
+    return _async_job_response(job, is_enk=er_enk)
+
+
+# --- PDF attachments (skattemelding-vedlegg) --------------------------------------
+
+
+@router.get(
+    "/companies/{company_id}/skattemelding/{year}/vedlegg",
+    openapi_extra=KEY_READ,
+)
+async def list_skattemelding_attachments(
+    year: int,
+    context: CurrentCompany,
+    db: DbSession,
+) -> SkattemeldingAttachmentListResponse:
+    """List PDF attachments queued for a company's tax return year (skattemelding-vedlegg).
+
+    Every PDF listed here is uploaded to Altinn under data type
+    ``skattemelding-vedlegg`` when the checked skattemelding is submitted.
+
+    Refusals: 422 ``skattemelding_year_not_supported``. Needs ``ledger:read``;
+    a key needs ``read``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_READ)
+    service.require_supported(year)
+    rows = await service.list_attachments(db, company=context.company, year=year)
+    return SkattemeldingAttachmentListResponse(
+        company_id=context.company.id,
+        year=year,
+        attachments=[_attachment_response(r) for r in rows],
+    )
+
+
+@router.post(
+    "/companies/{company_id}/skattemelding/{year}/vedlegg",
+    status_code=status.HTTP_201_CREATED,
+    openapi_extra=key_write("legge ved et PDF-vedlegg til skattemeldingen"),
+)
+async def add_skattemelding_attachment(
+    year: int,
+    context: CurrentCompany,
+    user: CurrentUser,
+    db: DbSession,
+    storage: Storage,
+    file: Annotated[UploadFile | None, File()] = None,
+    bilag_attachment_id: Annotated[int | None, Form()] = None,
+) -> SkattemeldingAttachmentResponse:
+    """Attach a PDF document to a company's tax return year (skattemelding-vedlegg).
+
+    Provide either a multipart PDF ``file`` upload or ``bilag_attachment_id``
+    pointing to an existing PDF bilag attachment belonging to this company.
+    Enforces Altinn 3 attachment rules (PDF only, valid ``%PDF-`` magic bytes,
+    max 25 MB per file, max 50 attachments per submission, unique sanitized
+    filenames).
+
+    Refusals: 404 ``attachment_not_found``; 422
+    ``skattemelding_attachment_invalid`` or ``skattemelding_year_not_supported``.
+    Needs ``ledger:write``; a key needs ``write``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    service.require_supported(year)
+    company = context.company
+    if (file is None) == (bilag_attachment_id is None):
+        raise SkattemeldingAttachmentInvalidError(
+            "oppgi enten en PDF-fil (file) eller en eksisterende bilag_attachment_id, ikke begge"
+        )
+
+    raw_filename: str
+    content: bytes
+    content_type: str
+    linked_bilag_id: int | None = None
+
+    if bilag_attachment_id is not None:
+        bilag_row = await db.scalar(
+            select(Attachment).where(
+                Attachment.id == bilag_attachment_id, Attachment.company_id == company.id
+            )
+        )
+        if bilag_row is None:
+            raise AttachmentNotFoundError("finner ikke bilaget i selskapet")
+        content = await storage.load(bilag_row.storage_key)
+        raw_filename = bilag_row.filename
+        content_type = bilag_row.content_type
+        linked_bilag_id = bilag_row.id
+    elif file is not None:
+        limit = SKATTEMELDING_ATTACHMENT_RULES.max_bytes_per_file
+        content = await file.read(limit + 1)
+        raw_filename = file.filename or "vedlegg.pdf"
+        content_type = file.content_type or "application/pdf"
+    else:
+        raise SkattemeldingAttachmentInvalidError(
+            "oppgi enten en PDF-fil (file) eller en eksisterende bilag_attachment_id"
+        )
+
+    if not content.startswith(b"%PDF-"):
+        raise SkattemeldingAttachmentInvalidError("skattemelding-vedlegg må være en gyldig PDF-fil")
+
+    existing = await service.list_attachments(db, company=company, year=year)
+    if len(existing) >= SKATTEMELDING_ATTACHMENT_RULES.max_count:
+        raise SkattemeldingAttachmentInvalidError(
+            f"skattemeldingen kan ha høyst {SKATTEMELDING_ATTACHMENT_RULES.max_count} vedlegg"
+        )
+    try:
+        prepared_files = validate_and_prepare_attachments(
+            [(raw_filename, content, content_type)],
+            rules=SKATTEMELDING_ATTACHMENT_RULES,
+            deduplicate=True,
+        )
+    except AltinnAttachmentError as error:
+        raise SkattemeldingAttachmentInvalidError(str(error)) from None
+
+    prepared_file = prepared_files[0]
+    unique_names = deduplicate_filenames([*[a.filename for a in existing], prepared_file.filename])
+    final_name = unique_names[-1]
+
+    storage_key = await storage.save(
+        content=prepared_file.content,
+        filename=final_name,
+        content_type=prepared_file.content_type,
+    )
+    row = await service.create_attachment(
+        db,
+        company=company,
+        year=year,
+        filename=final_name,
+        content_type=prepared_file.content_type,
+        content=prepared_file.content,
+        storage_key=storage_key,
+        user_id=user.id,
+        bilag_attachment_id=linked_bilag_id,
+    )
+    return _attachment_response(row)
+
+
+@router.delete(
+    "/companies/{company_id}/skattemelding/{year}/vedlegg/{attachment_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    openapi_extra=key_write("fjerne et vedlegg fra skattemeldingen"),
+)
+async def delete_skattemelding_attachment(
+    year: int,
+    attachment_id: int,
+    context: CurrentCompany,
+    db: DbSession,
+    storage: Storage,
+) -> Response:
+    """Remove a queued PDF attachment from a company's tax return year.
+
+    Deletes both the database record and the stored PDF copy (leaving any
+    linked original bilag untouched).
+
+    Refusals: 404 ``skattemelding_attachment_not_found``. Needs
+    ``ledger:write``; a key needs ``write``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    deleted = await service.delete_attachment(
+        db, company=context.company, year=year, attachment_id=attachment_id
+    )
+    await storage.delete(deleted.storage_key)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 # --- Submission -------------------------------------------------------------------
@@ -1319,12 +1847,23 @@ async def submit_filing(
         logger.error("skattemelding instance failed for company %s: %s", company.id, safe_err)
         return _failed(filing, f"opprettelse av instans: {safe_err}")
     filing.altinn_instance_id = instance.ref.path
+    queued_attachments = await service.list_attachments(db, company=company, year=filing.year)
     try:
         await client.upload_envelope(
             instance.ref,
             altinn_token=altinn_token,
             envelope=filing.request_xml.encode("utf-8"),
         )
+        if queued_attachments:
+            upload_files = [
+                (att.filename, await storage.load(att.storage_key), att.content_type)
+                for att in queued_attachments
+            ]
+            await client.upload_attachments(
+                instance.ref,
+                altinn_token=altinn_token,
+                files=upload_files,
+            )
         if filing.has_auditor:
             await client.confirm(instance.ref, id_porten_altinn_token=altinn_token)
         else:

@@ -50,6 +50,7 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from myntos.domain.mva.codes import (
     DISPLAY_ORDER,
     MVA_CODES,
+    OMVENDT_AVGIFTSPLIKT_CODES,
     SPESIFIKASJON_CODES,
     CodeKind,
     Meldingskategori,
@@ -158,7 +159,11 @@ class _Sum:
     merverdiavgift: Decimal = ZERO
 
 
-def aggregate(lines: Iterable[TaxedLine]) -> tuple[Spesifikasjonslinje, ...]:
+def aggregate(
+    lines: Iterable[TaxedLine],
+    *,
+    category: Meldingskategori = Meldingskategori.ALMINNELIG,
+) -> tuple[Spesifikasjonslinje, ...]:
     """Group the period's taxed lines into specification lines, in øre as booked.
 
     :func:`build` rounds them to the kroner the melding reports.
@@ -167,9 +172,16 @@ def aggregate(lines: Iterable[TaxedLine]) -> tuple[Spesifikasjonslinje, ...]:
     (``TaxCode.is_reportable``); a code that is reportable and still unknown
     here raises, naming it. Reporting it as *something* would be a guess on a
     document the company signs.
+
+    For ``omvendtAvgiftsplikt`` (mval § 3-30, businesses not registered in
+    Merverdiavgiftsregisteret buying remotely deliverable services from abroad),
+    only reverse-charge codes in :data:`OMVENDT_AVGIFTSPLIKT_CODES` are
+    reportable, and they are reported on the output side **only** with no input
+    deduction line.
     """
     outputs: dict[tuple[str, Decimal, str | None], _Sum] = {}
     inputs: dict[tuple[str, str | None], _Sum] = {}
+    reverse_charge_only = category is Meldingskategori.OMVENDT_AVGIFTSPLIKT
 
     for line in lines:
         known = MVA_CODES.get(line.code)
@@ -177,6 +189,12 @@ def aggregate(lines: Iterable[TaxedLine]) -> tuple[Spesifikasjonslinje, ...]:
             raise MeldingError(
                 f"mva-kode {line.code} kan ikke rapporteres i mva-meldingen ennå; "
                 "ta kontakt med oss før du sender"
+            )
+        if reverse_charge_only and line.code not in OMVENDT_AVGIFTSPLIKT_CODES:
+            raise MeldingError(
+                f"mva-kode {line.code} kan ikke rapporteres i en melding for omvendt "
+                "avgiftsplikt; bruk en kode for tjenester fra utlandet (86-89) eller "
+                "omvendt avgiftsplikt (91-92)"
             )
         spes = line.spesifikasjon
         if spes is not None:
@@ -211,7 +229,7 @@ def aggregate(lines: Iterable[TaxedLine]) -> tuple[Spesifikasjonslinje, ...]:
             bucket = outputs.setdefault((line.code, line.rate, spes), _Sum())
             bucket.grunnlag -= signed_base
             bucket.merverdiavgift -= credit_tax
-            if known.deductible:
+            if known.deductible and not reverse_charge_only:
                 inputs.setdefault((line.code, spes), _Sum()).merverdiavgift += credit_tax
 
     result: list[Spesifikasjonslinje] = []
@@ -282,7 +300,7 @@ def build(
     category: Meldingskategori,
     orgnr: str,
 ) -> Melding:
-    booked = aggregate(lines)
+    booked = aggregate(lines, category=category)
     return Melding(
         termin=termin,
         category=category,
