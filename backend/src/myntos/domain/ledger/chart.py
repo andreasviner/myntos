@@ -332,6 +332,24 @@ CASH_VARIANCE_EXPENSE_ACCOUNT = "7790"
 CASH_VARIANCE_INCOME_ACCOUNT = "3900"
 GIFT_CARD_LIABILITY_ACCOUNT = "2900"
 
+# Guided tax payments and annual tax settlements (forskuddsskatt and
+# skatteoppgjør, myntos.domain.avstemming.skatt_booking): VAT-free immutable
+# vouchers in the BILAG journal. "bilag" is five characters, well inside
+# SAF-T's nine-character limit for Journal/Type.
+TAX_JOURNAL_ID = "BILAG"
+TAX_JOURNAL_DESCRIPTION = "Skatt og avstemming"
+TAX_JOURNAL_TYPE = "bilag"
+ADVANCE_TAX_VOUCHER_TYPE = "forskuddsskatt"
+TAX_SETTLEMENT_VOUCHER_TYPE = "skatteoppgjor"
+
+# Tax accounts used by guided forskuddsskatt and skatteoppgjør bookings.
+# 2500, 8050, 8150, 8300, 1920 and 2060 are in STANDARD_ACCOUNTS; 2540 is
+# created on demand via SKATT_ACCOUNTS and mapped to kortsiktigGjeld/2500
+# (Skatteetaten's 2025-2026 grouping list has no separate 2540 post).
+TAX_PAYABLE_ACCOUNT = "2500"
+ADVANCE_TAX_ACCOUNT = "2540"
+TAX_EXPENSE_ACCOUNT = "8300"
+
 # VAT code meaning "no VAT treatment" — the default for wages, interest,
 # insurance and everything else outside the VAT system. Excluded from the
 # MVA-melding by NON_REPORTABLE_STANDARD_TAX_CODES.
@@ -1219,13 +1237,6 @@ EXTENDED_NS4102_ACCOUNTS: tuple[SeedAccount, ...] = (
         "1280",
     ),
     SeedAccount(
-        "2540",
-        "Forskuddsskatt (AS)",
-        AccountType.GJELD,
-        "kortsiktigGjeld",
-        "2500",
-    ),
-    SeedAccount(
         "5900",
         "Gaver til ansatte",
         AccountType.KOSTNAD,
@@ -1417,6 +1428,25 @@ OPPGJOR_ACCOUNTS: tuple[SeedAccount, ...] = (
 
 OPPGJOR_ACCOUNTS_BY_NUMBER: dict[str, SeedAccount] = {a.number: a for a in OPPGJOR_ACCOUNTS}
 
+# --- Tax accounts created on demand (myntos.domain.avstemming.skatt_booking) -----
+#
+# 2540 Forskuddsskatt is created on demand the first time an AS books advance
+# tax or a tax settlement. Verified against myntos.saft.codes
+# (naeringsspesifikasjon_2025_2026.csv): kortsiktigGjeld/2500 ("Betalbar skatt,
+# ikke fastsatt") is the published post covering unpaid corporate tax and
+# advance tax deductions before assessment.
+SKATT_ACCOUNTS: tuple[SeedAccount, ...] = (
+    SeedAccount(
+        ADVANCE_TAX_ACCOUNT,
+        "Forskuddsskatt",
+        AccountType.GJELD,
+        "kortsiktigGjeld",
+        "2500",
+    ),
+)
+
+SKATT_ACCOUNTS_BY_NUMBER: dict[str, SeedAccount] = {a.number: a for a in SKATT_ACCOUNTS}
+
 #: Every account Myntos itself knows how to create: the starter chart, and the
 #: add-ons'. What :func:`myntos.domain.ledger.kontoplan.ensure_seeded_account`
 #: and the catalogue check read, so a category can point at an add-on account,
@@ -1433,6 +1463,7 @@ KNOWN_ACCOUNTS: dict[str, SeedAccount] = (
     | LONN_ACCOUNTS_BY_NUMBER
     | LAAN_ACCOUNTS_BY_NUMBER
     | OPPGJOR_ACCOUNTS_BY_NUMBER
+    | SKATT_ACCOUNTS_BY_NUMBER
     | EXTENDED_NS4102_ACCOUNTS_BY_NUMBER
 )
 

@@ -57,15 +57,35 @@ All paths are on `https://api.myntos.no`.
    If the party is there, use it; registering it twice leaves a duplicate that
    can never be removed.
 
-2. **For a business, ask the register.** `GET /api/v1/enhetsregisteret/{orgnr}`
-   ([myntos-selskap](https://myntos.no/llms/skills/myntos-selskap.md)) gives the registered `name`, `address_line`,
-   `postal_code` and `city`, and whether it is `bankrupt` or
-   `under_liquidation`. Use the register's name and address rather than typing
-   them from memory, and tell the person if the company is bankrupt or being
-   wound up. 404 `unit_not_found`: no such company; 410 `unit_deleted`: it has
-   been deleted from the register; 422 `invalid_orgnr`: the number is wrong;
-   502 `register_unavailable`: try again later, or use what the person tells
-   you.
+2. **Run a register and VAT compliance check (registerkontroll).** Before adding
+   or paying a Norwegian business counterparty, check it in Brønnøysundregistrene
+   and Merverdiavgiftsregisteret using:
+   - Single lookup: `GET /api/v1/companies/{company_id}/parter/registerkontroll`
+     with query parameter `orgnr` (9 digits) or `party_pk` (the party's `id`),
+     plus optional `med_mva=true` when checking a supplier that charges VAT.
+   - Batch lookup (up to 50 parties):
+     `POST /api/v1/companies/{company_id}/parter/registerkontroll` with
+     `{"party_ids": [1, 2, ...], "med_mva": false}`. When `med_mva` is `false`,
+     suppliers that already have posted input VAT lines in the ledger are still
+     checked against Merverdiavgiftsregisteret automatically.
+
+   Both routes need only `read` (open to `revisor` and `viewer` too) and are
+   non-blocking: if Enhetsregisteret is unreachable, they answer 200 with
+   `checked=false` and `register_status="utilgjengelig"`. Warnings returned in
+   `warnings` include:
+   - `konkurs` (`kritisk`): «Selskapet er under konkursbehandling i Brønnøysundregistrene.»
+   - `slettet` (`kritisk`): deleted from Enhetsregisteret.
+   - `under_tvangsavvikling` / `under_avvikling` (`hoy`): forced or voluntary liquidation.
+   - `ikke_mva_registrert` (`hoy`): supplier charging VAT is not registered in
+     Merverdiavgiftsregisteret (buyer risks losing input VAT deduction under
+     merverdiavgiftsloven § 8-1).
+   - `ikke_funnet` (`hoy`): orgnr not found in Enhetsregisteret.
+
+   You can also call `GET /api/v1/enhetsregisteret/{orgnr}`
+   ([myntos-selskap](https://myntos.no/llms/skills/myntos-selskap.md)) to copy
+   the registered `name`, `address_line`, `postal_code` and `city` rather than
+   typing them from memory. Tell the person plainly about any register warning
+   before they pay or deduct VAT.
 
 3. **Add.** `POST /api/v1/companies/{company_id}/parties`. Needs `write`; may
    answer 202 `approval_pending` (myntos-godkjenning). The body, with the

@@ -82,7 +82,7 @@ search this folder for the old label.
 | `myntos-attestering` | Purchase and expense approval flow (attestering): read approval rules, submit supplier invoices and travel claims for human approval, track single or two-person approvals, and withdraw open requests |
 | `myntos-integrasjon` | A server's integration key (rule 15): customers, invoices issued and sent as EHF with no approval, the PDF, the payment state |
 | `myntos-innkommende-efaktura` | Incoming supplier e-invoices (EHF) received over Peppol, and booking them |
-| `myntos-parter` | Customers and suppliers |
+| `myntos-parter` | Customers and suppliers, plus free Enhetsregisteret bankruptcy/liquidation/deletion and supplier VAT registration warnings (`registerkontroll`) |
 | `myntos-bank` | Bank statements, matching lines, a voucher for a bank line |
 | `myntos-mva` | The VAT period, its review, the settings |
 | `myntos-mva-justering` | VAT adjustments (spesifikasjoner) |
@@ -94,6 +94,7 @@ search this folder for the old label.
 | `myntos-reise` | Travel claims (reiseregning), employee outlays (utlegg), and ENK kjørebok with 2026 Norwegian statutory rates, 6 000 km cap, PDFs, and double-entry booking |
 | `myntos-anlegg` | The fixed asset register, the saldo per group and the year's depreciation |
 | `myntos-arsavslutning` | Closing and reopening a financial year |
+| `myntos-avstemming` | Period and year-end reconciliation center across 6 areas (bank, customer/supplier sub-ledgers, VAT, payroll/feriepenger, corporate tax), auditor documentation ZIP, and guided forskuddsskatt and skatteoppgjør booking |
 | `myntos-perioder` | Monthly period locks (periodelås) and the chronological event log (hendelseslogg, JSON and Excel CSV) |
 | `myntos-skattemelding` | An aksjeselskap's (AS) or enkeltpersonforetak's (ENK) tax return and næringsspesifikasjon from a closed year; asking the person to file it |
 | `myntos-aksjonaer` | An aksjeselskap's shareholder register (aksjeeierbok), Altinn 3 systembruker status, Skatteetaten prefill, and Aksjonærregisteroppgaven (RF-1086) |
@@ -244,7 +245,7 @@ features in the order a person does.
 | `customers-and-suppliers` | `/parter/` | `myntos-parter` |
 | `bank` | `/bank/` | `myntos-bank` |
 | `vat` | `/mva/`, `/mva-justeringer/` | `myntos-mva`, `myntos-mva-justering` |
-| `opening-balance-and-year-end` | `/inngaende-balanse/`, `/tidligere-program/`, `/manuelt-bilag/`, `/periodisering/`, `/laan/`, `/anlegg/`, `/arsavslutning/` | `myntos-inngaende-balanse`, `myntos-tidligere-program`, `myntos-manuelt-bilag`, `myntos-periodisering`, `myntos-laan`, `myntos-anlegg`, `myntos-arsavslutning` |
+| `opening-balance-and-year-end` | `/inngaende-balanse/`, `/tidligere-program/`, `/manuelt-bilag/`, `/periodisering/`, `/laan/`, `/anlegg/`, `/arsavslutning/`, `/avstemming/`, `/perioder/` | `myntos-inngaende-balanse`, `myntos-tidligere-program`, `myntos-manuelt-bilag`, `myntos-periodisering`, `myntos-laan`, `myntos-anlegg`, `myntos-arsavslutning`, `myntos-avstemming`, `myntos-perioder` |
 | `tax-return` | `/skattemelding/` | `myntos-skattemelding` |
 | `shareholders` | `/aksjonaer/`, and the «Altinn-tilkobling (systembruker)» card on `/organisasjon/` | `myntos-aksjonaer` |
 | `annual-accounts` | `/aarsregnskap/` | `myntos-aarsregnskap` |

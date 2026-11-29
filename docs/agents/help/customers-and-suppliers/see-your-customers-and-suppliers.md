@@ -29,7 +29,14 @@ The number never changes, because entries in the books refer to it.
    top right (`https://myntos.no/parter/`). From the «Betaling» page, «Se
    motpartene dine» goes to the same place.
 2. The table shows «Nr.» (the number), «Navn», «Type» («Kunde» or
-   «Leverandør»), «Orgnr» and «Sted» (postcode and town).
+   «Leverandør»), «Orgnr», «Sted» (postcode and town), and «Registerkontroll».
+3. To check whether customers or suppliers are bankrupt, deleted, under
+   liquidation, or charging VAT without being registered in
+   Merverdiavgiftsregisteret, press «Registerkontroll (Brreg / MVA)» above the
+   table (or «Sjekk Brreg» on a single row). When adding a new business, you can
+   also press «Sjekk i Brreg» next to «Organisasjonsnummer». The check is free
+   and non-blocking: if Brønnøysundregistrene is temporarily unreachable, the
+   page shows «Brreg utilgjengelig» without stopping your work.
 
 ## If something stops them
 

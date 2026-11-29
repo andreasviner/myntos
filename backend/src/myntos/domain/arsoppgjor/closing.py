@@ -83,6 +83,7 @@ from myntos.domain.ledger.chart import (
     CLOSING_JOURNAL_TYPE,
     DIVIDEND_DISPOSITION_ACCOUNT,
     IMPORT_JOURNAL_ID,
+    TAX_JOURNAL_ID,
 )
 from myntos.domain.ledger.errors import ChartIncompleteError
 from myntos.domain.ledger.models import (
@@ -410,6 +411,9 @@ async def plan_closing(
     # disposed, which is what every closing account used to mean, left it open
     # for good, and every year after it with it, since years close in order.
     imported = await _net_by_account(db, company, year=year, journal=IMPORT_JOURNAL_ID)
+    # Prior-year skatteoppgjør corrections posted on 8300 in the BILAG journal
+    # belong to the year's tax cost and must not block closing that year.
+    tax_settlements = await _net_by_account(db, company, year=year, journal=TAX_JOURNAL_ID)
     types = {
         account.account_number: account.account_type
         for account in await db.scalars(select(Account).where(Account.company_id == company.id))
@@ -418,6 +422,7 @@ async def plan_closing(
     costs = ZERO
     already = ZERO
     imported_tax = ZERO
+    settlement_tax = ZERO
     imported_disposed = ZERO
     dividend_disposed = ZERO
     for number, net in this_year.items():
@@ -426,9 +431,11 @@ async def plan_closing(
             continue
         if number in CLOSING_ACCOUNTS:
             booked = imported.get(number, ZERO)
-            already += net - booked
+            settled = tax_settlements.get(number, ZERO) if number == TAX_COST else ZERO
+            already += net - booked - settled
             if number == TAX_COST:
                 imported_tax += booked
+                settlement_tax += settled
             else:
                 imported_disposed += booked
         elif number == DIVIDEND_DISPOSITION_ACCOUNT:
@@ -469,10 +476,17 @@ async def plan_closing(
             )
         )
     result_before_tax = revenue - costs
-    # What is left to dispose: after the tax stated here, any tax/disposition
-    # the old program already booked, and any AS dividend already provisioned
-    # on 8920 for the year.
-    result = result_before_tax - tax - imported_tax - imported_disposed - dividend_disposed
+    # What is left to dispose: after the tax stated here, prior-year tax
+    # settlement adjustments on 8300, anything the old program booked, and any
+    # AS dividend already provisioned on 8920 for the year.
+    result = (
+        result_before_tax
+        - tax
+        - imported_tax
+        - settlement_tax
+        - imported_disposed
+        - dividend_disposed
+    )
 
     cumulative = await _net_by_account(db, company, up_to=year)
     free_equity = -cumulative.get(SHARE_EQUITY, ZERO)
@@ -559,7 +573,7 @@ async def plan_closing(
         revenue=revenue,
         costs=costs,
         result_before_tax=result_before_tax,
-        tax=tax + imported_tax,
+        tax=tax + imported_tax + settlement_tax,
         result=result,
         tax_lines=tax_lines,
         disposition_lines=disposition,

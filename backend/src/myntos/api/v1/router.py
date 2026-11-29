@@ -14,6 +14,7 @@ from myntos.api.v1 import (
     arsoppgjor,
     attestering,
     auth,
+    avstemming,
     bank,
     bilag,
     budsjett,
@@ -111,6 +112,7 @@ api_router.include_router(analyse.router)
 api_router.include_router(account.router)
 api_router.include_router(bank.router)
 api_router.include_router(arsoppgjor.router)
+api_router.include_router(avstemming.router)
 api_router.include_router(perioder.router)
 api_router.include_router(manuelt_bilag.router)
 api_router.include_router(periodisering.router)

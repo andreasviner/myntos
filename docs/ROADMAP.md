@@ -518,6 +518,26 @@ and full digital bokføring from 2030-01-01. See docs/integrations/efaktura.md.
       notification-letter generator (TXT/PDF) and full-data repatriation ZIP
       export with SHA-256 manifest (`saft/repatriation.py`, `/saft/`,
       `beta 1.4.2`)
+- [x] **Reconciliation center, auditor documentation ZIP, guided tax bookings,
+      and free Brreg/VAT counterparty warnings** (2026-11-29, FEATURES.md #39,
+      #41, #43, zero migrations):
+      - `domain/parter/warnings.py`, `GET`/`POST .../parter/registerkontroll`,
+        `/parter/`: non-blocking Enhetsregisteret compliance warnings for
+        `konkurs`, `slettet`, `under_tvangsavvikling`, `under_avvikling`, and
+        non-VAT-registered suppliers (`ikke_mva_registrert`, mval. § 8-1),
+        single and batch (up to 50 parties), with graceful outage fallback
+      - `domain/avstemming/skatt_booking.py`, `POST .../avstemming/forskuddsskatt`,
+        `POST .../avstemming/skatteoppgjor/forhandsvis`,
+        `POST .../avstemming/skatteoppgjor`: guided preview and immutable
+        VAT-free `BILAG` booking for AS (`2540` / `2500` / `8300` / `8050` /
+        `8150` / `1920`) and ENK (`2060` / `1920`), period-lock enforced
+      - `domain/avstemming/service.py`, `export.py`, `GET .../avstemming`,
+        `GET .../avstemming/dokumentasjon.zip`, `/avstemming/`, skill
+        `myntos-avstemming`: 6 deterministic checks (bank `1920`, customer
+        `1500`, supplier `2400`, VAT `2700`-`2740`, payroll/A07/feriepenger
+        `5000`/`2600`/`2770`/`2940`, corporate tax `2500`/`2540` + opt-in
+        Skatteetaten Krav og betalinger) and auditor ZIP (A4 PDF + 5 Norwegian
+        Excel CSVs + SHA-256 `manifest.json`), read-only accessible to `revisor`
 
 ## Phase 4 — MVA (VAT)
 

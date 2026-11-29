@@ -4,7 +4,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
 <BaseLayout
   title="Kunder og leverandører | Myntos"
-  description="Registrer kundene og leverandørene du fører betalinger mot."
+  description="Registrer kundene og leverandørene du fører betalinger mot, og sjekk dem mot Brønnøysundregistrene og Merverdiavgiftsregisteret."
   width="wide"
 >
   <header class="page-head">
@@ -15,7 +15,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     <div class="head-actions">
       {/* Kunder og leverandører hører til ett selskap: de er reskontroen dets,
           og SAF-T eksporterer dem per selskap. Hvilket selskap det er, svarer
-          selskapsvelgeren i toppen på — ett sted, ikke ett per side. */}
+          selskapsvelgeren i toppen på: ett sted, ikke ett per side. */}
       <a class="btn btn-ghost" href="/kontantstrom/">Til kontantstrømmen</a>
     </div>
   </header>
@@ -47,15 +47,32 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
         <label class="field">
           <span>Navn</span>
-          <input type="text" name="name" required maxlength="255" />
+          <input type="text" name="name" id="party-name" required maxlength="255" />
         </label>
         <label class="field">
           <span>Organisasjonsnummer <span class="muted">(valgfritt)</span></span>
-          <input type="text" name="orgnr" inputmode="numeric" placeholder="999 999 999" />
+          <div class="orgnr-lookup-row">
+            <input
+              type="text"
+              name="orgnr"
+              id="party-orgnr"
+              inputmode="numeric"
+              placeholder="999 999 999"
+            />
+            <button type="button" class="btn btn-ghost btn-small" id="orgnr-check-btn">
+              Sjekk i Brreg
+            </button>
+          </div>
           <span class="field-hint">
             Kontrollsifferet sjekkes. Privatpersoner og utenlandske selskaper har ikke noe.
           </span>
         </label>
+        <label class="check-inline" id="form-vat-wrap">
+          <input type="checkbox" id="form-med-mva" />
+          <span>Leverandøren fakturerer med mva (sjekk mva-registeret)</span>
+        </label>
+        <div class="lookup-result" id="orgnr-check-result" hidden aria-live="polite"></div>
+
         <div class="field-row">
           <label class="field">
             <span>Postnummer</span>
@@ -76,11 +93,31 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
     <div class="card readonly-note" id="readonly" hidden>
       <h2 class="card-title">Du har lesetilgang</h2>
-      <p class="card-hint">Rollen din lar deg se listen, men ikke endre den.</p>
+      <p class="card-hint">Rollen din lar deg se listen og kjøre registerkontroll, men ikke endre parter.</p>
     </div>
 
     <div>
       <div class="card">
+        <div class="table-toolbar">
+          <div>
+            <h2 class="card-title">Registrerte parter</h2>
+            <p class="card-hint" id="register-summary">
+              Kjør registerkontroll mot Brønnøysundregistrene for å oppdage konkurs, sletting,
+              avvikling og leverandører som ikke er mva-registrert.
+            </p>
+          </div>
+          <div class="toolbar-controls">
+            <label class="check-inline">
+              <input type="checkbox" id="batch-med-mva" />
+              <span>Anta mva på alle leverandører</span>
+            </label>
+            <button type="button" class="btn btn-ghost btn-small" id="batch-check-btn">
+              Registerkontroll (Brreg / MVA)
+            </button>
+          </div>
+        </div>
+        <p class="status" id="register-status" role="status" hidden></p>
+
         <div class="table-scroll">
           <table class="data">
             <thead>
@@ -90,6 +127,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
                 <th>Type</th>
                 <th>Orgnr</th>
                 <th>Sted</th>
+                <th>Registerkontroll</th>
                 <th></th>
               </tr>
             </thead>
@@ -123,9 +161,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     align-items: center;
     gap: 0.6rem;
   }
-  .head-actions select {
-    min-width: 12rem;
-  }
   .eyebrow {
     text-transform: uppercase;
     letter-spacing: 0.08em;
@@ -138,10 +173,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     display: grid;
     gap: 1.5rem;
     align-items: start;
-    grid-template-columns: minmax(18rem, 22rem) minmax(0, 1fr);
+    grid-template-columns: minmax(18rem, 23rem) minmax(0, 1fr);
     margin-top: 1.5rem;
   }
-  @media (max-width: 58rem) {
+  @media (max-width: 62rem) {
     .split {
       grid-template-columns: minmax(0, 1fr);
     }
@@ -176,32 +211,148 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     outline: 2px solid var(--accent);
     outline-offset: 2px;
   }
+  .orgnr-lookup-row {
+    display: flex;
+    gap: 0.5rem;
+    align-items: stretch;
+  }
+  .orgnr-lookup-row input {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .check-inline {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    font-size: 0.85rem;
+    color: var(--muted);
+    margin: 0 0 0.85rem;
+    cursor: pointer;
+  }
+  .lookup-result {
+    margin: 0 0 1rem;
+    padding: 0.75rem 0.85rem;
+    border-radius: var(--radius-small);
+    border: 1px solid var(--border-strong);
+    background: var(--surface-2);
+    font-size: 0.88rem;
+  }
+  .table-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.75rem 1rem;
+    margin-bottom: 0.9rem;
+  }
+  .table-toolbar .card-title {
+    margin-bottom: 0.25rem;
+  }
+  .table-toolbar .card-hint {
+    margin: 0;
+    max-width: 36rem;
+  }
+  .toolbar-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem;
+  }
+  .toolbar-controls .check-inline {
+    margin: 0;
+  }
   .numbering {
     margin-top: 1rem;
+  }
+
+  /* Dynamiske varselsmerker og oppslagslister bygges av skriptet. */
+  #content :global(.reg-badge) {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.18rem 0.55rem;
+    border-radius: 999px;
+    font-size: 0.76rem;
+    font-weight: 700;
+    border: 1px solid transparent;
+    white-space: nowrap;
+  }
+  #content :global(.tone-ok) {
+    background: var(--accent-soft);
+    color: var(--accent);
+    border-color: var(--accent-line);
+  }
+  #content :global(.tone-error) {
+    background: var(--danger-bg);
+    color: var(--danger);
+    border-color: var(--danger-line);
+  }
+  #content :global(.tone-warn) {
+    background: var(--gold-soft);
+    color: var(--gold);
+    border-color: var(--gold);
+  }
+  #content :global(.tone-muted) {
+    background: var(--surface-2);
+    color: var(--muted);
+    border-color: var(--border);
+  }
+  #content :global(.reg-warnings) {
+    margin: 0.35rem 0 0;
+    padding-left: 1rem;
+    font-size: 0.82rem;
+    color: var(--danger);
+  }
+  #content :global(.reg-warnings .warn-hoy) {
+    color: var(--gold);
+  }
+  #content :global(.reg-meta) {
+    margin: 0.35rem 0 0;
+    font-size: 0.82rem;
+    color: var(--muted);
+  }
+  #content :global(.row-actions) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+    align-items: center;
   }
 </style>
 
 <script>
   import {
     ApiError,
+    checkPartiesRegisterBatch,
+    checkPartyRegister,
     createParty,
     listParties,
     updateParty,
     type Company,
     type Party,
+    type RegisterCheckItem,
   } from '../lib/api';
+  import { registerStatusBadge } from '../lib/avstemming';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
 
   const pageStatus = el<HTMLParagraphElement>('#page-status');
   const formStatus = el<HTMLParagraphElement>('#form-status');
+  const registerStatus = el<HTMLParagraphElement>('#register-status');
   const body = el<HTMLTableSectionElement>('#parties');
   const form = el<HTMLFormElement>('#party-form');
   const submit = el<HTMLButtonElement>('#party-submit');
+  const partyNameInput = el<HTMLInputElement>('#party-name');
+  const partyOrgnrInput = el<HTMLInputElement>('#party-orgnr');
+  const formMedMva = el<HTMLInputElement>('#form-med-mva');
+  const orgnrCheckBtn = el<HTMLButtonElement>('#orgnr-check-btn');
+  const orgnrCheckResult = el<HTMLDivElement>('#orgnr-check-result');
+  const batchMedMva = el<HTMLInputElement>('#batch-med-mva');
+  const batchCheckBtn = el<HTMLButtonElement>('#batch-check-btn');
 
   let company: Company;
   let mayWrite = false;
+  let currentParties: Party[] = [];
+  const registerResults = new Map<number, RegisterCheckItem>();
 
   function cell(value: string, className?: string): HTMLTableCellElement {
     const td = document.createElement('td');
@@ -215,7 +366,49 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     return text === '' ? null : text;
   }
 
+  function renderRegisterDetails(container: HTMLElement, result: RegisterCheckItem): void {
+    container.replaceChildren();
+    const badgeInfo = registerStatusBadge(result);
+    const badge = document.createElement('span');
+    badge.className = `reg-badge tone-${badgeInfo.tone}`;
+    badge.textContent = badgeInfo.label;
+    container.append(badge);
+
+    if (result.registered_name !== null) {
+      const meta = document.createElement('p');
+      meta.className = 'reg-meta';
+      const vatText =
+        result.registered_in_vat_register === true
+          ? 'Mva-registrert'
+          : result.registered_in_vat_register === false
+            ? 'Ikke i mva-registeret'
+            : '';
+      meta.textContent = [result.registered_name, result.organisation_form, vatText]
+        .filter((part) => part !== null && part !== '')
+        .join(' / ');
+      container.append(meta);
+    } else if (result.unavailable_message !== null) {
+      const meta = document.createElement('p');
+      meta.className = 'reg-meta';
+      meta.textContent = result.unavailable_message;
+      container.append(meta);
+    }
+
+    if (result.warnings.length > 0) {
+      const ul = document.createElement('ul');
+      ul.className = 'reg-warnings';
+      for (const warning of result.warnings) {
+        const li = document.createElement('li');
+        if (warning.severity === 'hoy') li.className = 'warn-hoy';
+        li.textContent = `${warning.title}: ${warning.message}`;
+        ul.append(li);
+      }
+      container.append(ul);
+    }
+  }
+
   function render(parties: Party[]): void {
+    currentParties = parties;
     body.replaceChildren();
     for (const party of parties) {
       const row = document.createElement('tr');
@@ -225,7 +418,34 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const type = document.createElement('td');
       type.append(badge);
 
+      const regCell = document.createElement('td');
+      const checked = registerResults.get(party.id);
+      if (checked !== undefined) {
+        renderRegisterDetails(regCell, checked);
+      } else if (party.orgnr === null) {
+        const none = document.createElement('span');
+        none.className = 'reg-badge tone-muted';
+        none.textContent = 'Uten orgnr';
+        regCell.append(none);
+      } else {
+        regCell.textContent = 'Ikke sjekket';
+      }
+
       const actions = document.createElement('td');
+      const actionsWrap = document.createElement('div');
+      actionsWrap.className = 'row-actions';
+
+      if (party.orgnr !== null) {
+        const checkBtn = document.createElement('button');
+        checkBtn.type = 'button';
+        checkBtn.className = 'btn-link';
+        checkBtn.textContent = 'Sjekk Brreg';
+        checkBtn.addEventListener('click', () => {
+          void checkSingleParty(party, checkBtn);
+        });
+        actionsWrap.append(checkBtn);
+      }
+
       if (mayWrite) {
         const button = document.createElement('button');
         button.type = 'button';
@@ -234,8 +454,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         button.addEventListener('click', () => {
           void rename(party);
         });
-        actions.append(button);
+        actionsWrap.append(button);
       }
+      actions.append(actionsWrap);
 
       row.append(
         cell(party.party_id),
@@ -243,11 +464,105 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         type,
         cell(party.orgnr ?? '-'),
         cell([party.postal_code, party.city].filter(Boolean).join(' ') || '-'),
+        regCell,
         actions,
       );
       body.append(row);
     }
     show(el('#parties-empty'), parties.length === 0);
+    batchCheckBtn.disabled = parties.length === 0;
+  }
+
+  async function checkSingleParty(party: Party, button: HTMLButtonElement): Promise<void> {
+    button.disabled = true;
+    setStatus(registerStatus, '');
+    try {
+      const result = await checkPartyRegister(company.id, {
+        party_pk: party.id,
+        med_mva: batchMedMva.checked && party.party_type === 'leverandor',
+      });
+      registerResults.set(party.id, result);
+      render(currentParties);
+    } catch (error: unknown) {
+      setStatus(
+        registerStatus,
+        error instanceof ApiError ? error.message : 'Registerkontrollen feilet.',
+      );
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  async function runBatchRegisterCheck(): Promise<void> {
+    const ids = currentParties.slice(0, 50).map((party) => party.id);
+    if (ids.length === 0) return;
+    batchCheckBtn.disabled = true;
+    setStatus(registerStatus, '');
+    try {
+      const response = await checkPartiesRegisterBatch(company.id, ids, batchMedMva.checked);
+      for (const item of response.results) {
+        if (item.party_pk !== null) {
+          registerResults.set(item.party_pk, item);
+        }
+      }
+      render(currentParties);
+      if (response.warning_count > 0) {
+        setStatus(
+          registerStatus,
+          `Registerkontroll fullført for ${response.results.length} parter: ${response.warning_count} varsler funnet.`,
+        );
+      } else if (response.unavailable_count > 0) {
+        setStatus(
+          registerStatus,
+          `Brønnøysundregistrene var midlertidig utilgjengelig for ${response.unavailable_count} oppslag. Prøv igjen senere.`,
+        );
+      } else {
+        setStatus(
+          registerStatus,
+          `Registerkontroll fullført: ingen varsler for ${response.checked_count} kontrollerte organisasjonsnumre.`,
+          'ok',
+        );
+      }
+    } catch (error: unknown) {
+      setStatus(
+        registerStatus,
+        error instanceof ApiError ? error.message : 'Registerkontrollen feilet.',
+      );
+    } finally {
+      batchCheckBtn.disabled = currentParties.length === 0;
+    }
+  }
+
+  async function checkFormOrgnr(): Promise<void> {
+    const rawOrgnr = partyOrgnrInput.value.trim();
+    if (rawOrgnr === '') {
+      setStatus(formStatus, 'Skriv inn et 9-sifret organisasjonsnummer først.');
+      show(orgnrCheckResult, false);
+      return;
+    }
+    setStatus(formStatus, '');
+    orgnrCheckBtn.disabled = true;
+    try {
+      const isSupplier =
+        new FormData(form).get('party_type') === 'leverandor' || formMedMva.checked;
+      const result = await checkPartyRegister(company.id, {
+        orgnr: rawOrgnr,
+        med_mva: isSupplier && formMedMva.checked,
+      });
+      renderRegisterDetails(orgnrCheckResult, result);
+      show(orgnrCheckResult, true);
+      if (partyNameInput.value.trim() === '' && result.registered_name !== null) {
+        partyNameInput.value = result.registered_name;
+      }
+    } catch (error: unknown) {
+      show(orgnrCheckResult, false);
+      setStatus(
+        formStatus,
+        error instanceof ApiError ? error.message : 'Vi fikk ikke sjekket organisasjonsnummeret.',
+      );
+    } finally {
+      orgnrCheckBtn.disabled = false;
+    }
   }
 
   async function rename(party: Party): Promise<void> {
@@ -271,6 +586,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     render(await listParties(company.id));
   }
 
+  orgnrCheckBtn.addEventListener('click', () => {
+    void checkFormOrgnr();
+  });
+
+  batchCheckBtn.addEventListener('click', () => {
+    void runBatchRegisterCheck();
+  });
+
   form.addEventListener('submit', (event) => {
     event.preventDefault();
     const data = new FormData(form);
@@ -286,6 +609,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       .then(async (party) => {
         setStatus(formStatus, `${party.name} er lagret som nr. ${party.party_id}.`, 'ok');
         form.reset();
+        show(orgnrCheckResult, false);
         await refresh();
       })
       .catch((error: unknown) => {
@@ -314,10 +638,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       // permission check all belong to the company that was showing.
 
       el('#company-name').textContent = company.name;
-      // Spurt om selskapet, ikke om kontoen som eier det. Tilgang er en rad per
-      // person per selskap, så en kollega invitert til bare dette selskapet har
-      // ingen rolle i kontoen, og fikk «Du har lesetilgang» som «Eier»
-      // (2026-10-23).
       mayWrite = canInCompany(company, 'ledger:write');
       show(el('#form-card'), mayWrite);
       show(el('#readonly'), !mayWrite);

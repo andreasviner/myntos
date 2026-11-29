@@ -121,6 +121,10 @@ from myntos.domain.attestering.errors import (
     ApprovalRuleNotFoundError,
     InvalidApprovalError,
 )
+from myntos.domain.avstemming.errors import (
+    InvalidReconciliationPeriodError,
+    InvalidTaxBookingError,
+)
 from myntos.domain.bank.errors import (
     BankLineAlreadyMatchedError,
     BankLineNotFoundError,
@@ -695,6 +699,8 @@ _STATUS_BY_ERROR: dict[type[Exception], int] = {
     InvalidPeriodMonthError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     UnlockReasonRequiredError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     InvalidReportPeriodError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    InvalidReconciliationPeriodError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    InvalidTaxBookingError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     InvalidBankAccountError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     InvalidAmountError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     UnknownCashFlowTypeError: status.HTTP_422_UNPROCESSABLE_CONTENT,

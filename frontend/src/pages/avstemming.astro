@@ -1,0 +1,1359 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+---
+
+{/*
+  Periode- og årsavstemming med revisjonsklar dokumentasjonspakke (ZIP) og
+  veiledet bokføring av forskuddsskatt og skatteoppgjør.
+
+  Siden er tilgjengelig for alle roller med lesetilgang til regnskapet, inkludert
+  revisor og lesebruker (som også kan laste ned ZIP-pakken og forhåndsvise
+  skatteoppgjør). Bokføring av forskuddsskatt og skatteoppgjør krever
+  skrivetilgang til regnskapet.
+*/}
+<BaseLayout
+  title="Avstemming og skatteoppgjør | Myntos"
+  description="Avstem bank, kundereskontro, leverandørreskontro, mva, lønn og skatt per periode eller årsslutt, last ned revisjonsklar avstemmingspakke (ZIP) og bokfør forskuddsskatt og skatteoppgjør."
+  width="wide"
+>
+  <header class="page-head">
+    <div>
+      <p class="eyebrow">Årsoppgjør og kontroll</p>
+      <h1 data-session-company></h1>
+      <p class="muted orgnr" id="orgnr"></p>
+    </div>
+    <nav class="jump-links" aria-label="Hopp til seksjon">
+      <a class="btn btn-ghost btn-small" href="#avstemming-oversikt">Kontrollområder</a>
+      <a class="btn btn-ghost btn-small" href="#skatt-bokforing">Forskuddsskatt og skatteoppgjør</a>
+    </nav>
+  </header>
+
+  <p class="lead">
+    Kontroller at hovedboken stemmer mot bankutdrag, åpne kunde- og leverandørposter, mva-meldinger,
+    a-melding, feriepenger og skattekontoer per valgt dato. Last ned samlet avstemmingspakke for
+    revisor, eller bokfør forskuddsskatt og skatteoppgjør med full debet/kredit-forhåndsvisning.
+  </p>
+
+  <p class="status" id="page-status" role="status" hidden></p>
+  <div class="empty" id="loading">Kjører avstemming …</div>
+
+  <div id="avstemming-view" hidden>
+    {/* ------------------------------------------------------------------ */}
+    {/* 1. Filter og eksport                                               */}
+    {/* ------------------------------------------------------------------ */}
+    <section class="card filter-card" aria-label="Utvalg for avstemming">
+      <form id="filter-form" class="filter-form" novalidate>
+        <div class="filter-row">
+          <label class="field" for="filter-year">
+            <span>Regnskapsår</span>
+            <input type="number" id="filter-year" name="aar" min="2000" max="2100" required />
+          </label>
+          <label class="field" for="filter-asof">
+            <span>Avstemmingsdato (til og med)</span>
+            <input type="date" id="filter-asof" name="dato" required />
+          </label>
+          <label class="check filter-check" for="filter-skatteetaten">
+            <input type="checkbox" id="filter-skatteetaten" name="fra_skatteetaten" />
+            <span>Hent åpne krav fra Skatteetaten (krever systembruker)</span>
+          </label>
+        </div>
+        <div class="toolbar-actions">
+          <button type="submit" class="btn btn-ghost" id="filter-submit">Oppdater avstemming</button>
+          <a class="btn btn-primary" id="download-zip" href="#">Last ned avstemmingspakke (ZIP)</a>
+        </div>
+      </form>
+      <p class="card-hint zip-hint">
+        ZIP-pakken inneholder PDF-sammendrag, 5 CSV-filer tilpasset norsk Excel (oversikt,
+        bankavvik, åpne kunder, åpne leverandører, skatt og mva) og
+        <code>manifest.json</code> med SHA-256-sjekksummer.
+      </p>
+    </section>
+
+    {/* ------------------------------------------------------------------ */}
+    {/* 2. Sammendrag og 6 kontrollområder                                 */}
+    {/* ------------------------------------------------------------------ */}
+    <section id="avstemming-oversikt" class="section-block">
+      <div class="section-head">
+        <div>
+          <h2>Avstemmingsstatus (<span id="report-asof"></span>)</h2>
+          <p class="section-hint" id="summary-sentence"></p>
+        </div>
+      </div>
+
+      <div class="summary-grid" aria-label="Oppsummering av avstemming">
+        <div class="card summary-tile tile-ok">
+          <span class="tile-label">Avstemt</span>
+          <strong class="tile-value" id="count-avstemt">0</strong>
+        </div>
+        <div class="card summary-tile tile-error">
+          <span class="tile-label">Avvik</span>
+          <strong class="tile-value" id="count-avvik">0</strong>
+        </div>
+        <div class="card summary-tile tile-warn">
+          <span class="tile-label">Mangler grunnlag</span>
+          <strong class="tile-value" id="count-mangler">0</strong>
+        </div>
+        <div class="card summary-tile tile-muted">
+          <span class="tile-label">Ikke relevant</span>
+          <strong class="tile-value" id="count-ikke-relevant">0</strong>
+        </div>
+      </div>
+
+      <div class="checks-grid" id="checks-grid" aria-live="polite"></div>
+    </section>
+
+    {/* ------------------------------------------------------------------ */}
+    {/* 3. Veiledet bokføring: forskuddsskatt og skatteoppgjør              */}
+    {/* ------------------------------------------------------------------ */}
+    <section id="skatt-bokforing" class="section-block">
+      <div class="section-head">
+        <div>
+          <h2>Forskuddsskatt og skatteoppgjør</h2>
+          <p class="section-hint">
+            Før betaling av forskuddsskatt eller sluttavregning fra Skatteetaten som uforanderlige,
+            mva-frie bilag i journalen <code>BILAG</code>.
+          </p>
+        </div>
+      </div>
+
+      <div class="card tax-balance-strip">
+        <div class="tax-stat">
+          <span class="tax-stat-label">Konto 2500 (Avsatt / betalbar skatt)</span>
+          <strong class="tax-stat-value" id="tax-2500">0,00 kr</strong>
+        </div>
+        <div class="tax-stat">
+          <span class="tax-stat-label">Konto 2540 (Betalt forskuddsskatt)</span>
+          <strong class="tax-stat-value" id="tax-2540">0,00 kr</strong>
+        </div>
+        <div class="tax-stat">
+          <span class="tax-stat-label">Netto skyldig skatt (2500 minus 2540)</span>
+          <strong class="tax-stat-value" id="tax-net">0,00 kr</strong>
+        </div>
+      </div>
+
+      <p class="notice" id="tax-readonly-notice" hidden>
+        Du har lesetilgang her. Du kan forhåndsvise både forskuddsskatt og skatteoppgjør, men må ha
+        skrivetilgang til regnskapet for å bokføre bilag.
+      </p>
+
+      <div class="tax-forms-grid">
+        {/* --- Forskuddsskatt --------------------------------------------- */}
+        <article class="card tax-card" id="forskuddsskatt-card">
+          <h3 class="card-title">Bokfør forskuddsskatt</h3>
+          <p class="card-hint" id="fs-org-note"></p>
+          <p class="status" id="fs-status" role="status" hidden></p>
+
+          <form id="fs-form" novalidate>
+            <div class="field-row">
+              <label class="field" for="fs-income-year">
+                <span>Inntektsår</span>
+                <input type="number" id="fs-income-year" name="income_year" min="2000" max="2100" required />
+              </label>
+              <label class="field" for="fs-payment-date">
+                <span>Betalingsdato</span>
+                <input type="date" id="fs-payment-date" name="payment_date" required />
+              </label>
+            </div>
+
+            <div class="field-row">
+              <label class="field" for="fs-amount">
+                <span>Betalt beløp (kr)</span>
+                <input
+                  type="text"
+                  id="fs-amount"
+                  name="amount"
+                  inputmode="decimal"
+                  placeholder="25 000,00"
+                  required
+                />
+              </label>
+              <label class="field" for="fs-term">
+                <span>Termin (valgfritt)</span>
+                <select id="fs-term" name="term">
+                  <option value="">Ingen termin angitt</option>
+                  <option value="1">1. termin</option>
+                  <option value="2">2. termin</option>
+                  <option value="3">3. termin</option>
+                  <option value="4">4. termin</option>
+                </select>
+              </label>
+            </div>
+
+            <label class="field" for="fs-description">
+              <span>Bilagstekst (valgfritt)</span>
+              <input
+                type="text"
+                id="fs-description"
+                name="description"
+                maxlength="255"
+                placeholder="F.eks. Forskuddsskatt 2026, 1. termin"
+              />
+            </label>
+
+            <div class="preview-box" id="fs-preview" hidden>
+              <p class="preview-title">Forhåndsvisning av bilag</p>
+              <div class="table-scroll">
+                <table class="data preview-table">
+                  <thead>
+                    <tr>
+                      <th>Konto</th>
+                      <th>Tekst</th>
+                      <th class="num">Debet</th>
+                      <th class="num">Kredit</th>
+                    </tr>
+                  </thead>
+                  <tbody id="fs-preview-rows"></tbody>
+                </table>
+              </div>
+              <ul class="preview-notes" id="fs-preview-notes" hidden></ul>
+            </div>
+
+            <div class="form-actions">
+              <button type="button" class="btn btn-ghost" id="fs-preview-btn">
+                Forhåndsvis bilag
+              </button>
+              <button type="submit" class="btn btn-primary" id="fs-submit-btn">
+                Bokfør forskuddsskatt
+              </button>
+            </div>
+          </form>
+        </article>
+
+        {/* --- Skatteoppgjør ---------------------------------------------- */}
+        <article class="card tax-card" id="skatteoppgjor-card">
+          <h3 class="card-title">Bokfør skatteoppgjør</h3>
+          <p class="card-hint">
+            Avstemmer fastsatt skatt fra skatteoppgjøret mot tidligere avsatt skatt (2500) og
+            betalt forskuddsskatt (2540). Eventuell korreksjon føres på 8300, og renter på 8050
+            eller 8150.
+          </p>
+          <p class="status" id="so-status" role="status" hidden></p>
+
+          <form id="so-form" novalidate>
+            <div class="field-row">
+              <label class="field" for="so-income-year">
+                <span>Inntektsår</span>
+                <input type="number" id="so-income-year" name="income_year" min="2000" max="2100" required />
+              </label>
+              <label class="field" for="so-settlement-date">
+                <span>Oppgjørsdato</span>
+                <input type="date" id="so-settlement-date" name="settlement_date" required />
+              </label>
+            </div>
+
+            <div class="field-row">
+              <label class="field" for="so-assessed-tax">
+                <span>Fastsatt skatt (kr)</span>
+                <input
+                  type="text"
+                  id="so-assessed-tax"
+                  name="assessed_tax"
+                  inputmode="decimal"
+                  placeholder="44 000,00"
+                  required
+                />
+              </label>
+              <label class="field" for="so-interest">
+                <span>Renter (kr, valgfritt)</span>
+                <input
+                  type="text"
+                  id="so-interest"
+                  name="interest_amount"
+                  inputmode="decimal"
+                  placeholder="0,00"
+                  value="0"
+                />
+                <span class="field-hint">
+                  Positivt beløp = skattefri rentegodtgjørelse (8050, sktl. § 5-15). Negativt beløp
+                  = ikke fradragsberettiget rentetillegg (8150, sktl. § 6-15).
+                </span>
+              </label>
+            </div>
+
+            <div class="field-row">
+              <label class="field" for="so-advance-paid">
+                <span>Betalt forskuddsskatt, 2540 (valgfritt)</span>
+                <input
+                  type="text"
+                  id="so-advance-paid"
+                  name="advance_tax_paid"
+                  inputmode="decimal"
+                  placeholder="Hentes fra konto 2540"
+                />
+                <span class="field-hint">La feltet stå tomt for å bruke dagens saldo på konto 2540.</span>
+              </label>
+              <label class="field" for="so-provision">
+                <span>Tidligere avsatt skatt, 2500 (valgfritt)</span>
+                <input
+                  type="text"
+                  id="so-provision"
+                  name="provision_booked"
+                  inputmode="decimal"
+                  placeholder="Hentes fra konto 2500"
+                />
+                <span class="field-hint">La feltet stå tomt for å bruke dagens saldo på konto 2500.</span>
+              </label>
+            </div>
+
+            <div class="field-row">
+              <label class="field" for="so-direction">
+                <span>Oppgjørsretning (valgfri kontroll)</span>
+                <select id="so-direction" name="settlement_direction">
+                  <option value="">Beregn automatisk</option>
+                  <option value="restskatt">Restskatt å betale</option>
+                  <option value="tilgode">Skatt til gode</option>
+                  <option value="oppgjort">Går i null (oppgjort)</option>
+                </select>
+              </label>
+              <label class="field" for="so-description">
+                <span>Bilagstekst (valgfritt)</span>
+                <input
+                  type="text"
+                  id="so-description"
+                  name="description"
+                  maxlength="255"
+                  placeholder="F.eks. Skatteoppgjør 2025"
+                />
+              </label>
+            </div>
+
+            <label class="check" for="so-bank-settlement">
+              <input type="checkbox" id="so-bank-settlement" name="book_bank_settlement" />
+              <span>Før betaling eller utbetaling direkte mot konto 1920 Bank i samme bilag</span>
+            </label>
+
+            <div class="preview-box" id="so-preview" hidden>
+              <div class="preview-summary" id="so-preview-summary"></div>
+              <div class="table-scroll">
+                <table class="data preview-table">
+                  <thead>
+                    <tr>
+                      <th>Konto</th>
+                      <th>Tekst</th>
+                      <th class="num">Debet</th>
+                      <th class="num">Kredit</th>
+                    </tr>
+                  </thead>
+                  <tbody id="so-preview-rows"></tbody>
+                  <tfoot id="so-preview-foot"></tfoot>
+                </table>
+              </div>
+              <p class="status" id="so-preview-block" data-tone="error" hidden></p>
+              <ul class="preview-notes" id="so-preview-notes" hidden></ul>
+            </div>
+
+            <div class="form-actions">
+              <button type="button" class="btn btn-ghost" id="so-preview-btn">
+                Forhåndsvis skatteoppgjør
+              </button>
+              <button type="submit" class="btn btn-primary" id="so-submit-btn">
+                Bokfør skatteoppgjør
+              </button>
+            </div>
+          </form>
+        </article>
+      </div>
+    </section>
+  </div>
+</BaseLayout>
+
+<style>
+  .page-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-bottom: 1rem;
+  }
+  .page-head h1 {
+    margin: 0;
+    font-size: clamp(1.6rem, 1.2rem + 1.6vw, 2.2rem);
+  }
+  .eyebrow {
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: var(--muted);
+    margin: 0 0 0.4rem;
+  }
+  .orgnr {
+    margin: 0.2rem 0 0;
+  }
+  .jump-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+  .section-block {
+    margin-top: 2rem;
+  }
+  .section-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-bottom: 1rem;
+  }
+  .section-head h2 {
+    margin: 0;
+  }
+  .section-hint {
+    margin: 0.35rem 0 0;
+    color: var(--muted);
+    max-width: 48rem;
+  }
+  .filter-card {
+    margin-top: 1.25rem;
+  }
+  .filter-form {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+  }
+  .filter-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 1rem;
+  }
+  .filter-row .field {
+    margin: 0;
+    min-width: 11rem;
+  }
+  .filter-check {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.92rem;
+    padding-bottom: 0.45rem;
+    cursor: pointer;
+  }
+  .toolbar-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem;
+  }
+  .zip-hint {
+    margin-top: 0.85rem;
+    margin-bottom: 0;
+  }
+  .summary-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+    gap: 0.85rem;
+    margin-bottom: 1.25rem;
+  }
+  .summary-tile {
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+    padding: 1rem 1.15rem;
+  }
+  .tile-label {
+    font-size: 0.78rem;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    font-weight: 700;
+    color: var(--muted);
+  }
+  .tile-value {
+    font-size: 1.7rem;
+    line-height: 1.1;
+    font-variant-numeric: tabular-nums;
+  }
+  .tile-ok {
+    border-color: var(--accent-line);
+    background: var(--accent-soft);
+  }
+  .tile-ok .tile-value {
+    color: var(--accent);
+  }
+  .tile-error {
+    border-color: var(--danger-line);
+    background: var(--danger-bg);
+  }
+  .tile-error .tile-value {
+    color: var(--danger);
+  }
+  .tile-warn {
+    border-color: var(--gold);
+    background: var(--gold-soft);
+  }
+  .tile-warn .tile-value {
+    color: var(--gold);
+  }
+  .tile-muted {
+    background: var(--surface-2);
+  }
+  .checks-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(22rem, 1fr));
+    gap: 1rem;
+  }
+
+  /* Kortene bygges i skriptet og trenger :global() forankret på beholderen. */
+  #checks-grid :global(.check-card) {
+    display: flex;
+    flex-direction: column;
+    gap: 0.85rem;
+  }
+  #checks-grid :global(.check-head) {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.75rem;
+  }
+  #checks-grid :global(.check-title) {
+    margin: 0;
+    font-size: 1.08rem;
+  }
+  #checks-grid :global(.check-accounts) {
+    margin: 0.25rem 0 0;
+    font-size: 0.82rem;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  #checks-grid :global(.status-pill) {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.22rem 0.6rem;
+    border-radius: 999px;
+    font-size: 0.78rem;
+    font-weight: 700;
+    white-space: nowrap;
+    border: 1px solid transparent;
+  }
+  #checks-grid :global(.tone-ok) {
+    background: var(--accent-soft);
+    color: var(--accent);
+    border-color: var(--accent-line);
+  }
+  #checks-grid :global(.tone-error) {
+    background: var(--danger-bg);
+    color: var(--danger);
+    border-color: var(--danger-line);
+  }
+  #checks-grid :global(.tone-warn) {
+    background: var(--gold-soft);
+    color: var(--gold);
+    border-color: var(--gold);
+  }
+  #checks-grid :global(.tone-muted) {
+    background: var(--surface-2);
+    color: var(--muted);
+    border-color: var(--border);
+  }
+  #checks-grid :global(.check-summary) {
+    margin: 0;
+    font-size: 0.94rem;
+  }
+  #checks-grid :global(.balance-triplet) {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.5rem;
+    padding: 0.65rem 0.75rem;
+    background: var(--surface-2);
+    border-radius: var(--radius-small);
+    border: 1px solid var(--border);
+  }
+  #checks-grid :global(.balance-cell) {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+  }
+  #checks-grid :global(.balance-label) {
+    font-size: 0.72rem;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--muted);
+    font-weight: 700;
+  }
+  #checks-grid :global(.balance-amount) {
+    font-size: 0.92rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+  #checks-grid :global(.balance-diff-error) {
+    color: var(--danger);
+  }
+  #checks-grid :global(.metric-list) {
+    margin: 0;
+    display: grid;
+    gap: 0.3rem;
+    font-size: 0.88rem;
+  }
+  #checks-grid :global(.metric-row) {
+    display: flex;
+    justify-content: space-between;
+    gap: 0.75rem;
+    border-bottom: 1px dashed var(--border);
+    padding-bottom: 0.25rem;
+  }
+  #checks-grid :global(.metric-row dt) {
+    color: var(--muted);
+  }
+  #checks-grid :global(.metric-row dd) {
+    margin: 0;
+    font-weight: 600;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+  #checks-grid :global(.issue-list) {
+    margin: 0;
+    padding-left: 1.15rem;
+    color: var(--danger);
+    font-size: 0.88rem;
+  }
+  #checks-grid :global(.issue-list li + li) {
+    margin-top: 0.25rem;
+  }
+  #checks-grid :global(.check-footer) {
+    margin-top: auto;
+    padding-top: 0.4rem;
+  }
+
+  .tax-balance-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1rem 2.5rem;
+    margin-bottom: 1rem;
+  }
+  .tax-stat {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+  }
+  .tax-stat-label {
+    font-size: 0.78rem;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--muted);
+    font-weight: 700;
+  }
+  .tax-stat-value {
+    font-size: 1.15rem;
+    font-variant-numeric: tabular-nums;
+  }
+  .tax-forms-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(24rem, 1fr));
+    gap: 1.25rem;
+    align-items: start;
+  }
+  .tax-card form {
+    display: flex;
+    flex-direction: column;
+    gap: 0.9rem;
+    margin-top: 0.75rem;
+  }
+  .tax-card .field {
+    margin: 0;
+  }
+  .check {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.5rem;
+    font-size: 0.92rem;
+    cursor: pointer;
+  }
+  .form-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.65rem;
+    margin-top: 0.25rem;
+  }
+  .preview-box {
+    border: 1px solid var(--border-strong);
+    background: var(--surface-2);
+    border-radius: var(--radius-small);
+    padding: 0.85rem;
+  }
+  .preview-title {
+    margin: 0 0 0.5rem;
+    font-weight: 700;
+    font-size: 0.9rem;
+  }
+  .preview-summary {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 1.25rem;
+    margin-bottom: 0.7rem;
+    font-size: 0.88rem;
+  }
+  #avstemming-view :global(.preview-chip) {
+    display: flex;
+    flex-direction: column;
+    gap: 0.1rem;
+  }
+  #avstemming-view :global(.preview-chip span) {
+    font-size: 0.74rem;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    font-weight: 700;
+  }
+  #avstemming-view :global(.preview-chip strong) {
+    font-variant-numeric: tabular-nums;
+  }
+  .preview-table {
+    font-size: 0.88rem;
+  }
+  .preview-notes {
+    margin: 0.65rem 0 0;
+    padding-left: 1.15rem;
+    font-size: 0.85rem;
+    color: var(--muted);
+  }
+  #avstemming-view :global(.preview-notes li + li) {
+    margin-top: 0.25rem;
+  }
+  .notice {
+    padding: 0.8rem 1rem;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+    margin: 0 0 1rem;
+    font-size: 0.92rem;
+  }
+</style>
+
+<script>
+  import {
+    ApiError,
+    bookForskuddsskatt,
+    bookSkatteoppgjor,
+    getReconciliation,
+    previewSkatteoppgjor,
+    reconciliationZipUrl,
+    type Company,
+    type PlannedTaxLine,
+    type ReconciliationCheck,
+    type ReconciliationReport,
+    type SettlementDirection,
+    type SkatteoppgjorPayload,
+    type SkatteoppgjorResult,
+  } from '../lib/api';
+  import { normaliseAmount } from '../lib/amount';
+  import {
+    buildForskuddsskattPreviewLines,
+    defaultAsOfForYear,
+    describeReconciliationSummary,
+    formatOptionalKroner,
+    parseOptionalAmount,
+    reconciliationStatusBadge,
+    settlementDirectionLabel,
+  } from '../lib/avstemming';
+  import { currentCompany, loadCompanies } from '../lib/company';
+  import { el, setStatus, show } from '../lib/dom';
+  import { isoDate, kroner, orgnummer, todayIso } from '../lib/format';
+  import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
+
+  const pageStatus = el<HTMLParagraphElement>('#page-status');
+  const filterForm = el<HTMLFormElement>('#filter-form');
+  const filterYearInput = el<HTMLInputElement>('#filter-year');
+  const filterAsOfInput = el<HTMLInputElement>('#filter-asof');
+  const filterSkattInput = el<HTMLInputElement>('#filter-skatteetaten');
+  const filterSubmitBtn = el<HTMLButtonElement>('#filter-submit');
+  const downloadZipLink = el<HTMLAnchorElement>('#download-zip');
+  const checksGrid = el<HTMLDivElement>('#checks-grid');
+
+  const fsForm = el<HTMLFormElement>('#fs-form');
+  const fsStatus = el<HTMLParagraphElement>('#fs-status');
+  const fsIncomeYear = el<HTMLInputElement>('#fs-income-year');
+  const fsPaymentDate = el<HTMLInputElement>('#fs-payment-date');
+  const fsAmount = el<HTMLInputElement>('#fs-amount');
+  const fsTerm = el<HTMLSelectElement>('#fs-term');
+  const fsDescription = el<HTMLInputElement>('#fs-description');
+  const fsPreviewBox = el<HTMLDivElement>('#fs-preview');
+  const fsPreviewRows = el<HTMLTableSectionElement>('#fs-preview-rows');
+  const fsPreviewNotes = el<HTMLUListElement>('#fs-preview-notes');
+  const fsPreviewBtn = el<HTMLButtonElement>('#fs-preview-btn');
+  const fsSubmitBtn = el<HTMLButtonElement>('#fs-submit-btn');
+
+  const soForm = el<HTMLFormElement>('#so-form');
+  const soStatus = el<HTMLParagraphElement>('#so-status');
+  const soIncomeYear = el<HTMLInputElement>('#so-income-year');
+  const soSettlementDate = el<HTMLInputElement>('#so-settlement-date');
+  const soAssessedTax = el<HTMLInputElement>('#so-assessed-tax');
+  const soInterest = el<HTMLInputElement>('#so-interest');
+  const soAdvancePaid = el<HTMLInputElement>('#so-advance-paid');
+  const soProvision = el<HTMLInputElement>('#so-provision');
+  const soDirection = el<HTMLSelectElement>('#so-direction');
+  const soDescription = el<HTMLInputElement>('#so-description');
+  const soBankSettlement = el<HTMLInputElement>('#so-bank-settlement');
+  const soPreviewBox = el<HTMLDivElement>('#so-preview');
+  const soPreviewSummary = el<HTMLDivElement>('#so-preview-summary');
+  const soPreviewRows = el<HTMLTableSectionElement>('#so-preview-rows');
+  const soPreviewFoot = el<HTMLTableSectionElement>('#so-preview-foot');
+  const soPreviewBlock = el<HTMLParagraphElement>('#so-preview-block');
+  const soPreviewNotes = el<HTMLUListElement>('#so-preview-notes');
+  const soPreviewBtn = el<HTMLButtonElement>('#so-preview-btn');
+  const soSubmitBtn = el<HTMLButtonElement>('#so-submit-btn');
+
+  let company: Company;
+  let mayRead = false;
+  let mayWrite = false;
+  let latestReport: ReconciliationReport | null = null;
+  let lastSettlementPreview: SkatteoppgjorResult | null = null;
+
+  const today = todayIso();
+  const params = new URLSearchParams(window.location.search);
+  const askedYear = Number(params.get('aar'));
+  const initialYear =
+    Number.isInteger(askedYear) && askedYear >= 2000 && askedYear <= 2100
+      ? askedYear
+      : Number(today.slice(0, 4));
+  const askedDate = params.get('dato');
+  const initialAsOf =
+    askedDate !== null && /^\d{4}-\d{2}-\d{2}$/.test(askedDate)
+      ? askedDate
+      : defaultAsOfForYear(initialYear, today);
+
+  filterYearInput.value = String(initialYear);
+  filterAsOfInput.value = initialAsOf;
+  fsIncomeYear.value = String(initialYear);
+  fsPaymentDate.value = today;
+  soIncomeYear.value = String(Math.max(2000, initialYear - 1));
+  soSettlementDate.value = today;
+
+  function renderLinesTable(
+    tbody: HTMLTableSectionElement,
+    lines: PlannedTaxLine[],
+    tfoot?: HTMLTableSectionElement,
+    totals?: { debit: string; credit: string },
+  ): void {
+    tbody.replaceChildren(
+      ...lines.map((line) => {
+        const tr = document.createElement('tr');
+        const tdAccount = document.createElement('td');
+        tdAccount.textContent = `${line.account_number} ${line.account_description}`;
+        const tdDesc = document.createElement('td');
+        tdDesc.textContent = line.description;
+        const tdDebit = document.createElement('td');
+        tdDebit.className = 'num';
+        tdDebit.textContent = Number(line.debit) === 0 ? '-' : kroner(line.debit);
+        const tdCredit = document.createElement('td');
+        tdCredit.className = 'num';
+        tdCredit.textContent = Number(line.credit) === 0 ? '-' : kroner(line.credit);
+        tr.append(tdAccount, tdDesc, tdDebit, tdCredit);
+        return tr;
+      }),
+    );
+
+    if (tfoot !== undefined && totals !== undefined) {
+      const tr = document.createElement('tr');
+      const tdLabel = document.createElement('th');
+      tdLabel.colSpan = 2;
+      tdLabel.textContent = 'Sum';
+      const tdDebit = document.createElement('th');
+      tdDebit.className = 'num';
+      tdDebit.textContent = kroner(totals.debit);
+      const tdCredit = document.createElement('th');
+      tdCredit.className = 'num';
+      tdCredit.textContent = kroner(totals.credit);
+      tr.append(tdLabel, tdDebit, tdCredit);
+      tfoot.replaceChildren(tr);
+    }
+  }
+
+  function renderCheckCard(check: ReconciliationCheck): HTMLElement {
+    const card = document.createElement('article');
+    card.className = 'card check-card';
+
+    const badgeInfo = reconciliationStatusBadge(check.status);
+    const head = document.createElement('div');
+    head.className = 'check-head';
+
+    const titleWrap = document.createElement('div');
+    const title = document.createElement('h3');
+    title.className = 'check-title';
+    title.textContent = check.title;
+    const accounts = document.createElement('p');
+    accounts.className = 'check-accounts';
+    accounts.textContent =
+      check.accounts.length > 0 ? `Kontoer: ${check.accounts.join(', ')}` : 'Ingen kontoer';
+    titleWrap.append(title, accounts);
+
+    const pill = document.createElement('span');
+    pill.className = `status-pill tone-${badgeInfo.tone}`;
+    pill.textContent = badgeInfo.label;
+
+    head.append(titleWrap, pill);
+    card.append(head);
+
+    const summary = document.createElement('p');
+    summary.className = 'check-summary';
+    summary.textContent = check.summary;
+    card.append(summary);
+
+    if (
+      check.gl_balance !== null ||
+      check.reference_balance !== null ||
+      check.difference !== null
+    ) {
+      const triplet = document.createElement('div');
+      triplet.className = 'balance-triplet';
+
+      const cells: Array<{ label: string; value: string; highlightError?: boolean }> = [
+        { label: 'Hovedbok', value: formatOptionalKroner(check.gl_balance) },
+        { label: 'Grunnlag', value: formatOptionalKroner(check.reference_balance) },
+        {
+          label: 'Avvik',
+          value: formatOptionalKroner(check.difference),
+          highlightError: check.difference !== null && Number(check.difference) !== 0,
+        },
+      ];
+
+      for (const item of cells) {
+        const box = document.createElement('div');
+        box.className = 'balance-cell';
+        const lbl = document.createElement('span');
+        lbl.className = 'balance-label';
+        lbl.textContent = item.label;
+        const val = document.createElement('span');
+        val.className =
+          item.highlightError === true
+            ? 'balance-amount balance-diff-error'
+            : 'balance-amount';
+        val.textContent = item.value;
+        box.append(lbl, val);
+        triplet.append(box);
+      }
+      card.append(triplet);
+    }
+
+    if (check.metrics.length > 0) {
+      const dl = document.createElement('dl');
+      dl.className = 'metric-list';
+      for (const metric of check.metrics) {
+        const row = document.createElement('div');
+        row.className = 'metric-row';
+        const dt = document.createElement('dt');
+        dt.textContent = metric.label;
+        const dd = document.createElement('dd');
+        dd.textContent = metric.amount !== null ? kroner(metric.amount) : metric.value;
+        row.append(dt, dd);
+        dl.append(row);
+      }
+      card.append(dl);
+    }
+
+    if (check.issues.length > 0) {
+      const ul = document.createElement('ul');
+      ul.className = 'issue-list';
+      for (const issue of check.issues) {
+        const li = document.createElement('li');
+        li.textContent = issue;
+        ul.append(li);
+      }
+      card.append(ul);
+    }
+
+    const footer = document.createElement('div');
+    footer.className = 'check-footer';
+    const link = document.createElement('a');
+    link.className = 'btn btn-ghost btn-small';
+    link.href = check.drilldown_href;
+    link.textContent = `${check.drilldown_label} ->`;
+    footer.append(link);
+    card.append(footer);
+
+    return card;
+  }
+
+  function updateForskuddsskattLivePreview(): void {
+    const orgForm = latestReport?.organisation_form ?? company?.organisation_form ?? null;
+    const isEnk = (orgForm ?? '').trim().toUpperCase() === 'ENK';
+    el('#fs-org-note').textContent = isEnk
+      ? 'Enkeltpersonforetak (ENK): personlig forskuddsskatt er en privat kostnad, aldri en driftskostnad. Betaling fra bedriftskonto føres som Debet 2060 Privatuttak / Kredit 1920 Bank.'
+      : 'Aksjeselskap (AS): betaling av forskuddsskatt føres som Debet 2540 Forskuddsskatt / Kredit 1920 Bank og avregnes når skatteoppgjøret kommer.';
+
+    const parsedAmount = normaliseAmount(fsAmount.value, 2);
+    const parsedYear = Number(fsIncomeYear.value);
+    if (
+      parsedAmount === null ||
+      Number(parsedAmount) <= 0 ||
+      !Number.isInteger(parsedYear) ||
+      parsedYear < 2000 ||
+      parsedYear > 2100
+    ) {
+      show(fsPreviewBox, false);
+      return;
+    }
+
+    const termValue = fsTerm.value === '' ? null : Number(fsTerm.value);
+    const preview = buildForskuddsskattPreviewLines({
+      organisationForm: orgForm,
+      incomeYear: parsedYear,
+      term: termValue,
+      amount: parsedAmount,
+    });
+    renderLinesTable(fsPreviewRows, preview.lines);
+    fsPreviewNotes.replaceChildren();
+    const note = document.createElement('li');
+    note.textContent = preview.explanation;
+    fsPreviewNotes.append(note);
+    show(fsPreviewNotes, true);
+    show(fsPreviewBox, true);
+  }
+
+  function renderReport(report: ReconciliationReport): void {
+    latestReport = report;
+    el('#report-asof').textContent = isoDate(report.as_of);
+    el('#summary-sentence').textContent = describeReconciliationSummary(report.summary);
+    el('#count-avstemt').textContent = String(report.summary.avstemt_antall);
+    el('#count-avvik').textContent = String(report.summary.avvik_antall);
+    el('#count-mangler').textContent = String(report.summary.mangler_grunnlag_antall);
+    el('#count-ikke-relevant').textContent = String(report.summary.ikke_relevant_antall);
+
+    checksGrid.replaceChildren(...report.checks.map((item) => renderCheckCard(item)));
+
+    el('#tax-2500').textContent = kroner(report.tax_balances.account_2500_provision);
+    el('#tax-2540').textContent = kroner(report.tax_balances.account_2540_advance_tax);
+    el('#tax-net').textContent = kroner(report.tax_balances.net_payable);
+
+    soAdvancePaid.placeholder = `Saldo 2540: ${kroner(report.tax_balances.account_2540_advance_tax)}`;
+    soProvision.placeholder = `Saldo 2500: ${kroner(report.tax_balances.account_2500_provision)}`;
+
+    downloadZipLink.href = reconciliationZipUrl(company.id, {
+      aar: report.year,
+      dato: report.as_of,
+      fra_skatteetaten: filterSkattInput.checked,
+    });
+    show(downloadZipLink, mayRead);
+
+    updateForskuddsskattLivePreview();
+  }
+
+  async function refreshReport(): Promise<void> {
+    const year = Number(filterYearInput.value);
+    const dato = filterAsOfInput.value.trim();
+    if (!Number.isInteger(year) || year < 2000 || year > 2100) {
+      setStatus(pageStatus, 'Oppgi et gyldig regnskapsår mellom 2000 og 2100.');
+      return;
+    }
+    filterSubmitBtn.disabled = true;
+    setStatus(pageStatus, '');
+    try {
+      const report = await getReconciliation(company.id, {
+        aar: year,
+        dato: dato === '' ? undefined : dato,
+        fra_skatteetaten: filterSkattInput.checked,
+      });
+      renderReport(report);
+    } catch (error: unknown) {
+      setStatus(
+        pageStatus,
+        error instanceof ApiError ? error.message : 'Vi fikk ikke hentet avstemmingen.',
+      );
+    } finally {
+      filterSubmitBtn.disabled = false;
+    }
+  }
+
+  function readForskuddsskattPayload(previewOnly: boolean) {
+    const incomeYear = Number(fsIncomeYear.value);
+    const paymentDate = fsPaymentDate.value.trim();
+    const amount = normaliseAmount(fsAmount.value, 2);
+    if (!Number.isInteger(incomeYear) || incomeYear < 2000 || incomeYear > 2100) {
+      setStatus(fsStatus, 'Oppgi et gyldig inntektsår.');
+      return null;
+    }
+    if (paymentDate === '') {
+      setStatus(fsStatus, 'Oppgi betalingsdato.');
+      return null;
+    }
+    if (amount === null || Number(amount) <= 0) {
+      setStatus(fsStatus, 'Oppgi et positivt beløp for forskuddsskatten.');
+      return null;
+    }
+    const term = fsTerm.value === '' ? null : Number(fsTerm.value);
+    const description = fsDescription.value.trim() === '' ? null : fsDescription.value.trim();
+    return {
+      income_year: incomeYear,
+      payment_date: paymentDate,
+      amount,
+      term,
+      description,
+      preview_only: previewOnly,
+    };
+  }
+
+  function readSkatteoppgjorPayload(): Omit<SkatteoppgjorPayload, 'preview_only'> | null {
+    const incomeYear = Number(soIncomeYear.value);
+    const settlementDate = soSettlementDate.value.trim();
+    const assessedTax = normaliseAmount(soAssessedTax.value, 2);
+    const interest = normaliseAmount(soInterest.value === '' ? '0' : soInterest.value, 2);
+    const advancePaid = parseOptionalAmount(soAdvancePaid.value);
+    const provisionBooked = parseOptionalAmount(soProvision.value);
+
+    if (!Number.isInteger(incomeYear) || incomeYear < 2000 || incomeYear > 2100) {
+      setStatus(soStatus, 'Oppgi et gyldig inntektsår.');
+      return null;
+    }
+    if (settlementDate === '') {
+      setStatus(soStatus, 'Oppgi oppgjørsdato.');
+      return null;
+    }
+    if (assessedTax === null || Number(assessedTax) < 0) {
+      setStatus(soStatus, 'Fastsatt skatt må være 0 eller høyere.');
+      return null;
+    }
+    if (interest === null) {
+      setStatus(soStatus, 'Renter må oppgis som et gyldig kronebeløp (positivt eller negativt).');
+      return null;
+    }
+    if (advancePaid === undefined || (advancePaid !== null && Number(advancePaid) < 0)) {
+      setStatus(soStatus, 'Betalt forskuddsskatt må være et gyldig beløp på 0 eller mer.');
+      return null;
+    }
+    if (provisionBooked === undefined || (provisionBooked !== null && Number(provisionBooked) < 0)) {
+      setStatus(soStatus, 'Tidligere avsatt skatt må være et gyldig beløp på 0 eller mer.');
+      return null;
+    }
+
+    const directionRaw = soDirection.value;
+    const settlementDirection: SettlementDirection | null =
+      directionRaw === 'restskatt' || directionRaw === 'tilgode' || directionRaw === 'oppgjort'
+        ? directionRaw
+        : null;
+
+    return {
+      income_year: incomeYear,
+      settlement_date: settlementDate,
+      assessed_tax: assessedTax,
+      advance_tax_paid: advancePaid,
+      provision_booked: provisionBooked,
+      interest_amount: interest,
+      settlement_direction: settlementDirection,
+      book_bank_settlement: soBankSettlement.checked,
+      description: soDescription.value.trim() === '' ? null : soDescription.value.trim(),
+    };
+  }
+
+  function renderSettlementPreview(result: SkatteoppgjorResult): void {
+    lastSettlementPreview = result;
+    const chips: Array<[string, string]> = [
+      ['Resultat', settlementDirectionLabel(result.settlement_direction)],
+      ['Fastsatt skatt', kroner(result.assessed_tax)],
+      ['Korreksjon (8300)', kroner(result.tax_correction)],
+      ['Renter (8050/8150)', kroner(result.interest_amount)],
+      ['Netto restskatt / til gode', kroner(result.net_payable)],
+    ];
+
+    soPreviewSummary.replaceChildren(
+      ...chips.map(([label, value]) => {
+        const div = document.createElement('div');
+        div.className = 'preview-chip';
+        const span = document.createElement('span');
+        span.textContent = label;
+        const strong = document.createElement('strong');
+        strong.textContent = value;
+        div.append(span, strong);
+        return div;
+      }),
+    );
+
+    renderLinesTable(soPreviewRows, result.lines, soPreviewFoot, {
+      debit: result.total_debit,
+      credit: result.total_credit,
+    });
+
+    if (result.blocking_reason !== null) {
+      setStatus(soPreviewBlock, result.blocking_reason);
+      show(soPreviewBlock, true);
+    } else {
+      show(soPreviewBlock, false);
+    }
+
+    soPreviewNotes.replaceChildren(
+      ...result.notes.map((text) => {
+        const li = document.createElement('li');
+        li.textContent = text;
+        return li;
+      }),
+    );
+    show(soPreviewNotes, result.notes.length > 0);
+    show(soPreviewBox, true);
+    soSubmitBtn.disabled = !mayWrite || !result.postable;
+  }
+
+  filterYearInput.addEventListener('change', () => {
+    const year = Number(filterYearInput.value);
+    if (Number.isInteger(year) && year >= 2000 && year <= 2100) {
+      filterAsOfInput.value = defaultAsOfForYear(year, today);
+    }
+  });
+
+  filterForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    void refreshReport();
+  });
+
+  for (const input of [fsIncomeYear, fsAmount, fsTerm]) {
+    input.addEventListener('input', updateForskuddsskattLivePreview);
+    input.addEventListener('change', updateForskuddsskattLivePreview);
+  }
+
+  fsPreviewBtn.addEventListener('click', async () => {
+    setStatus(fsStatus, '');
+    if (!mayWrite) {
+      updateForskuddsskattLivePreview();
+      return;
+    }
+    const payload = readForskuddsskattPayload(true);
+    if (payload === null) return;
+    fsPreviewBtn.disabled = true;
+    try {
+      const result = await bookForskuddsskatt(company.id, payload);
+      renderLinesTable(fsPreviewRows, result.lines);
+      const notes = [result.explanation, ...result.notes];
+      if (result.blocking_reason !== null) {
+        notes.unshift(result.blocking_reason);
+      }
+      fsPreviewNotes.replaceChildren(
+        ...notes.map((item) => {
+          const li = document.createElement('li');
+          li.textContent = item;
+          return li;
+        }),
+      );
+      show(fsPreviewNotes, notes.length > 0);
+      show(fsPreviewBox, true);
+      if (!result.postable && result.blocking_reason !== null) {
+        setStatus(fsStatus, result.blocking_reason);
+      } else {
+        setStatus(fsStatus, 'Forhåndsvisning klar. Kontroller linjene før du bokfører.', 'ok');
+      }
+    } catch (error: unknown) {
+      setStatus(
+        fsStatus,
+        error instanceof ApiError ? error.message : 'Vi fikk ikke forhåndsvist forskuddsskatten.',
+      );
+    } finally {
+      fsPreviewBtn.disabled = false;
+    }
+  });
+
+  fsForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (!mayWrite) return;
+    setStatus(fsStatus, '');
+    const payload = readForskuddsskattPayload(false);
+    if (payload === null) return;
+    fsSubmitBtn.disabled = true;
+    try {
+      const booked = await bookForskuddsskatt(company.id, payload);
+      setStatus(
+        fsStatus,
+        `Forskuddsskatt er bokført som bilag ${booked.voucher_no ?? ''} i ${booked.journal_id}.`,
+        'ok',
+      );
+      fsAmount.value = '';
+      fsDescription.value = '';
+      show(fsPreviewBox, false);
+      await refreshReport();
+    } catch (error: unknown) {
+      setStatus(
+        fsStatus,
+        error instanceof ApiError ? error.message : 'Vi fikk ikke bokført forskuddsskatten.',
+      );
+    } finally {
+      fsSubmitBtn.disabled = false;
+    }
+  });
+
+  soPreviewBtn.addEventListener('click', async () => {
+    setStatus(soStatus, '');
+    const payload = readSkatteoppgjorPayload();
+    if (payload === null) return;
+    soPreviewBtn.disabled = true;
+    try {
+      const preview = await previewSkatteoppgjor(company.id, payload);
+      renderSettlementPreview(preview);
+      if (preview.postable) {
+        setStatus(soStatus, 'Forhåndsvisning klar. Kontroller linjene før du bokfører.', 'ok');
+      }
+    } catch (error: unknown) {
+      show(soPreviewBox, false);
+      setStatus(
+        soStatus,
+        error instanceof ApiError ? error.message : 'Vi fikk ikke beregnet skatteoppgjøret.',
+      );
+    } finally {
+      soPreviewBtn.disabled = false;
+    }
+  });
+
+  soForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (!mayWrite) return;
+    setStatus(soStatus, '');
+    const payload = readSkatteoppgjorPayload();
+    if (payload === null) return;
+    soSubmitBtn.disabled = true;
+    try {
+      const booked = await bookSkatteoppgjor(company.id, { ...payload, preview_only: false });
+      setStatus(
+        soStatus,
+        `Skatteoppgjør for ${booked.income_year} er bokført som bilag ${booked.voucher_no ?? ''} i ${booked.journal_id}.`,
+        'ok',
+      );
+      lastSettlementPreview = null;
+      show(soPreviewBox, false);
+      soAssessedTax.value = '';
+      soAdvancePaid.value = '';
+      soProvision.value = '';
+      soInterest.value = '0';
+      soDescription.value = '';
+      await refreshReport();
+    } catch (error: unknown) {
+      setStatus(
+        soStatus,
+        error instanceof ApiError ? error.message : 'Vi fikk ikke bokført skatteoppgjøret.',
+      );
+    } finally {
+      soSubmitBtn.disabled =
+        !mayWrite || (lastSettlementPreview !== null && !lastSettlementPreview.postable);
+    }
+  });
+
+  void loadSession().then(async (session) => {
+    if (session === null) {
+      redirectToLogin();
+      return;
+    }
+    try {
+      const companies = await loadCompanies();
+      if (companies.length === 0) {
+        window.location.href = '/';
+        return;
+      }
+      const current = currentCompany(companies);
+      if (current === undefined) return;
+      company = current;
+
+      el('#orgnr').textContent = company.orgnr !== null ? `Org.nr. ${orgnummer(company.orgnr)}` : '';
+      mayRead = canInCompany(company, 'ledger:read');
+      mayWrite = canInCompany(company, 'ledger:write');
+
+      show(el('#tax-readonly-notice'), !mayWrite);
+      show(fsSubmitBtn, mayWrite);
+      show(soSubmitBtn, mayWrite);
+
+      await refreshReport();
+      el('#loading').hidden = true;
+      el('#avstemming-view').hidden = false;
+    } catch (error: unknown) {
+      el('#loading').hidden = true;
+      setStatus(
+        pageStatus,
+        error instanceof ApiError ? error.message : 'Vi fikk ikke åpnet avstemmingssiden.',
+      );
+    }
+  });
+</script>

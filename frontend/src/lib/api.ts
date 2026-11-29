@@ -11813,3 +11813,292 @@ export const bookPaymentSettlement = (
     'POST',
     payload,
   );
+
+// --- Counterparty register and VAT warnings (Tier 3 #39) -------------------------
+
+export type RegisterWarningSeverity = 'kritisk' | 'hoy' | 'info';
+
+export type CounterpartyRegisterStatus =
+  | 'ok'
+  | 'advarsel'
+  | 'ikke_funnet'
+  | 'slettet'
+  | 'mangler_orgnr'
+  | 'utilgjengelig';
+
+export interface RegisterWarningItem {
+  code: string;
+  severity: RegisterWarningSeverity;
+  title: string;
+  message: string;
+}
+
+export interface RegisterCheckItem {
+  party_pk: number | null;
+  party_name: string | null;
+  party_type: PartyType | null;
+  orgnr: string | null;
+  checked: boolean;
+  register_status: CounterpartyRegisterStatus;
+  registered_name: string | null;
+  organisation_form: string | null;
+  registered_in_vat_register: boolean | null;
+  bankrupt: boolean | null;
+  under_liquidation: boolean | null;
+  under_forced_liquidation: boolean | null;
+  deleted_on: string | null;
+  unavailable_message: string | null;
+  warnings: RegisterWarningItem[];
+}
+
+export interface RegisterCheckResponse extends RegisterCheckItem {
+  company_id: number;
+}
+
+export interface BatchRegisterCheckResponse {
+  company_id: number;
+  checked_count: number;
+  warning_count: number;
+  unavailable_count: number;
+  results: RegisterCheckItem[];
+}
+
+/** Check one customer, supplier, or organisasjonsnummer in Brønnøysundregistrene. */
+export const checkPartyRegister = (
+  companyId: number,
+  params: { orgnr?: string; party_pk?: number; med_mva?: boolean },
+): Promise<RegisterCheckResponse> => {
+  const query = new URLSearchParams();
+  if (params.orgnr !== undefined && params.orgnr.trim() !== '') {
+    query.set('orgnr', params.orgnr.trim());
+  }
+  if (params.party_pk !== undefined) {
+    query.set('party_pk', String(params.party_pk));
+  }
+  if (params.med_mva === true) {
+    query.set('med_mva', 'true');
+  }
+  return request<RegisterCheckResponse>(
+    `/api/v1/companies/${companyId}/parter/registerkontroll?${query.toString()}`,
+  );
+};
+
+/** Batch-check up to 50 company parties against Enhetsregisteret. */
+export const checkPartiesRegisterBatch = (
+  companyId: number,
+  partyIds: number[],
+  medMva = false,
+): Promise<BatchRegisterCheckResponse> =>
+  json<BatchRegisterCheckResponse>(
+    `/api/v1/companies/${companyId}/parter/registerkontroll`,
+    'POST',
+    {
+      party_ids: partyIds,
+      med_mva: medMva,
+    },
+  );
+
+// --- Reconciliation center, auditor ZIP, and guided tax bookings (Tier 3 #41/#43) -
+
+export type ReconciliationCheckStatus =
+  | 'avstemt'
+  | 'avvik'
+  | 'mangler_grunnlag'
+  | 'ikke_relevant';
+
+export interface ReconciliationDetailMetric {
+  label: string;
+  value: string;
+  amount: string | null;
+}
+
+export interface ReconciliationCheck {
+  code: string;
+  title: string;
+  status: ReconciliationCheckStatus;
+  accounts: string[];
+  gl_balance: string | null;
+  reference_balance: string | null;
+  difference: string | null;
+  summary: string;
+  drilldown_href: string;
+  drilldown_label: string;
+  metrics: ReconciliationDetailMetric[];
+  issues: string[];
+}
+
+export interface ReconciliationSummary {
+  avstemt_antall: number;
+  avvik_antall: number;
+  mangler_grunnlag_antall: number;
+  ikke_relevant_antall: number;
+}
+
+export interface ReconciliationTaxBalances {
+  as_of: string;
+  account_2500_provision: string;
+  account_2540_advance_tax: string;
+  net_payable: string;
+}
+
+export interface ReconciliationSkatteetatenSummary {
+  tilgjengelig: boolean;
+  status: string;
+  status_melding: string | null;
+  sum_utestaaende: string;
+  sum_forfalt: string;
+  sum_tilgode: string;
+  netto_saldo: string;
+  krav_antall: number;
+}
+
+export interface ReconciliationReport {
+  company_id: number;
+  year: number;
+  as_of: string;
+  organisation_form: string | null;
+  summary: ReconciliationSummary;
+  checks: ReconciliationCheck[];
+  tax_balances: ReconciliationTaxBalances;
+  skatteetaten: ReconciliationSkatteetatenSummary | null;
+}
+
+export type SettlementDirection = 'restskatt' | 'tilgode' | 'oppgjort';
+
+export interface PlannedTaxLine {
+  account_number: string;
+  account_description: string;
+  description: string;
+  debit: string;
+  credit: string;
+}
+
+export interface ForskuddsskattPayload {
+  income_year: number;
+  payment_date: string;
+  amount: string;
+  term?: number | null;
+  description?: string | null;
+  preview_only?: boolean;
+}
+
+export interface ForskuddsskattResult {
+  company_id: number;
+  preview_only: boolean;
+  voucher_id: number | null;
+  voucher_no: string | null;
+  journal_id: string;
+  voucher_type: string;
+  income_year: number;
+  payment_date: string;
+  amount: string;
+  term: number | null;
+  organisation_form: string | null;
+  is_enk: boolean;
+  description: string;
+  explanation: string;
+  lines: PlannedTaxLine[];
+  total_debit: string;
+  total_credit: string;
+  postable: boolean;
+  blocking_reason: string | null;
+  notes: string[];
+}
+
+export interface SkatteoppgjorPayload {
+  income_year: number;
+  settlement_date: string;
+  assessed_tax: string;
+  advance_tax_paid?: string | null;
+  provision_booked?: string | null;
+  interest_amount?: string;
+  settlement_direction?: SettlementDirection | null;
+  book_bank_settlement?: boolean;
+  description?: string | null;
+  preview_only?: boolean;
+}
+
+export interface SkatteoppgjorResult {
+  company_id: number;
+  preview_only: boolean;
+  voucher_id: number | null;
+  voucher_no: string | null;
+  journal_id: string;
+  voucher_type: string;
+  income_year: number;
+  settlement_date: string;
+  organisation_form: string | null;
+  is_enk: boolean;
+  assessed_tax: string;
+  advance_tax_paid: string;
+  provision_booked: string;
+  tax_correction: string;
+  interest_amount: string;
+  net_payable: string;
+  settlement_direction: SettlementDirection;
+  book_bank_settlement: boolean;
+  description: string;
+  lines: PlannedTaxLine[];
+  total_debit: string;
+  total_credit: string;
+  postable: boolean;
+  blocking_reason: string | null;
+  notes: string[];
+}
+
+function reconciliationQuery(params?: {
+  aar?: number;
+  dato?: string;
+  fra_skatteetaten?: boolean;
+}): string {
+  const query = new URLSearchParams();
+  if (params?.aar !== undefined) query.set('aar', String(params.aar));
+  if (params?.dato !== undefined && params.dato.trim() !== '') query.set('dato', params.dato.trim());
+  if (params?.fra_skatteetaten === true) query.set('fra_skatteetaten', 'true');
+  const encoded = query.toString();
+  return encoded === '' ? '' : `?${encoded}`;
+}
+
+export const getReconciliation = (
+  companyId: number,
+  params?: { aar?: number; dato?: string; fra_skatteetaten?: boolean },
+): Promise<ReconciliationReport> =>
+  request<ReconciliationReport>(
+    `/api/v1/companies/${companyId}/avstemming${reconciliationQuery(params)}`,
+  );
+
+export const reconciliationZipUrl = (
+  companyId: number,
+  params?: { aar?: number; dato?: string; fra_skatteetaten?: boolean },
+): string =>
+  `${API_BASE_URL}/api/v1/companies/${companyId}/avstemming/dokumentasjon.zip${reconciliationQuery(params)}`;
+
+export const bookForskuddsskatt = (
+  companyId: number,
+  payload: ForskuddsskattPayload,
+): Promise<ForskuddsskattResult> =>
+  json<ForskuddsskattResult>(
+    `/api/v1/companies/${companyId}/avstemming/forskuddsskatt`,
+    'POST',
+    payload,
+  );
+
+export const previewSkatteoppgjor = (
+  companyId: number,
+  payload: Omit<SkatteoppgjorPayload, 'preview_only'>,
+): Promise<SkatteoppgjorResult> =>
+  json<SkatteoppgjorResult>(
+    `/api/v1/companies/${companyId}/avstemming/skatteoppgjor/forhandsvis`,
+    'POST',
+    payload,
+  );
+
+export const bookSkatteoppgjor = (
+  companyId: number,
+  payload: SkatteoppgjorPayload,
+): Promise<SkatteoppgjorResult> =>
+  json<SkatteoppgjorResult>(
+    `/api/v1/companies/${companyId}/avstemming/skatteoppgjor`,
+    'POST',
+    payload,
+  );

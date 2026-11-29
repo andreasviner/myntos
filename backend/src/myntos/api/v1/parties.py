@@ -23,7 +23,15 @@ from myntos.api.deps import (
 )
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.ledger import parties
+from myntos.domain.ledger.errors import InvalidOrgnrError
 from myntos.domain.ledger.models import Party, PartyType
+from myntos.domain.parter import warnings as party_warnings
+from myntos.domain.parter.warnings import (
+    MAX_BATCH_PARTIES,
+    CounterpartyCheckResult,
+    RegisterStatus,
+    WarningSeverity,
+)
 
 router = APIRouter(tags=["parter"])
 
@@ -183,3 +191,158 @@ async def update_party(
         update_invoice_language="invoice_language" in payload.model_fields_set,
     )
     return _party_response(party)
+
+
+# --- Enhetsregisteret & MVA counterparty register warnings (Tier 3 #39) ----------
+
+
+class RegisterWarningItem(BaseModel):
+    code: str
+    severity: WarningSeverity
+    title: str
+    message: str
+
+
+class RegisterCheckItemResponse(BaseModel):
+    party_pk: int | None
+    party_name: str | None
+    party_type: PartyType | None
+    orgnr: str | None
+    checked: bool
+    register_status: RegisterStatus
+    registered_name: str | None
+    organisation_form: str | None
+    registered_in_vat_register: bool | None
+    bankrupt: bool | None
+    under_liquidation: bool | None
+    under_forced_liquidation: bool | None
+    deleted_on: str | None
+    unavailable_message: str | None
+    warnings: list[RegisterWarningItem]
+
+
+class RegisterCheckResponse(RegisterCheckItemResponse):
+    company_id: int
+
+
+class BatchRegisterCheckRequest(BaseModel):
+    party_ids: list[int] = Field(min_length=1, max_length=MAX_BATCH_PARTIES)
+    med_mva: bool = False
+
+
+class BatchRegisterCheckResponse(BaseModel):
+    company_id: int
+    checked_count: int
+    warning_count: int
+    unavailable_count: int
+    results: list[RegisterCheckItemResponse]
+
+
+def _check_item(result: CounterpartyCheckResult) -> RegisterCheckItemResponse:
+    return RegisterCheckItemResponse(
+        party_pk=result.party_pk,
+        party_name=result.party_name,
+        party_type=result.party_type,
+        orgnr=result.orgnr,
+        checked=result.checked,
+        register_status=result.register_status,
+        registered_name=result.registered_name,
+        organisation_form=result.organisation_form,
+        registered_in_vat_register=result.registered_in_vat_register,
+        bankrupt=result.bankrupt,
+        under_liquidation=result.under_liquidation,
+        under_forced_liquidation=result.under_forced_liquidation,
+        deleted_on=result.deleted_on,
+        unavailable_message=result.unavailable_message,
+        warnings=[
+            RegisterWarningItem(
+                code=w.code,
+                severity=w.severity,
+                title=w.title,
+                message=w.message,
+            )
+            for w in result.warnings
+        ],
+    )
+
+
+@router.get("/companies/{company_id}/parter/registerkontroll", openapi_extra=KEY_READ)
+async def check_party_register(
+    context: CurrentCompany,
+    db: DbSession,
+    orgnr: str | None = None,
+    party_pk: int | None = None,
+    med_mva: bool = False,
+) -> RegisterCheckResponse:
+    """Check one customer, supplier, or organisasjonsnummer in Brønnøysundregistrene.
+
+    Non-blocking free register and VAT compliance check (registerkontroll).
+    Pass either ``party_pk`` (one of this company's registered parties) or a
+    9-digit Norwegian ``orgnr``. Flags bankruptcy (``konkurs``), forced or
+    voluntary liquidation (``under_tvangsavvikling``, ``under_avvikling``),
+    deleted entities (``slettet``), unknown numbers (``ikke_funnet``), and
+    suppliers charging VAT without being registered in Merverdiavgiftsregisteret
+    (``ikke_mva_registrert`` when ``med_mva=true`` or the supplier has posted
+    input VAT lines, guarding against loss of VAT deduction under mval. § 8-1).
+
+    If Enhetsregisteret is unreachable, answers 200 with ``checked=false`` and
+    ``register_status="utilgjengelig"`` instead of failing. Open to every role
+    with ``ledger:read`` (including ``revisor`` and ``viewer``).
+
+    Refusals: 404 ``party_not_found`` when ``party_pk`` does not belong to this
+    company; 422 ``invalid_orgnr`` when neither parameter is given or the orgnr
+    fails the mod-11 check digit.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_READ)
+    if party_pk is None and not (orgnr and orgnr.strip()):
+        raise InvalidOrgnrError("oppgi enten organisasjonsnummer (orgnr) eller party_pk")
+    if party_pk is not None:
+        result = await party_warnings.check_party(
+            db,
+            company=context.company,
+            party_pk=party_pk,
+            charges_vat=med_mva,
+        )
+    else:
+        assert orgnr is not None  # noqa: S101
+        result = await party_warnings.check_orgnr(orgnr, charges_vat=med_mva)
+    item = _check_item(result)
+    return RegisterCheckResponse(company_id=context.company.id, **item.model_dump())
+
+
+@router.post("/companies/{company_id}/parter/registerkontroll", openapi_extra=KEY_READ)
+async def check_parties_register_batch(
+    payload: BatchRegisterCheckRequest,
+    context: CurrentCompany,
+    db: DbSession,
+) -> BatchRegisterCheckResponse:
+    """Batch-check up to 50 of this company's parties against Enhetsregisteret.
+
+    Read-only and non-blocking: looks up each party's organisasjonsnummer in
+    Brønnøysundregistrene (with short in-process caching and graceful fallback
+    if the register is unreachable) and returns warnings per party for
+    bankruptcy, liquidation, deletion, and non-VAT-registered suppliers.
+
+    Parties without an ``orgnr`` (private persons or foreign businesses) are
+    returned with ``register_status="mangler_orgnr"`` and zero warnings. Party
+    ids belonging to another company are ignored. Set ``med_mva=true`` to check
+    all listed suppliers as VAT-charging; otherwise suppliers with posted input
+    VAT lines in the company's ledger are checked automatically.
+
+    Open to every role with ``ledger:read`` (including ``revisor`` and
+    ``viewer``). Refusals: 422 when ``party_ids`` is empty or exceeds 50 items.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_READ)
+    summary = await party_warnings.check_parties_batch(
+        db,
+        company=context.company,
+        party_ids=payload.party_ids,
+        charges_vat=payload.med_mva,
+    )
+    return BatchRegisterCheckResponse(
+        company_id=context.company.id,
+        checked_count=summary.checked_count,
+        warning_count=summary.warning_count,
+        unavailable_count=summary.unavailable_count,
+        results=[_check_item(item) for item in summary.results],
+    )
