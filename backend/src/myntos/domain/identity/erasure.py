@@ -93,6 +93,8 @@ from myntos.domain.ledger.models import (
     Journal,
     Party,
     PartyOpeningBalance,
+    PeriodLock,
+    PeriodLockEvent,
     Transaction,
 )
 from myntos.domain.leverandor.models import SupplierInvoice
@@ -180,9 +182,10 @@ async def has_books(db: AsyncSession, company_id: int) -> bool:
         ),
         exists().where(Party.company_id == company_id, PartyOpeningBalance.party_id == Party.id),
         # An imported bank statement is archived primary documentation, and a
-        # closed or reopened year is a record of what was done to the books.
+        # closed or reopened year or locked period is a record of what was done to the books.
         exists().where(BankStatementFile.company_id == company_id),
         exists().where(FinancialYearEvent.company_id == company_id),
+        exists().where(PeriodLockEvent.company_id == company_id),
         # Received EHF invoices and emailed bilag are archived primary documentation (§ 13).
         exists().where(PeppolIncomingDocument.company_id == company_id),
         exists().where(IncomingMailDocument.company_id == company_id),
@@ -235,6 +238,13 @@ async def is_named_by_records(db: AsyncSession, user_id: int) -> bool:
         exists().where(BankStatementFile.uploaded_by_user_id == user_id),
         exists().where(BankStatementLine.matched_by_user_id == user_id),
         exists().where(FinancialYearEvent.user_id == user_id),
+        exists().where(PeriodLockEvent.user_id == user_id),
+        exists().where(
+            or_(
+                PeriodLock.locked_by_user_id == user_id,
+                PeriodLock.unlocked_by_user_id == user_id,
+            )
+        ),
         # Who chose a næringsspesifikasjon post: the skattemelding is filed from
         # it, and an account regrouped by "nobody" is one an auditor cannot ask
         # about.

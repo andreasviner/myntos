@@ -24,8 +24,11 @@ from sqlalchemy import update
 
 from myntos.api.v1 import frister as frister_api
 from myntos.db.session import get_session
+from myntos.domain.frister import calendar_feed
 from myntos.domain.ledger.models import Company, CompanyRegisterSnapshot
 from tests.conftest import (
+    PASSWORD,
+    agent_header,
     insert_aarsregnskap_filing,
     insert_aksjonaer_filing,
     insert_mva_filing,
@@ -142,16 +145,18 @@ def test_an_aksjeselskap_sees_its_year_soonest_first(client: TestClient) -> None
 
     # The yearly duties for 2026, all in 2027, and none of 2025's: those dates
     # have passed and Myntos cannot know whether they were met.
+    # 2027-01-31 is a Sunday (moves to Monday 2027-02-01) and 2027-07-31 is a
+    # Saturday (moves to Monday 2027-08-02) under next_norwegian_business_day.
     yearly = {
         row["kind"]: row["deadline"]
         for row in body["frister"]
         if row["kind"] != "mva_melding" and row["year"] == 2026
     }
     assert yearly == {
-        "aksjonaerregisteroppgave": "2027-01-31",
+        "aksjonaerregisteroppgave": "2027-02-01",
         "forskuddsskatt": "2027-04-15",
         "skattemelding": "2027-05-31",
-        "arsregnskap": "2027-07-31",
+        "arsregnskap": "2027-08-02",
     }
     assert rows["Forskuddsskatt for 2026, 1. termin"]["deadline"] == "2027-02-15"
     yearly_rows = [row for row in body["frister"] if row["kind"] != "mva_melding"]
@@ -359,3 +364,160 @@ def test_every_role_reads_it_and_nobody_else_does(client: TestClient) -> None:
     write(client, "POST", "/api/v1/auth/logout")
     register(client, "fremmed@example.no")
     assert client.get(f"/api/v1/companies/{company['id']}/frister").status_code == 404
+
+
+# --- Revocable iCal (.ics) deadline subscription feed -------------------------------
+
+
+def _extract_feed_path(feed_url: str) -> str:
+    idx = feed_url.index("/api/v1/")
+    return feed_url[idx:]
+
+
+def test_ical_feed_lifecycle_rfc5545_and_no_accounting_amounts(client: TestClient) -> None:
+    company = books(client)
+    cid = company["id"]
+
+    # Record a voucher with a distinctive amount; it must NEVER appear in the .ics feed.
+    cf = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/cashflow",
+        json={
+            "type_code": "salg_hoy_sats",
+            "occurred_on": "2026-10-15",
+            "gross_amount": "987654.32",
+            "description": "Stort honorar",
+            "payment_method": "bank",
+        },
+    )
+    assert cf.status_code == 201
+
+    # Initially inactive.
+    status0 = client.get(f"/api/v1/companies/{cid}/frister/kalender")
+    assert status0.status_code == 200
+    assert status0.json() == {
+        "company_id": cid,
+        "active": False,
+        "created_at": None,
+        "rotated_at": None,
+    }
+
+    # Activate: returns one-time feed_url.
+    created = write(client, "POST", f"/api/v1/companies/{cid}/frister/kalender")
+    assert created.status_code == 200, created.text
+    created_body = created.json()
+    assert created_body["active"] is True
+    assert created_body["created_at"] is not None
+    assert created_body["rotated_at"] is None
+    feed_url_1 = created_body["feed_url"]
+    assert "/api/v1/frister/kalender/myntos_cal_" in feed_url_1
+    assert feed_url_1.endswith(".ics")
+
+    # Subsequent GET status never returns the raw token or feed_url.
+    status1 = client.get(f"/api/v1/companies/{cid}/frister/kalender")
+    assert status1.status_code == 200
+    assert status1.json()["active"] is True
+    assert "feed_url" not in status1.json()
+    assert "myntos_cal_" not in status1.text
+
+    # Fetch public .ics feed WITHOUT authentication (simulate external calendar client).
+    write(client, "POST", "/api/v1/auth/logout")
+    ics_resp = client.get(_extract_feed_path(feed_url_1))
+    assert ics_resp.status_code == 200, ics_resp.text
+    assert ics_resp.headers["content-type"] == "text/calendar; charset=utf-8"
+    assert "no-store" in ics_resp.headers["cache-control"]
+
+    text = ics_resp.text
+    assert "\r\n" in text
+    assert text.startswith("BEGIN:VCALENDAR\r\n")
+    assert text.endswith("END:VCALENDAR\r\n")
+    # RFC 5545 line length limit: every physical line <= 75 UTF-8 octets.
+    for raw_line in text.split("\r\n"):
+        assert len(raw_line.encode("utf-8")) <= 75, f"Line exceeds 75 octets: {raw_line!r}"
+
+    # Unfold lines to verify content cleanly.
+    unfolded = text.replace("\r\n ", "")
+    assert "BEGIN:VEVENT" in unfolded
+    assert "DTSTART;VALUE=DATE:20261210" in unfolded
+    assert "DTEND;VALUE=DATE:20261211" in unfolded
+    assert "Fjordferje AS" in unfolded
+    assert "TRIGGER:-P7D" in unfolded
+    assert "TRIGGER:-P1D" in unfolded
+    assert "BEGIN:VALARM" in unfolded
+    # Zero accounting amounts or voucher descriptions leaked!
+    assert "987654" not in unfolded
+    assert "987 654" not in unfolded
+    assert "Stort honorar" not in unfolded
+
+    # Sign back in and rotate token -> old URL immediately 404, new URL 200.
+    write(
+        client,
+        "POST",
+        "/api/v1/auth/login",
+        json={"email": "kari@example.no", "password": PASSWORD},
+    )
+    rotated = write(client, "POST", f"/api/v1/companies/{cid}/frister/kalender")
+    assert rotated.status_code == 200
+    assert rotated.json()["rotated_at"] is not None
+    feed_url_2 = rotated.json()["feed_url"]
+    assert feed_url_2 != feed_url_1
+
+    assert client.get(_extract_feed_path(feed_url_1)).status_code == 404
+    assert client.get(_extract_feed_path(feed_url_2)).status_code == 200
+
+    # Revoke feed -> 204 and URL immediately returns 404.
+    revoked = write(client, "DELETE", f"/api/v1/companies/{cid}/frister/kalender")
+    assert revoked.status_code == 204
+    assert client.get(_extract_feed_path(feed_url_2)).status_code == 404
+    assert client.get(f"/api/v1/companies/{cid}/frister/kalender").json()["active"] is False
+
+    # Random/unknown token returns 404.
+    assert client.get("/api/v1/frister/kalender/myntos_cal_nonexistent.ics").status_code == 404
+    assert client.get("/api/v1/frister/kalender/bad_prefix.ics").status_code == 404
+
+
+def test_ical_feed_rbac_agent_keys_and_closed_company(client: TestClient) -> None:
+    company = books(client)
+    cid = company["id"]
+
+    # Create a feed as owner.
+    created = write(client, "POST", f"/api/v1/companies/{cid}/frister/kalender")
+    assert created.status_code == 200
+    feed_path = _extract_feed_path(created.json()["feed_url"])
+
+    # Agent key can read status (KEY_READ) but cannot create/rotate/revoke (not_for_agent_keys).
+    hdr = agent_header(client, cid, scopes=("read", "write", "post"))
+    assert client.get(f"/api/v1/companies/{cid}/frister/kalender", headers=hdr).status_code == 200
+    post_key = write(client, "POST", f"/api/v1/companies/{cid}/frister/kalender", headers=hdr)
+    assert post_key.status_code == 403
+    assert post_key.json()["code"] == "not_for_agent_keys"
+    del_key = write(client, "DELETE", f"/api/v1/companies/{cid}/frister/kalender", headers=hdr)
+    assert del_key.status_code == 403
+    assert del_key.json()["code"] == "not_for_agent_keys"
+
+    # Member can read status, gets 403 on create/revoke.
+    join_company(client, cid, email="medlem@example.no", role="member")
+    assert client.get(f"/api/v1/companies/{cid}/frister/kalender").status_code == 200
+    assert write(client, "POST", f"/api/v1/companies/{cid}/frister/kalender").status_code == 403
+    assert write(client, "DELETE", f"/api/v1/companies/{cid}/frister/kalender").status_code == 403
+
+    # Closing the company invalidates the public .ics feed.
+    set_company(client, cid, closed_at=datetime(2026, 11, 6, 12, tzinfo=UTC))
+    assert client.get(feed_path).status_code == 404
+
+
+def test_fold_ics_line_respects_utf8_character_boundaries() -> None:
+    # Norwegian multi-byte characters (æ, ø, å = 2 bytes each in UTF-8).
+    long_line = "SUMMARY:" + ("Årsregnskap og påskeøvelse med æøå, " * 5)
+    folded = calendar_feed.fold_ics_line(long_line)
+    parts = folded.split("\r\n")
+    assert len(parts) > 1
+    for index, part in enumerate(parts):
+        assert len(part.encode("utf-8")) <= 75
+        if index > 0:
+            assert part.startswith(" ")
+    assert folded.replace("\r\n ", "") == long_line
+
+    escaped = calendar_feed.escape_ics_text("Linje 1, med; tegn\\og\nLinje 2")
+    assert escaped == r"Linje 1\, med\; tegn\\og\nLinje 2"

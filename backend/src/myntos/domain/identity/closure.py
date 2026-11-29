@@ -51,6 +51,7 @@ from myntos.domain.bank.models import BankStatementFile
 from myntos.domain.bilag.models import Attachment
 from myntos.domain.data_sharing.models import DataSharingChoice, DataSharingLevel
 from myntos.domain.faktura.models import InvoiceReminder, SalesDocument
+from myntos.domain.frister.models import CompanyCalendarFeed
 from myntos.domain.identity.erasure import has_books
 from myntos.domain.identity.errors import (
     CompanyClosureBlockedError,
@@ -281,6 +282,10 @@ async def close_company(
         )
         .values(enabled=False)
         .execution_options(synchronize_session="fetch")
+    )
+    # Closed books stop serving their public iCal deadline subscription URL.
+    await db.execute(
+        delete(CompanyCalendarFeed).where(CompanyCalendarFeed.company_id == company.id)
     )
     # Closed books must never renew or receive another monthly KI invoice.
     await db.execute(

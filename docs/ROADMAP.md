@@ -520,7 +520,12 @@ and full digital bokføring from 2030-01-01. See docs/integrations/efaktura.md.
       registered) and `mvameldinginnsendingstatus` (what is due, per client)
 - [ ] The other meldingskategorier: `omvendtAvgiftsplikt` (unregistered
       businesses buying services from abroad) first, `kompensasjon` if asked
-- [ ] Public holidays in deadlines
+- [x] Public holidays in deadlines (**built 2026-11-29**, `core/holidays.py` with
+      fixed and Computus Easter-based Norwegian public holidays under lov om
+      helligdager og helligdagsfred, wired via `next_norwegian_business_day`
+      into both `domain/mva/periods.py` and `domain/frister/rules.py`; plus
+      revocable per-company iCal `.ics` subscription feed on `/frister/`,
+      migration `b4e7d2c19a53`)
 
 ## Phase 5 — Skattemelding + næringsspesifikasjon
 

@@ -17,9 +17,9 @@ better than producing a period no ordinary filer can have.
 **Deadlines** follow skatteforvaltningsforskriften § 8-3-1: one month and ten
 days after the period ends, except that May-June is due on 31 August, a yearly
 melding on 10 March, and a primærnæring yearly melding on 10 April. A deadline
-on a Saturday or Sunday moves to the Monday. Public holidays move it too, and
-that is not modelled: the date shown is the latest one Myntos is sure of, never
-a later one, so an error in it can only make somebody early.
+falling on a Saturday, Sunday, or official Norwegian public holiday
+(lov om helligdager og helligdagsfred) moves to the next Norwegian business day
+via :func:`myntos.core.holidays.next_norwegian_business_day`.
 """
 
 from __future__ import annotations
@@ -29,6 +29,7 @@ import enum
 from dataclasses import dataclass
 from datetime import date, timedelta
 
+from myntos.core.holidays import next_norwegian_business_day
 from myntos.domain.mva.codes import Meldingskategori
 
 
@@ -134,7 +135,7 @@ class Termin:
         return self.start <= day <= self.end
 
     def deadline(self, category: Meldingskategori) -> date:
-        """The filing and payment deadline, moved off a weekend."""
+        """The filing and payment deadline, moved off weekends and Norwegian public holidays."""
         if self.period_type is PeriodType.AAR:
             month = 4 if category is Meldingskategori.PRIMAERNAERING else 3
             due = date(self.year + 1, month, 10)
@@ -145,9 +146,7 @@ class Termin:
             month = following.month + 1
             year = following.year + (1 if month > 12 else 0)
             due = date(year, (month - 1) % 12 + 1, 10)
-        while due.weekday() >= 5:
-            due += timedelta(days=1)
-        return due
+        return next_norwegian_business_day(due)
 
 
 def terminer(period_type: PeriodType, year: int) -> list[Termin]:

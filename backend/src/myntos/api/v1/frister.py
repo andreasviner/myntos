@@ -1,9 +1,20 @@
-"""Frister: the company's deadlines with Skatteetaten and Brønnøysund, and which are met.
+"""Frister: the company's deadlines with Skatteetaten and Brønnøysund, and iCal feed.
 
-``GET /companies/{id}/frister``
+``GET    /companies/{id}/frister``
     Every deadline in the coming year, and the ones known to be missed in the
     year behind. Read-only, and stores nothing: the list is computed from the
     filings, the register answer and the company's settings each time.
+``GET    /companies/{id}/frister/kalender``
+    Whether the company has an active revocable iCal (.ics) feed (never returns
+    the raw secret token).
+``POST   /companies/{id}/frister/kalender``
+    Create or rotate the company's revocable iCal feed and return the full feed
+    URL once.
+``DELETE /companies/{id}/frister/kalender``
+    Disable the company's iCal feed immediately.
+``GET    /frister/kalender/{token}.ics``
+    Public, read-only RFC 5545 iCalendar subscription feed identified solely by
+    the secret token. Contains statutory deadline dates and reminders only.
 
 How the list is made, and why a deadline Myntos cannot see the answer to is
 «not known» rather than missed, is in :mod:`myntos.domain.frister`.
@@ -14,12 +25,13 @@ from __future__ import annotations
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException, Request, Response, status
 from pydantic import BaseModel
 
-from myntos.api.deps import KEY_READ, CurrentCompany, DbSession
+from myntos.api.deps import KEY_READ, CurrentCompany, CurrentUser, DbSession
 from myntos.core.clock import utc_now
-from myntos.domain.frister import service
+from myntos.core.config import get_settings
+from myntos.domain.frister import calendar_feed, service
 from myntos.domain.identity.access import Permission, require_permission
 
 router = APIRouter(tags=["frister"])
@@ -27,10 +39,21 @@ router = APIRouter(tags=["frister"])
 # A deadline is a Norwegian calendar day: between midnight in Oslo and
 # midnight UTC the day after a deadline is still the deadline for a UTC clock.
 _OSLO = ZoneInfo("Europe/Oslo")
+_PUBLIC_API_URL = "https://api.myntos.no"
 
 
 def _today() -> date:
     return utc_now().astimezone(_OSLO).date()
+
+
+def _feed_url(request: Request, raw_token: str) -> str:
+    settings = get_settings()
+    base = (
+        _PUBLIC_API_URL
+        if settings.environment == "production"
+        else str(request.base_url).rstrip("/")
+    )
+    return f"{base}/api/v1/frister/kalender/{raw_token}.ics"
 
 
 class FristResponse(BaseModel):
@@ -78,8 +101,10 @@ async def frister(context: CurrentCompany, db: DbSession) -> FristerResponse:
       Regnskapsregisteret), ``aksjonaerregisteroppgave`` (the yearly report of
       who owns the shares) or ``forskuddsskatt`` (a payment of advance tax).
     - ``label``: how a person reads it, in Norwegian. ``deadline``: the last
-      day. A VAT deadline on a weekend is moved to the Monday; public holidays
-      are not modelled, so a date is never later than the real one.
+      day. Deadlines falling on a weekend or an official Norwegian public
+      holiday (bevegelige og faste helligdager, lov om helligdager og
+      helligdagsfred) are automatically moved to the next Norwegian business
+      day.
     - ``year``: the year the duty is about (the income year, or the VAT
       period's year), not the year the date falls in. ``termin`` is the VAT
       period's number, which every ``/mva`` route takes with ``aar``; and for
@@ -143,4 +168,110 @@ async def frister(context: CurrentCompany, db: DbSession) -> FristerResponse:
             )
             for frist in found.frister
         ],
+    )
+
+
+class CalendarFeedStatusResponse(BaseModel):
+    company_id: int
+    active: bool
+    created_at: datetime | None
+    rotated_at: datetime | None
+
+
+class CalendarFeedCreatedResponse(CalendarFeedStatusResponse):
+    #: Full subscription URL carrying the secret token. Returned once on create
+    #: or rotate and never stored in plaintext.
+    feed_url: str
+
+
+@router.get("/companies/{company_id}/frister/kalender", openapi_extra=KEY_READ)
+async def get_calendar_feed_status(
+    context: CurrentCompany, db: DbSession
+) -> CalendarFeedStatusResponse:
+    """Whether this company has an active iCal (.ics) deadline subscription feed.
+
+    Returns ``active``, ``created_at``, and ``rotated_at``, and never returns
+    the secret subscription URL or token. Needs ``ledger:read`` (every company
+    role); agent keys need ``read``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_READ)
+    info = await calendar_feed.get_status(db, context.company)
+    return CalendarFeedStatusResponse(
+        company_id=context.company.id,
+        active=info.active,
+        created_at=info.created_at,
+        rotated_at=info.rotated_at,
+    )
+
+
+@router.post("/companies/{company_id}/frister/kalender")
+async def create_or_rotate_calendar_feed(
+    request: Request,
+    context: CurrentCompany,
+    user: CurrentUser,
+    db: DbSession,
+) -> CalendarFeedCreatedResponse:
+    """Create or rotate the company's revocable iCal (.ics) deadline subscription link.
+
+    Generates a fresh 256-bit secret token, stores only its SHA-256 hash, and
+    returns the full ``feed_url`` once. If a feed was already active, the old
+    URL stops working immediately.
+
+    Needs ``organization:manage`` (owner or administrator). Closed to agent keys
+    so an unauthenticated secret subscription URL is never pasted into chat logs.
+    """
+    require_permission(context.membership.role, Permission.ORGANIZATION_MANAGE)
+    issued = await calendar_feed.create_or_rotate(db, context.company, user_id=user.id)
+    return CalendarFeedCreatedResponse(
+        company_id=context.company.id,
+        active=issued.status.active,
+        created_at=issued.status.created_at,
+        rotated_at=issued.status.rotated_at,
+        feed_url=_feed_url(request, issued.raw_token),
+    )
+
+
+@router.delete(
+    "/companies/{company_id}/frister/kalender",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+async def revoke_calendar_feed(context: CurrentCompany, db: DbSession) -> Response:
+    """Disable and revoke the company's iCal (.ics) deadline subscription link.
+
+    Immediately invalidates any subscribed calendar URL so subsequent fetches
+    return HTTP 404. Needs ``organization:manage`` (owner or administrator).
+    Closed to agent keys.
+    """
+    require_permission(context.membership.role, Permission.ORGANIZATION_MANAGE)
+    await calendar_feed.revoke(db, context.company)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/frister/kalender/{token}.ics")
+async def public_calendar_feed(token: str, db: DbSession) -> Response:
+    """Public read-only RFC 5545 iCal (.ics) subscription feed for one company's deadlines.
+
+    Authenticated solely by the opaque secret ``token`` in the URL so Apple
+    Calendar, Google Calendar and Outlook can poll it without cookies. Returns
+    statutory deadline dates, recipient names, company name and 7-day / 1-day
+    ``VALARM`` reminders, with zero accounting figures or sensitive book data.
+    Returns HTTP 404 when the token is unknown, rotated, revoked or belongs to
+    a closed company.
+    """
+    company = await calendar_feed.resolve_company(db, token)
+    if company is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="kalenderlenken er ugyldig eller deaktivert",
+        )
+    today = _today()
+    found = await service.for_company(db, company, today)
+    ics = calendar_feed.render_ics(company, found)
+    return Response(
+        content=ics.encode("utf-8"),
+        media_type="text/calendar; charset=utf-8",
+        headers={
+            "Cache-Control": "private, no-store",
+            "Content-Disposition": f'inline; filename="frister-{company.orgnr}.ics"',
+        },
     )

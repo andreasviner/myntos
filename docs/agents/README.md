@@ -84,6 +84,7 @@ search this folder for the old label.
 | `myntos-periodisering` | Monthly accruals (periodisering): spread prepaid costs and deferred income across months, post due installments, cancel or reverse |
 | `myntos-anlegg` | The fixed asset register, the saldo per group and the year's depreciation |
 | `myntos-arsavslutning` | Closing and reopening a financial year |
+| `myntos-perioder` | Monthly period locks (periodelås) and the chronological event log (hendelseslogg, JSON and Excel CSV) |
 | `myntos-skattemelding` | An aksjeselskap's (AS) or enkeltpersonforetak's (ENK) tax return and næringsspesifikasjon from a closed year; asking the person to file it |
 | `myntos-aksjonaer` | An aksjeselskap's shareholder register (aksjeeierbok), Altinn 3 systembruker status, Skatteetaten prefill, and Aksjonærregisteroppgaven (RF-1086) |
 | `myntos-aarsregnskap` | An aksjeselskap's annual accounts (årsregnskap, RR-0002), small-company notes, minutes PDFs, and Altinn 3 filing to Regnskapsregisteret |

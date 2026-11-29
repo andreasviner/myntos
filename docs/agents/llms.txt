@@ -89,6 +89,7 @@ Everything below is one of two kinds, and which you need depends on how you meet
 - [Accruals (periodisering): spread prepaid costs and deferred income over monthly periods, post due installments, cancel or reverse](https://myntos.no/llms/skills/myntos-periodisering.md)
 - [Fixed assets (anleggsregister) and the year's tax depreciation (saldoavskrivning)](https://myntos.no/llms/skills/myntos-anlegg.md)
 - [Closing and reopening a financial year, and ending a dissolved company's books on its last day](https://myntos.no/llms/skills/myntos-arsavslutning.md)
+- [Monthly period locks (periodelås) and the chronological event log (hendelseslogg, JSON and Excel CSV)](https://myntos.no/llms/skills/myntos-perioder.md)
 - [The skattemelding: an aksjeselskap's (AS) or enkeltpersonforetak's (ENK) tax return and næringsspesifikasjon from a closed year (including beregnet personinntekt and hand-off to skatteetaten.no for ENK), what stops it, what was filed and Skatteetaten's answer, and a dissolved AS's last year filed early (forhåndsfastsetting)](https://myntos.no/llms/skills/myntos-skattemelding.md)
 - [Aksjeeierbok and Aksjonærregisteroppgaven (RF-1086): share classes, shareholders, transfers, dividends, capital changes, Skatteetaten prefill, Altinn 3 systembruker status, and filing RF-1086](https://myntos.no/llms/skills/myntos-aksjonaer.md)
 - [Annual accounts (årsregnskap, RR-0002): resultatregnskap, balanse with comparative prior-year figures, mandatory small-company notes, board and general-meeting minutes PDFs, and Altinn 3 filing to Regnskapsregisteret](https://myntos.no/llms/skills/myntos-aarsregnskap.md)
@@ -126,6 +127,7 @@ You have no access to the books here and must not ask for a password or a key. I
 - [Read the overview](https://myntos.no/llms/help/overview/read-the-overview.md)
 - [See why the overview is empty](https://myntos.no/llms/help/overview/see-why-the-overview-is-empty.md)
 - [See your deadlines](https://myntos.no/llms/help/overview/see-your-deadlines.md)
+- [Subscribe to deadlines in your calendar (.ics)](https://myntos.no/llms/help/overview/subscribe-to-deadlines-calendar.md)
 - [Switch to another company](https://myntos.no/llms/help/overview/switch-company.md)
 
 ### Betaling: payments, receipts and corrections
@@ -260,6 +262,7 @@ You have no access to the books here and must not ask for a password or a key. I
 - [Fix a year that will not close](https://myntos.no/llms/help/opening-balance-and-year-end/fix-a-year-that-will-not-close.md)
 - [Import a saldobalanse](https://myntos.no/llms/help/opening-balance-and-year-end/import-a-saldobalanse.md)
 - [Import the opening balance from a SAF-T file](https://myntos.no/llms/help/opening-balance-and-year-end/import-a-saf-t-file.md)
+- [Lock and unlock a month (periodelås)](https://myntos.no/llms/help/opening-balance-and-year-end/lock-and-unlock-a-month.md)
 - [Make the year-end adjustments](https://myntos.no/llms/help/opening-balance-and-year-end/make-year-end-adjustments.md)
 - [Post a manual voucher](https://myntos.no/llms/help/opening-balance-and-year-end/post-a-manual-voucher.md)
 - [Post, cancel or reverse an accrual schedule](https://myntos.no/llms/help/opening-balance-and-year-end/post-cancel-or-reverse-an-accrual.md)
@@ -272,6 +275,7 @@ You have no access to the books here and must not ask for a password or a key. I
 - [Review an opening balance](https://myntos.no/llms/help/opening-balance-and-year-end/review-an-opening-balance.md)
 - [Split customers and suppliers in the opening balance](https://myntos.no/llms/help/opening-balance-and-year-end/split-customers-and-suppliers-in-the-opening-balance.md)
 - [Spread a cost or income over months (periodisering)](https://myntos.no/llms/help/opening-balance-and-year-end/spread-a-cost-or-income-over-months.md)
+- [View and export the event log (hendelseslogg)](https://myntos.no/llms/help/opening-balance-and-year-end/view-the-event-log.md)
 - [What closing a year locks](https://myntos.no/llms/help/opening-balance-and-year-end/what-closing-a-year-locks.md)
 
 ### Skattemelding: the tax return

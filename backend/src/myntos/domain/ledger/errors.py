@@ -117,6 +117,22 @@ class ClosedFinancialYearError(LedgerError):
     """The financial year is closed; nothing more may be posted into it."""
 
 
+class PeriodLockedError(LedgerError):
+    """The calendar month is locked; an admin or owner must unlock it with a reason first."""
+
+
+class PeriodLockConflictError(LedgerError):
+    """The requested lock or unlock disagrees with the month's current lock state."""
+
+
+class UnlockReasonRequiredError(LedgerError):
+    """Unlocking a locked accounting month requires a written reason for the audit log."""
+
+
+class InvalidPeriodMonthError(LedgerError):
+    """The requested year or month does not identify a valid calendar period."""
+
+
 class PeriodOutsideBooksError(LedgerError):
     """The date precedes the company's first financial year in Myntos.
 

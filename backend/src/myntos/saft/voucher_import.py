@@ -119,7 +119,7 @@ from sqlalchemy.orm import selectinload
 
 from myntos.domain.arsoppgjor import opening
 from myntos.domain.arsoppgjor.findings import Finding, blocking, feil, merknad
-from myntos.domain.ledger import dimensions, driftsgrener, landbruk, posting
+from myntos.domain.ledger import dimensions, driftsgrener, landbruk, period_locks, posting
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.chart import (
     IMPORT_JOURNAL_DESCRIPTION,
@@ -1325,6 +1325,12 @@ async def post(
         year: await ledger_service.ensure_financial_year(db, company, year)
         for year in {voucher.on.year for voucher in planned.vouchers}
     }
+    seen_months: set[tuple[int, int]] = set()
+    for voucher in planned.vouchers:
+        ym = (voucher.on.year, voucher.on.month)
+        if ym not in seen_months:
+            seen_months.add(ym)
+            await period_locks.require_period_open(db, company=company, on=voucher.on)
     for voucher in planned.vouchers:
         transaction = Transaction(
             journal_id=journal.id,

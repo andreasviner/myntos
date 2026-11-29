@@ -77,7 +77,7 @@ from myntos.domain.arsoppgjor.errors import (
     OpeningBalanceNotAllowedError,
 )
 from myntos.domain.arsoppgjor.findings import Finding, blocking, feil, merknad
-from myntos.domain.ledger import posting
+from myntos.domain.ledger import period_locks, posting
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.chart import (
     INPUT_VAT_ACCOUNT,
@@ -473,6 +473,7 @@ async def _post(
     corrects_pk: int | None,
     created_by_user_id: int | None,
 ) -> Transaction:
+    await period_locks.require_period_open(db, company=company, on=year.start_date)
     journal = await _journal(db, company)
     accounts = {
         account.account_number: account
@@ -515,6 +516,7 @@ async def _reverse(
     db: AsyncSession, *, company: Company, voucher_pk: int, created_by_user_id: int | None
 ) -> Transaction:
     original = await ledger_service.get_voucher(db, company=company, voucher_pk=voucher_pk)
+    await period_locks.require_period_open(db, company=company, on=original.gl_posting_date)
     reversal = posting.build_reversal(
         original,
         transaction_id=await ledger_service._next_voucher_number(

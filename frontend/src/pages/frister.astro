@@ -58,13 +58,60 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       <p class="empty" id="none" hidden>Ingen frister Myntos kjenner til det neste året.</p>
     </div>
 
+    <div class="card calendar-card" id="calendar-card">
+      <div class="calendar-head">
+        <div>
+          <h2 class="card-title">Abonner i kalender (.ics)</h2>
+          <p class="card-hint">
+            Få selskapets lovpålagte frister rett inn i Apple Kalender, Google Kalender eller
+            Outlook, med påminnelser 7 dager og 1 dag før fristen. Kalenderen inneholder bare
+            frister og selskapsnavn, aldri beløp eller regnskapstall.
+          </p>
+        </div>
+        <span class="badge" id="calendar-badge">Ikke aktiv</span>
+      </div>
+
+      <p class="meta-note calendar-meta" id="calendar-meta" hidden></p>
+      <p class="status" id="calendar-status" hidden></p>
+
+      <div class="calendar-url-box" id="calendar-url-box" hidden>
+        <label for="calendar-url-input">Din unike kalenderlenke (vises bare denne gangen)</label>
+        <div class="calendar-url-row">
+          <input id="calendar-url-input" type="text" readonly />
+          <button type="button" class="btn btn-primary btn-small" id="calendar-copy-btn">
+            Kopier lenke
+          </button>
+        </div>
+        <p class="card-hint">
+          Lim inn lenken som «abonnement» eller «fra URL» i kalenderprogrammet ditt. Kommer lenken
+          på avveie, lag en ny lenke eller deaktiver den her.
+        </p>
+      </div>
+
+      <div class="calendar-actions" id="calendar-actions" hidden>
+        <button type="button" class="btn btn-primary btn-small" id="calendar-activate-btn">
+          Aktiver kalenderlenke
+        </button>
+        <button type="button" class="btn btn-ghost btn-small" id="calendar-rotate-btn" hidden>
+          Lag ny lenke (roter)
+        </button>
+        <button type="button" class="btn btn-ghost btn-small" id="calendar-revoke-btn" hidden>
+          Deaktiver kalenderlenke
+        </button>
+      </div>
+      <p class="card-hint" id="calendar-readonly-note" hidden>
+        Bare eier eller administrator kan aktivere, rotere eller deaktivere kalenderlenken.
+      </p>
+    </div>
+
     <p class="meta-note" id="register-note" hidden></p>
     <p class="meta-note">
       {/* Det listen ikke har, sagt rett ut, så ingen tror den er hele bildet. */}
       Ikke med her: a-meldingen, som har frist den 5. hver måned for selskaper som betaler lønn, og
       frister Skatteetaten har flyttet for selskapet. Er forskuddsskatten for et år null, er det
-      ingenting å betale på de datoene. Faller en frist på en helligdag, kan den være litt senere
-      enn datoen her, aldri tidligere.
+      ingenting å betale på de datoene. Faller en lovpålagt frist på helg eller norsk offentlig
+      helligdag (faste og bevegelige helligdager), flyttes datoen automatisk til neste norske
+      virkedag.
     </p>
   </section>
 </BaseLayout>
@@ -134,17 +181,90 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   #rows :global(.place) {
     white-space: nowrap;
   }
+  .calendar-card {
+    margin-top: 1.25rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+  .calendar-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.75rem;
+  }
+  .calendar-head .card-hint {
+    max-width: 44rem;
+    margin-bottom: 0;
+  }
+  .calendar-meta {
+    margin: 0;
+  }
+  #calendar-badge[data-active='true'] {
+    background: var(--accent-soft);
+    color: var(--positive);
+  }
+  .calendar-url-box {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+    padding: 0.85rem;
+    border-radius: var(--radius-small);
+    background: var(--gold-soft);
+  }
+  .calendar-url-box label {
+    font-size: 0.86rem;
+    font-weight: 600;
+  }
+  .calendar-url-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+  .calendar-url-row input {
+    flex: 1 1 20rem;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 0.85rem;
+  }
+  .calendar-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
 </style>
 
 <script>
-  import { ApiError, getFrister, type Frist, type Frister } from '../lib/api';
+  import {
+    ApiError,
+    createOrRotateCalendarFeed,
+    getCalendarFeedStatus,
+    getFrister,
+    revokeCalendarFeed,
+    type CalendarFeedStatus,
+    type Company,
+    type Frist,
+    type Frister,
+  } from '../lib/api';
   import { currentCompany, loadCompanies } from '../lib/company';
-  import { el, setStatus, show } from '../lib/dom';
+  import { clearStatus, el, setStatus, show } from '../lib/dom';
   import { isoDate, orgnummer } from '../lib/format';
   import { distance, placeFor, statusText, toneOf } from '../lib/frister';
-  import { loadSession, redirectToLogin } from '../lib/session';
+  import { formatOsloDateTime } from '../lib/perioder';
+  import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
 
   const pageStatus = el<HTMLParagraphElement>('#page-status');
+  const calendarStatus = el<HTMLParagraphElement>('#calendar-status');
+  const calendarBadge = el<HTMLSpanElement>('#calendar-badge');
+  const calendarMeta = el<HTMLParagraphElement>('#calendar-meta');
+  const calendarUrlBox = el<HTMLDivElement>('#calendar-url-box');
+  const calendarUrlInput = el<HTMLInputElement>('#calendar-url-input');
+  const calendarActivateBtn = el<HTMLButtonElement>('#calendar-activate-btn');
+  const calendarRotateBtn = el<HTMLButtonElement>('#calendar-rotate-btn');
+  const calendarRevokeBtn = el<HTMLButtonElement>('#calendar-revoke-btn');
+  const calendarCopyBtn = el<HTMLButtonElement>('#calendar-copy-btn');
+
+  let activeCompany: Company | null = null;
 
   function span(className: string, text: string): HTMLSpanElement {
     const node = document.createElement('span');
@@ -223,6 +343,115 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     show(registerNote, asksRegister && found.register_checked_at !== null);
   }
 
+  function renderCalendarStatus(info: CalendarFeedStatus, freshUrl: string | null = null): void {
+    const canManage =
+      activeCompany !== null && canInCompany(activeCompany, 'organization:manage');
+    calendarBadge.textContent = info.active ? 'Aktiv' : 'Ikke aktiv';
+    calendarBadge.dataset.active = String(info.active);
+
+    if (info.active) {
+      const parts: string[] = [];
+      if (info.created_at !== null) {
+        parts.push(`Aktivert ${formatOsloDateTime(info.created_at)}`);
+      }
+      if (info.rotated_at !== null) {
+        parts.push(`sist rotert ${formatOsloDateTime(info.rotated_at)}`);
+      }
+      calendarMeta.textContent = parts.join(' · ');
+      show(calendarMeta, parts.length > 0);
+    } else {
+      calendarMeta.textContent = '';
+      show(calendarMeta, false);
+    }
+
+    if (freshUrl !== null) {
+      calendarUrlInput.value = freshUrl;
+      show(calendarUrlBox, true);
+    } else if (!info.active) {
+      calendarUrlInput.value = '';
+      show(calendarUrlBox, false);
+    }
+
+    show(el('#calendar-actions'), canManage);
+    show(el('#calendar-readonly-note'), !canManage);
+    show(calendarActivateBtn, canManage && !info.active);
+    show(calendarRotateBtn, canManage && info.active);
+    show(calendarRevokeBtn, canManage && info.active);
+  }
+
+  async function handleCreateOrRotate(button: HTMLButtonElement, isRotate: boolean): Promise<void> {
+    if (activeCompany === null) return;
+    clearStatus(calendarStatus);
+    button.disabled = true;
+    try {
+      const created = await createOrRotateCalendarFeed(activeCompany.id);
+      renderCalendarStatus(created, created.feed_url);
+      setStatus(
+        calendarStatus,
+        isRotate
+          ? 'Ny kalenderlenke er laget. Den gamle lenken slutter å virke med en gang.'
+          : 'Kalenderlenken er aktivert. Kopier den og legg den til som kalenderabonnement.',
+        'ok',
+      );
+    } catch (error: unknown) {
+      setStatus(
+        calendarStatus,
+        error instanceof ApiError ? error.message : 'Kunne ikke opprette kalenderlenke.',
+      );
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  calendarActivateBtn.addEventListener('click', () => {
+    void handleCreateOrRotate(calendarActivateBtn, false);
+  });
+
+  calendarRotateBtn.addEventListener('click', () => {
+    void handleCreateOrRotate(calendarRotateBtn, true);
+  });
+
+  calendarRevokeBtn.addEventListener('click', () => {
+    if (activeCompany === null) return;
+    clearStatus(calendarStatus);
+    calendarRevokeBtn.disabled = true;
+    void revokeCalendarFeed(activeCompany.id)
+      .then(() => {
+        renderCalendarStatus(
+          { company_id: activeCompany!.id, active: false, created_at: null, rotated_at: null },
+          null,
+        );
+        setStatus(
+          calendarStatus,
+          'Kalenderlenken er deaktivert og vil ikke lenger oppdatere eksterne kalendere.',
+          'ok',
+        );
+      })
+      .catch((error: unknown) => {
+        setStatus(
+          calendarStatus,
+          error instanceof ApiError ? error.message : 'Kunne ikke deaktivere kalenderlenken.',
+        );
+      })
+      .finally(() => {
+        calendarRevokeBtn.disabled = false;
+      });
+  });
+
+  calendarCopyBtn.addEventListener('click', () => {
+    const value = calendarUrlInput.value;
+    if (!value) return;
+    void navigator.clipboard
+      ?.writeText(value)
+      .then(() => {
+        setStatus(calendarStatus, 'Kalenderlenken er kopiert til utklippstavlen.', 'ok');
+      })
+      .catch(() => {
+        calendarUrlInput.select();
+        setStatus(calendarStatus, 'Merket lenken slik at du kan kopiere den manuelt.', 'ok');
+      });
+  });
+
   void loadSession().then(async (session) => {
     if (session === null) {
       redirectToLogin();
@@ -236,8 +465,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       }
       const company = currentCompany(companies);
       if (company === undefined) return;
+      activeCompany = company;
       el('#orgnr').textContent = `Org.nr. ${orgnummer(company.orgnr)}`;
-      render(await getFrister(company.id));
+      const [found, feed] = await Promise.all([
+        getFrister(company.id),
+        getCalendarFeedStatus(company.id),
+      ]);
+      render(found);
+      renderCalendarStatus(feed);
       show(el('#content'), true);
     } catch (error: unknown) {
       setStatus(pageStatus, error instanceof ApiError ? error.message : 'Vi fikk ikke hentet fristene.');

@@ -36,6 +36,7 @@ from myntos.domain.arsoppgjor import landbruk_models  # noqa: F401
 from myntos.domain.bank import models as bank_models  # noqa: F401
 from myntos.domain.bilag import models as bilag_models  # noqa: F401
 from myntos.domain.data_sharing import models as data_sharing_models  # noqa: F401
+from myntos.domain.frister import models as frister_models  # noqa: F401
 from myntos.domain.identity import models as identity_models  # noqa: F401
 from myntos.domain.ki import models as ki_models  # noqa: F401
 from myntos.domain.ledger import models  # noqa: F401

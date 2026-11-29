@@ -27,6 +27,12 @@ Where each date comes from:
   term to three weeks after the notice when the notice is late, which only
   ever makes the real date later than the one shown here.
 
+**Weekends and Norwegian public holidays.** Statutory filing and payment
+deadlines that fall on a Saturday, Sunday, or official Norwegian public holiday
+(lov om helligdager og helligdagsfred) move to the next Norwegian business day
+via :func:`myntos.core.holidays.next_norwegian_business_day`
+(domstolloven § 149 / skattebetalingsloven § 10-2).
+
 **No a-melding.** It is due on the 5th of every month for a company that pays
 wages, and Myntos does not know whether a company does. Twelve dates a year
 for a company with no employees would teach people to ignore the list.
@@ -41,6 +47,8 @@ from __future__ import annotations
 import enum
 from dataclasses import dataclass
 from datetime import date
+
+from myntos.core.holidays import next_norwegian_business_day
 
 
 class Kind(enum.StrEnum):
@@ -114,7 +122,7 @@ def _aksjeselskap(form: str, year: int) -> list[YearlyDeadline]:
         YearlyDeadline(
             kind=Kind.AKSJONAERREGISTEROPPGAVE,
             year=year,
-            deadline=date(after, 1, 31),
+            deadline=next_norwegian_business_day(date(after, 1, 31)),
             label=f"Aksjonærregisteroppgaven for {year}",
             recipient=Recipient.SKATTEETATEN,
             files_from_myntos=True,
@@ -123,7 +131,7 @@ def _aksjeselskap(form: str, year: int) -> list[YearlyDeadline]:
         YearlyDeadline(
             kind=Kind.FORSKUDDSSKATT,
             year=year,
-            deadline=date(after, 2, 15),
+            deadline=next_norwegian_business_day(date(after, 2, 15)),
             label=f"Forskuddsskatt for {year}, 1. termin",
             recipient=Recipient.SKATTEETATEN,
             files_from_myntos=False,
@@ -132,7 +140,7 @@ def _aksjeselskap(form: str, year: int) -> list[YearlyDeadline]:
         YearlyDeadline(
             kind=Kind.FORSKUDDSSKATT,
             year=year,
-            deadline=date(after, 4, 15),
+            deadline=next_norwegian_business_day(date(after, 4, 15)),
             label=f"Forskuddsskatt for {year}, 2. termin",
             recipient=Recipient.SKATTEETATEN,
             files_from_myntos=False,
@@ -141,7 +149,7 @@ def _aksjeselskap(form: str, year: int) -> list[YearlyDeadline]:
         YearlyDeadline(
             kind=Kind.SKATTEMELDING,
             year=year,
-            deadline=date(after, 5, 31),
+            deadline=next_norwegian_business_day(date(after, 5, 31)),
             label=f"Skattemeldingen for {year}",
             recipient=Recipient.SKATTEETATEN,
             files_from_myntos=files,
@@ -150,7 +158,7 @@ def _aksjeselskap(form: str, year: int) -> list[YearlyDeadline]:
         YearlyDeadline(
             kind=Kind.ARSREGNSKAP,
             year=year,
-            deadline=date(after, 7, 31),
+            deadline=next_norwegian_business_day(date(after, 7, 31)),
             label=f"Årsregnskapet for {year}",
             recipient=Recipient.BRONNOYSUND,
             files_from_myntos=True,
@@ -164,7 +172,7 @@ def _enkeltpersonforetak(year: int) -> list[YearlyDeadline]:
         YearlyDeadline(
             kind=Kind.FORSKUDDSSKATT,
             year=year,
-            deadline=date(year, month, 15),
+            deadline=next_norwegian_business_day(date(year, month, 15)),
             label=f"Forskuddsskatt for {year}, {number}. termin",
             recipient=Recipient.SKATTEETATEN,
             files_from_myntos=False,
@@ -177,7 +185,7 @@ def _enkeltpersonforetak(year: int) -> list[YearlyDeadline]:
         YearlyDeadline(
             kind=Kind.SKATTEMELDING,
             year=year,
-            deadline=date(year + 1, 5, 31),
+            deadline=next_norwegian_business_day(date(year + 1, 5, 31)),
             label=f"Skattemeldingen for {year}",
             recipient=Recipient.SKATTEETATEN,
             files_from_myntos=True,

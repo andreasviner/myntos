@@ -23,7 +23,7 @@ from sqlalchemy.orm import selectinload
 from myntos.domain.arsoppgjor.closing import CLOSING_ACCOUNTS
 from myntos.domain.arsoppgjor.findings import Finding, blocking, feil, merknad
 from myntos.domain.bilag.models import VoucherExplanation
-from myntos.domain.ledger import dimensions, posting, vatstatus
+from myntos.domain.ledger import dimensions, period_locks, posting, vatstatus
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.chart import (
     BANK_ACCOUNT,
@@ -42,6 +42,7 @@ from myntos.domain.ledger.errors import (
     AlreadyReversedError,
     CannotReverseHereError,
     ClosedFinancialYearError,
+    PeriodLockedError,
 )
 from myntos.domain.ledger.models import (
     Account,
@@ -366,6 +367,19 @@ async def _why_not_reversible(
             "er avsluttet, og reverseringen skal stå i samme periode. Før rettingen som et nytt "
             "manuelt bilag i inneværende år, eller gjenåpne året under Årsavslutning.",
             ClosedFinancialYearError,
+        )
+    if await period_locks.is_period_locked(
+        db,
+        company=company,
+        year=original.gl_posting_date.year,
+        month=original.gl_posting_date.month,
+    ):
+        period = f"{original.gl_posting_date.year:04d}-{original.gl_posting_date.month:02d}"
+        return (
+            "periode_laast",
+            f"Perioden {period} er låst. En administrator eller eier må låse den opp med en "
+            "begrunnelse under Periodelås før bilaget kan reverseres i denne måneden.",
+            PeriodLockedError,
         )
     return None
 
@@ -811,7 +825,9 @@ async def _reverse(
     ``created_by_user_id`` is whoever reverses it, not whoever posted it, for the
     reason the register's reversal gives.
     """
-    year = await ledger_service.ensure_financial_year(db, company, original.financial_year)
+    year = await ledger_service.ensure_financial_year(
+        db, company, original.financial_year, on=original.gl_posting_date
+    )
     reversal = posting.build_reversal(
         original,
         transaction_id=await ledger_service._next_voucher_number(

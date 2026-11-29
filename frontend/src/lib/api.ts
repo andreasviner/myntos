@@ -8093,3 +8093,154 @@ export const reversePeriodisering = (
     'POST',
     payload,
   );
+
+// --- Monthly period locks (periodelås) and audit log (hendelseslogg) ----------------
+
+export interface MonthLockStatus {
+  year: number;
+  month: number;
+  period: string;
+  locked: boolean;
+  locked_at: string | null;
+  locked_by_name: string | null;
+  unlocked_at: string | null;
+  unlocked_by_name: string | null;
+  last_reason: string | null;
+  voucher_count: number;
+}
+
+export interface PeriodLockEvent {
+  id: number;
+  year: number;
+  month: number;
+  period: string;
+  action: 'laast' | 'laast_opp' | string;
+  occurred_at: string;
+  actor_name: string | null;
+  reason: string | null;
+}
+
+export interface PeriodLockOverview {
+  company_id: number;
+  year: number;
+  year_closed: boolean;
+  available_years: number[];
+  months: MonthLockStatus[];
+  events: PeriodLockEvent[];
+}
+
+export interface LockActionResponse {
+  company_id: number;
+  year: number;
+  locked_periods: string[];
+  overview: PeriodLockOverview;
+}
+
+export interface UnlockActionResponse {
+  company_id: number;
+  year: number;
+  unlocked_period: string;
+  overview: PeriodLockOverview;
+}
+
+export type AuditCategory = 'bilag' | 'periodelas' | 'arsavslutning' | 'innsending' | 'tilgang';
+
+export interface AuditEntry {
+  id: string;
+  occurred_at: string;
+  category: AuditCategory;
+  action: string;
+  reference: string | null;
+  summary: string;
+  reason: string | null;
+  actor_name: string | null;
+  via_agent_key: string | null;
+}
+
+export interface AuditLogResponse {
+  company_id: number;
+  total: number;
+  limit: number;
+  offset: number;
+  fra: string | null;
+  til: string | null;
+  category: AuditCategory | null;
+  entries: AuditEntry[];
+}
+
+export const getPeriodLocks = (companyId: number, year?: number): Promise<PeriodLockOverview> =>
+  request<PeriodLockOverview>(
+    `/api/v1/companies/${companyId}/periodelas${year === undefined ? '' : `?aar=${year}`}`,
+  );
+
+export const lockPeriod = (
+  companyId: number,
+  payload: { aar: number; maaned: number; notat?: string | null },
+): Promise<LockActionResponse> =>
+  json<LockActionResponse>(`/api/v1/companies/${companyId}/periodelas/laas`, 'POST', payload);
+
+export const lockPeriodsUpTo = (
+  companyId: number,
+  payload: { aar: number; til_og_med_maaned: number; notat?: string | null },
+): Promise<LockActionResponse> =>
+  json<LockActionResponse>(`/api/v1/companies/${companyId}/periodelas/laas-til`, 'POST', payload);
+
+export const unlockPeriod = (
+  companyId: number,
+  payload: { aar: number; maaned: number; begrunnelse: string },
+): Promise<UnlockActionResponse> =>
+  json<UnlockActionResponse>(`/api/v1/companies/${companyId}/periodelas/laas-opp`, 'POST', payload);
+
+export const getAuditLog = (
+  companyId: number,
+  params?: {
+    fra?: string;
+    til?: string;
+    type?: AuditCategory;
+    limit?: number;
+    offset?: number;
+  },
+): Promise<AuditLogResponse> =>
+  request<AuditLogResponse>(
+    `/api/v1/companies/${companyId}/hendelseslogg${queryString({
+      fra: params?.fra,
+      til: params?.til,
+      type: params?.type,
+      limit: params?.limit === undefined ? undefined : String(params.limit),
+      offset: params?.offset === undefined ? undefined : String(params.offset),
+    })}`,
+  );
+
+export const auditLogCsvUrl = (
+  companyId: number,
+  params?: { fra?: string; til?: string; type?: AuditCategory },
+): string =>
+  `${API_BASE_URL}/api/v1/companies/${companyId}/hendelseslogg/csv${queryString({
+    fra: params?.fra,
+    til: params?.til,
+    type: params?.type,
+  })}`;
+
+// --- Revocable iCal (.ics) deadline subscription feed -------------------------------
+
+export interface CalendarFeedStatus {
+  company_id: number;
+  active: boolean;
+  created_at: string | null;
+  rotated_at: string | null;
+}
+
+export interface CalendarFeedCreated extends CalendarFeedStatus {
+  feed_url: string;
+}
+
+export const getCalendarFeedStatus = (companyId: number): Promise<CalendarFeedStatus> =>
+  request<CalendarFeedStatus>(`/api/v1/companies/${companyId}/frister/kalender`);
+
+export const createOrRotateCalendarFeed = (companyId: number): Promise<CalendarFeedCreated> =>
+  request<CalendarFeedCreated>(`/api/v1/companies/${companyId}/frister/kalender`, {
+    method: 'POST',
+  });
+
+export const revokeCalendarFeed = (companyId: number): Promise<void> =>
+  request<void>(`/api/v1/companies/${companyId}/frister/kalender`, { method: 'DELETE' });

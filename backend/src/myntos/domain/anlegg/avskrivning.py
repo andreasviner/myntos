@@ -55,7 +55,7 @@ from myntos.domain.anlegg.models import FixedAsset, FixedAssetDepreciation, Fixe
 from myntos.domain.anlegg.register import ASSET_ACCOUNT_PREFIXES
 from myntos.domain.anlegg.rules import ZERO, Saldogruppe
 from myntos.domain.arsoppgjor.findings import Finding, blocking, feil, merknad
-from myntos.domain.ledger import posting
+from myntos.domain.ledger import period_locks, posting
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.chart import (
     DEPRECIATION_JOURNAL_DESCRIPTION,
@@ -731,6 +731,7 @@ async def _reverse(
     db: AsyncSession, *, company: Company, voucher_pk: int, created_by_user_id: int | None
 ) -> Transaction:
     original = await ledger_service.get_voucher(db, company=company, voucher_pk=voucher_pk)
+    await period_locks.require_period_open(db, company=company, on=original.gl_posting_date)
     reversal = posting.build_reversal(
         original,
         transaction_id=await ledger_service._next_voucher_number(
@@ -780,6 +781,7 @@ async def post(
         raise NoDepreciationError(f"det er ingen førte avskrivninger for {year} å rette")
     await _refuse_if_later_posted(db, company, year)
     financial_year = await ledger_service.ensure_financial_year(db, company, year)
+    await period_locks.require_period_open(db, company=company, on=financial_year.end_date)
 
     # Imported here: kontoplan reaches arsoppgjor.closing, which reaches this
     # module for its findings, and a top-level import would close the circle.

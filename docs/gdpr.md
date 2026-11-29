@@ -30,6 +30,8 @@ is its code.
 | Every session, with its IP address and user agent | Salgsdokumenter, invoice reminders and collection warnings (`invoice_reminder`, with `created_by_user_id` SET NULL triggering a tombstone and archived reminder PDFs purged with the company's books), supplier invoices (`supplier_invoice`, with `created_by_user_id`), accrual schedules (`accrual_schedule`, with `created_by_user_id` SET NULL and triggering a tombstone, plus `accrual_installment` cascading from `accrual_schedule` and `company` at purge), parties, opening balances |
 | | Imported bank statements and who imported them (`bank_statement_file.uploaded_by_user_id`), and who confirmed a bank match (`bank_statement_line.matched_by_user_id`) |
 | | Who closed or reopened a financial year (`financial_year_event.user_id`) |
+| | Who locked or unlocked a monthly accounting period (`period_lock.locked_by_user_id`, `period_lock.unlocked_by_user_id`, and `period_lock_event.user_id`): part of the company's bookkeeping control and audit trail (`erasure.has_books` checks `period_lock_event`, and `erasure.is_named_by_records` keeps a tombstone so the event log stays answerable) |
+| | Revocable iCal deadline feed credential (`company_calendar_feed`, SHA-256 token hash only; `created_by_user_id` is `SET NULL` and does not trigger a tombstone). Deleted immediately on `closure.close_company` so closed books stop serving public `.ics` links; cascades on company purge |
 | | The written reason beside a manual voucher or its reversal (`voucher_explanation`), which has no actor column: the voucher's own author is its author, so it names nobody the voucher does not |
 | | Who chose an account's næringsspesifikasjon post (`account_grouping.chosen_by_user_id`) |
 | | Who chose what the company shares with Myntos (`data_sharing_choice.chosen_by_user_id`), when they chose to share something: Myntos keeps what it was given on that choice and must be able to say who made it. The company's choice stands; it is the company's, not the person's ([data-sharing.md](data-sharing.md)) |
@@ -212,7 +214,8 @@ deleted at 00:30 on 1 January, a company has entered something in the new year.
   and `/companies` leaves it out;
 - every membership but the owners' is deleted, pending invitations go, every
   key stops (`company_closed`) with its tokens, waiting approvals lose their
-  files, and `agent_access_enabled` is switched off;
+  files, `agent_access_enabled` is switched off, and any active
+  `company_calendar_feed` row is deleted so the public `.ics` URL returns 404;
 - what the company shares with Myntos goes back to `none`, logged with who
   deleted it, and opening the books again does not bring the old level back
   ([data-sharing.md](data-sharing.md));

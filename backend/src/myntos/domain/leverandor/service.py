@@ -774,7 +774,7 @@ async def reverse_supplier_invoice(
         db, company=company, voucher_pk=invoice.transaction_pk
     )
     financial_year = await ledger_service.ensure_financial_year(
-        db, company, original.financial_year
+        db, company, original.financial_year, on=original.gl_posting_date
     )
     reversal = posting.build_reversal(
         original,

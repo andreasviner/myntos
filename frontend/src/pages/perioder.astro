@@ -1,0 +1,950 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+---
+
+{/*
+    Månedsvis periodelås og kronologisk hendelseslogg for selskapet.
+
+    Siden ligger i firmamenyen i toppen (og nederst på oversikten), i stedet for
+    inne på /organisasjon/, slik at regnskapskontroll og revisjonsspor har en
+    egen arbeidsflate som ikke blandes med selskapsinnstillinger.
+*/}
+<BaseLayout
+  title="Periodelås og hendelseslogg | Myntos"
+  description="Lås regnskapsmåneder etter avstemming eller mva-levering, og følg selskapets kronologiske hendelseslogg med CSV-eksport."
+  width="wide"
+>
+  <header class="page-head">
+    <div>
+      <p class="eyebrow">Kontroll og sporing</p>
+      <h1 data-session-company></h1>
+      <p class="muted orgnr" id="orgnr"></p>
+    </div>
+    <nav class="jump-links" aria-label="Hopp til seksjon">
+      <a class="btn btn-ghost btn-small" href="#periodelas">Periodelås</a>
+      <a class="btn btn-ghost btn-small" href="#hendelseslogg">Hendelseslogg</a>
+    </nav>
+  </header>
+
+  <p class="lead">
+    Lås ferdige måneder slik at ingen ved uhell fører eller reverserer bilag i en avsluttet periode.
+    Nederst finner du selskapets kronologiske hendelseslogg, som kan filtreres og lastes ned som CSV.
+  </p>
+
+  <p class="status" id="page-status" hidden></p>
+  <div class="empty" id="loading">Henter periodelås og hendelseslogg …</div>
+
+  <div id="perioder-view" hidden>
+    {/* ------------------------------------------------------------------ */}
+    {/* 1. Månedsvis periodelås                                             */}
+    {/* ------------------------------------------------------------------ */}
+    <section id="periodelas" class="section-block">
+      <div class="section-head">
+        <div>
+          <h2>Periodelås per måned</h2>
+          <p class="section-hint">
+            En låst måned stanser nye bilag og reverseringer med dato i måneden. Opplåsing krever
+            alltid en skriftlig begrunnelse som lagres i loggen.
+          </p>
+        </div>
+        <div class="year-picker" id="year-picker" hidden>
+          <label for="year-select">Regnskapsår</label>
+          <select id="year-select"></select>
+        </div>
+      </div>
+
+      <p class="notice" id="year-closed-notice" hidden>
+        Dette regnskapsåret er avsluttet under <a href="/arsavslutning/">Årsavslutning</a>. Ingen
+        måneder kan endres mens året er avsluttet.
+      </p>
+      <p class="notice" id="readonly-notice" hidden>
+        Du har lesetilgang her. Bare eier eller administrator kan låse eller låse opp måneder.
+      </p>
+
+      <div class="card bulk-card" id="bulk-lock-card" hidden>
+        <div class="bulk-head">
+          <h3 class="card-title">Lås til og med måned</h3>
+          <p class="card-hint">
+            Praktisk etter levert mva-termin eller ferdig bankavstemming. Allerede låste måneder
+            forblir urørt.
+          </p>
+        </div>
+        <form id="bulk-lock-form" class="bulk-form">
+          <div class="field">
+            <label for="bulk-month">Til og med måned</label>
+            <select id="bulk-month" name="through_month">
+              <option value="1">Januar (01)</option>
+              <option value="2">Februar (02)</option>
+              <option value="3">Mars (03)</option>
+              <option value="4">April (04)</option>
+              <option value="5">Mai (05)</option>
+              <option value="6">Juni (06)</option>
+              <option value="7">Juli (07)</option>
+              <option value="8">August (08)</option>
+              <option value="9">September (09)</option>
+              <option value="10">Oktober (10)</option>
+              <option value="11">November (11)</option>
+              <option value="12">Desember (12)</option>
+            </select>
+          </div>
+          <div class="field field-grow">
+            <label for="bulk-note">Notat (valgfritt)</label>
+            <input
+              id="bulk-note"
+              name="note"
+              type="text"
+              maxlength="1000"
+              placeholder="F.eks. Låst etter 1. mva-termin"
+            />
+          </div>
+          <div class="field field-action">
+            <button type="submit" class="btn btn-primary" id="bulk-lock-btn">
+              Lås til og med valgt måned
+            </button>
+          </div>
+        </form>
+      </div>
+
+      <p class="status" id="lock-status" hidden></p>
+
+      <div class="month-grid" id="month-grid"></div>
+
+      <div class="card history-card" id="lock-history-card">
+        <h3 class="card-title">Låse- og opplåsingshistorikk (<span id="history-year"></span>)</h3>
+        <div class="table-scroll" id="lock-events-wrap" hidden>
+          <table class="data">
+            <thead>
+              <tr>
+                <th>Tidspunkt</th>
+                <th>Periode</th>
+                <th>Handling</th>
+                <th>Utført av</th>
+                <th>Begrunnelse / notat</th>
+              </tr>
+            </thead>
+            <tbody id="lock-events-rows"></tbody>
+          </table>
+        </div>
+        <p class="empty" id="lock-events-empty">
+          Ingen låsinger eller opplåsinger registrert for dette regnskapsåret ennå.
+        </p>
+      </div>
+    </section>
+
+    {/* ------------------------------------------------------------------ */}
+    {/* 2. Kronologisk hendelseslogg med CSV-eksport                        */}
+    {/* ------------------------------------------------------------------ */}
+    <section id="hendelseslogg" class="section-block">
+      <div class="section-head">
+        <div>
+          <h2>Hendelseslogg</h2>
+          <p class="section-hint">
+            Samlet revisjonsspor for selskapet: førte bilag og reverseringer, periodelås,
+            årsavslutning, innsendinger og tilgang.
+          </p>
+        </div>
+        <a class="btn btn-ghost" id="csv-download" href="#" download>Last ned CSV</a>
+      </div>
+
+      <form id="audit-filter-form" class="card filter-card">
+        <div class="filter-row">
+          <div class="field">
+            <label for="filter-fra">Fra dato</label>
+            <input id="filter-fra" name="fra" type="date" />
+          </div>
+          <div class="field">
+            <label for="filter-til">Til dato</label>
+            <input id="filter-til" name="til" type="date" />
+          </div>
+          <div class="field">
+            <label for="filter-type">Kategori</label>
+            <select id="filter-type" name="type">
+              <option value="">Alle kategorier</option>
+              <option value="bilag">Bilag</option>
+              <option value="periodelas">Periodelås</option>
+              <option value="arsavslutning">Årsavslutning</option>
+              <option value="innsending">Innsending</option>
+              <option value="tilgang">Tilgang</option>
+            </select>
+          </div>
+          <div class="filter-actions">
+            <button type="submit" class="btn btn-primary btn-small">Filtrer</button>
+            <button type="button" class="btn btn-ghost btn-small" id="filter-reset">Nullstill</button>
+          </div>
+        </div>
+      </form>
+
+      <p class="status" id="audit-status" hidden></p>
+
+      <div class="card">
+        <p class="meta-note audit-summary" id="audit-summary"></p>
+        <div class="table-scroll" id="audit-table-wrap" hidden>
+          <table class="data">
+            <thead>
+              <tr>
+                <th>Tidspunkt</th>
+                <th>Kategori</th>
+                <th>Handling og detaljer</th>
+                <th>Utført av</th>
+              </tr>
+            </thead>
+            <tbody id="audit-rows"></tbody>
+          </table>
+        </div>
+        <p class="empty" id="audit-empty" hidden>Ingen hendelser matcher filteret.</p>
+        <div class="pager" id="audit-pager" hidden>
+          <button type="button" class="btn btn-ghost btn-small" id="pager-prev">Forrige</button>
+          <span class="muted" id="pager-info"></span>
+          <button type="button" class="btn btn-ghost btn-small" id="pager-next">Neste</button>
+        </div>
+      </div>
+    </section>
+  </div>
+</BaseLayout>
+
+<style>
+  .page-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-bottom: 1rem;
+  }
+  .page-head h1 {
+    margin: 0;
+    font-size: clamp(1.6rem, 1.2rem + 1.6vw, 2.2rem);
+  }
+  .orgnr {
+    margin: 0.2rem 0 0;
+  }
+  .eyebrow {
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: var(--muted);
+    margin: 0 0 0.4rem;
+  }
+  .jump-links {
+    display: flex;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+  }
+  .section-block {
+    margin-top: 2rem;
+  }
+  .section-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-bottom: 1rem;
+  }
+  .section-head h2 {
+    margin: 0 0 0.25rem;
+  }
+  .section-hint {
+    margin: 0;
+    color: var(--muted);
+    font-size: 0.94rem;
+    max-width: 46rem;
+  }
+  .year-picker {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .year-picker label {
+    font-size: 0.9rem;
+    color: var(--muted);
+  }
+  .notice {
+    margin: 0 0 1rem;
+    padding: 0.75rem 1rem;
+    border-radius: var(--radius-small);
+    background: var(--gold-soft);
+    color: var(--fg);
+  }
+  .bulk-card {
+    margin-bottom: 1rem;
+  }
+  .bulk-head {
+    margin-bottom: 0.75rem;
+  }
+  .bulk-form {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 0.75rem;
+  }
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+  }
+  .field label {
+    font-size: 0.85rem;
+    color: var(--muted);
+  }
+  .field-grow {
+    flex: 1 1 16rem;
+  }
+  .field-action {
+    flex: 0 0 auto;
+  }
+  .month-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(15.5rem, 1fr));
+    gap: 0.85rem;
+    margin-bottom: 1.25rem;
+  }
+  /* Månedskortene og tabellradene bygges av skriptet; :global() trengs for å nå dem. */
+  #month-grid :global(.month-card) {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    padding: 0.95rem 1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+  }
+  #month-grid :global(.month-card[data-locked='true']) {
+    border-color: var(--border-strong, var(--border));
+    background: var(--surface, var(--card));
+  }
+  #month-grid :global(.month-top) {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.5rem;
+  }
+  #month-grid :global(.month-name) {
+    font-weight: 600;
+    font-size: 1rem;
+    margin: 0;
+  }
+  #month-grid :global(.month-code) {
+    display: block;
+    font-size: 0.8rem;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  #month-grid :global(.badge[data-state='locked']) {
+    background: var(--danger-bg);
+    color: var(--negative);
+  }
+  #month-grid :global(.badge[data-state='open']) {
+    background: var(--accent-soft);
+    color: var(--positive);
+  }
+  #month-grid :global(.month-meta) {
+    margin: 0;
+    font-size: 0.84rem;
+    color: var(--muted);
+    line-height: 1.4;
+  }
+  #month-grid :global(.month-reason) {
+    margin: 0;
+    font-size: 0.82rem;
+    color: var(--fg);
+    background: var(--gold-soft);
+    padding: 0.4rem 0.55rem;
+    border-radius: var(--radius-small);
+  }
+  #month-grid :global(.month-actions) {
+    margin-top: auto;
+    padding-top: 0.35rem;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+  }
+  #month-grid :global(.unlock-form) {
+    margin-top: 0.4rem;
+    padding-top: 0.65rem;
+    border-top: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+  }
+  #month-grid :global(.unlock-form textarea) {
+    width: 100%;
+    min-height: 3.5rem;
+    resize: vertical;
+  }
+  #month-grid :global(.unlock-error) {
+    margin: 0;
+    font-size: 0.82rem;
+    color: var(--negative);
+  }
+  #month-grid :global(.unlock-buttons) {
+    display: flex;
+    gap: 0.4rem;
+    flex-wrap: wrap;
+  }
+  .history-card {
+    margin-top: 0.5rem;
+  }
+  .filter-card {
+    margin-bottom: 1rem;
+  }
+  .filter-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 0.75rem;
+  }
+  .filter-actions {
+    display: flex;
+    gap: 0.45rem;
+    align-items: center;
+  }
+  .audit-summary {
+    margin: 0 0 0.75rem;
+    color: var(--muted);
+    font-size: 0.88rem;
+  }
+  #lock-events-rows :global(.mono),
+  #audit-rows :global(.mono) {
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+  #audit-rows :global(.entry-action) {
+    font-weight: 600;
+  }
+  #audit-rows :global(.entry-ref) {
+    margin-left: 0.4rem;
+    font-size: 0.82rem;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  #audit-rows :global(.entry-summary),
+  #audit-rows :global(.entry-reason),
+  #audit-rows :global(.entry-key) {
+    display: block;
+    font-size: 0.86rem;
+    color: var(--muted);
+    margin-top: 0.15rem;
+  }
+  #audit-rows :global(.entry-reason) {
+    color: var(--fg);
+  }
+  .pager {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    margin-top: 0.9rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--border);
+  }
+</style>
+
+<script>
+  import {
+    ApiError,
+    auditLogCsvUrl,
+    getAuditLog,
+    getPeriodLocks,
+    lockPeriod,
+    lockPeriodsUpTo,
+    unlockPeriod,
+    type AuditCategory,
+    type AuditEntry,
+    type AuditLogResponse,
+    type Company,
+    type MonthLockStatus,
+    type PeriodLockEvent,
+    type PeriodLockOverview,
+  } from '../lib/api';
+  import { currentCompany, loadCompanies } from '../lib/company';
+  import { clearStatus, el, setStatus, show } from '../lib/dom';
+  import { orgnummer } from '../lib/format';
+  import {
+    auditCategoryLabel,
+    formatOsloDateTime,
+    lockActionLabel,
+    monthName,
+    normaliseAuditFilters,
+    openMonthsUpTo,
+    validateUnlockReason,
+    voucherCountLabel,
+  } from '../lib/perioder';
+  import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
+
+  const AUDIT_PAGE_SIZE = 50;
+
+  const pageStatus = el<HTMLParagraphElement>('#page-status');
+  const lockStatus = el<HTMLParagraphElement>('#lock-status');
+  const auditStatus = el<HTMLParagraphElement>('#audit-status');
+  const yearSelect = el<HTMLSelectElement>('#year-select');
+  const bulkMonth = el<HTMLSelectElement>('#bulk-month');
+  const bulkNote = el<HTMLInputElement>('#bulk-note');
+  const bulkLockBtn = el<HTMLButtonElement>('#bulk-lock-btn');
+  const filterFra = el<HTMLInputElement>('#filter-fra');
+  const filterTil = el<HTMLInputElement>('#filter-til');
+  const filterType = el<HTMLSelectElement>('#filter-type');
+  const csvLink = el<HTMLAnchorElement>('#csv-download');
+
+  let activeCompany: Company | null = null;
+  let currentOverview: PeriodLockOverview | null = null;
+  let auditOffset = 0;
+
+  function currentFilters(): { fra?: string; til?: string; type?: AuditCategory } {
+    return normaliseAuditFilters({
+      fra: filterFra.value,
+      til: filterTil.value,
+      type: filterType.value,
+    });
+  }
+
+  function updateCsvLink(): void {
+    if (activeCompany === null) return;
+    csvLink.href = auditLogCsvUrl(activeCompany.id, currentFilters());
+  }
+
+  function span(className: string, text: string): HTMLSpanElement {
+    const node = document.createElement('span');
+    node.className = className;
+    node.textContent = text;
+    return node;
+  }
+
+  function renderMonthCard(
+    item: MonthLockStatus,
+    canManage: boolean,
+    yearClosed: boolean,
+  ): HTMLElement {
+    const card = document.createElement('article');
+    card.className = 'month-card';
+    card.dataset.locked = String(item.locked);
+
+    const top = document.createElement('div');
+    top.className = 'month-top';
+
+    const titleWrap = document.createElement('div');
+    const title = document.createElement('h3');
+    title.className = 'month-name';
+    title.textContent = monthName(item.month);
+    titleWrap.append(title, span('month-code', item.period));
+
+    const badge = span('badge', item.locked ? 'Låst' : 'Åpen');
+    badge.dataset.state = item.locked ? 'locked' : 'open';
+    top.append(titleWrap, badge);
+    card.append(top);
+
+    const meta = document.createElement('p');
+    meta.className = 'month-meta';
+    const metaParts = [voucherCountLabel(item.voucher_count)];
+    if (item.locked && item.locked_at !== null) {
+      const who = item.locked_by_name ?? 'ukjent';
+      metaParts.push(`Låst ${formatOsloDateTime(item.locked_at)} av ${who}`);
+    } else if (!item.locked && item.unlocked_at !== null) {
+      const who = item.unlocked_by_name ?? 'ukjent';
+      metaParts.push(`Sist låst opp ${formatOsloDateTime(item.unlocked_at)} av ${who}`);
+    }
+    meta.textContent = metaParts.join(' · ');
+    card.append(meta);
+
+    if (item.last_reason) {
+      const reason = document.createElement('p');
+      reason.className = 'month-reason';
+      reason.textContent = item.locked
+        ? `Notat: ${item.last_reason}`
+        : `Siste begrunnelse: ${item.last_reason}`;
+      card.append(reason);
+    }
+
+    if (canManage && !yearClosed) {
+      const actions = document.createElement('div');
+      actions.className = 'month-actions';
+
+      if (!item.locked) {
+        const lockBtn = document.createElement('button');
+        lockBtn.type = 'button';
+        lockBtn.className = 'btn btn-ghost btn-small';
+        lockBtn.textContent = 'Lås måned';
+        lockBtn.addEventListener('click', () => {
+          void handleLockOne(item.year, item.month, lockBtn);
+        });
+        actions.append(lockBtn);
+        card.append(actions);
+      } else {
+        const unlockBtn = document.createElement('button');
+        unlockBtn.type = 'button';
+        unlockBtn.className = 'btn btn-ghost btn-small';
+        unlockBtn.textContent = 'Lås opp';
+
+        const form = document.createElement('form');
+        form.className = 'unlock-form';
+        form.hidden = true;
+
+        const label = document.createElement('label');
+        label.textContent = 'Begrunnelse for opplåsing (påkrevd)';
+        const textarea = document.createElement('textarea');
+        textarea.required = true;
+        textarea.maxLength = 1000;
+        textarea.placeholder = 'Hvorfor må denne måneden åpnes igjen?';
+        label.append(textarea);
+
+        const errMsg = document.createElement('p');
+        errMsg.className = 'unlock-error';
+        errMsg.hidden = true;
+
+        const buttons = document.createElement('div');
+        buttons.className = 'unlock-buttons';
+
+        const confirmBtn = document.createElement('button');
+        confirmBtn.type = 'submit';
+        confirmBtn.className = 'btn btn-primary btn-small';
+        confirmBtn.textContent = 'Bekreft opplåsing';
+
+        const cancelBtn = document.createElement('button');
+        cancelBtn.type = 'button';
+        cancelBtn.className = 'btn btn-ghost btn-small';
+        cancelBtn.textContent = 'Avbryt';
+        cancelBtn.addEventListener('click', () => {
+          form.hidden = true;
+          textarea.value = '';
+          errMsg.hidden = true;
+        });
+
+        buttons.append(confirmBtn, cancelBtn);
+        form.append(label, errMsg, buttons);
+
+        unlockBtn.addEventListener('click', () => {
+          form.hidden = !form.hidden;
+          if (!form.hidden) textarea.focus();
+        });
+
+        form.addEventListener('submit', (event) => {
+          event.preventDefault();
+          const problem = validateUnlockReason(textarea.value);
+          if (problem !== null) {
+            errMsg.textContent = problem;
+            errMsg.hidden = false;
+            return;
+          }
+          errMsg.hidden = true;
+          void handleUnlockOne(item.year, item.month, textarea.value.trim(), confirmBtn);
+        });
+
+        actions.append(unlockBtn);
+        card.append(actions, form);
+      }
+    }
+
+    return card;
+  }
+
+  function renderLockEventRow(event: PeriodLockEvent): HTMLTableRowElement {
+    const tr = document.createElement('tr');
+
+    const when = document.createElement('td');
+    when.className = 'mono';
+    when.textContent = formatOsloDateTime(event.occurred_at);
+
+    const period = document.createElement('td');
+    period.className = 'mono';
+    period.textContent = event.period;
+
+    const action = document.createElement('td');
+    action.textContent = lockActionLabel(event.action);
+
+    const actor = document.createElement('td');
+    actor.textContent = event.actor_name ?? 'Ukjent';
+
+    const reason = document.createElement('td');
+    reason.textContent = event.reason ?? '';
+
+    tr.append(when, period, action, actor, reason);
+    return tr;
+  }
+
+  function renderOverview(overview: PeriodLockOverview): void {
+    currentOverview = overview;
+    const canManage = activeCompany !== null && canInCompany(activeCompany, 'ledger:close');
+
+    // Årsvelger vises bare når selskapet har flere regnskapsår.
+    yearSelect.replaceChildren(
+      ...overview.available_years.map((yr) => {
+        const opt = document.createElement('option');
+        opt.value = String(yr);
+        opt.textContent = String(yr);
+        opt.selected = yr === overview.year;
+        return opt;
+      }),
+    );
+    show(el('#year-picker'), overview.available_years.length > 1);
+    show(el('#year-closed-notice'), overview.year_closed);
+    show(el('#readonly-notice'), !canManage && !overview.year_closed);
+    show(el('#bulk-lock-card'), canManage && !overview.year_closed);
+
+    const grid = el('#month-grid');
+    grid.replaceChildren(
+      ...overview.months.map((item) => renderMonthCard(item, canManage, overview.year_closed)),
+    );
+
+    el('#history-year').textContent = String(overview.year);
+    const hasEvents = overview.events.length > 0;
+    show(el('#lock-events-wrap'), hasEvents);
+    show(el('#lock-events-empty'), !hasEvents);
+    el('#lock-events-rows').replaceChildren(...overview.events.map(renderLockEventRow));
+  }
+
+  function renderAuditRow(entry: AuditEntry): HTMLTableRowElement {
+    const tr = document.createElement('tr');
+
+    const when = document.createElement('td');
+    when.className = 'mono';
+    when.textContent = formatOsloDateTime(entry.occurred_at);
+
+    const cat = document.createElement('td');
+    cat.append(span('badge', auditCategoryLabel(entry.category)));
+
+    const details = document.createElement('td');
+    details.append(span('entry-action', entry.action));
+    if (entry.reference) {
+      details.append(span('entry-ref', entry.reference));
+    }
+    details.append(span('entry-summary', entry.summary));
+    if (entry.reason) {
+      details.append(span('entry-reason', `Begrunnelse: ${entry.reason}`));
+    }
+
+    const actor = document.createElement('td');
+    actor.append(entry.actor_name ?? 'Ukjent');
+    if (entry.via_agent_key) {
+      actor.append(span('entry-key', `via «${entry.via_agent_key}»`));
+    }
+
+    tr.append(when, cat, details, actor);
+    return tr;
+  }
+
+  function renderAuditLog(page: AuditLogResponse): void {
+    const hasRows = page.entries.length > 0;
+    show(el('#audit-table-wrap'), hasRows);
+    show(el('#audit-empty'), !hasRows);
+    el('#audit-rows').replaceChildren(...page.entries.map(renderAuditRow));
+
+    const summary = el('#audit-summary');
+    if (page.total === 0) {
+      summary.textContent = '0 hendelser';
+    } else {
+      const from = page.offset + 1;
+      const to = page.offset + page.entries.length;
+      summary.textContent = `Viser ${from}-${to} av ${page.total} hendelser`;
+    }
+
+    const showPager = page.total > page.limit;
+    show(el('#audit-pager'), showPager);
+    if (showPager) {
+      const prevBtn = el<HTMLButtonElement>('#pager-prev');
+      const nextBtn = el<HTMLButtonElement>('#pager-next');
+      prevBtn.disabled = page.offset <= 0;
+      nextBtn.disabled = page.offset + page.entries.length >= page.total;
+      const currentPage = Math.floor(page.offset / page.limit) + 1;
+      const totalPages = Math.max(1, Math.ceil(page.total / page.limit));
+      el('#pager-info').textContent = `Side ${currentPage} av ${totalPages}`;
+    }
+  }
+
+  async function refreshAuditLog(): Promise<void> {
+    if (activeCompany === null) return;
+    clearStatus(auditStatus);
+    updateCsvLink();
+    try {
+      const found = await getAuditLog(activeCompany.id, {
+        ...currentFilters(),
+        limit: AUDIT_PAGE_SIZE,
+        offset: auditOffset,
+      });
+      renderAuditLog(found);
+    } catch (error: unknown) {
+      setStatus(
+        auditStatus,
+        error instanceof ApiError ? error.message : 'Vi fikk ikke hentet hendelsesloggen.',
+      );
+    }
+  }
+
+  async function handleLockOne(
+    year: number,
+    month: number,
+    button: HTMLButtonElement,
+  ): Promise<void> {
+    if (activeCompany === null) return;
+    clearStatus(lockStatus);
+    button.disabled = true;
+    try {
+      const result = await lockPeriod(activeCompany.id, { aar: year, maaned: month });
+      renderOverview(result.overview);
+      setStatus(
+        lockStatus,
+        `Perioden ${result.locked_periods[0] ?? ''} ble låst.`,
+        'ok',
+      );
+      await refreshAuditLog();
+    } catch (error: unknown) {
+      setStatus(
+        lockStatus,
+        error instanceof ApiError ? error.message : 'Kunne ikke låse perioden.',
+      );
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  async function handleUnlockOne(
+    year: number,
+    month: number,
+    reason: string,
+    button: HTMLButtonElement,
+  ): Promise<void> {
+    if (activeCompany === null) return;
+    clearStatus(lockStatus);
+    button.disabled = true;
+    try {
+      const result = await unlockPeriod(activeCompany.id, {
+        aar: year,
+        maaned: month,
+        begrunnelse: reason,
+      });
+      renderOverview(result.overview);
+      setStatus(
+        lockStatus,
+        `Perioden ${result.unlocked_period} ble låst opp og begrunnelsen er lagret.`,
+        'ok',
+      );
+      await refreshAuditLog();
+    } catch (error: unknown) {
+      setStatus(
+        lockStatus,
+        error instanceof ApiError ? error.message : 'Kunne ikke låse opp perioden.',
+      );
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  el<HTMLFormElement>('#bulk-lock-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (activeCompany === null || currentOverview === null) return;
+    clearStatus(lockStatus);
+    const throughMonth = Number(bulkMonth.value);
+    const open = openMonthsUpTo(currentOverview.months, throughMonth);
+    if (open.length === 0) {
+      setStatus(
+        lockStatus,
+        `Alle månedene til og med ${monthName(throughMonth).toLowerCase()} er allerede låst.`,
+      );
+      return;
+    }
+    bulkLockBtn.disabled = true;
+    void lockPeriodsUpTo(activeCompany.id, {
+      aar: currentOverview.year,
+      til_og_med_maaned: throughMonth,
+      notat: bulkNote.value.trim() || null,
+    })
+      .then(async (result) => {
+        bulkNote.value = '';
+        renderOverview(result.overview);
+        setStatus(
+          lockStatus,
+          `Låste ${result.locked_periods.length} måned(er) til og med ${monthName(throughMonth).toLowerCase()} ${result.year}.`,
+          'ok',
+        );
+        await refreshAuditLog();
+      })
+      .catch((error: unknown) => {
+        setStatus(
+          lockStatus,
+          error instanceof ApiError ? error.message : 'Kunne ikke låse periodene.',
+        );
+      })
+      .finally(() => {
+        bulkLockBtn.disabled = false;
+      });
+  });
+
+  yearSelect.addEventListener('change', () => {
+    if (activeCompany === null) return;
+    const chosen = Number(yearSelect.value);
+    if (!Number.isInteger(chosen)) return;
+    clearStatus(lockStatus);
+    void getPeriodLocks(activeCompany.id, chosen)
+      .then((found) => renderOverview(found))
+      .catch((error: unknown) => {
+        setStatus(
+          lockStatus,
+          error instanceof ApiError ? error.message : 'Vi fikk ikke hentet valgt regnskapsår.',
+        );
+      });
+  });
+
+  el<HTMLFormElement>('#audit-filter-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    auditOffset = 0;
+    void refreshAuditLog();
+  });
+
+  el<HTMLButtonElement>('#filter-reset').addEventListener('click', () => {
+    filterFra.value = '';
+    filterTil.value = '';
+    filterType.value = '';
+    auditOffset = 0;
+    void refreshAuditLog();
+  });
+
+  for (const input of [filterFra, filterTil, filterType]) {
+    input.addEventListener('change', updateCsvLink);
+  }
+
+  el<HTMLButtonElement>('#pager-prev').addEventListener('click', () => {
+    auditOffset = Math.max(0, auditOffset - AUDIT_PAGE_SIZE);
+    void refreshAuditLog();
+  });
+
+  el<HTMLButtonElement>('#pager-next').addEventListener('click', () => {
+    auditOffset += AUDIT_PAGE_SIZE;
+    void refreshAuditLog();
+  });
+
+  void loadSession().then(async (session) => {
+    if (session === null) {
+      redirectToLogin();
+      return;
+    }
+    try {
+      const companies = await loadCompanies();
+      if (companies.length === 0) {
+        window.location.href = '/';
+        return;
+      }
+      const company = currentCompany(companies);
+      if (company === undefined) return;
+      activeCompany = company;
+      el('#orgnr').textContent = `Org.nr. ${orgnummer(company.orgnr)}`;
+      updateCsvLink();
+
+      const [overview, auditPage] = await Promise.all([
+        getPeriodLocks(company.id),
+        getAuditLog(company.id, { limit: AUDIT_PAGE_SIZE, offset: 0 }),
+      ]);
+      renderOverview(overview);
+      renderAuditLog(auditPage);
+      show(el('#perioder-view'), true);
+    } catch (error: unknown) {
+      setStatus(
+        pageStatus,
+        error instanceof ApiError
+          ? error.message
+          : 'Vi fikk ikke hentet periodelås og hendelseslogg.',
+      );
+    } finally {
+      el('#loading').hidden = true;
+    }
+  });
+</script>

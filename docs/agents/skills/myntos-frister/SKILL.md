@@ -23,10 +23,11 @@ What you must get right:
   Skatteetaten has moved for this company, and for any form other than AS,
   ASA and ENK only the VAT periods (`covers_yearly: false`). Say so when the
   person asks «er det alt?».
-- **The dates are never later than the law's.** A VAT deadline on a weekend
-  is already moved to the Monday; public holidays are not modelled. The
-  person can rely on a date here, and may find the real one a day or two
-  later, never earlier.
+- **Weekends and Norwegian public holidays are accounted for.** Statutory
+  deadlines that fall on a Saturday, Sunday, or official Norwegian public
+  holiday (fixed holidays and Easter-based movable holidays under lov om
+  helligdager og helligdagsfred) are automatically moved to the next Norwegian
+  business day.
 
 The call only reads. It needs `read` and no approval, and any role.
 
@@ -90,6 +91,14 @@ to approve.
 4. **For the rest**, say where it is done: forskuddsskatt is paid from the
    bank with the KID Skatteetaten gives.
 
+5. **Calendar subscription status (iCal `.ics` feed)**: call
+   `GET /api/v1/companies/{company_id}/frister/kalender` to check whether the
+   company has an active calendar subscription feed (`active`, `created_at`,
+   `rotated_at`). This route never returns the secret subscription URL. If the
+   person wants to activate, copy, rotate, or disable the `.ics` link, tell
+   them to do it in Myntos on `/frister/` under «Abonner i kalender (.ics)»
+   ([Subscribe to deadlines in your calendar](https://myntos.no/llms/help/overview/subscribe-to-deadlines-calendar.md)).
+
 ### What `done` means
 
 | `done` | `done_by` | Means | Say |
@@ -131,8 +140,13 @@ Myntos's own. The company's name is not in it.
 
 ## What you cannot do here
 
-Change a deadline, mark a yearly duty as done, or file anything from this
-route. A VAT period filed from another program is recorded through
+Change a deadline, mark a yearly duty as done, file anything from this route,
+or create, rotate, or disable the company's secret iCal calendar subscription
+link (because that URL acts as an unauthenticated bearer token and stays out of
+AI chats). A VAT period filed from another program is recorded through
 myntos-mva; everything else follows from what is filed. The person sees the
-same list under «Oversikt» → «Neste frister» → «Alle frister →»:
-[See your deadlines](https://myntos.no/llms/help/overview/see-your-deadlines.md).
+same list and manages the calendar subscription under «Oversikt» → «Neste frister»
+→ «Alle frister →»:
+[See your deadlines](https://myntos.no/llms/help/overview/see-your-deadlines.md)
+and
+[Subscribe to deadlines in your calendar](https://myntos.no/llms/help/overview/subscribe-to-deadlines-calendar.md).

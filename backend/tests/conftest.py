@@ -60,6 +60,7 @@ from myntos.domain.data_sharing import (
 )
 from myntos.domain.faktura import models as faktura_models  # noqa: F401  (registers tables)
 from myntos.domain.feedback import models as feedback_models  # noqa: F401  (registers tables)
+from myntos.domain.frister import models as frister_models  # noqa: F401  (registers tables)
 from myntos.domain.identity import models as identity_models  # noqa: F401  (registers tables)
 from myntos.domain.ki import models as ki_models  # noqa: F401  (registers tables)
 from myntos.domain.ledger import models as ledger_models  # noqa: F401  (registers tables)

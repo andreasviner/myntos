@@ -68,9 +68,12 @@ it is registered for VAT, both on the company page.
 
 ## Good to know
 
-- The dates are never later than the law's. A VAT deadline on a Saturday or
-  Sunday is already moved to the Monday; a public holiday is not, so the real
-  deadline can be a day or two later than the date shown, never earlier.
+- Deadlines that fall on a Saturday, Sunday, or official Norwegian public
+  holiday (fixed holidays and Easter-based movable holidays) are automatically
+  moved to the next Norwegian business day.
+- You can subscribe to your company's deadlines in Apple Calendar, Google
+  Calendar, or Outlook from the «Abonner i kalender (.ics)» card below the
+  table.
 - Not in the list: the a-melding (the 5th of every month for a company that
   pays wages) and any deadline Skatteetaten has moved for this company. The
   page says so at the bottom.
@@ -83,6 +86,7 @@ it is registered for VAT, both on the company page.
 
 ## Related
 
+- [Subscribe to deadlines in your calendar (.ics)](https://myntos.no/llms/help/overview/subscribe-to-deadlines-calendar.md)
 - [Read the overview](https://myntos.no/llms/help/overview/read-the-overview.md)
 - [Find the VAT deadline](https://myntos.no/llms/help/vat/find-the-vat-deadline.md)
 - [Send the VAT return](https://myntos.no/llms/help/vat/send-the-vat-return.md)

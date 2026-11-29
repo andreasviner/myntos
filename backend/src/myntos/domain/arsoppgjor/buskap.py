@@ -97,7 +97,7 @@ from myntos.domain.arsoppgjor.errors import (
 from myntos.domain.arsoppgjor.findings import Finding, blocking, feil, merknad
 from myntos.domain.arsoppgjor.landbruk_models import FarmCount, FarmCountLine
 from myntos.domain.arsoppgjor.takseringsregler import Kind, Valuation
-from myntos.domain.ledger import kontoplan, landbruk, posting
+from myntos.domain.ledger import kontoplan, landbruk, period_locks, posting
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.chart import (
     COUNT_JOURNAL_DESCRIPTION,
@@ -995,6 +995,7 @@ async def _post_voucher(
             await kontoplan.ensure_seeded_account(db, company=company, number=number)
     accounts = await ledger_service._accounts_by_number(db, company)
     day = fiscal.end_date
+    await period_locks.require_period_open(db, company=company, on=day)
     transaction = Transaction(
         journal_id=journal.id,
         transaction_id=await ledger_service._next_voucher_number(db, journal.id, fiscal.year),
@@ -1027,6 +1028,7 @@ async def _reverse(
     db: AsyncSession, *, company: Company, voucher_pk: int, created_by_user_id: int | None
 ) -> Transaction:
     original = await ledger_service.get_voucher(db, company=company, voucher_pk=voucher_pk)
+    await period_locks.require_period_open(db, company=company, on=original.gl_posting_date)
     reversal = posting.build_reversal(
         original,
         transaction_id=await ledger_service._next_voucher_number(

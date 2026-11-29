@@ -75,7 +75,7 @@ from myntos.domain.arsoppgjor.errors import (
 )
 from myntos.domain.arsoppgjor.findings import Finding, blocking, feil, merknad
 from myntos.domain.arsoppgjor.models import FinancialYearEvent, YearAction
-from myntos.domain.ledger import posting
+from myntos.domain.ledger import period_locks, posting
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.chart import (
     CLOSING_JOURNAL_DESCRIPTION,
@@ -597,6 +597,7 @@ async def _post_lines(
             "kontoplanen mangler " + ", ".join(missing) + ", som årsavslutningen fører på"
         )
     end = financial_year.end_date
+    await period_locks.require_period_open(db, company=company, on=end)
     transaction = Transaction(
         journal_id=journal.id,
         transaction_id=await ledger_service._next_voucher_number(
@@ -732,9 +733,6 @@ async def reopen_year(
             "årsregnskapet ikke er fastsatt. Er det fastsatt, rettes feilen i inneværende år"
         )
 
-    financial_year.closed_at = None
-    await db.flush()
-
     reversal = aliased(Transaction, name="closing_reversal")
     standing = list(
         await db.scalars(
@@ -758,9 +756,18 @@ async def reopen_year(
             )
         )
     )
+    originals = [
+        await ledger_service.get_voucher(db, company=company, voucher_pk=voucher_pk)
+        for voucher_pk in standing
+    ]
+    for original in originals:
+        await period_locks.require_period_open(db, company=company, on=original.gl_posting_date)
+
+    financial_year.closed_at = None
+    await db.flush()
+
     reversals: list[Transaction] = []
-    for voucher_pk in standing:
-        original = await ledger_service.get_voucher(db, company=company, voucher_pk=voucher_pk)
+    for original in originals:
         undone = posting.build_reversal(
             original,
             transaction_id=await ledger_service._next_voucher_number(db, original.journal_id, year),

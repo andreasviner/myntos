@@ -79,7 +79,7 @@ from myntos.domain.arsoppgjor.errors import (
 )
 from myntos.domain.arsoppgjor.findings import Finding, blocking, feil, merknad
 from myntos.domain.arsoppgjor.landbruk_models import FarmWithdrawal, FarmWithdrawalLine
-from myntos.domain.ledger import kontoplan, landbruk, posting
+from myntos.domain.ledger import kontoplan, landbruk, period_locks, posting
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.chart import (
     KNOWN_ACCOUNTS,
@@ -562,6 +562,7 @@ async def _post_voucher(
 ) -> Transaction:
     assert checked.occurred_on is not None  # noqa: S101 - the review refuses a year without one
     day = checked.occurred_on
+    await period_locks.require_period_open(db, company=company, on=day)
     journal = await _journal(db, company)
     # The uttak accounts joined the add-on after farms had switched it on.
     for number in sorted(
@@ -629,6 +630,7 @@ async def _reverse(
     db: AsyncSession, *, company: Company, voucher_pk: int, created_by_user_id: int | None
 ) -> Transaction:
     original = await ledger_service.get_voucher(db, company=company, voucher_pk=voucher_pk)
+    await period_locks.require_period_open(db, company=company, on=original.gl_posting_date)
     reversal = posting.build_reversal(
         original,
         transaction_id=await ledger_service._next_voucher_number(

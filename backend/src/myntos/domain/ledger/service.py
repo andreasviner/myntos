@@ -41,6 +41,7 @@ from myntos.domain.ledger import (
     kontoplan,
     landbruk,
     parties,
+    period_locks,
     posting,
     vatstatus,
 )
@@ -917,6 +918,8 @@ async def ensure_financial_year(
     if existing is not None:
         if existing.closed_at is not None:
             raise ClosedFinancialYearError(f"regnskapsåret {year} er avsluttet")
+        if on is not None:
+            await period_locks.require_period_open(db, company=company, on=on)
         return existing
 
     earliest = await db.scalar(
@@ -927,6 +930,8 @@ async def ensure_financial_year(
             f"selskapets første regnskapsår i Myntos er {int(earliest)}; "
             f"det går ikke an å føre på {year}"
         )
+    if on is not None:
+        await period_locks.require_period_open(db, company=company, on=on)
     return await _open_financial_year(db, company, year)
 
 
@@ -1898,7 +1903,9 @@ async def reverse_cash_flow(
     if already is not None:
         raise AlreadyReversedError("bilaget er allerede reversert")
 
-    financial_year = await ensure_financial_year(db, company, original.financial_year)
+    financial_year = await ensure_financial_year(
+        db, company, original.financial_year, on=original.gl_posting_date
+    )
     reversal = posting.build_reversal(
         original,
         transaction_id=await _next_voucher_number(db, original.journal_id, financial_year.year),
