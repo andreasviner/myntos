@@ -495,3 +495,108 @@ def test_gdpr_erasure_preserves_tombstone_for_period_lock_actor(client: TestClie
     overview = client.get(f"/api/v1/companies/{cid}/periodelas?aar=2026").json()
     assert overview["months"][0]["locked_by_name"] == "Ingrid Kontroll"
     assert overview["events"][0]["actor_name"] == "Ingrid Kontroll"
+
+
+def test_locked_month_blocks_periodisering_purring_and_bad_debt_write_off(
+    client: TestClient,
+) -> None:
+    """Monthly locks also protect the new accrual, reminder-fee, and write-off posting paths."""
+    from datetime import timedelta
+
+    from myntos.domain.faktura.payments import today_in_norway
+
+    today = today_in_norway()
+    due = today - timedelta(days=20)
+    delivery = due - timedelta(days=14)
+    first_year = min(delivery.year, today.year)
+
+    session = register(client)
+    company = _company(client, session["memberships"][0]["organization_id"], year=first_year)
+    cid = company["id"]
+
+    # Create and issue an overdue sales invoice before locking the current month.
+    draft = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/faktura",
+        json={
+            "buyer_name": "Kunde Nord",
+            "buyer_is_business": False,
+            "buyer_address_line": "Fjordveien 2",
+            "buyer_postal_code": "5003",
+            "buyer_city": "Bergen",
+            "delivery_date": delivery.isoformat(),
+            "delivery_place": "Oslo",
+            "due_date": due.isoformat(),
+            "lines": [
+                {
+                    "description": "Konsulenttimer",
+                    "quantity": "1",
+                    "unit_price": "1000.00",
+                    "tax_code": "3",
+                }
+            ],
+        },
+    )
+    assert draft.status_code == 201, draft.text
+    issued = write(client, "POST", f"/api/v1/companies/{cid}/faktura/{draft.json()['id']}/utsted")
+    assert issued.status_code == 201, issued.text
+    doc_id = issued.json()["id"]
+
+    # Lock today's month.
+    lock_resp = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/periodelas/laas",
+        json={"aar": today.year, "maaned": today.month, "notat": "Avstemt"},
+    )
+    assert lock_resp.status_code == 200, lock_resp.text
+
+    # 1. Periodisering reclassification dated in the locked month is blocked.
+    accrual_resp = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/periodisering",
+        json={
+            "kind": "forskuddsbetalt_kostnad",
+            "description": "Forsikring tre maaneder",
+            "total_amount": "3000.00",
+            "result_account_number": "7500",
+            "start_month": f"{today:%Y-%m}",
+            "months": 3,
+            "for_omklassifisering": True,
+            "reclassification_date": today.isoformat(),
+            "bokfor_forfalte": False,
+        },
+    )
+    assert accrual_resp.status_code == 409, accrual_resp.text
+    assert accrual_resp.json()["code"] == "period_locked"
+
+    # 2. Fee-bearing purring dated in the locked month is blocked.
+    purring_resp = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/faktura/{doc_id}/purringer",
+        json={
+            "kind": "purring",
+            "sent_date": today.isoformat(),
+            "new_due_date": (today + timedelta(days=14)).isoformat(),
+            "fee_amount": "38.00",
+        },
+    )
+    assert purring_resp.status_code == 409, purring_resp.text
+    assert purring_resp.json()["code"] == "period_locked"
+
+    # 3. Bad-debt write-off dated in the locked month is blocked.
+    write_off_resp = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/faktura/{doc_id}/tapsfor",
+        json={
+            "written_off_on": today.isoformat(),
+            "reclaim_vat": True,
+            "reason": "Kunden er konkurs og fordringen er endelig tapt",
+        },
+    )
+    assert write_off_resp.status_code == 409, write_off_resp.text
+    assert write_off_resp.json()["code"] == "period_locked"

@@ -257,8 +257,14 @@ registration and access, which cannot be done from a repository.
 - [ ] Turn BankID on: an Idura sandbox tenant and application, then production
       (Norwegian BankID ordered from Stø through Idura's dashboard, 10–13
       working days). Steps in [docs/integrations/bankid.md](integrations/bankid.md)
-- [ ] Prune `oauth_login_attempt`: rows are tiny and dead after 15 minutes, and
-      link attempts now carry the account that started them
+- [x] Prune `oauth_login_attempt` (plus expired `government_login_attempt`,
+      `pending_provider_signup` and `totp_login_challenge`): built in
+      `domain/identity/pruning.py` and run daily from `main.py` (`beta 1.4.2`)
+- [x] Two-factor authentication (TOTP + recovery codes, FEATURES.md #19):
+      RFC 6238 TOTP with Fernet-encrypted secrets (`TOTP_ENCRYPTION_KEY`),
+      8 single-use recovery codes, step-2 login and `/konto/` QR setup
+      (`auth/totp.py`, `domain/identity/totp_service.py`, migration
+      `f1d8c3a64b92`, `beta 1.4.2`)
 - [x] Revocable server-side sessions (opaque token, stored hashed, httpOnly
       cookie or bearer), idle + absolute expiry, origin-checked writes
 - [x] Roles (owner/admin/member/viewer) in one permission table; only an owner
@@ -285,9 +291,9 @@ registration and access, which cannot be done from a repository.
       (GDPR erasure) at `/konto/`. The person is erased; what the books must keep
       names them through a tombstone row (id and name only). See docs/gdpr.md —
       migration `c3e8a5d1f720`
-- [ ] Expire tombstone names once nothing retained names them any more, and
-      keep a restore from Neon point-in-time backups from bringing an erased
-      account back
+- [ ] Keep a restore from Neon point-in-time backups from bringing an erased
+      account back (automatic tombstone expiry once nothing retained names the
+      person is built in `domain/identity/pruning.py`, `beta 1.4.2`)
 
 ## Phase 1c — Kontantstrøm (the first thing a user can do)
 
@@ -387,11 +393,11 @@ and full digital bokføring from 2030-01-01. See docs/integrations/efaktura.md.
       direct booking and PDF bilag archiving
       (docs/integrations/peppol.md). Migrations `8d7b599c0754` and
       `c7e3b91a4f20`
-- [ ] **The first real send and receive in PROD**, and what is owed before a
-      customer relies on it: one invoice between two of the owner's companies
-      through Ademico PROD, the signed data processing agreement with Ademico,
-      and updating existing users per `/personvern/` § 12 (peppol.md «Before
-      the first external customer»)
+- [ ] **External customer readiness for Ademico PROD:** the first real send
+      and webhook receive in PROD was verified 2026-11-28 (`README.md`). Still
+      owed before external customers rely on it: the signed data processing
+      agreement with Ademico and updating existing users per `/personvern/` § 12
+      (peppol.md «Before the first external customer»)
 - [ ] Foreign-currency invoicing: needs the § 5-1-1 nr. 6 restatement of VAT in
       NOK plus `TaxCurrencyCode` and a second `TaxTotal` in the XML. Refused
       outright until then, rather than issued without it
@@ -460,8 +466,10 @@ and full digital bokføring from 2030-01-01. See docs/integrations/efaktura.md.
       Migrations `e8b1c5d07a42` and `f4a9d2c63b18`, the second so deleted
       books never stop the same orgnr being set up again (docs/gdpr.md
       § Deleting a company)
-- [ ] § 7-5 compliance features: notification-letter generator,
-      readable/printable-in-Norway guarantee, full-data repatriation export
+- [x] § 7-5 compliance features: bokføringsforskriften § 7-5 EEA storage
+      notification-letter generator (TXT/PDF) and full-data repatriation ZIP
+      export with SHA-256 manifest (`saft/repatriation.py`, `/saft/`,
+      `beta 1.4.2`)
 
 ## Phase 4 — MVA (VAT)
 
@@ -508,11 +516,11 @@ and full digital bokføring from 2030-01-01. See docs/integrations/efaktura.md.
 - [x] Review-and-confirm UI (`/mva/`): every line, the backend's blockers,
       Skatteetaten's findings, and a confirmation naming the company, the
       period and the amount
-- [ ] **Live in TT02**: validation answers (2026-10-10) and refuses only on
-      test data, a company TT02's MVA register does not hold; the host is `idporten-api-test.sits.no`, since
-      `idporten-api-sbstest` still resets connections; the envelope without a namespace and
-      the PUT are per Skatteetaten's examples and guide, unproven against the
-      running app. Then the production grant
+- [x] **Live in production (2026-11-02):** first real MVA-melding validated
+      and filed through Altinn in production («Sendt og mottatt»,
+      `docs/integrations/mva.md`). In TT02, validation answered 2026-10-10 on
+      `idporten-api-test.sits.no` and still lacks a TT02 MVA-registered test
+      organisation from Skatteetaten's SBS support
 - [x] `spesifikasjon` in the ledger (`/mva-justeringer/`): uttak, tap på krav,
       justering and tilbakeføring, shaped as in Skatteetaten's
       eksempelMedAlleTilfeller.xml and validated against the XSD
@@ -600,7 +608,7 @@ to every feature from now on, not only to this phase.
 - [x] The rules: one public API, a skill per feature, keys per person per
       company, single-use connection keys exchanged for rotating refresh
       tokens, what a key may never do, two-step irreversible writes
-- [x] Keys and the exchange (2026-10-11, not deployed; migration
+- [x] Keys and the exchange (built 2026-10-11, deployed 2026-10-22; migration
       `9d2b6f4e1a37`): the company's switch, connection keys,
       `POST /api/v1/agent/token`, rotation with reuse detection, revocation,
       the gate that holds every route to a declared key scope, the key recorded
@@ -610,10 +618,12 @@ to every feature from now on, not only to this phase.
       (`backend/tests/test_agent_surface.py`) and the skill template
       (`docs/agents/README.md`); the routes that predated it stood on two lists
       that only shrank
-- [x] The front door (2026-10-21, not deployed): both lists empty (a
+- [x] The front door (built 2026-10-21, deployed 2026-10-22): both lists empty (a
       description on every older route, and a skill for each route a key may
       call), the feature skills, and the OpenAPI document published at
       `https://api.myntos.no/api/v1/openapi.json`, production included
+- [x] Server integration keys for invoicing (`FAKTURA_INTEGRATION`, migration
+      `f5c2a8d19e74`, `api/v1/integration_keys.py`, `beta 1.4.1`)
 - [ ] OAuth 2.1 with PKCE and a remote MCP server, so agents connect without a
       pasted key
 - [ ] Developers: webhooks, sandbox companies, a developer page
@@ -626,17 +636,17 @@ that has it on, and two reviews a person starts. The plan, the contract between
 the work packages and what each left out are in [analyse.md](analyse.md).
 
 - [x] WP1: `/ki/` linked from where KI is used, the company menu, the
-      «Funksjoner» dropdown and the footer (2026-11-26, uncommitted)
+      «Funksjoner» dropdown and the footer (2026-11-26)
 - [x] WP2: the figures (`GET …/analyse`, the datasets, the sentences) and the
-      `myntos-analyse` skill (2026-11-26, uncommitted)
-- [x] WP3: the chart kit, `lib/charts.ts` (2026-11-26, uncommitted)
+      `myntos-analyse` skill (2026-11-26)
+- [x] WP3: the chart kit, `lib/charts.ts` (2026-11-26)
 - [x] WP4: the `/analyse/` page, «Analyse» in the top bar in place of «KI»,
-      its help article (2026-11-27, uncommitted)
+      its help article (2026-11-27)
 - [x] WP5: the KI data layer, summaries and tags on every voucher, with no
-      route yet (2026-11-26, uncommitted)
+      route yet (2026-11-26)
 - [x] WP5b: the page with tags: the pies by what a cost was for, the line
-      while KI reads (2026-11-27, uncommitted)
-- [x] WP6: «Dyp KI-analyse» (2026-11-27, uncommitted)
+      while KI reads (2026-11-27)
+- [x] WP6: «Dyp KI-analyse» (2026-11-27)
 - [x] WP7: «KI-revisor» (2026-11-29)
 - [ ] WP8: afterwards
 

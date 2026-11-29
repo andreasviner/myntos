@@ -16,31 +16,37 @@ books and your identity, and you should be able to read exactly what it does.
 > you submit to Skatteetaten or any other authority. Read
 > [DISCLAIMER.md](DISCLAIMER.md) before using the software.
 
-> **Status (`beta 1.4.2`).** Accounts (including optional TOTP two-factor
+> **Status (`beta 1.4.3+`).** Accounts (including optional TOTP two-factor
 > authentication), companies and per-company access, customers and suppliers,
 > the cash-flow register with its bilag archive, invoicing with EHF sending and
 > opt-in receiving over Peppol (through Ademico Software's access point),
 > customer invoice payment tracking (in full or in part, manually or from bank
-> statements via KID), supplier invoices and accounts payable on account 2400
-> (`leverandørreskontro`), the unified Mottatt inbox (Peppol EHF plus
-> per-company `@myntos.no` e-mail invoice intake with sender verification),
-> statutory accounting reports and PDF/Excel CSV exports (resultatregnskap,
-> balanse, saldobalanse, hovedbok, aged kunde- og leverandørreskontro, and
-> MVA-spesifikasjon), bank import (camt.053), opening balance, fixed-asset
-> register, year-end closing, Analyse (figures, charts, background KI
-> categorisation and «Dyp KI-analyse»), the MVA-melding, SAF-T import and
-> export (including full ZIP data export and § 7-5 EEA storage notification
-> letter), skattemelding with næringsspesifikasjon for both aksjeselskap (AS)
-> and enkeltpersonforetak (ENK), aksjeeierbok with Aksjonærregisteroppgaven
-> (RF-1086), and årsregnskap (RR-0002) to Regnskapsregisteret are all built.
-> The AS skattemelding was filed through Altinn in Skatteetaten's test
-> environment (2026-10-22) and is switched on in production; the MVA-melding
-> was first filed from production on 2026-11-02; live Ademico Peppol EHF
-> sending and webhook receiving was verified in production on 2026-11-28; ENK
-> skattemelding, RF-1086, and årsregnskap (RR-0002) are built and validated
-> against official XSDs and awaiting live TT02 smoke verification. Not built
-> yet: payroll and the a-melding, and a direct live bank feed (statements are
-> uploaded as camt.053 files). See [docs/ROADMAP.md](docs/ROADMAP.md).
+> statements via KID), statutory invoice reminders (`betalingspåminnelse`,
+> `purring`, `inkassovarsel` and `forsinkelsesrente`) and bad-debt write-off
+> (`tap på fordring`, konto 7830), supplier invoices and accounts payable on
+> account 2400 (`leverandørreskontro`), the unified Mottatt inbox (Peppol EHF
+> plus per-company `@myntos.no` e-mail invoice intake with sender verification),
+> monthly accruals (`periodisering`), monthly period locks (`periodelås`) and
+> exportable chronological event log (`hendelseslogg`), statutory accounting
+> reports and PDF/Excel CSV exports (resultatregnskap, balanse, saldobalanse,
+> hovedbok, aged kunde- og leverandørreskontro, and MVA-spesifikasjon), bank
+> import (camt.053), opening balance, fixed-asset register, year-end closing,
+> statutory deadlines with Norwegian public holidays and revocable iCal (`.ics`)
+> calendar feeds, Analyse (figures, charts, background KI categorisation, «Dyp
+> KI-analyse», «KI-revisor» anomaly review, and KI chat with inline charts),
+> the MVA-melding, SAF-T import and export (including full ZIP data export and
+> § 7-5 EEA storage notification letter), skattemelding with
+> næringsspesifikasjon for both aksjeselskap (AS) and enkeltpersonforetak
+> (ENK), aksjeeierbok with Aksjonærregisteroppgaven (RF-1086), and årsregnskap
+> (RR-0002) to Regnskapsregisteret are all built. The AS skattemelding was
+> filed through Altinn in Skatteetaten's test environment (2026-10-22) and is
+> switched on in production; the MVA-melding was first filed from production on
+> 2026-11-02; live Ademico Peppol EHF sending and webhook receiving was
+> verified in production on 2026-11-28; ENK skattemelding, RF-1086, and
+> årsregnskap (RR-0002) are built and validated against official XSDs and
+> awaiting live TT02 smoke verification. Not built yet: payroll and the
+> a-melding, and a direct live bank feed (statements are uploaded as camt.053
+> files). See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Features
 
@@ -54,7 +60,7 @@ books and your identity, and you should be able to read exactly what it does.
 | Double-entry ledger (hovedbok) | SAF-T-aligned data model from day one | Working |
 | Bilagsføring with document archive | PDFs and photos (PNG, JPEG, WebP, GIF and HEIC) attached to a posted voucher; append-only, validated by magic number, digest stored, original kept byte for byte; a photo's thumbnail is made from a copy stripped of EXIF and GPS | Working |
 | Faktura read into the entry form | Upload the bilag first, a PDF or a photo, or several files for one bilag: date, amount, VAT, invoice number and counterparty are read out of the text layer, and photos and screenshots are transcribed by Løynd; the category is chosen from a numbered menu by [Løynd](https://loynd.no)'s model, inside the EEA: its own model in Norway at the level «Gratis», a larger one at «Medium» or «Smart» for a company with a KI plan. Optional, and off without a key. Nothing posts until the user confirms (see [/ki/about/](https://myntos.no/ki/about/)) | Working |
-| An invoice that fills itself in | The buyer comes from Enhetsregisteret on the organisasjonsnummer (name, address, and the number an EHF invoice is addressed by); the KID is assigned at issue as kundenummer + fakturanummer + kontrollsiffer, so the bank's OCR file posts to the right kundereskontro; the lines can be copied from the last invoice to the same customer, or set up from a sentence describing the sale by the same Norwegian model. Every amount is still computed by the ledger, and § 5-1 is still checked at issue | Working |
+| An invoice that fills itself in | The buyer comes from Enhetsregisteret on the organisasjonsnummer (name, address, and the number an EHF invoice is addressed by); the KID is assigned at issue as `YYYYMMDD` + fakturanummer + MOD10 kontrollsiffer, so incoming bank payments match the right kundereskontro; the lines can be copied from the last invoice to the same customer, or set up from a sentence describing the sale by the same Norwegian model. Every amount is still computed by the ledger, and § 5-1 is still checked at issue | Working |
 | Customers and suppliers | SAF-T parties with balance accounts, optional on any payment | Working |
 | Bank import | camt.053 statements at `/bank/`, checked against their own closing balance, archived and deduplicated; each movement matched to the voucher that books it, linked to an open invoice payment via KID, or posted as a new voucher through the register. See [docs/integrations/bank.md](docs/integrations/bank.md) | Working |
 | Analyse | Income, costs and result before tax for any period against the same dates a year earlier on `/analyse/`, with interactive charts, table toggles, optional background KI categorisation at «Gratis» and «Dyp KI-analyse» deep reports. Works with KI off too. See [docs/analyse.md](docs/analyse.md) | Working |
