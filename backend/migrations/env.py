@@ -18,6 +18,7 @@ from myntos.domain.analyse import models as _analyse_models  # noqa: F401
 from myntos.domain.anlegg import models as _anlegg_models  # noqa: F401
 from myntos.domain.arsoppgjor import landbruk_models as _landbruk_models  # noqa: F401
 from myntos.domain.arsoppgjor import models as _arsoppgjor_models  # noqa: F401
+from myntos.domain.attestering import models as _attestering_models  # noqa: F401
 
 # Imported for the side effect of registering tables on Base.metadata, which
 # is what autogenerate diffs against. New model modules must be added here.

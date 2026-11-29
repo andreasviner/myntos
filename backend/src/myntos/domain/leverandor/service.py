@@ -709,6 +709,11 @@ async def register_payment(
     if current.outstanding <= ZERO:
         raise SupplierInvoiceNotPayableError("leverandørfakturaen er allerede betalt i sin helhet")
 
+    # Enforce company-configured blocking approval rules (fast no-op when none exist).
+    from myntos.domain.attestering import service as attestering_service
+
+    await attestering_service.assert_supplier_invoice_approved_for_payment(db, company, invoice)
+
     gross = ledger_service._check_gross(amount)
     if gross > current.outstanding:
         raise PaymentExceedsOutstandingError(

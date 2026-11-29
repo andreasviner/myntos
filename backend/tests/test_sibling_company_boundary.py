@@ -1545,6 +1545,54 @@ def _an_amelding(client: TestClient, company_id: int) -> tuple[int, Callable[[],
     return amelding_id, readable
 
 
+def _an_attestering_rule(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """An approval rule in the sibling's books."""
+    made = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/attestering/regler",
+        json={
+            "name": "Søster-regel over 5000",
+            "priority": 10,
+            "document_kind": "alle",
+            "min_amount": "5000.00",
+            "required_role": "admin",
+        },
+    )
+    assert made.status_code == 201, made.text
+    rule_id = int(made.json()["id"])
+
+    def readable() -> None:
+        listed = client.get(f"/api/v1/companies/{company_id}/attestering/regler")
+        assert listed.status_code == 200, listed.text
+        assert rule_id in {row["id"] for row in listed.json()}
+
+    return rule_id, readable
+
+
+def _an_attestering_request(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """An open approval request for a supplier invoice in the sibling's books."""
+    supplier_invoice_id, _ = _a_supplier_invoice(client, company_id)
+    made = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/attestering/foresporsler",
+        json={
+            "document_kind": "leverandorfaktura",
+            "document_id": supplier_invoice_id,
+            "note": "Kontroller søsterfaktura",
+        },
+    )
+    assert made.status_code == 201, made.text
+    request_id = int(made.json()["id"])
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/attestering/foresporsler/{request_id}")
+        assert owner.status_code == 200, owner.text
+
+    return request_id, readable
+
+
 FACTORIES: dict[str, Callable[[TestClient, int], tuple[int | str, Callable[[], None]]]] = {
     "document_id": _a_document,
     "voucher_id": _a_voucher,
@@ -1634,6 +1682,9 @@ FACTORIES: dict[str, Callable[[TestClient, int], tuple[int | str, Callable[[], N
     "payroll_run_id": _a_payroll_run,
     "payroll_line_id": _a_payroll_line,
     "amelding_id": _an_amelding,
+    # Purchase/expense approval rules and requests belonging to the other client.
+    "attestering_rule_id": _an_attestering_rule,
+    "attestering_request_id": _an_attestering_request,
 }
 
 # Two kinds of filing are both ``{filing_id}``: the MVA-melding's and the
@@ -2020,6 +2071,18 @@ REQUESTS: dict[tuple[str, str], dict[str, Any]] = {
     ("GET", f"{_COMPANIES}/amelding/sammenstilling/{{employee_id}}/pdf"): {
         "params": {"year": THIS_YEAR}
     },
+    ("PATCH", f"{_COMPANIES}/attestering/regler/{{attestering_rule_id}}"): {
+        "json": {"name": "Rettet attesteringsregel"}
+    },
+    ("DELETE", f"{_COMPANIES}/attestering/regler/{{attestering_rule_id}}"): {},
+    ("GET", f"{_COMPANIES}/attestering/foresporsler/{{attestering_request_id}}"): {},
+    ("POST", f"{_COMPANIES}/attestering/foresporsler/{{attestering_request_id}}/godkjenn"): {
+        "json": {"comment": "Ser fint ut"}
+    },
+    ("POST", f"{_COMPANIES}/attestering/foresporsler/{{attestering_request_id}}/avvis"): {
+        "json": {"comment": "Mangler vedlegg"}
+    },
+    ("POST", f"{_COMPANIES}/attestering/foresporsler/{{attestering_request_id}}/trekk"): {},
 }
 
 # Path parameters that name an entry in a fixed list in the code, the same for

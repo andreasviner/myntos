@@ -19,6 +19,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       <p class="muted orgnr" id="orgnr"></p>
     </div>
     <div class="head-actions">
+      <a class="btn btn-ghost" href="/attestering/">Attestering</a>
       <a class="btn btn-ghost" href="/innkommende/">Mottatt</a>
       <a class="btn btn-ghost" href="/bank/">Bankavstemming</a>
       <a class="btn btn-ghost" href="/parter/">Leverandører</a>
@@ -503,10 +504,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     createSupplierInvoice,
     documentUrl,
     getCompanyCatalogue,
+    listAttesteringRequests,
     listParties,
     listSupplierInvoices,
     registerSupplierPayment,
     reverseSupplierInvoice,
+    submitAttesteringRequest,
+    type AttesteringRequest,
     type Company,
     type CompanyCatalogue,
     type Party,
@@ -514,6 +518,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type SupplierInvoiceFilter,
     type SupplierInvoiceLinePayload,
   } from '../lib/api';
+  import {
+    attesteringProgressLabel,
+    attesteringStatusLabel,
+    attesteringStatusTone,
+    canSubmitDocumentForApproval,
+    latestRequestByDocument,
+  } from '../lib/attestering';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { clearStatus, el, setStatus, show } from '../lib/dom';
   import { fileSize, isoDate, kontonummer, kroner, orgnummer, todayIso } from '../lib/format';
@@ -539,6 +550,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   let catalogue: CompanyCatalogue | null = null;
   let suppliers: Party[] = [];
   let activeFilter: SupplierInvoiceFilter = 'ubetalt';
+  let approvalsByInvoice = new Map<number, AttesteringRequest>();
 
   const mayWrite = (): boolean => canInCompany(selskap, 'ledger:write');
 
@@ -715,6 +727,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const cnBadge = node('span', 'Kreditnota', 'badge');
       cnBadge.dataset.tone = 'muted';
       titleRow.append(cnBadge);
+    }
+    const approvalReq = approvalsByInvoice.get(invoice.id);
+    if (approvalReq !== undefined) {
+      const approvalText =
+        approvalReq.status === 'delvis_godkjent'
+          ? `Attestering: ${attesteringProgressLabel(approvalReq)}`
+          : `Attestering: ${attesteringStatusLabel(approvalReq.status)}`;
+      const appBadge = node('span', approvalText, 'badge');
+      appBadge.dataset.tone = attesteringStatusTone(approvalReq.status);
+      titleRow.append(appBadge);
     }
 
     const metaParts = [
@@ -902,6 +924,37 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       attachLabel.append(attachInput);
       actions.append(attachLabel);
 
+      if (canPaySupplierInvoice(invoice) && canSubmitDocumentForApproval(approvalReq)) {
+        const submitAppBtn = node('button', 'Send til attestering', 'btn btn-ghost btn-small');
+        submitAppBtn.type = 'button';
+        submitAppBtn.addEventListener('click', () => {
+          submitAppBtn.disabled = true;
+          clearStatus(listStatus);
+          void submitAttesteringRequest(selskap.id, {
+            document_kind: 'leverandorfaktura',
+            document_id: invoice.id,
+          })
+            .then(async () => {
+              setStatus(
+                listStatus,
+                `Leverandørfaktura nr. ${invoice.invoice_number} er sendt til attestering.`,
+                'ok',
+              );
+              await refreshList();
+            })
+            .catch((error: unknown) => {
+              submitAppBtn.disabled = false;
+              setStatus(
+                listStatus,
+                error instanceof ApiError
+                  ? error.message
+                  : 'Vi fikk ikke sendt leverandørfakturaen til attestering.',
+              );
+            });
+        });
+        actions.append(submitAppBtn);
+      }
+
       if (canReverseSupplierInvoice(invoice)) {
         const revBtn = node('button', 'Reverser', 'btn btn-ghost btn-small');
         revBtn.type = 'button';
@@ -947,7 +1000,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   async function refreshList(): Promise<void> {
     const selectedParty = supplierFilter.value ? Number(supplierFilter.value) : null;
     try {
-      const data = await listSupplierInvoices(selskap.id, activeFilter, selectedParty);
+      const [data, approvalItems] = await Promise.all([
+        listSupplierInvoices(selskap.id, activeFilter, selectedParty),
+        listAttesteringRequests(selskap.id, { document_kind: 'leverandorfaktura' }),
+      ]);
+      approvalsByInvoice = latestRequestByDocument(approvalItems, 'leverandorfaktura');
       el('#summary-unpaid-total').textContent = kroner(data.unpaid_total);
       el('#summary-unpaid-count').textContent =
         `${data.unpaid_count} ${data.unpaid_count === 1 ? 'åpen faktura' : 'åpne fakturaer'}`;

@@ -166,6 +166,11 @@ _OUTBOUND_WEBHOOKS = (
     "delivery logs controls where company events leave Myntos: an admin security boundary, never "
     "open to agent or integration keys (rule 5)."
 )
+_ATTESTERING_CONTROLS = (
+    "Configuring purchase/expense approval rules and approving or rejecting attestering requests "
+    "are human financial controls; an API key must never lower approval thresholds or self-approve "
+    "a purchase (rule 5)."
+)
 
 # Routes no key may ever call, so no skill teaches them, each with its reason.
 # Every route is here or declares a key scope (myntos.api.deps.KEY_READ and its
@@ -241,6 +246,20 @@ _NOT_FOR_AGENTS: dict[str, str] = {
     "GET /api/v1/companies/{company_id}/register": _ACCESS,
     "POST /api/v1/companies/{company_id}/godkjenninger/{approval_id}/godkjenn": _APPROVING,
     "POST /api/v1/companies/{company_id}/godkjenninger/{approval_id}/avvis": _APPROVING,
+    "POST /api/v1/companies/{company_id}/attestering/regler": _ATTESTERING_CONTROLS,
+    "PATCH /api/v1/companies/{company_id}/attestering/regler/{attestering_rule_id}": (
+        _ATTESTERING_CONTROLS
+    ),
+    "DELETE /api/v1/companies/{company_id}/attestering/regler/{attestering_rule_id}": (
+        _ATTESTERING_CONTROLS
+    ),
+    (
+        "POST /api/v1/companies/{company_id}/attestering/foresporsler/"
+        "{attestering_request_id}/godkjenn"
+    ): _ATTESTERING_CONTROLS,
+    "POST /api/v1/companies/{company_id}/attestering/foresporsler/{attestering_request_id}/avvis": (
+        _ATTESTERING_CONTROLS
+    ),
     "POST /api/v1/companies/{company_id}/bankkontoer": _MONEY,
     "PATCH /api/v1/companies/{company_id}/bankkontoer/{bank_account_id}": _MONEY,
     "DELETE /api/v1/companies/{company_id}/bankkontoer/{bank_account_id}": _MONEY,

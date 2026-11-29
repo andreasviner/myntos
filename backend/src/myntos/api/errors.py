@@ -112,6 +112,15 @@ from myntos.domain.arsoppgjor.errors import (
     YearNotClosableError,
     YearNotReopenableError,
 )
+from myntos.domain.attestering.errors import (
+    AlreadyApprovedByUserError,
+    ApprovalConflictError,
+    ApprovalForbiddenError,
+    ApprovalRequestNotFoundError,
+    ApprovalRequiredBeforePaymentError,
+    ApprovalRuleNotFoundError,
+    InvalidApprovalError,
+)
 from myntos.domain.bank.errors import (
     BankLineAlreadyMatchedError,
     BankLineNotFoundError,
@@ -797,6 +806,14 @@ _STATUS_BY_ERROR: dict[type[Exception], int] = {
     SupplierInvoiceNotPayableError: status.HTTP_409_CONFLICT,
     SupplierInvoiceAlreadyReversedError: status.HTTP_409_CONFLICT,
     SupplierInvoiceHasPaymentsError: status.HTTP_409_CONFLICT,
+    # --- Attestering (innkjøps- og utgiftsgodkjenning) ---
+    ApprovalRuleNotFoundError: status.HTTP_404_NOT_FOUND,
+    ApprovalRequestNotFoundError: status.HTTP_404_NOT_FOUND,
+    InvalidApprovalError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    ApprovalConflictError: status.HTTP_409_CONFLICT,
+    ApprovalForbiddenError: status.HTTP_403_FORBIDDEN,
+    AlreadyApprovedByUserError: status.HTTP_409_CONFLICT,
+    ApprovalRequiredBeforePaymentError: status.HTTP_409_CONFLICT,
     # --- MVA-melding ---
     # 404 like every other sub-resource: another company's filing does not exist.
     FilingNotFoundError: status.HTTP_404_NOT_FOUND,

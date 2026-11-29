@@ -10839,3 +10839,216 @@ export const sammenstillingPdfUrl = (
   year: number,
 ): string =>
   `${API_BASE_URL}/api/v1/companies/${companyId}/amelding/sammenstilling/${employeeId}/pdf?year=${year}`;
+
+// --- Purchase and expense approval flow (attestering) ----------------------------
+
+export type AttesteringRuleDocumentKind = 'alle' | 'leverandorfaktura' | 'reise';
+export type AttesteringDocumentKind = 'leverandorfaktura' | 'reise';
+export type AttesteringRequiredRole = 'owner' | 'admin' | 'accountant' | 'member';
+export type AttesteringRequestStatus =
+  | 'venter'
+  | 'delvis_godkjent'
+  | 'godkjent'
+  | 'avvist'
+  | 'trukket';
+export type AttesteringStepAction = 'godkjent' | 'avvist';
+
+export interface AttesteringRule {
+  id: number;
+  company_id: number;
+  name: string;
+  priority: number;
+  active: boolean;
+  document_kind: AttesteringRuleDocumentKind;
+  min_amount: string | null;
+  max_amount: string | null;
+  party_id: number | null;
+  party_name: string | null;
+  dimension_value_id: number | null;
+  dimension_label: string | null;
+  required_role: AttesteringRequiredRole;
+  approver_user_id: number | null;
+  approver_name: string | null;
+  require_two_approvers: boolean;
+  block_payment_until_approved: boolean;
+  created_by_user_id: number | null;
+  created_by_name: string | null;
+  created_at: string;
+}
+
+export interface CreateAttesteringRulePayload {
+  name: string;
+  priority?: number;
+  active?: boolean;
+  document_kind?: AttesteringRuleDocumentKind;
+  min_amount?: string | null;
+  max_amount?: string | null;
+  party_id?: number | null;
+  dimension_value_id?: number | null;
+  required_role?: AttesteringRequiredRole;
+  approver_user_id?: number | null;
+  require_two_approvers?: boolean;
+  block_payment_until_approved?: boolean;
+}
+
+export interface UpdateAttesteringRulePayload {
+  name?: string;
+  priority?: number;
+  active?: boolean;
+  document_kind?: AttesteringRuleDocumentKind;
+  min_amount?: string | null;
+  max_amount?: string | null;
+  party_id?: number | null;
+  dimension_value_id?: number | null;
+  required_role?: AttesteringRequiredRole;
+  approver_user_id?: number | null;
+  require_two_approvers?: boolean;
+  block_payment_until_approved?: boolean;
+}
+
+export interface AttesteringStep {
+  id: number;
+  step_no: number;
+  action: AttesteringStepAction;
+  actor_user_id: number | null;
+  actor_name: string | null;
+  comment: string | null;
+  acted_at: string;
+}
+
+export interface AttesteringTarget {
+  title: string;
+  document_number: string | null;
+  counterparty_name: string | null;
+  due_date: string | null;
+  document_date: string | null;
+  document_status: string | null;
+  claim_type: string | null;
+  is_credit_note: boolean;
+  exists: boolean;
+}
+
+export interface AttesteringRequest {
+  id: number;
+  company_id: number;
+  document_kind: AttesteringDocumentKind;
+  document_id: number;
+  matched_rule_id: number | null;
+  matched_rule_name: string | null;
+  required_role: AttesteringRequiredRole;
+  approver_user_id: number | null;
+  approver_name: string | null;
+  block_payment_until_approved: boolean;
+  amount: string;
+  status: AttesteringRequestStatus;
+  required_approvals: number;
+  approvals_count: number;
+  requested_by_user_id: number | null;
+  requested_by_name: string | null;
+  requested_at: string;
+  decided_at: string | null;
+  note: string | null;
+  target: AttesteringTarget;
+  steps: AttesteringStep[];
+  can_approve: boolean;
+  can_reject: boolean;
+  can_withdraw: boolean;
+}
+
+export interface SubmitAttesteringPayload {
+  document_kind: AttesteringDocumentKind;
+  document_id: number;
+  note?: string | null;
+}
+
+export const listAttesteringRules = (companyId: number): Promise<AttesteringRule[]> =>
+  request<AttesteringRule[]>(`/api/v1/companies/${companyId}/attestering/regler`);
+
+export const createAttesteringRule = (
+  companyId: number,
+  payload: CreateAttesteringRulePayload,
+): Promise<AttesteringRule> =>
+  json<AttesteringRule>(`/api/v1/companies/${companyId}/attestering/regler`, 'POST', payload);
+
+export const updateAttesteringRule = (
+  companyId: number,
+  ruleId: number,
+  payload: UpdateAttesteringRulePayload,
+): Promise<AttesteringRule> =>
+  json<AttesteringRule>(
+    `/api/v1/companies/${companyId}/attestering/regler/${ruleId}`,
+    'PATCH',
+    payload,
+  );
+
+export const deleteAttesteringRule = (companyId: number, ruleId: number): Promise<void> =>
+  request<void>(`/api/v1/companies/${companyId}/attestering/regler/${ruleId}`, {
+    method: 'DELETE',
+  });
+
+export const listAttesteringRequests = (
+  companyId: number,
+  filters?: {
+    status?: AttesteringRequestStatus | null;
+    document_kind?: AttesteringDocumentKind | null;
+    mine_only?: boolean;
+  },
+): Promise<AttesteringRequest[]> => {
+  const params = new URLSearchParams();
+  if (filters?.status) params.set('status', filters.status);
+  if (filters?.document_kind) params.set('document_kind', filters.document_kind);
+  if (filters?.mine_only) params.set('mine_only', 'true');
+  const query = params.toString();
+  return request<AttesteringRequest[]>(
+    `/api/v1/companies/${companyId}/attestering/foresporsler${query ? `?${query}` : ''}`,
+  );
+};
+
+export const getAttesteringRequest = (
+  companyId: number,
+  requestId: number,
+): Promise<AttesteringRequest> =>
+  request<AttesteringRequest>(
+    `/api/v1/companies/${companyId}/attestering/foresporsler/${requestId}`,
+  );
+
+export const submitAttesteringRequest = (
+  companyId: number,
+  payload: SubmitAttesteringPayload,
+): Promise<AttesteringRequest> =>
+  json<AttesteringRequest>(
+    `/api/v1/companies/${companyId}/attestering/foresporsler`,
+    'POST',
+    payload,
+  );
+
+export const approveAttesteringRequest = (
+  companyId: number,
+  requestId: number,
+  comment?: string | null,
+): Promise<AttesteringRequest> =>
+  json<AttesteringRequest>(
+    `/api/v1/companies/${companyId}/attestering/foresporsler/${requestId}/godkjenn`,
+    'POST',
+    comment ? { comment } : {},
+  );
+
+export const rejectAttesteringRequest = (
+  companyId: number,
+  requestId: number,
+  comment: string,
+): Promise<AttesteringRequest> =>
+  json<AttesteringRequest>(
+    `/api/v1/companies/${companyId}/attestering/foresporsler/${requestId}/avvis`,
+    'POST',
+    { comment },
+  );
+
+export const withdrawAttesteringRequest = (
+  companyId: number,
+  requestId: number,
+): Promise<AttesteringRequest> =>
+  request<AttesteringRequest>(
+    `/api/v1/companies/${companyId}/attestering/foresporsler/${requestId}/trekk`,
+    { method: 'POST' },
+  );

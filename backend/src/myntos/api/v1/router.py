@@ -12,6 +12,7 @@ from myntos.api.v1 import (
     anlegg,
     approvals,
     arsoppgjor,
+    attestering,
     auth,
     bank,
     bilag,
@@ -78,6 +79,7 @@ api_router.include_router(tilbud.router)
 api_router.include_router(timer.router)
 api_router.include_router(purring.router)
 api_router.include_router(leverandorfaktura.router)
+api_router.include_router(attestering.router)
 api_router.include_router(peppol.router)
 api_router.include_router(mottak.router)
 api_router.include_router(ki.router)

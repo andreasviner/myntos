@@ -48,6 +48,7 @@ account 2400, never stored separately.
 | «betalingsdatoen kan ikke ligge fram i tid» | «Betalingsdato» is after today | Wait until the bank has executed the payment, then register it |
 | «beløpet (…) er høyere enn det som står igjen …» | The amount exceeds the remaining balance | Enter at most the remaining balance on the invoice and book any excess separately |
 | «leverandørfakturaen er allerede betalt i sin helhet» | Nothing remains open on the invoice | Check the payment list on the invoice card |
+| «leverandørfaktura … krever godkjent attestering før betaling» | The company has an active payment-blocking approval rule matching this invoice | Press «Send til attestering» on the invoice card and wait until it is «Godkjent» under «Attestering» |
 | No «Registrer betaling» button | The invoice is already paid or reversed, or their role is «Leser» | Check the status badge on the invoice card |
 
 ## Good to know
@@ -60,6 +61,7 @@ account 2400, never stored separately.
 ## Related
 
 - [Register a supplier invoice](https://myntos.no/llms/help/invoices/register-a-supplier-invoice.md)
+- [Set up and use approval flows (attestering)](https://myntos.no/llms/help/invoices/set-up-approval-flow.md)
 - [Pay a supplier invoice from a bank line](https://myntos.no/llms/help/bank/pay-a-supplier-invoice-in-the-bank.md)
 - An agent with a key can do this through the API:
   [myntos-leverandorfaktura](https://myntos.no/llms/skills/myntos-leverandorfaktura.md)

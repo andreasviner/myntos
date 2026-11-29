@@ -370,6 +370,9 @@ async def _settle_supplier_invoices(
                 f"beløpet ({_kroner(amount)} kr) er høyere enn det som står igjen på "
                 f"leverandørfaktura {inv.invoice_number} ({_kroner(st.outstanding)} kr)"
             )
+        from myntos.domain.attestering import service as attestering_service
+
+        await attestering_service.assert_supplier_invoice_approved_for_payment(db, company, inv)
 
     allocated_total = sum((amount for _, amount in checked), ZERO)
     if allocated_total != line.amount:

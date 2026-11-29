@@ -157,6 +157,7 @@ All paths are on `https://api.myntos.no`.
 | 422 `payment_exceeds_outstanding` | Payment amount is greater than `outstanding` | Register at most `outstanding` here; ask how to handle any excess |
 | 422 `payment_in_future` | `paid_on` is after today in Norway | Wait until the payment has actually left the bank account |
 | 409 `supplier_invoice_not_payable` | Already paid in full or reversed | Show the current status; do not post a duplicate payment |
+| 409 `approval_required_before_payment` | An active approval rule blocks payment until the bill is approved | Submit the bill for approval (`myntos-attestering`) and wait for human approval before booking payment |
 | 409 `supplier_invoice_has_payments` | Tried to reverse an invoice that still has standing payments | Reverse the payment voucher(s) under `…/cashflow/{voucher_id}/reversal` first |
 | 409 `supplier_invoice_already_reversed` | Already reversed | Nothing more to do |
 | 409 `closed_financial_year` | Invoice or payment date is in a closed year | Tell the person; reopen the year first (myntos-arsavslutning) |

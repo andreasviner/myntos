@@ -33,6 +33,8 @@ from myntos.amelding import service as amelding_service
 from myntos.domain.analyse import jobs as analyse_jobs
 from myntos.domain.analyse.errors import AnalysisRunNotFoundError
 from myntos.domain.anlegg.register import get_asset
+from myntos.domain.attestering import service as attestering_service
+from myntos.domain.attestering.models import DocumentKind as AttesteringDocumentKind
 from myntos.domain.bank.rules import get_rule as get_bank_rule
 from myntos.domain.bank.service import get_line
 from myntos.domain.faktura import recurring as recurring_service
@@ -359,6 +361,24 @@ async def _amelding(db: AsyncSession, company: Company, path: str, pk: int) -> s
     return f"A-meldingen for {sub.period} (status {sub.status})"
 
 
+async def _attestering_rule(db: AsyncSession, company: Company, path: str, pk: int) -> str:
+    rule = await attestering_service.get_rule_row(db, company=company, rule_id=pk)
+    return f"Attesteringsregelen «{rule.name}» (prioritet {rule.priority})"
+
+
+async def _attestering_request(db: AsyncSession, company: Company, path: str, pk: int) -> str:
+    req = await attestering_service.get_request_row(db, company=company, request_id=pk)
+    kind = (
+        "leverandørfaktura"
+        if req.document_kind == AttesteringDocumentKind.LEVERANDORFAKTURA.value
+        else "reiseregning/utlegg"
+    )
+    return (
+        f"Attesteringsforespørselen for {kind} #{req.document_id} "
+        f"({_kroner(req.amount)} kr, status {req.status})"
+    )
+
+
 _DESCRIBE: dict[str, Describe] = {
     "voucher_id": _voucher,
     "document_id": _document,
@@ -394,6 +414,8 @@ _DESCRIBE: dict[str, Describe] = {
     "employment_id": _employment,
     "payroll_run_id": _payroll_run,
     "amelding_id": _amelding,
+    "attestering_rule_id": _attestering_rule,
+    "attestering_request_id": _attestering_request,
 }
 
 # Records with no lookup of their own above, named so the person at least
@@ -440,6 +462,8 @@ _GONE: dict[str, str] = {
     "employment_id": "Arbeidsforholdet",
     "payroll_run_id": "Lønnskjøringen",
     "amelding_id": "A-meldingen",
+    "attestering_rule_id": "Attesteringsregelen",
+    "attestering_request_id": "Attesteringsforespørselen",
 }
 
 

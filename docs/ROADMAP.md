@@ -437,6 +437,9 @@ and full digital bokføring from 2030-01-01. See docs/integrations/efaktura.md.
       - Partial kreditnota (`delkreditnota`): multiple credit notes per invoice up to cumulative remaining creditable gross total, reducing open receivables in `payments.settlements()` and carrying EHF `BillingReference` (FEATURES.md #27)
       - English invoice and credit-note PDFs (`language: "nb" | "en"`, optional customer default `Party.invoice_language`) keeping mandatory Norwegian § 5-1 legal disclosures, plus optional company logo (`PUT`/`DELETE .../faktura/logo`, sandboxed Pillow RGB JPEG normalisation, pure-Python PDF `/DCTDecode` Image XObject) (FEATURES.md #27)
       - Recurring invoice templates (`RecurringInvoice`, `/faste-fakturaer`, `maanedlig`/`kvartalsvis`/`halvaarlig`/`aarlig`) that generate normal drafts (`generer` / `generer-forfalte`) and never auto-issue or send over Peppol silently (FEATURES.md #25)
+- [x] **Purchase and expense approval flow (`attestering`, 2026-11-29, migration `f1a8b3d24e91`):**
+      - Configurable per-company approval rules (`attestering_rule`), requests (`attestering_request`), and step audit log (`attestering_step`) in `domain/attestering/`, `api/v1/attestering.py`, `/attestering/`, and `/leverandorfaktura/` (FEATURES.md #36)
+      - Deterministic priority matching by document kind (`leverandorfaktura`, `reise`, `alle`), Decimal amount bounds, supplier, and dimension value; single-step and two-person double approval (`to-trinns attestering`) enforcing distinct human approvers; optional payment blocking before approval (non-blocking default); `TravelClaim` approval sync; human-only enforcement on rule management and approve/reject while letting API keys submit documents for review
 - [x] Validate generated EHF against the UBL 2.1 XSD, CEN EN 16931 1.3.16 and
       Peppol BIS Billing 3.0.21 Schematron in the test suite, with the official
       examples as a control. Every document Myntos produced failed at least one

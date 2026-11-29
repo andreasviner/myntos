@@ -54,6 +54,11 @@ from myntos.aksjonaer.models import AksjonaerFiling, ShareClass, ShareEvent
 from myntos.amelding.models import AmeldingReconciliation, AmeldingSubmission
 from myntos.core.clock import utc_now
 from myntos.domain.arsoppgjor.models import FinancialYearEvent
+from myntos.domain.attestering.models import (
+    AttesteringRequest,
+    AttesteringRule,
+    AttesteringStep,
+)
 from myntos.domain.bank.models import BankRule, BankStatementFile, BankStatementLine
 from myntos.domain.bilag.models import Attachment
 from myntos.domain.data_sharing.models import DataSharingChoice, DataSharingLevel
@@ -207,6 +212,8 @@ async def has_books(db: AsyncSession, company_id: int) -> bool:
         exists().where(RecurringInvoice.company_id == company_id),
         # Travel claims, employee outlays and ENK kjørebok are primary expense documentation (§ 13).
         exists().where(TravelClaim.company_id == company_id),
+        # Purchase and expense approval requests are part of internal financial control history.
+        exists().where(AttesteringRequest.company_id == company_id),
         # Payroll employees, runs, and A-melding filings are statutory records (§ 13).
         exists().where(Employee.company_id == company_id),
         exists().where(PayrollRun.company_id == company_id),
@@ -292,6 +299,9 @@ async def is_named_by_records(db: AsyncSession, user_id: int) -> bool:
                 TravelClaim.approved_by_user_id == user_id,
             )
         ),
+        # Who submitted, approved, or rejected a purchase/expense approval request (attestering).
+        exists().where(AttesteringRequest.requested_by_user_id == user_id),
+        exists().where(AttesteringStep.actor_user_id == user_id),
         # Who created, posted, or reversed a payroll run, or submitted an A-melding.
         exists().where(
             or_(
@@ -478,15 +488,9 @@ async def erase_account(db: AsyncSession, user: User) -> ErasurePlan:
         .values(created_by_user_id=None)
     )
     await db.execute(
-        update(Project)
-        .where(Project.created_by_user_id == user_id)
-        .values(created_by_user_id=None)
+        update(Project).where(Project.created_by_user_id == user_id).values(created_by_user_id=None)
     )
-    await db.execute(
-        update(TimeEntry)
-        .where(TimeEntry.user_id == user_id)
-        .values(user_id=None)
-    )
+    await db.execute(update(TimeEntry).where(TimeEntry.user_id == user_id).values(user_id=None))
     await db.execute(
         update(ProjectRebillExpense)
         .where(ProjectRebillExpense.created_by_user_id == user_id)
@@ -508,6 +512,19 @@ async def erase_account(db: AsyncSession, user: User) -> ErasurePlan:
         update(AmeldingReconciliation)
         .where(AmeldingReconciliation.created_by_user_id == user_id)
         .values(created_by_user_id=None)
+    )
+    # Approval rules are mutable operational configuration: detach rule creator
+    # and designated approver on erasure without triggering a tombstone (approval
+    # requests and steps retain their actors above).
+    await db.execute(
+        update(AttesteringRule)
+        .where(AttesteringRule.created_by_user_id == user_id)
+        .values(created_by_user_id=None)
+    )
+    await db.execute(
+        update(AttesteringRule)
+        .where(AttesteringRule.approver_user_id == user_id)
+        .values(approver_user_id=None)
     )
 
     # Everything that is the person rather than the books. Sessions go

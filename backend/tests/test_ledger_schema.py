@@ -34,6 +34,7 @@ from myntos.db.base import Base
 from myntos.domain.altinn import models as altinn_models  # noqa: F401
 from myntos.domain.anlegg import models as anlegg_models  # noqa: F401
 from myntos.domain.arsoppgjor import landbruk_models  # noqa: F401
+from myntos.domain.attestering import models as attestering_models  # noqa: F401
 from myntos.domain.bank import models as bank_models  # noqa: F401
 from myntos.domain.bilag import models as bilag_models  # noqa: F401
 from myntos.domain.budsjett import models as budsjett_models  # noqa: F401

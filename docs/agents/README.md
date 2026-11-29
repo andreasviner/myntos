@@ -77,6 +77,7 @@ search this folder for the old label.
 | `myntos-timer` | Time tracking, projects, hour budgets, rebill expenses with markup, and 1-click billing to a draft sales invoice |
 | `myntos-purring` | Payment reminders (`betalingspåminnelse`), formal `purring`, `inkassovarsel`, statutory `forsinkelsesrente`, and bad-debt write-offs (`tap på fordring`, 7830) |
 | `myntos-leverandorfaktura` | Unpaid supplier invoices and credit notes on 2400, due dates, partial and full payments, reversals |
+| `myntos-attestering` | Purchase and expense approval flow (attestering): read approval rules, submit supplier invoices and travel claims for human approval, track single or two-person approvals, and withdraw open requests |
 | `myntos-integrasjon` | A server's integration key (rule 15): customers, invoices issued and sent as EHF with no approval, the PDF, the payment state |
 | `myntos-innkommende-efaktura` | Incoming supplier e-invoices (EHF) received over Peppol, and booking them |
 | `myntos-parter` | Customers and suppliers |
@@ -235,7 +236,7 @@ features in the order a person does.
 | `vouchers` | `/bilag/` | `myntos-bilag` |
 | `reports` | `/regnskap/`, `/budsjett/` | `myntos-regnskap`, `myntos-budsjett` |
 | `analysis` | `/analyse/` | `myntos-analyse` |
-| `invoices` | `/faktura/`, `/produkter/`, `/tilbud/`, `/timer/`, `/innkommende/`, `/leverandorfaktura/` | `myntos-faktura`, `myntos-produkter`, `myntos-tilbud`, `myntos-timer`, `myntos-innkommende-efaktura`, `myntos-leverandorfaktura` |
+| `invoices` | `/faktura/`, `/produkter/`, `/tilbud/`, `/timer/`, `/innkommende/`, `/leverandorfaktura/`, `/attestering/` | `myntos-faktura`, `myntos-produkter`, `myntos-tilbud`, `myntos-timer`, `myntos-innkommende-efaktura`, `myntos-leverandorfaktura`, `myntos-attestering` |
 | `customers-and-suppliers` | `/parter/` | `myntos-parter` |
 | `bank` | `/bank/` | `myntos-bank` |
 | `vat` | `/mva/`, `/mva-justeringer/` | `myntos-mva`, `myntos-mva-justering` |

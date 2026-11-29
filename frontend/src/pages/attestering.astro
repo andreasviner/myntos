@@ -1,0 +1,1372 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+---
+
+{/*
+  Attestering: konfigurerbar godkjenningsflyt for leverandørfakturaer og
+  reiseregninger/utlegg, inkludert valgfri to-trinns godkjenning (to ulike
+  personer) og betalingsblokkering før godkjenning.
+*/}
+<BaseLayout
+  title="Attestering | Myntos"
+  description="Godkjenn leverandørfakturaer og reiseregninger, og sett opp attesteringsregler med beløpsgrenser, to-trinns godkjenning og betalingsblokkering."
+  width="wide"
+>
+  <header class="page-head">
+    <div>
+      <p class="eyebrow">Internkontroll</p>
+      <h1>Attestering for <span data-session-company>selskapet</span></h1>
+      <p class="muted orgnr" id="orgnr"></p>
+    </div>
+    <div class="head-actions">
+      <button type="button" class="btn btn-primary" id="open-submit-drawer" hidden>
+        Send til attestering
+      </button>
+      <a class="btn btn-ghost" href="/leverandorfaktura/">Leverandørfakturaer</a>
+      <a class="btn btn-ghost" href="/reise/">Reise og kjørebok</a>
+    </div>
+  </header>
+
+  <p class="lead">
+    Send leverandørfakturaer og reiseregninger til menneskelig godkjenning før utbetaling.
+    Administratorer og eiere kan sette opp regler etter beløp, leverandør og avdeling, kreve
+    to-trinns godkjenning av to ulike personer og blokkere betaling til fakturaen er attestert.
+  </p>
+
+  <p class="status" id="page-status" role="status" hidden></p>
+  <div class="empty" id="loading">Henter attesteringer …</div>
+
+  <div id="attestering-content" hidden>
+    <div class="main-tabs" role="tablist" aria-label="Visning for attestering">
+      <button
+        type="button"
+        class="btn btn-primary"
+        id="tab-btn-queue"
+        role="tab"
+        aria-selected="true"
+        aria-controls="panel-queue"
+      >
+        Attesteringskø
+      </button>
+      <button
+        type="button"
+        class="btn btn-ghost"
+        id="tab-btn-rules"
+        role="tab"
+        aria-selected="false"
+        aria-controls="panel-rules"
+        hidden
+      >
+        Attesteringsregler
+      </button>
+    </div>
+
+    {/* Hurtigskuff for å sende en åpen leverandørfaktura eller reiseregning til attestering. */}
+    <section class="card submit-drawer" id="submit-drawer" hidden>
+      <div class="drawer-head">
+        <h2 class="card-title">Send dokument til attestering</h2>
+        <button type="button" class="btn btn-ghost btn-small" id="close-submit-drawer">
+          Lukk
+        </button>
+      </div>
+      <p class="card-hint">
+        Velg en ubetalt leverandørfaktura eller en reiseregning. Myntos finner automatisk
+        gjeldende attesteringsregel ut fra prioritet, beløp, leverandør og avdeling.
+      </p>
+      <p class="status" id="submit-status" role="status" hidden></p>
+      <form id="submit-request-form" novalidate>
+        <div class="form-grid">
+          <label class="field" for="submit-doc-kind">
+            <span>Dokumenttype</span>
+            <select id="submit-doc-kind">
+              <option value="leverandorfaktura">Leverandørfaktura</option>
+              <option value="reise">Reiseregning / utlegg</option>
+            </select>
+          </label>
+          <label class="field span-two" for="submit-doc-id">
+            <span>Dokument</span>
+            <select id="submit-doc-id" required></select>
+          </label>
+        </div>
+        <label class="field" for="submit-note">
+          <span>Merknad til godkjenner (valgfritt)</span>
+          <input
+            type="text"
+            id="submit-note"
+            maxlength="2000"
+            placeholder="For eksempel kontraktsreferanse eller kort forklaring"
+          />
+        </label>
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary" id="submit-request-btn">
+            Send til attestering
+          </button>
+        </div>
+      </form>
+    </section>
+
+    {/* Fane 1: Attesteringskø */}
+    <section id="panel-queue" role="tabpanel" aria-labelledby="tab-btn-queue">
+      <div class="summary-grid">
+        <article class="card summary-card">
+          <p class="summary-label">Venter</p>
+          <p class="summary-value num" id="count-venter">0</p>
+          <p class="muted summary-sub" id="count-actionable">0 klare for deg</p>
+        </article>
+        <article class="card summary-card">
+          <p class="summary-label">Delvis godkjent</p>
+          <p class="summary-value num" id="count-delvis">0</p>
+          <p class="muted summary-sub">Venter på trinn 2</p>
+        </article>
+        <article class="card summary-card">
+          <p class="summary-label">Godkjent</p>
+          <p class="summary-value num ok-val" id="count-godkjent">0</p>
+          <p class="muted summary-sub">Ferdig attestert</p>
+        </article>
+        <article class="card summary-card">
+          <p class="summary-label">Avvist</p>
+          <p class="summary-value num danger-val" id="count-avvist">0</p>
+          <p class="muted summary-sub">Sendt tilbake</p>
+        </article>
+      </div>
+
+      <div class="card readonly-note" id="readonly-note" hidden>
+        <h2 class="card-title">Du har lesetilgang</h2>
+        <p class="card-hint">
+          Rollen din lar deg se attesteringskøen og historikken, men ikke sende, godkjenne eller
+          avvise dokumenter.
+        </p>
+      </div>
+
+      <section class="card list-card">
+        <div class="list-toolbar">
+          <div class="filter-tabs" role="tablist" aria-label="Filtrer etter status">
+            <button type="button" class="btn btn-small btn-primary" data-status-filter="venter">
+              Venter
+            </button>
+            <button
+              type="button"
+              class="btn btn-small btn-ghost"
+              data-status-filter="delvis_godkjent"
+            >
+              Delvis godkjent
+            </button>
+            <button type="button" class="btn btn-small btn-ghost" data-status-filter="godkjent">
+              Godkjent
+            </button>
+            <button type="button" class="btn btn-small btn-ghost" data-status-filter="avvist">
+              Avvist
+            </button>
+            <button type="button" class="btn btn-small btn-ghost" data-status-filter="alle">
+              Alle
+            </button>
+          </div>
+          <label class="check">
+            <input type="checkbox" id="mine-only-toggle" />
+            <span>Kun mine</span>
+          </label>
+        </div>
+
+        <p class="status" id="queue-status" role="status" hidden></p>
+        <div id="request-list"></div>
+        <p class="empty" id="queue-empty" hidden>
+          Ingen attesteringsforespørsler å vise i denne visningen.
+        </p>
+      </section>
+    </section>
+
+    {/* Fane 2: Attesteringsregler (kun for administrator og eier) */}
+    <section id="panel-rules" role="tabpanel" aria-labelledby="tab-btn-rules" hidden>
+      <section class="card form-card">
+        <div class="drawer-head">
+          <h2 class="card-title" id="rule-form-title">Ny attesteringsregel</h2>
+          <button type="button" class="btn btn-ghost btn-small" id="cancel-edit-rule" hidden>
+            Avbryt redigering
+          </button>
+        </div>
+        <p class="card-hint">
+          Regler vurderes i rekkefølge etter prioritet (lavest tall først). Første aktive regel som
+          treffer dokumentet bestemmer kravet til godkjenning.
+        </p>
+        <p class="status" id="rule-form-status" role="status" hidden></p>
+
+        <form id="rule-form" novalidate>
+          <div class="form-grid">
+            <label class="field span-two" for="rule-name">
+              <span>Regelnavn</span>
+              <input
+                type="text"
+                id="rule-name"
+                maxlength="120"
+                required
+                placeholder="For eksempel Store leverandørfakturaer over 50 000 kr"
+              />
+            </label>
+
+            <label class="field" for="rule-priority">
+              <span>Prioritet (lavest først)</span>
+              <input type="number" id="rule-priority" min="0" step="1" value="100" required />
+            </label>
+
+            <label class="field" for="rule-doc-kind">
+              <span>Dokumenttype</span>
+              <select id="rule-doc-kind">
+                <option value="alle">Alle dokumenter</option>
+                <option value="leverandorfaktura">Leverandørfaktura</option>
+                <option value="reise">Reiseregning / utlegg</option>
+              </select>
+            </label>
+
+            <label class="field" for="rule-min-amount">
+              <span>Minstebeløp i NOK (valgfritt)</span>
+              <input
+                type="text"
+                id="rule-min-amount"
+                inputmode="decimal"
+                placeholder="0,00"
+                autocomplete="off"
+              />
+            </label>
+
+            <label class="field" for="rule-max-amount">
+              <span>Maksbeløp i NOK (valgfritt)</span>
+              <input
+                type="text"
+                id="rule-max-amount"
+                inputmode="decimal"
+                placeholder="Ingen øvre grense"
+                autocomplete="off"
+              />
+            </label>
+
+            <label class="field" for="rule-party">
+              <span>Leverandør (valgfritt)</span>
+              <select id="rule-party"></select>
+            </label>
+
+            <label class="field" for="rule-dimension">
+              <span>Avdeling / prosjekt (valgfritt)</span>
+              <select id="rule-dimension"></select>
+            </label>
+
+            <label class="field" for="rule-role">
+              <span>Påkrevd rolle</span>
+              <select id="rule-role">
+                <option value="admin">Administrator eller eier</option>
+                <option value="owner">Eier</option>
+                <option value="accountant">Regnskapsfører / medlem</option>
+                <option value="member">Medlem eller høyere</option>
+              </select>
+            </label>
+
+            <label class="field" for="rule-approver">
+              <span>Bestemt godkjenner (valgfritt)</span>
+              <select id="rule-approver"></select>
+            </label>
+          </div>
+
+          <div class="check-stack">
+            <label class="check">
+              <input type="checkbox" id="rule-two-approvers" />
+              <span>Krev to-trinns godkjenning (to ulike personer)</span>
+            </label>
+            <label class="check">
+              <input type="checkbox" id="rule-block-payment" />
+              <span>Blokker betaling før godkjenning</span>
+            </label>
+            <label class="check">
+              <input type="checkbox" id="rule-active" checked />
+              <span>Regelen er aktiv</span>
+            </label>
+          </div>
+
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary" id="rule-submit-btn">Lagre regel</button>
+          </div>
+        </form>
+      </section>
+
+      <section class="card list-card">
+        <h2 class="card-title">Gjeldende attesteringsregler</h2>
+        <p class="status" id="rule-list-status" role="status" hidden></p>
+        <div id="rule-list"></div>
+        <p class="empty" id="rule-empty" hidden>
+          Ingen attesteringsregler er satt opp ennå. Uten regler kan alle leverandørfakturaer
+          betales som normalt, og dokumenter kan fortsatt sendes til enkel godkjenning.
+        </p>
+      </section>
+    </section>
+  </div>
+</BaseLayout>
+
+<style>
+  .page-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 0.75rem;
+    margin-bottom: 1rem;
+  }
+  .page-head h1 {
+    margin: 0;
+    font-size: clamp(1.6rem, 1.2rem + 1.6vw, 2.2rem);
+  }
+  .orgnr {
+    margin: 0.2rem 0 0;
+  }
+  .head-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+  .main-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-bottom: 1.15rem;
+  }
+  .submit-drawer {
+    margin-bottom: 1.25rem;
+  }
+  .drawer-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.75rem;
+    margin-bottom: 0.5rem;
+  }
+  .drawer-head .card-title {
+    margin: 0;
+  }
+  .summary-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(11.5rem, 1fr));
+    gap: 1rem;
+    margin-bottom: 1.25rem;
+  }
+  .summary-card {
+    margin: 0;
+  }
+  .summary-label {
+    margin: 0;
+    font-size: 0.85rem;
+    color: var(--muted);
+  }
+  .summary-value {
+    margin: 0.3rem 0 0.15rem;
+    font-size: 1.6rem;
+    font-weight: 700;
+  }
+  .ok-val {
+    color: var(--positive);
+  }
+  .danger-val {
+    color: var(--negative);
+  }
+  .summary-sub {
+    margin: 0;
+    font-size: 0.86rem;
+  }
+  .card + .card,
+  .card + section {
+    margin-top: 1.25rem;
+  }
+  .form-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+    gap: 0.75rem 1rem;
+    margin-bottom: 0.85rem;
+  }
+  .span-two {
+    grid-column: span 2;
+  }
+  @media (max-width: 720px) {
+    .span-two {
+      grid-column: span 1;
+    }
+  }
+  .check-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    margin: 0.75rem 0 0.9rem;
+  }
+  .check {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    font-size: 0.92rem;
+    cursor: pointer;
+  }
+  .form-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+    margin-top: 0.85rem;
+  }
+  .list-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.75rem;
+    margin-bottom: 1rem;
+  }
+  .filter-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+  }
+  .num {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Dynamisk opprettede kort i attesteringskøen og regellisten */
+  #request-list :global(.req-card),
+  #rule-list :global(.rule-card) {
+    border-top: 1px solid var(--border);
+    padding: 1rem 0;
+  }
+  #request-list :global(.req-card:first-child),
+  #rule-list :global(.rule-card:first-child) {
+    border-top: 0;
+    padding-top: 0.25rem;
+  }
+  #request-list :global(.req-top),
+  #rule-list :global(.rule-top) {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0.75rem 1.25rem;
+    align-items: flex-start;
+  }
+  #request-list :global(.title-row),
+  #rule-list :global(.title-row) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem;
+  }
+  #request-list :global(.card-heading),
+  #rule-list :global(.card-heading) {
+    font-size: 1.04rem;
+    font-weight: 600;
+  }
+  #request-list :global(.meta-line),
+  #rule-list :global(.meta-line) {
+    margin: 0.25rem 0 0;
+    font-size: 0.88rem;
+    color: var(--muted);
+  }
+  #request-list :global(.req-amount) {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    font-size: 1.08rem;
+    font-weight: 700;
+  }
+  #request-list :global(.badge),
+  #rule-list :global(.badge) {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.14rem 0.5rem;
+    border-radius: 999px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    border: 1px solid var(--border);
+  }
+  #request-list :global(.badge[data-tone='ok']),
+  #rule-list :global(.badge[data-tone='ok']) {
+    color: var(--positive);
+    border-color: var(--positive);
+    background: var(--accent-soft);
+  }
+  #request-list :global(.badge[data-tone='warn']),
+  #rule-list :global(.badge[data-tone='warn']) {
+    color: var(--gold, #9a6700);
+    border-color: var(--gold, #b58900);
+    background: var(--gold-soft);
+  }
+  #request-list :global(.badge[data-tone='danger']),
+  #rule-list :global(.badge[data-tone='danger']) {
+    color: var(--negative);
+    border-color: var(--negative);
+    background: rgba(196, 45, 45, 0.08);
+  }
+  #request-list :global(.badge[data-tone='muted']),
+  #rule-list :global(.badge[data-tone='muted']) {
+    color: var(--muted);
+  }
+  #request-list :global(.req-note) {
+    margin: 0.55rem 0 0;
+    font-size: 0.9rem;
+  }
+  #request-list :global(.step-list) {
+    list-style: none;
+    margin: 0.65rem 0 0;
+    padding: 0.55rem 0.75rem;
+    border-radius: var(--radius-small);
+    border: 1px solid var(--border);
+    background: var(--bg);
+    font-size: 0.87rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+  }
+  #request-list :global(.card-actions),
+  #rule-list :global(.card-actions) {
+    margin-top: 0.75rem;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    align-items: center;
+  }
+  #request-list :global(.decision-box) {
+    margin-top: 0.75rem;
+    padding: 0.75rem 0.9rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--bg);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+    align-items: end;
+    max-width: 44rem;
+  }
+  #request-list :global(.decision-box .field) {
+    flex: 1 1 18rem;
+    margin: 0;
+  }
+  #request-list :global(.decision-box .status) {
+    flex-basis: 100%;
+    margin: 0;
+  }
+</style>
+
+<script>
+  import {
+    ApiError,
+    approveAttesteringRequest,
+    createAttesteringRule,
+    deleteAttesteringRule,
+    listAttesteringRequests,
+    listAttesteringRules,
+    listDimensions,
+    listMembers,
+    listParties,
+    listSupplierInvoices,
+    listTravelClaims,
+    rejectAttesteringRequest,
+    submitAttesteringRequest,
+    updateAttesteringRule,
+    withdrawAttesteringRequest,
+    type AttesteringDocumentKind,
+    type AttesteringRequest,
+    type AttesteringRequestStatus,
+    type AttesteringRequiredRole,
+    type AttesteringRule,
+    type AttesteringRuleDocumentKind,
+    type Company,
+    type Dimension,
+    type Member,
+    type Party,
+    type SupplierInvoice,
+    type TravelClaim,
+  } from '../lib/api';
+  import {
+    attesteringDocumentKindLabel,
+    attesteringProgressLabel,
+    attesteringRoleLabel,
+    attesteringStatusLabel,
+    attesteringStatusTone,
+    canSubmitDocumentForApproval,
+    latestRequestByDocument,
+    parseOptionalAmountInput,
+    summarizeApprovalCounts,
+    summarizeRuleConditions,
+  } from '../lib/attestering';
+  import { currentCompany, loadCompanies } from '../lib/company';
+  import { clearStatus, el, setStatus, show } from '../lib/dom';
+  import { isoDate, kroner, orgnummer } from '../lib/format';
+  import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
+
+  const pageStatus = el<HTMLParagraphElement>('#page-status');
+  const queueStatus = el<HTMLParagraphElement>('#queue-status');
+  const submitStatus = el<HTMLParagraphElement>('#submit-status');
+  const ruleFormStatus = el<HTMLParagraphElement>('#rule-form-status');
+  const ruleListStatus = el<HTMLParagraphElement>('#rule-list-status');
+
+  const tabBtnQueue = el<HTMLButtonElement>('#tab-btn-queue');
+  const tabBtnRules = el<HTMLButtonElement>('#tab-btn-rules');
+  const panelQueue = el<HTMLElement>('#panel-queue');
+  const panelRules = el<HTMLElement>('#panel-rules');
+  const mineOnlyToggle = el<HTMLInputElement>('#mine-only-toggle');
+
+  let selskap: Company;
+  let activeTab: 'queue' | 'rules' = 'queue';
+  let statusFilter: AttesteringRequestStatus | 'alle' = 'venter';
+  let allRequests: AttesteringRequest[] = [];
+  let visibleRequests: AttesteringRequest[] = [];
+  let rules: AttesteringRule[] = [];
+  let suppliers: Party[] = [];
+  let dimensions: Dimension[] = [];
+  let members: Member[] = [];
+  let openInvoices: SupplierInvoice[] = [];
+  let openClaims: TravelClaim[] = [];
+  let editingRuleId: number | null = null;
+
+  const mayWrite = (): boolean => canInCompany(selskap, 'ledger:write');
+  const mayManage = (): boolean => canInCompany(selskap, 'organization:manage');
+
+  function node<K extends keyof HTMLElementTagNameMap>(
+    tag: K,
+    text?: string,
+    className?: string,
+  ): HTMLElementTagNameMap[K] {
+    const created = document.createElement(tag);
+    if (text !== undefined) created.textContent = text;
+    if (className !== undefined) created.className = className;
+    return created;
+  }
+
+  function formatTimestamp(iso: string): string {
+    const parsed = new Date(iso);
+    if (Number.isNaN(parsed.getTime())) return iso;
+    return new Intl.DateTimeFormat('nb-NO', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    }).format(parsed);
+  }
+
+  function switchTab(tab: 'queue' | 'rules'): void {
+    activeTab = tab === 'rules' && mayManage() ? 'rules' : 'queue';
+    const isQueue = activeTab === 'queue';
+    show(panelQueue, isQueue);
+    show(panelRules, !isQueue);
+    tabBtnQueue.classList.toggle('btn-primary', isQueue);
+    tabBtnQueue.classList.toggle('btn-ghost', !isQueue);
+    tabBtnQueue.setAttribute('aria-selected', String(isQueue));
+    tabBtnRules.classList.toggle('btn-primary', !isQueue);
+    tabBtnRules.classList.toggle('btn-ghost', isQueue);
+    tabBtnRules.setAttribute('aria-selected', String(!isQueue));
+  }
+
+  function updateStatusFilterButtons(): void {
+    for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-status-filter]')) {
+      const active = btn.dataset.statusFilter === statusFilter;
+      btn.classList.toggle('btn-primary', active);
+      btn.classList.toggle('btn-ghost', !active);
+    }
+  }
+
+  function populateSubmitDocuments(): void {
+    const kind = el<HTMLSelectElement>('#submit-doc-kind').value as AttesteringDocumentKind;
+    const docSelect = el<HTMLSelectElement>('#submit-doc-id');
+    docSelect.replaceChildren();
+
+    const byDoc = latestRequestByDocument(allRequests, kind);
+    let count = 0;
+
+    if (kind === 'leverandorfaktura') {
+      const eligible = openInvoices.filter((inv) =>
+        canSubmitDocumentForApproval(byDoc.get(inv.id)),
+      );
+      for (const inv of eligible) {
+        const label =
+          `${inv.supplier_name} · nr. ${inv.invoice_number} · ` +
+          `${kroner(inv.gross_amount)} (forfall ${isoDate(inv.due_date)})`;
+        const opt = node('option', label);
+        opt.value = String(inv.id);
+        docSelect.append(opt);
+        count += 1;
+      }
+    } else {
+      const eligible = openClaims.filter(
+        (claim) =>
+          claim.status !== 'reversert' && canSubmitDocumentForApproval(byDoc.get(claim.id)),
+      );
+      for (const claim of eligible) {
+        const label =
+          `#${claim.claim_number} ${claim.title} (${claim.claimant_name}) · ` +
+          `${kroner(claim.total_amount)}`;
+        const opt = node('option', label);
+        opt.value = String(claim.id);
+        docSelect.append(opt);
+        count += 1;
+      }
+    }
+
+    if (count === 0) {
+      const emptyOpt = node(
+        'option',
+        kind === 'leverandorfaktura'
+          ? 'Ingen ubetalte leverandørfakturaer som mangler attestering'
+          : 'Ingen reiseregninger eller utlegg som mangler attestering',
+      );
+      emptyOpt.value = '';
+      docSelect.append(emptyOpt);
+    }
+  }
+
+  function populateRuleFormSelects(): void {
+    const partySelect = el<HTMLSelectElement>('#rule-party');
+    const prevParty = partySelect.value;
+    partySelect.replaceChildren();
+    const anyParty = node('option', 'Alle leverandører');
+    anyParty.value = '';
+    partySelect.append(anyParty);
+    for (const party of suppliers) {
+      const opt = node('option', party.name);
+      opt.value = String(party.id);
+      partySelect.append(opt);
+    }
+    if (prevParty) partySelect.value = prevParty;
+
+    const dimSelect = el<HTMLSelectElement>('#rule-dimension');
+    const prevDim = dimSelect.value;
+    dimSelect.replaceChildren();
+    const anyDim = node('option', 'Alle avdelinger og prosjekter');
+    anyDim.value = '';
+    dimSelect.append(anyDim);
+    for (const dim of dimensions) {
+      if (!dim.is_active) continue;
+      for (const val of dim.values) {
+        if (!val.is_active) continue;
+        const opt = node('option', `${dim.description}: ${val.description} (${val.value})`);
+        opt.value = String(val.id);
+        dimSelect.append(opt);
+      }
+    }
+    if (prevDim) dimSelect.value = prevDim;
+
+    const approverSelect = el<HTMLSelectElement>('#rule-approver');
+    const prevApprover = approverSelect.value;
+    approverSelect.replaceChildren();
+    const anyApprover = node('option', 'Ingen bestemt (styres av påkrevd rolle)');
+    anyApprover.value = '';
+    approverSelect.append(anyApprover);
+    for (const member of members) {
+      if (member.role === 'viewer' || member.role === 'revisor') continue;
+      const opt = node('option', `${member.full_name} (${member.email})`);
+      opt.value = String(member.user_id);
+      approverSelect.append(opt);
+    }
+    if (prevApprover) approverSelect.value = prevApprover;
+  }
+
+  function renderRequestCard(req: AttesteringRequest): HTMLElement {
+    const card = node('article', undefined, 'req-card');
+
+    const top = node('div', undefined, 'req-top');
+    const left = node('div');
+    const titleRow = node('div', undefined, 'title-row');
+
+    const targetLabel =
+      req.document_kind === 'leverandorfaktura'
+        ? `${req.target.counterparty_name ?? 'Leverandør'} · nr. ${req.target.document_number ?? req.document_id}`
+        : `${req.target.document_number ?? `#${req.document_id}`} ${req.target.title}`;
+    titleRow.append(node('span', targetLabel, 'card-heading'));
+
+    const statusBadge = node('span', attesteringStatusLabel(req.status), 'badge');
+    statusBadge.dataset.tone = attesteringStatusTone(req.status);
+    titleRow.append(statusBadge);
+
+    const kindBadge = node('span', attesteringDocumentKindLabel(req.document_kind), 'badge');
+    kindBadge.dataset.tone = 'muted';
+    titleRow.append(kindBadge);
+
+    const progressBadge = node('span', attesteringProgressLabel(req), 'badge');
+    progressBadge.dataset.tone = req.status === 'godkjent' ? 'ok' : 'muted';
+    titleRow.append(progressBadge);
+
+    if (req.block_payment_until_approved && req.status !== 'godkjent') {
+      const blockBadge = node('span', 'Blokkerer betaling', 'badge');
+      blockBadge.dataset.tone = 'danger';
+      titleRow.append(blockBadge);
+    }
+
+    const metaParts: string[] = [];
+    if (req.document_kind === 'leverandorfaktura' && req.target.due_date) {
+      metaParts.push(`Forfall ${isoDate(req.target.due_date)}`);
+    } else if (req.document_kind === 'reise' && req.target.counterparty_name) {
+      metaParts.push(`Innsender ${req.target.counterparty_name}`);
+    }
+    if (req.matched_rule_name) {
+      metaParts.push(`Regel: ${req.matched_rule_name}`);
+    } else {
+      metaParts.push('Direkte forespørsel (ingen regel)');
+    }
+    if (req.approver_name) {
+      metaParts.push(`Godkjenner: ${req.approver_name}`);
+    } else {
+      metaParts.push(`Krav: ${attesteringRoleLabel(req.required_role)}`);
+    }
+    metaParts.push(
+      `Sendt ${formatTimestamp(req.requested_at)}` +
+        (req.requested_by_name ? ` av ${req.requested_by_name}` : ''),
+    );
+
+    left.append(titleRow, node('p', metaParts.join(' · '), 'meta-line'));
+    const right = node('div', kroner(req.amount), 'req-amount');
+    top.append(left, right);
+    card.append(top);
+
+    if (req.note) {
+      card.append(node('p', `Merknad: ${req.note}`, 'req-note'));
+    }
+
+    if (req.steps.length > 0) {
+      const stepList = node('ul', undefined, 'step-list');
+      for (const step of req.steps) {
+        const actionWord = step.action === 'godkjent' ? 'Godkjent' : 'Avvist';
+        const who = step.actor_name ?? 'ukjent';
+        const commentPart = step.comment ? `: «${step.comment}»` : '';
+        stepList.append(
+          node(
+            'li',
+            `Trinn ${step.step_no}: ${actionWord} av ${who} (${formatTimestamp(step.acted_at)})${commentPart}`,
+          ),
+        );
+      }
+      card.append(stepList);
+    }
+
+    if (req.can_approve || req.can_reject || req.can_withdraw) {
+      const actions = node('div', undefined, 'card-actions');
+      let approveBox: HTMLFormElement | null = null;
+      let rejectBox: HTMLFormElement | null = null;
+
+      if (req.can_approve) {
+        const approveToggle = node('button', 'Godkjenn', 'btn btn-primary btn-small');
+        approveToggle.type = 'button';
+
+        approveBox = node('form', undefined, 'decision-box');
+        approveBox.noValidate = true;
+        approveBox.hidden = true;
+
+        const commentField = node('label', undefined, 'field');
+        const commentInput = node('input');
+        commentInput.type = 'text';
+        commentInput.maxLength = 2000;
+        commentInput.placeholder = 'Valgfri kommentar til godkjenningen';
+        commentField.append(node('span', 'Kommentar (valgfritt)'), commentInput);
+
+        const confirmBtn = node('button', 'Bekreft godkjenning', 'btn btn-primary btn-small');
+        confirmBtn.type = 'submit';
+        const cancelBtn = node('button', 'Avbryt', 'btn btn-ghost btn-small');
+        cancelBtn.type = 'button';
+        const boxStatus = node('p', undefined, 'status');
+        boxStatus.hidden = true;
+
+        approveBox.append(commentField, confirmBtn, cancelBtn, boxStatus);
+
+        approveToggle.addEventListener('click', () => {
+          if (rejectBox !== null) show(rejectBox, false);
+          if (approveBox !== null) show(approveBox, approveBox.hidden);
+        });
+        cancelBtn.addEventListener('click', () => {
+          if (approveBox !== null) show(approveBox, false);
+        });
+        approveBox.addEventListener('submit', (event) => {
+          event.preventDefault();
+          confirmBtn.disabled = true;
+          clearStatus(boxStatus);
+          void approveAttesteringRequest(selskap.id, req.id, commentInput.value.trim() || null)
+            .then(async () => {
+              setStatus(queueStatus, 'Godkjenningen er registrert.', 'ok');
+              await refreshQueue();
+            })
+            .catch((error: unknown) => {
+              confirmBtn.disabled = false;
+              setStatus(
+                boxStatus,
+                error instanceof ApiError ? error.message : 'Vi fikk ikke registrert godkjenningen.',
+              );
+            });
+        });
+        actions.append(approveToggle);
+      }
+
+      if (req.can_reject) {
+        const rejectToggle = node('button', 'Avvis', 'btn btn-ghost btn-small');
+        rejectToggle.type = 'button';
+
+        rejectBox = node('form', undefined, 'decision-box');
+        rejectBox.noValidate = true;
+        rejectBox.hidden = true;
+
+        const reasonField = node('label', undefined, 'field');
+        const reasonInput = node('input');
+        reasonInput.type = 'text';
+        reasonInput.maxLength = 2000;
+        reasonInput.required = true;
+        reasonInput.placeholder = 'Skriv hvorfor dokumentet avvises';
+        reasonField.append(node('span', 'Begrunnelse (påkrevd)'), reasonInput);
+
+        const confirmReject = node('button', 'Bekreft avvisning', 'btn btn-primary btn-small');
+        confirmReject.type = 'submit';
+        const cancelReject = node('button', 'Avbryt', 'btn btn-ghost btn-small');
+        cancelReject.type = 'button';
+        const boxStatus = node('p', undefined, 'status');
+        boxStatus.hidden = true;
+
+        rejectBox.append(reasonField, confirmReject, cancelReject, boxStatus);
+
+        rejectToggle.addEventListener('click', () => {
+          if (approveBox !== null) show(approveBox, false);
+          if (rejectBox !== null) show(rejectBox, rejectBox.hidden);
+        });
+        cancelReject.addEventListener('click', () => {
+          if (rejectBox !== null) show(rejectBox, false);
+        });
+        rejectBox.addEventListener('submit', (event) => {
+          event.preventDefault();
+          const reason = reasonInput.value.trim();
+          if (!reason) {
+            setStatus(boxStatus, 'Du må skrive en begrunnelse når du avviser en attestering.');
+            return;
+          }
+          confirmReject.disabled = true;
+          clearStatus(boxStatus);
+          void rejectAttesteringRequest(selskap.id, req.id, reason)
+            .then(async () => {
+              setStatus(queueStatus, 'Forespørselen er avvist.', 'ok');
+              await refreshQueue();
+            })
+            .catch((error: unknown) => {
+              confirmReject.disabled = false;
+              setStatus(
+                boxStatus,
+                error instanceof ApiError ? error.message : 'Vi fikk ikke avvist forespørselen.',
+              );
+            });
+        });
+        actions.append(rejectToggle);
+      }
+
+      if (req.can_withdraw) {
+        const withdrawBtn = node('button', 'Trekk tilbake', 'btn btn-ghost btn-small');
+        withdrawBtn.type = 'button';
+        withdrawBtn.addEventListener('click', () => {
+          if (!window.confirm('Trekke tilbake denne attesteringsforespørselen?')) return;
+          withdrawBtn.disabled = true;
+          clearStatus(queueStatus);
+          void withdrawAttesteringRequest(selskap.id, req.id)
+            .then(async () => {
+              setStatus(queueStatus, 'Attesteringsforespørselen er trukket tilbake.', 'ok');
+              await refreshQueue();
+            })
+            .catch((error: unknown) => {
+              withdrawBtn.disabled = false;
+              setStatus(
+                queueStatus,
+                error instanceof ApiError
+                  ? error.message
+                  : 'Vi fikk ikke trukket tilbake forespørselen.',
+              );
+            });
+        });
+        actions.append(withdrawBtn);
+      }
+
+      card.append(actions);
+      if (approveBox !== null) card.append(approveBox);
+      if (rejectBox !== null) card.append(rejectBox);
+    }
+
+    return card;
+  }
+
+  function resetRuleForm(): void {
+    editingRuleId = null;
+    el<HTMLFormElement>('#rule-form').reset();
+    el<HTMLInputElement>('#rule-priority').value = '100';
+    el<HTMLSelectElement>('#rule-doc-kind').value = 'alle';
+    el<HTMLSelectElement>('#rule-role').value = 'admin';
+    el<HTMLInputElement>('#rule-active').checked = true;
+    el('#rule-form-title').textContent = 'Ny attesteringsregel';
+    el('#rule-submit-btn').textContent = 'Lagre regel';
+    show(el('#cancel-edit-rule'), false);
+    clearStatus(ruleFormStatus);
+  }
+
+  function loadRuleIntoForm(rule: AttesteringRule): void {
+    editingRuleId = rule.id;
+    el<HTMLInputElement>('#rule-name').value = rule.name;
+    el<HTMLInputElement>('#rule-priority').value = String(rule.priority);
+    el<HTMLSelectElement>('#rule-doc-kind').value = rule.document_kind;
+    el<HTMLInputElement>('#rule-min-amount').value =
+      rule.min_amount !== null ? rule.min_amount.replace('.', ',') : '';
+    el<HTMLInputElement>('#rule-max-amount').value =
+      rule.max_amount !== null ? rule.max_amount.replace('.', ',') : '';
+    el<HTMLSelectElement>('#rule-party').value =
+      rule.party_id !== null ? String(rule.party_id) : '';
+    el<HTMLSelectElement>('#rule-dimension').value =
+      rule.dimension_value_id !== null ? String(rule.dimension_value_id) : '';
+    el<HTMLSelectElement>('#rule-role').value = rule.required_role;
+    el<HTMLSelectElement>('#rule-approver').value =
+      rule.approver_user_id !== null ? String(rule.approver_user_id) : '';
+    el<HTMLInputElement>('#rule-two-approvers').checked = rule.require_two_approvers;
+    el<HTMLInputElement>('#rule-block-payment').checked = rule.block_payment_until_approved;
+    el<HTMLInputElement>('#rule-active').checked = rule.active;
+    el('#rule-form-title').textContent = `Rediger regel: ${rule.name}`;
+    el('#rule-submit-btn').textContent = 'Oppdater regel';
+    show(el('#cancel-edit-rule'), true);
+    clearStatus(ruleFormStatus);
+    el('#rule-name').focus();
+  }
+
+  function renderRuleCard(rule: AttesteringRule): HTMLElement {
+    const card = node('article', undefined, 'rule-card');
+    const top = node('div', undefined, 'rule-top');
+    const left = node('div');
+    const titleRow = node('div', undefined, 'title-row');
+
+    titleRow.append(node('span', rule.name, 'card-heading'));
+
+    const prioBadge = node('span', `Prioritet ${rule.priority}`, 'badge');
+    prioBadge.dataset.tone = 'muted';
+    titleRow.append(prioBadge);
+
+    if (!rule.active) {
+      const inactiveBadge = node('span', 'Inaktiv', 'badge');
+      inactiveBadge.dataset.tone = 'muted';
+      titleRow.append(inactiveBadge);
+    }
+    if (rule.require_two_approvers) {
+      const twoBadge = node('span', 'To-trinns', 'badge');
+      twoBadge.dataset.tone = 'warn';
+      titleRow.append(twoBadge);
+    }
+    if (rule.block_payment_until_approved) {
+      const blockBadge = node('span', 'Blokkerer betaling', 'badge');
+      blockBadge.dataset.tone = 'danger';
+      titleRow.append(blockBadge);
+    }
+
+    const condLine = summarizeRuleConditions(rule).join(' · ');
+    const approverLine = rule.approver_name
+      ? `Bestemt godkjenner: ${rule.approver_name} (rollekrav: ${attesteringRoleLabel(rule.required_role)})`
+      : `Godkjennes av: ${attesteringRoleLabel(rule.required_role)}`;
+
+    left.append(
+      titleRow,
+      node('p', condLine, 'meta-line'),
+      node('p', approverLine, 'meta-line'),
+    );
+    top.append(left);
+    card.append(top);
+
+    const actions = node('div', undefined, 'card-actions');
+    const editBtn = node('button', 'Rediger', 'btn btn-ghost btn-small');
+    editBtn.type = 'button';
+    editBtn.addEventListener('click', () => loadRuleIntoForm(rule));
+
+    const toggleBtn = node(
+      'button',
+      rule.active ? 'Deaktiver' : 'Aktiver',
+      'btn btn-ghost btn-small',
+    );
+    toggleBtn.type = 'button';
+    toggleBtn.addEventListener('click', () => {
+      toggleBtn.disabled = true;
+      clearStatus(ruleListStatus);
+      void updateAttesteringRule(selskap.id, rule.id, { active: !rule.active })
+        .then(async () => {
+          await refreshRules();
+        })
+        .catch((error: unknown) => {
+          toggleBtn.disabled = false;
+          setStatus(
+            ruleListStatus,
+            error instanceof ApiError ? error.message : 'Vi fikk ikke oppdatert regelen.',
+          );
+        });
+    });
+
+    const delBtn = node('button', 'Slett', 'btn btn-ghost btn-small');
+    delBtn.type = 'button';
+    delBtn.addEventListener('click', () => {
+      if (!window.confirm(`Slette attesteringsregelen «${rule.name}»?`)) return;
+      delBtn.disabled = true;
+      clearStatus(ruleListStatus);
+      void deleteAttesteringRule(selskap.id, rule.id)
+        .then(async () => {
+          if (editingRuleId === rule.id) resetRuleForm();
+          await refreshRules();
+        })
+        .catch((error: unknown) => {
+          delBtn.disabled = false;
+          setStatus(
+            ruleListStatus,
+            error instanceof ApiError ? error.message : 'Vi fikk ikke slettet regelen.',
+          );
+        });
+    });
+
+    actions.append(editBtn, toggleBtn, delBtn);
+    card.append(actions);
+    return card;
+  }
+
+  async function refreshQueue(): Promise<void> {
+    try {
+      const [all, filtered] = await Promise.all([
+        listAttesteringRequests(selskap.id),
+        listAttesteringRequests(selskap.id, {
+          status: statusFilter === 'alle' ? null : statusFilter,
+          mine_only: mineOnlyToggle.checked,
+        }),
+      ]);
+      allRequests = all;
+      visibleRequests = filtered;
+
+      const summary = summarizeApprovalCounts(allRequests);
+      el('#count-venter').textContent = String(summary.venter);
+      el('#count-delvis').textContent = String(summary.delvis_godkjent);
+      el('#count-godkjent').textContent = String(summary.godkjent);
+      el('#count-avvist').textContent = String(summary.avvist);
+      el('#count-actionable').textContent =
+        `${summary.actionable} ${summary.actionable === 1 ? 'klar' : 'klare'} for deg`;
+
+      const host = el('#request-list');
+      host.replaceChildren(...visibleRequests.map(renderRequestCard));
+      show(el('#queue-empty'), visibleRequests.length === 0);
+      populateSubmitDocuments();
+    } catch (error: unknown) {
+      setStatus(
+        queueStatus,
+        error instanceof ApiError
+          ? error.message
+          : 'Vi fikk ikke hentet attesteringsforespørslene.',
+      );
+    }
+  }
+
+  async function refreshRules(): Promise<void> {
+    if (!mayManage()) return;
+    try {
+      rules = await listAttesteringRules(selskap.id);
+      const host = el('#rule-list');
+      host.replaceChildren(...rules.map(renderRuleCard));
+      show(el('#rule-empty'), rules.length === 0);
+    } catch (error: unknown) {
+      setStatus(
+        ruleListStatus,
+        error instanceof ApiError ? error.message : 'Vi fikk ikke hentet attesteringsreglene.',
+      );
+    }
+  }
+
+  function wireControls(): void {
+    tabBtnQueue.addEventListener('click', () => switchTab('queue'));
+    tabBtnRules.addEventListener('click', () => switchTab('rules'));
+
+    const drawer = el('#submit-drawer');
+    el<HTMLButtonElement>('#open-submit-drawer').addEventListener('click', () => {
+      show(drawer, drawer.hidden);
+      if (!drawer.hidden) {
+        clearStatus(submitStatus);
+        populateSubmitDocuments();
+      }
+    });
+    el<HTMLButtonElement>('#close-submit-drawer').addEventListener('click', () => {
+      show(drawer, false);
+    });
+    el<HTMLSelectElement>('#submit-doc-kind').addEventListener('change', populateSubmitDocuments);
+
+    const submitForm = el<HTMLFormElement>('#submit-request-form');
+    const submitBtn = el<HTMLButtonElement>('#submit-request-btn');
+    submitForm.addEventListener('submit', (event) => {
+      event.preventDefault();
+      clearStatus(submitStatus);
+      const docKind = el<HTMLSelectElement>('#submit-doc-kind').value as AttesteringDocumentKind;
+      const docIdRaw = el<HTMLSelectElement>('#submit-doc-id').value;
+      const note = el<HTMLInputElement>('#submit-note').value.trim() || null;
+      if (!docIdRaw) {
+        setStatus(submitStatus, 'Velg et dokument å sende til attestering.');
+        return;
+      }
+      submitBtn.disabled = true;
+      void submitAttesteringRequest(selskap.id, {
+        document_kind: docKind,
+        document_id: Number(docIdRaw),
+        note,
+      })
+        .then(async () => {
+          el<HTMLInputElement>('#submit-note').value = '';
+          show(drawer, false);
+          statusFilter = 'venter';
+          updateStatusFilterButtons();
+          setStatus(queueStatus, 'Dokumentet er sendt til attestering.', 'ok');
+          await refreshQueue();
+        })
+        .catch((error: unknown) => {
+          setStatus(
+            submitStatus,
+            error instanceof ApiError
+              ? error.message
+              : 'Vi fikk ikke sendt dokumentet til attestering.',
+          );
+        })
+        .finally(() => {
+          submitBtn.disabled = false;
+        });
+    });
+
+    for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-status-filter]')) {
+      btn.addEventListener('click', () => {
+        statusFilter = (btn.dataset.statusFilter as AttesteringRequestStatus | 'alle') || 'venter';
+        updateStatusFilterButtons();
+        clearStatus(queueStatus);
+        void refreshQueue();
+      });
+    }
+
+    mineOnlyToggle.addEventListener('change', () => {
+      clearStatus(queueStatus);
+      void refreshQueue();
+    });
+
+    el<HTMLButtonElement>('#cancel-edit-rule').addEventListener('click', resetRuleForm);
+
+    const ruleForm = el<HTMLFormElement>('#rule-form');
+    const ruleSubmitBtn = el<HTMLButtonElement>('#rule-submit-btn');
+    ruleForm.addEventListener('submit', (event) => {
+      event.preventDefault();
+      clearStatus(ruleFormStatus);
+
+      const name = el<HTMLInputElement>('#rule-name').value.trim();
+      if (!name) {
+        setStatus(ruleFormStatus, 'Skriv inn et navn på regelen.');
+        return;
+      }
+      const priorityRaw = Number(el<HTMLInputElement>('#rule-priority').value);
+      if (!Number.isInteger(priorityRaw) || priorityRaw < 0) {
+        setStatus(ruleFormStatus, 'Prioritet må være et heltall fra 0 og oppover.');
+        return;
+      }
+
+      const parsedMin = parseOptionalAmountInput(el<HTMLInputElement>('#rule-min-amount').value);
+      if (parsedMin.error !== null) {
+        setStatus(ruleFormStatus, parsedMin.error);
+        return;
+      }
+      const parsedMax = parseOptionalAmountInput(el<HTMLInputElement>('#rule-max-amount').value);
+      if (parsedMax.error !== null) {
+        setStatus(ruleFormStatus, parsedMax.error);
+        return;
+      }
+
+      const partyVal = el<HTMLSelectElement>('#rule-party').value;
+      const dimVal = el<HTMLSelectElement>('#rule-dimension').value;
+      const approverVal = el<HTMLSelectElement>('#rule-approver').value;
+
+      const payload = {
+        name,
+        priority: priorityRaw,
+        active: el<HTMLInputElement>('#rule-active').checked,
+        document_kind: el<HTMLSelectElement>('#rule-doc-kind').value as AttesteringRuleDocumentKind,
+        min_amount: parsedMin.value,
+        max_amount: parsedMax.value,
+        party_id: partyVal ? Number(partyVal) : null,
+        dimension_value_id: dimVal ? Number(dimVal) : null,
+        required_role: el<HTMLSelectElement>('#rule-role').value as AttesteringRequiredRole,
+        approver_user_id: approverVal ? Number(approverVal) : null,
+        require_two_approvers: el<HTMLInputElement>('#rule-two-approvers').checked,
+        block_payment_until_approved: el<HTMLInputElement>('#rule-block-payment').checked,
+      };
+
+      ruleSubmitBtn.disabled = true;
+      const savePromise =
+        editingRuleId !== null
+          ? updateAttesteringRule(selskap.id, editingRuleId, payload)
+          : createAttesteringRule(selskap.id, payload);
+
+      void savePromise
+        .then(async () => {
+          const wasEdit = editingRuleId !== null;
+          resetRuleForm();
+          setStatus(
+            ruleFormStatus,
+            wasEdit ? 'Attesteringsregelen er oppdatert.' : 'Attesteringsregelen er opprettet.',
+            'ok',
+          );
+          await refreshRules();
+        })
+        .catch((error: unknown) => {
+          setStatus(
+            ruleFormStatus,
+            error instanceof ApiError ? error.message : 'Vi fikk ikke lagret attesteringsregelen.',
+          );
+        })
+        .finally(() => {
+          ruleSubmitBtn.disabled = false;
+        });
+    });
+  }
+
+  async function init(): Promise<void> {
+    const session = await loadSession();
+    if (session === null) {
+      redirectToLogin();
+      return;
+    }
+    try {
+      const companies = await loadCompanies();
+      if (companies.length === 0) {
+        window.location.href = '/nytt-selskap/';
+        return;
+      }
+      const current = currentCompany(companies);
+      if (current === undefined) return;
+      selskap = current;
+      for (const slot of document.querySelectorAll('[data-session-company]')) {
+        slot.textContent = selskap.name;
+      }
+      el('#orgnr').textContent = `${selskap.name} · Org.nr. ${orgnummer(selskap.orgnr)}`;
+
+      show(el('#readonly-note'), !mayWrite());
+      show(el('#open-submit-drawer'), mayWrite());
+      show(tabBtnRules, mayManage());
+
+      const [invData, claimData, allParties, dims, companyMembers] = await Promise.all([
+        listSupplierInvoices(selskap.id, 'ubetalt'),
+        listTravelClaims(selskap.id),
+        mayManage() ? listParties(selskap.id) : Promise.resolve<Party[]>([]),
+        mayManage() ? listDimensions(selskap.id) : Promise.resolve<Dimension[]>([]),
+        mayManage() ? listMembers(selskap.id) : Promise.resolve<Member[]>([]),
+      ]);
+      openInvoices = invData.items;
+      openClaims = claimData.claims;
+      suppliers = allParties
+        .filter((p) => p.party_type === 'leverandor')
+        .sort((a, b) => a.name.localeCompare(b.name, 'nb'));
+      dimensions = dims;
+      members = companyMembers;
+
+      if (mayManage()) {
+        populateRuleFormSelects();
+      }
+
+      wireControls();
+      updateStatusFilterButtons();
+      switchTab('queue');
+      await Promise.all([refreshQueue(), refreshRules()]);
+      show(el('#attestering-content'), true);
+    } catch (error: unknown) {
+      setStatus(
+        pageStatus,
+        error instanceof ApiError ? error.message : 'Vi fikk ikke lastet siden.',
+      );
+    } finally {
+      show(el('#loading'), false);
+    }
+  }
+
+  void init();
+</script>
