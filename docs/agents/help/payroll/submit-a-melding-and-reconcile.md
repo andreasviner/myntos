@@ -40,7 +40,9 @@ reports against accounts `5000`, `2600`, and `2770` down to 1 øre.
    «Lønn» (`https://myntos.no/amelding/`).
 2. Under «Forhåndsvis og send a-melding», pick «År» and «Måned» and click
    «Forhåndsvis periode». Verify there are no red errors and check the
-   recipients, negative `Forskuddstrekk`, and AGA totals.
+   recipients (including hourly/overtime/variable lines and any travel
+   allowances included in posted payroll runs), negative `Forskuddstrekk`, and
+   AGA totals (including any NAV refund AGA reduction booked in the month).
 3. Click «Send a-melding til Skatteetaten» to submit directly (or click «Last
    ned A02 XML» to inspect or upload manually).
 4. Under «Innsendte a-meldinger og betalingsinformasjon (A03)», click «Oppdater

@@ -5288,6 +5288,119 @@ export const reverseSupplierInvoice = (
     { method: 'POST' },
   );
 
+export type SupplierPrepaymentStatus = 'apen' | 'delvis_avregnet' | 'avregnet' | 'reversert';
+
+export interface SupplierPrepaymentApplication {
+  id: number;
+  prepayment_id: number;
+  supplier_invoice_id: number;
+  supplier_invoice_number: string;
+  applied_amount: string;
+  applied_date: string;
+  voucher_id: number;
+  voucher_no: string;
+  reversed_by_voucher_id: number | null;
+  reversed_by_voucher_no: string | null;
+  created_at: string;
+}
+
+export interface SupplierPrepayment {
+  id: number;
+  company_id: number;
+  party_id: number;
+  supplier_name: string;
+  supplier_orgnr: string | null;
+  prepayment_account_code: string;
+  payment_account_code: string;
+  payment_date: string;
+  amount: string;
+  applied_amount: string;
+  remaining_amount: string;
+  status: SupplierPrepaymentStatus;
+  description: string;
+  reference: string | null;
+  voucher_id: number;
+  voucher_no: string;
+  reversed_by_voucher_id: number | null;
+  reversed_by_voucher_no: string | null;
+  created_by_id: number | null;
+  created_by_name: string | null;
+  created_at: string;
+  applications: SupplierPrepaymentApplication[];
+}
+
+export interface SupplierPrepaymentList {
+  open_total: string;
+  open_count: number;
+  items: SupplierPrepayment[];
+}
+
+export interface CreateSupplierPrepaymentPayload {
+  party_id: number;
+  payment_date: string;
+  amount: string;
+  prepayment_account_code?: '1480' | '1570';
+  payment_account_code?: string;
+  description?: string | null;
+  reference?: string | null;
+}
+
+export const listSupplierPrepayments = (
+  companyId: number,
+  partyId?: number | null,
+): Promise<SupplierPrepaymentList> => {
+  const params = new URLSearchParams();
+  if (partyId != null) params.set('party_id', String(partyId));
+  const query = params.toString();
+  return request<SupplierPrepaymentList>(
+    `/api/v1/companies/${companyId}/leverandorfaktura/forskudd${query ? `?${query}` : ''}`,
+  );
+};
+
+export const createSupplierPrepayment = (
+  companyId: number,
+  payload: CreateSupplierPrepaymentPayload,
+): Promise<SupplierPrepayment> =>
+  json<SupplierPrepayment>(
+    `/api/v1/companies/${companyId}/leverandorfaktura/forskudd`,
+    'POST',
+    payload,
+  );
+
+export const applySupplierPrepayment = (
+  companyId: number,
+  prepaymentId: number,
+  payload: { supplier_invoice_id: number; amount: string; applied_date: string },
+): Promise<SupplierPrepayment> =>
+  json<SupplierPrepayment>(
+    `/api/v1/companies/${companyId}/leverandorfaktura/forskudd/${prepaymentId}/avregn`,
+    'POST',
+    payload,
+  );
+
+export const reverseSupplierPrepaymentApplication = (
+  companyId: number,
+  prepaymentId: number,
+  applicationId: number,
+  reason: string,
+): Promise<SupplierPrepayment> =>
+  json<SupplierPrepayment>(
+    `/api/v1/companies/${companyId}/leverandorfaktura/forskudd/${prepaymentId}/avregninger/${applicationId}/reverser`,
+    'POST',
+    { reason },
+  );
+
+export const reverseSupplierPrepayment = (
+  companyId: number,
+  prepaymentId: number,
+  reason: string,
+): Promise<SupplierPrepayment> =>
+  json<SupplierPrepayment>(
+    `/api/v1/companies/${companyId}/leverandorfaktura/forskudd/${prepaymentId}/reverser`,
+    'POST',
+    { reason },
+  );
+
 // --- Inngående balanse og årsavslutning --------------------------------------------
 //
 // Both are review-then-post. The review comes from the backend (`.../kontroll`,
@@ -9914,6 +10027,7 @@ export interface TravelClaimItemPayload {
 export interface CreateTravelClaimPayload {
   claim_type: TravelClaimType;
   claimant_name: string;
+  employee_id?: number | null;
   title: string;
   purpose?: string | null;
   departure_at?: string | null;
@@ -9925,6 +10039,8 @@ export interface CreateTravelClaimPayload {
 
 export interface UpdateTravelClaimPayload {
   claimant_name?: string | null;
+  employee_id?: number | null;
+  clear_employee_id?: boolean;
   title?: string | null;
   purpose?: string | null;
   departure_at?: string | null;
@@ -9973,6 +10089,8 @@ export interface TravelClaim {
   claim_type: TravelClaimType;
   status: TravelClaimStatus;
   journal: string;
+  employee_id: number | null;
+  payroll_run_id: number | null;
   claimant_name: string;
   title: string;
   purpose: string | null;
@@ -10618,6 +10736,70 @@ export interface PayrollLineOverridePayload {
   holiday_pay_payout?: string | null;
 }
 
+export type PayrollVariableKind =
+  | 'timelonn'
+  | 'overtid'
+  | 'bonus'
+  | 'provisjon'
+  | 'tillegg'
+  | 'trekk';
+
+export interface PayrollVariableLinePayload {
+  employee_id: number;
+  kind: PayrollVariableKind;
+  description?: string;
+  hours?: string | null;
+  rate?: string | null;
+  amount?: string | null;
+  feriepenger_eligible?: boolean | null;
+  is_net_deduction?: boolean;
+}
+
+export interface PayrollVariableLine {
+  id: number | null;
+  employee_id: number;
+  kind: PayrollVariableKind;
+  description: string;
+  hours: string | null;
+  rate: string | null;
+  amount: string;
+  feriepenger_eligible: boolean;
+  is_net_deduction: boolean;
+}
+
+export interface ReadyTravelClaim {
+  id: number;
+  claim_number: number;
+  claim_type: string;
+  status: string;
+  employee_id: number | null;
+  matched_employee_id: number | null;
+  matched_employee_name: string | null;
+  claimant_name: string;
+  title: string;
+  total_amount: string;
+  tax_free_amount: string;
+  taxable_amount: string;
+  km_total: string;
+  taxable_km_excess: string;
+  taxable_diett_excess: string;
+  is_booked: boolean;
+}
+
+export interface LinkedTravelClaim {
+  id: number;
+  claim_number: number;
+  claim_type: string;
+  status: string;
+  employee_id: number | null;
+  claimant_name: string;
+  title: string;
+  total_amount: string;
+  tax_free_amount: string;
+  taxable_amount: string;
+  is_booked: boolean;
+}
+
 export interface PayrollRunInputPayload {
   year: number;
   month: number;
@@ -10625,6 +10807,8 @@ export interface PayrollRunInputPayload {
   is_june_settlement?: boolean;
   halv_skatt?: boolean;
   overrides?: PayrollLineOverridePayload[];
+  variable_lines?: PayrollVariableLinePayload[];
+  travel_claim_ids?: number[];
 }
 
 export interface PlannedVoucherLine {
@@ -10648,6 +10832,9 @@ export interface PayrollRunLine {
   other_taxable: string;
   vacation_deduction: string;
   holiday_pay_payout: string;
+  travel_tax_free: string;
+  travel_taxable: string;
+  net_deduction: string;
   gross_salary: string;
   forskuddstrekk: string;
   net_pay: string;
@@ -10660,6 +10847,7 @@ export interface PayrollRunLine {
   otp_basis: string;
   otp_amount: string;
   has_payslip_pdf: boolean;
+  variable_lines: PayrollVariableLine[];
 }
 
 export interface PayrollPreviewLine {
@@ -10675,6 +10863,9 @@ export interface PayrollPreviewLine {
   other_taxable: string;
   vacation_deduction: string;
   holiday_pay_payout: string;
+  travel_tax_free: string;
+  travel_taxable: string;
+  net_deduction: string;
   gross_salary: string;
   forskuddstrekk: string;
   net_pay: string;
@@ -10686,6 +10877,7 @@ export interface PayrollPreviewLine {
   aga_feriepenger_accrued: string;
   otp_basis: string;
   otp_amount: string;
+  variable_lines: PayrollVariableLine[];
 }
 
 export interface PayrollPreview {
@@ -10711,8 +10903,12 @@ export interface PayrollPreview {
   total_feriepenger_accrued: string;
   total_aga_feriepenger_accrued: string;
   total_otp: string;
+  total_travel_tax_free: string;
+  total_travel_taxable: string;
+  total_net_deduction: string;
   lines: PayrollPreviewLine[];
   voucher_lines: PlannedVoucherLine[];
+  travel_claims: LinkedTravelClaim[];
   warnings: string[];
 }
 
@@ -10741,6 +10937,9 @@ export interface PayrollRun {
   total_feriepenger_accrued: string;
   total_aga_feriepenger_accrued: string;
   total_otp: string;
+  total_travel_tax_free: string;
+  total_travel_taxable: string;
+  total_net_deduction: string;
   transaction_pk: number | null;
   reversal_transaction_pk: number | null;
   reversal_reason: string | null;
@@ -10748,6 +10947,56 @@ export interface PayrollRun {
   posted_at: string | null;
   reversed_at: string | null;
   lines: PayrollRunLine[];
+  travel_claims: LinkedTravelClaim[];
+}
+
+export type NavRefundKind = 'sykepenger' | 'foreldrepenger' | 'pleiepenger';
+export type NavRefundStatus = 'registrert' | 'bokfort' | 'utbetalt' | 'reversert';
+
+export interface NavRefundClaim {
+  id: number;
+  employee_id: number;
+  employee_name: string;
+  fnr_masked: string;
+  kind: NavRefundKind;
+  period_from: string;
+  period_to: string;
+  booked_date: string;
+  paid_date: string | null;
+  refund_amount: string;
+  feriepenger_refund_amount: string;
+  total_refund_amount: string;
+  aga_rate: string;
+  aga_refund_amount: string;
+  status: NavRefundStatus;
+  accrual_voucher_id: number | null;
+  payout_voucher_id: number | null;
+  reversed_by_voucher_id: number | null;
+  payout_reversal_voucher_id: number | null;
+  reference: string | null;
+  note: string | null;
+  created_at: string;
+}
+
+export interface NavRefundListResponse {
+  outstanding_receivable: string;
+  received_ytd: string;
+  total_aga_reduction: string;
+  claims: NavRefundClaim[];
+}
+
+export interface CreateNavRefundPayload {
+  employee_id: number;
+  kind: NavRefundKind;
+  period_from: string;
+  period_to: string;
+  refund_amount: string;
+  feriepenger_refund_amount?: string;
+  aga_rate?: string | null;
+  aga_refund_amount?: string | null;
+  booked_date?: string | null;
+  reference?: string | null;
+  note?: string | null;
 }
 
 export const getPayrollSettings = (companyId: number): Promise<PayrollSettings> =>
@@ -10823,6 +11072,9 @@ export const updateEmployment = (
     payload,
   );
 
+export const listReadyTravelClaimsForPayroll = (companyId: number): Promise<ReadyTravelClaim[]> =>
+  request<ReadyTravelClaim[]>(`/api/v1/companies/${companyId}/lonn/reiseregninger-klare`);
+
 export const listPayrollRuns = (companyId: number, year?: number): Promise<PayrollRun[]> =>
   request<PayrollRun[]>(
     `/api/v1/companies/${companyId}/lonn/kjoringer${year !== undefined ? `?year=${year}` : ''}`,
@@ -10865,6 +11117,42 @@ export const payslipPdfUrl = (
   payrollLineId: number,
 ): string =>
   `${API_BASE_URL}/api/v1/companies/${companyId}/lonn/kjoringer/${payrollRunId}/lonnsslipp/${payrollLineId}/pdf`;
+
+export const listNavRefunds = (
+  companyId: number,
+  year?: number,
+): Promise<NavRefundListResponse> =>
+  request<NavRefundListResponse>(
+    `/api/v1/companies/${companyId}/lonn/nav-refusjon${year !== undefined ? `?year=${year}` : ''}`,
+  );
+
+export const createNavRefund = (
+  companyId: number,
+  payload: CreateNavRefundPayload,
+): Promise<NavRefundClaim> =>
+  json<NavRefundClaim>(`/api/v1/companies/${companyId}/lonn/nav-refusjon`, 'POST', payload);
+
+export const markNavRefundPaid = (
+  companyId: number,
+  claimId: number,
+  payload: { paid_date: string; payment_account_code?: string },
+): Promise<NavRefundClaim> =>
+  json<NavRefundClaim>(
+    `/api/v1/companies/${companyId}/lonn/nav-refusjon/${claimId}/utbetalt`,
+    'POST',
+    payload,
+  );
+
+export const reverseNavRefund = (
+  companyId: number,
+  claimId: number,
+  reason: string,
+): Promise<NavRefundClaim> =>
+  json<NavRefundClaim>(
+    `/api/v1/companies/${companyId}/lonn/nav-refusjon/${claimId}/reverser`,
+    'POST',
+    { reason },
+  );
 
 export interface AmeldingSubmission {
   id: number;
@@ -10940,6 +11228,8 @@ export interface AmeldingPreview {
       utloeser_arbeidsgiveravgift: boolean;
       inngaar_i_feriepengegrunnlag: boolean;
       trekkpliktig: boolean;
+      fordel?: string;
+      antall?: string | null;
     }>;
     forskuddstrekk: string;
     gross_total: string;
@@ -10953,6 +11243,8 @@ export interface AmeldingPreview {
     avgiftsgrunnlag: string;
     beregnet_avgift: string;
   }>;
+  nav_refund_aga_basis?: string;
+  nav_refund_aga_amount?: string;
   total_gross: string;
   total_forskuddstrekk: string;
   total_aga_basis: string;

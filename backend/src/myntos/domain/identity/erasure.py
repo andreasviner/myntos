@@ -115,8 +115,12 @@ from myntos.domain.ledger.models import (
     PeriodLockEvent,
     Transaction,
 )
-from myntos.domain.leverandor.models import SupplierInvoice
-from myntos.domain.lonn.models import Employee, PayrollRun, PayrollSettings
+from myntos.domain.leverandor.models import (
+    SupplierInvoice,
+    SupplierPrepayment,
+    SupplierPrepaymentApplication,
+)
+from myntos.domain.lonn.models import Employee, NavRefundClaim, PayrollRun, PayrollSettings
 from myntos.domain.mottak.models import IncomingMailDocument
 from myntos.domain.mva.models import MvaFiling, MvaFilingElsewhere
 from myntos.domain.peppol.models import PeppolIncomingDocument
@@ -197,6 +201,7 @@ async def has_books(db: AsyncSession, company_id: int) -> bool:
         exists().where(Attachment.company_id == company_id),
         exists().where(SalesDocument.company_id == company_id),
         exists().where(SupplierInvoice.company_id == company_id),
+        exists().where(SupplierPrepayment.company_id == company_id),
         exists().where(MvaFiling.company_id == company_id),
         exists().where(SkattemeldingFiling.company_id == company_id),
         exists().where(Party.company_id == company_id),
@@ -229,6 +234,7 @@ async def has_books(db: AsyncSession, company_id: int) -> bool:
         # Payroll employees, runs, and A-melding filings are statutory records (§ 13).
         exists().where(Employee.company_id == company_id),
         exists().where(PayrollRun.company_id == company_id),
+        exists().where(NavRefundClaim.company_id == company_id),
         exists().where(AmeldingSubmission.company_id == company_id),
         # Registered company loans, loan events, and AS dividend decisions/payouts.
         exists().where(CompanyLoan.company_id == company_id),
@@ -254,6 +260,8 @@ async def is_named_by_records(db: AsyncSession, user_id: int) -> bool:
     checks = (
         exists().where(Transaction.created_by_user_id == user_id),
         exists().where(SupplierInvoice.created_by_user_id == user_id),
+        exists().where(SupplierPrepayment.created_by_user_id == user_id),
+        exists().where(SupplierPrepaymentApplication.created_by_user_id == user_id),
         exists().where(Attachment.uploaded_by_user_id == user_id),
         exists().where(
             or_(MvaFiling.created_by_user_id == user_id, MvaFiling.submitted_by_user_id == user_id)
@@ -329,6 +337,7 @@ async def is_named_by_records(db: AsyncSession, user_id: int) -> bool:
                 PayrollRun.reversed_by_user_id == user_id,
             )
         ),
+        exists().where(NavRefundClaim.created_by_user_id == user_id),
         exists().where(
             or_(
                 AmeldingSubmission.created_by_user_id == user_id,

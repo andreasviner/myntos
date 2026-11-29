@@ -1,6 +1,6 @@
 ---
 name: myntos-leverandorfaktura
-description: Register unpaid supplier invoices (leverandørfaktura) and supplier credit notes (leverandørkreditnota) onto account 2400 (Leverandørgjeld), attach bilag files, track open and overdue payables, record full or partial payments, and reverse unpaid supplier invoices in Myntos. Use when the person wants to book an unpaid bill from a supplier, check what the company owes suppliers or what is overdue, register a payment of a supplier invoice, or reverse a supplier bill entered by mistake.
+description: Register unpaid supplier invoices (leverandørfaktura), supplier credit notes (leverandørkreditnota), and supplier prepayments (forskuddsbetaling til leverandør on 1480/1570) in Myntos, apply prepayments against 2400 supplier invoices, attach bilag files, track open and overdue payables, record full or partial payments, and reverse invoices or prepayments. Use when the person wants to book an unpaid bill from a supplier, record an advance payment to a supplier, apply a prepayment to a supplier bill, check what the company owes suppliers or what is overdue, register a payment, or reverse a supplier bill or prepayment.
 ---
 
 # Leverandørfaktura: supplier invoices and accounts payable
@@ -137,12 +137,59 @@ All paths are on `https://api.myntos.no`.
 ### Reverse an unpaid supplier invoice
 
 1. Confirm the supplier invoice has no standing payments. If it has payments,
-   reverse each payment voucher first through `…/cashflow/{voucher_id}/reversal`.
+   reverse each payment voucher first through `…/cashflow/{voucher_id}/reversal`
+   (or reverse prepayment applications via the prepayment route below).
 2. Show the person which supplier invoice and voucher will be reversed and wait
    for a yes.
 3. `POST /api/v1/companies/{company_id}/leverandorfakturaer/{supplier_invoice_id}/reversering`
    (no body). Posts a mirrored reversal voucher in journal `KJOP`. Needs
    `post`; may answer 202 `approval_pending`.
+
+### Supplier prepayments (forskuddsbetaling til leverandør, 1480 / 1570)
+
+1. `GET /api/v1/companies/{company_id}/leverandorfaktura/forskudd`: list
+   supplier prepayments (optional `?party_id=<id>`) with open totals
+   (`open_total`, `open_count`), derived `applied_amount`, `remaining_amount`,
+   `status` (`apen`, `delvis_avregnet`, `avregnet`, `reversert`), and all
+   `applications`. Needs `read`.
+2. `POST /api/v1/companies/{company_id}/leverandorfaktura/forskudd`: record an
+   advance payment to a supplier (`Dr 1480` default or `Dr 1570` with supplier
+   `party_id` / `Cr 1920` or chosen bank account, VAT-free in journal `KJOP`):
+   ```json
+   {
+     "party_id": 14,
+     "payment_date": "2026-11-15",
+     "amount": "10000.00",
+     "prepayment_account_code": "1480",
+     "payment_account_code": "1920",
+     "description": "Forskudd 50 % på vareleveranse",
+     "reference": "ORD-104"
+   }
+   ```
+   Show the person the supplier, account (`1480`/`1570`), bank account, date,
+   and amount and wait for a yes. Needs `post`; may answer 202 `approval_pending`.
+3. `POST /api/v1/companies/{company_id}/leverandorfaktura/forskudd/{prepayment_id}/avregn`:
+   apply all or part of an open prepayment against an unpaid supplier invoice of
+   the **same supplier** (`Dr 2400` settling the supplier invoice / `Cr 1480` or
+   `1570`, VAT-free in journal `KJOP`):
+   ```json
+   {
+     "supplier_invoice_id": 42,
+     "amount": "6000.00",
+     "applied_date": "2026-11-20"
+   }
+   ```
+   Updates the supplier invoice's derived `paid_amount` and `outstanding`
+   automatically. Needs `post`; may answer 202 `approval_pending`.
+4. `POST /api/v1/companies/{company_id}/leverandorfaktura/forskudd/{prepayment_id}/avregninger/{application_id}/reverser`:
+   reverse one prepayment application with `{"reason": "..."}` (min 5 chars),
+   reopening both the prepayment remaining balance and the supplier invoice open
+   amount. Needs `post`; may answer 202 `approval_pending`.
+5. `POST /api/v1/companies/{company_id}/leverandorfaktura/forskudd/{prepayment_id}/reverser`:
+   reverse a prepayment with `{"reason": "..."}` (min 5 chars). Refuses with 409
+   `prepayment_has_applications` if any non-reversed applications still stand
+   (reverse each application first). Needs `post`; may answer 202
+   `approval_pending`.
 
 ## Refusals, and what to do about each
 
@@ -150,6 +197,12 @@ All paths are on `https://api.myntos.no`.
 | --- | --- | --- |
 | 202 `approval_pending` | The request waits for the person | Do not retry. Tell them it waits under «Godkjenning» (myntos-godkjenning) |
 | 404 `supplier_invoice_not_found` | No such supplier invoice in these books | List `…/leverandorfakturaer` and use an `id` from this company |
+| 404 `supplier_prepayment_not_found` / `supplier_prepayment_application_not_found` | Prepayment or application id does not belong to this company | List `…/leverandorfaktura/forskudd` and use an `id` from this company |
+| 422 `prepayment_supplier_mismatch` | Prepayment and supplier invoice belong to different suppliers | Apply prepayments only to invoices from the exact same `party_id` |
+| 422 `prepayment_exceeds_remaining` | Applied amount exceeds prepayment `remaining_amount` or invoice `outstanding` | Reduce `amount` to at most `min(remaining_amount, outstanding)` |
+| 422 `invalid_supplier_prepayment` | Invalid account code (must be `1480` or `1570`), non-bank payment account, or short reversal reason | Fix the field named in `detail` |
+| 409 `prepayment_has_applications` | Tried to reverse a prepayment that still has active applications | Reverse every non-reversed application first via `…/avregninger/{application_id}/reverser` |
+| 409 `prepayment_already_reversed` / `prepayment_application_already_reversed` | Already reversed | Nothing more to do |
 | 404 `party_not_found` | `party_id` does not belong to this company | List `…/parties` and pick a valid supplier |
 | 422 `not_a_supplier` | The chosen party is a `kunde`, not a `leverandor` | Pick or create a party with `party_type: "leverandor"` |
 | 422 `invalid_supplier_invoice` | Missing lines, `due_date < invoice_date`, non-NOK currency, or sales category on a purchase bill | Fix the field or ask the person for the NOK amount |

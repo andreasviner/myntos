@@ -1761,6 +1761,134 @@ def _a_dividend_payout(client: TestClient, company_id: int) -> tuple[int, Callab
     return payout_id, readable
 
 
+def _a_supplier_prepayment(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """A supplier prepayment (1480) belonging to the sibling company."""
+    supplier = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/parties",
+        json={"party_type": "leverandor", "name": "Hemmelig Forskuddsleverandør AS"},
+    )
+    assert supplier.status_code == 201, supplier.text
+    party_id = int(supplier.json()["id"])
+
+    created = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/leverandorfaktura/forskudd",
+        json={
+            "party_id": party_id,
+            "payment_date": f"{THIS_YEAR}-03-05",
+            "amount": "5000.00",
+            "prepayment_account_code": "1480",
+            "description": "Hemmelig leverandørforskudd",
+        },
+    )
+    assert created.status_code == 201, created.text
+    prepayment_id = int(created.json()["id"])
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/leverandorfaktura/forskudd")
+        assert owner.status_code == 200, owner.text
+        assert any(item["id"] == prepayment_id for item in owner.json()["items"])
+
+    return prepayment_id, readable
+
+
+def _a_prepayment_application(
+    client: TestClient, company_id: int
+) -> tuple[int, Callable[[], None]]:
+    """A prepayment application against a supplier invoice belonging to the sibling company."""
+    supplier = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/parties",
+        json={"party_type": "leverandor", "name": "Hemmelig Avregningsleverandør AS"},
+    )
+    assert supplier.status_code == 201, supplier.text
+    party_id = int(supplier.json()["id"])
+
+    prep = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/leverandorfaktura/forskudd",
+        json={
+            "party_id": party_id,
+            "payment_date": f"{THIS_YEAR}-03-05",
+            "amount": "5000.00",
+            "prepayment_account_code": "1480",
+        },
+    )
+    assert prep.status_code == 201, prep.text
+    prepayment_id = int(prep.json()["id"])
+
+    inv = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/leverandorfakturaer",
+        json={
+            "party_id": party_id,
+            "invoice_number": f"FORSK-{company_id}-{uuid.uuid4().hex[:6]}",
+            "invoice_date": f"{THIS_YEAR}-03-10",
+            "due_date": f"{THIS_YEAR}-03-24",
+            "lines": [{"type_code": "varekjop", "gross_amount": "2500.00"}],
+        },
+    )
+    assert inv.status_code == 201, inv.text
+    invoice_id = int(inv.json()["id"])
+
+    applied = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/leverandorfaktura/forskudd/{prepayment_id}/avregn",
+        json={
+            "supplier_invoice_id": invoice_id,
+            "amount": "1500.00",
+            "applied_date": f"{THIS_YEAR}-03-12",
+        },
+    )
+    assert applied.status_code == 201, applied.text
+    application_id = int(applied.json()["applications"][0]["id"])
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/leverandorfaktura/forskudd")
+        assert owner.status_code == 200, owner.text
+        app_ids = {
+            app["id"] for item in owner.json()["items"] for app in item.get("applications", [])
+        }
+        assert application_id in app_ids
+
+    return application_id, readable
+
+
+def _a_nav_refund(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """A booked NAV refund claim belonging to the sibling company."""
+    emp = _ensure_employee(client, company_id)
+    employee_id = int(emp["id"])
+
+    created = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/lonn/nav-refusjon",
+        json={
+            "employee_id": employee_id,
+            "kind": "sykepenger",
+            "period_from": f"{THIS_YEAR}-03-01",
+            "period_to": f"{THIS_YEAR}-03-15",
+            "refund_amount": "15000.00",
+        },
+    )
+    assert created.status_code == 201, created.text
+    claim_id = int(created.json()["id"])
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/lonn/nav-refusjon")
+        assert owner.status_code == 200, owner.text
+        assert any(item["id"] == claim_id for item in owner.json()["claims"])
+
+    return claim_id, readable
+
+
 FACTORIES: dict[str, Callable[[TestClient, int], tuple[int | str, Callable[[], None]]]] = {
     "document_id": _a_document,
     "voucher_id": _a_voucher,
@@ -1858,6 +1986,9 @@ FACTORIES: dict[str, Callable[[TestClient, int], tuple[int | str, Callable[[], N
     "loan_event_id": _a_loan_event,
     "dividend_id": _a_dividend,
     "dividend_payout_id": _a_dividend_payout,
+    # Supplier prepayments and their invoice applications belonging to the other client.
+    "prepayment_id": _a_supplier_prepayment,
+    "application_id": _a_prepayment_application,
 }
 
 # Two kinds of filing are both ``{filing_id}``: the MVA-melding's and the
@@ -1878,6 +2009,8 @@ FACTORIES_BY_SECTION: dict[
     ("/integrasjonsnokler/", "key_id"): _an_integration_key,
     ("/anlegg/regnskapsmessig/", "event_id"): _a_monthly_depreciation_event,
     ("/nedskrivning/", "event_id"): _a_writedown_event,
+    # NAV refund claims share ``{claim_id}`` with travel claims, in a separate table.
+    ("/lonn/nav-refusjon/", "claim_id"): _a_nav_refund,
 }
 
 
@@ -2306,6 +2439,26 @@ REQUESTS: dict[tuple[str, str], dict[str, Any]] = {
         "POST",
         f"{_COMPANIES}/utbytte/{{dividend_id}}/utbetalinger/{{dividend_payout_id}}/reverser",
     ): {"json": {"explanation": "Utbetalingen ble ført med feil beløp."}},
+    ("POST", f"{_COMPANIES}/leverandorfaktura/forskudd/{{prepayment_id}}/avregn"): {
+        "json": {
+            "supplier_invoice_id": 1,
+            "amount": "100.00",
+            "applied_date": f"{THIS_YEAR}-03-15",
+        }
+    },
+    (
+        "POST",
+        f"{_COMPANIES}/leverandorfaktura/forskudd/{{prepayment_id}}/avregninger/{{application_id}}/reverser",
+    ): {"json": {"reason": "Feilført avregning mot faktura"}},
+    ("POST", f"{_COMPANIES}/leverandorfaktura/forskudd/{{prepayment_id}}/reverser"): {
+        "json": {"reason": "Feilført forskuddsbetaling til leverandør"}
+    },
+    ("POST", f"{_COMPANIES}/lonn/nav-refusjon/{{claim_id}}/utbetalt"): {
+        "json": {"paid_date": f"{THIS_YEAR}-03-20"}
+    },
+    ("POST", f"{_COMPANIES}/lonn/nav-refusjon/{{claim_id}}/reverser"): {
+        "json": {"reason": "Feilført NAV-refusjonskrav"}
+    },
 }
 
 # Path parameters that name an entry in a fixed list in the code, the same for

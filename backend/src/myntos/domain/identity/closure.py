@@ -77,13 +77,19 @@ from myntos.domain.identity.models import (
 from myntos.domain.ki.models import KiSubscription, KiSubscriptionStatus
 from myntos.domain.ledger.errors import CompanyNotFoundError
 from myntos.domain.ledger.models import Company, Journal, Party, Transaction, TransactionLine
-from myntos.domain.leverandor.models import SupplierInvoice
+from myntos.domain.leverandor.models import (
+    SupplierInvoice,
+    SupplierPrepayment,
+    SupplierPrepaymentApplication,
+)
 from myntos.domain.lonn.models import (
     Employee,
     Employment,
+    NavRefundClaim,
     PayrollRun,
     PayrollRunLine,
     PayrollSettings,
+    PayrollVariableLine,
 )
 from myntos.domain.mottak.models import CompanyInboxAddress, IncomingMailDocument
 from myntos.domain.mva.models import MvaFiling, MvaFilingDocument
@@ -594,6 +600,15 @@ async def _delete_books(db: AsyncSession, company_id: int) -> None:
         delete(SalesDocument).where(documents, SalesDocument.credits_document_pk.is_not(None))
     )
     await db.execute(delete(SalesDocument).where(documents))
+    # Supplier prepayments and their applications reference supplier invoices,
+    # parties, and KJOP vouchers via RESTRICT, so they go before SupplierInvoice
+    # and Transaction.
+    await db.execute(
+        delete(SupplierPrepaymentApplication).where(
+            SupplierPrepaymentApplication.company_id == company_id
+        )
+    )
+    await db.execute(delete(SupplierPrepayment).where(SupplierPrepayment.company_id == company_id))
     # Supplier invoice payments name the supplier invoice on their 2400 line,
     # and the supplier invoice names its purchase voucher (RESTRICT both ways).
     # Clear the payment link, delete supplier invoices, then delete vouchers.
@@ -609,12 +624,17 @@ async def _delete_books(db: AsyncSession, company_id: int) -> None:
     )
     await db.execute(delete(SupplierInvoice).where(supplier_invoices))
     # Payroll runs reference posted/reversed LONN vouchers via RESTRICT, and
-    # payroll lines reference employees via RESTRICT. Clear payroll & A-melding
-    # tables in referrer-first order before deleting vouchers.
+    # payroll lines, variable lines, and NAV refund claims reference employees
+    # via RESTRICT. Clear payroll & A-melding tables in referrer-first order
+    # before deleting vouchers.
     await db.execute(
         delete(AmeldingReconciliation).where(AmeldingReconciliation.company_id == company_id)
     )
     await db.execute(delete(AmeldingSubmission).where(AmeldingSubmission.company_id == company_id))
+    await db.execute(delete(NavRefundClaim).where(NavRefundClaim.company_id == company_id))
+    await db.execute(
+        delete(PayrollVariableLine).where(PayrollVariableLine.company_id == company_id)
+    )
     await db.execute(delete(PayrollRunLine).where(PayrollRunLine.company_id == company_id))
     await db.execute(delete(PayrollRun).where(PayrollRun.company_id == company_id))
     await db.execute(delete(Employment).where(Employment.company_id == company_id))

@@ -8,7 +8,10 @@ import {
   formatPercent,
   formatPeriodLabel,
   formatSkattekort,
+  navRefundKindLabel,
+  navRefundStatusMeta,
   payrollRunStatusMeta,
+  variableLineKindLabel,
 } from './lonn';
 
 describe('payroll display helpers', () => {
@@ -67,5 +70,25 @@ describe('payroll display helpers', () => {
     expect(FORSKUDDSTREKK_2026_INFO).toContain('7694 05 24802');
     expect(BANK_KID_WARNING).toContain('Lønn');
     expect(BANK_KID_WARNING).toContain('SALARY');
+  });
+
+  it('labels variable wage line kinds and NAV refund statuses', () => {
+    expect(variableLineKindLabel('timelonn')).toBe('Timelønn');
+    expect(variableLineKindLabel('overtid')).toBe('Overtid');
+    expect(variableLineKindLabel('provisjon')).toBe('Provisjon');
+    expect(navRefundKindLabel('sykepenger')).toBe('Sykepenger');
+    expect(navRefundKindLabel('foreldrepenger')).toBe('Foreldrepenger');
+    expect(navRefundStatusMeta('bokfort')).toEqual({
+      label: 'Bokført krav (1579)',
+      tone: 'neutral',
+    });
+    expect(navRefundStatusMeta('utbetalt')).toEqual({
+      label: 'Utbetalt fra NAV',
+      tone: 'positive',
+    });
+    expect(navRefundStatusMeta('reversert')).toEqual({
+      label: 'Reversert',
+      tone: 'warning',
+    });
   });
 });

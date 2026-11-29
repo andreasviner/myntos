@@ -212,6 +212,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             <input type="text" id="r-claimant" maxlength="200" required />
           </label>
 
+          <label class="field" id="r-employee-field" hidden>
+            <span>Koblet til ansatt i lønn (valgfritt)</span>
+            <select id="r-employee">
+              <option value="">Ingen ansatt valgt</option>
+            </select>
+            <span class="field-hint">
+              Kobling til ansatt gjør at reiseregningen kan utbetales og rapporteres i a-meldingen via
+              <a href="/lonn/">Lønn</a>.
+            </span>
+          </label>
+
           <label class="field span-2">
             <span>Tittel</span>
             <input
@@ -822,6 +833,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     deleteTravelClaim,
     getKjorebokStatus,
     getTravelRates,
+    listEmployees,
     listTravelClaims,
     payoutTravelClaim,
     reverseTravelClaim,
@@ -829,6 +841,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     updateTravelClaim,
     uploadTravelClaimReceipt,
     type Company,
+    type Employee,
     type KjorebokStatusResponse,
     type TravelClaim,
     type TravelClaimItemPayload,
@@ -910,6 +923,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const schemeField = el<HTMLLabelElement>('#r-scheme-field');
   const rateSchemeSelect = el<HTMLSelectElement>('#r-rate-scheme');
   const claimantInput = el<HTMLInputElement>('#r-claimant');
+  const employeeField = el<HTMLLabelElement>('#r-employee-field');
+  const employeeSelect = el<HTMLSelectElement>('#r-employee');
   const titleInput = el<HTMLInputElement>('#r-title');
   const destInput = el<HTMLInputElement>('#r-destination');
   const purposeInput = el<HTMLInputElement>('#r-purpose');
@@ -933,6 +948,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   let ratesData: TravelRatesResponse | null = null;
   let kjorebokData: KjorebokStatusResponse | null = null;
   let claimsList: TravelClaim[] = [];
+  let employeesList: Employee[] = [];
 
   let draftLines: DraftLineState[] = [];
   let tripLines: DraftLineState[] = [];
@@ -1517,6 +1533,26 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     };
   }
 
+  function populateEmployeeSelect(): void {
+    const prev = employeeSelect.value;
+    const noneOpt = document.createElement('option');
+    noneOpt.value = '';
+    noneOpt.textContent = 'Ingen ansatt valgt';
+    employeeSelect.replaceChildren(
+      noneOpt,
+      ...employeesList.map((emp) => {
+        const opt = document.createElement('option');
+        opt.value = String(emp.id);
+        opt.textContent = `${emp.full_name} (${emp.fnr_masked})`;
+        return opt;
+      }),
+    );
+    if (prev && employeesList.some((e) => String(e.id) === prev)) {
+      employeeSelect.value = prev;
+    }
+    show(employeeField, !companyIsEnk() && employeesList.length > 0);
+  }
+
   function resetReiseForm(): void {
     editingClaimId = null;
     el('#reise-form-title').textContent = 'Ny reiseregning eller utleggsrapport';
@@ -1526,6 +1562,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     claimTypeSelect.value = companyIsEnk() ? 'utlegg' : 'reiseregning';
     rateSchemeSelect.value = 'skatteetaten_trekkfri';
     claimantInput.value = userFullName;
+    employeeSelect.value = '';
     titleInput.value = '';
     destInput.value = '';
     purposeInput.value = '';
@@ -1547,6 +1584,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     claimTypeSelect.disabled = true;
     rateSchemeSelect.value = claim.rate_scheme;
     claimantInput.value = claim.claimant_name;
+    employeeSelect.value = claim.employee_id !== null ? String(claim.employee_id) : '';
     titleInput.value = claim.title;
     destInput.value = claim.destination ?? '';
     purposeInput.value = claim.purpose ?? '';
@@ -1586,8 +1624,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const items = draftLines.map(draftLineToPayload);
       const claimType = claimTypeSelect.value as TravelClaimType;
       const scheme = claimType === 'utlegg' ? 'skatteetaten_trekkfri' : selectedScheme();
+      const employeeIdRaw = employeeSelect.value;
+      const employeeId = !companyIsEnk() && employeeIdRaw ? Number(employeeIdRaw) : null;
       const base = {
         claimant_name: claimantInput.value.trim(),
+        employee_id: employeeId,
         title: titleInput.value.trim(),
         purpose: purposeInput.value.trim() || null,
         destination: destInput.value.trim() || null,
@@ -1601,7 +1642,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       }
 
       if (editingClaimId !== null) {
-        await updateTravelClaim(company.id, editingClaimId, base);
+        await updateTravelClaim(company.id, editingClaimId, {
+          ...base,
+          clear_employee_id: employeeId === null,
+        });
         setStatus(reiseFormStatus, 'Utkastet er oppdatert.', 'ok');
       } else {
         await createTravelClaim(company.id, { claim_type: claimType, ...base });
@@ -1955,6 +1999,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           schemeBadge.textContent = rateSchemeLabel(claim.rate_scheme);
           badges.append(schemeBadge);
         }
+        if (claim.payroll_run_id !== null) {
+          const payrollBadge = document.createElement('span');
+          payrollBadge.className = 'badge';
+          payrollBadge.dataset.tone = 'ok';
+          payrollBadge.textContent = `Koblet til lønnskjøring #${claim.payroll_run_id}`;
+          badges.append(payrollBadge);
+        }
 
         left.append(h3, badges);
 
@@ -1994,6 +2045,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         }
         if (claim.approved_by_name) {
           metaPairs.push(['Godkjent av', claim.approved_by_name]);
+        }
+        if (claim.payroll_run_id !== null) {
+          const lonnLink = document.createElement('a');
+          lonnLink.href = '/lonn/#kjoringer';
+          lonnLink.textContent = `Lønnskjøring #${claim.payroll_run_id}`;
+          metaPairs.push(['Utbetaling via lønn', lonnLink]);
         }
 
         for (const [label, value] of metaPairs) {
@@ -2356,16 +2413,19 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   async function refreshClaimsAndKjorebok(): Promise<void> {
-    const [ratesRes, statusRes, listRes] = await Promise.all([
+    const [ratesRes, statusRes, listRes, empRes] = await Promise.all([
       getTravelRates(company.id, selectedYear),
       getKjorebokStatus(company.id, selectedYear),
       listTravelClaims(company.id, { year: selectedYear }),
+      listEmployees(company.id, false).catch(() => [] as Employee[]),
     ]);
     ratesData = ratesRes;
     kjorebokData = statusRes;
     claimsList = listRes.claims;
+    employeesList = empRes;
 
     show(el('#enk-diett-note'), companyIsEnk());
+    populateEmployeeSelect();
     renderRatesTable();
     updateCalculator();
     renderKjorebokStatus();
@@ -2405,6 +2465,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   claimTypeSelect.addEventListener('change', syncClaimTypeUi);
   rateSchemeSelect.addEventListener('change', renderDraftLines);
+  employeeSelect.addEventListener('change', () => {
+    const picked = employeesList.find((e) => String(e.id) === employeeSelect.value);
+    if (picked) claimantInput.value = picked.full_name;
+  });
   el('#btn-add-line').addEventListener('click', () => {
     const allowed = allowedKindsForReiseForm();
     draftLines.push(defaultLine(allowed[0] ?? 'utlegg'));

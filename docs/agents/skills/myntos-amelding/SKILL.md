@@ -56,8 +56,14 @@ Send a one-sentence `Myntos-Note` header on every write.
 2. `GET /api/v1/companies/{company_id}/amelding/forhandsvis`: pass
    `?year=2026&month=3`. Review `submittable`, blocking `findings` (e.g.
    missing `underenhet_orgnr` in payroll settings), `inntektsmottakere` (masked
-   `fnr_masked`, employments, incomes, negative `forskuddstrekk`),
-   `arbeidsgiveravgift` per zone, and expected payment due dates.
+   `fnr_masked`, employments, incomes including `fastloenn`, `timeloenn`,
+   `overtidsgodtgjoerelse`, `bonus`, `provisjon`, and travel claim allowances
+   `kilometergodtgjoerelseBil`, `reiseKostMedOvernatting`,
+   `reiseKostUtenOvernatting`, `reiseNattillegg` with `fordel`, `antall`, and
+   `utloeser_arbeidsgiveravgift` / `trekkpliktig` flags, plus negative
+   `forskuddstrekk`), `arbeidsgiveravgift` per zone (net of any NAV refund AGA
+   reductions `nav_refund_aga_amount` booked in the month), and expected payment
+   due dates.
 3. **Show the preview totals, employee summary, and any warnings to the person
    and wait for their confirmation before submitting.**
 

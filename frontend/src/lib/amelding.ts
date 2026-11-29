@@ -38,15 +38,34 @@ export function incomeDescriptionLabel(code: string): string {
   switch (code) {
     case 'fastloenn':
       return 'Fastlønn';
+    case 'timeloenn':
+      return 'Timelønn';
+    case 'overtidsgodtgjoerelse':
+      return 'Overtidsgodtgjørelse';
     case 'bonus':
       return 'Bonus';
+    case 'provisjon':
+      return 'Provisjon';
     case 'annet':
       return 'Annen trekkpliktig lønn';
     case 'trekkILoennForFerie':
       return 'Trekk i lønn for ferie';
     case 'feriepenger':
       return 'Feriepenger';
+    case 'kilometergodtgjoerelseBil':
+      return 'Kilometergodtgjørelse bil';
+    case 'reiseKostMedOvernatting':
+      return 'Diett med overnatting';
+    case 'reiseKostUtenOvernatting':
+      return 'Diett uten overnatting';
+    case 'reiseNattillegg':
+      return 'Ulegitimert nattillegg';
     default:
       return code;
   }
+}
+
+export function incomeFordelLabel(fordel: string | undefined): string {
+  if (fordel === 'utgiftsgodtgjoerelse') return 'Utgiftsgodtgjørelse';
+  return 'Kontantytelse';
 }

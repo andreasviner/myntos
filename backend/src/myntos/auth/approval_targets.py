@@ -52,8 +52,10 @@ from myntos.domain.ledger.kontoplan import get_account
 from myntos.domain.ledger.models import Company, PartyType
 from myntos.domain.ledger.parties import get_party
 from myntos.domain.ledger.service import get_voucher
+from myntos.domain.leverandor import prepayments as leverandor_prepayments
 from myntos.domain.leverandor import service as leverandor_service
 from myntos.domain.leverandor.errors import LeverandorError
+from myntos.domain.lonn import nav_refund as nav_refund_service
 from myntos.domain.lonn import service as lonn_service
 from myntos.domain.mottak import service as mottak_service
 from myntos.domain.mottak.errors import MottakError
@@ -288,6 +290,22 @@ async def _supplier_invoice(db: AsyncSession, company: Company, path: str, pk: i
     )
 
 
+async def _supplier_prepayment(db: AsyncSession, company: Company, path: str, pk: int) -> str:
+    row = await leverandor_prepayments.get_prepayment_row(db, company=company, prepayment_id=pk)
+    return (
+        f"Forskuddsbetaling til {row.party.name} {_dato(row.payment_date)} "
+        f"(konto {row.prepayment_account_code}, {_kroner(row.amount)} kr)"
+    )
+
+
+async def _prepayment_application(db: AsyncSession, company: Company, path: str, pk: int) -> str:
+    app = await leverandor_prepayments.get_application_row(db, company=company, application_id=pk)
+    return (
+        f"Forskuddsavregning {_dato(app.applied_date)} mot faktura nr. "
+        f"{app.supplier_invoice.invoice_number} ({_kroner(app.applied_amount)} kr)"
+    )
+
+
 async def _accrual_schedule(db: AsyncSession, company: Company, path: str, pk: int) -> str:
     schedule = await periodisering_service.get_schedule_row(db, company=company, schedule_id=pk)
     return (
@@ -316,7 +334,16 @@ async def _recurring_invoice(db: AsyncSession, company: Company, path: str, pk: 
     )
 
 
-async def _travel_claim(db: AsyncSession, company: Company, path: str, pk: int) -> str:
+async def _claim(db: AsyncSession, company: Company, path: str, pk: int) -> str:
+    # One parameter name for two tables: /lonn/nav-refusjon/ vs /reise/.
+    if "/lonn/nav-refusjon/" in path:
+        nav = await nav_refund_service.get_nav_refund(db, company, pk)
+        total = nav.refund_amount + nav.feriepenger_refund_amount
+        emp_name = nav.employee.full_name if nav.employee else f"ansatt #{nav.employee_id}"
+        return (
+            f"NAV-refusjonskravet ({nav.kind}) for {emp_name}, "
+            f"{_dato(nav.period_from)} til {_dato(nav.period_to)} ({_kroner(total)} kr)"
+        )
     claim = await reise_service.get_claim_row(db, company=company, claim_id=pk)
     labels = {
         ClaimType.REISEREGNING.value: "Reiseregningen",
@@ -432,6 +459,8 @@ _DESCRIBE: dict[str, Describe] = {
     "quote_id": _quote,
     "recurring_id": _recurring_invoice,
     "supplier_invoice_id": _supplier_invoice,
+    "prepayment_id": _supplier_prepayment,
+    "application_id": _prepayment_application,
     "filing_id": _filing,
     "asset_id": _asset,
     "account_id": _account,
@@ -451,7 +480,7 @@ _DESCRIBE: dict[str, Describe] = {
     "aksjonaer_filing_id": _aksjonaer_filing,
     "aarsregnskap_filing_id": _aarsregnskap_filing,
     "schedule_id": _accrual_schedule,
-    "claim_id": _travel_claim,
+    "claim_id": _claim,
     "project_id": _project,
     "entry_id": _time_entry,
     "expense_id": _rebill_expense,
@@ -484,6 +513,8 @@ _GONE: dict[str, str] = {
     "quote_id": "Tilbudet",
     "recurring_id": "Den faste fakturaen",
     "supplier_invoice_id": "Leverandørfakturaen",
+    "prepayment_id": "Forskuddsbetalingen",
+    "application_id": "Forskuddsavregningen",
     "filing_id": "Meldingen",
     "asset_id": "Driftsmidlet",
     "account_id": "Kontoen",

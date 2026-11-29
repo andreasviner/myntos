@@ -95,6 +95,20 @@ class TravelClaim(Base):
     status: Mapped[str] = mapped_column(
         String(24), nullable=False, default=ClaimStatus.UTKAST.value
     )
+    # Optional link to an Employee on payroll so approved AS travel claims can
+    # be pulled directly into a PayrollRun and reported on the A-melding.
+    employee_id: Mapped[int | None] = mapped_column(
+        ForeignKey("employee.id", ondelete="SET NULL", name="fk_travel_claim_employee"),
+        nullable=True,
+        index=True,
+    )
+    # Set when the claim is pulled into a PayrollRun so it can never be paid
+    # twice (neither via /reise/{id}/utbetal nor via a second payroll run).
+    payroll_run_id: Mapped[int | None] = mapped_column(
+        ForeignKey("payroll_run.id", ondelete="SET NULL", name="fk_travel_claim_payroll_run"),
+        nullable=True,
+        index=True,
+    )
     claimant_name: Mapped[str] = mapped_column(String(200), nullable=False)
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     purpose: Mapped[str | None] = mapped_column(String(500), nullable=True)

@@ -170,6 +170,7 @@ class ClaimItemRequest(BaseModel):
 class CreateClaimRequest(BaseModel):
     claim_type: ClaimType
     claimant_name: str = Field(min_length=1, max_length=service.MAX_CLAIMANT_NAME)
+    employee_id: int | None = None
     title: str = Field(min_length=1, max_length=service.MAX_TITLE)
     purpose: str | None = Field(default=None, max_length=service.MAX_PURPOSE)
     departure_at: datetime | None = None
@@ -181,6 +182,7 @@ class CreateClaimRequest(BaseModel):
 
 class UpdateClaimRequest(BaseModel):
     claimant_name: str | None = Field(default=None, max_length=service.MAX_CLAIMANT_NAME)
+    employee_id: int | None = None
     title: str | None = Field(default=None, max_length=service.MAX_TITLE)
     purpose: str | None = Field(default=None, max_length=service.MAX_PURPOSE)
     departure_at: datetime | None = None
@@ -242,6 +244,8 @@ class ClaimResponse(BaseModel):
     claim_type: ClaimType
     status: ClaimStatus
     journal: str
+    employee_id: int | None
+    payroll_run_id: int | None
     claimant_name: str
     title: str
     purpose: str | None
@@ -292,6 +296,8 @@ def _claim_response(view: service.ClaimView) -> ClaimResponse:
         claim_type=view.claim_type,
         status=view.status,
         journal=view.journal,
+        employee_id=view.employee_id,
+        payroll_run_id=view.payroll_run_id,
         claimant_name=view.claimant_name,
         title=view.title,
         purpose=view.purpose,
@@ -539,6 +545,7 @@ async def create_travel_claim(
         data=service.ClaimInput(
             claim_type=payload.claim_type,
             claimant_name=payload.claimant_name,
+            employee_id=payload.employee_id,
             title=payload.title,
             purpose=payload.purpose,
             departure_at=payload.departure_at,
@@ -596,6 +603,8 @@ async def update_travel_claim(
         claim_id=claim_id,
         data=service.ClaimUpdateInput(
             claimant_name=payload.claimant_name,
+            employee_id=payload.employee_id,
+            clear_employee_id="employee_id" in sent and payload.employee_id is None,
             title=payload.title,
             purpose=payload.purpose,
             clear_purpose="purpose" in sent and payload.purpose is None,

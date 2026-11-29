@@ -366,7 +366,10 @@ export function canEditClaim(claim: Pick<TravelClaim, 'status'>): boolean {
   return claim.status === 'utkast';
 }
 
-export function canDeleteClaim(claim: Pick<TravelClaim, 'status'>): boolean {
+export function canDeleteClaim(
+  claim: Pick<TravelClaim, 'status'> & { payroll_run_id?: number | null },
+): boolean {
+  if (claim.payroll_run_id != null) return false;
   return claim.status === 'utkast' || claim.status === 'godkjent';
 }
 
@@ -374,18 +377,27 @@ export function canApproveClaim(claim: Pick<TravelClaim, 'status'>): boolean {
   return claim.status === 'utkast';
 }
 
-export function canBookClaim(claim: Pick<TravelClaim, 'status' | 'claim_type'>): boolean {
+export function canBookClaim(
+  claim: Pick<TravelClaim, 'status' | 'claim_type'> & { payroll_run_id?: number | null },
+): boolean {
+  if (claim.payroll_run_id != null) return false;
   if (claim.claim_type === 'kjorebok') {
     return claim.status === 'utkast' || claim.status === 'godkjent';
   }
   return claim.status === 'godkjent';
 }
 
-export function canPayoutClaim(claim: Pick<TravelClaim, 'status' | 'claim_type'>): boolean {
+export function canPayoutClaim(
+  claim: Pick<TravelClaim, 'status' | 'claim_type'> & { payroll_run_id?: number | null },
+): boolean {
+  if (claim.payroll_run_id != null) return false;
   return claim.status === 'bokfort' && claim.claim_type !== 'kjorebok';
 }
 
-export function canReverseClaim(claim: Pick<TravelClaim, 'status'>): boolean {
+export function canReverseClaim(
+  claim: Pick<TravelClaim, 'status'> & { payroll_run_id?: number | null },
+): boolean {
+  if (claim.payroll_run_id != null) return false;
   return claim.status === 'bokfort' || claim.status === 'utbetalt';
 }
 

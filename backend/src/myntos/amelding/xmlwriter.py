@@ -109,17 +109,24 @@ def build_a02_xml(
                 "inngaarIGrunnlagForFeriepenger",
                 "true" if inc.inngaar_i_feriepengegrunnlag else "false",
             )
-            _sub(inc_el, "trekkpliktig", "true" if inc.trekkpliktig else "false")
+            _sub(
+                inc_el,
+                "inngaarIGrunnlagForTrekk",
+                "true" if inc.trekkpliktig else "false",
+            )
             loenn_el = _sub(inc_el, "loennsinntekt")
             _sub(loenn_el, "beskrivelse", inc.beskrivelse)
-            _sub(loenn_el, "fordel", "kontantytelse")
+            _sub(loenn_el, "fordel", inc.fordel)
+            if inc.antall is not None:
+                _sub(loenn_el, "antall", _fmt_amount(inc.antall))
 
         if person.forskuddstrekk != ZERO:
             trekk_el = _sub(mottaker, "forskuddstrekk")
             # Negative amount per Skatteetaten A-melding specification!
             _sub(trekk_el, "beloep", _fmt_amount(person.forskuddstrekk))
 
-    # Employer national insurance (arbeidsgiveravgift) per zone.
+    # Employer national insurance (arbeidsgiveravgift) per zone, plus any NAV refund
+    # AGA reduction booked in the month.
     aga_group = _sub(oppgave, "arbeidsgiveravgift")
     for aga_line in payload.arbeidsgiveravgift:
         zone_el = _sub(aga_group, "avgiftPerSone")
@@ -128,6 +135,12 @@ def build_a02_xml(
         _sub(zone_el, "avgiftsgrunnlag", _fmt_amount(aga_line.avgiftsgrunnlag))
         _sub(zone_el, "prosentsats", _fmt_rate_pct(aga_line.sats))
         _sub(zone_el, "beregnetAvgift", _fmt_amount(aga_line.beregnet_avgift))
+    for nav_line in payload.nav_refund_aga_lines:
+        ref_el = _sub(aga_group, "refusjonArbeidsgiveravgift")
+        _sub(ref_el, "sone", nav_line.sone)
+        _sub(ref_el, "avgiftsgrunnlag", _fmt_amount(nav_line.avgiftsgrunnlag))
+        _sub(ref_el, "prosentsats", _fmt_rate_pct(nav_line.sats))
+        _sub(ref_el, "refundertAvgift", _fmt_amount(nav_line.refundert_avgift))
 
     # Summary totals block (leveranseoppsummering)
     summary = _sub(oppgave, "oppsummering")

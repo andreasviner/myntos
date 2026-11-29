@@ -205,6 +205,20 @@ describe('labels, workflow eligibility, and voucher links', () => {
     const bookedEnk = { status: 'bokfort' as const, claim_type: 'kjorebok' as const, transaction_id: 43 };
     expect(canPayoutClaim(bookedEnk)).toBe(false);
     expect(canReverseClaim(bookedEnk)).toBe(true);
+
+    // Claims linked to a payroll run cannot be separately booked, paid out, reversed, or deleted
+    const linked = {
+      status: 'bokfort' as const,
+      claim_type: 'reiseregning' as const,
+      transaction_id: 44,
+      payroll_run_id: 9,
+    };
+    expect(canPayoutClaim(linked)).toBe(false);
+    expect(canReverseClaim(linked)).toBe(false);
+    expect(canBookClaim({ status: 'godkjent', claim_type: 'reiseregning', payroll_run_id: 9 })).toBe(
+      false,
+    );
+    expect(canDeleteClaim({ status: 'godkjent', payroll_run_id: 9 })).toBe(false);
   });
 
   it('builds a /bilag/ URL filtered to the REISE journal and year', () => {

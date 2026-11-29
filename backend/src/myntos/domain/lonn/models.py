@@ -44,6 +44,28 @@ class PayrollRunStatus(enum.StrEnum):
     REVERSERT = "reversert"
 
 
+class PayrollVariableKind(enum.StrEnum):
+    TIMELONN = "timelonn"
+    OVERTID = "overtid"
+    BONUS = "bonus"
+    PROVISJON = "provisjon"
+    TILLEGG = "tillegg"
+    TREKK = "trekk"
+
+
+class NavRefundKind(enum.StrEnum):
+    SYKEPENGER = "sykepenger"
+    FORELDREPENGER = "foreldrepenger"
+    PLEIEPENGER = "pleiepenger"
+
+
+class NavRefundStatus(enum.StrEnum):
+    REGISTRERT = "registrert"
+    BOKFORT = "bokfort"
+    UTBETALT = "utbetalt"
+    REVERSERT = "reversert"
+
+
 class EmploymentType(enum.StrEnum):
     ORDINAERT = "ordinaertArbeidsforhold"
     MARITIMT = "maritimtArbeidsforhold"
@@ -276,6 +298,15 @@ class PayrollRun(Base):
         AMOUNT, nullable=False, default=Decimal("0.00")
     )
     total_otp: Mapped[Decimal] = mapped_column(AMOUNT, nullable=False, default=Decimal("0.00"))
+    total_travel_tax_free: Mapped[Decimal] = mapped_column(
+        AMOUNT, nullable=False, default=Decimal("0.00")
+    )
+    total_travel_taxable: Mapped[Decimal] = mapped_column(
+        AMOUNT, nullable=False, default=Decimal("0.00")
+    )
+    total_net_deduction: Mapped[Decimal] = mapped_column(
+        AMOUNT, nullable=False, default=Decimal("0.00")
+    )
 
     transaction_pk: Mapped[int | None] = mapped_column(
         ForeignKey("gl_transaction.id", ondelete="RESTRICT")
@@ -319,6 +350,9 @@ class PayrollRunLine(Base):
         CheckConstraint("vacation_deduction >= 0", name="vacation_deduction"),
         CheckConstraint("holiday_pay_payout >= 0", name="holiday_pay_payout"),
         CheckConstraint("forskuddstrekk >= 0", name="forskuddstrekk"),
+        CheckConstraint("travel_tax_free >= 0", name="travel_tax_free"),
+        CheckConstraint("travel_taxable >= 0", name="travel_taxable"),
+        CheckConstraint("net_deduction >= 0", name="net_deduction"),
         Index("ix_payroll_line_company_run", "company_id", "payroll_run_id"),
         Index("ix_payroll_line_company_employee", "company_id", "employee_id"),
     )
@@ -371,6 +405,11 @@ class PayrollRunLine(Base):
     )
     otp_basis: Mapped[Decimal] = mapped_column(AMOUNT, nullable=False, default=Decimal("0.00"))
     otp_amount: Mapped[Decimal] = mapped_column(AMOUNT, nullable=False, default=Decimal("0.00"))
+    travel_tax_free: Mapped[Decimal] = mapped_column(
+        AMOUNT, nullable=False, default=Decimal("0.00")
+    )
+    travel_taxable: Mapped[Decimal] = mapped_column(AMOUNT, nullable=False, default=Decimal("0.00"))
+    net_deduction: Mapped[Decimal] = mapped_column(AMOUNT, nullable=False, default=Decimal("0.00"))
 
     payslip_storage_key: Mapped[str | None] = mapped_column(String(255))
     payslip_sha256: Mapped[str | None] = mapped_column(String(64))
@@ -378,3 +417,130 @@ class PayrollRunLine(Base):
     payroll_run: Mapped[PayrollRun] = relationship(back_populates="lines")
     employee: Mapped[Employee] = relationship()
     employment: Mapped[Employment | None] = relationship()
+    variable_lines: Mapped[list[PayrollVariableLine]] = relationship(
+        back_populates="payroll_run_line",
+        cascade="all, delete-orphan",
+        order_by="PayrollVariableLine.id",
+    )
+
+
+class PayrollVariableLine(Base):
+    """One hourly, overtime, bonus, commission, supplement, or deduction row on a payroll line."""
+
+    __tablename__ = "payroll_variable_line"
+    __table_args__ = (
+        CheckConstraint(
+            "kind IN ('timelonn', 'overtid', 'bonus', 'provisjon', 'tillegg', 'trekk')",
+            name="kind",
+        ),
+        CheckConstraint("amount > 0", name="pos_amount"),
+        CheckConstraint("hours IS NULL OR hours > 0", name="pos_hours"),
+        CheckConstraint("rate IS NULL OR rate >= 0", name="non_neg_rate"),
+        Index("ix_payroll_var_line_company_run", "company_id", "payroll_run_id"),
+        Index("ix_payroll_var_line_run_line", "payroll_run_line_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(
+        ForeignKey("company.id", ondelete="CASCADE", name="fk_payroll_var_line_company"),
+        nullable=False,
+    )
+    payroll_run_id: Mapped[int] = mapped_column(
+        ForeignKey("payroll_run.id", ondelete="CASCADE", name="fk_payroll_var_line_run"),
+        nullable=False,
+    )
+    payroll_run_line_id: Mapped[int] = mapped_column(
+        ForeignKey("payroll_run_line.id", ondelete="CASCADE", name="fk_payroll_var_line_line"),
+        nullable=False,
+    )
+    employee_id: Mapped[int] = mapped_column(
+        ForeignKey("employee.id", ondelete="RESTRICT", name="fk_payroll_var_line_emp"),
+        nullable=False,
+    )
+    kind: Mapped[str] = mapped_column(String(24), nullable=False)
+    description: Mapped[str] = mapped_column(String(255), nullable=False)
+    hours: Mapped[Decimal | None] = mapped_column(Numeric(10, 2), nullable=True)
+    rate: Mapped[Decimal | None] = mapped_column(Numeric(18, 2), nullable=True)
+    amount: Mapped[Decimal] = mapped_column(AMOUNT, nullable=False)
+    feriepenger_eligible: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    is_net_deduction: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
+    payroll_run_line: Mapped[PayrollRunLine] = relationship(back_populates="variable_lines")
+    employee: Mapped[Employee] = relationship()
+
+
+class NavRefundClaim(Base):
+    """Employer claim for NAV sykepenger, foreldrepenger, or pleiepenger refund (1579/5800/5820)."""
+
+    __tablename__ = "nav_refund_claim"
+    __table_args__ = (
+        CheckConstraint(
+            "kind IN ('sykepenger', 'foreldrepenger', 'pleiepenger')",
+            name="kind",
+        ),
+        CheckConstraint(
+            "status IN ('registrert', 'bokfort', 'utbetalt', 'reversert')",
+            name="status",
+        ),
+        CheckConstraint("period_to >= period_from", name="period_order"),
+        CheckConstraint("refund_amount > 0", name="pos_refund"),
+        CheckConstraint("feriepenger_refund_amount >= 0", name="non_neg_fp"),
+        CheckConstraint("aga_rate >= 0 AND aga_rate <= 0.3000", name="aga_rate"),
+        CheckConstraint("aga_refund_amount >= 0", name="non_neg_aga"),
+        Index("ix_nav_refund_company_booked", "company_id", "booked_date"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(
+        ForeignKey("company.id", ondelete="CASCADE", name="fk_nav_refund_company"),
+        nullable=False,
+        index=True,
+    )
+    employee_id: Mapped[int] = mapped_column(
+        ForeignKey("employee.id", ondelete="RESTRICT", name="fk_nav_refund_employee"),
+        nullable=False,
+        index=True,
+    )
+    kind: Mapped[str] = mapped_column(String(24), nullable=False)
+    period_from: Mapped[date] = mapped_column(Date, nullable=False)
+    period_to: Mapped[date] = mapped_column(Date, nullable=False)
+    booked_date: Mapped[date] = mapped_column(Date, nullable=False)
+    paid_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    refund_amount: Mapped[Decimal] = mapped_column(AMOUNT, nullable=False)
+    feriepenger_refund_amount: Mapped[Decimal] = mapped_column(
+        AMOUNT, nullable=False, default=Decimal("0.00")
+    )
+    aga_rate: Mapped[Decimal] = mapped_column(RATE, nullable=False, default=Decimal("0.0000"))
+    aga_refund_amount: Mapped[Decimal] = mapped_column(
+        AMOUNT, nullable=False, default=Decimal("0.00")
+    )
+    status: Mapped[str] = mapped_column(
+        String(16), nullable=False, default=NavRefundStatus.BOKFORT.value
+    )
+    accrual_voucher_id: Mapped[int | None] = mapped_column(
+        ForeignKey("gl_transaction.id", ondelete="SET NULL", name="fk_nav_refund_accrual_tx"),
+        nullable=True,
+    )
+    payout_voucher_id: Mapped[int | None] = mapped_column(
+        ForeignKey("gl_transaction.id", ondelete="SET NULL", name="fk_nav_refund_payout_tx"),
+        nullable=True,
+    )
+    reversed_by_voucher_id: Mapped[int | None] = mapped_column(
+        ForeignKey("gl_transaction.id", ondelete="SET NULL", name="fk_nav_refund_rev_tx"),
+        nullable=True,
+    )
+    payout_reversal_voucher_id: Mapped[int | None] = mapped_column(
+        ForeignKey("gl_transaction.id", ondelete="SET NULL", name="fk_nav_refund_payout_rev_tx"),
+        nullable=True,
+    )
+    reference: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    created_by_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("app_user.id", ondelete="SET NULL", name="fk_nav_refund_created_by"),
+        nullable=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+
+    employee: Mapped[Employee] = relationship()

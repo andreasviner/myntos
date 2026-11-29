@@ -65,9 +65,15 @@ until the payment actually leaves. The same page handles supplier credit notes
 
 ## Good to know
 
-- The headline cards «Ubetalt leverandørgjeld» and «Forfalt til betaling»
-  update immediately, and filter tabs «Ubetalte», «Forfalte», «Betalte» and
-  «Alle» let them focus on bills that still need payment.
+- The headline cards «Ubetalt leverandørgjeld», «Forfalt til betaling», and
+  «Åpne forskuddsbetalinger (1480 / 1570)» update immediately, and filter tabs
+  «Ubetalte», «Forfalte», «Betalte» and «Alle» let them focus on bills that
+  still need payment.
+- Under «Forskuddsbetalinger» on the same page, they can record an advance
+  payment to a supplier on account `1480` or `1570` («Registrer
+  forskuddsbetaling»), apply open balances to unpaid invoices from the same
+  supplier («Avregn mot faktura»), and reverse applications or prepayments with
+  a written reason.
 - Additional PDFs or photos can be attached later with «Legg ved bilag» on the
   invoice card.
 - Myntos books the invoice in the ledger; the actual money transfer is still

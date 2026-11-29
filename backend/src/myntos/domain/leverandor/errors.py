@@ -41,3 +41,35 @@ class SupplierInvoiceHasPaymentsError(LeverandorError):
     Reversing the purchase voucher alone would leave orphaned 2400 payment lines
     and a negative payable balance; the payments must be reversed first.
     """
+
+
+class SupplierPrepaymentNotFoundError(LeverandorError):
+    """No such supplier prepayment in this company."""
+
+
+class SupplierPrepaymentApplicationNotFoundError(LeverandorError):
+    """No such supplier prepayment application in this company."""
+
+
+class InvalidSupplierPrepaymentError(LeverandorError):
+    """The prepayment input, account choice, date, or reversal reason is invalid."""
+
+
+class PrepaymentSupplierMismatchError(LeverandorError):
+    """A supplier prepayment can only be applied to an invoice from the same supplier."""
+
+
+class PrepaymentExceedsRemainingError(LeverandorError):
+    """The requested application amount exceeds the prepayment's remaining open balance."""
+
+
+class PrepaymentAlreadyReversedError(LeverandorError):
+    """The supplier prepayment has already been reversed."""
+
+
+class PrepaymentHasApplicationsError(LeverandorError):
+    """Cannot reverse a supplier prepayment while non-reversed applications still stand."""
+
+
+class PrepaymentApplicationAlreadyReversedError(LeverandorError):
+    """The prepayment application has already been reversed."""

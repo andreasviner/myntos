@@ -51,6 +51,7 @@ You have an access token and the `company_id` ([myntos-connect](https://myntos.n
 Body fields:
 - `claim_type`: `"reiseregning"`, `"utlegg"`, or `"kjorebok"` (ENK only).
 - `claimant_name`: person claiming («Navn på den som krever»).
+- `employee_id` (optional, AS only, refused on ENK `kjorebok`): links the claim to an `Employee` from `myntos-lonn` so approved or booked claims can be pulled directly into a payroll run (`travel_claim_ids`) and reported in A-melding `A02`.
 - `title`: short heading («Tittel»).
 - `purpose` (optional): business purpose («Formål»). Required on ENK `kjorebok` (either here or per trip `description`).
 - `destination`, `departure_at`, `return_at` (optional): travel itinerary shown on the PDF.
@@ -101,5 +102,5 @@ Body fields:
 ## What you cannot do here
 
 - You cannot initiate an actual bank transfer to the employee's bank account; `utbetal` only records the accounting voucher once the payout is made from the company's bank.
-- You cannot file the taxable excess in the a-melding yet (Myntos calculates and displays the exact `taxable_amount` / AGA basis so it can be entered in the payroll run).
+- Once an AS travel claim is linked to a payroll run (`payroll_run_id` is set via `myntos-lonn`), separate booking, payout, reversal, or deletion on `/reise/` is refused to prevent double payment; manage or reverse it through the payroll run in `myntos-lonn`.
 - Help articles for people using the web app: [Record travel claims and expenses](https://myntos.no/llms/help/travel/record-travel-and-expenses.md) and [Keep a kjørebok for an ENK](https://myntos.no/llms/help/travel/keep-a-kjorebok-for-enk.md).
