@@ -437,10 +437,13 @@ All paths are on `https://api.myntos.no`.
 
 **Find an invoice.** `GET /api/v1/companies/{company_id}/faktura` lists the
 invoice book newest first, drafts, invoices and credit notes together.
-`?status=utkast` or `?status=utstedt` narrows it; `limit` (up to 500, default
-100) and `offset` page through it. `GET /api/v1/companies/{company_id}/faktura/{document_id}`
-fetches one. «Faktura 12» is `document_number` `"12"`, a string; find its `id`
-in the list. An invoice that has been credited has `credited_by_document_id`;
+Optional filters: `status` (`utkast` or `utstedt`), `document_type` (`faktura`
+or `kreditnota`), `party_id`, `payment_state` (`ubetalt`, `delvis_betalt`,
+`betalt`, `kreditert`, `tapsfort`), `overdue_only=true`, `fra=YYYY-MM-DD`,
+`til=YYYY-MM-DD`, `sok=<text>` (buyer name, orgnr, invoice number, KID, or
+reference), plus `limit` (up to 500, default 100) and `offset`.
+`GET /api/v1/companies/{company_id}/faktura/{document_id}` fetches one.
+«Faktura 12» is `document_number` `"12"`, a string; find its `id` in the list. An invoice that has been credited has `credited_by_document_id`;
 a credit note has `document_type: "kreditnota"` and `credits_document_id`.
 An issued faktura says whether it is paid: `payment_state` (`ubetalt`,
 `delvis_betalt`, `betalt`, `kreditert` once a kreditnota cancelled it, or

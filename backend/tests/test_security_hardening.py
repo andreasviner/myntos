@@ -253,7 +253,7 @@ def test_c1_unverified_company_cannot_activate_ki_or_corrupt_seller_party_and_i5
             client,
             "PUT",
             f"/api/v1/companies/{buyer['id']}/ki/abonnement",
-            json={"plan": "pro", "billing_email": "victim@example.no"},
+            json={"plan": "pro", "billing_email": "victim@example.no", "terms_accepted": True},
         )
         assert refused.status_code == 409
         assert refused.json()["code"] == "company_not_confirmed"
@@ -283,7 +283,7 @@ def test_c1_unverified_company_cannot_activate_ki_or_corrupt_seller_party_and_i5
             client,
             "PUT",
             f"/api/v1/companies/{buyer['id']}/ki/abonnement",
-            json={"plan": "start", "billing_email": "faktura@nordlys.no"},
+            json={"plan": "start", "billing_email": "faktura@nordlys.no", "terms_accepted": True},
         )
         assert activated.status_code == 200, activated.text
         assert client.portal.call(read_party) == (
@@ -482,7 +482,8 @@ def test_h1b_outermost_auth_results_only_and_rfc8601_parsing() -> None:
     parsed_smuggled = mottak_parser.parse_inbound_email(smuggled, envelope_from="evil@evil.example")
     assert parsed_smuggled.dmarc_result is None
     assert parsed_smuggled.dkim_result is None
-    assert parsed_smuggled.spf_result == "none"
+    # Untrusted authserv-id (`dmarc=pass.evil.example`) is rejected completely (SEC-41).
+    assert parsed_smuggled.spf_result is None
 
     # 4. DKIM header.d alignment check rejects unaligned third-party DKIM signature.
     unaligned_dkim = _build_email(
@@ -867,7 +868,7 @@ def test_h3_stepped_ki_upgrades_bill_exact_delta_and_total_matches_pro_price(
             client,
             "PUT",
             f"/api/v1/companies/{buyer['id']}/ki/abonnement",
-            json={"plan": "start"},
+            json={"plan": "start", "terms_accepted": True},
         )
         assert r_start.status_code == 200
         assert r_start.json()["invoice"]["amount_excl_vat"] == "49.00"
@@ -876,7 +877,7 @@ def test_h3_stepped_ki_upgrades_bill_exact_delta_and_total_matches_pro_price(
             client,
             "PUT",
             f"/api/v1/companies/{buyer['id']}/ki/abonnement",
-            json={"plan": "pluss"},
+            json={"plan": "pluss", "terms_accepted": True},
         )
         assert r_pluss.status_code == 200
         assert r_pluss.json()["invoice"]["amount_excl_vat"] == "100.00"
@@ -885,7 +886,7 @@ def test_h3_stepped_ki_upgrades_bill_exact_delta_and_total_matches_pro_price(
             client,
             "PUT",
             f"/api/v1/companies/{buyer['id']}/ki/abonnement",
-            json={"plan": "pro"},
+            json={"plan": "pro", "terms_accepted": True},
         )
         assert r_pro.status_code == 200
         assert r_pro.json()["invoice"]["amount_excl_vat"] == "250.00"
@@ -900,7 +901,7 @@ def test_h3_stepped_ki_upgrades_bill_exact_delta_and_total_matches_pro_price(
             client,
             "PUT",
             f"/api/v1/companies/{buyer['id']}/ki/abonnement",
-            json={"plan": "pluss"},
+            json={"plan": "pluss", "terms_accepted": True},
         )
         assert down.status_code == 200
         assert down.json()["invoice"] is None
@@ -909,7 +910,7 @@ def test_h3_stepped_ki_upgrades_bill_exact_delta_and_total_matches_pro_price(
             client,
             "PUT",
             f"/api/v1/companies/{buyer['id']}/ki/abonnement",
-            json={"plan": "pro"},
+            json={"plan": "pro", "terms_accepted": True},
         )
         assert back.status_code == 200
         assert back.json()["invoice"] is None

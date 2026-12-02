@@ -159,7 +159,11 @@ export function setActiveCompany(company: Company): ActiveCompany {
 /** Forget the choice. Sign-out only: the next account must not inherit it. */
 export function clearActiveCompany(): void {
   frozen = null;
-  storage()?.removeItem(ACTIVE_KEY);
+  try {
+    storage()?.removeItem(ACTIVE_KEY);
+  } catch {
+    // Ignore locked-down storage errors.
+  }
 }
 
 /**

@@ -410,7 +410,7 @@ describe('watchReading', () => {
 describe('WP6 deep analysis helpers', () => {
   it('formats the D6 report stamp in Oslo time and maps level names to bokmål', () => {
     expect(reportStampText('2026-11-26T10:15:00Z', 'thinking')).toBe('Laget 26. nov. med Smart');
-    expect(reportStampText('2026-11-26T23:30:00Z', 'free')).toBe('Laget 27. nov. med Gratis');
+    expect(reportStampText('2026-11-26T23:30:00Z', 'free')).toBe('Laget 27. nov. med Lite');
     expect(reportStampText('2026-03-04T12:00:00Z', 'medium')).toBe('Laget 4. mars med Medium');
   });
 

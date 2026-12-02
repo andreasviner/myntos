@@ -103,7 +103,7 @@ async def settle_multiple_invoices_from_line(
     today: date | None = None,
 ) -> tuple[BankStatementLine, Transaction]:
     """Match one bank statement line across multiple open customer or supplier invoices."""
-    line = await bank_service.get_line(db, company=company, line_pk=line_pk)
+    line = await bank_service.get_line(db, company=company, line_pk=line_pk, for_update=True)
 
     if customer_allocations and supplier_allocations:
         raise BankMatchMismatchError(
@@ -195,6 +195,12 @@ async def _settle_customer_invoices(
         if not doc.is_issued:
             raise NotPayableError(
                 "fakturaen er ikke utstedt ennå, så kunden skylder ingenting på den"
+            )
+        if doc.currency_code != "NOK":
+            raise BankMatchMismatchError(
+                f"faktura {doc.document_number} er utstedt i {doc.currency_code} og kan ikke "
+                "samleavstemmes som NOK-beløp. Registrer innbetalingen direkte på fakturaen for "
+                "korrekt valutakurs og agio/disagio"
             )
 
     settled = await faktura_payments.settlements(db, company=company, documents=docs)
@@ -356,6 +362,12 @@ async def _settle_supplier_invoices(
 
     settled = await leverandor_service.settlements(db, company=company, invoices=invs, today=as_of)
     for inv, (_, amount) in zip(invs, checked, strict=True):
+        if inv.currency != "NOK":
+            raise BankMatchMismatchError(
+                f"leverandørfaktura {inv.invoice_number} er i {inv.currency} og kan ikke "
+                "samleavstemmes som NOK-beløp. Registrer betalingen direkte på leverandørfakturaen "
+                "for korrekt valutakurs og agio/disagio"
+            )
         st = settled[inv.id]
         if st.payment_state is SupplierPaymentState.REVERSERT:
             raise SupplierInvoiceNotPayableError(

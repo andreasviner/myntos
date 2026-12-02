@@ -51,7 +51,7 @@ with the question unanswered builds the default and says so in the commit.
 | # | Question | Default | Needed by |
 | --- | --- | --- | --- |
 | D1 | Keep the name «KI-revisor»? Revisorloven protects the titles «registrert revisor» and «statsautorisert revisor», and a person may read «revisor» as an audit. | Keep «KI-revisor», with the fixed line «Dette er en KI-gjennomgang av regnskapet, ikke revisjon etter revisorloven.» on the button's card and on every report. «KI-kontroll» is the fallback name. | WP7 |
-| D2 | When does Myntos start reading a company's vouchers with KI? | **Decided by the owner, 2026-11-26: KI on is enough.** «The main analysis page should work without AI, but be enhanced by the tags when AI is on.» Reading starts at «Gratis» the first time anyone opens `/analyse/` for a company with KI on, and tops up on every later visit (see [Runs](#runs-work-done-after-the-answer)). What is read is kept and never asked for again while unchanged (rule 12). Because a company that switched KI on before this did so for receipts, `/ki/` says that KI on also means this, in the same change that turns the reading on (WP5b), and the page says it while it reads. | WP5, WP5b |
+| D2 | When does Myntos start reading a company's vouchers with KI? | **Decided by the owner, 2026-11-26: KI on is enough.** «The main analysis page should work without AI, but be enhanced by the tags when AI is on.» Reading starts at «Lite» the first time anyone opens `/analyse/` for a company with KI on, and tops up on every later visit (see [Runs](#runs-work-done-after-the-answer)). What is read is kept and never asked for again while unchanged (rule 12). Because a company that switched KI on before this did so for receipts, `/ki/` says that KI on also means this, in the same change that turns the reading on (WP5b), and the page says it while it reads. | WP5, WP5b |
 | D3 | When a company switches KI off, what happens to the summaries and tags already stored? | Nothing is sent from that moment and every run stops, but what is stored stays (it is the company's own data in Myntos's database, and nothing leaves). An owner can delete it all with «Slett KI-analysene» (WP8). | WP5, WP8 |
 | D4 | Who may start a run? | `ledger:write`, the same as asking for a proposal today. Anyone with `ledger:read` may read finished reports. | WP6 |
 | D5 | What do the default pie charts split by? | With KI off, or while less than 90 % of a side is read: account (top five plus «Andre»), because it is exact, needs no KI and is what the person chose when they booked. With KI on and at least 90 % of that side's amount read: by `hva` (the owner's decision under D2), with what is not read yet as its own slice «Ikke lest ennå», never folded into «Andre». | WP2, WP5b |
@@ -59,7 +59,7 @@ with the question unanswered builds the default and says so in the commit.
 | D7 | Accounting basis or cash basis? | Accounting (the income statement), like `/regnskap/`. See [The figures](#the-figures-what-counts). | WP2 |
 
 The levels, since the brief called them «free, small and large»: Myntos has
-three, `free` («Gratis»), `medium` («Medium») and `thinking` («Smart»), and
+three, `free` («Lite»), `medium` («Medium») and `thinking` («Smart»), and
 they map to Løynd's `loynd-lite`, its live `medium` tier and its live `high`
 tier (`LOYND_MODEL`, `LOYND_MODEL_MEDIUM`, `LOYND_MODEL_THINKING`). Løynd's
 `low` tier is not used. The live tiers change model underneath without a
@@ -159,7 +159,7 @@ a way worth writing down.
     before it asks. A run that finds it off stops with `ki_turned_off`, and
     with KI off the page uses no tag, even ones already stored: the page a
     company sees with KI off is the page that needs no KI. Since D2, KI on is
-    enough for the background reading at «Gratis»; the paid levels still
+    enough for the background reading at «Lite»; the paid levels still
     only run when a person presses a button.
 
 11. **Charts are one kit.** The model and the backend never send colours,
@@ -1271,7 +1271,7 @@ reading, **in the same change that turns the reading on (WP5b), not after**:
   beside «Hva som følger med bilaget»: that with KI on, Myntos reads the
   company's vouchers in the background when someone opens «Analyse», what is
   sent (the vouchers' dates, amounts, accounts, descriptions and
-  counterparties), that the vouchers are read at «Gratis» on Løynd's machines
+  counterparties), that the vouchers are read at «Lite» on Løynd's machines
   in Norway and cost none of the plan, that «Dyp KI-analyse» and
   «KI-revisor» run at the level chosen, that Myntos keeps a short summary
   per voucher to avoid asking again, and how to delete it. The «Slå av KI»

@@ -20,14 +20,16 @@ import hashlib
 import hmac
 from datetime import date
 
-from cryptography.fernet import Fernet, InvalidToken
+from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 
+from myntos.auth.idporten.vault import derive_domain_fernet_key
 from myntos.core.config import Settings, get_settings
 from myntos.domain.lonn.errors import InvalidPayrollDataError, PayrollPiiNotAvailableError
 
 _FNR_W1 = (3, 7, 6, 1, 8, 9, 4, 5, 2)
 _FNR_W2 = (5, 4, 3, 2, 7, 6, 5, 4, 3, 2)
 _HMAC_DOMAIN = b"myntos-payroll-fnr-hmac-v1"
+_FALLBACK_KDF_INFO = b"myntos-payroll-pii-fernet-v1"
 
 
 def _raw_key(settings: Settings | None = None) -> bytes:
@@ -47,6 +49,16 @@ def _raw_key(settings: Settings | None = None) -> bytes:
             "krypteringsnøkkel for lønn (PAYROLL_PII_ENCRYPTION_KEY) er ugyldig konfigurert"
         ) from err
     return key_bytes
+
+
+def _cipher(settings: Settings | None = None) -> Fernet | MultiFernet:
+    cfg = settings or get_settings()
+    raw = _raw_key(cfg)
+    if cfg.payroll_pii_encryption_key.strip():
+        return Fernet(raw)
+    # Domain-separated HKDF subkey for new writes; keep legacy raw fallback for decrypting old rows.
+    derived = derive_domain_fernet_key(raw, info=_FALLBACK_KDF_INFO)
+    return MultiFernet([Fernet(derived), Fernet(raw)])
 
 
 def is_pii_encryption_configured(settings: Settings | None = None) -> bool:
@@ -129,15 +141,13 @@ def birth_date_from_fnr(fnr: str) -> date | None:
 
 def seal_fnr(fnr: str, *, settings: Settings | None = None) -> bytes:
     """Encrypt a validated 11-digit fødselsnummer for storage in ``employee.fnr_encrypted``."""
-    cipher = Fernet(_raw_key(settings))
-    return cipher.encrypt(fnr.encode("ascii"))
+    return _cipher(settings).encrypt(fnr.encode("ascii"))
 
 
 def open_fnr(blob: bytes, *, settings: Settings | None = None) -> str:
     """Decrypt a stored fødselsnummer. Raises 503 if decryption fails."""
-    cipher = Fernet(_raw_key(settings))
     try:
-        return cipher.decrypt(blob).decode("ascii")
+        return _cipher(settings).decrypt(blob).decode("ascii")
     except (InvalidToken, UnicodeDecodeError) as err:
         raise PayrollPiiNotAvailableError(
             "kunne ikke dekryptere fødselsnummer. Kontroller PAYROLL_PII_ENCRYPTION_KEY."

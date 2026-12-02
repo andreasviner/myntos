@@ -34,13 +34,43 @@ function toHex(buffer: ArrayBuffer): string {
   return out;
 }
 
-async function signPayload(
-  secret: string,
-  timestamp: string,
-  envelopeTo: string,
-  envelopeFrom: string,
-  rawBytes: Uint8Array,
-): Promise<string> {
+async function readRawWithPrefix(
+  stream: ReadableStream<Uint8Array>,
+  prefix: Uint8Array,
+  maxRawBytes: number,
+): Promise<{ combined: Uint8Array; rawView: Uint8Array } | null> {
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalRaw = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      totalRaw += value.byteLength;
+      if (totalRaw > maxRawBytes) {
+        await reader.cancel();
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  // Allocate a single contiguous buffer holding [signingPrefix || rawEmail] so
+  // signing and forwarding share memory without a 2x 25 MiB copy in the Worker.
+  const combined = new Uint8Array(prefix.byteLength + totalRaw);
+  combined.set(prefix, 0);
+  let offset = prefix.byteLength;
+  for (const chunk of chunks) {
+    combined.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return { combined, rawView: combined.subarray(prefix.byteLength) };
+}
+
+async function signCombined(secret: string, combined: Uint8Array): Promise<string> {
   const encoder = new TextEncoder();
   const key = await crypto.subtle.importKey(
     "raw",
@@ -49,21 +79,19 @@ async function signPayload(
     false,
     ["sign"],
   );
-  const canonTo = envelopeTo.trim().toLowerCase();
-  const canonFrom = envelopeFrom.trim().toLowerCase();
-  const prefix = encoder.encode(`${timestamp}\n${canonTo}\n${canonFrom}\n`);
-  const combined = new Uint8Array(prefix.length + rawBytes.length);
-  combined.set(prefix, 0);
-  combined.set(rawBytes, prefix.length);
   const sig = await crypto.subtle.sign("HMAC", key, combined);
   return `sha256=${toHex(sig)}`;
 }
 
+// Infrastructure / routing / transient status codes that must trigger a
+// Cloudflare Email Routing retry instead of silently dropping an invoice.
+const RETRYABLE_CLIENT_STATUSES = new Set([401, 403, 404, 405, 408, 429]);
+
 export default {
   async email(message: ForwardableEmailMessage, env: Env): Promise<void> {
     if (!env.INBOUND_EMAIL_WEBHOOK_SECRET || !env.WEBHOOK_URL) {
-      console.error("myntos-inbound-email: missing WEBHOOK_URL or INBOUND_EMAIL_WEBHOOK_SECRET");
-      return;
+      // Throw so Cloudflare retries rather than silently dropping invoices on misconfiguration (SEC-41).
+      throw new Error("myntos-inbound-email: missing WEBHOOK_URL or INBOUND_EMAIL_WEBHOOK_SECRET");
     }
 
     if (message.rawSize > MAX_RAW_BYTES) {
@@ -71,23 +99,20 @@ export default {
       return;
     }
 
-    const rawBuffer = await new Response(message.raw).arrayBuffer();
-    const rawBytes = new Uint8Array(rawBuffer);
-    if (rawBytes.byteLength > MAX_RAW_BYTES) {
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    const envelopeFrom = (message.from || "").replace(/[\r\n]/g, "").trim();
+    const envelopeTo = (message.to || "").replace(/[\r\n]/g, "").trim();
+    const prefix = new TextEncoder().encode(
+      `${timestamp}\n${envelopeTo.toLowerCase()}\n${envelopeFrom.toLowerCase()}\n`,
+    );
+
+    const payload = await readRawWithPrefix(message.raw, prefix, MAX_RAW_BYTES);
+    if (payload === null) {
       message.setReject("Message exceeds the 25 MB limit for Myntos invoice intake.");
       return;
     }
 
-    const timestamp = String(Math.floor(Date.now() / 1000));
-    const envelopeFrom = (message.from || "").replace(/[\r\n]/g, "").trim();
-    const envelopeTo = (message.to || "").replace(/[\r\n]/g, "").trim();
-    const signature = await signPayload(
-      env.INBOUND_EMAIL_WEBHOOK_SECRET,
-      timestamp,
-      envelopeTo,
-      envelopeFrom,
-      rawBytes,
-    );
+    const signature = await signCombined(env.INBOUND_EMAIL_WEBHOOK_SECRET, payload.combined);
 
     const response = await fetch(env.WEBHOOK_URL, {
       method: "POST",
@@ -98,23 +123,29 @@ export default {
         "X-Myntos-Envelope-From": envelopeFrom,
         "X-Myntos-Envelope-To": envelopeTo,
       },
-      body: rawBytes,
+      body: payload.rawView,
+      signal: AbortSignal.timeout(25_000),
     });
 
-    if (response.status === 429 || response.status >= 500) {
-      // Throw so Cloudflare retries transient failures rather than silently dropping mail.
-      throw new Error(`Myntos webhook returned ${response.status}`);
-    }
+    try {
+      if (RETRYABLE_CLIENT_STATUSES.has(response.status) || response.status >= 500) {
+        // Throw so Cloudflare retries transient failures, secret-rotation 401s,
+        // and proxy/routing 403/404/405/408 glitches instead of dropping mail.
+        throw new Error(`Myntos webhook returned ${response.status}`);
+      }
 
-    if (response.ok) {
-      // Handle accepted, ignored, and policy-rejected deliveries uniformly at
-      // SMTP level so bounces cannot be used as an oracle to enumerate active
-      // company addresses, inbox switches, or strict allowlist policies.
-      return;
-    }
+      if (response.ok) {
+        // Handle accepted, ignored, and policy-rejected deliveries uniformly at
+        // SMTP level so bounces cannot be used as an oracle to enumerate active
+        // company addresses, inbox switches, or strict allowlist policies.
+        return;
+      }
 
-    // 4xx other than 429 (e.g. malformed email or auth misconfiguration): log
-    // without bouncing spam or leaking internal details.
-    console.error(`myntos-inbound-email: webhook rejected request with status ${response.status}`);
+      // Permanent payload rejection (e.g. 400/413/422 malformed email): log
+      // without bouncing spam or leaking internal details.
+      console.error(`myntos-inbound-email: webhook rejected request with status ${response.status}`);
+    } finally {
+      await response.body?.cancel();
+    }
   },
 };

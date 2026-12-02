@@ -1,22 +1,26 @@
-"""Budgets and budget vs. actual variance API (Tier 3 #35).
+"""Budgets, scenarios, dimension budgets, balance/liquidity budgets & variance API.
 
 ``GET    /companies/{company_id}/budsjett``
-    List every financial year with a saved budget plus eligible P&L accounts.
+    List every saved budget (year, scenario, budget_kind, dimension) plus
+    eligible accounts, groups, and company dimensions.
+``GET    /companies/{company_id}/budsjett/{aar}/scenarier``
+    Side-by-side comparison of every saved scenario for ``aar`` against actuals.
 ``GET    /companies/{company_id}/budsjett/{aar}``
-    One financial year's monthly budget lines, totals, and eligible accounts.
+    One scoped budget's monthly lines, totals, and eligible accounts.
 ``PUT    /companies/{company_id}/budsjett/{aar}``
-    Create or update one financial year's budget (monthly or annual split).
+    Create or update one budget (year, scenario, budget_kind, dimension).
 ``POST   /companies/{company_id}/budsjett/{aar}/kopier-fra-i-fjor``
-    Seed ``aar``'s budget from ``aar - 1`` ledger actuals with optional ±%.
+    Seed a budget from ``aar - 1`` ledger actuals (matching kind & dimension)
+    with optional +/- %.
 ``GET    /companies/{company_id}/budsjett/{aar}/avvik``
-    Live budget vs. actual comparison (YTD, full year, per month, per NS 4102
-    group & account) plus two ``Chart`` specs for ``lib/charts.ts``.
+    Live budget vs. actual comparison (YTD, full year, monthly, NS 4102 groups,
+    accounts) plus two ``Chart`` specs for ``lib/charts.ts``.
 ``GET    /companies/{company_id}/budsjett/{aar}/csv``
     Norwegian Excel CSV export (UTF-8 BOM, semicolon, comma decimals, guarded).
 ``GET    /companies/{company_id}/budsjett/{aar}/pdf``
     Pure-Python A4 landscape PDF budget vs. actual report.
 ``DELETE /companies/{company_id}/budsjett/{aar}``
-    Delete one financial year's budget.
+    Delete one scoped budget.
 """
 
 from __future__ import annotations
@@ -39,6 +43,7 @@ from myntos.api.files import file_response
 from myntos.domain.analyse.charts import Chart
 from myntos.domain.budsjett import export as budget_export
 from myntos.domain.budsjett import service as budget_service
+from myntos.domain.budsjett.models import DEFAULT_SCENARIO, BudgetKind
 from myntos.domain.identity.access import Permission, require_permission
 
 router = APIRouter(tags=["budsjett"])
@@ -50,6 +55,31 @@ ThroughMonthQuery = Annotated[
         ge=1,
         le=12,
         description="Optional cutoff month (1-12) for year-to-date («hittil i år») totals.",
+    ),
+]
+ScenarioQuery = Annotated[
+    str,
+    Query(
+        max_length=budget_service.MAX_SCENARIO_LEN,
+        description="Budget scenario name (defaults to «Hovedbudsjett»).",
+    ),
+]
+BudgetKindQuery = Annotated[
+    BudgetKind,
+    Query(
+        description="Budget kind: «resultat» (P&L 3000-8299), «balanse» (1000-2999), "
+        "or «likviditet» (1000-8299 cash-flow).",
+    ),
+]
+OptionalBudgetKindQuery = Annotated[
+    BudgetKind | None,
+    Query(description="Optional filter on budget kind (resultat, balanse, likviditet)."),
+]
+DimensionValueQuery = Annotated[
+    int | None,
+    Query(
+        ge=1,
+        description="Optional DimensionValue id (avdeling/prosjekt/driftsgren) scoping the budget.",
     ),
 ]
 
@@ -72,8 +102,23 @@ class BudgetGroupMetaResponse(BaseModel):
     side: str
 
 
+class BudgetDimensionOptionResponse(BaseModel):
+    id: int
+    dimension_code: str
+    dimension_name: str
+    value: str
+    description: str
+    label: str
+    is_active: bool
+
+
 class BudgetSummaryResponse(BaseModel):
+    id: int
     year: int
+    scenario: str
+    budget_kind: BudgetKind
+    dimension_value_id: int | None
+    dimension_label: str | None
     name: str
     notes: str | None
     inntekter: Decimal
@@ -86,9 +131,11 @@ class BudgetSummaryResponse(BaseModel):
 class BudgetListResponse(BaseModel):
     company_id: int
     current_year: int
+    budget_kind: BudgetKind
     budgets: list[BudgetSummaryResponse]
     groups: list[BudgetGroupMetaResponse]
     accounts: list[EligibleAccountResponse]
+    dimensions: list[BudgetDimensionOptionResponse]
 
 
 class BudgetRowResponse(BaseModel):
@@ -102,8 +149,13 @@ class BudgetRowResponse(BaseModel):
 
 
 class BudgetResponse(BaseModel):
+    id: int
     company_id: int
     year: int
+    scenario: str
+    budget_kind: BudgetKind
+    dimension_value_id: int | None
+    dimension_label: str | None
     name: str
     notes: str | None
     created_at: datetime
@@ -119,13 +171,13 @@ class BudgetResponse(BaseModel):
 
 
 class BudgetLinePayload(BaseModel):
-    #: Target P&L account number (3000-8299). Provide either this or ``gruppe``.
+    #: Target account number (3000-8299 resultat, 1000-2999 balanse, 1000-8299 likviditet).
     account_number: str | None = Field(default=None, max_length=32)
-    #: Target NS 4102 group key (e.g. ``salgsinntekter``, ``varekostnad``).
+    #: Target NS 4102 group key (e.g. ``salgsinntekter``, ``varekostnad``, ``bankinnskudd``).
     gruppe: str | None = Field(default=None, max_length=64)
     #: Monthly amounts keyed by month number 1..12 (or omit and use ``arsbelop``).
     maneder: dict[int, Decimal] | None = None
-    #: Annual total split evenly across 12 months (exact remainder in December).
+    #: Annual total (split across 12 months for flow budgets; ending balance for balanse).
     arsbelop: Decimal | None = None
 
     def to_domain(self) -> budget_service.BudgetLineInput:
@@ -138,12 +190,18 @@ class BudgetLinePayload(BaseModel):
 
 
 class UpsertBudgetPayload(BaseModel):
+    scenario: str | None = Field(default=None, max_length=budget_service.MAX_SCENARIO_LEN)
+    budget_kind: BudgetKind | None = None
+    dimension_value_id: int | None = Field(default=None, ge=1)
     name: str | None = Field(default=None, max_length=120)
     notes: str | None = Field(default=None, max_length=2000)
     lines: list[BudgetLinePayload] = Field(default_factory=list, max_length=500)
 
 
 class CopyPriorYearPayload(BaseModel):
+    scenario: str | None = Field(default=None, max_length=budget_service.MAX_SCENARIO_LEN)
+    budget_kind: BudgetKind | None = None
+    dimension_value_id: int | None = Field(default=None, ge=1)
     justering_prosent: Decimal = Field(
         default=Decimal("0"),
         ge=budget_service.MIN_ADJUSTMENT_PERCENT,
@@ -198,6 +256,10 @@ class GroupVarianceResponse(BaseModel):
 class BudgetComparisonResponse(BaseModel):
     company_id: int
     year: int
+    scenario: str
+    budget_kind: BudgetKind
+    dimension_value_id: int | None
+    dimension_label: str | None
     name: str
     notes: str | None
     tom_maned: int
@@ -206,6 +268,31 @@ class BudgetComparisonResponse(BaseModel):
     maneder: list[MonthlyVarianceResponse]
     grupper: list[GroupVarianceResponse]
     diagrammer: list[Chart]
+
+
+class ScenarioComparisonItemResponse(BaseModel):
+    budget_id: int
+    scenario: str
+    budget_kind: BudgetKind
+    dimension_value_id: int | None
+    dimension_label: str | None
+    name: str
+    notes: str | None
+    monthly_inntekter: list[Decimal]
+    monthly_kostnader: list[Decimal]
+    monthly_resultat: list[Decimal]
+    total_inntekter: Decimal
+    total_kostnader: Decimal
+    total_resultat: Decimal
+    hittil: VarianceTotalsResponse
+    ar: VarianceTotalsResponse
+
+
+class ScenarioComparisonResponse(BaseModel):
+    company_id: int
+    year: int
+    tom_maned: int
+    scenarier: list[ScenarioComparisonItemResponse]
 
 
 # --- Serialisers --------------------------------------------------------------------
@@ -224,8 +311,13 @@ def _account_resp(a: budget_service.EligibleAccount) -> EligibleAccountResponse:
 
 def _budget_resp(company_id: int, view: budget_service.BudgetView) -> BudgetResponse:
     return BudgetResponse(
+        id=view.id,
         company_id=company_id,
         year=view.year,
+        scenario=view.scenario,
+        budget_kind=view.budget_kind,
+        dimension_value_id=view.dimension_value_id,
+        dimension_label=view.dimension_label,
         name=view.name,
         notes=view.notes,
         created_at=view.created_at,
@@ -276,6 +368,10 @@ def _comparison_resp(
     return BudgetComparisonResponse(
         company_id=company_id,
         year=comp.year,
+        scenario=comp.scenario,
+        budget_kind=comp.budget_kind,
+        dimension_value_id=comp.dimension_value_id,
+        dimension_label=comp.dimension_label,
         name=comp.name,
         notes=comp.notes,
         tom_maned=comp.ytd_month,
@@ -322,27 +418,40 @@ def _comparison_resp(
 
 
 @router.get("/companies/{company_id}/budsjett", openapi_extra=KEY_READ)
-async def list_company_budgets(context: CurrentCompany, db: DbSession) -> BudgetListResponse:
-    """List every saved annual budget («budsjett») for this company plus eligible accounts.
+async def list_company_budgets(
+    context: CurrentCompany,
+    db: DbSession,
+    budget_kind: BudgetKindQuery = BudgetKind.RESULTAT,
+) -> BudgetListResponse:
+    """List every saved budget (years, scenarios, kinds, dimensions) plus eligible accounts.
 
-    Returns each financial year that has a saved budget (with annual budgeted
-    income, costs, result before tax, and account count), the canonical NS 4102
-    income-statement groups (``groups``), and the company's eligible P&L
-    accounts (``accounts``, classes 3-8 excluding 83-89 tax and disposition).
+    Returns every saved budget across all financial years, scenarios (default
+    ``Hovedbudsjett``), budget kinds (``resultat``, ``balanse``, ``likviditet``),
+    and optional dimension scopes (department/project/driftsgren).
 
-    Sign convention: positive amounts mean expected income on ``inntekt``
-    accounts and expected cost on ``kostnad`` accounts (matching ``/analyse/``).
+    Pass ``?budget_kind=balanse`` to receive balance-sheet accounts (1000-2999)
+    and groups, or ``?budget_kind=likviditet`` for combined cash-flow accounts
+    (1000-8299). Defaults to ``resultat`` (P&L 3000-8299 excluding 83-89).
 
     Needs ``ledger:read``; a key needs ``read``.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
-    items, accounts = await budget_service.list_budgets(db, company=context.company)
+    items, accounts = await budget_service.list_budgets(
+        db, company=context.company, budget_kind=budget_kind
+    )
+    dims = await budget_service.list_dimension_options(db, company=context.company)
     return BudgetListResponse(
         company_id=context.company.id,
         current_year=budget_service.today_in_norway().year,
+        budget_kind=budget_kind,
         budgets=[
             BudgetSummaryResponse(
+                id=i.id,
                 year=i.year,
+                scenario=i.scenario,
+                budget_kind=i.budget_kind,
+                dimension_value_id=i.dimension_value_id,
+                dimension_label=i.dimension_label,
                 name=i.name,
                 notes=i.notes,
                 inntekter=i.inntekter,
@@ -355,29 +464,112 @@ async def list_company_budgets(context: CurrentCompany, db: DbSession) -> Budget
         ],
         groups=[
             BudgetGroupMetaResponse(key=k, label=lbl, side=side)
-            for k, lbl, side, _ in budget_service.PL_GROUPS
+            for k, lbl, side, _ in budget_service.groups_for_kind(budget_kind)
         ],
         accounts=[_account_resp(a) for a in accounts],
+        dimensions=[
+            BudgetDimensionOptionResponse(
+                id=d.id,
+                dimension_code=d.dimension_code,
+                dimension_name=d.dimension_name,
+                value=d.value,
+                description=d.description,
+                label=d.label,
+                is_active=d.is_active,
+            )
+            for d in dims
+        ],
+    )
+
+
+@router.get(
+    "/companies/{company_id}/budsjett/{aar}/scenarier",
+    summary="Compare all saved budget scenarios for a financial year",
+    openapi_extra=KEY_READ,
+)
+async def compare_company_budget_scenarios(
+    aar: YearPath,
+    context: CurrentCompany,
+    db: DbSession,
+    budget_kind: OptionalBudgetKindQuery = None,
+    dimension_value_id: DimensionValueQuery = None,
+    tom_maned: ThroughMonthQuery = None,
+) -> ScenarioComparisonResponse:
+    """Compare every saved budget scenario for ``aar`` side by side against actuals.
+
+    Returns each matching scenario (for example ``Hovedbudsjett``,
+    ``Optimistisk``, ``Konservativt``, or department-specific budgets) with its
+    12 monthly totals, annual totals, and live YTD/full-year actual variance.
+    Filter optionally by ``budget_kind``, ``dimension_value_id``, or
+    ``tom_maned``.
+
+    Refusals: 404 ``dimension_not_found``, 422 ``invalid_budget``.
+    Needs ``ledger:read``; a key needs ``read``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_READ)
+    view = await budget_service.compare_scenarios(
+        db,
+        company=context.company,
+        year=aar,
+        budget_kind=budget_kind,
+        dimension_value_id=dimension_value_id,
+        through_month=tom_maned,
+    )
+    return ScenarioComparisonResponse(
+        company_id=context.company.id,
+        year=view.year,
+        tom_maned=view.ytd_month,
+        scenarier=[
+            ScenarioComparisonItemResponse(
+                budget_id=s.budget_id,
+                scenario=s.scenario,
+                budget_kind=s.budget_kind,
+                dimension_value_id=s.dimension_value_id,
+                dimension_label=s.dimension_label,
+                name=s.name,
+                notes=s.notes,
+                monthly_inntekter=list(s.monthly_inntekter),
+                monthly_kostnader=list(s.monthly_kostnader),
+                monthly_resultat=list(s.monthly_resultat),
+                total_inntekter=s.total_inntekter,
+                total_kostnader=s.total_kostnader,
+                total_resultat=s.total_resultat,
+                hittil=_totals_resp(s.ytd),
+                ar=_totals_resp(s.ar),
+            )
+            for s in view.scenarios
+        ],
     )
 
 
 @router.get("/companies/{company_id}/budsjett/{aar}", openapi_extra=KEY_READ)
 async def get_company_budget(
-    aar: YearPath, context: CurrentCompany, db: DbSession
+    aar: YearPath,
+    context: CurrentCompany,
+    db: DbSession,
+    scenario: ScenarioQuery = DEFAULT_SCENARIO,
+    budget_kind: BudgetKindQuery = BudgetKind.RESULTAT,
+    dimension_value_id: DimensionValueQuery = None,
 ) -> BudgetResponse:
-    """Read one financial year's saved budget («budsjett») with monthly amounts per account.
+    """Read one saved budget for ``aar`` with monthly amounts per account.
 
-    Returns every budgeted account with its 12 monthly decimal amounts
-    (January through December) and annual sum, monthly and annual totals for
-    income, costs, and result before tax, plus the company's eligible P&L
-    accounts.
+    Select a specific scenario, budget kind (``resultat``, ``balanse``,
+    ``likviditet``), or dimension (``dimension_value_id``) via query parameters;
+    omitting them returns the default ``Hovedbudsjett`` (``resultat``, whole
+    company).
 
-    Refusals: 404 ``budget_not_found`` when no budget has been saved for
-    ``aar``; 422 ``invalid_budget`` for a year outside 2000-2100.
-    Needs ``ledger:read``; a key needs ``read``.
+    Refusals: 404 ``budget_not_found`` / ``dimension_not_found``; 422
+    ``invalid_budget``. Needs ``ledger:read``; a key needs ``read``.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
-    view = await budget_service.get_budget(db, company=context.company, year=aar)
+    view = await budget_service.get_budget(
+        db,
+        company=context.company,
+        year=aar,
+        scenario=scenario,
+        budget_kind=budget_kind,
+        dimension_value_id=dimension_value_id,
+    )
     return _budget_resp(context.company.id, view)
 
 
@@ -391,30 +583,35 @@ async def upsert_company_budget(
     context: CurrentCompany,
     db: DbSession,
     user: CurrentUser,
+    scenario: ScenarioQuery = DEFAULT_SCENARIO,
+    budget_kind: BudgetKindQuery = BudgetKind.RESULTAT,
+    dimension_value_id: DimensionValueQuery = None,
 ) -> BudgetResponse:
-    """Create or replace a financial year's budget («lagre budsjett»).
+    """Create or replace a budget («lagre budsjett») for ``aar``.
 
-    Each item in ``lines`` targets either a specific P&L ``account_number``
-    (e.g. ``"3000"``, ``"6300"``) or an NS 4102 ``gruppe`` key (e.g.
-    ``"salgsinntekter"``, ``"varekostnad"``), and supplies either:
+    Supports multiple scenarios per year (``scenario``, default
+    ``"Hovedbudsjett"``), three budget kinds (``budget_kind``: ``resultat`` for
+    P&L 3000-8299, ``balanse`` for balance-sheet ending balances 1000-2999,
+    ``likviditet`` for combined cash-flow 1000-8299), and optional per-department
+    or per-project scoping via ``dimension_value_id``. Scope fields can be
+    passed in the JSON body or as query parameters (body takes precedence).
 
-    - ``maneder``: a mapping ``{"1": "50000.00", ..., "12": "50000.00"}``
-      (missing months default to ``"0.00"``), OR
-    - ``arsbelop``: an annual decimal string split evenly across all 12 months
-      with any øre remainder placed in December so the 12 months sum to the
-      exact annual amount.
+    Each item in ``lines`` targets either ``account_number`` or an NS 4102
+    ``gruppe`` key, and supplies either ``maneder`` (``{"1": "50000.00", ...}``)
+    or ``arsbelop`` (split across 12 months with øre remainder in December for
+    ``resultat``/``likviditet``, or uniform ending balance target for
+    ``balanse``). Send amounts as decimal strings, never floats.
 
-    Amounts are positive for expected income on ``inntekt`` accounts and
-    positive for expected expense on ``kostnad`` accounts. Send amounts as
-    decimal strings, never floats. Replaces any existing lines for ``aar``.
-
-    Refusals: 422 ``invalid_budget`` for an unknown or balance-sheet account,
-    accounts 83-89 (tax/disposition), duplicate accounts, invalid month numbers,
-    or specifying both ``maneder`` and ``arsbelop`` on the same line.
+    Refusals: 404 ``dimension_not_found``, 422 ``invalid_budget``.
     Needs ``ledger:write``. For a key it needs ``write`` and may answer 202
     ``approval_pending``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    eff_scenario = payload.scenario if payload.scenario is not None else scenario
+    eff_kind = payload.budget_kind if payload.budget_kind is not None else budget_kind
+    eff_dim = (
+        payload.dimension_value_id if payload.dimension_value_id is not None else dimension_value_id
+    )
     view = await budget_service.upsert_budget(
         db,
         company=context.company,
@@ -423,6 +620,9 @@ async def upsert_company_budget(
         notes=payload.notes,
         lines=[item.to_domain() for item in payload.lines],
         user_id=user.id,
+        scenario=eff_scenario,
+        budget_kind=eff_kind,
+        dimension_value_id=eff_dim,
     )
     return _budget_resp(context.company.id, view)
 
@@ -437,22 +637,28 @@ async def seed_budget_from_prior_year(
     context: CurrentCompany,
     db: DbSession,
     user: CurrentUser,
+    scenario: ScenarioQuery = DEFAULT_SCENARIO,
+    budget_kind: BudgetKindQuery = BudgetKind.RESULTAT,
+    dimension_value_id: DimensionValueQuery = None,
 ) -> BudgetResponse:
-    """Create or replace ``aar``'s budget from ``aar - 1`` ledger actuals («kopier fra i fjor»).
+    """Create or replace a budget from ``aar - 1`` ledger actuals («kopier fra i fjor»).
 
-    Copies actual monthly posted income and costs from ``aar - 1`` per account
-    (excluding opening ``IB``, closing ``AVS``, and tax/disposition accounts
-    83-89, matching ``/analyse/``) and scales every monthly amount by
+    Copies actual monthly figures from ``aar - 1`` matching ``budget_kind`` and
+    optional ``dimension_value_id``, scaling every amount by
     ``justering_prosent`` (for example ``"5.0"`` for +5 % or ``"-10.0"`` for
-    -10 %). Replaces any existing budget lines for ``aar``.
+    -10 %). Replaces any existing lines for that ``(year, scenario, kind,
+    dimension)`` scope.
 
-    Refusals: 409 ``no_prior_year_data`` when ``aar - 1`` has no posted income
-    or cost lines in Myntos; 422 ``invalid_budget`` for invalid year or
-    percentage outside -100 to 1000.
-    Needs ``ledger:write``. For a key it needs ``write`` and may answer 202
-    ``approval_pending``.
+    Refusals: 404 ``dimension_not_found``, 409 ``no_prior_year_data``, 422
+    ``invalid_budget``. Needs ``ledger:write``. For a key it needs ``write``
+    and may answer 202 ``approval_pending``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    eff_scenario = payload.scenario if payload.scenario is not None else scenario
+    eff_kind = payload.budget_kind if payload.budget_kind is not None else budget_kind
+    eff_dim = (
+        payload.dimension_value_id if payload.dimension_value_id is not None else dimension_value_id
+    )
     view = await budget_service.copy_from_prior_year(
         db,
         company=context.company,
@@ -461,6 +667,9 @@ async def seed_budget_from_prior_year(
         name=payload.name,
         notes=payload.notes,
         user_id=user.id,
+        scenario=eff_scenario,
+        budget_kind=eff_kind,
+        dimension_value_id=eff_dim,
     )
     return _budget_resp(context.company.id, view)
 
@@ -471,32 +680,35 @@ async def budget_vs_actual(
     context: CurrentCompany,
     db: DbSession,
     tom_maned: ThroughMonthQuery = None,
+    scenario: ScenarioQuery = DEFAULT_SCENARIO,
+    budget_kind: BudgetKindQuery = BudgetKind.RESULTAT,
+    dimension_value_id: DimensionValueQuery = None,
 ) -> BudgetComparisonResponse:
-    """Live budget vs. actual variance («budsjett mot regnskap») for one year.
+    """Live budget vs. actual variance («budsjett mot regnskap») for one scoped budget.
 
-    Compares the saved budget for ``aar`` against actual posted ledger income
-    and costs (excluding ``IB``, ``AVS``, and accounts 83-89) across:
+    Compares the saved budget for ``(aar, scenario, budget_kind,
+    dimension_value_id)`` against posted ledger actuals:
 
-    - ``hittil``: year-to-date totals through ``tom_maned`` (defaults to the
-      current month for the current year, 12 for past years, 0 for future years).
-    - ``ar``: full-year totals (months 1-12).
-    - ``maneder``: monthly income, costs, and result before tax for all 12 months.
-    - ``grupper``: NS 4102 P&L groups with child ``kontoer`` (including accounts
-      that have actuals even if not budgeted).
-    - ``diagrammer``: two ``Chart`` specs (monthly budgeted vs. actual income
-      and costs) ready for ``lib/charts.ts``.
+    - For ``resultat``: operating P&L flows (3000-8299, excl. IB/AVS/83-89).
+    - For ``balanse``: cumulative month-end balances on classes 1000-2999
+      (including IB opening balances).
+    - For ``likviditet``: monthly cash-flow movements on classes 1000-8299
+      (excl. IB/AVS/83-89).
+    - When ``dimension_value_id`` is set, actuals are filtered strictly to lines
+      allocated to that department/project/driftsgren.
 
-    Variance sign: ``avvik_kr = regnskap - budsjett``. For income and result,
-    positive ``avvik_kr`` is favorable (``gunstig: true``); for costs, negative
-    or zero ``avvik_kr`` is favorable (spent less than or equal to budget).
-    ``avvik_prosent`` is ``null`` when ``budsjett`` is 0.
-
-    Refusals: 404 ``budget_not_found`` when no budget exists for ``aar``.
+    Refusals: 404 ``budget_not_found`` / ``dimension_not_found``.
     Needs ``ledger:read``; a key needs ``read``.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
     comp = await budget_service.compare_budget_vs_actual(
-        db, company=context.company, year=aar, through_month=tom_maned
+        db,
+        company=context.company,
+        year=aar,
+        through_month=tom_maned,
+        scenario=scenario,
+        budget_kind=budget_kind,
+        dimension_value_id=dimension_value_id,
     )
     return _comparison_resp(context.company.id, comp)
 
@@ -507,16 +719,26 @@ async def budget_vs_actual_csv(
     context: CurrentCompany,
     db: DbSession,
     tom_maned: ThroughMonthQuery = None,
+    scenario: ScenarioQuery = DEFAULT_SCENARIO,
+    budget_kind: BudgetKindQuery = BudgetKind.RESULTAT,
+    dimension_value_id: DimensionValueQuery = None,
 ) -> Response:
-    """Download budget vs. actual variance for ``aar`` as Norwegian Excel CSV.
+    """Download budget vs. actual variance as Norwegian Excel CSV.
 
     UTF-8 with BOM, semicolon delimiter, comma decimal separator, CRLF endings,
     and spreadsheet formula-injection protection on free-text columns.
-    Refusals: 404 ``budget_not_found``. Needs ``ledger:read``; a key needs ``read``.
+    Refusals: 404 ``budget_not_found`` / ``dimension_not_found``.
+    Needs ``ledger:read``; a key needs ``read``.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
     comp = await budget_service.compare_budget_vs_actual(
-        db, company=context.company, year=aar, through_month=tom_maned
+        db,
+        company=context.company,
+        year=aar,
+        through_month=tom_maned,
+        scenario=scenario,
+        budget_kind=budget_kind,
+        dimension_value_id=dimension_value_id,
     )
     content = budget_export.render_budget_csv(context.company, comp)
     return file_response(
@@ -534,16 +756,26 @@ async def budget_vs_actual_pdf(
     context: CurrentCompany,
     db: DbSession,
     tom_maned: ThroughMonthQuery = None,
+    scenario: ScenarioQuery = DEFAULT_SCENARIO,
+    budget_kind: BudgetKindQuery = BudgetKind.RESULTAT,
+    dimension_value_id: DimensionValueQuery = None,
 ) -> Response:
-    """Download budget vs. actual variance for ``aar`` as a printable A4 landscape PDF.
+    """Download budget vs. actual variance as a printable A4 landscape PDF.
 
     Includes summary KPIs, NS 4102 group and account variance table (YTD and
-    full year), and 12-month comparison table. Refusals: 404
-    ``budget_not_found``. Needs ``ledger:read``; a key needs ``read``.
+    full year), and 12-month comparison table.
+    Refusals: 404 ``budget_not_found`` / ``dimension_not_found``.
+    Needs ``ledger:read``; a key needs ``read``.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
     comp = await budget_service.compare_budget_vs_actual(
-        db, company=context.company, year=aar, through_month=tom_maned
+        db,
+        company=context.company,
+        year=aar,
+        through_month=tom_maned,
+        scenario=scenario,
+        budget_kind=budget_kind,
+        dimension_value_id=dimension_value_id,
     )
     content = budget_export.render_budget_pdf(context.company, comp)
     return file_response(
@@ -560,14 +792,28 @@ async def budget_vs_actual_pdf(
     status_code=status.HTTP_204_NO_CONTENT,
     openapi_extra=key_write("slette budsjettet"),
 )
-async def delete_company_budget(aar: YearPath, context: CurrentCompany, db: DbSession) -> Response:
-    """Delete the saved budget for ``aar`` («slett budsjett»).
+async def delete_company_budget(
+    aar: YearPath,
+    context: CurrentCompany,
+    db: DbSession,
+    scenario: ScenarioQuery = DEFAULT_SCENARIO,
+    budget_kind: BudgetKindQuery = BudgetKind.RESULTAT,
+    dimension_value_id: DimensionValueQuery = None,
+) -> Response:
+    """Delete one saved budget («slett budsjett»).
 
     Budgets are planning records, not statutory posted vouchers, so deleting
     one leaves the accounting ledger untouched. Refusals: 404
-    ``budget_not_found``. Needs ``ledger:write``; for a key it needs ``write``
-    and may answer 202 ``approval_pending``.
+    ``budget_not_found`` / ``dimension_not_found``. Needs ``ledger:write``; for
+    a key it needs ``write`` and may answer 202 ``approval_pending``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
-    await budget_service.delete_budget(db, company=context.company, year=aar)
+    await budget_service.delete_budget(
+        db,
+        company=context.company,
+        year=aar,
+        scenario=scenario,
+        budget_kind=budget_kind,
+        dimension_value_id=dimension_value_id,
+    )
     return Response(status_code=status.HTTP_204_NO_CONTENT)

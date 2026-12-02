@@ -8,15 +8,21 @@ import {
 } from './webhooks';
 
 describe('webhook event catalogue and labels', () => {
-  it('exposes the five closed-set business events plus test event label', () => {
+  it('exposes the nine closed-set business events plus test event label', () => {
     expect(WEBHOOK_EVENT_OPTIONS.map((o) => o.value)).toEqual([
       'faktura.utstedt',
       'faktura.betalt',
+      'faktura.kreditert',
+      'faktura.sendt',
       'bilag.bokfort',
+      'leverandorfaktura.bokfort',
+      'leverandorfaktura.betalt',
       'innkommende.mottatt',
       'periodelas.endret',
     ]);
     expect(webhookEventLabel('faktura.utstedt')).toBe('Faktura utstedt');
+    expect(webhookEventLabel('faktura.kreditert')).toBe('Faktura kreditert');
+    expect(webhookEventLabel('leverandorfaktura.betalt')).toBe('Leverandørfaktura betalt');
     expect(webhookEventLabel('webhook.test')).toBe('Test-hendelse');
     expect(webhookEventLabel('ukjent')).toBe('ukjent');
   });

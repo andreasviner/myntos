@@ -80,6 +80,7 @@ from myntos.domain.arsoppgjor.findings import Finding, blocking, feil, merknad
 from myntos.domain.ledger import period_locks, posting
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.chart import (
+    IMPORT_INPUT_VAT_ACCOUNT,
     INPUT_VAT_ACCOUNT,
     OPENING_JOURNAL_DESCRIPTION,
     OPENING_JOURNAL_ID,
@@ -351,6 +352,14 @@ async def review(
                     "eller før saldoen på kontoen den hører sammen med.",
                 )
             )
+        elif not account.is_active:
+            findings.append(
+                feil(
+                    "inaktiv_konto",
+                    f"{where}: konto {account.account_number} er deaktivert i kontoplanen. "
+                    "Aktiver kontoen eller før saldoen på en aktiv balansekonto.",
+                )
+            )
         elif not account.account_type.is_balance_account:
             findings.append(
                 feil(
@@ -360,7 +369,11 @@ async def review(
                     "egenkapitalen. Bruk saldobalansen etter årsoppgjøret.",
                 )
             )
-        elif account.account_number in {OUTPUT_VAT_ACCOUNT, INPUT_VAT_ACCOUNT}:
+        elif account.account_number in {
+            OUTPUT_VAT_ACCOUNT,
+            INPUT_VAT_ACCOUNT,
+            IMPORT_INPUT_VAT_ACCOUNT,
+        }:
             findings.append(
                 feil(
                     "mva_konto",

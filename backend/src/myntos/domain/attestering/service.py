@@ -927,8 +927,10 @@ async def list_requests(
     document_kind: DocumentKind | None = None,
     mine_only: bool = False,
     is_agent_key: bool = False,
+    limit: int = 200,
 ) -> list[RequestView]:
     """List approval requests for ``company`` with target summaries and step history."""
+    bounded = max(1, min(limit, 500))
     query = _request_query().where(AttesteringRequest.company_id == company.id)
     if status is not None:
         query = query.where(AttesteringRequest.status == status.value)
@@ -937,7 +939,9 @@ async def list_requests(
 
     rows = list(
         await db.scalars(
-            query.order_by(AttesteringRequest.requested_at.desc(), AttesteringRequest.id.desc())
+            query.order_by(
+                AttesteringRequest.requested_at.desc(), AttesteringRequest.id.desc()
+            ).limit(bounded)
         )
     )
     views = await _hydrate_requests(
@@ -988,6 +992,12 @@ async def submit_for_approval(
     party_id: int | None = None
     dim_ids: list[int] = []
     if document_kind is DocumentKind.LEVERANDORFAKTURA:
+        # Lock target row so concurrent submissions cannot create duplicate active workflows.
+        await db.execute(
+            select(SupplierInvoice.id)
+            .where(SupplierInvoice.id == document_id, SupplierInvoice.company_id == company.id)
+            .with_for_update()
+        )
         invoice = await leverandor_service.get_supplier_invoice(
             db, company=company, supplier_invoice_id=document_id
         )
@@ -996,7 +1006,9 @@ async def submit_for_approval(
             raise ApprovalConflictError(
                 "en reversert leverandørfaktura kan ikke sendes til attestering"
             )
-        amount = invoice.gross_amount
+        # Always evaluate NOK approval thresholds against the effective NOK gross
+        # amount, never raw foreign currency face value.
+        amount = leverandor_service.effective_nok_gross(invoice)
         party_id = invoice.party_id
         dim_ids = sorted(
             {
@@ -1006,6 +1018,11 @@ async def submit_for_approval(
             }
         )
     else:
+        await db.execute(
+            select(TravelClaim.id)
+            .where(TravelClaim.id == document_id, TravelClaim.company_id == company.id)
+            .with_for_update()
+        )
         claim = await reise_service.get_claim_row(db, company=company, claim_id=document_id)
         if claim.status == ClaimStatus.REVERSERT.value:
             raise ApprovalConflictError(
@@ -1122,6 +1139,70 @@ async def approve_request(
     if not eligible:
         raise ApprovalForbiddenError(refusal or "du har ikke tilgang til å godkjenne dette kravet")
 
+    # Segregation of Duties (SEC-14): forbid self-approval whenever enough
+    # independent eligible approvers exist in the company to satisfy the remaining
+    # approval steps (solo-owner / two-admin 2-step companies are not deadlocked).
+    originator_ids: set[int] = set()
+    if req.requested_by_user_id is not None:
+        originator_ids.add(req.requested_by_user_id)
+    if req.document_kind == DocumentKind.REISE.value:
+        claim_check = await db.scalar(
+            select(TravelClaim).where(
+                TravelClaim.id == req.document_id, TravelClaim.company_id == company.id
+            )
+        )
+        if claim_check is not None:
+            if claim_check.created_by_user_id is not None:
+                originator_ids.add(claim_check.created_by_user_id)
+            if claim_check.employee_id is not None:
+                from myntos.domain.lonn.models import Employee
+
+                emp_uid = await db.scalar(
+                    select(Employee.user_id).where(
+                        Employee.id == claim_check.employee_id,
+                        Employee.company_id == company.id,
+                    )
+                )
+                if emp_uid is not None:
+                    originator_ids.add(emp_uid)
+
+    if user.id in originator_ids:
+        approved_actors = {
+            s.actor_user_id
+            for s in req.steps
+            if s.action == StepAction.GODKJENT.value and s.actor_user_id is not None
+        }
+        other_members = list(
+            await db.scalars(
+                select(CompanyMembership)
+                .join(User, User.id == CompanyMembership.user_id)
+                .where(
+                    CompanyMembership.company_id == company.id,
+                    CompanyMembership.user_id != user.id,
+                    User.is_active.is_(True),
+                    User.deleted_at.is_(None),
+                )
+            )
+        )
+        other_eligible_count = sum(
+            1
+            for m in other_members
+            if m.user_id not in approved_actors
+            and m.user_id not in originator_ids
+            and _eligibility_for_rule(
+                req,
+                user_id=m.user_id,
+                role=m.role,
+                active_write_members=active_write_members,
+            )[0]
+        )
+        remaining_steps = max(1, req.required_approvals - len(approved_actors))
+        if other_eligible_count >= remaining_steps:
+            raise ApprovalForbiddenError(
+                "du kan ikke godkjenne din egen forespørsel eller eget utlegg når selskapet har "
+                "en annen godkjenner"
+            )
+
     now = utc_now()
     next_step = req.approvals_count + 1
     step = AttesteringStep(
@@ -1148,11 +1229,17 @@ async def approve_request(
                 )
             )
             if claim is not None and claim.status == ClaimStatus.UTKAST.value:
+                if claim.total_amount != req.amount:
+                    raise ApprovalConflictError(
+                        "beløpet på reiseregningen har endret seg etter innsending til "
+                        "attestering. Trekk tilbake og send inn kravet på nytt"
+                    )
                 await reise_service.approve_claim(
                     db,
                     company=company,
                     claim_id=claim.id,
                     approved_by_user_id=user.id,
+                    _via_attestering=True,
                 )
     else:
         req.status = RequestStatus.DELVIS_GODKJENT.value
@@ -1336,7 +1423,7 @@ async def assert_supplier_invoice_approved_for_payment(
         db,
         company,
         document_kind=DocumentKind.LEVERANDORFAKTURA,
-        amount=invoice.gross_amount,
+        amount=leverandor_service.effective_nok_gross(invoice),
         party_id=invoice.party_id,
         dimension_value_ids=dim_ids,
     )
@@ -1357,4 +1444,59 @@ async def assert_supplier_invoice_approved_for_payment(
         raise ApprovalRequiredBeforePaymentError(
             f"leverandørfaktura {invoice.invoice_number} krever godkjent attestering før betaling "
             f"(regel «{matched.name}»). Send fakturaen til attestering og få den godkjent først"
+        )
+
+
+async def active_rule_for_travel_claim(
+    db: AsyncSession,
+    company: Company,
+    claim: TravelClaim,
+) -> AttesteringRule | None:
+    """Return the active matching ``AttesteringRule`` for ``claim``, or ``None`` (SEC-05)."""
+    has_rule = await db.scalar(
+        select(AttesteringRule.id)
+        .where(
+            AttesteringRule.company_id == company.id,
+            AttesteringRule.active.is_(True),
+            AttesteringRule.document_kind.in_(
+                (RuleDocumentKind.ALLE.value, RuleDocumentKind.REISE.value)
+            ),
+        )
+        .limit(1)
+    )
+    if has_rule is None:
+        return None
+    return await evaluate_rules(
+        db,
+        company,
+        document_kind=DocumentKind.REISE,
+        amount=claim.total_amount,
+    )
+
+
+async def assert_travel_claim_approved_for_booking_or_payout(
+    db: AsyncSession,
+    company: Company,
+    claim: TravelClaim,
+) -> None:
+    """Refuse booking/payout/payroll when an active rule requires attestering (SEC-05)."""
+    matched = await active_rule_for_travel_claim(db, company, claim)
+    if matched is None:
+        return
+    approved = await db.scalar(
+        select(AttesteringRequest.id)
+        .where(
+            AttesteringRequest.company_id == company.id,
+            AttesteringRequest.document_kind == DocumentKind.REISE.value,
+            AttesteringRequest.document_id == claim.id,
+            AttesteringRequest.status == RequestStatus.GODKJENT.value,
+            AttesteringRequest.amount == claim.total_amount,
+        )
+        .limit(1)
+    )
+    if approved is None:
+        raise ApprovalRequiredBeforePaymentError(
+            f"krav nr. {claim.claim_number} krever godkjent attestering før bokføring eller "
+            f"utbetaling (regel «{matched.name}»). Send kravet til attestering og få det "
+            "godkjent først"
         )

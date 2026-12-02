@@ -34,6 +34,7 @@ back verbatim. Do not change one without the other.
 from __future__ import annotations
 
 import json
+import logging
 from dataclasses import dataclass
 from typing import Any
 
@@ -41,6 +42,8 @@ import httpx
 
 from myntos.core.config import Settings, get_settings
 from myntos.core.urls import safe_https_url
+
+logger = logging.getLogger(__name__)
 
 # Creating a request needs write; reading one back needs read. Unlike the system
 # register, where both are the write scope.
@@ -88,12 +91,16 @@ class SystemUserRequest:
         return self.status.casefold() == "accepted"
 
 
-def _request_from(payload: dict[str, Any]) -> SystemUserRequest:
+def _request_from(payload: Any) -> SystemUserRequest:
+    if not isinstance(payload, dict):
+        logger.error("Altinn system-user response was not a JSON object")
+        raise SystemUserError("Altinn returned unexpected JSON shape for system-user request")
     raw_confirm = payload.get("confirmUrl")
     confirm_url: str | None = None
     if raw_confirm is not None and str(raw_confirm).strip():
         confirm_url = safe_https_url(str(raw_confirm))
         if confirm_url is None:
+            logger.error("Altinn returned a non-HTTPS confirmUrl for system-user request")
             raise SystemUserError("Altinn returned a non-HTTPS confirmUrl")
     return SystemUserRequest(
         id=str(payload.get("id", "")),
@@ -163,34 +170,50 @@ async def request_system_user(
                 },
             )
         except httpx.HTTPError as error:
+            logger.error("Altinn system-user POST failed: %s", type(error).__name__, exc_info=error)
             raise SystemUserError(f"could not reach Altinn at {base}") from error
     if response.status_code not in (httpx.codes.OK, httpx.codes.CREATED):
+        logger.error("Altinn system-user POST answered HTTP %d", response.status_code)
         raise SystemUserError(
             f"Altinn refused the system-user request ({response.status_code}): "
             f"{response.text[:400]}"
         )
-    return _request_from(response.json())
+    try:
+        payload = response.json()
+    except ValueError as error:
+        logger.error("Altinn system-user POST returned unreadable JSON", exc_info=error)
+        raise SystemUserError("Altinn returned unreadable JSON for system-user request") from error
+    return _request_from(payload)
 
 
 async def get_request(
     token: str, request_id: str, settings: Settings | None = None
 ) -> SystemUserRequest:
     """One request as Altinn holds it, to see whether it has been approved."""
+    from urllib.parse import quote
+
     settings = settings or get_settings()
     base = settings.altinn_platform_base_url.rstrip("/")
     async with _client() as http:
         try:
             response = await http.get(
-                f"{base}{_PATH}/{request_id}",
+                f"{base}{_PATH}/{quote(request_id, safe='')}",
                 headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
             )
         except httpx.HTTPError as error:
+            logger.error("Altinn system-user GET failed: %s", type(error).__name__, exc_info=error)
             raise SystemUserError(f"could not reach Altinn at {base}") from error
     if response.status_code != httpx.codes.OK:
+        logger.error("Altinn system-user GET answered HTTP %d", response.status_code)
         raise SystemUserError(
             f"Altinn would not return the request ({response.status_code}): {response.text[:300]}"
         )
-    return _request_from(response.json())
+    try:
+        payload = response.json()
+    except ValueError as error:
+        logger.error("Altinn system-user GET returned unreadable JSON", exc_info=error)
+        raise SystemUserError("Altinn returned unreadable JSON for system-user request") from error
+    return _request_from(payload)
 
 
 async def requests_for_system(
@@ -212,14 +235,21 @@ async def requests_for_system(
                 headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
             )
         except httpx.HTTPError as error:
+            logger.error("Altinn system-user list failed: %s", type(error).__name__, exc_info=error)
             raise SystemUserError(f"could not reach Altinn at {base}") from error
     if response.status_code != httpx.codes.OK:
+        logger.error("Altinn system-user list answered HTTP %d", response.status_code)
         raise SystemUserError(
             f"Altinn would not list the requests ({response.status_code}): {response.text[:300]}"
         )
-    payload = response.json()
+    try:
+        payload = response.json()
+    except ValueError as error:
+        logger.error("Altinn system-user list returned unreadable JSON", exc_info=error)
+        raise SystemUserError("Altinn returned unreadable JSON for system-user list") from error
     entries = payload.get("data", payload) if isinstance(payload, dict) else payload
     if not isinstance(entries, list):
+        logger.error("Altinn system-user list did not carry a list of requests")
         raise SystemUserError("Altinn's answer did not carry a list of requests")
     return [_request_from(entry) for entry in entries]
 

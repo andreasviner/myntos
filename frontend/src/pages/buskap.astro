@@ -1,4 +1,5 @@
 ---
+import Loader from '../components/Loader.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 ---
 
@@ -21,13 +22,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   </header>
 
   <p class="lead">
-    Dyrene, fôret og kornet gården har ved årsslutt skal stå i balansen med verdien etter
-    Skattedirektoratets takseringsregler. Tell det som står i fjøset og på lageret 31. desember, så
-    regner Myntos verdien og fører endringen fra i fjor som ett bilag.
+    Tell dyr, fôr og korn per 31. desember, så beregner Myntos verdien etter takseringsreglene og
+    fører endringen som ett bilag.
   </p>
 
   <p class="status" id="page-status" hidden></p>
-  <div class="empty" id="loading">Henter …</div>
+  <div class="loading-box" id="loading">
+    <Loader variant="screen" label="Henter buskap og skattekort …" />
+  </div>
 
   {/* Siden hører til landbrukstillegget. Uten det sier den hvor det slås på. */}
   <section class="card" id="not-farm" hidden>
@@ -305,14 +307,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     border-collapse: collapse;
     font-variant-numeric: tabular-nums;
   }
+  #rates {
+    margin: 0 0 1rem;
+  }
   .lines :global(th),
   .lines :global(td) {
     text-align: left;
     padding: 0.35rem 0.5rem;
-    border-bottom: 1px solid var(--border, #ddd);
+    border-bottom: 1px solid var(--border);
   }
   .lines :global(.num) {
     text-align: right;
+    white-space: nowrap;
   }
   .lines :global(input),
   .lines :global(select) {
@@ -339,7 +345,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     padding-left: 1.2rem;
   }
   .sk-group {
-    border: 1px solid var(--border, #ddd);
+    border: 1px solid var(--border);
     border-radius: var(--radius);
     padding: 0.9rem 1rem;
     margin: 1rem 0 0;
@@ -350,7 +356,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
   .sk-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
     gap: 0.85rem;
     margin-top: 0.6rem;
   }
@@ -362,11 +368,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
   .sk-summary {
     display: grid;
-    grid-template-columns: minmax(12rem, auto) 1fr;
+    grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
     gap: 0.25rem 1rem;
     margin: 0.75rem 0 0;
     font-size: 0.9rem;
     font-variant-numeric: tabular-nums;
+  }
+  @media (max-width: 36rem) {
+    .sk-summary {
+      grid-template-columns: minmax(0, 1fr);
+    }
   }
   .sk-summary :global(dt) {
     color: var(--muted);
@@ -505,6 +516,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   function input(className: string, value: string, label: string, numeric = false): HTMLInputElement {
     const node = document.createElement('input');
+    node.type = 'text';
     node.className = className;
     node.value = value;
     node.setAttribute('aria-label', label);

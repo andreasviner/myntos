@@ -127,6 +127,14 @@ to approve.
 | `false` | `null` | Myntos knows it is not done: a VAT period inside the books with nothing filed, or accounts Brønnøysund had not received when last asked after the deadline | «Ikke sendt», and «over fristen» if `is_overdue` |
 | `null` | `null` | Myntos cannot know | Nothing about late; say what the `note` says |
 
+A VAT period from before the company's VAT registration (`vat_registered_from`
+or Enhetsregisteret's `registered_in_vat_register_on` / founding date when
+unset) is omitted unless something was booked or filed for it. A past unfiled
+VAT period with no reportable VAT lines (0 kr) and no validation attempt has
+`done: null` and is omitted from the overdue list so pre-registration,
+pre-migration, or empty 0 kr periods do not show as «Over fristen». Upcoming
+deadlines are always shown even when their current amount is 0 kr.
+
 A VAT period from before the company's books in Myntos is `null`: the old
 program filed it, or did not, and Myntos cannot see which. If it was filed
 elsewhere, the person can record that on the MVA page («Sendt fra et annet

@@ -245,9 +245,11 @@ class AppInstanceClient:
         the data type allows exactly one. Skatteetaten's guide says PUT for that
         element and POST for everything else.
         """
+        from urllib.parse import quote
+
         payload = await self._request(
             "PUT",
-            f"/instances/{ref.path}/data/{element_id}",
+            f"/instances/{ref.path}/data/{quote(element_id, safe='')}",
             token=token,
             content=content,
             headers={
@@ -350,7 +352,11 @@ class AppInstanceClient:
 
     async def download_data(self, ref: InstanceRef, *, token: str, element_id: str) -> bytes:
         """Download one data element's bytes — a receipt PDF, a validation result."""
-        response = await self._send("GET", f"/instances/{ref.path}/data/{element_id}", token=token)
+        from urllib.parse import quote
+
+        response = await self._send(
+            "GET", f"/instances/{ref.path}/data/{quote(element_id, safe='')}", token=token
+        )
         if response.status_code != httpx.codes.OK:
             raise AltinnInstanceError(
                 f"could not download data element {element_id} ({response.status_code})"

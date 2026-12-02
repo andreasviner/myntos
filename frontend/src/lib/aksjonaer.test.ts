@@ -4,6 +4,8 @@ import {
   confirmSentence,
   eventTypeLabel,
   filingStatusLabel,
+  isSystemUserPending,
+  resolveSystemUserCheck,
   shareholderIdentifier,
   shareholderKindLabel,
   submissionStep,
@@ -164,5 +166,126 @@ describe('systemUserSentence', () => {
         },
       }),
     ).toContain('Aksjonærregisteroppgaven (RF-1086)');
+  });
+});
+
+describe('isSystemUserPending and resolveSystemUserCheck', () => {
+  const pending: SystemUserStatus = {
+    company_id: 1,
+    available: true,
+    approved: false,
+    system_id: '938193045_myntos',
+    system_user: {
+      id: 7,
+      system_id: '938193045_myntos',
+      status: 'new',
+      approved: false,
+      resources: ['ske-innrapportering-aksjonaerregisteroppgave'],
+      access_packages: [],
+      confirm_url: 'https://am.ui.altinn.no/accessmanagement/ui/systemuser/request?id=abc',
+      requested_at: '2026-11-28T23:00:00Z',
+      checked_at: '2026-11-28T23:00:00Z',
+      approved_at: null,
+    },
+    resource_labels: {},
+  };
+
+  const approved: SystemUserStatus = {
+    ...pending,
+    approved: true,
+    system_user: {
+      ...pending.system_user!,
+      status: 'accepted',
+      approved: true,
+      approved_at: '2026-11-28T23:02:00Z',
+    },
+  };
+
+  it('detects pending requests only when available, unapproved, and status is new', () => {
+    expect(isSystemUserPending(null)).toBe(false);
+    expect(isSystemUserPending({ ...pending, available: false })).toBe(false);
+    expect(isSystemUserPending({ ...pending, system_user: null })).toBe(false);
+    expect(isSystemUserPending(approved)).toBe(false);
+    expect(
+      isSystemUserPending({
+        ...pending,
+        system_user: { ...pending.system_user!, status: 'rejected' },
+      }),
+    ).toBe(false);
+    expect(isSystemUserPending(pending)).toBe(true);
+  });
+
+  it('keeps check button primary on tab return when Altinn has not updated yet', () => {
+    const outcome = resolveSystemUserCheck({
+      answer: pending,
+      trigger: 'return',
+      previousFocus: 'check',
+    });
+    expect(outcome.focus).toBe('check');
+    expect(outcome.statusTone).toBe('error');
+    expect(outcome.statusMessage).toContain('Ikke oppdatert i Altinn ennå');
+  });
+
+  it('flips button emphasis back to approve when green check button is pressed and still pending', () => {
+    const outcome = resolveSystemUserCheck({
+      answer: pending,
+      trigger: 'manual',
+      previousFocus: 'check',
+    });
+    expect(outcome.focus).toBe('approve');
+    expect(outcome.statusTone).toBe('error');
+    expect(outcome.statusMessage).toContain('Ikke godkjent i Altinn ennå');
+  });
+
+  it('keeps approve emphasis on manual check from original colors when still pending', () => {
+    const outcome = resolveSystemUserCheck({
+      answer: pending,
+      trigger: 'manual',
+      previousFocus: 'approve',
+    });
+    expect(outcome.focus).toBe('approve');
+    expect(outcome.statusTone).toBe('error');
+    expect(outcome.statusMessage).toContain('ikke godkjent i Altinn ennå');
+  });
+
+  it('confirms approval on return and manual checks, and stays silent on load', () => {
+    const onReturn = resolveSystemUserCheck({
+      answer: approved,
+      trigger: 'return',
+      previousFocus: 'check',
+    });
+    expect(onReturn.focus).toBe('approve');
+    expect(onReturn.statusTone).toBe('ok');
+    expect(onReturn.statusMessage).toContain('godkjent i Altinn');
+
+    const onLoadApproved = resolveSystemUserCheck({
+      answer: approved,
+      trigger: 'load',
+      previousFocus: 'approve',
+    });
+    expect(onLoadApproved.statusMessage).toBeNull();
+
+    const onLoadPending = resolveSystemUserCheck({
+      answer: pending,
+      trigger: 'load',
+      previousFocus: 'approve',
+    });
+    expect(onLoadPending.focus).toBe('approve');
+    expect(onLoadPending.statusMessage).toBeNull();
+  });
+
+  it('resets emphasis to approve on return if the request was rejected or timed out', () => {
+    const rejected: SystemUserStatus = {
+      ...pending,
+      system_user: { ...pending.system_user!, status: 'rejected' },
+    };
+    const outcome = resolveSystemUserCheck({
+      answer: rejected,
+      trigger: 'return',
+      previousFocus: 'check',
+    });
+    expect(outcome.focus).toBe('approve');
+    expect(outcome.statusTone).toBe('error');
+    expect(outcome.statusMessage).toContain('ikke godkjent');
   });
 });

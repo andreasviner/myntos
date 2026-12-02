@@ -43,20 +43,43 @@ hold a year of documents in memory between the review and the yes.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
+import json
 import logging
 import re
+import struct
+import sys
+import weakref
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from io import BytesIO
+from typing import Final
 
 from pypdf import PdfReader, PdfWriter
 from pypdf.errors import PyPdfError
 
-from myntos.domain.bilag.models import PDF_MAGIC
 from myntos.saft.errors import InvalidPrintoutError
+
+logger = logging.getLogger(__name__)
+_PDF_MAGIC: Final = b"%PDF-"
+_CHILD_ADDRESS_SPACE: Final = 2 * 1024 * 1024 * 1024
+_CHILD_TIMEOUT_SECONDS: Final = 120.0
+_CHILD_CONCURRENCY: Final = 2
+_children: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _limiter() -> asyncio.Semaphore:
+    loop = asyncio.get_running_loop()
+    limiter = _children.get(loop)
+    if limiter is None:
+        limiter = _children[loop] = asyncio.Semaphore(_CHILD_CONCURRENCY)
+    return limiter
+
 
 ZERO = Decimal("0.00")
 
@@ -156,7 +179,7 @@ def _plain(text: str) -> str:
 
 
 def _open(content: bytes, name: str) -> PdfReader:
-    if not content.startswith(PDF_MAGIC):
+    if not content.startswith(_PDF_MAGIC):
         raise InvalidPrintoutError(f"«{name}» er ikke en PDF")
     try:
         reader = PdfReader(BytesIO(content), strict=False)
@@ -334,6 +357,174 @@ def cut(
     return pieces
 
 
+def _voucher_to_dict(v: PrintedVoucher) -> dict[str, object]:
+    return {
+        "number": v.number,
+        "year": v.year,
+        "orgnr": v.orgnr,
+        "on": v.on.isoformat() if v.on is not None else None,
+        "first_page": v.first_page,
+        "pages": v.pages,
+        "attachment_pages": v.attachment_pages,
+        "debit": str(v.debit) if v.debit is not None else None,
+        "sha256": v.sha256,
+        "size": v.size,
+    }
+
+
+def _voucher_from_dict(data: dict[str, object]) -> PrintedVoucher:
+    raw_on = data.get("on")
+    raw_debit = data.get("debit")
+    raw_orgnr = data.get("orgnr")
+    raw_sha = data.get("sha256")
+    raw_size = data.get("size")
+    return PrintedVoucher(
+        number=str(data["number"]),
+        year=int(str(data["year"])),
+        orgnr=str(raw_orgnr) if isinstance(raw_orgnr, str) else None,
+        on=date.fromisoformat(raw_on) if isinstance(raw_on, str) else None,
+        first_page=int(str(data["first_page"])),
+        pages=int(str(data["pages"])),
+        attachment_pages=int(str(data["attachment_pages"])),
+        debit=Decimal(raw_debit) if isinstance(raw_debit, str) else None,
+        sha256=str(raw_sha) if isinstance(raw_sha, str) else None,
+        size=int(str(raw_size)) if isinstance(raw_size, int) else None,
+    )
+
+
+async def _run_child(mode: str, name: str, payload: bytes) -> bytes:
+    """Run ``read`` or ``cut`` inside a memory- and time-bounded child interpreter."""
+    async with _limiter():
+        process = await asyncio.create_subprocess_exec(
+            sys.executable,
+            "-I",
+            "-m",
+            "myntos.saft.printout",
+            mode,
+            name,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        try:
+            stdout, stderr = await asyncio.wait_for(
+                process.communicate(payload), timeout=_CHILD_TIMEOUT_SECONDS
+            )
+        except TimeoutError as error:
+            process.kill()
+            await process.wait()
+            logger.warning("SAFT printout %s timed out in isolated child process", mode)
+            raise InvalidPrintoutError(
+                f"«{name}» tok for lang tid å lese som PDF. Skriv ut en kortere periode om gangen"
+            ) from error
+        except BaseException:
+            process.kill()
+            await process.wait()
+            raise
+
+    if process.returncode == 2:
+        try:
+            err_msg = str(json.loads(stdout.decode("utf-8"))["error"])
+        except (ValueError, KeyError, TypeError):
+            err_msg = f"«{name}» kunne ikke leses som PDF"
+        raise InvalidPrintoutError(err_msg)
+    if process.returncode != 0 or not stdout:
+        logger.warning(
+            "SAFT printout %s child failed (exit %s, %s)",
+            mode,
+            process.returncode,
+            stderr.decode(errors="replace").strip()[:80],
+        )
+        raise InvalidPrintoutError(f"«{name}» kunne ikke leses som PDF")
+    return stdout
+
+
+async def read_isolated(content: bytes, *, name: str) -> Printout:
+    """Isolated async wrapper around :func:`read` with RLIMIT_AS and timeout guards."""
+    stdout = await _run_child("read", name, content)
+    try:
+        data = json.loads(stdout.decode("utf-8"))
+        vouchers = tuple(_voucher_from_dict(item) for item in data["vouchers"])
+        return Printout(
+            pages=int(data["pages"]),
+            vouchers=vouchers,
+            loose_pages=int(data["loose_pages"]),
+        )
+    except (ValueError, KeyError, TypeError, InvalidOperation) as error:
+        raise InvalidPrintoutError(f"«{name}» kunne ikke leses som PDF") from error
+
+
+async def cut_isolated(
+    content: bytes, *, name: str, vouchers: Sequence[PrintedVoucher]
+) -> list[tuple[PrintedVoucher, bytes]]:
+    """Isolated async wrapper around :func:`cut` with RLIMIT_AS and timeout guards."""
+    meta = json.dumps([_voucher_to_dict(v) for v in vouchers], ensure_ascii=False).encode("utf-8")
+    payload = struct.pack(">I", len(meta)) + meta + content
+    stdout = await _run_child("cut", name, payload)
+    try:
+        if len(stdout) < 4:
+            raise ValueError("truncated cut output")
+        (count,) = struct.unpack(">I", stdout[:4])
+        if count != len(vouchers):
+            raise ValueError("mismatched cut count")
+        pos = 4
+        pieces: list[tuple[PrintedVoucher, bytes]] = []
+        for voucher in vouchers:
+            if pos + 4 > len(stdout):
+                raise ValueError("truncated item header")
+            (doc_len,) = struct.unpack(">I", stdout[pos : pos + 4])
+            pos += 4
+            if pos + doc_len > len(stdout):
+                raise ValueError("truncated item body")
+            pieces.append((voucher, stdout[pos : pos + doc_len]))
+            pos += doc_len
+        return pieces
+    except (ValueError, struct.error) as error:
+        raise InvalidPrintoutError(f"«{name}» kunne ikke skilles ut som PDF") from error
+
+
+def _main() -> int:
+    import resource
+
+    resource.setrlimit(resource.RLIMIT_AS, (_CHILD_ADDRESS_SPACE, _CHILD_ADDRESS_SPACE))
+    if len(sys.argv) != 3 or sys.argv[1] not in ("read", "cut"):
+        return 1
+    mode, name = sys.argv[1], sys.argv[2]
+    raw = sys.stdin.buffer.read()
+    try:
+        if mode == "read":
+            parsed = read(raw, name=name)
+            out = json.dumps(
+                {
+                    "pages": parsed.pages,
+                    "loose_pages": parsed.loose_pages,
+                    "vouchers": [_voucher_to_dict(v) for v in parsed.vouchers],
+                },
+                ensure_ascii=False,
+            ).encode("utf-8")
+            sys.stdout.buffer.write(out)
+            return 0
+        if len(raw) < 4:
+            return 1
+        (meta_len,) = struct.unpack(">I", raw[:4])
+        meta = json.loads(raw[4 : 4 + meta_len].decode("utf-8"))
+        vouchers = [_voucher_from_dict(item) for item in meta]
+        pdf_bytes = raw[4 + meta_len :]
+        pieces = cut(pdf_bytes, name=name, vouchers=vouchers)
+        sys.stdout.buffer.write(struct.pack(">I", len(pieces)))
+        for _, document in pieces:
+            sys.stdout.buffer.write(struct.pack(">I", len(document)))
+            sys.stdout.buffer.write(document)
+        return 0
+    except InvalidPrintoutError as error:
+        err = json.dumps({"error": str(error)}, ensure_ascii=False).encode("utf-8")
+        sys.stdout.buffer.write(err)
+        return 2
+    except Exception as error:
+        print(type(error).__name__, file=sys.stderr)
+        return 1
+
+
 __all__ = [
     "MAX_FILES",
     "MAX_PAGES",
@@ -341,5 +532,10 @@ __all__ = [
     "PrintedVoucher",
     "Printout",
     "cut",
+    "cut_isolated",
     "read",
+    "read_isolated",
 ]
+
+if __name__ == "__main__":
+    raise SystemExit(_main())

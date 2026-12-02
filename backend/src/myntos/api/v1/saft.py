@@ -20,6 +20,7 @@ nothing else.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterator
 from datetime import date
 from decimal import Decimal
@@ -263,11 +264,20 @@ async def download_complete_export(
         exported_by=user,
         exported_at=utc_now(),
     )
+    # Release the database connection back to the pool before streaming a
+    # potentially multi-hundred-MB ZIP archive to a slow client.
+    await db.commit()
+    await db.close()
 
     def _chunks() -> Iterator[bytes]:
         try:
             while chunk := built.spool.read(_STREAM_CHUNK_BYTES):
                 yield chunk
+        except Exception:
+            logging.getLogger(__name__).exception(
+                "Could not stream complete export archive for company %s", context.company.id
+            )
+            raise
         finally:
             built.spool.close()
 

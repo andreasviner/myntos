@@ -448,7 +448,9 @@ def test_the_tilgang_switch_does_not_govern_integrations(client: TestClient) -> 
     agent = agent_header(client, books["id"])
     assert write(client, "PUT", switch, json={"enabled": False}).status_code == 200
 
-    assert server(client).get(url, headers=agent).status_code != 200
+    stopped = server(client).get(url, headers=agent)
+    assert stopped.status_code == 401, stopped.text
+    assert stopped.json()["code"] == "invalid_agent_token"
     assert server(client).get(url, headers=bearer(made)).status_code == 200
 
 

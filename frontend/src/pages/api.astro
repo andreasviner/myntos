@@ -1,0 +1,1911 @@
+---
+/**
+ * Offentlig utviklerportal og selvhostet, interaktiv OpenAPI 3.1-utforsker (/api/).
+ *
+ * Hele Myntos er et offentlig REST-API (docs/agents-and-api.md regel 1). Denne
+ * siden gjør API-et lett å lese, forstå og utvikle mot uten å laste tredjeparts
+ * CDN-skript: dokumentasjonen er tilgjengelig for alle uten konto, mens
+ * endepunktutforskeren og feilkodekatalogen henter fersk kontrakt direkte fra
+ * `/api/v1/openapi.json` og `/api/v1/meta/errors`.
+ */
+
+import Loader from '../components/Loader.astro';
+import Mascot from '../components/Mascot.astro';
+import BaseLayout from '../layouts/BaseLayout.astro';
+import { API_BASE_URL } from '../lib/api';
+
+const openApiUrl = `${API_BASE_URL}/api/v1/openapi.json`;
+const prodOpenApiUrl = 'https://api.myntos.no/api/v1/openapi.json';
+
+const apiSchema = [
+  {
+    '@type': 'WebAPI',
+    name: 'Myntos API v1',
+    description:
+      'Public Norwegian accounting REST API (OpenAPI 3.1) covering bookkeeping, invoicing, EHF/Peppol, payroll, VAT returns, tax filings, reports, and signed webhooks.',
+    documentation: 'https://myntos.no/api/',
+    termsOfService: 'https://myntos.no/vilkar/',
+    provider: { '@id': 'https://myntos.no/#organization' },
+  },
+];
+---
+
+<BaseLayout
+  title="Myntos API: åpent regnskaps-API, OpenAPI 3.1 og webhooks"
+  description="Hele Myntos er et offentlig REST-API til 0 kr. OpenAPI 3.1, interaktiv endepunktutforsker, Idempotency-Key, webhooks, KI-agenter og kodeeksempler."
+  width="wide"
+  schema={apiSchema}
+>
+  <div class="api-page">
+    <section class="hero-split api-hero">
+      <div class="api-hero-copy">
+        <p class="eyebrow">Utviklere &amp; KI-agenter</p>
+        <h1>Hele regnskapsprogrammet som et åpent API</h1>
+        <p class="lead">
+          Nettsiden på myntos.no er bare den første klienten til API-et. Ingenting er gjemt bak
+          private endepunkter, dyre integrasjonstillegg eller manuell partnergodkjenning. Bygg din
+          egen nettbutikk-synk, egne rapporter, en helt ny klient eller koble på din egen KI-agent
+          med full frihet og norske bokføringsregler i ryggen.
+        </p>
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="#utforsker">Utforsk endepunkter</a>
+          <a class="btn btn-ghost" href="#hurtigstart">Hurtigstart på 5 min</a>
+          <a class="hero-inline-link" href={prodOpenApiUrl} target="_blank" rel="noopener">OpenAPI 3.1 JSON ↗</a>
+          <a class="hero-inline-link" href="/llms.txt">llms.txt</a>
+        </div>
+        <div class="hero-pills" aria-label="Nøkkeltall for API-et">
+          <span class="stat-pill"><strong id="stat-ops" data-stat-total-ops>850+</strong> endepunkter</span>
+          <span class="stat-pill"><strong>0 kr</strong> API-tilgang</span>
+          <span class="stat-pill"><strong>OpenAPI 3.1</strong> + <code>llms.txt</code></span>
+          <span class="stat-pill"><strong>Idempotency-Key</strong> &amp; webhooks</span>
+        </div>
+      </div>
+      <div class="hero-split-art">
+        <Mascot pose="ki" width={156} />
+      </div>
+    </section>
+
+    <nav class="jump-nav" aria-label="Hopp til seksjon">
+      <a href="#frihet">Frihet</a>
+      <a href="#hurtigstart">Hurtigstart</a>
+      <a href="#autentisering">Autentisering</a>
+      <a href="#paalitelighet">Pålitelighet</a>
+      <a href="#webhooks">Webhooks</a>
+      <a href="#utforsker">Endepunktutforsker</a>
+      <a href="#feilkoder">Feilkoder</a>
+      <a href="#sdk">SDK &amp; KI</a>
+    </nav>
+
+    <section class="api-section" id="frihet">
+      <div class="section-head">
+        <p class="eyebrow">Hvorfor utviklere velger Myntos</p>
+        <h2>Bygget for frihet, uten å gi slipp på bokføringsloven</h2>
+      </div>
+      <div class="freedom-grid">
+        <article class="card">
+          <h3>100 % paritet med nettsiden</h3>
+          <p>
+            Bilag, faktura, EHF over Peppol, lønn, bank, MVA, årsregnskap og SAF-T går gjennom det
+            samme offentlige <code>/api/v1</code>-API-et.
+          </p>
+        </article>
+        <article class="card">
+          <h3>0 kr og ingen søknadsprosess</h3>
+          <p>
+            Ingen månedsavgift eller partnerkø. Slå på nøkler i selskapet og send ditt første kall
+            på under to minutter.
+          </p>
+        </article>
+        <article class="card">
+          <h3>Frie manuelle bilag og batch</h3>
+          <p>
+            Før balanserte debet/kredit-bilag mot hele NS 4102 — enkeltvis eller atomisk i batch på
+            opptil 50 bilag via <code>POST …/manuelt-bilag/batch</code>.
+          </p>
+        </article>
+        <article class="card">
+          <h3>Velg mellom kontroll og full fart</h3>
+          <p>
+            Krev <a href="/godkjenning/">Godkjenning</a> (<code>202 approval_pending</code>) per
+            handling, la nøkkelen føre selv, eller bruk IP-låst servernøkkel
+            (<code>myntos_ik_…</code>) for automatisk EHF-fakturering.
+          </p>
+        </article>
+        <article class="card">
+          <h3>Klar for KI-agenter og egen modell</h3>
+          <p>
+            Over 60 ferdige skills i <a href="/llms.txt"><code>llms.txt</code></a> lærer Claude,
+            ChatGPT og lokale modeller hele API-et. Egen KI-motor settes opp under
+            <a href="/utvikler/">Utviklerinnstillinger</a>.
+          </p>
+        </article>
+        <article class="card">
+          <h3>Offentlig kildekode</h3>
+          <p>
+            Hele koden for MVA-regler, validering og feilkoder er offentlig under Elastic License
+            2.0, med forklaringer rett i koden.
+          </p>
+        </article>
+      </div>
+    </section>
+
+    <section class="api-section" id="hurtigstart">
+      <div class="section-head">
+        <p class="eyebrow">Kom i gang</p>
+        <h2>Hurtigstart på 5 minutter</h2>
+        <p class="section-lead">
+          Lag en nøkkel under <strong>Innstillinger for selskapet → Tilgang → Inviter en KI</strong>
+          (eller en servernøkkel under <strong>Integrasjoner</strong> for ren fakturering). Basen i
+          produksjon er <code>https://api.myntos.no</code>.
+        </p>
+      </div>
+
+      <div class="card">
+        <div class="code-tabs" role="tablist" aria-label="Velg programmeringsspråk for hurtigstart">
+          <button type="button" class="tab-btn" role="tab" aria-selected="true" data-qs-tab="curl">
+            cURL
+          </button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-qs-tab="ts">
+            TypeScript / fetch
+          </button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-qs-tab="py">
+            Python / httpx
+          </button>
+          <button
+            type="button"
+            class="tab-btn"
+            role="tab"
+            aria-selected="false"
+            data-qs-tab="integration"
+          >
+            Servernøkkel (faktura)
+          </button>
+        </div>
+
+        <div class="code-panel" data-qs-panel="curl">
+          <div class="code-head">
+            <span>1. Bytt engangsnøkkel · 2. Sjekk tilgang · 3. Opprett faktura trygt med Idempotency-Key</span>
+            <button type="button" class="btn btn-ghost btn-small" data-copy-target="#qs-curl">
+              Kopier
+            </button>
+          </div>
+          <pre id="qs-curl"><code># 1) Bytt engangs tilkoblingsnøkkel (myntos_ck_...) mot access_token + refresh_token
+curl -s -X POST "https://api.myntos.no/api/v1/agent/token" \
+  -H "Content-Type: application/json" \
+  -d '&#123;"grant_type":"connection_key","connection_key":"myntos_ck_DIN_NOKKEL"&#125;'
+
+# 2) Hent selskaps-ID, rettigheter og rate-limit-budsjett
+curl -s "https://api.myntos.no/api/v1/agent/me" \
+  -H "Authorization: Bearer myntos_at_DIN_TILGANGSNOKKEL"
+
+# 3) Lag et fakturautkast med trygg retry (Idempotency-Key)
+curl -s -X POST "https://api.myntos.no/api/v1/companies/1/faktura" \
+  -H "Authorization: Bearer myntos_at_DIN_TILGANGSNOKKEL" \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: ordre-2026-1042" \
+  -H "Myntos-Note: Oppretter fakturautkast for ordre 1042" \
+  -d '&#123;
+    "buyer_name": "Kunde AS",
+    "buyer_orgnr": "910000004",
+    "buyer_is_business": true,
+    "lines": [
+      &#123;"description": "Rådgivning november", "quantity": "4", "unit_price": "1250.00", "tax_code": "3"&#125;
+    ]
+  &#125;'</code></pre>
+        </div>
+
+        <div class="code-panel" data-qs-panel="ts" hidden>
+          <div class="code-head">
+            <span>TypeScript med innebygd fetch, automatisk fornyelse og Decimal-strenger</span>
+            <button type="button" class="btn btn-ghost btn-small" data-copy-target="#qs-ts">
+              Kopier
+            </button>
+          </div>
+          <pre id="qs-ts"><code>const API = 'https://api.myntos.no';
+
+// 1) Bytt tilkoblingsnøkkelen en gang og lagre refresh_token sikkert
+const tokens = await fetch(`$&#123;API&#125;/api/v1/agent/token`, &#123;
+  method: 'POST',
+  headers: &#123; 'Content-Type': 'application/json' &#125;,
+  body: JSON.stringify(&#123;
+    grant_type: 'connection_key',
+    connection_key: process.env.MYNTOS_CONNECTION_KEY,
+  &#125;),
+&#125;).then((r) =&gt; r.json());
+
+// 2) Sjekk hvilket selskap nøkkelen gjelder for
+const me = await fetch(`$&#123;API&#125;/api/v1/agent/me`, &#123;
+  headers: &#123; Authorization: `Bearer $&#123;tokens.access_token&#125;` &#125;,
+&#125;).then((r) =&gt; r.json());
+
+// 3) Søk opp kunde på orgnr og list ubetalte forfalte fakturaer
+const unpaid = await fetch(
+  `$&#123;API&#125;/api/v1/companies/$&#123;me.company_id&#125;/faktura?payment_state=ubetalt&amp;overdue_only=true`,
+  &#123; headers: &#123; Authorization: `Bearer $&#123;tokens.access_token&#125;` &#125; &#125;,
+).then((r) =&gt; r.json());
+
+console.log(me.company_name, 'forfalte fakturaer:', unpaid.length);</code></pre>
+        </div>
+
+        <div class="code-panel" data-qs-panel="py" hidden>
+          <div class="code-head">
+            <span>Python med httpx og atomisk batch-bokføring</span>
+            <button type="button" class="btn btn-ghost btn-small" data-copy-target="#qs-py">
+              Kopier
+            </button>
+          </div>
+          <pre id="qs-py"><code>import os
+import httpx
+
+API = "https://api.myntos.no"
+
+with httpx.Client(base_url=API, timeout=15.0) as client:
+    # 1) Bytt tilkoblingsnøkkel
+    tok = client.post(
+        "/api/v1/agent/token",
+        json=&#123;"grant_type": "connection_key", "connection_key": os.environ["MYNTOS_CK"]&#125;,
+    )
+    tok.raise_for_status()
+    creds = tok.json()
+    headers = &#123;"Authorization": f"Bearer &#123;creds['access_token']&#125;"&#125;
+
+    # 2) Hent selskaps-ID og egne tilganger
+    me = client.get("/api/v1/agent/me", headers=headers).json()
+    cid = me["company_id"]
+
+    # 3) Bokfør balansert manuelt bilag trygt med Idempotency-Key
+    res = client.post(
+        f"/api/v1/companies/&#123;cid&#125;/manuelt-bilag",
+        headers=&#123;**headers, "Idempotency-Key": "import-2026-11-29-001"&#125;,
+        json=&#123;
+            "transaction_date": "2026-11-29",
+            "description": "Ompostering av programvarekostnad",
+            "explanation": "Flytter lisenskostnad fra 6800 til 6553.",
+            "lines": [
+                &#123;"account_number": "6553", "debit": "990.00", "credit": "0.00"&#125;,
+                &#123;"account_number": "6800", "debit": "0.00", "credit": "990.00"&#125;,
+            ],
+        &#125;,
+    )
+    print(res.status_code, res.headers.get("X-RateLimit-Remaining"), res.json())</code></pre>
+        </div>
+
+        <div class="code-panel" data-qs-panel="integration" hidden>
+          <div class="code-head">
+            <span>Statisk, IP-låst servernøkkel (myntos_ik_…) for automatisk fakturering og EHF</span>
+            <button type="button" class="btn btn-ghost btn-small" data-copy-target="#qs-ik">
+              Kopier
+            </button>
+          </div>
+          <pre id="qs-ik"><code># Ingen nøkkelbytte eller godkjenningssteg: fungerer rett fra serverens godkjente IP-er.
+# Opprett nøkkelen som eier på https://myntos.no/organisasjon/#integrasjoner
+
+# 1) Opprett utkast (bruk Idempotency-Key per ordre)
+curl -s -X POST "https://api.myntos.no/api/v1/companies/1/faktura" \
+  -H "Authorization: Bearer myntos_ik_DIN_SERVERNOKKEL" \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: shop-order-9812-draft" \
+  -d '&#123;
+    "buyer_name": "Bedriftskunde AS",
+    "buyer_orgnr": "910000004",
+    "buyer_is_business": true,
+    "lines": [&#123;"description": "Abonnement", "quantity": "1", "unit_price": "490.00", "tax_code": "3"&#125;]
+  &#125;'
+
+# 2) Utsted fakturaen (erstatt 42 med id-en fra steg 1)
+curl -s -X POST "https://api.myntos.no/api/v1/companies/1/faktura/42/utsted" \
+  -H "Authorization: Bearer myntos_ik_DIN_SERVERNOKKEL" \
+  -H "Idempotency-Key: shop-order-9812-issue"
+
+# 3) Send elektronisk som EHF over Peppol
+curl -s -X POST "https://api.myntos.no/api/v1/companies/1/faktura/42/send" \
+  -H "Authorization: Bearer myntos_ik_DIN_SERVERNOKKEL" \
+  -H "Idempotency-Key: shop-order-9812-send"</code></pre>
+        </div>
+      </div>
+    </section>
+
+    <section class="api-section" id="autentisering">
+      <div class="section-head">
+        <p class="eyebrow">Sikkerhet og tilgang</p>
+        <h2>To nøkkeltyper, tydelige grenser</h2>
+      </div>
+
+      <div class="card table-card">
+        <div class="table-scroll">
+          <table class="data">
+            <thead>
+              <tr>
+                <th>Nøkkeltype</th>
+                <th>Prefiks</th>
+                <th>Hva den når</th>
+                <th>Levetid og sikkerhet</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>API- / agentnøkkel</strong></td>
+                <td><code>myntos_ck_</code> → <code>myntos_at_</code> / <code>myntos_rt_</code></td>
+                <td>
+                  Hele regnskapet (<span id="stat-agent-ops">alle nøkkelåpne endepunkter</span>),
+                  avgrenset til ett selskap, brukerens rolle og valgte scopes: <code>read</code>,
+                  <code>write</code>, <code>post</code>.
+                </td>
+                <td>
+                  Engangs tilkoblingsnøkkel (24 t), 15 min <code>access_token</code>, roterende
+                  <code>refresh_token</code> med gjenbruksdeteksjon. Støtter
+                  <code>202 approval_pending</code> på <a href="/godkjenning/">Godkjenning</a>.
+                </td>
+              </tr>
+              <tr>
+                <td><strong>Server-integrasjonsnøkkel</strong></td>
+                <td><code>myntos_ik_</code></td>
+                <td>
+                  Endepunkter merket <code>x-myntos-integration: faktura</code> (kunder, utkast,
+                  utstedelse, PDF, EHF-oppslag og direkte Peppol-utsending).
+                </td>
+                <td>
+                  Statisk Bearer-hemmelighet bundet til 1–10 IPv4/IPv6-adresser eller CIDR-områder.
+                  Utløper ikke og sender fakturaer uten godkjenningskø.
+                </td>
+              </tr>
+              <tr>
+                <td><strong>Nettleserøkt</strong></td>
+                <td><code>myntos_session</code></td>
+                <td>Alt, inkludert tilgangsstyring, kontonummer, webhooks og egen KI-backend.</td>
+                <td>HttpOnly + Secure-cookie med CSRF-opphavssjekk. Kan også sendes som Bearer.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="info-pair">
+        <article class="card">
+          <h3>Slik virker <code>202 approval_pending</code></h3>
+          <p>
+            Når en API-nøkkel bare har lov til å <em>spørre</em> (eller kaller et
+            <code>x-myntos-key-send</code>-endepunkt som leverer til Skatteetaten), lagres
+            forespørselen og API-et svarer <strong>HTTP 202</strong> med <code>code:
+            "approval_pending"</code>, <code>approval_id</code> og en <code>Location</code>-header.
+            Send med <code>Myntos-Note: &lt;kort forklaring&gt;</code> så personen ser hvorfor. Når
+            personen klikker «Godkjenn» på <a href="/godkjenning/">Godkjenning</a>, kjøres den
+            nøyaktige forespørselen automatisk.
+          </p>
+        </article>
+        <article class="card">
+          <h3>Hva en API-nøkkel aldri kan gjøre</h3>
+          <p>
+            Uansett scopes kan ingen nøkkel flytte penger, endre selskapets bankkontonummer, styre
+            medlemmer/nøkler, godkjenne egne forespørsler, konfigurere webhooks/KI-backend eller
+            slette selskapet. Slike endepunkter svarer <code>403 not_for_agent_keys</code>.
+          </p>
+        </article>
+      </div>
+    </section>
+
+    <section class="api-section" id="paalitelighet">
+      <div class="section-head">
+        <p class="eyebrow">Konvensjoner</p>
+        <h2>Bygget for trygg og forutsigbar utvikling</h2>
+      </div>
+      <div class="freedom-grid">
+        <article class="card">
+          <h3>Trygge retries med <code>Idempotency-Key</code></h3>
+          <p>
+            Send <code>Idempotency-Key: &lt;unik-nøkkel&gt;</code> (1–128 ASCII-tegn, f.eks. UUIDv4)
+            på enhver autentisert <code>POST</code>, <code>PUT</code> eller <code>PATCH</code>.
+            Gjentatte kall innen 24 timer spiller tilbake samme 2xx-svar med
+            <code>Idempotency-Replayed: true</code> uten å dobbeltbokføre. Ulikt innhold med samme
+            nøkkel gir <code>409 idempotency_conflict</code>.
+          </p>
+        </article>
+        <article class="card">
+          <h3>Synlige rate-limits og sporing</h3>
+          <p>
+            Hvert svar bærer <code>X-Request-Id</code> (ekkoer din egen <code>X-Request-Id</code>
+            hvis du sender den). Nøkkelkall inkluderer alltid <code>X-RateLimit-Limit</code>
+            (standard 120/min), <code>X-RateLimit-Remaining</code> og
+            <code>X-RateLimit-Reset</code>, pluss <code>Retry-After</code> ved 429.
+          </p>
+        </article>
+        <article class="card">
+          <h3>Eksakte beløp og stabil <code>v1</code></h3>
+          <p>
+            Alle pengebeløp sendes og mottas som desimalstrenger (<code>"1250.00"</code>), aldri
+            flyttall. Feil følger alltid <code>&#123;"detail", "code"&#125;</code>; sjekk på
+            <code>code</code>. Innenfor <code>/api/v1</code> er alle endringer additive; brytende
+            endringer betyr <code>v2</code> med varsling i god tid.
+          </p>
+        </article>
+      </div>
+    </section>
+
+    <section class="api-section" id="webhooks">
+      <div class="section-head">
+        <p class="eyebrow">Hendelsesdrevet integrasjon</p>
+        <h2>Signerte HTTPS-webhooks i sanntid</h2>
+        <p class="section-lead">
+          Slipp polling. Konfigurer mottaker-URL-er under <a href="/webhooks/">Utgående webhooks</a>
+          (eller les hendelseskatalogen maskinelt på
+          <code>GET /api/v1/webhooks/events</code>). Nyttelasten inneholder bare ikke-sensitive
+          hendelsesdata: hent hele ressursen med API-nøkkelen etterpå.
+        </p>
+      </div>
+
+      <div class="info-pair">
+        <div class="card">
+          <h3>Tilgjengelige hendelser</h3>
+          <ul class="event-list" id="webhook-events-list">
+            <li><code>faktura.utstedt</code>: Salgsfaktura utstedt og bokført</li>
+            <li><code>faktura.betalt</code>: Innbetaling registrert på salgsfaktura</li>
+            <li><code>faktura.kreditert</code>: Kreditnota utstedt</li>
+            <li><code>faktura.sendt</code>: Faktura sendt som EHF over Peppol</li>
+            <li><code>bilag.bokfort</code>: Nytt bilag bokført (<code>GET …/bilag/&#123;id&#125;</code>)</li>
+            <li><code>leverandorfaktura.bokfort</code>: Leverandørfaktura ført på 2400</li>
+            <li><code>leverandorfaktura.betalt</code>: Leverandørfaktura betalt</li>
+            <li><code>innkommende.mottatt</code>: Ny EHF eller e-postfaktura i Mottatt</li>
+            <li><code>periodelas.endret</code>: Regnskapsmåned låst eller låst opp</li>
+          </ul>
+        </div>
+        <div class="card">
+          <div class="code-head">
+            <span>Verifiser <code>X-Myntos-Signature</code> (HMAC-SHA256)</span>
+            <button type="button" class="btn btn-ghost btn-small" data-copy-target="#wh-verify">
+              Kopier
+            </button>
+          </div>
+          <pre id="wh-verify"><code>import crypto from 'node:crypto';
+
+export function verifyMyntosWebhook(
+  secret: string,
+  timestamp: string,
+  rawBody: string,
+  signatureHeader: string,
+): boolean &#123;
+  const expected =
+    'sha256=' +
+    crypto
+      .createHmac('sha256', secret)
+      .update(`$&#123;timestamp&#125;.$&#123;rawBody&#125;`, 'utf8')
+      .digest('hex');
+  return crypto.timingSafeEqual(
+    Buffer.from(expected, 'utf8'),
+    Buffer.from(signatureHeader, 'utf8'),
+  );
+&#125;</code></pre>
+        </div>
+      </div>
+    </section>
+
+    <section class="api-section" id="utforsker">
+      <div class="section-head">
+        <p class="eyebrow">Live OpenAPI 3.1-referanse</p>
+        <h2>Interaktiv endepunktutforsker</h2>
+        <p class="section-lead">
+          Søk i hele API-et, inspiser parametere og JSON-skjemaer, kopier ferdig kode i cURL,
+          TypeScript eller Python, eller test kall direkte fra nettleseren.
+        </p>
+      </div>
+
+      <div class="card explorer-shell" id="api-explorer">
+        <div class="explorer-toolbar">
+          <label class="search-field">
+            <span class="sr-only">Søk i endepunkter</span>
+            <input
+              type="search"
+              id="exp-search"
+              placeholder="Søk etter sti, metode, beskrivelse eller operationId (f.eks. faktura, bilag, mva) …"
+              autocomplete="off"
+            />
+          </label>
+          <select id="exp-group" aria-label="Område">
+            <option value="ALL">Alle områder</option>
+          </select>
+          <select id="exp-access" aria-label="Tilgangstype">
+            <option value="all">Alle tilgangstyper</option>
+            <option value="agent">API-nøkkel (read/write/post)</option>
+            <option value="integration">Servernøkkel (faktura)</option>
+            <option value="public">Åpen uten nøkkel</option>
+            <option value="browser">Kun innlogget bruker</option>
+          </select>
+        </div>
+
+        <div class="method-bar" id="exp-methods" role="group" aria-label="Filtrer på HTTP-metode">
+          <button type="button" class="pill-btn active" data-method="ALL">Alle</button>
+          <button type="button" class="pill-btn" data-method="GET">GET</button>
+          <button type="button" class="pill-btn" data-method="POST">POST</button>
+          <button type="button" class="pill-btn" data-method="PUT">PUT</button>
+          <button type="button" class="pill-btn" data-method="PATCH">PATCH</button>
+          <button type="button" class="pill-btn" data-method="DELETE">DELETE</button>
+          <span class="exp-count" id="exp-count"></span>
+        </div>
+
+        <div class="tag-strip" id="exp-tags" aria-label="Filtrer på tag"></div>
+
+        <div class="loading-box" id="exp-loading">
+          <Loader variant="inline" size={44} label="Henter OpenAPI 3.1-spesifikasjonen …" />
+        </div>
+
+        <p class="status" id="exp-error" hidden></p>
+
+        <div class="explorer-grid" id="exp-grid" hidden>
+          <div class="op-list" id="exp-list" role="listbox" aria-label="Endepunkter"></div>
+          <div class="op-detail" id="exp-detail">
+            <div class="empty-box empty-box-compact" id="exp-empty-detail">
+              <Mascot pose="bilag" width={88} />
+              <p>Velg et endepunkt i listen til venstre for å se skjema, kodeeksempler og tester.</p>
+            </div>
+            <div id="exp-detail-body" hidden></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="api-section" id="feilkoder">
+      <div class="section-head">
+        <p class="eyebrow">Maskinlesbare feil</p>
+        <h2>Feilkodekatalog</h2>
+        <p class="section-lead">
+          Hvert avslag fra API-et returnerer <code>&#123;"detail": "…", "code": "…"&#125;</code>.
+          Programmet ditt bør alltid sjekke på <code>code</code>; <code>detail</code> er norsk
+          tekst for mennesker. Katalogen hentes direkte fra <code>GET /api/v1/meta/errors</code>.
+        </p>
+      </div>
+      <div class="card" id="error-catalog">
+        <div class="err-toolbar">
+          <label class="search-field">
+            <span class="sr-only">Søk i feilkoder</span>
+            <input
+              type="search"
+              id="err-search"
+              placeholder="Filtrer på kode eller HTTP-status (f.eks. 409, idempotency, period_locked) …"
+              autocomplete="off"
+            />
+          </label>
+          <span class="exp-count" id="err-count"></span>
+        </div>
+        <div class="table-scroll err-scroll">
+          <table class="data">
+            <thead>
+              <tr>
+                <th>Status</th>
+                <th>Kode</th>
+                <th>Beskrivelse</th>
+              </tr>
+            </thead>
+            <tbody id="err-body"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="api-section" id="sdk">
+      <div class="section-head">
+        <p class="eyebrow">Verktøy og økosystem</p>
+        <h2>Generer ferdige klienter på sekunder</h2>
+      </div>
+      <div class="info-pair">
+        <article class="card">
+          <h3>TypeScript &amp; Python fra OpenAPI 3.1</h3>
+          <p>
+            Fordi alle <span data-stat-total-ops>850+</span> endepunkter har korte, unike <code>operationId</code>-navn, tydelige
+            <code>securitySchemes</code> og standard <code>ErrorResponse</code>-skjemaer, fungerer
+            OpenAPI-generatorer rett ut av boksen:
+          </p>
+          <pre><code># TypeScript-typer (openapi-typescript)
+npx openapi-typescript {prodOpenApiUrl} -o myntos.d.ts
+
+# TypeScript-klient (Hey API)
+npx @hey-api/openapi-ts -i {prodOpenApiUrl} -o src/myntos
+
+# Python-klient
+uvx openapi-python-client generate --url {prodOpenApiUrl}</code></pre>
+        </article>
+        <article class="card">
+          <h3>Koble på KI-agenter eller din egen KI-motor</h3>
+          <p>
+            Gi din egen KI-assistent (Claude, ChatGPT, Codex eller lokal modell) lenken
+            <code>https://myntos.no/llms.txt</code> sammen med en engangsnøkkel
+            (<code>myntos_ck_…</code>), så leser den selv hvordan den kobler seg til og hvilke
+            ferdigheter som finnes.
+          </p>
+          <div class="card-links">
+            <a class="btn btn-primary btn-small" href="/utvikler/">Utviklerinnstillinger</a>
+            <a class="btn btn-ghost btn-small" href="/ki/selvhosting/">Selvhosting av KI-modell</a>
+            <a class="btn btn-ghost btn-small" href="/webhooks/">Utgående webhooks</a>
+            <a class="btn btn-ghost btn-small" href="/llms.txt">Åpne llms.txt</a>
+          </div>
+        </article>
+      </div>
+    </section>
+  </div>
+
+  <script
+    type="application/json"
+    id="api-portal-config"
+    is:inline
+    set:html={JSON.stringify({ apiBase: API_BASE_URL, openApiUrl }).replace(/</g, '\\u003c')}
+  />
+</BaseLayout>
+
+<style>
+  .api-page {
+    display: flex;
+    flex-direction: column;
+    gap: 2.5rem;
+    padding-bottom: 2rem;
+  }
+
+  .api-hero {
+    align-items: center;
+  }
+
+  .eyebrow {
+    margin: 0 0 0.4rem;
+    font-size: 0.78rem;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--accent);
+  }
+
+  .api-hero h1 {
+    margin: 0 0 0.75rem;
+    font-size: clamp(1.8rem, 1.3rem + 2vw, 2.6rem);
+    line-height: 1.15;
+    color: var(--fg-strong);
+  }
+
+  .lead {
+    margin: 0 0 1.25rem;
+    font-size: 1.05rem;
+    line-height: 1.6;
+    color: var(--muted);
+    max-width: 66ch;
+  }
+
+  .hero-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.7rem 1rem;
+    margin-bottom: 1.25rem;
+  }
+
+  .hero-inline-link {
+    font-size: 0.9rem;
+    font-weight: 600;
+    color: var(--muted);
+    text-decoration: none;
+  }
+
+  .hero-inline-link:hover {
+    color: var(--accent);
+    text-decoration: underline;
+  }
+
+  .hero-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem 1.25rem;
+  }
+
+  .stat-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    font-size: 0.86rem;
+    color: var(--muted);
+  }
+
+  .stat-pill strong {
+    color: var(--fg-strong);
+  }
+
+  .jump-nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem 0.45rem;
+    padding: 0.55rem 0.75rem;
+    border-radius: var(--radius);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    box-shadow: var(--shadow);
+  }
+
+  .jump-nav a {
+    padding: 0.34rem 0.74rem;
+    border-radius: var(--radius-small);
+    font-size: 0.87rem;
+    font-weight: 560;
+    color: var(--muted);
+    text-decoration: none;
+    transition:
+      background-color 120ms ease,
+      color 120ms ease;
+  }
+
+  .jump-nav a:hover {
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+
+  .api-section {
+    display: flex;
+    flex-direction: column;
+    gap: 1.15rem;
+    scroll-margin-top: 5.5rem;
+  }
+
+  .section-head h2 {
+    margin: 0 0 0.35rem;
+    font-size: clamp(1.35rem, 1.1rem + 1vw, 1.75rem);
+    color: var(--fg-strong);
+  }
+
+  .section-lead {
+    margin: 0;
+    color: var(--muted);
+    max-width: 72ch;
+    line-height: 1.55;
+  }
+
+  .freedom-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(19.5rem, 100%), 1fr));
+    gap: 1.2rem;
+  }
+
+  .freedom-grid > .card,
+  .info-pair > .card {
+    margin-top: 0;
+  }
+
+  .info-pair {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(20rem, 100%), 1fr));
+    gap: 1.2rem;
+  }
+
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 1.5rem 1.65rem;
+  }
+
+  .card h3 {
+    margin: 0 0 0.5rem;
+    font-size: 1.05rem;
+    color: var(--fg-strong);
+  }
+
+  .card p {
+    margin: 0;
+    color: var(--muted);
+    line-height: 1.55;
+  }
+
+  .table-card {
+    padding: 0;
+    overflow: hidden;
+  }
+
+  .table-scroll {
+    overflow-x: auto;
+  }
+
+  .data {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.9rem;
+  }
+
+  .data th,
+  .data td {
+    padding: 0.75rem 1rem;
+    text-align: left;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+
+  .data th {
+    background: var(--surface-2);
+    font-weight: 600;
+    color: var(--fg);
+  }
+
+  .code-tabs,
+  #api-explorer :global(.code-tabs) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem;
+    margin-bottom: 0.9rem;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 0.7rem;
+  }
+
+  #api-explorer :global(.code-tabs .btn) {
+    margin-left: auto;
+  }
+
+  .tab-btn,
+  #api-explorer :global(.tab-btn) {
+    padding: 0.4rem 0.85rem;
+    border-radius: var(--radius-small);
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--fg);
+    font-size: 0.86rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .tab-btn[aria-selected='true'],
+  #api-explorer :global(.tab-btn[aria-selected='true']) {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-fg);
+  }
+
+  .code-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin-bottom: 0.55rem;
+    font-size: 0.84rem;
+    color: var(--muted);
+  }
+
+  pre,
+  #api-explorer :global(pre) {
+    margin: 0;
+    padding: 0.95rem 1rem;
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    overflow-x: auto;
+    font-family: var(--font-numeric);
+    font-size: 0.82rem;
+    line-height: 1.5;
+    color: var(--fg);
+  }
+
+  .event-list {
+    margin: 0.25rem 0 0;
+    padding-left: 1.15rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+    font-size: 0.9rem;
+    color: var(--muted);
+  }
+
+  .card-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 1rem;
+  }
+
+  /* --- Interaktiv OpenAPI-utforsker --- */
+  .explorer-shell {
+    display: flex;
+    flex-direction: column;
+    gap: 0.9rem;
+  }
+
+  .explorer-toolbar {
+    display: grid;
+    grid-template-columns: minmax(220px, 2fr) minmax(160px, 1fr) minmax(160px, 1fr);
+    gap: 0.65rem;
+  }
+
+  @media (max-width: 48rem) {
+    .explorer-toolbar {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  .explorer-toolbar input,
+  .explorer-toolbar select,
+  .err-toolbar input {
+    width: 100%;
+    padding: 0.55rem 0.75rem;
+    border-radius: var(--radius-small);
+    border: 1px solid var(--border-strong);
+    background: var(--bg);
+    color: var(--fg);
+    font: inherit;
+    font-size: 0.9rem;
+  }
+
+  .method-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem;
+  }
+
+  .pill-btn {
+    padding: 0.3rem 0.7rem;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--fg);
+    font-size: 0.8rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .pill-btn.active {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-fg);
+  }
+
+  .exp-count,
+  #api-explorer :global(.exp-count) {
+    margin-left: auto;
+    font-size: 0.84rem;
+    color: var(--muted);
+  }
+
+  .tag-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    max-height: 6.2rem;
+    overflow-y: auto;
+    padding-bottom: 0.2rem;
+  }
+
+  .explorer-grid {
+    display: grid;
+    grid-template-columns: minmax(260px, 0.95fr) minmax(320px, 1.45fr);
+    gap: 1rem;
+    align-items: start;
+  }
+
+  @media (max-width: 58rem) {
+    .explorer-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+
+  .op-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    max-height: 44rem;
+    overflow-y: auto;
+    padding-right: 0.25rem;
+    min-width: 0;
+  }
+
+  .op-detail {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--bg-tint);
+    padding: 1.1rem;
+    min-height: 18rem;
+    min-width: 0;
+  }
+
+  .err-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem;
+    margin-bottom: 0.8rem;
+  }
+
+  .err-toolbar .search-field {
+    flex: 1 1 280px;
+    min-width: 0;
+  }
+
+  .err-scroll {
+    max-height: 24rem;
+    overflow-y: auto;
+  }
+
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    border: 0;
+  }
+
+  /* Skript-bygde noder i utforskeren og feilkodekatalogen (docs/frontend-conventions.md) */
+  #api-explorer :global(.tag-chip) {
+    padding: 0.22rem 0.6rem;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--muted);
+    font-size: 0.78rem;
+    cursor: pointer;
+  }
+
+  #api-explorer :global(.tag-chip.active) {
+    background: var(--accent-soft);
+    border-color: var(--accent-line);
+    color: var(--accent);
+    font-weight: 600;
+  }
+
+  #api-explorer :global(.op-row) {
+    display: grid;
+    grid-template-columns: 4.1rem minmax(0, 1fr);
+    gap: 0.55rem;
+    align-items: start;
+    width: 100%;
+    text-align: left;
+    padding: 0.6rem 0.7rem;
+    border-radius: var(--radius-small);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--fg);
+    cursor: pointer;
+    font: inherit;
+  }
+
+  #api-explorer :global(.op-row:hover) {
+    border-color: var(--accent-line);
+    background: var(--surface-2);
+  }
+
+  #api-explorer :global(.op-row.selected) {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+
+  #api-explorer :global(.m-badge) {
+    display: inline-flex;
+    justify-content: center;
+    padding: 0.18rem 0.4rem;
+    border-radius: 6px;
+    font-family: var(--font-numeric);
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+  }
+
+  #api-explorer :global(.m-GET) {
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+
+  #api-explorer :global(.m-POST) {
+    background: var(--gold-soft);
+    color: var(--gold);
+  }
+
+  #api-explorer :global(.m-PUT),
+  #api-explorer :global(.m-PATCH) {
+    background: var(--surface-3);
+    color: var(--fg-strong);
+  }
+
+  #api-explorer :global(.m-DELETE) {
+    background: var(--danger-bg);
+    color: var(--danger);
+  }
+
+  #api-explorer :global(.op-path) {
+    font-family: var(--font-numeric);
+    font-size: 0.8rem;
+    word-break: break-word;
+    color: var(--fg-strong);
+  }
+
+  #api-explorer :global(.op-sum) {
+    display: block;
+    margin-top: 0.15rem;
+    font-size: 0.8rem;
+    color: var(--muted);
+  }
+
+  #api-explorer :global(.det-head) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    margin-bottom: 0.55rem;
+  }
+
+  #api-explorer :global(.det-path) {
+    font-family: var(--font-numeric);
+    font-size: 0.92rem;
+    font-weight: 600;
+    color: var(--fg-strong);
+    word-break: break-all;
+  }
+
+  #api-explorer :global(.det-meta) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    margin-bottom: 0.8rem;
+  }
+
+  #api-explorer :global(.scope-badge) {
+    display: inline-block;
+    padding: 0.18rem 0.55rem;
+    border-radius: var(--radius-pill);
+    font-size: 0.76rem;
+    font-weight: 600;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--muted);
+  }
+
+  #api-explorer :global(.scope-ok) {
+    background: var(--accent-soft);
+    border-color: var(--accent-line);
+    color: var(--accent);
+  }
+
+  #api-explorer :global(.scope-warn) {
+    background: var(--gold-soft);
+    border-color: var(--border);
+    color: var(--gold);
+  }
+
+  #api-explorer :global(.det-desc) {
+    margin: 0 0 1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    font-size: 0.9rem;
+    line-height: 1.55;
+    color: var(--fg);
+  }
+
+  #api-explorer :global(.det-desc p) {
+    margin: 0;
+  }
+
+  #api-explorer :global(.det-block) {
+    margin-top: 1rem;
+    padding-top: 0.9rem;
+    border-top: 1px solid var(--border);
+  }
+
+  #api-explorer :global(.det-block h4) {
+    margin: 0 0 0.5rem;
+    font-size: 0.9rem;
+    color: var(--fg-strong);
+  }
+
+  #api-explorer :global(.param-table) {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.82rem;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+  }
+
+  #api-explorer :global(.param-table th),
+  #api-explorer :global(.param-table td) {
+    padding: 0.45rem 0.6rem;
+    text-align: left;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+
+  #api-explorer :global(.param-table th) {
+    background: var(--surface-2);
+    font-weight: 600;
+  }
+
+  #api-explorer :global(.try-box) {
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+    padding: 0.85rem;
+    border-radius: var(--radius-small);
+    border: 1px solid var(--border);
+    background: var(--surface);
+  }
+
+  #api-explorer :global(.try-grid) {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    gap: 0.5rem;
+  }
+
+  #api-explorer :global(.try-field) {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+    font-size: 0.8rem;
+    color: var(--muted);
+  }
+
+  #api-explorer :global(.try-field input),
+  #api-explorer :global(.try-box textarea) {
+    width: 100%;
+    padding: 0.45rem 0.6rem;
+    border-radius: 7px;
+    border: 1px solid var(--border-strong);
+    background: var(--bg);
+    color: var(--fg);
+    font-family: var(--font-numeric);
+    font-size: 0.82rem;
+  }
+
+  #api-explorer :global(.try-box textarea) {
+    min-height: 7rem;
+    resize: vertical;
+  }
+
+  #api-explorer :global(.try-headers) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    font-family: var(--font-numeric);
+    font-size: 0.76rem;
+  }
+
+  #error-catalog :global(.status-chip) {
+    display: inline-block;
+    padding: 0.14rem 0.45rem;
+    border-radius: 6px;
+    font-family: var(--font-numeric);
+    font-size: 0.78rem;
+    font-weight: 600;
+    background: var(--surface-2);
+    color: var(--fg-strong);
+  }
+</style>
+
+<script>
+  import {
+    buildCodeSnippet,
+    buildRequestUrl,
+    describeSchemaType,
+    filterOperations,
+    parseOpenApiDocument,
+    scopeBadges,
+    synthesizeExample,
+    type AccessFilter,
+    type HttpMethod,
+    type ParsedOpenApi,
+    type ParsedOperation,
+    type SnippetLanguage,
+  } from '../lib/apiexplorer';
+  import { el, setStatus, show } from '../lib/dom';
+
+  interface PortalConfig {
+    apiBase: string;
+    openApiUrl: string;
+  }
+
+  interface ErrorCatalogEntry {
+    code: string;
+    http_status: number;
+    description: string;
+  }
+
+  const configNode = document.getElementById('api-portal-config');
+  const config: PortalConfig = configNode
+    ? (JSON.parse(configNode.textContent ?? '{}') as PortalConfig)
+    : { apiBase: 'https://api.myntos.no', openApiUrl: 'https://api.myntos.no/api/v1/openapi.json' };
+
+  // --- Hurtigstart-faner og kopier-knapper ---
+  document.querySelectorAll<HTMLButtonElement>('[data-qs-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const target = btn.dataset.qsTab;
+      document.querySelectorAll<HTMLButtonElement>('[data-qs-tab]').forEach((other) => {
+        other.setAttribute('aria-selected', String(other.dataset.qsTab === target));
+      });
+      document.querySelectorAll<HTMLElement>('[data-qs-panel]').forEach((panel) => {
+        show(panel, panel.dataset.qsPanel === target);
+      });
+    });
+  });
+
+  document.querySelectorAll<HTMLButtonElement>('[data-copy-target]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const sel = btn.dataset.copyTarget;
+      const source = sel ? document.querySelector(sel) : null;
+      const text = source?.textContent ?? '';
+      if (!text) return;
+      void navigator.clipboard.writeText(text).then(() => {
+        const orig = btn.textContent;
+        btn.textContent = 'Kopiert!';
+        window.setTimeout(() => {
+          btn.textContent = orig;
+        }, 1400);
+      });
+    });
+  });
+
+  // --- Hjelper for trygg tekst med inline `kode` uten innerHTML ---
+  function appendRichParagraphs(container: HTMLElement, text: string): void {
+    const blocks = text.split(/\n{2,}/).filter((b) => b.trim().length > 0);
+    for (const block of blocks) {
+      const p = document.createElement('p');
+      const parts = block.split(/(``[^`]+``|`[^`]+`)/g);
+      for (const part of parts) {
+        if (part.startsWith('``') && part.endsWith('``') && part.length > 4) {
+          const code = document.createElement('code');
+          code.textContent = part.slice(2, -2);
+          p.append(code);
+        } else if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
+          const code = document.createElement('code');
+          code.textContent = part.slice(1, -1);
+          p.append(code);
+        } else {
+          p.append(document.createTextNode(part));
+        }
+      }
+      container.append(p);
+    }
+  }
+
+  // --- Interaktiv OpenAPI 3.1-utforsker ---
+  const searchInput = el<HTMLInputElement>('#exp-search');
+  const groupSelect = el<HTMLSelectElement>('#exp-group');
+  const accessSelect = el<HTMLSelectElement>('#exp-access');
+  const methodBar = el<HTMLElement>('#exp-methods');
+  const countEl = el<HTMLElement>('#exp-count');
+  const tagStrip = el<HTMLElement>('#exp-tags');
+  const loadingBox = el<HTMLElement>('#exp-loading');
+  const errorEl = el<HTMLElement>('#exp-error');
+  const gridEl = el<HTMLElement>('#exp-grid');
+  const listEl = el<HTMLElement>('#exp-list');
+  const emptyDetail = el<HTMLElement>('#exp-empty-detail');
+  const detailBody = el<HTMLElement>('#exp-detail-body');
+  const statOps = document.getElementById('stat-ops');
+  const statAgentOps = document.getElementById('stat-agent-ops');
+
+  let parsedDoc: ParsedOpenApi | null = null;
+  let selectedMethod: HttpMethod | 'ALL' = 'ALL';
+  let selectedTag = '';
+  let selectedOpId: string | null = null;
+  let activeSnippetLang: SnippetLanguage = 'curl';
+  // Kun i minnet for aktiv økt i utforskeren, aldri lagret i localStorage.
+  let memoryBearerToken = '';
+
+  function renderTags(): void {
+    if (!parsedDoc) return;
+    tagStrip.replaceChildren();
+
+    const groupName = groupSelect.value;
+    const allowedTags =
+      groupName === 'ALL'
+        ? [...parsedDoc.tags.keys()]
+        : (parsedDoc.tagGroups.find((g) => g.name === groupName)?.tags ?? []);
+
+    const allChip = document.createElement('button');
+    allChip.type = 'button';
+    allChip.className = selectedTag === '' ? 'tag-chip active' : 'tag-chip';
+    allChip.textContent = 'Alle tags';
+    allChip.addEventListener('click', () => {
+      selectedTag = '';
+      renderTags();
+      renderList();
+    });
+    tagStrip.append(allChip);
+
+    for (const tag of allowedTags) {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = selectedTag === tag ? 'tag-chip active' : 'tag-chip';
+      chip.textContent = tag;
+      chip.title = parsedDoc.tags.get(tag) ?? '';
+      chip.addEventListener('click', () => {
+        selectedTag = selectedTag === tag ? '' : tag;
+        renderTags();
+        renderList();
+      });
+      tagStrip.append(chip);
+    }
+  }
+
+  function renderDetail(op: ParsedOperation): void {
+    if (!parsedDoc) return;
+    const doc = parsedDoc;
+    show(emptyDetail, false);
+    show(detailBody, true);
+    detailBody.replaceChildren();
+
+    const head = document.createElement('div');
+    head.className = 'det-head';
+    const methodBadge = document.createElement('span');
+    methodBadge.className = `m-badge m-${op.method}`;
+    methodBadge.textContent = op.method;
+    const pathEl = document.createElement('code');
+    pathEl.className = 'det-path';
+    pathEl.textContent = op.path;
+    head.append(methodBadge, pathEl);
+    detailBody.append(head);
+
+    const meta = document.createElement('div');
+    meta.className = 'det-meta';
+    const oidBadge = document.createElement('span');
+    oidBadge.className = 'scope-badge';
+    oidBadge.textContent = `operationId: ${op.operationId}`;
+    meta.append(oidBadge);
+    for (const badge of scopeBadges(op)) {
+      const span = document.createElement('span');
+      span.className =
+        badge.tone === 'ok'
+          ? 'scope-badge scope-ok'
+          : badge.tone === 'warn'
+            ? 'scope-badge scope-warn'
+            : 'scope-badge';
+      span.textContent = badge.label;
+      meta.append(span);
+    }
+    if (op.approvalLabel) {
+      const appr = document.createElement('span');
+      appr.className = 'scope-badge';
+      appr.textContent = `Godkjenningstekst: «${op.approvalLabel}»`;
+      meta.append(appr);
+    }
+    detailBody.append(meta);
+
+    if (op.description) {
+      const desc = document.createElement('div');
+      desc.className = 'det-desc';
+      appendRichParagraphs(desc, op.description);
+      detailBody.append(desc);
+    }
+
+    // Parametere
+    if (op.parameters.length > 0) {
+      const block = document.createElement('div');
+      block.className = 'det-block';
+      const h4 = document.createElement('h4');
+      h4.textContent = 'Parametere';
+      const table = document.createElement('table');
+      table.className = 'param-table';
+      const thead = document.createElement('thead');
+      const htr = document.createElement('tr');
+      for (const col of ['Navn', 'Sted', 'Type', 'Påkrevd']) {
+        const th = document.createElement('th');
+        th.textContent = col;
+        htr.append(th);
+      }
+      thead.append(htr);
+      const tbody = document.createElement('tbody');
+      for (const param of op.parameters) {
+        const tr = document.createElement('tr');
+        const tdName = document.createElement('td');
+        const code = document.createElement('code');
+        code.textContent = param.name;
+        tdName.append(code);
+        const tdIn = document.createElement('td');
+        tdIn.textContent = param.in;
+        const tdType = document.createElement('td');
+        tdType.textContent = describeSchemaType(param.schema, doc.raw);
+        const tdReq = document.createElement('td');
+        tdReq.textContent = param.required ? 'Ja' : 'Valgfri';
+        tr.append(tdName, tdIn, tdType, tdReq);
+        tbody.append(tr);
+      }
+      table.append(thead, tbody);
+      const wrap = document.createElement('div');
+      wrap.className = 'table-scroll';
+      wrap.append(table);
+      block.append(h4, wrap);
+      detailBody.append(block);
+    }
+
+    // Eksempelkode (cURL / TypeScript / Python)
+    const snippetBlock = document.createElement('div');
+    snippetBlock.className = 'det-block';
+    const snippetTitle = document.createElement('h4');
+    snippetTitle.textContent = 'Eksempelkode';
+    const langBar = document.createElement('div');
+    langBar.className = 'code-tabs';
+    const pre = document.createElement('pre');
+    const codeNode = document.createElement('code');
+    pre.append(codeNode);
+
+    const copyBtn = document.createElement('button');
+    copyBtn.type = 'button';
+    copyBtn.className = 'btn btn-ghost btn-small';
+    copyBtn.textContent = 'Kopier kode';
+    copyBtn.addEventListener('click', () => {
+      void navigator.clipboard.writeText(codeNode.textContent ?? '').then(() => {
+        copyBtn.textContent = 'Kopiert!';
+        window.setTimeout(() => {
+          copyBtn.textContent = 'Kopier kode';
+        }, 1200);
+      });
+    });
+
+    const paintSnippet = (): void => {
+      codeNode.textContent = buildCodeSnippet(op, doc.raw, activeSnippetLang, doc.baseUrl);
+      langBar.querySelectorAll<HTMLButtonElement>('button[data-lang]').forEach((b) => {
+        b.setAttribute('aria-selected', String(b.dataset.lang === activeSnippetLang));
+      });
+    };
+
+    const langs: readonly [SnippetLanguage, string][] = [
+      ['curl', 'cURL'],
+      ['typescript', 'TypeScript'],
+      ['python', 'Python'],
+    ];
+    for (const [lang, label] of langs) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'tab-btn';
+      b.dataset.lang = lang;
+      b.textContent = label;
+      b.addEventListener('click', () => {
+        activeSnippetLang = lang;
+        paintSnippet();
+      });
+      langBar.append(b);
+    }
+    langBar.append(copyBtn);
+    paintSnippet();
+    snippetBlock.append(snippetTitle, langBar, pre);
+    detailBody.append(snippetBlock);
+
+    // Svar-koder
+    if (op.responses.length > 0) {
+      const respBlock = document.createElement('div');
+      respBlock.className = 'det-block';
+      const h4 = document.createElement('h4');
+      h4.textContent = 'Svarkoder';
+      const table = document.createElement('table');
+      table.className = 'param-table';
+      const tbody = document.createElement('tbody');
+      for (const resp of op.responses) {
+        const tr = document.createElement('tr');
+        const tdCode = document.createElement('td');
+        const c = document.createElement('code');
+        c.textContent = resp.status;
+        tdCode.append(c);
+        const tdDesc = document.createElement('td');
+        tdDesc.textContent = resp.description || resp.contentType || '-';
+        const tdType = document.createElement('td');
+        tdType.textContent = resp.schema ? describeSchemaType(resp.schema, doc.raw) : '-';
+        tr.append(tdCode, tdDesc, tdType);
+        tbody.append(tr);
+      }
+      table.append(tbody);
+      const wrap = document.createElement('div');
+      wrap.className = 'table-scroll';
+      wrap.append(table);
+      respBlock.append(h4, wrap);
+      detailBody.append(respBlock);
+    }
+
+    // Prøv kallet direkte (in-memory token, aldri lagret)
+    const tryBlock = document.createElement('div');
+    tryBlock.className = 'det-block';
+    const tryH4 = document.createElement('h4');
+    tryH4.textContent = 'Prøv kallet mot API-et';
+    const tryBox = document.createElement('div');
+    tryBox.className = 'try-box';
+
+    const tryGrid = document.createElement('div');
+    tryGrid.className = 'try-grid';
+
+    const pathInputs = new Map<string, HTMLInputElement>();
+    const queryInputs = new Map<string, HTMLInputElement>();
+
+    if (op.keyScope !== 'none') {
+      const tokenLabel = document.createElement('label');
+      tokenLabel.className = 'try-field';
+      const span = document.createElement('span');
+      span.textContent = 'Bearer-token (kun i minnet, lagres ikke)';
+      const input = document.createElement('input');
+      input.type = 'password';
+      input.placeholder = 'myntos_at_… eller myntos_ik_…';
+      input.value = memoryBearerToken;
+      input.addEventListener('input', () => {
+        memoryBearerToken = input.value.trim();
+      });
+      tokenLabel.append(span, input);
+      tryGrid.append(tokenLabel);
+    }
+
+    for (const p of op.parameters) {
+      if (p.in !== 'path' && p.in !== 'query') continue;
+      const lbl = document.createElement('label');
+      lbl.className = 'try-field';
+      const s = document.createElement('span');
+      s.textContent = `${p.name} (${p.in}${p.required ? ', påkrevd' : ''})`;
+      const inp = document.createElement('input');
+      inp.type = 'text';
+      inp.placeholder = p.name === 'aar' ? '2026' : p.in === 'path' ? '1' : '';
+      lbl.append(s, inp);
+      tryGrid.append(lbl);
+      if (p.in === 'path') pathInputs.set(p.name, inp);
+      else queryInputs.set(p.name, inp);
+    }
+    if (tryGrid.childElementCount > 0) {
+      tryBox.append(tryGrid);
+    }
+
+    let bodyTextarea: HTMLTextAreaElement | null = null;
+    if (op.requestBodySchema && (!op.requestBodyContentType || op.requestBodyContentType.includes('json'))) {
+      const bodyLabel = document.createElement('label');
+      bodyLabel.className = 'try-field';
+      const s = document.createElement('span');
+      s.textContent = 'JSON-kropp';
+      bodyTextarea = document.createElement('textarea');
+      bodyTextarea.value = JSON.stringify(synthesizeExample(op.requestBodySchema, doc.raw), null, 2);
+      bodyLabel.append(s, bodyTextarea);
+      tryBox.append(bodyLabel);
+    }
+
+    const runRow = document.createElement('div');
+    runRow.className = 'det-head';
+    const runBtn = document.createElement('button');
+    runBtn.type = 'button';
+    runBtn.className = 'btn btn-primary btn-small';
+    runBtn.textContent = `Send ${op.method}`;
+    const tryStatus = document.createElement('span');
+    tryStatus.className = 'exp-count';
+    runRow.append(runBtn, tryStatus);
+
+    const headersBar = document.createElement('div');
+    headersBar.className = 'try-headers';
+    headersBar.hidden = true;
+
+    const respPre = document.createElement('pre');
+    respPre.hidden = true;
+
+    runBtn.addEventListener('click', async () => {
+      if (op.method !== 'GET' && !window.confirm(`Sende et ekte ${op.method}-kall til ${op.path}?`)) {
+        return;
+      }
+      const pVals: Record<string, string> = {};
+      pathInputs.forEach((inp, k) => {
+        pVals[k] = inp.value;
+      });
+      const qVals: Record<string, string> = {};
+      queryInputs.forEach((inp, k) => {
+        qVals[k] = inp.value;
+      });
+      const targetUrl = buildRequestUrl(config.apiBase, op.path, pVals, qVals);
+      const reqHeaders: Record<string, string> = {};
+      if (memoryBearerToken) {
+        reqHeaders.Authorization = `Bearer ${memoryBearerToken}`;
+      }
+      let reqBody: string | undefined;
+      if (bodyTextarea) {
+        reqHeaders['Content-Type'] = 'application/json';
+        reqBody = bodyTextarea.value;
+      }
+
+      runBtn.disabled = true;
+      tryStatus.textContent = 'Sender …';
+      const started = performance.now();
+      try {
+        const res = await fetch(targetUrl, {
+          method: op.method,
+          headers: reqHeaders,
+          body: reqBody,
+        });
+        const elapsed = Math.round(performance.now() - started);
+        tryStatus.textContent = `HTTP ${res.status} · ${elapsed} ms`;
+
+        headersBar.replaceChildren();
+        for (const hName of [
+          'X-Request-Id',
+          'X-RateLimit-Remaining',
+          'X-RateLimit-Reset',
+          'Idempotency-Replayed',
+          'Location',
+        ]) {
+          const val = res.headers.get(hName);
+          if (val) {
+            const chip = document.createElement('span');
+            chip.className = 'scope-badge';
+            chip.textContent = `${hName}: ${val}`;
+            headersBar.append(chip);
+          }
+        }
+        show(headersBar, headersBar.childElementCount > 0);
+
+        const rawText = await res.text();
+        try {
+          respPre.textContent = JSON.stringify(JSON.parse(rawText), null, 2);
+        } catch {
+          respPre.textContent = rawText || '(tomt svar)';
+        }
+        show(respPre, true);
+      } catch (err: unknown) {
+        tryStatus.textContent =
+          err instanceof Error ? `Nettverksfeil: ${err.message}` : 'Kunne ikke nå API-et.';
+        show(respPre, false);
+        show(headersBar, false);
+      } finally {
+        runBtn.disabled = false;
+      }
+    });
+
+    tryBox.append(runRow, headersBar, respPre);
+    tryBlock.append(tryH4, tryBox);
+    detailBody.append(tryBlock);
+  }
+
+  function renderList(): void {
+    if (!parsedDoc) return;
+    const filtered = filterOperations(parsedDoc, {
+      query: searchInput.value,
+      method: selectedMethod,
+      access: accessSelect.value as AccessFilter,
+      tagGroup: groupSelect.value,
+      tag: selectedTag,
+    });
+    countEl.textContent = `Viser ${filtered.length} av ${parsedDoc.stats.totalOperations} endepunkter`;
+    listEl.replaceChildren();
+
+    const maxVisible = 200;
+    const slice = filtered.slice(0, maxVisible);
+    for (const op of slice) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.role = 'option';
+      btn.className = op.id === selectedOpId ? 'op-row selected' : 'op-row';
+      btn.setAttribute('aria-selected', String(op.id === selectedOpId));
+
+      const mb = document.createElement('span');
+      mb.className = `m-badge m-${op.method}`;
+      mb.textContent = op.method;
+
+      const right = document.createElement('span');
+      const pathSpan = document.createElement('span');
+      pathSpan.className = 'op-path';
+      pathSpan.textContent = op.path;
+      const sumSpan = document.createElement('span');
+      sumSpan.className = 'op-sum';
+      sumSpan.textContent = op.summary;
+      right.append(pathSpan, sumSpan);
+
+      btn.append(mb, right);
+      btn.addEventListener('click', () => {
+        selectedOpId = op.id;
+        renderList();
+        renderDetail(op);
+      });
+      listEl.append(btn);
+    }
+
+    if (filtered.length > maxVisible) {
+      const note = document.createElement('p');
+      note.className = 'exp-count';
+      note.textContent = `Viser første ${maxVisible} treff. Skriv flere søkeord eller velg et område for å snevre inn.`;
+      listEl.append(note);
+    }
+  }
+
+  methodBar.querySelectorAll<HTMLButtonElement>('[data-method]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      selectedMethod = (btn.dataset.method as HttpMethod | 'ALL') ?? 'ALL';
+      methodBar.querySelectorAll<HTMLButtonElement>('[data-method]').forEach((other) => {
+        other.classList.toggle('active', other === btn);
+      });
+      renderList();
+    });
+  });
+
+  searchInput.addEventListener('input', renderList);
+  accessSelect.addEventListener('change', renderList);
+  groupSelect.addEventListener('change', () => {
+    selectedTag = '';
+    renderTags();
+    renderList();
+  });
+
+  async function initExplorer(): Promise<void> {
+    try {
+      const res = await fetch(config.openApiUrl);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const raw = (await res.json()) as Record<string, unknown>;
+      parsedDoc = parseOpenApiDocument(raw, config.apiBase);
+
+      const totalOpsText = String(parsedDoc.stats.totalOperations);
+      if (statOps) statOps.textContent = totalOpsText;
+      document.querySelectorAll<HTMLElement>('[data-stat-total-ops]').forEach((node) => {
+        node.textContent = totalOpsText;
+      });
+      if (statAgentOps && parsedDoc.stats.keyAccessibleCount > 0) {
+        statAgentOps.textContent = `${parsedDoc.stats.keyAccessibleCount} av ${totalOpsText} endepunkter`;
+      }
+      for (const grp of parsedDoc.tagGroups) {
+        const opt = document.createElement('option');
+        opt.value = grp.name;
+        opt.textContent = grp.name;
+        groupSelect.append(opt);
+      }
+
+      show(loadingBox, false);
+      show(gridEl, true);
+      renderTags();
+      renderList();
+
+      const firstInteresting =
+        parsedDoc.operations.find((op) => op.path === '/api/v1/agent/me') ??
+        parsedDoc.operations[0];
+      if (firstInteresting) {
+        selectedOpId = firstInteresting.id;
+        renderList();
+        renderDetail(firstInteresting);
+      }
+    } catch {
+      show(loadingBox, false);
+      setStatus(
+        errorEl,
+        `Kunne ikke laste live OpenAPI-spesifikasjon fra ${config.openApiUrl}. Åpne JSON-filen direkte for å lese hele kontrakten.`,
+      );
+    }
+  }
+
+  // --- Feilkodekatalog ---
+  const errSearch = el<HTMLInputElement>('#err-search');
+  const errCount = el<HTMLElement>('#err-count');
+  const errBody = el<HTMLElement>('#err-body');
+  let allErrors: ErrorCatalogEntry[] = [];
+
+  function renderErrors(): void {
+    const q = errSearch.value.trim().toLowerCase();
+    const filtered = q
+      ? allErrors.filter(
+          (e) =>
+            e.code.toLowerCase().includes(q) ||
+            String(e.http_status).includes(q) ||
+            e.description.toLowerCase().includes(q),
+        )
+      : allErrors;
+    errCount.textContent = `${filtered.length} av ${allErrors.length} feilkoder`;
+    errBody.replaceChildren();
+    for (const item of filtered) {
+      const tr = document.createElement('tr');
+      const tdSt = document.createElement('td');
+      const chip = document.createElement('span');
+      chip.className = 'status-chip';
+      chip.textContent = String(item.http_status);
+      tdSt.append(chip);
+
+      const tdCode = document.createElement('td');
+      const c = document.createElement('code');
+      c.textContent = item.code;
+      tdCode.append(c);
+
+      const tdDesc = document.createElement('td');
+      tdDesc.textContent = item.description || '-';
+
+      tr.append(tdSt, tdCode, tdDesc);
+      errBody.append(tr);
+    }
+  }
+
+  errSearch.addEventListener('input', renderErrors);
+
+  async function initErrors(): Promise<void> {
+    try {
+      const res = await fetch(`${config.apiBase}/api/v1/meta/errors`);
+      if (!res.ok) return;
+      const data = (await res.json()) as { errors?: ErrorCatalogEntry[] };
+      allErrors = Array.isArray(data.errors) ? data.errors : [];
+      renderErrors();
+    } catch {
+      errCount.textContent = 'Feilkodekatalogen hentes live fra GET /api/v1/meta/errors.';
+    }
+  }
+
+  void initExplorer();
+  void initErrors();
+</script>

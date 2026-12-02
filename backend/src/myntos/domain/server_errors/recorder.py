@@ -26,13 +26,18 @@ import asyncio
 import hashlib
 import json
 import logging
+import re
 import threading
 import traceback
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from starlette.types import Scope
 
 from myntos.core.clock import utc_now
 from myntos.core.config import get_settings
@@ -61,6 +66,10 @@ MAX_FRAMES = 40
 # every route at once makes a few dozen; past this the rest are in the journal
 # only, which is better than a process that grows while its database is down.
 MAX_PENDING = 200
+# Separate budget for anonymous browser reports (/api/v1/klientfeil) so frontend
+# spam can never crowd out genuine backend 500 crashes (SEC-29).
+MAX_CLIENT_PENDING = 50
+CLIENT_LOGGER_PREFIX = "myntos.frontend."
 
 # How far down ``raise … from …`` the causes are named.
 MAX_CAUSES = 3
@@ -70,11 +79,68 @@ MAX_CAUSES = 3
 # new kinds a minute apart, which is one thing to go and look at.
 QUIET = timedelta(hours=1)
 
-# The attribute ``unhandled_error_middleware`` puts on its record, through
+# The attribute ``UnhandledErrorMiddleware`` puts on its record, through
 # ``extra``: the method and the route's template.
 ROUTE_ATTRIBUTE = "myntos_route"
 
-_OWN = "myntos/"
+# File prefixes belonging to Myntos itself (backend Python and bundled Astro
+# frontends). Used to pick the frames that identify a kind of failure.
+_OWN_PREFIXES = ("myntos/", "/_astro/", "frontend/", "timelister/", "ansatt/")
+
+# Astro/Vite appends an 8-character content hash before ``.js`` on every build
+# (``/_astro/faktura.astro_astro_type_script_index_0_lang.CPaoaM5R.js``).
+# Stripping that hash inside the fingerprint keeps one frontend bug on one row
+# across deploys, while ``frames`` still stores the live deploy's filename.
+_ASSET_HASH = re.compile(r"\.[A-Za-z0-9_-]{8}(?=\.js$)")
+
+# Holds a single-element mutable ``[scope]`` cell for the active HTTP request so
+# any ``logger.error`` / ``logger.exception`` anywhere in the call stack inherits
+# the route template automatically. Clearing the cell in ``finally`` ensures a
+# background task spawned mid-request never retains ``scope`` or borrows the
+# spawning route after the request finishes.
+_REQUEST_SCOPE_SLOT: ContextVar[list[Scope] | None] = ContextVar(
+    "myntos_error_request_scope", default=None
+)
+
+# Set while ``recorder._notify`` is sending an operator error alert so a mail
+# delivery failure logged by ``myntos.core.mail`` at ERROR never re-enters the
+# error recorder and loops.
+_SUPPRESS_RECORDING: ContextVar[bool] = ContextVar("myntos_suppress_error_recording", default=False)
+
+
+@contextmanager
+def bind_request_scope(scope: Scope) -> Iterator[None]:
+    """Expose ``scope`` to :func:`boil_down` for the lifetime of one HTTP request."""
+    slot: list[Scope] = [scope]
+    token = _REQUEST_SCOPE_SLOT.set(slot)
+    try:
+        yield
+    finally:
+        slot.clear()
+        _REQUEST_SCOPE_SLOT.reset(token)
+
+
+@contextmanager
+def suppress_recording() -> Iterator[None]:
+    """Temporarily prevent ERROR logs in this task from entering :data:`RECORDER`."""
+    token = _SUPPRESS_RECORDING.set(True)
+    try:
+        yield
+    finally:
+        _SUPPRESS_RECORDING.reset(token)
+
+
+def current_route_template() -> str | None:
+    """Route template (``METHOD /api/v1/...``) for the active request, or ``None``."""
+    slot = _REQUEST_SCOPE_SLOT.get()
+    if not slot:
+        return None
+    scope = slot[0]
+    route = getattr(scope.get("route"), "path", None)
+    method = scope.get("method")
+    if isinstance(route, str) and route and isinstance(method, str) and method:
+        return f"{method} {route}"[:ROUTE_LENGTH]
+    return None
 
 
 @dataclass
@@ -165,6 +231,12 @@ def _frames(error: BaseException | None, record: logging.LogRecord) -> list[dict
     ]
 
 
+def _fingerprint_file(file: str) -> str:
+    if file.startswith("/_astro/"):
+        return _ASSET_HASH.sub("", file)
+    return file
+
+
 def _fingerprint(
     name: str,
     template: str,
@@ -173,8 +245,8 @@ def _fingerprint(
     causes: list[str],
     frames: list[dict[str, Any]],
 ) -> str:
-    own = [frame for frame in frames if str(frame["file"]).startswith(_OWN)] or frames
-    where = [(frame["file"], frame["function"]) for frame in own]
+    own = [frame for frame in frames if str(frame["file"]).startswith(_OWN_PREFIXES)] or frames
+    where = [(_fingerprint_file(str(frame["file"])), frame["function"]) for frame in own]
     material = json.dumps([name, template, route, exception, causes, where])
     return hashlib.sha256(material.encode("utf-8")).hexdigest()
 
@@ -192,6 +264,8 @@ def boil_down(record: logging.LogRecord) -> Occurrence:
         :TEMPLATE_LENGTH
     ]
     route = getattr(record, ROUTE_ATTRIBUTE, None)
+    if not isinstance(route, str) or not route:
+        route = current_route_template()
     route = route[:ROUTE_LENGTH] if isinstance(route, str) else None
     exception = _qualified(type(error)) if error is not None else None
     causes = _causes(error) if error is not None else []
@@ -222,6 +296,8 @@ class ErrorRecorder(logging.Handler):
     def __init__(self) -> None:
         super().__init__(level=logging.ERROR)
         self._pending: dict[str, Occurrence] = {}
+        self._client_pending: dict[str, Occurrence] = {}
+        self._failed_attempts: dict[str, int] = {}
         self._pending_lock = threading.Lock()
         # When the operator was last mailed. In the process, so a restart may
         # mail once more within the hour, which is the cheaper mistake.
@@ -229,29 +305,37 @@ class ErrorRecorder(logging.Handler):
 
     def emit(self, record: logging.LogRecord) -> None:
         # The recorder's own complaints (a write that failed) are warnings,
-        # below this handler's level; this is the second guard against a
-        # failure to store a failure becoming a failure to store.
-        if record.name == __name__:
+        # below this handler's level; this and _SUPPRESS_RECORDING guard against
+        # a failure to store or mail a failure becoming a new recorded failure.
+        if record.name == __name__ or _SUPPRESS_RECORDING.get():
             return
         try:
             seen = boil_down(record)
         except Exception:  # a log call must never fail because of what it is recorded in
             return
+        self.record(seen)
+
+    def record(self, seen: Occurrence) -> None:
+        """Count an already-boiled-down occurrence (used by logging and client reports)."""
         with self._pending_lock:
             self._add(seen)
 
     def _add(self, seen: Occurrence) -> None:
-        existing = self._pending.get(seen.fingerprint)
+        is_client = seen.logger.startswith(CLIENT_LOGGER_PREFIX)
+        bucket = self._client_pending if is_client else self._pending
+        cap = MAX_CLIENT_PENDING if is_client else MAX_PENDING
+        existing = bucket.get(seen.fingerprint)
         if existing is not None:
             existing.absorb(seen)
-        elif len(self._pending) < MAX_PENDING:
-            self._pending[seen.fingerprint] = seen
+        elif len(bucket) < cap:
+            bucket[seen.fingerprint] = seen
 
     def take(self) -> list[Occurrence]:
         """Everything counted since the last call, emptied out of the recorder."""
         with self._pending_lock:
-            taken = list(self._pending.values())
+            taken = list(self._pending.values()) + list(self._client_pending.values())
             self._pending.clear()
+            self._client_pending.clear()
         return taken
 
     def put_back(self, occurrences: list[Occurrence]) -> None:
@@ -259,6 +343,31 @@ class ErrorRecorder(logging.Handler):
         with self._pending_lock:
             for seen in occurrences:
                 self._add(replace(seen))
+
+    def mark_stored(self, fingerprints: list[str]) -> None:
+        """Clear retry counters for fingerprints that were persisted successfully."""
+        with self._pending_lock:
+            for fp in fingerprints:
+                self._failed_attempts.pop(fp, None)
+
+    def put_back_with_retry_cap(
+        self, occurrences: list[Occurrence], *, max_attempts: int = 3
+    ) -> int:
+        """Re-queue failed occurrences up to ``max_attempts``, dropping poison pills.
+
+        Returns how many occurrences were dropped after exhausting retries.
+        """
+        dropped = 0
+        with self._pending_lock:
+            for seen in occurrences:
+                attempts = self._failed_attempts.get(seen.fingerprint, 0) + 1
+                if attempts >= max_attempts:
+                    self._failed_attempts.pop(seen.fingerprint, None)
+                    dropped += 1
+                    continue
+                self._failed_attempts[seen.fingerprint] = attempts
+                self._add(replace(seen))
+        return dropped
 
 
 RECORDER = ErrorRecorder()
@@ -275,6 +384,38 @@ def install() -> None:
     package = logging.getLogger("myntos")
     if RECORDER not in package.handlers:
         package.addHandler(RECORDER)
+
+
+def record_client_error(
+    *,
+    logger_name: str,
+    template: str,
+    route: str,
+    exception: str,
+    frames: list[dict[str, Any]],
+) -> None:
+    """Count a pre-sanitized browser failure directly into :data:`RECORDER`.
+
+    All inputs must already be allowlisted and stripped of PII, query strings,
+    and exception messages by the ingestion route.
+    """
+    when = utc_now()
+    name = logger_name[:LOGGER_LENGTH]
+    safe_template = template[:TEMPLATE_LENGTH]
+    safe_route = route[:ROUTE_LENGTH]
+    safe_exception = exception[:EXCEPTION_LENGTH]
+    seen = Occurrence(
+        fingerprint=_fingerprint(name, safe_template, safe_route, safe_exception, [], frames),
+        logger=name,
+        template=safe_template,
+        route=safe_route,
+        exception=safe_exception,
+        causes=[],
+        frames=frames[:MAX_FRAMES],
+        first_seen_at=when,
+        last_seen_at=when,
+    )
+    RECORDER.record(seen)
 
 
 async def store_pending(
@@ -306,15 +447,77 @@ async def store_pending(
             ]
             open_now = await service.open_count(db) if news else 0
             await db.commit()
+        RECORDER.mark_stored([item.fingerprint for item in taken])
     except Exception as error:
-        RECORDER.put_back(taken)
-        # A warning, not an error: an error here would be recorded, fail to be
-        # stored, and be recorded again.
-        logger.warning("Could not store %d recorded failures: %s", len(taken), type(error).__name__)
-        return 0
-    if news:
-        await _notify(news, open_now=open_now, mailer=mailer)
-    return len(taken)
+        # Batch write failed: when multiple occurrences were queued, isolate per
+        # occurrence so a single poison-pill record cannot starve all other errors.
+        logger.warning(
+            "Could not store %d recorded failures: %s",
+            len(taken),
+            type(error).__name__,
+            exc_info=True,
+        )
+        if len(taken) > 1:
+            stored_count = 0
+            news = []
+            open_now = 0
+            failed_items: list[Occurrence] = []
+            for item in taken:
+                try:
+                    async with sessions() as db:
+                        rows = await service.store(db, [item])
+                        item_news = [
+                            Failure(
+                                number=row.id,
+                                logger=row.logger,
+                                template=row.template,
+                                route=row.route,
+                                exception=row.exception,
+                            )
+                            for row in rows
+                        ]
+                        if item_news:
+                            open_now = await service.open_count(db)
+                            news.extend(item_news)
+                        await db.commit()
+                    RECORDER.mark_stored([item.fingerprint])
+                    stored_count += 1
+                except Exception:
+                    failed_items.append(item)
+            if failed_items:
+                dropped = RECORDER.put_back_with_retry_cap(failed_items)
+                if dropped:
+                    logger.warning(
+                        "Dropped %d poison-pill error recorder entries after repeated failures",
+                        dropped,
+                    )
+            if stored_count == 0:
+                return 0
+            taken_count = stored_count
+        else:
+            dropped = RECORDER.put_back_with_retry_cap(taken)
+            if dropped:
+                logger.warning(
+                    "Dropped %d poison-pill error recorder entries after repeated failures",
+                    dropped,
+                )
+            return 0
+    else:
+        taken_count = len(taken)
+    # Only notify by email for genuine backend failures, never unauthenticated
+    # browser /klientfeil reports — otherwise anonymous spam could trigger
+    # alert emails and arm the 1-hour quiet window, silencing real 500s (SEC-29).
+    backend_news = [item for item in news if not item.logger.startswith(CLIENT_LOGGER_PREFIX)]
+    if backend_news:
+        try:
+            await _notify(backend_news, open_now=open_now, mailer=mailer)
+        except Exception as error:
+            # Never let a notification fault crash store_regularly or app shutdown,
+            # and never log at ERROR (recursion).
+            logger.warning(
+                "Could not deliver failure notice: %s", type(error).__name__, exc_info=True
+            )
+    return taken_count
 
 
 async def _notify(news: list[Failure], *, open_now: int, mailer: Mailer | None) -> None:
@@ -334,10 +537,14 @@ async def _notify(news: list[Failure], *, open_now: int, mailer: Mailer | None) 
     post = mailer if mailer is not None else build_mailer(settings)
     if not post.configured:
         return
-    RECORDER.notified_at = now
     page = f"{settings.frontend_base_url.rstrip('/')}/drift/"
-    delivery = await post.send(failure_notice(to=to, failures=news, open_now=open_now, page=page))
-    if not delivery.sent and delivery.error:
+    with suppress_recording():
+        delivery = await post.send(
+            failure_notice(to=to, failures=news, open_now=open_now, page=page)
+        )
+    if delivery.sent:
+        RECORDER.notified_at = now
+    elif delivery.error:
         # A warning, for the reason above: the failure is stored and on the
         # page whatever the mail does.
         logger.warning("Failure notice not sent: %s", delivery.error)
@@ -349,4 +556,10 @@ async def store_regularly(
     """Store what was recorded every :data:`STORE_EVERY_SECONDS`, until cancelled."""
     while True:
         await asyncio.sleep(STORE_EVERY_SECONDS)
-        await store_pending(sessions, mailer)
+        try:
+            await store_pending(sessions, mailer)
+        except Exception as error:
+            # Never allow an unexpected error to terminate the recorder loop.
+            logger.warning(
+                "Error recorder flush loop failed: %s", type(error).__name__, exc_info=True
+            )

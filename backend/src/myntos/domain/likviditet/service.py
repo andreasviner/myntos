@@ -54,6 +54,7 @@ from myntos.domain.faktura.service import LineInput
 from myntos.domain.ledger import kontoplan, posting, vatstatus
 from myntos.domain.ledger.chart import (
     AGA_PAYABLE_ACCOUNT,
+    IMPORT_INPUT_VAT_ACCOUNT,
     INPUT_VAT_ACCOUNT,
     OUTPUT_VAT_ACCOUNT,
     SALARY_PAYABLE_ACCOUNT,
@@ -602,7 +603,9 @@ async def _mva_events(
                 .where(
                     Journal.company_id == company.id,
                     Transaction.posted_at.is_not(None),
-                    Account.account_number.in_((OUTPUT_VAT_ACCOUNT, INPUT_VAT_ACCOUNT)),
+                    Account.account_number.in_(
+                        (OUTPUT_VAT_ACCOUNT, INPUT_VAT_ACCOUNT, IMPORT_INPUT_VAT_ACCOUNT)
+                    ),
                     Transaction.gl_posting_date >= range_start,
                     Transaction.gl_posting_date <= range_end,
                 )
@@ -622,7 +625,7 @@ async def _mva_events(
 
         for year in years:
             for termin in setup.main.terminer(year):
-                if not vatstatus.registered_on(company, termin.end):
+                if not vatstatus.was_registered_during(company, termin.start, termin.end):
                     continue
                 deadline = termin.deadline(setup.main.category)
                 if deadline > horizon_end or deadline < overdue_cutoff:
@@ -654,7 +657,7 @@ async def _mva_events(
         for naering in setup.all:
             for year in years:
                 for termin in naering.terminer(year):
-                    if not vatstatus.registered_on(company, termin.end):
+                    if not vatstatus.was_registered_during(company, termin.start, termin.end):
                         continue
                     deadline = termin.deadline(naering.category)
                     if deadline > horizon_end or deadline < overdue_cutoff:

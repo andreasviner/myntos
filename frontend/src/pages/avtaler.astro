@@ -1,0 +1,1104 @@
+---
+import Loader from '../components/Loader.astro';
+import Mascot from '../components/Mascot.astro';
+import BaseLayout from '../layouts/BaseLayout.astro';
+---
+
+<BaseLayout
+  title="Avtaler, utleie og kontrollskjemaer | Myntos"
+  description="Avtalearkiv med oppsigelsesvarsler, utleieregister med KPI-indeksregulering og husleiefakturering, samt HMS- og kontrollskjemaer med signering."
+  width="wide"
+>
+  <div class="avtaler-page">
+    <header class="page-head">
+      <div>
+        <p class="eyebrow">Avtaler, utleie og kontrollskjemaer</p>
+        <h1 data-session-company></h1>
+        <p class="muted orgnr" id="orgnr"></p>
+      </div>
+      <div class="head-actions">
+        <a class="btn btn-ghost btn-small" href="/faktura/">Faktura</a>
+        <a class="btn btn-ghost btn-small" href="/parter/">Kunder og leverandører</a>
+      </div>
+    </header>
+
+    <p class="lead">
+      Samle bedriftens avtaler med varsler før oppsigelsesfrist, administrer utleieforhold med
+      KPI-justering og månedlig husleiefakturering, og gjennomfør HMS- og kontrollskjemaer med
+      signering.
+    </p>
+
+    <p class="status" id="page-status" role="status" hidden></p>
+    <div class="loading-box" id="loading">
+      <Loader variant="screen" label="Henter avtaler, utleie og kontrollskjemaer …" />
+    </div>
+
+    <div id="avtaler-shell" hidden>
+      <div class="tabs-bar" role="tablist" aria-label="Avtaler, utleie og kontrollskjemaer">
+        <button type="button" class="tab-btn" role="tab" aria-selected="true" data-tab="kontrakter">
+          Avtalearkiv
+        </button>
+        <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="utleie">
+          Utleieregister (husleie)
+        </button>
+        <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="sjekklister">
+          HMS og kontrollskjemaer
+        </button>
+      </div>
+
+      {/* --- 1. Avtalearkiv og varsler ------------------------------------- */}
+      <section class="tab-panel" id="panel-kontrakter" role="tabpanel">
+        <div class="notice notice-warn" id="alerts-banner" hidden></div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title">Avtalearkiv</h2>
+              <p class="card-hint">
+                Hold oversikt over leverandøravtaler, lisenser, forsikringer og leieavtaler.
+                Myntos varsler når oppsigelsesfristen nærmer seg.
+              </p>
+            </div>
+            <div class="card-actions" id="contract-write-actions" hidden>
+              <button type="button" class="btn btn-primary btn-small" id="toggle-contract-form">
+                Ny avtale
+              </button>
+            </div>
+          </div>
+
+          <form id="contract-form" class="subform" novalidate hidden>
+            <h3>Registrer ny avtale</h3>
+            <div class="form-grid">
+              <label class="field">
+                <span>Avtaletittel</span>
+                <input type="text" id="ct-title" maxlength="200" required placeholder="F.eks. Kontorleie eller ERP-lisens" />
+              </label>
+              <label class="field">
+                <span>Motpart</span>
+                <input type="text" id="ct-cp" maxlength="200" required />
+              </label>
+              <label class="field">
+                <span>Avtaletype</span>
+                <select id="ct-kind"></select>
+              </label>
+              <label class="field">
+                <span>Startdato</span>
+                <input type="date" id="ct-start" required />
+              </label>
+              <label class="field">
+                <span>Sluttdato / fornyelsesdato (valgfritt)</span>
+                <input type="date" id="ct-end" />
+              </label>
+              <label class="field">
+                <span>Oppsigelsesfrist (dager)</span>
+                <input type="number" id="ct-notice" min="0" max="3650" value="90" />
+              </label>
+              <label class="field">
+                <span>Årlig avtaleverdi (NOK, valgfritt)</span>
+                <input type="text" id="ct-value" placeholder="F.eks. 120 000" />
+              </label>
+              <label class="field">
+                <span>Notater (valgfritt)</span>
+                <input type="text" id="ct-notes" maxlength="2000" />
+              </label>
+            </div>
+            <label class="check">
+              <input type="checkbox" id="ct-autorenew" checked />
+              <span>Fornyes automatisk dersom avtalen ikke sies opp før fristen</span>
+            </label>
+            <div class="form-actions">
+              <button type="submit" class="btn btn-primary btn-small" id="ct-save-btn">
+                Lagre avtale
+              </button>
+              <button type="button" class="btn btn-ghost btn-small" id="ct-cancel-btn">Avbryt</button>
+            </div>
+            <p class="status" id="ct-form-status" role="status" hidden></p>
+          </form>
+
+          <p class="status" id="ct-status" role="status" hidden></p>
+
+          <div class="table-scroll" id="ct-table-wrap" hidden>
+            <table class="data">
+              <thead>
+                <tr>
+                  <th>Avtale</th>
+                  <th>Motpart</th>
+                  <th>Type</th>
+                  <th>Periode</th>
+                  <th class="num">Årlig verdi</th>
+                  <th>Status</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody id="ct-body"></tbody>
+            </table>
+          </div>
+          <div class="empty-box empty-box-compact" id="ct-empty" hidden>
+            <Mascot pose="bilag" width={92} />
+            <p>Ingen avtaler registrert ennå.</p>
+          </div>
+        </div>
+      </section>
+
+      {/* --- 2. Utleieregister (husleie, KPI og fakturering) --------------- */}
+      <section class="tab-panel" id="panel-utleie" role="tabpanel" hidden>
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title">Utleieregister</h2>
+              <p class="card-hint">
+                Registrer utleieobjekter, følg depositum og KPI-basis, kjør KPI-justering
+                (husleieloven § 4-2) og generer månedlige utkast til husleiefakturaer med ett klikk.
+              </p>
+            </div>
+            <div class="card-actions" id="lease-write-actions" hidden>
+              <button type="button" class="btn btn-primary btn-small" id="toggle-lease-form">
+                Nytt leieforhold
+              </button>
+              <button type="button" class="btn btn-ghost btn-small" id="rent-invoice-btn">
+                Opprett husleiefakturaer
+              </button>
+            </div>
+          </div>
+
+          <div class="toolbar-row" id="rent-period-bar">
+            <label class="field inline-field">
+              <span>Faktureringsår</span>
+              <input type="number" id="rent-year" min="2000" max="2100" />
+            </label>
+            <label class="field inline-field">
+              <span>Faktureringsmåned</span>
+              <select id="rent-month"></select>
+            </label>
+          </div>
+
+          <form id="lease-form" class="subform" novalidate hidden>
+            <h3>Registrer nytt leieforhold</h3>
+            <div class="form-grid">
+              <label class="field">
+                <span>Eiendom / adresse</span>
+                <input type="text" id="ls-prop" maxlength="200" required placeholder="F.eks. Storgata 10" />
+              </label>
+              <label class="field">
+                <span>Lokale / enhet</span>
+                <input type="text" id="ls-unit" maxlength="80" required placeholder="F.eks. 3. etasje kontor" />
+              </label>
+              <label class="field">
+                <span>Leietaker (kunde)</span>
+                <select id="ls-tenant" required></select>
+              </label>
+              <label class="field">
+                <span>Startdato</span>
+                <input type="date" id="ls-start" required />
+              </label>
+              <label class="field">
+                <span>Månedlig husleie eks. mva. (NOK)</span>
+                <input type="text" id="ls-rent" value="20000,00" required />
+              </label>
+              <label class="field">
+                <span>Felleskostnader per måned (NOK)</span>
+                <input type="text" id="ls-shared" value="0,00" />
+              </label>
+              <label class="field">
+                <span>Depositum (NOK)</span>
+                <input type="text" id="ls-deposit" value="0,00" />
+              </label>
+              <label class="field">
+                <span>Depositumskonto (11 siffer, valgfritt)</span>
+                <input type="text" id="ls-dep-acc" maxlength="16" />
+              </label>
+              <label class="field">
+                <span>KPI-basisindeks (SSB)</span>
+                <input type="text" id="ls-cpi" value="130,00" />
+              </label>
+            </div>
+            <label class="check">
+              <input type="checkbox" id="ls-vat" />
+              <span>Frivillig registrert utleie av næringseiendom (25 % mva., mval. § 2-3)</span>
+            </label>
+            <div class="form-actions">
+              <button type="submit" class="btn btn-primary btn-small" id="ls-save-btn">
+                Lagre leieforhold
+              </button>
+              <button type="button" class="btn btn-ghost btn-small" id="ls-cancel-btn">Avbryt</button>
+            </div>
+            <p class="status" id="ls-form-status" role="status" hidden></p>
+          </form>
+
+          <form id="kpi-form" class="subform" novalidate hidden>
+            <h3 id="kpi-form-title">KPI-justering av husleie</h3>
+            <input type="hidden" id="kpi-lease-id" value="" />
+            <div class="form-grid">
+              <label class="field">
+                <span>Ny KPI-indeks (SSB)</span>
+                <input type="text" id="kpi-new-idx" required placeholder="F.eks. 136,50" />
+              </label>
+              <label class="field">
+                <span>Andel av KPI-endring (%)</span>
+                <input type="text" id="kpi-share" value="100,00" />
+              </label>
+            </div>
+            <div class="form-actions">
+              <button type="button" class="btn btn-ghost btn-small" id="kpi-preview-btn">
+                Beregn ny leie
+              </button>
+              <button type="submit" class="btn btn-primary btn-small" id="kpi-apply-btn">
+                Bruk ny husleie
+              </button>
+              <button type="button" class="btn btn-ghost btn-small" id="kpi-close-btn">Lukk</button>
+            </div>
+            <p class="status" id="kpi-status" role="status" hidden></p>
+          </form>
+
+          <p class="status" id="ls-status" role="status" hidden></p>
+
+          <div class="table-scroll" id="ls-table-wrap" hidden>
+            <table class="data">
+              <thead>
+                <tr>
+                  <th>Eiendom og enhet</th>
+                  <th>Leietaker</th>
+                  <th class="num">Husleie / mnd</th>
+                  <th class="num">Felleskostnad</th>
+                  <th>Mva.</th>
+                  <th class="num">KPI-basis</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody id="ls-body"></tbody>
+            </table>
+          </div>
+          <div class="empty-box empty-box-compact" id="ls-empty" hidden>
+            <Mascot pose="faktura" width={92} />
+            <p>
+              Ingen leieforhold registrert ennå. Leietakere legges til som kunder under{' '}
+              <a href="/parter/">Kunder og leverandører</a>.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      {/* --- 3. HMS og kontrollskjemaer ------------------------------------ */}
+      <section class="tab-panel" id="panel-sjekklister" role="tabpanel" hidden>
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title">HMS og kontrollskjemaer</h2>
+              <p class="card-hint">
+                Dokumenter vernerunder, kvalitetskontroller og avvik etter
+                internkontrollforskriften § 5. Start fra norsk HMS-mal eller lag eget skjema.
+              </p>
+            </div>
+            <div class="card-actions" id="chk-write-actions" hidden>
+              <button type="button" class="btn btn-primary btn-small" id="hms-starter-btn">
+                Opprett HMS-vernerunde (mal)
+              </button>
+              <button type="button" class="btn btn-ghost btn-small" id="toggle-chk-form">
+                Nytt kontrollskjema
+              </button>
+            </div>
+          </div>
+
+          <form id="chk-form" class="subform" novalidate hidden>
+            <h3>Opprett eget kontrollskjema</h3>
+            <div class="form-grid">
+              <label class="field">
+                <span>Tittel</span>
+                <input type="text" id="chk-title" maxlength="200" required placeholder="F.eks. Sluttkontroll leveranse" />
+              </label>
+              <label class="field">
+                <span>Skjematype</span>
+                <select id="chk-kind"></select>
+              </label>
+            </div>
+            <label class="field notes-field">
+              <span>Kontrollpunkter (ett punkt per linje)</span>
+              <textarea id="chk-prompts" rows="4" placeholder="Skriv hvert kontrollpunkt på egen linje …"></textarea>
+            </label>
+            <div class="form-actions">
+              <button type="submit" class="btn btn-primary btn-small" id="chk-save-btn">
+                Opprett skjema
+              </button>
+              <button type="button" class="btn btn-ghost btn-small" id="chk-cancel-btn">Avbryt</button>
+            </div>
+            <p class="status" id="chk-form-status" role="status" hidden></p>
+          </form>
+
+          <p class="status" id="chk-status" role="status" hidden></p>
+          <div id="chk-list"></div>
+          <div class="empty-box empty-box-compact" id="chk-empty" hidden>
+            <Mascot pose="velkommen" width={92} />
+            <p>Ingen kontrollskjemaer opprettet ennå.</p>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+</BaseLayout>
+
+<style>
+  .tabs-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    margin-bottom: 1.15rem;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 0.6rem;
+  }
+  .tab-btn {
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--fg);
+    padding: 0.48rem 0.85rem;
+    border-radius: var(--radius-pill);
+    font-size: 0.88rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .tab-btn[aria-selected='true'] {
+    background: var(--accent);
+    color: var(--accent-fg);
+    border-color: var(--accent);
+  }
+  .card {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    padding: 1.15rem;
+    margin-bottom: 1.25rem;
+    background: var(--surface);
+  }
+  .card-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 0.75rem;
+    margin-bottom: 0.9rem;
+  }
+  .card-title {
+    margin: 0;
+    font-size: 1.15rem;
+  }
+  .card-hint {
+    margin: 0.2rem 0 0;
+    color: var(--muted);
+    font-size: 0.88rem;
+  }
+  .card-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+  .toolbar-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.85rem;
+    margin-bottom: 0.9rem;
+  }
+  .inline-field {
+    min-width: 11rem;
+  }
+  .subform {
+    margin: 0.9rem 0 1rem;
+    padding: 1rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--bg-tint);
+  }
+  .form-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+    gap: 0.75rem 1rem;
+  }
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    font-size: 0.88rem;
+  }
+  .field > span:first-child {
+    font-weight: 600;
+  }
+  .notes-field {
+    margin-top: 0.75rem;
+  }
+  .check {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    margin-top: 0.75rem;
+    font-size: 0.88rem;
+  }
+  .form-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 0.9rem;
+  }
+  .notice {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    padding: 0.8rem 1rem;
+    margin-bottom: 1rem;
+    font-size: 0.9rem;
+  }
+  .notice-warn {
+    background: var(--gold-soft);
+  }
+  .table-scroll {
+    overflow-x: auto;
+  }
+  .data {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.9rem;
+  }
+  .data th,
+  .avtaler-page :global(.data th),
+  .avtaler-page :global(.data td) {
+    padding: 0.5rem 0.65rem;
+    border-bottom: 1px solid var(--border);
+    text-align: left;
+  }
+  .data th.num,
+  .avtaler-page :global(.data th.num),
+  .avtaler-page :global(.data td.num) {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .avtaler-page :global(.chk-card) {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    padding: 0.95rem 1rem;
+    margin-bottom: 0.9rem;
+    background: var(--bg-tint);
+  }
+  .avtaler-page :global(.chk-head) {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin-bottom: 0.65rem;
+  }
+  .avtaler-page :global(.chk-item) {
+    display: grid;
+    grid-template-columns: 1fr auto auto;
+    gap: 0.5rem;
+    align-items: center;
+    padding: 0.4rem 0;
+    border-bottom: 1px solid var(--border);
+    font-size: 0.88rem;
+  }
+  .avtaler-page :global(.chk-sign-bar) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    align-items: center;
+    margin-top: 0.75rem;
+  }
+</style>
+
+<script>
+  import { normaliseAmount } from '../lib/amount';
+  import { ApiError, listParties, type Company } from '../lib/api';
+  import {
+    createContract,
+    createControlChecklist,
+    createHmsStarterChecklist,
+    createPropertyLease,
+    deleteContract,
+    deleteControlChecklist,
+    deletePropertyLease,
+    generateRentInvoices,
+    kpiAdjustPropertyLease,
+    listContractAlerts,
+    listContracts,
+    listControlChecklists,
+    listPropertyLeases,
+    signControlChecklist,
+    updateContract,
+    updateControlChecklistItem,
+    type ChecklistItemResult,
+    type ChecklistKind,
+    type ContractKind,
+  } from '../lib/api_spesial';
+  import { currentCompany, loadCompanies } from '../lib/company';
+  import { el, setStatus, show } from '../lib/dom';
+  import { isoDate, kroner, orgnummer, todayIso } from '../lib/format';
+  import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
+  import {
+    ALERT_SEVERITY_LABELS,
+    CHECKLIST_KIND_LABELS,
+    CHECKLIST_RESULT_LABELS,
+    CHECKLIST_STATUS_LABELS,
+    CONTRACT_KIND_LABELS,
+    CONTRACT_STATUS_LABELS,
+    MONTH_LABELS_NB,
+    formatNoticeCountdown,
+    summarizeChecklist,
+  } from '../lib/spesial';
+
+  let company: Company;
+  const pageStatus = el<HTMLElement>('#page-status');
+
+  function mayWrite(): boolean {
+    return canInCompany(company, 'ledger:write');
+  }
+
+  function normAmt(raw: string): string {
+    return normaliseAmount(raw) ?? '0.00';
+  }
+
+  function renderWriteGates(): void {
+    const w = mayWrite();
+    show(el('#contract-write-actions'), w);
+    show(el('#lease-write-actions'), w);
+    show(el('#chk-write-actions'), w);
+  }
+
+  // --- Faner -----------------------------------------------------------------
+  const tabButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('.tab-btn'));
+  const tabPanels: Record<string, HTMLElement> = {
+    kontrakter: el('#panel-kontrakter'),
+    utleie: el('#panel-utleie'),
+    sjekklister: el('#panel-sjekklister'),
+  };
+
+  for (const btn of tabButtons) {
+    btn.addEventListener('click', () => {
+      const target = btn.dataset.tab ?? 'kontrakter';
+      for (const b of tabButtons) {
+        b.setAttribute('aria-selected', b.dataset.tab === target ? 'true' : 'false');
+      }
+      for (const [k, panel] of Object.entries(tabPanels)) {
+        show(panel, k === target);
+      }
+    });
+  }
+
+  function populateStaticSelects(): void {
+    const ctKind = el<HTMLSelectElement>('#ct-kind');
+    for (const [k, label] of Object.entries(CONTRACT_KIND_LABELS)) {
+      const opt = document.createElement('option');
+      opt.value = k;
+      opt.textContent = label;
+      ctKind.appendChild(opt);
+    }
+    const chkKind = el<HTMLSelectElement>('#chk-kind');
+    for (const [k, label] of Object.entries(CHECKLIST_KIND_LABELS)) {
+      const opt = document.createElement('option');
+      opt.value = k;
+      opt.textContent = label;
+      chkKind.appendChild(opt);
+    }
+    const rentMonth = el<HTMLSelectElement>('#rent-month');
+    const curMonth = new Date().getMonth() + 1;
+    for (const m of MONTH_LABELS_NB) {
+      const opt = document.createElement('option');
+      opt.value = String(m.value);
+      opt.textContent = m.label;
+      opt.selected = m.value === curMonth;
+      rentMonth.appendChild(opt);
+    }
+    el<HTMLInputElement>('#rent-year').value = String(new Date().getFullYear());
+    el<HTMLInputElement>('#ct-start').value = todayIso();
+    el<HTMLInputElement>('#ls-start').value = todayIso();
+  }
+
+  // --- 1. Kontrakter ---------------------------------------------------------
+  async function refreshContracts(): Promise<void> {
+    const [rows, alerts] = await Promise.all([
+      listContracts(company.id),
+      listContractAlerts(company.id, 90),
+    ]);
+    const banner = el('#alerts-banner');
+    banner.replaceChildren();
+    if (alerts.length > 0) {
+      const title = document.createElement('strong');
+      title.textContent = `${alerts.length} avtale(r) har oppsigelsesfrist innen 90 dager: `;
+      banner.appendChild(title);
+      const summary = alerts
+        .slice(0, 3)
+        .map(
+          (a) =>
+            `${a.title} (${ALERT_SEVERITY_LABELS[a.severity]} – ${formatNoticeCountdown(a.days_until_notice)})`,
+        )
+        .join(' | ');
+      banner.append(summary);
+      show(banner, true);
+    } else {
+      show(banner, false);
+    }
+
+    show(el('#ct-table-wrap'), rows.length > 0);
+    show(el('#ct-empty'), rows.length === 0);
+    const tb = el<HTMLTableSectionElement>('#ct-body');
+    tb.replaceChildren();
+    for (const c of rows) {
+      const tr = document.createElement('tr');
+      const period = c.end_date
+        ? `${isoDate(c.start_date)} – ${isoDate(c.end_date)}`
+        : `Fra ${isoDate(c.start_date)} (løpende)`;
+      const cols = [
+        c.title,
+        c.counterparty_name,
+        CONTRACT_KIND_LABELS[c.contract_kind] ?? c.contract_kind,
+        period,
+        c.annual_value_nok !== null ? kroner(c.annual_value_nok) : '-',
+        CONTRACT_STATUS_LABELS[c.status] ?? c.status,
+      ];
+      cols.forEach((val, idx) => {
+        const td = document.createElement('td');
+        if (idx === 4) td.className = 'num';
+        td.textContent = val;
+        tr.appendChild(td);
+      });
+      const tdAct = document.createElement('td');
+      if (mayWrite()) {
+        if (c.status === 'aktiv') {
+          const term = document.createElement('button');
+          term.type = 'button';
+          term.className = 'btn btn-ghost btn-small';
+          term.textContent = 'Marker oppsagt';
+          term.addEventListener('click', () => {
+            void updateContract(company.id, c.id, { status: 'oppsagt' }).then(() =>
+              refreshContracts(),
+            );
+          });
+          tdAct.append(term, ' ');
+        }
+        const del = document.createElement('button');
+        del.type = 'button';
+        del.className = 'btn btn-ghost btn-small';
+        del.textContent = 'Slett';
+        del.addEventListener('click', () => {
+          if (!window.confirm(`Slette avtalen «${c.title}»?`)) return;
+          void deleteContract(company.id, c.id).then(() => refreshContracts());
+        });
+        tdAct.appendChild(del);
+      }
+      tr.appendChild(tdAct);
+      tb.appendChild(tr);
+    }
+  }
+
+  // --- 2. Utleieforhold ------------------------------------------------------
+  async function refreshTenants(): Promise<void> {
+    const parties = await listParties(company.id);
+    const customers = parties.filter((p) => p.party_type === 'kunde');
+    const sel = el<HTMLSelectElement>('#ls-tenant');
+    sel.replaceChildren();
+    for (const p of customers) {
+      const opt = document.createElement('option');
+      opt.value = String(p.id);
+      opt.textContent = p.orgnr ? `${p.name} (${orgnummer(p.orgnr)})` : p.name;
+      sel.appendChild(opt);
+    }
+  }
+
+  async function refreshLeases(): Promise<void> {
+    const rows = await listPropertyLeases(company.id);
+    show(el('#ls-table-wrap'), rows.length > 0);
+    show(el('#ls-empty'), rows.length === 0);
+    const tb = el<HTMLTableSectionElement>('#ls-body');
+    tb.replaceChildren();
+    for (const ls of rows) {
+      const tr = document.createElement('tr');
+      const cols = [
+        `${ls.property_name} – ${ls.unit_label}`,
+        ls.tenant_name,
+        kroner(ls.monthly_rent_nok),
+        kroner(ls.monthly_shared_cost_nok),
+        ls.vat_applicable ? '25 % (frivillig reg.)' : 'Unntatt',
+        ls.cpi_base_index,
+      ];
+      cols.forEach((val, idx) => {
+        const td = document.createElement('td');
+        if (idx === 2 || idx === 3 || idx === 5) td.className = 'num';
+        td.textContent = val;
+        tr.appendChild(td);
+      });
+      const tdAct = document.createElement('td');
+      if (mayWrite()) {
+        const kpiBtn = document.createElement('button');
+        kpiBtn.type = 'button';
+        kpiBtn.className = 'btn btn-ghost btn-small';
+        kpiBtn.textContent = 'KPI-juster';
+        kpiBtn.addEventListener('click', () => {
+          el<HTMLInputElement>('#kpi-lease-id').value = String(ls.id);
+          el('#kpi-form-title').textContent = `KPI-justering: ${ls.property_name} (${ls.unit_label})`;
+          el<HTMLInputElement>('#kpi-new-idx').value = ls.cpi_base_index;
+          setStatus(el('#kpi-status'), '');
+          show(el('#kpi-form'), true);
+        });
+        const del = document.createElement('button');
+        del.type = 'button';
+        del.className = 'btn btn-ghost btn-small';
+        del.textContent = 'Slett';
+        del.addEventListener('click', () => {
+          if (!window.confirm(`Slette leieforholdet ${ls.property_name} – ${ls.unit_label}?`))
+            return;
+          void deletePropertyLease(company.id, ls.id).then(() => refreshLeases());
+        });
+        tdAct.append(kpiBtn, ' ', del);
+      }
+      tr.appendChild(tdAct);
+      tb.appendChild(tr);
+    }
+  }
+
+  // --- 3. HMS og kontrollskjemaer --------------------------------------------
+  async function refreshChecklists(): Promise<void> {
+    const rows = await listControlChecklists(company.id);
+    show(el('#chk-empty'), rows.length === 0);
+    const list = el('#chk-list');
+    list.replaceChildren();
+    for (const c of rows) {
+      const card = document.createElement('div');
+      card.className = 'chk-card';
+      const summary = summarizeChecklist(c.items);
+
+      const head = document.createElement('div');
+      head.className = 'chk-head';
+      const left = document.createElement('div');
+      const h3 = document.createElement('h3');
+      h3.textContent = `${c.title} (${CHECKLIST_KIND_LABELS[c.checklist_kind] ?? c.checklist_kind})`;
+      const meta = document.createElement('p');
+      meta.className = 'card-hint';
+      meta.textContent =
+        `Status: ${CHECKLIST_STATUS_LABELS[c.status] ?? c.status} | ` +
+        `OK: ${summary.ok}, Avvik: ${summary.avvik}, Venter: ${summary.venter}` +
+        (c.signed_by_name ? ` | Signert av ${c.signed_by_name}` : '');
+      left.append(h3, meta);
+      head.appendChild(left);
+
+      if (mayWrite()) {
+        const del = document.createElement('button');
+        del.type = 'button';
+        del.className = 'btn btn-ghost btn-small';
+        del.textContent = 'Slett';
+        del.addEventListener('click', () => {
+          if (!window.confirm(`Slette kontrollskjema «${c.title}»?`)) return;
+          void deleteControlChecklist(company.id, c.id).then(() => refreshChecklists());
+        });
+        head.appendChild(del);
+      }
+      card.appendChild(head);
+
+      for (const item of c.items) {
+        const row = document.createElement('div');
+        row.className = 'chk-item';
+        const prompt = document.createElement('span');
+        prompt.textContent = item.prompt;
+        const sel = document.createElement('select');
+        sel.disabled = !mayWrite();
+        for (const [k, label] of Object.entries(CHECKLIST_RESULT_LABELS)) {
+          const opt = document.createElement('option');
+          opt.value = k;
+          opt.textContent = label;
+          opt.selected = item.result === k;
+          sel.appendChild(opt);
+        }
+        const comment = document.createElement('input');
+        comment.type = 'text';
+        comment.placeholder = 'Kommentar';
+        comment.value = item.comment ?? '';
+        comment.disabled = !mayWrite();
+
+        const saveItem = () => {
+          void updateControlChecklistItem(company.id, c.id, item.id, {
+            result: sel.value as ChecklistItemResult,
+            comment: comment.value.trim() || null,
+          }).then(() => refreshChecklists());
+        };
+        sel.addEventListener('change', saveItem);
+        comment.addEventListener('blur', saveItem);
+        row.append(prompt, sel, comment);
+        card.appendChild(row);
+      }
+
+      if (mayWrite() && c.status === 'apen') {
+        const bar = document.createElement('div');
+        bar.className = 'chk-sign-bar';
+        const signer = document.createElement('input');
+        signer.type = 'text';
+        signer.placeholder = 'Navn på den som signerer';
+        const signBtn = document.createElement('button');
+        signBtn.type = 'button';
+        signBtn.className = 'btn btn-primary btn-small';
+        signBtn.textContent = 'Signer kontrollskjema';
+        signBtn.disabled = !summary.canSign;
+        signBtn.addEventListener('click', () => {
+          const name = signer.value.trim();
+          if (!name) {
+            setStatus(el('#chk-status'), 'Skriv inn navn på den som signerer.');
+            return;
+          }
+          void signControlChecklist(company.id, c.id, {
+            signed_by_name: name,
+            status: summary.avvik > 0 ? 'avvik_lukket' : 'godkjent',
+          })
+            .then(() => {
+              setStatus(el('#chk-status'), 'Kontrollskjemaet er signert.', 'ok');
+              return refreshChecklists();
+            })
+            .catch((err: unknown) =>
+              setStatus(
+                el('#chk-status'),
+                err instanceof ApiError ? err.message : 'Klarte ikke å signere skjemaet.',
+              ),
+            );
+        });
+        bar.append(signer, signBtn);
+        card.appendChild(bar);
+      }
+
+      list.appendChild(card);
+    }
+  }
+
+  // --- Skjemahendelser -------------------------------------------------------
+  el('#toggle-contract-form').addEventListener('click', () =>
+    show(el('#contract-form'), el('#contract-form').hidden),
+  );
+  el('#ct-cancel-btn').addEventListener('click', () => show(el('#contract-form'), false));
+
+  el('#contract-form').addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const btn = el<HTMLButtonElement>('#ct-save-btn');
+    btn.disabled = true;
+    const st = el('#ct-form-status');
+    setStatus(st, '');
+    const valRaw = el<HTMLInputElement>('#ct-value').value.trim();
+    void createContract(company.id, {
+      title: el<HTMLInputElement>('#ct-title').value.trim(),
+      counterparty_name: el<HTMLInputElement>('#ct-cp').value.trim(),
+      contract_kind: el<HTMLSelectElement>('#ct-kind').value as ContractKind,
+      start_date: el<HTMLInputElement>('#ct-start').value,
+      end_date: el<HTMLInputElement>('#ct-end').value || null,
+      notice_days: Number(el<HTMLInputElement>('#ct-notice').value) || 0,
+      auto_renews: el<HTMLInputElement>('#ct-autorenew').checked,
+      annual_value_nok: valRaw ? normAmt(valRaw) : null,
+      notes: el<HTMLInputElement>('#ct-notes').value.trim() || null,
+    })
+      .then(() => {
+        el<HTMLFormElement>('#contract-form').reset();
+        el<HTMLInputElement>('#ct-start').value = todayIso();
+        el<HTMLInputElement>('#ct-notice').value = '90';
+        el<HTMLInputElement>('#ct-autorenew').checked = true;
+        show(el('#contract-form'), false);
+        setStatus(el('#ct-status'), 'Avtalen er lagret.', 'ok');
+        return refreshContracts();
+      })
+      .catch((err: unknown) =>
+        setStatus(st, err instanceof ApiError ? err.message : 'Klarte ikke å lagre avtalen.'),
+      )
+      .finally(() => {
+        btn.disabled = false;
+      });
+  });
+
+  el('#toggle-lease-form').addEventListener('click', () =>
+    show(el('#lease-form'), el('#lease-form').hidden),
+  );
+  el('#ls-cancel-btn').addEventListener('click', () => show(el('#lease-form'), false));
+
+  el('#lease-form').addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const btn = el<HTMLButtonElement>('#ls-save-btn');
+    btn.disabled = true;
+    const st = el('#ls-form-status');
+    setStatus(st, '');
+    void createPropertyLease(company.id, {
+      property_name: el<HTMLInputElement>('#ls-prop').value.trim(),
+      unit_label: el<HTMLInputElement>('#ls-unit').value.trim(),
+      tenant_party_id: Number(el<HTMLSelectElement>('#ls-tenant').value),
+      start_date: el<HTMLInputElement>('#ls-start').value,
+      monthly_rent_nok: normAmt(el<HTMLInputElement>('#ls-rent').value),
+      monthly_shared_cost_nok: normAmt(el<HTMLInputElement>('#ls-shared').value),
+      vat_applicable: el<HTMLInputElement>('#ls-vat').checked,
+      deposit_amount_nok: normAmt(el<HTMLInputElement>('#ls-deposit').value),
+      deposit_account: el<HTMLInputElement>('#ls-dep-acc').value.trim() || null,
+      cpi_base_index: normAmt(el<HTMLInputElement>('#ls-cpi').value),
+    })
+      .then(() => {
+        el<HTMLFormElement>('#lease-form').reset();
+        el<HTMLInputElement>('#ls-start').value = todayIso();
+        el<HTMLInputElement>('#ls-cpi').value = '130,00';
+        show(el('#lease-form'), false);
+        setStatus(el('#ls-status'), 'Leieforholdet er opprettet.', 'ok');
+        return refreshLeases();
+      })
+      .catch((err: unknown) =>
+        setStatus(st, err instanceof ApiError ? err.message : 'Klarte ikke å lagre leieforholdet.'),
+      )
+      .finally(() => {
+        btn.disabled = false;
+      });
+  });
+
+  el('#kpi-close-btn').addEventListener('click', () => show(el('#kpi-form'), false));
+  el('#kpi-preview-btn').addEventListener('click', () => {
+    const leaseId = Number(el<HTMLInputElement>('#kpi-lease-id').value);
+    const st = el('#kpi-status');
+    void kpiAdjustPropertyLease(company.id, leaseId, {
+      new_cpi_index: normAmt(el<HTMLInputElement>('#kpi-new-idx').value),
+      share_percent: normAmt(el<HTMLInputElement>('#kpi-share').value),
+      bruk: false,
+    })
+      .then((res) =>
+        setStatus(
+          st,
+          `Beregnet ny husleie: ${kroner(res.new_monthly_rent_nok)} (endring ${kroner(res.change_nok)} / ${res.change_percent} %).`,
+          'ok',
+        ),
+      )
+      .catch((err: unknown) =>
+        setStatus(st, err instanceof ApiError ? err.message : 'Klarte ikke å beregne KPI-justering.'),
+      );
+  });
+
+  el('#kpi-form').addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const leaseId = Number(el<HTMLInputElement>('#kpi-lease-id').value);
+    const btn = el<HTMLButtonElement>('#kpi-apply-btn');
+    btn.disabled = true;
+    const st = el('#kpi-status');
+    void kpiAdjustPropertyLease(company.id, leaseId, {
+      new_cpi_index: normAmt(el<HTMLInputElement>('#kpi-new-idx').value),
+      share_percent: normAmt(el<HTMLInputElement>('#kpi-share').value),
+      bruk: true,
+    })
+      .then((res) => {
+        show(el('#kpi-form'), false);
+        setStatus(
+          el('#ls-status'),
+          `Husleien er justert til ${kroner(res.new_monthly_rent_nok)} (${res.change_percent} %).`,
+          'ok',
+        );
+        return refreshLeases();
+      })
+      .catch((err: unknown) =>
+        setStatus(st, err instanceof ApiError ? err.message : 'Klarte ikke å bruke KPI-justering.'),
+      )
+      .finally(() => {
+        btn.disabled = false;
+      });
+  });
+
+  el('#rent-invoice-btn').addEventListener('click', () => {
+    const btn = el<HTMLButtonElement>('#rent-invoice-btn');
+    btn.disabled = true;
+    const st = el('#ls-status');
+    setStatus(st, '');
+    void generateRentInvoices(company.id, {
+      year: Number(el<HTMLInputElement>('#rent-year').value),
+      month: Number(el<HTMLSelectElement>('#rent-month').value),
+    })
+      .then((res) =>
+        setStatus(
+          st,
+          `Opprettet ${res.created_count} husleiefaktura-utkast (${kroner(res.total_net_nok)} eks. mva.). Se dem under Faktura.`,
+          'ok',
+        ),
+      )
+      .catch((err: unknown) =>
+        setStatus(
+          st,
+          err instanceof ApiError ? err.message : 'Klarte ikke å opprette husleiefakturaer.',
+        ),
+      )
+      .finally(() => {
+        btn.disabled = false;
+      });
+  });
+
+  el('#hms-starter-btn').addEventListener('click', () => {
+    const btn = el<HTMLButtonElement>('#hms-starter-btn');
+    btn.disabled = true;
+    const st = el('#chk-status');
+    void createHmsStarterChecklist(company.id)
+      .then(() => {
+        setStatus(st, 'Standard HMS-vernerunde er opprettet.', 'ok');
+        return refreshChecklists();
+      })
+      .catch((err: unknown) =>
+        setStatus(st, err instanceof ApiError ? err.message : 'Klarte ikke å opprette HMS-mal.'),
+      )
+      .finally(() => {
+        btn.disabled = false;
+      });
+  });
+
+  el('#toggle-chk-form').addEventListener('click', () =>
+    show(el('#chk-form'), el('#chk-form').hidden),
+  );
+  el('#chk-cancel-btn').addEventListener('click', () => show(el('#chk-form'), false));
+
+  el('#chk-form').addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const btn = el<HTMLButtonElement>('#chk-save-btn');
+    btn.disabled = true;
+    const st = el('#chk-form-status');
+    const prompts = el<HTMLTextAreaElement>('#chk-prompts')
+      .value.split('\n')
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0);
+    void createControlChecklist(company.id, {
+      title: el<HTMLInputElement>('#chk-title').value.trim(),
+      checklist_kind: el<HTMLSelectElement>('#chk-kind').value as ChecklistKind,
+      prompts,
+    })
+      .then(() => {
+        el<HTMLFormElement>('#chk-form').reset();
+        show(el('#chk-form'), false);
+        setStatus(el('#chk-status'), 'Kontrollskjemaet er opprettet.', 'ok');
+        return refreshChecklists();
+      })
+      .catch((err: unknown) =>
+        setStatus(
+          st,
+          err instanceof ApiError ? err.message : 'Klarte ikke å opprette kontrollskjemaet.',
+        ),
+      )
+      .finally(() => {
+        btn.disabled = false;
+      });
+  });
+
+  populateStaticSelects();
+
+  void loadSession().then(async (session) => {
+    if (session === null) {
+      redirectToLogin();
+      return;
+    }
+    try {
+      const companies = await loadCompanies();
+      if (companies.length === 0) {
+        window.location.href = '/';
+        return;
+      }
+      const chosen = currentCompany(companies);
+      if (chosen === undefined) return;
+      company = chosen;
+      el('#orgnr').textContent = `Org.nr. ${orgnummer(company.orgnr)}`;
+      renderWriteGates();
+      await Promise.all([
+        refreshContracts(),
+        refreshTenants(),
+        refreshLeases(),
+        refreshChecklists(),
+      ]);
+      show(el('#avtaler-shell'), true);
+    } catch (err: unknown) {
+      setStatus(
+        pageStatus,
+        err instanceof ApiError ? err.message : 'Klarte ikke å laste avtalesiden.',
+      );
+    } finally {
+      el('#loading').hidden = true;
+    }
+  });
+</script>

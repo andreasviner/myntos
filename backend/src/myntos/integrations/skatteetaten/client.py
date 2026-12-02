@@ -36,6 +36,7 @@ lifecycle.
 from __future__ import annotations
 
 import base64
+import logging
 import re
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
@@ -52,6 +53,8 @@ from myntos.integrations.altinn.instances import (
     Instance,
     InstanceRef,
 )
+
+logger = logging.getLogger(__name__)
 
 # The scope the skattemelding APIs check. Registered on the Maskinporten client
 # but inert — the portal shows "Tilgang mangler" — until Skatteetaten grants the
@@ -682,6 +685,7 @@ def _extract_job_id(response: httpx.Response) -> str | None:
         try:
             root = ET.fromstring(response.content)  # noqa: S314 - Skatteetaten API response
         except ET.ParseError:
+            logger.exception("Skatteetaten async validation job XML was unreadable")
             root = None
         if root is not None:
             for elem in root.iter():
@@ -713,7 +717,7 @@ def _extract_async_xml(body: dict[str, object]) -> bytes | None:
                 if decoded.lstrip().startswith(b"<"):
                     return decoded
             except ValueError:
-                pass
+                logger.exception("Skatteetaten async validation result base64 was unreadable")
     return None
 
 

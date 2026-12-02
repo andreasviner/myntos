@@ -1,4 +1,5 @@
 ---
+import Loader from '../components/Loader.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 ---
 
@@ -15,36 +16,44 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       <h1 data-session-company></h1>
       <p class="muted orgnr" id="orgnr"></p>
     </div>
-    <div class="head-actions year-nav" role="group" aria-label="Regnskapsår">
-      <button type="button" class="btn btn-ghost btn-small" id="year-prev" aria-label="Året før"
-        >‹</button
-      >
-      <span class="year" id="year"></span>
-      <button type="button" class="btn btn-ghost btn-small" id="year-next" aria-label="Året etter"
-        >›</button
-      >
+    <div class="head-actions">
+      <a class="btn btn-ghost btn-small" href="/avdelinger/">Avdelinger</a>
+      <div class="year-nav" role="group" aria-label="Regnskapsår">
+        <button type="button" class="btn btn-ghost btn-small" id="year-prev" aria-label="Året før"
+          >‹</button
+        >
+        <span class="year" id="year"></span>
+        <button type="button" class="btn btn-ghost btn-small" id="year-next" aria-label="Året etter"
+          >›</button
+        >
+      </div>
     </div>
   </header>
 
   <p class="lead">
-    Hver konto havner i en post i næringsspesifikasjonen, og den posten står også i SAF-T-filen.
-    Postene er Skatteetatens egne, for hvert år. Kontonummeret kan aldri endres, og en konto det er
-    ført på kan bare deaktiveres: da forsvinner den fra nye føringer, men står fortsatt i årene som
-    brukte den.
-    {/* Bankmerket står her fordi det er et faktum om kontoen, ikke om en betaling:
-        Tripletex fører en gårds driftskreditt på 2390, og oversikten fant ingen
-        penger før den visste at 2390 er banken. */}
-    Står selskapets penger på en annen konto enn 1920, som en driftskreditt på 2390 fra et annet
-    program, merker du den som bankkonto. Da regner oversikten den med i banken. Ingenting flyttes,
-    og nye betalinger føres fortsatt på 1920.
-    {/* Dimensjonene er den andre måten regnskapet settes opp på, med samme
-        tillatelse som kontoplanen, så de lenkes herfra. */}
-    Vil du også se resultatet per avdeling, prosjekt eller driftsgren, setter du det opp under
-    <a href="/avdelinger/">Avdelinger</a>.
+    Administrer kontoer (NS 4102), kobling til næringsspesifikasjonen (SAF-T) og bankkontomerking.
   </p>
+  <details class="page-guide">
+    <summary>Slik fungerer kontoplanen</summary>
+    <div class="page-guide-body">
+      <p>
+        Hver konto havner i en post i næringsspesifikasjonen for det valgte året, og den samme
+        posten brukes i SAF-T-filen. Kontonummeret kan ikke endres, og en konto det er ført på kan
+        bare deaktiveres slik at historiske år forblir intakte.
+      </p>
+      <p>
+        Står selskapets penger på en annen konto enn 1920 (for eksempel driftskreditt på 2390 fra et
+        annet program), merker du den som bankkonto så oversikten tar den med. Vil du også følge
+        resultatet per avdeling, prosjekt eller driftsgren, setter du det opp under
+        <a href="/avdelinger/">Avdelinger</a>.
+      </p>
+    </div>
+  </details>
 
   <p class="status" id="page-status" hidden></p>
-  <div class="empty" id="loading">Henter …</div>
+  <div class="loading-box" id="loading">
+    <Loader variant="screen" label="Henter kontoplanen …" />
+  </div>
 
   <div id="content" hidden>
     <section class="card" id="add-card" hidden>
@@ -166,8 +175,20 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     min-width: 3.5rem;
     text-align: center;
   }
-  .narrow {
-    flex: 0 0 8rem;
+  #add-form .field-row {
+    grid-template-columns: minmax(9rem, 11rem) minmax(12rem, 1fr);
+  }
+  @media (max-width: 34rem) {
+    #add-form .field-row {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  .card-hint + .card-hint {
+    margin-top: 0.55rem;
+  }
+  #closed-note,
+  #list-note {
+    margin-bottom: 0.75rem;
   }
   #landbruk-card {
     margin-top: 1rem;
@@ -199,7 +220,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
   #accounts :global(.row-edit select),
   #accounts :global(.row-edit input) {
-    max-width: 22rem;
+    width: auto;
+    flex: 1 1 10rem;
+    min-width: 8rem;
+    max-width: min(100%, 22rem);
+    padding: 0.36rem 0.65rem;
+    font-size: 0.9rem;
   }
   #accounts :global(tr[data-active='false'] td) {
     color: var(--muted);
@@ -360,10 +386,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         input,
         button(
           'Lagre',
-          () =>
-            void act(() =>
-              updateAccount(company.id, account.id, year, { description: input.value.trim() }),
-            ),
+          () => {
+            const description = input.value.trim();
+            if (!description) {
+              setStatus(tableStatus, 'Kontoen må ha et navn.');
+              input.focus();
+              return;
+            }
+            void act(() => updateAccount(company.id, account.id, year, { description }));
+          },
           true,
         ),
         button('Avbryt', () => {
@@ -509,13 +540,25 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   addForm.addEventListener('submit', (event) => {
     event.preventDefault();
     const data = new FormData(addForm);
+    const number = String(data.get('number') ?? '').trim();
+    const description = String(data.get('description') ?? '').trim();
+    if (!/^\d{4}$/.test(number)) {
+      setStatus(addStatus, 'Kontonummeret må være fire siffer, som i NS 4102.');
+      addForm.querySelector<HTMLInputElement>('input[name="number"]')?.focus();
+      return;
+    }
+    if (!description) {
+      setStatus(addStatus, 'Kontoen må ha et navn.');
+      addForm.querySelector<HTMLInputElement>('input[name="description"]')?.focus();
+      return;
+    }
     const [category, code] = String(data.get('grouping') ?? '').split('|');
     const submit = el<HTMLButtonElement>('#add-submit');
     submit.disabled = true;
     setStatus(addStatus, '');
     void createAccount(company.id, year, {
-      number: String(data.get('number') ?? '').trim(),
-      description: String(data.get('description') ?? '').trim(),
+      number,
+      description,
       grouping_category: pickedByHand ? (category ?? null) : null,
       grouping_code: pickedByHand ? (code ?? null) : null,
     })

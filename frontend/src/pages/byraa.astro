@@ -1,0 +1,1877 @@
+---
+import Loader from '../components/Loader.astro';
+import Mascot from '../components/Mascot.astro';
+import BaseLayout from '../layouts/BaseLayout.astro';
+
+/*
+  Byrå, hvitvasking og kvalitetskontroll for aktivt selskap.
+
+  Samler arbeidsflaten for regnskapsførere og revisorer:
+  1. Hvitvaskingskontroll (AML / KYC) etter hvitvaskingsloven
+  2. Oppdragsavtale (GRFS) med nedlastbar A4-PDF
+  3. Kvalitetskontroll og sjekklister med norske startmaler
+  4. Bilagskommentarer på bokførte bilag
+  5. Pålagt tofaktorautentisering (2FA-policy) for selskapet
+*/
+---
+
+<BaseLayout
+  title="Byrå, hvitvasking og kvalitetskontroll | Myntos"
+  description="Hvitvaskingskontroll (AML/KYC), GRFS-kompatibel oppdragsavtale med PDF, kvalitetskontroll-sjekklister, bilagskommentarer og pålagt 2FA-policy for selskapet."
+  width="wide"
+>
+  <div class="byraa-page">
+    <header class="page-head">
+      <div>
+        <p class="eyebrow" data-session-company>Byrå og kvalitetskontroll</p>
+        <h1>Byrå, hvitvasking og kvalitetskontroll</h1>
+      </div>
+      <div class="head-actions">
+        <a class="btn btn-ghost" href="/klienter/">Klientoversikt</a>
+        <a class="btn btn-ghost" href="/kontantstrom/">Kontantstrøm og bilag</a>
+      </div>
+    </header>
+
+    <p class="lead">
+      Dokumenter kundetiltak etter hvitvaskingsloven, generer GRFS-oppdragsavtale som A4-PDF,
+      følg opp kvalitetskontroll-sjekklister, kommenter bokførte bilag og styr 2FA-policy.
+    </p>
+
+    <p class="status" id="byraa-page-status" role="status" hidden></p>
+
+    <div class="loading-box" id="byraa-loading">
+      <Loader variant="screen" label="Henter byrådata …" />
+    </div>
+
+    <div id="byraa-workspace" hidden>
+      <nav class="byraa-tabs" id="byraa-tabs" role="tablist" aria-label="Arbeidsområder for byrå">
+        <a
+          href="#aml"
+          role="tab"
+          class="byraa-tab"
+          id="tab-aml"
+          data-byraa-tab="aml"
+          aria-controls="panel-aml"
+          aria-selected="true"
+        >
+          Hvitvasking (AML)
+        </a>
+        <a
+          href="#oppdragsavtale"
+          role="tab"
+          class="byraa-tab"
+          id="tab-oppdragsavtale"
+          data-byraa-tab="oppdragsavtale"
+          aria-controls="panel-oppdragsavtale"
+          aria-selected="false"
+        >
+          Oppdragsavtaler (GRFS)
+        </a>
+        <a
+          href="#sjekklister"
+          role="tab"
+          class="byraa-tab"
+          id="tab-sjekklister"
+          data-byraa-tab="sjekklister"
+          aria-controls="panel-sjekklister"
+          aria-selected="false"
+        >
+          Kvalitetskontroll
+        </a>
+        <a
+          href="#kommentarer-2fa"
+          role="tab"
+          class="byraa-tab"
+          id="tab-kommentarer-2fa"
+          data-byraa-tab="kommentarer-2fa"
+          aria-controls="panel-kommentarer-2fa"
+          aria-selected="false"
+        >
+          Bilagskommentarer og 2FA
+        </a>
+      </nav>
+
+      {/* 1. Hvitvaskingskontroll (AML / KYC) */}
+      <div class="byraa-panel" id="panel-aml" role="tabpanel" aria-labelledby="tab-aml">
+      <section class="card byraa-card" id="aml" aria-labelledby="aml-tittel">
+        <div class="section-head">
+          <div>
+            <div class="title-row">
+              <h2 id="aml-tittel">Hvitvaskingskontroll (AML / KYC)</h2>
+              <span class="byraa-badge" id="aml-status-badge" data-tone="neutral">
+                Ikke gjennomført
+              </span>
+            </div>
+            <p class="card-hint">
+              Kundetiltak og risikovurdering etter hvitvaskingsloven §§ 9–18. Registrer
+              identitetskontroll, reelle rettighetshavere, PEP- og sanksjonskontroll og neste
+              gjennomgang.
+            </p>
+          </div>
+          <p class="meta-text" id="aml-last-review"></p>
+        </div>
+
+        <p class="status" id="aml-status-msg" role="status" hidden></p>
+
+        <form id="aml-form" class="byraa-form" novalidate hidden>
+          <div class="field-grid">
+            <label class="field">
+              <span>Risikonivå</span>
+              <select id="aml-risk" name="risk_level">
+                <option value="lav">Lav risiko (kontroll hvert 3. år)</option>
+                <option value="middels">Middels risiko (kontroll hvert 2. år)</option>
+                <option value="hoy">Høy risiko (årlig forsterket kontroll)</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Neste planlagte gjennomgang (valgfritt)</span>
+              <input type="date" id="aml-next-due" name="next_review_due" />
+              <span class="field-hint">
+                La feltet stå tomt for automatisk frist etter valgt risikonivå.
+              </span>
+            </label>
+          </div>
+
+          <div class="check-grid">
+            <label class="check-item">
+              <input type="checkbox" id="aml-identity" />
+              <span>Identitetskontroll og legitimasjon er bekreftet</span>
+            </label>
+            <label class="check-item">
+              <input type="checkbox" id="aml-owners" />
+              <span>Reelle rettighetshavere er identifisert og bekreftet</span>
+            </label>
+            <label class="check-item">
+              <input type="checkbox" id="aml-pep-screened" />
+              <span>PEP-kontroll (politisk eksponert person) er gjennomført</span>
+            </label>
+            <label class="check-item">
+              <input type="checkbox" id="aml-pep-flagged" />
+              <span>PEP-treff registrert (utløser forsterkede kundetiltak)</span>
+            </label>
+            <label class="check-item">
+              <input type="checkbox" id="aml-sanctions" />
+              <span>Sanksjonslistekontroll er gjennomført</span>
+            </label>
+          </div>
+
+          <label class="field">
+            <span>Formål med kundeforholdet</span>
+            <input
+              type="text"
+              id="aml-purpose"
+              maxlength="500"
+              placeholder="F.eks. løpende bokføring, mva, lønn og årsoppgjør for norsk driftsselskap"
+            />
+          </label>
+
+          <label class="field">
+            <span>Reelle rettighetshavere (eierandel og kontroll)</span>
+            <textarea
+              id="aml-owners-summary"
+              rows="2"
+              maxlength="1000"
+              placeholder="F.eks. Kari Nordmann eier 100 % av aksjene direkte (bekreftet mot aksjeeierbok)."
+            ></textarea>
+          </label>
+
+          <label class="field">
+            <span>Risikovurdering og begrunnelse</span>
+            <textarea
+              id="aml-notes"
+              rows="2"
+              maxlength="2000"
+              placeholder="Vurdering av bransje, kontantandel, utenlandske transaksjoner og eventuelle avvik."
+            ></textarea>
+          </label>
+
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary" id="aml-save-btn">
+              Lagre hvitvaskingskontroll
+            </button>
+          </div>
+        </form>
+
+        <div class="sub-list-wrap" id="aml-history-wrap" hidden>
+          <h3>Registrerte kontroller</h3>
+          <ul class="byraa-list" id="aml-history-list"></ul>
+        </div>
+      </section>
+      </div>
+
+      {/* 2. Oppdragsavtale (GRFS) */}
+      <div
+        class="byraa-panel"
+        id="panel-oppdragsavtale"
+        role="tabpanel"
+        aria-labelledby="tab-oppdragsavtale"
+        hidden
+      >
+      <section class="card byraa-card" id="oppdragsavtale" aria-labelledby="avtale-tittel">
+        <div class="section-head">
+          <div>
+            <h2 id="avtale-tittel">Oppdragsavtale (GRFS)</h2>
+            <p class="card-hint">
+              Opprett en GRFS-kompatibel oppdragsavtale for klienten, registrer signering og last
+              ned ferdig A4-PDF.
+            </p>
+          </div>
+        </div>
+
+        <p class="status" id="avtale-status-msg" role="status" hidden></p>
+
+        <form id="avtale-form" class="byraa-form" novalidate hidden>
+          <div class="field-grid">
+            <label class="field">
+              <span>Regnskapsforetak</span>
+              <input
+                type="text"
+                id="avtale-firm-name"
+                maxlength="200"
+                placeholder="F.eks. Nordisk Regnskap AS"
+              />
+            </label>
+            <label class="field">
+              <span>Org.nr. regnskapsforetak (9 siffer)</span>
+              <input
+                type="text"
+                id="avtale-firm-orgnr"
+                maxlength="15"
+                inputmode="numeric"
+                placeholder="999 000 010"
+              />
+            </label>
+            <label class="field">
+              <span>Oppdragsansvarlig regnskapsfører</span>
+              <input
+                type="text"
+                id="avtale-accountant"
+                maxlength="160"
+                placeholder="F.eks. Kari Nordmann"
+              />
+            </label>
+            <label class="field">
+              <span>Signatar hos klient</span>
+              <input
+                type="text"
+                id="avtale-client-signer"
+                maxlength="160"
+                placeholder="Daglig leder eller styreleder"
+              />
+            </label>
+          </div>
+
+          <fieldset class="scope-fieldset">
+            <legend>Oppdragets omfang</legend>
+            <div class="check-grid">
+              <label class="check-item">
+                <input type="checkbox" id="avtale-scope-book" checked />
+                <span>Løpende bokføring og avstemming</span>
+              </label>
+              <label class="check-item">
+                <input type="checkbox" id="avtale-scope-vat" checked />
+                <span>Mva-oppgjør og mva-melding</span>
+              </label>
+              <label class="check-item">
+                <input type="checkbox" id="avtale-scope-payroll" />
+                <span>Lønnskjøring og a-melding</span>
+              </label>
+              <label class="check-item">
+                <input type="checkbox" id="avtale-scope-yearend" checked />
+                <span>Årsoppgjør (skattemelding og årsregnskap)</span>
+              </label>
+              <label class="check-item">
+                <input type="checkbox" id="avtale-scope-advisory" />
+                <span>Økonomisk rådgivning</span>
+              </label>
+            </div>
+          </fieldset>
+
+          <div class="field-grid field-grid-3">
+            <label class="field">
+              <span>Fast månedspris eks. mva. (kr)</span>
+              <input
+                type="text"
+                id="avtale-monthly-fee"
+                inputmode="decimal"
+                placeholder="F.eks. 4500,00"
+              />
+            </label>
+            <label class="field">
+              <span>Timepris tilleggsarbeid eks. mva. (kr)</span>
+              <input
+                type="text"
+                id="avtale-hourly-rate"
+                inputmode="decimal"
+                placeholder="F.eks. 1350,00"
+              />
+            </label>
+            <label class="field">
+              <span>Gjelder fra</span>
+              <input type="date" id="avtale-effective-from" />
+            </label>
+          </div>
+
+          <div class="field-grid">
+            <label class="field">
+              <span>Status</span>
+              <select id="avtale-status">
+                <option value="utkast">Utkast</option>
+                <option value="sendt">Sendt til signering</option>
+                <option value="signert">Signert</option>
+                <option value="avsluttet">Avsluttet</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Særlige vilkår og merknader (valgfritt)</span>
+              <input
+                type="text"
+                id="avtale-notes"
+                maxlength="2000"
+                placeholder="F.eks. frist for bilagslevering den 10. hver måned"
+              />
+            </label>
+          </div>
+
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary" id="avtale-save-btn">
+              Opprett oppdragsavtale
+            </button>
+          </div>
+        </form>
+
+        <div class="sub-list-wrap">
+          <h3>Lagrede oppdragsavtaler</h3>
+          <p class="card-hint" id="avtale-empty" hidden>
+            Ingen oppdragsavtaler er registrert for dette selskapet ennå.
+          </p>
+          <ul class="byraa-list" id="avtale-list"></ul>
+        </div>
+      </section>
+      </div>
+
+      {/* 3. Kvalitetskontroll og sjekklister */}
+      <div
+        class="byraa-panel"
+        id="panel-sjekklister"
+        role="tabpanel"
+        aria-labelledby="tab-sjekklister"
+        hidden
+      >
+      <section class="card byraa-card" id="sjekklister" aria-labelledby="sjekklister-tittel">
+        <div class="section-head">
+          <div>
+            <h2 id="sjekklister-tittel">Kvalitetskontroll og sjekklister</h2>
+            <p class="card-hint">
+              Start en GRFS-sjekkliste fra norske startmaler (mva, lønn, månedsavslutning eller
+              årsoppgjør) eller lag din egen, og huk av hvert kontrollpunkt.
+            </p>
+          </div>
+        </div>
+
+        <p class="status" id="chk-status-msg" role="status" hidden></p>
+
+        <div class="starter-row" id="chk-starter-row" hidden>
+          <span class="starter-label">Hurtigstart fra mal:</span>
+          <button type="button" class="btn btn-ghost btn-small" data-quick-tpl="mva">
+            + Mva-kontroll
+          </button>
+          <button type="button" class="btn btn-ghost btn-small" data-quick-tpl="lonn">
+            + Lønnskontroll
+          </button>
+          <button type="button" class="btn btn-ghost btn-small" data-quick-tpl="maaned">
+            + Månedsavslutning
+          </button>
+          <button type="button" class="btn btn-ghost btn-small" data-quick-tpl="arsoppgjor">
+            + Årsoppgjør (GRFS)
+          </button>
+        </div>
+
+        <form id="chk-form" class="byraa-form" novalidate hidden>
+          <div class="field-grid field-grid-3">
+            <label class="field">
+              <span>Type sjekkliste</span>
+              <select id="chk-kind">
+                <option value="maaned">Månedsavslutning (startmal)</option>
+                <option value="mva">Mva-termin (startmal)</option>
+                <option value="lonn">Lønn og a-melding (startmal)</option>
+                <option value="arsoppgjor">Årsoppgjør GRFS (startmal)</option>
+                <option value="egendefinert">Egendefinert</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Periode</span>
+              <input
+                type="text"
+                id="chk-period"
+                maxlength="40"
+                placeholder="F.eks. 2026-T1, 2026-06 eller Årsoppgjør 2026"
+              />
+            </label>
+            <label class="field">
+              <span>Frist (valgfritt)</span>
+              <input type="date" id="chk-due" />
+            </label>
+          </div>
+          <label class="field">
+            <span>Tittel (valgfritt ved bruk av startmal)</span>
+            <input
+              type="text"
+              id="chk-title"
+              maxlength="200"
+              placeholder="Fylles ut automatisk fra malen hvis tom"
+            />
+          </label>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary" id="chk-create-btn">
+              Opprett sjekkliste
+            </button>
+          </div>
+        </form>
+
+        <div id="chk-empty" class="empty-mascot" hidden>
+          <Mascot pose="tom" width={72} label="Ingen sjekklister ennå" />
+          <p class="card-hint">
+            Ingen sjekklister er opprettet for dette selskapet ennå. Bruk hurtigstart-knappene over
+            for å starte en kvalitetskontroll på sekunder.
+          </p>
+        </div>
+
+        <div class="checklist-grid" id="chk-list"></div>
+      </section>
+      </div>
+
+      {/* 4. Bilagskommentarer og 2FA */}
+      <div
+        class="byraa-panel"
+        id="panel-kommentarer-2fa"
+        role="tabpanel"
+        aria-labelledby="tab-kommentarer-2fa"
+        hidden
+      >
+      <section class="card byraa-card" id="bilagskommentarer" aria-labelledby="kommentar-tittel">
+        <div class="section-head">
+          <div>
+            <h2 id="kommentar-tittel">Bilagskommentarer</h2>
+            <p class="card-hint">
+              Legg inn kontrollnotater eller spørsmål knyttet til et bokført bilag uten å endre
+              hovedboken. Marker kommentarer som avklart når dokumentasjonen er på plass.
+            </p>
+          </div>
+          <label class="check-item">
+            <input type="checkbox" id="comment-unresolved-only" />
+            <span>Vis bare uavklarte</span>
+          </label>
+        </div>
+
+        <p class="status" id="comment-status-msg" role="status" hidden></p>
+
+        <form id="comment-form" class="byraa-form" novalidate hidden>
+          <div class="field-grid">
+            <label class="field">
+              <span>Velg bokført bilag</span>
+              <select id="comment-voucher-select"></select>
+            </label>
+            <label class="field">
+              <span>Kommentar eller spørsmål til klient</span>
+              <input
+                type="text"
+                id="comment-body"
+                maxlength="2000"
+                placeholder="F.eks. Mangler spesifisert kvittering for mva-fradrag"
+              />
+            </label>
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary" id="comment-submit-btn">
+              Legg til bilagskommentar
+            </button>
+          </div>
+        </form>
+
+        <p class="card-hint" id="comment-empty" hidden>
+          Ingen bilagskommentarer funnet for utvalget.
+        </p>
+        <ul class="byraa-list" id="comment-list"></ul>
+      </section>
+
+      {/* 5. Pålagt tofaktorautentisering (2FA-policy) */}
+      <section class="card byraa-card" id="sikkerhet-2fa" aria-labelledby="policy-tittel">
+        <div class="section-head">
+          <div>
+            <div class="title-row">
+              <h2 id="policy-tittel">Pålagt tofaktorautentisering (2FA-policy)</h2>
+              <span class="byraa-badge" id="policy-badge" data-tone="neutral">Valgfritt</span>
+            </div>
+            <p class="card-hint">
+              Krev at medlemmer med tilgang til selskapets regnskap har aktivert TOTP-kode,
+              passnøkkel (WebAuthn) eller BankID på kontoen sin.
+            </p>
+          </div>
+        </div>
+
+        <p class="status" id="policy-status-msg" role="status" hidden></p>
+        <p class="meta-text" id="policy-summary-text"></p>
+        <p class="card-hint" id="policy-caller-text"></p>
+
+        <form id="policy-form" class="byraa-form" novalidate hidden>
+          <div class="check-grid">
+            <label class="check-item">
+              <input type="checkbox" id="policy-require-accountants" />
+              <span>Krev 2FA for regnskapsfører, revisor, administrator og eier</span>
+            </label>
+            <label class="check-item">
+              <input type="checkbox" id="policy-require-all" />
+              <span>Krev 2FA for alle medlemmer i selskapet</span>
+            </label>
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary" id="policy-save-btn">
+              Lagre 2FA-policy
+            </button>
+            <a class="btn btn-ghost btn-small" href="/konto/#passnokler">
+              Administrer egne passnøkler og 2FA
+            </a>
+          </div>
+        </form>
+      </section>
+      </div>
+    </div>
+  </div>
+</BaseLayout>
+
+<style>
+  .byraa-page {
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+  }
+
+  .page-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-bottom: 0;
+  }
+
+  .page-head h1 {
+    margin: 0;
+    font-size: clamp(1.55rem, 1.2rem + 1.5vw, 2.15rem);
+  }
+
+  .eyebrow {
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: var(--muted);
+    margin: 0 0 0.35rem;
+  }
+
+  .lead {
+    margin: -0.45rem 0 0;
+    max-width: 68ch;
+    color: var(--muted);
+  }
+
+  .head-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+  }
+
+  .byraa-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    margin: 0 0 1.4rem;
+    padding-bottom: 0.85rem;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .byraa-tab {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.45rem 0.95rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-pill);
+    background: var(--surface);
+    color: var(--muted);
+    font-size: 0.88rem;
+    font-weight: 600;
+    text-decoration: none;
+    transition:
+      border-color 120ms ease,
+      background-color 120ms ease,
+      color 120ms ease;
+  }
+
+  .byraa-tab:hover {
+    border-color: var(--accent-line);
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+
+  .byraa-tab[aria-selected='true'] {
+    border-color: var(--accent);
+    background: var(--accent);
+    color: var(--accent-fg);
+  }
+
+  .byraa-tab[aria-selected='true']:hover {
+    border-color: var(--accent);
+    background: var(--accent);
+    color: var(--accent-fg);
+  }
+
+  .byraa-tab:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  .byraa-card {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    margin-bottom: 1.25rem;
+  }
+
+  .section-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 0.75rem;
+  }
+
+  .title-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.65rem;
+  }
+
+  .title-row h2,
+  .section-head h2 {
+    margin: 0;
+  }
+
+  .byraa-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.2rem 0.65rem;
+    border-radius: var(--radius-pill);
+    font-size: 0.78rem;
+    font-weight: 700;
+    background: var(--surface-2);
+    color: var(--muted);
+    border: 1px solid var(--border);
+  }
+
+  .byraa-badge[data-tone='ok'] {
+    background: var(--accent-soft);
+    color: var(--accent);
+    border-color: var(--accent-line);
+  }
+
+  .byraa-badge[data-tone='warn'] {
+    background: var(--gold-soft);
+    color: var(--gold);
+    border-color: var(--border-strong);
+  }
+
+  .byraa-badge[data-tone='danger'] {
+    background: var(--danger-bg);
+    color: var(--danger);
+    border-color: var(--danger-line);
+  }
+
+  .byraa-form {
+    display: flex;
+    flex-direction: column;
+    gap: 0.9rem;
+  }
+
+  .field-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+    gap: 0.9rem;
+  }
+
+  .field-grid-3 {
+    grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  }
+
+  .check-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 0.55rem 1rem;
+  }
+
+  .check-item {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.5rem;
+    font-size: 0.94rem;
+    cursor: pointer;
+  }
+
+  .check-item input[type='checkbox'] {
+    margin-top: 0.2rem;
+    width: auto;
+  }
+
+  .scope-fieldset {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    padding: 0.85rem 1rem;
+    margin: 0;
+  }
+
+  .scope-fieldset legend {
+    font-weight: 600;
+    font-size: 0.9rem;
+    padding: 0 0.35rem;
+  }
+
+  .form-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.65rem;
+  }
+
+  .starter-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.7rem 0.9rem;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+  }
+
+  .starter-label {
+    font-size: 0.88rem;
+    font-weight: 600;
+    color: var(--muted);
+    margin-right: 0.25rem;
+  }
+
+  .meta-text {
+    margin: 0;
+    font-size: 0.9rem;
+    color: var(--muted);
+  }
+
+  .sub-list-wrap h3 {
+    margin: 0 0 0.55rem;
+    font-size: 1rem;
+  }
+
+  .byraa-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+  }
+
+  .byraa-list :global(li) {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 0.75rem;
+    padding: 0.85rem 1rem;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+  }
+
+  .byraa-list :global(.row-main) {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    min-width: 220px;
+    flex: 1;
+  }
+
+  .byraa-list :global(.row-meta) {
+    font-size: 0.86rem;
+    color: var(--muted);
+  }
+
+  .byraa-list :global(.row-actions) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    align-items: center;
+  }
+
+  .empty-mascot {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    padding: 0.75rem 0;
+  }
+
+  .checklist-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+    gap: 1rem;
+  }
+
+  .checklist-grid :global(.chk-card) {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+    padding: 1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+
+  .checklist-grid :global(.chk-head) {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 0.5rem;
+  }
+
+  .checklist-grid :global(.chk-head h3) {
+    margin: 0;
+    font-size: 1rem;
+  }
+
+  .checklist-grid :global(.chk-progress-bar) {
+    height: 6px;
+    border-radius: 999px;
+    background: var(--border);
+    overflow: hidden;
+  }
+
+  .checklist-grid :global(.chk-progress-fill) {
+    height: 100%;
+    background: var(--accent);
+    transition: width 160ms ease;
+  }
+
+  .checklist-grid :global(.chk-items) {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+  }
+
+  .checklist-grid :global(.chk-item-row) {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.5rem;
+    font-size: 0.9rem;
+  }
+
+  .checklist-grid :global(.chk-item-label) {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.5rem;
+    flex: 1;
+    cursor: pointer;
+  }
+
+  .checklist-grid :global(.chk-item-label input) {
+    margin-top: 0.2rem;
+    width: auto;
+  }
+
+  .checklist-grid :global(.chk-done) {
+    text-decoration: line-through;
+    color: var(--muted);
+  }
+
+  .checklist-grid :global(.chk-add-form) {
+    display: flex;
+    gap: 0.45rem;
+    margin-top: 0.25rem;
+  }
+
+  .checklist-grid :global(.chk-add-form input) {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .byraa-list :global(.btn-danger),
+  .checklist-grid :global(.btn-danger) {
+    color: var(--danger);
+    border-color: var(--danger-line);
+  }
+
+  .byraa-list :global(.btn-danger:hover:not(:disabled)),
+  .checklist-grid :global(.btn-danger:hover:not(:disabled)) {
+    background: var(--danger-bg);
+    border-color: var(--danger);
+    color: var(--danger);
+  }
+
+  .checklist-grid :global(.chk-delete-btn) {
+    align-self: flex-start;
+  }
+</style>
+
+<script>
+  import { ApiError, listCashFlow, type CashFlowEntry, type Company } from '../lib/api';
+  import {
+    addChecklistItem,
+    createAmlCheck,
+    createChecklist,
+    createEngagementLetter,
+    createVoucherComment,
+    deleteAmlCheck,
+    deleteChecklist,
+    deleteChecklistItem,
+    deleteEngagementLetter,
+    deleteVoucherComment,
+    downloadEngagementLetterPdf,
+    getAmlStatus,
+    getCompany2faPolicy,
+    listChecklists,
+    listEngagementLetters,
+    listVoucherComments,
+    updateChecklistItem,
+    updateCompany2faPolicy,
+    updateEngagementLetter,
+    updateVoucherComment,
+    type AmlRiskLevel,
+    type AmlStatus,
+    type ChecklistKind,
+    type ClientChecklist,
+    type CompanyTwoFactorPolicy,
+    type EngagementLetter,
+    type EngagementStatus,
+    type VoucherComment,
+  } from '../lib/api_byraa_dev';
+  import {
+    AML_RISK_LABELS,
+    AML_STATUS_META,
+    CHECKLIST_KIND_LABELS,
+    ENGAGEMENT_STATUS_LABELS,
+    checklistProgressPercent,
+    normalizeNokInput,
+    summarizeEngagementScopes,
+  } from '../lib/byraa';
+  import { currentCompany, loadCompanies } from '../lib/company';
+  import { clearStatus, el, setStatus, show } from '../lib/dom';
+  import { isoDate, kroner, orgnummer, todayIso } from '../lib/format';
+  import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
+
+  const pageStatus = el<HTMLParagraphElement>('#byraa-page-status');
+  const loadingBox = el<HTMLDivElement>('#byraa-loading');
+  const workspace = el<HTMLDivElement>('#byraa-workspace');
+
+  // --- Faner (URL-hash-synkronisert) -------------------------------------------
+
+  type ByraaTab = 'aml' | 'oppdragsavtale' | 'sjekklister' | 'kommentarer-2fa';
+
+  const byraaTabLinks = Array.from(document.querySelectorAll<HTMLAnchorElement>('[data-byraa-tab]'));
+  const byraaPanels: Record<ByraaTab, HTMLElement> = {
+    aml: el<HTMLElement>('#panel-aml'),
+    oppdragsavtale: el<HTMLElement>('#panel-oppdragsavtale'),
+    sjekklister: el<HTMLElement>('#panel-sjekklister'),
+    'kommentarer-2fa': el<HTMLElement>('#panel-kommentarer-2fa'),
+  };
+
+  function byraaTabForHash(rawHash: string): ByraaTab | null {
+    const key = rawHash.replace(/^#/, '').toLowerCase();
+    switch (key) {
+      case 'aml':
+      case 'kyc':
+        return 'aml';
+      case 'oppdragsavtale':
+      case 'grfs':
+        return 'oppdragsavtale';
+      case 'sjekklister':
+      case 'kvalitetskontroll':
+        return 'sjekklister';
+      case 'kommentarer-2fa':
+      case 'bilagskommentarer':
+      case 'sikkerhet-2fa':
+      case '2fa':
+        return 'kommentarer-2fa';
+      default:
+        return null;
+    }
+  }
+
+  function setByraaTab(
+    tab: ByraaTab,
+    options: { updateHash?: boolean; focusTab?: boolean; scrollTarget?: string } = {},
+  ): void {
+    for (const link of byraaTabLinks) {
+      const selected = link.dataset.byraaTab === tab;
+      link.setAttribute('aria-selected', String(selected));
+      link.tabIndex = selected ? 0 : -1;
+    }
+    show(byraaPanels.aml, tab === 'aml');
+    show(byraaPanels.oppdragsavtale, tab === 'oppdragsavtale');
+    show(byraaPanels.sjekklister, tab === 'sjekklister');
+    show(byraaPanels['kommentarer-2fa'], tab === 'kommentarer-2fa');
+
+    if (options.updateHash === true) {
+      const nextHash = `#${tab}`;
+      if (window.location.hash !== nextHash) {
+        window.history.replaceState(
+          null,
+          '',
+          `${window.location.pathname}${window.location.search}${nextHash}`,
+        );
+      }
+    }
+    if (options.focusTab === true) {
+      byraaTabLinks.find((link) => link.dataset.byraaTab === tab)?.focus();
+    }
+    if (options.scrollTarget !== undefined) {
+      const key = options.scrollTarget.replace(/^#/, '').toLowerCase();
+      if (key === 'sikkerhet-2fa') {
+        const target = document.getElementById('sikkerhet-2fa');
+        if (target !== null && !target.hidden) {
+          target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      }
+    }
+  }
+
+  for (const link of byraaTabLinks) {
+    link.addEventListener('click', (event) => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
+        return;
+      }
+      event.preventDefault();
+      const tab = link.dataset.byraaTab as ByraaTab | undefined;
+      if (tab !== undefined) setByraaTab(tab, { updateHash: true });
+    });
+
+    link.addEventListener('keydown', (event) => {
+      const index = byraaTabLinks.indexOf(link);
+      if (index === -1) return;
+      let nextIndex: number | null = null;
+      if (event.key === 'ArrowRight') nextIndex = (index + 1) % byraaTabLinks.length;
+      else if (event.key === 'ArrowLeft')
+        nextIndex = (index - 1 + byraaTabLinks.length) % byraaTabLinks.length;
+      else if (event.key === 'Home') nextIndex = 0;
+      else if (event.key === 'End') nextIndex = byraaTabLinks.length - 1;
+      if (nextIndex === null) return;
+      event.preventDefault();
+      const targetTab = byraaTabLinks[nextIndex]?.dataset.byraaTab as ByraaTab | undefined;
+      if (targetTab !== undefined) setByraaTab(targetTab, { updateHash: true, focusTab: true });
+    });
+  }
+
+  window.addEventListener('hashchange', () => {
+    const next = byraaTabForHash(window.location.hash);
+    if (next !== null) setByraaTab(next, { scrollTarget: window.location.hash });
+  });
+
+  // AML
+  const amlBadge = el<HTMLSpanElement>('#aml-status-badge');
+  const amlLastReview = el<HTMLParagraphElement>('#aml-last-review');
+  const amlStatusMsg = el<HTMLParagraphElement>('#aml-status-msg');
+  const amlForm = el<HTMLFormElement>('#aml-form');
+  const amlSaveBtn = el<HTMLButtonElement>('#aml-save-btn');
+  const amlHistoryWrap = el<HTMLDivElement>('#aml-history-wrap');
+  const amlHistoryList = el<HTMLUListElement>('#aml-history-list');
+
+  // Oppdragsavtale
+  const avtaleStatusMsg = el<HTMLParagraphElement>('#avtale-status-msg');
+  const avtaleForm = el<HTMLFormElement>('#avtale-form');
+  const avtaleSaveBtn = el<HTMLButtonElement>('#avtale-save-btn');
+  const avtaleEmpty = el<HTMLParagraphElement>('#avtale-empty');
+  const avtaleList = el<HTMLUListElement>('#avtale-list');
+
+  // Sjekklister
+  const chkStatusMsg = el<HTMLParagraphElement>('#chk-status-msg');
+  const chkStarterRow = el<HTMLDivElement>('#chk-starter-row');
+  const chkForm = el<HTMLFormElement>('#chk-form');
+  const chkCreateBtn = el<HTMLButtonElement>('#chk-create-btn');
+  const chkEmpty = el<HTMLDivElement>('#chk-empty');
+  const chkList = el<HTMLDivElement>('#chk-list');
+
+  // Bilagskommentarer
+  const commentStatusMsg = el<HTMLParagraphElement>('#comment-status-msg');
+  const commentForm = el<HTMLFormElement>('#comment-form');
+  const commentVoucherSelect = el<HTMLSelectElement>('#comment-voucher-select');
+  const commentBodyInput = el<HTMLInputElement>('#comment-body');
+  const commentSubmitBtn = el<HTMLButtonElement>('#comment-submit-btn');
+  const commentUnresolvedToggle = el<HTMLInputElement>('#comment-unresolved-only');
+  const commentEmpty = el<HTMLParagraphElement>('#comment-empty');
+  const commentList = el<HTMLUListElement>('#comment-list');
+
+  // 2FA-policy
+  const policyBadge = el<HTMLSpanElement>('#policy-badge');
+  const policyStatusMsg = el<HTMLParagraphElement>('#policy-status-msg');
+  const policySummaryText = el<HTMLParagraphElement>('#policy-summary-text');
+  const policyCallerText = el<HTMLParagraphElement>('#policy-caller-text');
+  const policyForm = el<HTMLFormElement>('#policy-form');
+  const policyReqAccountants = el<HTMLInputElement>('#policy-require-accountants');
+  const policyReqAll = el<HTMLInputElement>('#policy-require-all');
+  const policySaveBtn = el<HTMLButtonElement>('#policy-save-btn');
+
+  let activeCompany: Company | null = null;
+
+  function mayWrite(): boolean {
+    return canInCompany(activeCompany, 'ledger:write');
+  }
+
+  function mayManage(): boolean {
+    return canInCompany(activeCompany, 'organization:manage');
+  }
+
+  function errText(error: unknown, fallback: string): string {
+    return error instanceof ApiError ? error.message : fallback;
+  }
+
+  // --- AML rendering & handlers -----------------------------------------------
+
+  function renderAml(data: AmlStatus): void {
+    const meta = AML_STATUS_META[data.status];
+    amlBadge.textContent = meta.label;
+    amlBadge.dataset.tone = meta.tone;
+
+    if (data.latest !== null) {
+      const latest = data.latest;
+      amlLastReview.textContent = `Sist vurdert ${isoDate(latest.reviewed_at)} · Neste kontroll innen ${isoDate(latest.next_review_due)}`;
+      el<HTMLSelectElement>('#aml-risk').value = latest.risk_level;
+      el<HTMLInputElement>('#aml-next-due').value = latest.next_review_due;
+      el<HTMLInputElement>('#aml-identity').checked = latest.identity_verified;
+      el<HTMLInputElement>('#aml-owners').checked = latest.beneficial_owners_verified;
+      el<HTMLInputElement>('#aml-pep-screened').checked = latest.pep_screened;
+      el<HTMLInputElement>('#aml-pep-flagged').checked = latest.pep_flagged;
+      el<HTMLInputElement>('#aml-sanctions').checked = latest.sanctions_screened;
+      el<HTMLInputElement>('#aml-purpose').value = latest.purpose_of_relationship;
+      el<HTMLTextAreaElement>('#aml-owners-summary').value = latest.beneficial_owners_summary;
+      el<HTMLTextAreaElement>('#aml-notes').value = latest.assessment_notes;
+    } else {
+      amlLastReview.textContent = 'Ingen tidligere kontroll registrert.';
+    }
+
+    show(amlHistoryWrap, data.checks.length > 0);
+    amlHistoryList.replaceChildren(
+      ...data.checks.map((item) => {
+        const li = document.createElement('li');
+        const main = document.createElement('div');
+        main.className = 'row-main';
+        const title = document.createElement('strong');
+        title.textContent = `${AML_RISK_LABELS[item.risk_level]} · Kontrollert ${isoDate(item.reviewed_at)}`;
+        const details = document.createElement('span');
+        details.className = 'row-meta';
+        const flags = [
+          item.identity_verified ? 'Legitimasjon OK' : 'Mangler legitimasjon',
+          item.beneficial_owners_verified ? 'Reelle rettighetshavere OK' : 'Mangler eierkontroll',
+          item.pep_screened ? (item.pep_flagged ? 'PEP-treff' : 'PEP OK') : 'Ikke PEP-sjekket',
+          item.sanctions_screened ? 'Sanksjoner OK' : 'Ikke sanksjonssjekket',
+          `Neste frist: ${isoDate(item.next_review_due)}`,
+        ];
+        details.textContent = flags.join(' · ');
+        main.append(title, details);
+        li.append(main);
+
+        if (mayWrite()) {
+          const actions = document.createElement('div');
+          actions.className = 'row-actions';
+          const delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.className = 'btn btn-ghost btn-small btn-danger';
+          delBtn.textContent = 'Slett';
+          delBtn.addEventListener('click', () => {
+            if (activeCompany === null) return;
+            if (
+              !window.confirm(
+                `Slette hvitvaskingskontrollen fra ${isoDate(item.reviewed_at)}? Dette kan ikke angres.`,
+              )
+            ) {
+              return;
+            }
+            delBtn.disabled = true;
+            void deleteAmlCheck(activeCompany.id, item.id)
+              .then(() => getAmlStatus(activeCompany!.id))
+              .then((fresh) => {
+                renderAml(fresh);
+                setStatus(amlStatusMsg, 'Hvitvaskingskontrollen er slettet.', 'ok');
+              })
+              .catch((error: unknown) => {
+                setStatus(amlStatusMsg, errText(error, 'Kunne ikke slette kontrollen.'));
+                delBtn.disabled = false;
+              });
+          });
+          actions.append(delBtn);
+          li.append(actions);
+        }
+        return li;
+      }),
+    );
+  }
+
+  amlForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (activeCompany === null) return;
+    clearStatus(amlStatusMsg);
+    amlSaveBtn.disabled = true;
+    amlSaveBtn.textContent = 'Lagrer …';
+
+    const nextDueVal = el<HTMLInputElement>('#aml-next-due').value.trim();
+    void createAmlCheck(activeCompany.id, {
+      risk_level: el<HTMLSelectElement>('#aml-risk').value as AmlRiskLevel,
+      identity_verified: el<HTMLInputElement>('#aml-identity').checked,
+      beneficial_owners_verified: el<HTMLInputElement>('#aml-owners').checked,
+      pep_screened: el<HTMLInputElement>('#aml-pep-screened').checked,
+      pep_flagged: el<HTMLInputElement>('#aml-pep-flagged').checked,
+      sanctions_screened: el<HTMLInputElement>('#aml-sanctions').checked,
+      purpose_of_relationship: el<HTMLInputElement>('#aml-purpose').value,
+      beneficial_owners_summary: el<HTMLTextAreaElement>('#aml-owners-summary').value,
+      assessment_notes: el<HTMLTextAreaElement>('#aml-notes').value,
+      next_review_due: nextDueVal || null,
+    })
+      .then(() => getAmlStatus(activeCompany!.id))
+      .then((fresh) => {
+        renderAml(fresh);
+        setStatus(amlStatusMsg, 'Hvitvaskingskontrollen er lagret.', 'ok');
+      })
+      .catch((error: unknown) => {
+        setStatus(amlStatusMsg, errText(error, 'Kunne ikke lagre hvitvaskingskontrollen.'));
+      })
+      .finally(() => {
+        amlSaveBtn.disabled = false;
+        amlSaveBtn.textContent = 'Lagre hvitvaskingskontroll';
+      });
+  });
+
+  // --- Oppdragsavtale rendering & handlers ------------------------------------
+
+  function renderLetters(letters: EngagementLetter[]): void {
+    show(avtaleEmpty, letters.length === 0);
+    avtaleList.replaceChildren(
+      ...letters.map((letter) => {
+        const li = document.createElement('li');
+        const main = document.createElement('div');
+        main.className = 'row-main';
+        const title = document.createElement('strong');
+        title.textContent = `${letter.firm_name} (${orgnummer(letter.firm_orgnr)}) – ${ENGAGEMENT_STATUS_LABELS[letter.status]}`;
+
+        const meta = document.createElement('span');
+        meta.className = 'row-meta';
+        const scopes = summarizeEngagementScopes(letter).join(', ');
+        const feeParts: string[] = [];
+        if (letter.monthly_fee_nok !== null) feeParts.push(`${kroner(letter.monthly_fee_nok)}/mnd`);
+        if (letter.hourly_rate_nok !== null) feeParts.push(`${kroner(letter.hourly_rate_nok)}/time`);
+        const feeText = feeParts.length > 0 ? ` · ${feeParts.join(' + ')} eks. mva.` : '';
+        meta.textContent = `Ansvarlig: ${letter.accountant_name} · Fra ${isoDate(letter.effective_from)} · Omfang: ${scopes}${feeText}`;
+        main.append(title, meta);
+
+        const actions = document.createElement('div');
+        actions.className = 'row-actions';
+
+        const pdfBtn = document.createElement('button');
+        pdfBtn.type = 'button';
+        pdfBtn.className = 'btn btn-ghost btn-small';
+        pdfBtn.textContent = 'Last ned PDF (A4)';
+        pdfBtn.addEventListener('click', () => {
+          if (activeCompany === null) return;
+          pdfBtn.disabled = true;
+          pdfBtn.textContent = 'Lager PDF …';
+          void downloadEngagementLetterPdf(activeCompany.id, letter.id)
+            .then((blob) => {
+              const url = URL.createObjectURL(blob);
+              const link = document.createElement('a');
+              link.href = url;
+              link.download = `oppdragsavtale-${activeCompany!.orgnr}-${letter.id}.pdf`;
+              link.click();
+              window.setTimeout(() => URL.revokeObjectURL(url), 5000);
+            })
+            .catch((error: unknown) => {
+              setStatus(avtaleStatusMsg, errText(error, 'Kunne ikke laste ned PDF.'));
+            })
+            .finally(() => {
+              pdfBtn.disabled = false;
+              pdfBtn.textContent = 'Last ned PDF (A4)';
+            });
+        });
+        actions.append(pdfBtn);
+
+        if (mayWrite() && letter.status !== 'signert') {
+          const signBtn = document.createElement('button');
+          signBtn.type = 'button';
+          signBtn.className = 'btn btn-ghost btn-small';
+          signBtn.textContent = 'Marker som signert';
+          signBtn.addEventListener('click', () => {
+            if (activeCompany === null) return;
+            signBtn.disabled = true;
+            void updateEngagementLetter(activeCompany.id, letter.id, { status: 'signert' })
+              .then(() => listEngagementLetters(activeCompany!.id))
+              .then((fresh) => {
+                renderLetters(fresh);
+                setStatus(avtaleStatusMsg, 'Oppdragsavtalen er markert som signert.', 'ok');
+              })
+              .catch((error: unknown) => {
+                setStatus(avtaleStatusMsg, errText(error, 'Kunne ikke oppdatere status.'));
+                signBtn.disabled = false;
+              });
+          });
+          actions.append(signBtn);
+        }
+
+        if (mayWrite()) {
+          const delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.className = 'btn btn-ghost btn-small btn-danger';
+          delBtn.textContent = 'Slett';
+          delBtn.addEventListener('click', () => {
+            if (activeCompany === null) return;
+            if (
+              !window.confirm(
+                `Slette oppdragsavtalen med ${letter.firm_name}? Dette kan ikke angres.`,
+              )
+            ) {
+              return;
+            }
+            delBtn.disabled = true;
+            void deleteEngagementLetter(activeCompany.id, letter.id)
+              .then(() => listEngagementLetters(activeCompany!.id))
+              .then((fresh) => {
+                renderLetters(fresh);
+                setStatus(avtaleStatusMsg, 'Oppdragsavtalen er slettet.', 'ok');
+              })
+              .catch((error: unknown) => {
+                setStatus(avtaleStatusMsg, errText(error, 'Kunne ikke slette oppdragsavtalen.'));
+                delBtn.disabled = false;
+              });
+          });
+          actions.append(delBtn);
+        }
+
+        li.append(main, actions);
+        return li;
+      }),
+    );
+  }
+
+  avtaleForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (activeCompany === null) return;
+    clearStatus(avtaleStatusMsg);
+
+    const monthly = normalizeNokInput(el<HTMLInputElement>('#avtale-monthly-fee').value);
+    if (!monthly.ok) {
+      setStatus(avtaleStatusMsg, monthly.error);
+      return;
+    }
+    const hourly = normalizeNokInput(el<HTMLInputElement>('#avtale-hourly-rate').value);
+    if (!hourly.ok) {
+      setStatus(avtaleStatusMsg, hourly.error);
+      return;
+    }
+
+    avtaleSaveBtn.disabled = true;
+    avtaleSaveBtn.textContent = 'Oppretter …';
+    void createEngagementLetter(activeCompany.id, {
+      firm_name: el<HTMLInputElement>('#avtale-firm-name').value,
+      firm_orgnr: el<HTMLInputElement>('#avtale-firm-orgnr').value,
+      accountant_name: el<HTMLInputElement>('#avtale-accountant').value,
+      client_signer_name: el<HTMLInputElement>('#avtale-client-signer').value,
+      scope_bookkeeping: el<HTMLInputElement>('#avtale-scope-book').checked,
+      scope_vat: el<HTMLInputElement>('#avtale-scope-vat').checked,
+      scope_payroll: el<HTMLInputElement>('#avtale-scope-payroll').checked,
+      scope_year_end: el<HTMLInputElement>('#avtale-scope-yearend').checked,
+      scope_advisory: el<HTMLInputElement>('#avtale-scope-advisory').checked,
+      monthly_fee_nok: monthly.value,
+      hourly_rate_nok: hourly.value,
+      effective_from: el<HTMLInputElement>('#avtale-effective-from').value || todayIso(),
+      status: el<HTMLSelectElement>('#avtale-status').value as EngagementStatus,
+      notes: el<HTMLInputElement>('#avtale-notes').value,
+    })
+      .then(() => listEngagementLetters(activeCompany!.id))
+      .then((fresh) => {
+        renderLetters(fresh);
+        setStatus(avtaleStatusMsg, 'Oppdragsavtalen er opprettet og klar for PDF-nedlasting.', 'ok');
+      })
+      .catch((error: unknown) => {
+        setStatus(avtaleStatusMsg, errText(error, 'Kunne ikke opprette oppdragsavtalen.'));
+      })
+      .finally(() => {
+        avtaleSaveBtn.disabled = false;
+        avtaleSaveBtn.textContent = 'Opprett oppdragsavtale';
+      });
+  });
+
+  // --- Sjekklister rendering & handlers ---------------------------------------
+
+  function renderChecklists(checklists: ClientChecklist[]): void {
+    show(chkEmpty, checklists.length === 0);
+    chkList.replaceChildren(
+      ...checklists.map((chk) => {
+        const card = document.createElement('article');
+        card.className = 'chk-card';
+
+        const head = document.createElement('div');
+        head.className = 'chk-head';
+        const headingWrap = document.createElement('div');
+        const h3 = document.createElement('h3');
+        h3.textContent = chk.title;
+        const meta = document.createElement('p');
+        meta.className = 'meta-text';
+        const duePart = chk.due_date ? ` · Frist ${isoDate(chk.due_date)}` : '';
+        meta.textContent = `${CHECKLIST_KIND_LABELS[chk.checklist_kind]} · ${chk.period_label}${duePart} · ${chk.completed_count}/${chk.total_count} fullført`;
+        headingWrap.append(h3, meta);
+
+        const statusBadge = document.createElement('span');
+        statusBadge.className = 'byraa-badge';
+        statusBadge.dataset.tone = chk.status === 'ferdig' ? 'ok' : 'neutral';
+        statusBadge.textContent = chk.status === 'ferdig' ? 'Ferdig' : 'Åpen';
+        head.append(headingWrap, statusBadge);
+
+        const bar = document.createElement('div');
+        bar.className = 'chk-progress-bar';
+        const fill = document.createElement('div');
+        fill.className = 'chk-progress-fill';
+        fill.style.width = `${checklistProgressPercent(chk)}%`;
+        bar.append(fill);
+
+        const ul = document.createElement('ul');
+        ul.className = 'chk-items';
+        for (const item of chk.items) {
+          const li = document.createElement('li');
+          li.className = 'chk-item-row';
+          const label = document.createElement('label');
+          label.className = 'chk-item-label';
+          const box = document.createElement('input');
+          box.type = 'checkbox';
+          box.checked = item.completed;
+          box.disabled = !mayWrite();
+          box.addEventListener('change', () => {
+            if (activeCompany === null) return;
+            box.disabled = true;
+            void updateChecklistItem(activeCompany.id, chk.id, item.id, {
+              completed: box.checked,
+            })
+              .then(() => listChecklists(activeCompany!.id))
+              .then((fresh) => renderChecklists(fresh.checklists))
+              .catch((error: unknown) => {
+                setStatus(chkStatusMsg, errText(error, 'Kunne ikke oppdatere sjekklistepunkt.'));
+                box.checked = !box.checked;
+                box.disabled = false;
+              });
+          });
+          const text = document.createElement('span');
+          text.textContent = item.title;
+          if (item.completed) text.className = 'chk-done';
+          label.append(box, text);
+          li.append(label);
+
+          if (mayWrite()) {
+            const rmItem = document.createElement('button');
+            rmItem.type = 'button';
+            rmItem.className = 'btn btn-ghost btn-small';
+            rmItem.textContent = '×';
+            rmItem.setAttribute('aria-label', `Slett punkt ${item.title}`);
+            rmItem.addEventListener('click', () => {
+              if (activeCompany === null) return;
+              rmItem.disabled = true;
+              void deleteChecklistItem(activeCompany.id, chk.id, item.id)
+                .then(() => listChecklists(activeCompany!.id))
+                .then((fresh) => renderChecklists(fresh.checklists))
+                .catch((error: unknown) => {
+                  setStatus(chkStatusMsg, errText(error, 'Kunne ikke slette punktet.'));
+                  rmItem.disabled = false;
+                });
+            });
+            li.append(rmItem);
+          }
+          ul.append(li);
+        }
+
+        card.append(head, bar, ul);
+
+        if (mayWrite()) {
+          const addForm = document.createElement('form');
+          addForm.className = 'chk-add-form';
+          const addInput = document.createElement('input');
+          addInput.type = 'text';
+          addInput.placeholder = 'Legg til nytt kontrollpunkt …';
+          addInput.maxLength = 240;
+          const addBtn = document.createElement('button');
+          addBtn.type = 'submit';
+          addBtn.className = 'btn btn-ghost btn-small';
+          addBtn.textContent = 'Legg til';
+          addForm.append(addInput, addBtn);
+          addForm.addEventListener('submit', (ev) => {
+            ev.preventDefault();
+            if (activeCompany === null || !addInput.value.trim()) return;
+            addBtn.disabled = true;
+            void addChecklistItem(activeCompany.id, chk.id, { title: addInput.value.trim() })
+              .then(() => listChecklists(activeCompany!.id))
+              .then((fresh) => renderChecklists(fresh.checklists))
+              .catch((error: unknown) => {
+                setStatus(chkStatusMsg, errText(error, 'Kunne ikke legge til punktet.'));
+                addBtn.disabled = false;
+              });
+          });
+
+          const delChk = document.createElement('button');
+          delChk.type = 'button';
+          delChk.className = 'btn btn-ghost btn-small btn-danger chk-delete-btn';
+          delChk.textContent = 'Slett sjekkliste';
+          delChk.addEventListener('click', () => {
+            if (activeCompany === null) return;
+            if (
+              !window.confirm(
+                `Slette sjekklisten «${chk.title}» og alle kontrollpunkter? Dette kan ikke angres.`,
+              )
+            ) {
+              return;
+            }
+            delChk.disabled = true;
+            void deleteChecklist(activeCompany.id, chk.id)
+              .then(() => listChecklists(activeCompany!.id))
+              .then((fresh) => {
+                renderChecklists(fresh.checklists);
+                setStatus(chkStatusMsg, 'Sjekklisten er slettet.', 'ok');
+              })
+              .catch((error: unknown) => {
+                setStatus(chkStatusMsg, errText(error, 'Kunne ikke slette sjekklisten.'));
+                delChk.disabled = false;
+              });
+          });
+
+          card.append(addForm, delChk);
+        }
+
+        return card;
+      }),
+    );
+  }
+
+  function defaultPeriodForKind(kind: ChecklistKind): string {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, '0');
+    const termin = Math.ceil((now.getMonth() + 1) / 2);
+    if (kind === 'mva') return `${y}-T${termin}`;
+    if (kind === 'arsoppgjor') return `Årsoppgjør ${y}`;
+    return `${y}-${m}`;
+  }
+
+  for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-quick-tpl]')) {
+    btn.addEventListener('click', () => {
+      if (activeCompany === null) return;
+      const kind = btn.dataset.quickTpl as ChecklistKind;
+      clearStatus(chkStatusMsg);
+      btn.disabled = true;
+      void createChecklist(activeCompany.id, {
+        checklist_kind: kind,
+        period_label: defaultPeriodForKind(kind),
+        use_template: true,
+      })
+        .then(() => listChecklists(activeCompany!.id))
+        .then((fresh) => {
+          renderChecklists(fresh.checklists);
+          setStatus(chkStatusMsg, 'Ny kvalitetskontroll-sjekkliste er opprettet fra mal.', 'ok');
+        })
+        .catch((error: unknown) => {
+          setStatus(chkStatusMsg, errText(error, 'Kunne ikke opprette sjekklisten.'));
+        })
+        .finally(() => {
+          btn.disabled = false;
+        });
+    });
+  }
+
+  chkForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (activeCompany === null) return;
+    clearStatus(chkStatusMsg);
+    chkCreateBtn.disabled = true;
+    const kind = el<HTMLSelectElement>('#chk-kind').value as ChecklistKind;
+    const period = el<HTMLInputElement>('#chk-period').value.trim() || defaultPeriodForKind(kind);
+    const titleVal = el<HTMLInputElement>('#chk-title').value.trim();
+    const dueVal = el<HTMLInputElement>('#chk-due').value.trim();
+
+    void createChecklist(activeCompany.id, {
+      checklist_kind: kind,
+      period_label: period,
+      title: titleVal || null,
+      due_date: dueVal || null,
+      use_template: kind !== 'egendefinert',
+    })
+      .then(() => listChecklists(activeCompany!.id))
+      .then((fresh) => {
+        renderChecklists(fresh.checklists);
+        el<HTMLInputElement>('#chk-title').value = '';
+        setStatus(chkStatusMsg, 'Sjekklisten er opprettet.', 'ok');
+      })
+      .catch((error: unknown) => {
+        setStatus(chkStatusMsg, errText(error, 'Kunne ikke opprette sjekklisten.'));
+      })
+      .finally(() => {
+        chkCreateBtn.disabled = false;
+      });
+  });
+
+  // --- Bilagskommentarer rendering & handlers ---------------------------------
+
+  function populateVoucherSelect(entries: CashFlowEntry[]): void {
+    commentVoucherSelect.replaceChildren();
+    if (entries.length === 0) {
+      const opt = document.createElement('option');
+      opt.value = '';
+      opt.textContent = 'Ingen bokførte bilag ennå';
+      commentVoucherSelect.append(opt);
+      commentSubmitBtn.disabled = true;
+      return;
+    }
+    commentSubmitBtn.disabled = false;
+    for (const entry of entries) {
+      const opt = document.createElement('option');
+      opt.value = String(entry.id);
+      opt.textContent = `${entry.voucher_no} · ${isoDate(entry.occurred_on)} · ${entry.description} (${kroner(entry.gross_amount)})`;
+      commentVoucherSelect.append(opt);
+    }
+  }
+
+  function renderComments(comments: VoucherComment[]): void {
+    show(commentEmpty, comments.length === 0);
+    commentList.replaceChildren(
+      ...comments.map((comment) => {
+        const li = document.createElement('li');
+        const main = document.createElement('div');
+        main.className = 'row-main';
+        const title = document.createElement('strong');
+        title.textContent = `Bilag ${comment.voucher_no} (${isoDate(comment.voucher_date)}) – ${comment.resolved ? 'Avklart' : 'Uavklart'}`;
+        const body = document.createElement('span');
+        body.textContent = comment.body;
+        const meta = document.createElement('span');
+        meta.className = 'row-meta';
+        const author = comment.author_name ?? 'Bruker';
+        const resolvedNote =
+          comment.resolved && comment.resolved_at
+            ? ` · Avklart ${isoDate(comment.resolved_at)}${comment.resolved_by_name ? ` av ${comment.resolved_by_name}` : ''}`
+            : '';
+        meta.textContent = `Skrevet av ${author} ${isoDate(comment.created_at)}${resolvedNote}`;
+        main.append(title, body, meta);
+        li.append(main);
+
+        if (mayWrite()) {
+          const actions = document.createElement('div');
+          actions.className = 'row-actions';
+          const toggleBtn = document.createElement('button');
+          toggleBtn.type = 'button';
+          toggleBtn.className = 'btn btn-ghost btn-small';
+          toggleBtn.textContent = comment.resolved ? 'Gjenåpne' : 'Marker som avklart';
+          toggleBtn.addEventListener('click', () => {
+            if (activeCompany === null) return;
+            toggleBtn.disabled = true;
+            void updateVoucherComment(activeCompany.id, comment.id, {
+              resolved: !comment.resolved,
+            })
+              .then(() => reloadComments())
+              .catch((error: unknown) => {
+                setStatus(commentStatusMsg, errText(error, 'Kunne ikke oppdatere kommentaren.'));
+                toggleBtn.disabled = false;
+              });
+          });
+          const delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.className = 'btn btn-ghost btn-small btn-danger';
+          delBtn.textContent = 'Slett';
+          delBtn.addEventListener('click', () => {
+            if (activeCompany === null) return;
+            if (!window.confirm(`Slette bilagskommentaren på bilag ${comment.voucher_no}?`)) {
+              return;
+            }
+            delBtn.disabled = true;
+            void deleteVoucherComment(activeCompany.id, comment.id)
+              .then(() => reloadComments())
+              .catch((error: unknown) => {
+                setStatus(commentStatusMsg, errText(error, 'Kunne ikke slette kommentaren.'));
+                delBtn.disabled = false;
+              });
+          });
+          actions.append(toggleBtn, delBtn);
+          li.append(actions);
+        }
+        return li;
+      }),
+    );
+  }
+
+  async function reloadComments(): Promise<void> {
+    if (activeCompany === null) return;
+    const rows = await listVoucherComments(activeCompany.id, {
+      unresolved_only: commentUnresolvedToggle.checked,
+    });
+    renderComments(rows);
+  }
+
+  commentUnresolvedToggle.addEventListener('change', () => {
+    void reloadComments().catch((error: unknown) => {
+      setStatus(commentStatusMsg, errText(error, 'Kunne ikke laste bilagskommentarer.'));
+    });
+  });
+
+  commentForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (activeCompany === null) return;
+    clearStatus(commentStatusMsg);
+    const txPk = Number(commentVoucherSelect.value);
+    const body = commentBodyInput.value.trim();
+    if (!Number.isInteger(txPk) || txPk <= 0) {
+      setStatus(commentStatusMsg, 'Velg et bokført bilag først.');
+      return;
+    }
+    if (!body) {
+      setStatus(commentStatusMsg, 'Skriv en kommentar før du lagrer.');
+      return;
+    }
+    commentSubmitBtn.disabled = true;
+    void createVoucherComment(activeCompany.id, { transaction_pk: txPk, body })
+      .then(() => reloadComments())
+      .then(() => {
+        commentBodyInput.value = '';
+        setStatus(commentStatusMsg, 'Bilagskommentaren er lagret.', 'ok');
+      })
+      .catch((error: unknown) => {
+        setStatus(commentStatusMsg, errText(error, 'Kunne ikke lagre bilagskommentaren.'));
+      })
+      .finally(() => {
+        commentSubmitBtn.disabled = false;
+      });
+  });
+
+  // --- 2FA-policy rendering & handlers ----------------------------------------
+
+  function renderPolicy(policy: CompanyTwoFactorPolicy): void {
+    const active = policy.require_2fa_all || policy.require_2fa_accountants;
+    policyBadge.textContent = policy.require_2fa_all
+      ? 'Pålagt for alle'
+      : policy.require_2fa_accountants
+        ? 'Pålagt for regnskapsførere og ledere'
+        : 'Valgfritt';
+    policyBadge.dataset.tone = !active
+      ? 'neutral'
+      : policy.members_summary.non_compliant_required_members === 0
+        ? 'ok'
+        : 'warn';
+
+    policyReqAll.checked = policy.require_2fa_all;
+    policyReqAccountants.checked = policy.require_2fa_accountants;
+
+    const sum = policy.members_summary;
+    policySummaryText.textContent =
+      sum.required_members > 0
+        ? `Etterlevelse: ${sum.compliant_required_members} av ${sum.required_members} medlemmer med krav oppfyller 2FA (totalt ${sum.total_members} medlemmer i selskapet).`
+        : `Ingen medlemmer er pålagt 2FA ennå (${sum.total_members} medlemmer i selskapet).`;
+
+    const c = policy.caller_compliance;
+    const factors = [
+      c.has_totp ? 'TOTP-app' : null,
+      c.has_passkey ? 'passnøkkel' : null,
+      c.is_bankid ? 'BankID' : null,
+    ].filter((x): x is string => x !== null);
+    policyCallerText.textContent =
+      factors.length > 0
+        ? `Din konto oppfyller 2FA-kravet via ${factors.join(' og ')}.`
+        : c.required
+          ? 'Din konto mangler 2FA. Sett opp TOTP eller en passnøkkel under Din konto.'
+          : 'Din konto har ikke slått på 2FA ennå.';
+  }
+
+  policyForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (activeCompany === null) return;
+    clearStatus(policyStatusMsg);
+    policySaveBtn.disabled = true;
+    void updateCompany2faPolicy(activeCompany.id, {
+      require_2fa_all: policyReqAll.checked,
+      require_2fa_accountants: policyReqAccountants.checked,
+    })
+      .then((saved) => {
+        renderPolicy(saved);
+        setStatus(policyStatusMsg, '2FA-policy for selskapet er oppdatert.', 'ok');
+      })
+      .catch((error: unknown) => {
+        setStatus(policyStatusMsg, errText(error, 'Kunne ikke lagre 2FA-policy.'));
+      })
+      .finally(() => {
+        policySaveBtn.disabled = false;
+      });
+  });
+
+  // --- Initial load -----------------------------------------------------------
+
+  async function init(): Promise<void> {
+    try {
+      const session = await loadSession();
+      if (session === null) {
+        redirectToLogin();
+        return;
+      }
+      const companies = await loadCompanies();
+      const company = currentCompany(companies);
+      if (company === undefined) {
+        window.location.replace('/nytt-selskap/');
+        return;
+      }
+      activeCompany = company;
+      for (const slot of document.querySelectorAll<HTMLElement>('[data-session-company]')) {
+        slot.textContent = company.name;
+      }
+
+      el<HTMLInputElement>('#avtale-effective-from').value = todayIso();
+      el<HTMLInputElement>('#chk-period').value = defaultPeriodForKind('maaned');
+
+      show(amlForm, mayWrite());
+      show(avtaleForm, mayWrite());
+      show(chkStarterRow, mayWrite());
+      show(chkForm, mayWrite());
+      show(commentForm, mayWrite());
+      show(policyForm, mayManage());
+
+      const [aml, letters, checklistsRes, comments, policy, vouchers] = await Promise.all([
+        getAmlStatus(company.id),
+        listEngagementLetters(company.id),
+        listChecklists(company.id),
+        listVoucherComments(company.id),
+        getCompany2faPolicy(company.id),
+        listCashFlow(company.id, 50),
+      ]);
+
+      renderAml(aml);
+      renderLetters(letters);
+      renderChecklists(checklistsRes.checklists);
+      populateVoucherSelect(vouchers);
+      renderComments(comments);
+      renderPolicy(policy);
+
+      const initialTab = byraaTabForHash(window.location.hash) ?? 'aml';
+      setByraaTab(initialTab);
+      show(loadingBox, false);
+      show(workspace, true);
+      if (window.location.hash.toLowerCase() === '#sikkerhet-2fa') {
+        el('#sikkerhet-2fa').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    } catch (error: unknown) {
+      if (error instanceof ApiError && error.isUnauthenticated) {
+        redirectToLogin();
+        return;
+      }
+      show(loadingBox, false);
+      setStatus(pageStatus, errText(error, 'Kunne ikke hente byrådata for selskapet.'));
+    }
+  }
+
+  void init();
+</script>

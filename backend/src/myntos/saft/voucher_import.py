@@ -324,10 +324,20 @@ def _day(value: date) -> str:
     return f"{value.day}.{value.month}.{value.year}"
 
 
-def voucher_number(transaction: SourceTransaction, on: date) -> str:
-    """``2026-240``, or ``2026-1-0109`` for the part of voucher 1 dated 9 January."""
+def voucher_number(
+    transaction: SourceTransaction, on: date, *, include_journal: bool = False
+) -> str:
+    """``2026-240``, ``2026-K-240`` when journals collide, or ``2026-1-0109`` for a split part."""
     year = transaction.period_year or transaction.on.year
-    number = f"{year}-{transaction.transaction_id}"
+    if include_journal and transaction.journal_id:
+        journal_tag = re.sub(r"[^A-Za-z0-9._-]", "", transaction.journal_id)[:12]
+        number = (
+            f"{year}-{journal_tag}-{transaction.transaction_id}"
+            if journal_tag
+            else f"{year}-{transaction.transaction_id}"
+        )
+    else:
+        number = f"{year}-{transaction.transaction_id}"
     if on != transaction.on:
         number += f"-{on:%m%d}"
     return number[:64]
@@ -395,6 +405,14 @@ def split_code(code: str) -> tuple[str, str | None]:
     return code, None
 
 
+def normalize_standard_tax_code(code: str) -> str:
+    """Strip leading zeros from numeric SAF-T standard codes (``"03"`` -> ``"3"``)."""
+    cleaned = code.strip()
+    if cleaned.isdigit() and len(cleaned) > 1:
+        return str(int(cleaned))
+    return cleaned
+
+
 def vat_as_kept(line: SourceLine, file_codes: Mapping[str, str]) -> SourceLine:
     """The line with its VAT as Myntos keeps it, read from what the file wrote.
 
@@ -446,7 +464,8 @@ def _ordinary(
 ) -> SourceTax:
     """An ordinary code's entry, its VAT on its line's side and a base of 0 read off the line."""
     stripped, spesifikasjon = split_code(tax.code)
-    known = MVA_CODES.get(file_codes.get(tax.code) or stripped)
+    standard = normalize_standard_tax_code(file_codes.get(tax.code) or stripped)
+    known = MVA_CODES.get(standard)
     if spesifikasjon is not None or known is None or known.kind is CodeKind.OMVENDT:
         return tax
     if line.amount == ZERO or min(tax.debit_tax, tax.credit_tax) < ZERO:
@@ -481,7 +500,9 @@ def _reverse_charge_merged(line: SourceLine, file_codes: Mapping[str, str]) -> S
         abs(second.base),
     ):
         return None
-    known = MVA_CODES.get(file_codes.get(first.code) or split_code(first.code)[0])
+    known = MVA_CODES.get(
+        normalize_standard_tax_code(file_codes.get(first.code) or split_code(first.code)[0])
+    )
     if known is None or known.kind is not CodeKind.OMVENDT:
         return None
     owed = [tax.credit_tax for tax in line.taxes if tax.credit_tax and not tax.debit_tax]
@@ -812,6 +833,8 @@ async def plan(
     first = wanted
     start = date(first, 1, 1)
     through = min(til or balances.end, balances.end, date(first, 12, 31))
+    if company.wound_up_on is not None and company.wound_up_on.year == first:
+        through = min(through, company.wound_up_on)
     source = ImportSource(
         software=balances.software,
         audit_file_version=balances.audit_file_version,
@@ -932,10 +955,21 @@ async def plan(
             party_pks[key] = matched.id if matched is not None else None
         return party_pks[key]
 
+    # Visma eAccounting, PowerOffice, 24SevenOffice, Xledger and Unimicro can
+    # reuse TransactionID "1" across separate <Journal> blocks (e.g. K-1 and L-1).
+    # Disambiguate only colliding IDs so single-series files (Tripletex, Fiken)
+    # keep their exact "2026-240" numbering and printout matching untouched.
+    tx_key_counts: dict[tuple[int, str], int] = defaultdict(int)
+    for tx in found.transactions:
+        tx_key_counts[(tx.period_year or tx.on.year, tx.transaction_id)] += 1
+    colliding_keys = {key for key, cnt in tx_key_counts.items() if cnt > 1}
+    seen_in_file: dict[str, int] = defaultdict(int)
+
     for transaction in found.transactions:
         parts = parts_by_date(transaction)
         if len(parts) > 1:
             split += 1
+        tx_key = (transaction.period_year or transaction.on.year, transaction.transaction_id)
         for on, source_lines in sorted(parts.items()):
             if on < start:
                 before += 1
@@ -943,7 +977,13 @@ async def plan(
             if on > through:
                 later += 1
                 continue
-            number = voucher_number(transaction, on)
+            number = voucher_number(transaction, on, include_journal=tx_key in colliding_keys)
+            if number in seen_in_file:
+                seen_in_file[number] += 1
+                suffix = f"-{seen_in_file[number]}"
+                number = f"{number[: 64 - len(suffix)]}{suffix}"
+            else:
+                seen_in_file[number] = 1
             if number in existing:
                 already += 1
                 continue
@@ -1014,7 +1054,9 @@ async def plan(
                     spesifikasjon: str | None = None
                     if taxed is not None:
                         stripped, spesifikasjon = split_code(taxed.code)
-                        standard = file_codes.get(taxed.code) or stripped
+                        standard = normalize_standard_tax_code(
+                            file_codes.get(taxed.code) or stripped
+                        )
                         code = tax_codes.get(standard)
                         no_vat = taxed.debit_tax == taxed.credit_tax == ZERO
                         if taxed.code.upper().endswith("-K") or (
@@ -1321,9 +1363,14 @@ async def post(
         assert dimension is not None  # noqa: S101
         for value in dimension.values:
             values[(kind, value.value)] = value
+    latest_by_year: dict[int, date] = {}
+    for voucher in planned.vouchers:
+        prev = latest_by_year.get(voucher.on.year)
+        if prev is None or voucher.on > prev:
+            latest_by_year[voucher.on.year] = voucher.on
     years = {
-        year: await ledger_service.ensure_financial_year(db, company, year)
-        for year in {voucher.on.year for voucher in planned.vouchers}
+        year: await ledger_service.ensure_financial_year(db, company, year, on=latest_on)
+        for year, latest_on in latest_by_year.items()
     }
     seen_months: set[tuple[int, int]] = set()
     for voucher in planned.vouchers:
@@ -1400,6 +1447,7 @@ __all__ = [
     "PlannedVoucher",
     "VoucherImport",
     "account_map",
+    "normalize_standard_tax_code",
     "parts_by_date",
     "plan",
     "post",

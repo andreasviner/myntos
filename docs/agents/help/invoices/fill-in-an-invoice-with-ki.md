@@ -57,7 +57,7 @@ may be a private person.
    choose the picture: its text is added to the box, and the page says «Teksten
    fra bildet er lagt inn. Se over den før du sender.». Check it before going on.
 3. Optional: at «KI-nivå» under the box, choose «Medium» or «Smart» if the
-   company has a KI plan and the e-mail is long or muddled. «Gratis» is chosen
+   company has a KI plan and the e-mail is long or muddled. «Lite» is chosen
    otherwise ([Choose the KI level](https://myntos.no/llms/help/ai/choose-a-ki-level.md)).
 4. Press «Fyll ut fakturaen». The page says «Fyller ut fakturaen …».
 5. Every field it filled in is tinted and marked «KI» after its label, and a
@@ -93,7 +93,7 @@ may be a private person.
 | «Vi fant verken kjøper eller fakturalinjer i teksten. …» | Nothing in the text could be used | Paste the part with the invoice details, or fill in the form by hand |
 | «Vi fikk ikke svar fra Løynd nå. Fyll ut selv, eller prøv igjen.» | The model did not answer | Try again in a moment, or fill in the form |
 | «Vi fant ingen tekst i bildet. Skriv det inn selv.» | The picture added with «Legg ved bilde» had no text Myntos could read | Paste or type the details |
-| «… svaret kommer fra den gratis modellen. …» | «Medium» or «Smart» was chosen, but the company's plan has ended or its weekly quota is spent, or the larger model did not answer. «Gratis» filled in the form | Check the form as usual. See [Choose the KI level](https://myntos.no/llms/help/ai/choose-a-ki-level.md) |
+| «… svaret kommer fra «Lite». …» | «Medium» or «Smart» was chosen, but the company's plan has ended or its weekly quota is spent, or the larger model did not answer. «Lite» filled in the form | Check the form as usual. See [Choose the KI level](https://myntos.no/llms/help/ai/choose-a-ki-level.md) |
 
 ## Good to know
 

@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
-import { feedbackLink, kindFromWord, pageFromReferrer, prefillFromFragment } from './feedback';
+import {
+  currentFeedbackPage,
+  feedbackLink,
+  kindFromWord,
+  pageFromReferrer,
+  prefillFromFragment,
+  shouldShowFeedbackFab,
+} from './feedback';
 
 describe('the prefilled link an AI hands a person', () => {
   it('opens the form with the kind, the text and the page filled in', () => {
@@ -55,5 +62,26 @@ describe('the page somebody came from', () => {
     expect(pageFromReferrer('https://myntos.no/tilbakemelding/', origin)).toBeNull();
     expect(pageFromReferrer('', origin)).toBeNull();
     expect(pageFromReferrer('not a url', origin)).toBeNull();
+  });
+});
+
+describe('floating feedback button and current page helper', () => {
+  it('hides the floating button on /tilbakemelding/ and /drift/, and shows it elsewhere', () => {
+    expect(shouldShowFeedbackFab('/tilbakemelding/')).toBe(false);
+    expect(shouldShowFeedbackFab('/tilbakemelding')).toBe(false);
+    expect(shouldShowFeedbackFab('/drift/')).toBe(false);
+    expect(shouldShowFeedbackFab('/')).toBe(true);
+    expect(shouldShowFeedbackFab('/faktura/')).toBe(true);
+    expect(shouldShowFeedbackFab('/priser/')).toBe(true);
+  });
+
+  it('captures the clean pathname without query or hash and supports portal prefixes', () => {
+    expect(currentFeedbackPage('/faktura/?utkast=42#top')).toBe('/faktura/');
+    expect(currentFeedbackPage('/tilbakemelding/')).toBeNull();
+    expect(currentFeedbackPage('/drift/')).toBeNull();
+    expect(currentFeedbackPage('/vakter/?uke=48', 'ansatt.myntos.no')).toBe(
+      'ansatt.myntos.no/vakter/',
+    );
+    expect(currentFeedbackPage('/', 'timelister.myntos.no/')).toBe('timelister.myntos.no/');
   });
 });

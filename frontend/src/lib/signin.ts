@@ -12,6 +12,7 @@
  */
 
 import type { User } from './api';
+import { isEnglish } from './i18n';
 
 type SignInFacts = Pick<User, 'has_password' | 'providers'>;
 
@@ -26,23 +27,30 @@ export function isBankidAccount(user: SignInFacts): boolean {
   return user.providers.includes('bankid');
 }
 
-function joinedWithOr(names: string[]): string {
+function joinedWithOr(names: string[], en: boolean): string {
   if (names.length <= 1) return names.join('');
-  return `${names.slice(0, -1).join(', ')} eller ${names[names.length - 1]}`;
+  return `${names.slice(0, -1).join(', ')} ${en ? 'or' : 'eller'} ${names[names.length - 1]}`;
 }
 
 /**
- * One sentence: «Du logger inn med …».
+ * One sentence: «Du logger inn med …» / "You sign in with …".
  *
  * BankID is named alone even if something else were somehow left beside it,
  * because the backend no longer lets anything else in.
  */
 export function describeSignIn(user: SignInFacts): string {
-  if (isBankidAccount(user)) return 'Du logger inn med BankID.';
+  const en = isEnglish();
+  if (isBankidAccount(user)) {
+    return en ? 'You sign in with BankID.' : 'Du logger inn med BankID.';
+  }
   const ways = [
-    ...(user.has_password ? ['e-post og passord'] : []),
+    ...(user.has_password ? [en ? 'email and password' : 'e-post og passord'] : []),
     ...user.providers.map((code) => LABELS[code] ?? code),
   ];
-  if (ways.length === 0) return 'Kontoen har ingen innlogging.';
-  return `Du logger inn med ${joinedWithOr(ways)}.`;
+  if (ways.length === 0) {
+    return en ? 'This account has no sign-in method.' : 'Kontoen har ingen innlogging.';
+  }
+  return en
+    ? `You sign in with ${joinedWithOr(ways, true)}.`
+    : `Du logger inn med ${joinedWithOr(ways, false)}.`;
 }

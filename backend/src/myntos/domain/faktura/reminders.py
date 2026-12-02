@@ -68,7 +68,6 @@ from myntos.domain.faktura.models import (
     InvoiceReminder,
     ReminderKind,
     SalesDocument,
-    SalesDocumentLine,
 )
 from myntos.domain.faktura.payments import PaymentState, Settlement, today_in_norway
 from myntos.domain.faktura.reminders_pdf import INKASSOVARSEL_STATUTORY_TEXT
@@ -1020,6 +1019,11 @@ async def create_reminder(
         today=now_date,
         strict=True,
     )
+    if preview.will_post_voucher and document.currency_code != "NOK":
+        raise InvalidReminderError(
+            "purregebyr og forsinkelsesrente med bokføring støttes foreløpig bare for fakturaer "
+            f"i NOK (faktura {document.document_number} er i {document.currency_code})"
+        )
 
     pdf_bytes = reminders_pdf.render_reminder(
         document=document,
@@ -1192,28 +1196,49 @@ async def get_reminder_pdf(
 def _group_invoice_gross(
     document: SalesDocument,
 ) -> list[tuple[str, VatCategory, Decimal, Decimal, Decimal]]:
-    """Group an invoice's lines by ``(tax_code, category, rate)`` matching ``totals.breakdown``.
+    """Group an invoice's discount-adjusted VAT buckets matching ``totals(document).subtotals``.
 
-    Returns tuples of ``(tax_code, category, rate, orig_net, orig_vat)`` sorted
-    deterministically.
+    Uses ``totals(document).subtotals`` so document-level percentage or fixed
+    discounts are reflected to the exact øre, preventing ``UnbalancedEntryError``
+    when writing off discounted invoices. Returns tuples of
+    ``(tax_code, category, rate, orig_net, orig_vat)`` sorted deterministically.
     """
-    grouped: dict[tuple[str, str, Decimal], list[SalesDocumentLine]] = {}
+    code_by_bucket: dict[tuple[str, Decimal], str] = {}
     for line in document.lines:
         treatment = category_for(line.tax_code, reverse_charge=document.reverse_charge)
         rate = line.tax_rate if treatment.category is VatCategory.STANDARD else ZERO
-        key = (line.tax_code, treatment.category.value, rate)
-        grouped.setdefault(key, []).append(line)
+        code_by_bucket.setdefault((treatment.category.value, rate), line.tax_code)
 
     result: list[tuple[str, VatCategory, Decimal, Decimal, Decimal]] = []
-    for (tax_code, category_val, rate), lines in sorted(grouped.items()):
-        net = sum((ln.net_amount for ln in lines), start=ZERO)
-        vat = (
-            quantize_money(net * rate)
-            if VatCategory(category_val) is VatCategory.STANDARD
-            else ZERO
-        )
-        result.append((tax_code, VatCategory(category_val), rate, net, vat))
+    for sub in totals(document).subtotals:
+        tax_code = code_by_bucket.get((sub.category.value, sub.rate), "0")
+        result.append((tax_code, sub.category, sub.rate, sub.taxable_amount, sub.tax_amount))
     return result
+
+
+def _subtract_credit_note_groups(
+    groups: list[tuple[str, VatCategory, Decimal, Decimal, Decimal]],
+    credit_notes: list[SalesDocument],
+) -> list[tuple[str, VatCategory, Decimal, Decimal, Decimal]]:
+    """Subtract issued credit-note VAT buckets so partially credited invoices
+    never reclaim output VAT that was already refunded via a credit note.
+    """
+    if not credit_notes:
+        return groups
+    credited: dict[tuple[VatCategory, Decimal], tuple[Decimal, Decimal]] = {}
+    for cn in credit_notes:
+        for _, cat, rate, cn_net, cn_vat in _group_invoice_gross(cn):
+            prev_net, prev_vat = credited.get((cat, rate), (ZERO, ZERO))
+            credited[(cat, rate)] = (prev_net + cn_net, prev_vat + cn_vat)
+
+    remaining: list[tuple[str, VatCategory, Decimal, Decimal, Decimal]] = []
+    for tax_code, cat, rate, orig_net, orig_vat in groups:
+        cn_net, cn_vat = credited.get((cat, rate), (ZERO, ZERO))
+        rem_net = max(ZERO, orig_net - cn_net)
+        rem_vat = max(ZERO, orig_vat - cn_vat)
+        if rem_net + rem_vat > ZERO:
+            remaining.append((tax_code, cat, rate, rem_net, rem_vat))
+    return remaining
 
 
 async def write_off_invoice(
@@ -1272,6 +1297,11 @@ async def write_off_invoice(
             f"fakturadatoen ({document.issue_date:%d.%m.%Y})"
         )
 
+    if document.currency_code != "NOK":
+        raise InvoiceNotWritableOffError(
+            f"automatisk tapsføring støttes foreløpig bare for fakturaer i NOK "
+            f"(faktura {document.document_number} er i {document.currency_code})"
+        )
     settlement = await payment_service.settlement_of(db, company=company, document=document)
     assert settlement is not None  # noqa: S101 - issued faktura always has a settlement
     if settlement.state is PaymentState.KREDITERT:
@@ -1297,15 +1327,32 @@ async def write_off_invoice(
 
     should_reclaim_vat = reclaim_vat and registered_on(company, effective_date)
 
-    # Allocate principal_loss across the invoice's VAT groups. When the full
-    # original invoice is unpaid, use exact original net and VAT to avoid any
-    # rounding drift; when partially paid, allocate proportionally by gross.
-    groups = _group_invoice_gross(document)
+    # Allocate principal_loss across the invoice's uncredited VAT groups. When
+    # the entire uncredited principal is unpaid, use exact remaining net and VAT
+    # to avoid rounding drift; when partially paid, allocate proportionally.
+    from sqlalchemy.orm import selectinload
+
+    from myntos.domain.faktura.models import DocumentType, InvoiceStatus
+
+    issued_credit_notes = list(
+        await db.scalars(
+            select(SalesDocument)
+            .options(selectinload(SalesDocument.lines))
+            .where(
+                SalesDocument.company_id == company.id,
+                SalesDocument.credits_document_pk == document.id,
+                SalesDocument.document_type == DocumentType.KREDITNOTA,
+                SalesDocument.status == InvoiceStatus.UTSTEDT,
+            )
+        )
+    )
+    groups = _subtract_credit_note_groups(_group_invoice_gross(document), issued_credit_notes)
+    uncredited_total = sum((net + vat for _, _, _, net, vat in groups), start=ZERO)
     vat_entries: list[WriteOffVatLine] = []
     non_vat_loss = charges_loss
 
-    if principal_loss > ZERO and groups and invoice_total > ZERO:
-        exact_full_invoice = principal_loss == invoice_total
+    if principal_loss > ZERO and groups and uncredited_total > ZERO:
+        exact_full_invoice = principal_loss == uncredited_total
         allocated_gross_total = ZERO
         group_allocations: list[tuple[str, VatCategory, Decimal, Decimal, Decimal, Decimal]] = []
         for idx, (tax_code, category, rate, orig_net, orig_vat) in enumerate(groups):
@@ -1318,7 +1365,7 @@ async def write_off_invoice(
                 remaining_to_allocate = max(ZERO, principal_loss - allocated_gross_total)
                 share_gross = min(
                     remaining_to_allocate,
-                    quantize_money(principal_loss * orig_gross / invoice_total),
+                    quantize_money(principal_loss * orig_gross / uncredited_total),
                 )
             allocated_gross_total += share_gross
             group_allocations.append((tax_code, category, rate, orig_net, orig_vat, share_gross))

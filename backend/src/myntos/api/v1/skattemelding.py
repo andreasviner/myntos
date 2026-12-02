@@ -563,6 +563,7 @@ def _filing_response(
         ]
         reasons = list(answer.reasons)
     except envelope.EnvelopeError:
+        logger.exception("Stored skattemelding validation XML could not be parsed")
         avvik, veiledninger, reasons = [], [], []
     matches = None
     if current_hash is not None and filing.status == SkattemeldingStatus.VALIDERT.value:
@@ -681,6 +682,7 @@ def _current_hash_for(prepared: service.Prepared, filing: SkattemeldingFiling) -
             )
         )
     except xmlwriter.DocumentError:
+        logger.exception("Could not compute current skattemelding content hash")
         return None
 
 
@@ -693,7 +695,9 @@ def _current_hash(prepared: service.Prepared, filings: list[SkattemeldingFiling]
 
 def _require_pid(attempt: GovernmentLoginAttempt | None) -> str:
     """The 11-digit fødselsnummer of the logged-in ID-porten user, for ENK filings."""
-    pid = (attempt.pid or "").strip() if attempt is not None else ""
+    from myntos.api.v1.skatt import open_attempt_pid
+
+    pid = (open_attempt_pid(attempt) or "").strip()
     if len(pid) != 11 or not pid.isdigit():
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -1115,7 +1119,7 @@ async def validate_year(
             )
             fetched = envelope.parse_fetch(fetched_raw)
         except (skattemelding_integration.SkatteetatenError, envelope.EnvelopeError) as error:
-            logger.error(
+            logger.exception(
                 "skattemelding fetch failed for company %s (%s, status=%s, code=%s)",
                 company.id,
                 type(error).__name__,
@@ -1188,7 +1192,7 @@ async def validate_year(
                     id_porten_token=government_token,
                 )
             except skattemelding_integration.SkatteetatenError as error:
-                logger.error(
+                logger.exception(
                     "skattemelding async validation start failed for company %s "
                     "(%s, status=%s, code=%s)",
                     company.id,
@@ -1230,7 +1234,7 @@ async def validate_year(
             )
             result = envelope.parse_validation(answer.content)
         except (skattemelding_integration.SkatteetatenError, envelope.EnvelopeError) as error:
-            logger.error(
+            logger.exception(
                 "skattemelding validation failed for company %s (%s, status=%s, code=%s)",
                 company.id,
                 type(error).__name__,
@@ -1285,7 +1289,7 @@ async def validate_year(
     except (skattemelding_integration.SkatteetatenError, envelope.EnvelopeError) as error:
         # At ERROR, as every failure on the way to Skatteetaten in this file,
         # so the operator's page and mail have it (docs/operator.md).
-        logger.error(
+        logger.exception(
             "skattemelding fetch failed for company %s (%s, status=%s, code=%s)",
             company.id,
             type(error).__name__,
@@ -1352,7 +1356,7 @@ async def validate_year(
                 id_porten_token=government_token,
             )
         except skattemelding_integration.SkatteetatenError as error:
-            logger.error(
+            logger.exception(
                 "skattemelding async validation start failed for company %s "
                 "(%s, status=%s, code=%s)",
                 company.id,
@@ -1394,7 +1398,7 @@ async def validate_year(
         )
         result = envelope.parse_validation(answer.content)
     except (skattemelding_integration.SkatteetatenError, envelope.EnvelopeError) as error:
-        logger.error(
+        logger.exception(
             "skattemelding validation failed for company %s (%s, status=%s, code=%s)",
             company.id,
             type(error).__name__,
@@ -1464,7 +1468,7 @@ async def poll_validation_job(
             job_id=job.job_id, id_porten_token=government_token
         )
     except skattemelding_integration.SkatteetatenError as error:
-        logger.error(
+        logger.exception(
             "skattemelding async validation poll failed for company %s (%s, status=%s, code=%s)",
             company.id,
             type(error).__name__,
@@ -1480,6 +1484,7 @@ async def poll_validation_job(
         ) from error
 
     if remote.status == "failed":
+        logger.error("Skatteetaten async skattemelding validation job reported failed status")
         job.status = "failed"
         job.error = (remote.error or "asynkron validering feilet hos Skatteetaten")[:1000]
         await db.flush()
@@ -1489,7 +1494,7 @@ async def poll_validation_job(
         try:
             parsed = envelope.parse_validation(remote.result.content)
         except envelope.EnvelopeError as error:
-            logger.error("company %s: unreadable async validation XML", company.id)
+            logger.exception("company %s: unreadable async validation XML", company.id)
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
                 detail="Skatteetaten returnerte et uleselig valideringsresultat.",
@@ -1705,6 +1710,7 @@ async def _store_answer(
         try:
             final = envelope.parse_validation(answer.content)
         except envelope.EnvelopeError:
+            logger.exception("Skatteetaten final skattemelding feedback XML could not be parsed")
             final = None
         if final is not None and final.computed_tax is not None:
             filing.beregnet_skatt = final.computed_tax
@@ -1844,7 +1850,7 @@ async def submit_filing(
             )
     except AltinnInstanceError as error:
         safe_err = _redact_text(str(error))
-        logger.error("skattemelding instance failed for company %s: %s", company.id, safe_err)
+        logger.exception("skattemelding instance failed for company %s: %s", company.id, safe_err)
         return _failed(filing, f"opprettelse av instans: {safe_err}")
     filing.altinn_instance_id = instance.ref.path
     queued_attachments = await service.list_attachments(db, company=company, year=filing.year)
@@ -1870,7 +1876,7 @@ async def submit_filing(
             await client.submit(instance.ref, id_porten_altinn_token=altinn_token)
     except AltinnInstanceError as error:
         safe_err = _redact_text(str(error))
-        logger.error("skattemelding submission failed for company %s: %s", company.id, safe_err)
+        logger.exception("skattemelding submission failed for company %s: %s", company.id, safe_err)
         return _failed(filing, safe_err)
 
     filing.status = (

@@ -16,11 +16,38 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.core.clock import utc_now
-from myntos.domain.ki import chat_charts
+from myntos.core.i18n import Language
+from myntos.domain.ki import chat_actions, chat_charts
+from myntos.domain.ki.chat_actions import (
+    ChatActionProposal,
+    KiChatActionRecord,
+    load_actions_for_messages,
+    save_proposed_actions,
+)
 from myntos.domain.ki.errors import KiChatThreadNotFoundError
-from myntos.domain.ki.models import KiChatMessage, KiChatThread
+from myntos.domain.ki.models import KiChatMessage, KiChatScope, KiChatThread
+
+__all__ = [
+    "DEFAULT_TITLE",
+    "MAX_HISTORY_CHARS",
+    "MAX_HISTORY_TURNS",
+    "MAX_TITLE_CHARS",
+    "ThreadSummary",
+    "add_assistant_message",
+    "add_user_message",
+    "create_thread",
+    "delete_thread",
+    "get_thread",
+    "history_pairs",
+    "list_messages",
+    "list_threads",
+    "load_actions_for_messages",
+    "save_proposed_actions",
+    "title_from_question",
+]
 
 DEFAULT_TITLE = "Ny samtale"
+DEFAULT_TITLE_EN = "New conversation"
 MAX_TITLE_CHARS = 90
 #: Maximum prior user/assistant turns sent as chat history to keep prompts well
 #: inside Løynd's 32k context window alongside the full books snapshot.
@@ -48,16 +75,29 @@ def title_from_question(question: str) -> str:
 
 
 async def list_threads(
-    db: AsyncSession, *, company_id: int, limit: int = 50
+    db: AsyncSession,
+    *,
+    company_id: int,
+    limit: int = 50,
+    scope: str = KiChatScope.BOOKS.value,
+    user_id_filter: int | None = None,
 ) -> list[ThreadSummary]:
-    """List saved chat threads for ``company_id``, most recently updated first."""
+    """List saved chat threads for ``company_id`` and ``scope``, most recently updated first.
+
+    When ``scope == 'employee'``, ``user_id_filter`` MUST be set so each
+    employee sees strictly their own private conversations and never books
+    threads or another employee's threads.
+    """
+    stmt = select(KiChatThread).where(
+        KiChatThread.company_id == company_id,
+        KiChatThread.scope == scope,
+    )
+    if user_id_filter is not None:
+        stmt = stmt.where(KiChatThread.created_by_user_id == user_id_filter)
     threads = list(
         (
             await db.scalars(
-                select(KiChatThread)
-                .where(KiChatThread.company_id == company_id)
-                .order_by(KiChatThread.updated_at.desc(), KiChatThread.id.desc())
-                .limit(limit)
+                stmt.order_by(KiChatThread.updated_at.desc(), KiChatThread.id.desc()).limit(limit)
             )
         ).all()
     )
@@ -112,12 +152,16 @@ async def create_thread(
     company_id: int,
     user_id: int | None,
     title: str | None = None,
+    scope: str = KiChatScope.BOOKS.value,
+    language: Language = "nb",
 ) -> KiChatThread:
-    """Create a new empty chat thread for ``company_id``."""
+    """Create a new empty chat thread for ``company_id`` and ``scope``."""
     now = utc_now()
-    clean_title = (title or "").strip()[:160] or DEFAULT_TITLE
+    fallback_title = DEFAULT_TITLE_EN if language == "en" else DEFAULT_TITLE
+    clean_title = (title or "").strip()[:160] or fallback_title
     thread = KiChatThread(
         company_id=company_id,
+        scope=scope,
         title=clean_title,
         created_by_user_id=user_id,
         created_at=now,
@@ -128,14 +172,23 @@ async def create_thread(
     return thread
 
 
-async def get_thread(db: AsyncSession, *, company_id: int, thread_id: int) -> KiChatThread:
-    """Return one thread belonging to ``company_id``, or raise 404."""
-    thread: KiChatThread | None = await db.scalar(
-        select(KiChatThread).where(
-            KiChatThread.id == thread_id,
-            KiChatThread.company_id == company_id,
-        )
+async def get_thread(
+    db: AsyncSession,
+    *,
+    company_id: int,
+    thread_id: int,
+    scope: str = KiChatScope.BOOKS.value,
+    user_id_filter: int | None = None,
+) -> KiChatThread:
+    """Return one thread belonging to ``company_id`` and ``scope``, or raise 404."""
+    stmt = select(KiChatThread).where(
+        KiChatThread.id == thread_id,
+        KiChatThread.company_id == company_id,
+        KiChatThread.scope == scope,
     )
+    if user_id_filter is not None:
+        stmt = stmt.where(KiChatThread.created_by_user_id == user_id_filter)
+    thread: KiChatThread | None = await db.scalar(stmt)
     if thread is None:
         raise KiChatThreadNotFoundError("finner ikke KI-samtalen")
     return thread
@@ -156,9 +209,28 @@ async def list_messages(
     return list(rows)
 
 
-async def delete_thread(db: AsyncSession, *, company_id: int, thread_id: int) -> None:
-    """Delete a chat thread and its messages, scoped to ``company_id``."""
-    thread = await get_thread(db, company_id=company_id, thread_id=thread_id)
+async def delete_thread(
+    db: AsyncSession,
+    *,
+    company_id: int,
+    thread_id: int,
+    scope: str = KiChatScope.BOOKS.value,
+    user_id_filter: int | None = None,
+) -> None:
+    """Delete a chat thread, its messages, and any action proposals, scoped to ``company_id``."""
+    thread = await get_thread(
+        db,
+        company_id=company_id,
+        thread_id=thread_id,
+        scope=scope,
+        user_id_filter=user_id_filter,
+    )
+    await db.execute(
+        delete(KiChatActionRecord).where(
+            KiChatActionRecord.thread_id == thread.id,
+            KiChatActionRecord.company_id == company_id,
+        )
+    )
     await db.execute(
         delete(KiChatMessage).where(
             KiChatMessage.thread_id == thread.id,
@@ -239,16 +311,30 @@ async def add_assistant_message(
     return msg
 
 
-def history_pairs(messages: Sequence[KiChatMessage]) -> list[tuple[str, str]]:
+def history_pairs(
+    messages: Sequence[KiChatMessage],
+    *,
+    actions_by_message: dict[int, list[ChatActionProposal]] | None = None,
+) -> list[tuple[str, str]]:
     """Build bounded ``(asked, answered)`` turn pairs for ``loynd`` from prior messages."""
     all_turns: list[tuple[str, str]] = []
     pending_user: str | None = None
+    action_map = actions_by_message or {}
     for msg in messages:
         text = msg.content.strip()
         if msg.role == "assistant" and msg.charts:
             chart_note = chat_charts.history_summary(msg.charts)
             if chart_note:
                 text = f"{text}\n\n{chart_note}" if text else chart_note
+        if msg.role == "assistant" and msg.id in action_map:
+            action_notes = [
+                f"[Handlingsforslag ({act.action_type.value}): {act.title} — "
+                f"{'utført' if act.executed else 'venter på bekreftelse'}]"
+                for act in action_map[msg.id]
+            ]
+            if action_notes:
+                joined = "\n".join(action_notes)
+                text = f"{text}\n\n{joined}" if text else joined
         if not text:
             continue
         if len(text) > 2500:
@@ -269,3 +355,11 @@ def history_pairs(messages: Sequence[KiChatMessage]) -> list[tuple[str, str]]:
         total_chars += turn_len
     selected.reverse()
     return selected
+
+
+def preview_for_actions(proposals: Sequence[chat_actions.ChatActionProposal]) -> str:
+    """Sidebar preview fallback when an assistant turn answered purely with an action card."""
+    for item in proposals:
+        if item.title:
+            return f"Forslag: {item.title}"
+    return "Handlingsforslag"

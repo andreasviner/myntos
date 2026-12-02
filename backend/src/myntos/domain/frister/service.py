@@ -7,11 +7,14 @@ stale the moment one of them changes.
 
 **The window** is today and the 365 days after it, so a company sees each
 yearly duty once, and the whole of the next MVA year. Behind it, only what is
-known to be missed, for at most a year: an MVA term the books cover with
-nothing filed for it, or an årsregnskap Brønnøysund had not received when it
-was asked after the deadline. A deadline that passed with the answer unknown
-is left out rather than shown as missed; «Over fristen» on something filed
-from another program is how a list like this stops being read.
+known to be missed, for at most a year: an MVA term inside the company's VAT
+registration window and books that has reportable VAT activity (or an unsubmitted
+validation attempt) with nothing filed for it, or an årsregnskap Brønnøysund
+had not received when it was asked after the deadline. A deadline that passed
+with the answer unknown — including an empty 0 kr MVA term with nothing booked
+or attempted, or a term before the company was VAT-registered — is left out
+rather than shown as missed; «Over fristen» on something filed from another
+program or before registration is how a list like this stops being read.
 
 **Skatteetaten Frister API (opt-in per request).** When requested with
 ``hent_fra_skatteetaten=True`` and the company holds an approved Altinn 3
@@ -30,6 +33,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -42,14 +46,30 @@ from myntos.core.config import Settings, get_settings
 from myntos.domain.altinn import service as systemuser_service
 from myntos.domain.frister import rules
 from myntos.domain.frister.rules import Kind, Recipient, YearlyDeadline
-from myntos.domain.ledger.models import Company, CompanyRegisterSnapshot, FinancialYear
-from myntos.domain.ledger.vatstatus import registered_on
+from myntos.domain.ledger import vatstatus
+from myntos.domain.ledger.models import (
+    Account,
+    Company,
+    CompanyRegisterSnapshot,
+    FinancialYear,
+    Journal,
+    TaxCode,
+    Transaction,
+    TransactionLine,
+)
 from myntos.domain.lonn.models import Employee, Employment, PayrollRun, PayrollRunStatus
+from myntos.domain.mva import melding as melding_module
 from myntos.domain.mva import naering as naering_module
 from myntos.domain.mva import service as mva_service
 from myntos.domain.mva.codes import Meldingskategori
-from myntos.domain.mva.models import FilingStatus, MvaFiling, MvaSecondNaering
-from myntos.domain.mva.periods import PeriodType, UnknownPeriodError, parse_period_type
+from myntos.domain.mva.melding import TaxedLine
+from myntos.domain.mva.models import (
+    FilingStatus,
+    MvaFiling,
+    MvaSecondNaering,
+    MvaSecondNaeringAccount,
+)
+from myntos.domain.mva.periods import PeriodType, Termin, UnknownPeriodError, parse_period_type
 from myntos.integrations.altinn import systemregister
 from myntos.integrations.skatteetaten import frister as ske_frister
 from myntos.integrations.skatteetaten.frister import SkatteetatenFrist
@@ -437,15 +457,16 @@ async def for_company(
     )
 
 
-def _naeringer_without_accounts(
-    company: Company, second_row: MvaSecondNaering | None
-) -> naering_module.Naeringer:
-    """Build a company's MVA melding setup without loading its account list.
+_ZERO = Decimal("0.00")
+_ReportableLine = tuple[date, str, TaxedLine]
 
-    Deadlines depend only on each melding's category, term length and
-    ``valid_from``; skipping ``mva_second_naering_account`` avoids an extra
-    query when computing deadlines across many client companies.
-    """
+
+def _naeringer_from_loaded(
+    company: Company,
+    second_row: MvaSecondNaering | None,
+    second_accounts: frozenset[str] = frozenset(),
+) -> naering_module.Naeringer:
+    """Build a company's MVA melding setup from pre-fetched rows."""
     main = naering_module.Naering(
         category=naering_module.main_category(company),
         period_type=naering_module.main_period_type(company),
@@ -465,14 +486,22 @@ def _naeringer_without_accounts(
             is_main=False,
             valid_from=second_row.valid_from,
         ),
+        second_accounts=second_accounts,
     )
 
 
-def _closing_from_filings(
+def _filings_from_loaded(
     filings: Sequence[MvaFiling],
     naering: naering_module.Naering,
     setup: naering_module.Naeringer,
-) -> dict[tuple[int, int], MvaFiling]:
+) -> tuple[dict[tuple[int, int], MvaFiling], set[tuple[int, int]]]:
+    """Return ``(closing_by_term, standing_terms)`` for one melding setup.
+
+    ``closing_by_term`` holds terms closed by a Myntos submission or an
+    ``annet_program`` declaration. ``standing_terms`` holds every term with any
+    non-withdrawn filing record (including ``validert``, ``avvist``, ``feilet``),
+    so an unsubmitted validation attempt on a 0 kr return still stays visible.
+    """
     matching = [
         f
         for f in filings
@@ -480,13 +509,54 @@ def _closing_from_filings(
         and (not setup.is_split or f.category == naering.category.value)
     ]
     closing: dict[tuple[int, int], MvaFiling] = {}
+    standing_terms: set[tuple[int, int]] = set()
     for key in {(f.year, f.period_index) for f in matching}:
         mine = mva_service.standing([f for f in matching if (f.year, f.period_index) == key])
+        if not mine:
+            continue
+        standing_terms.add(key)
         found = next((f for f in mine if FilingStatus(f.status).is_filed), None)
         found = found or mva_service.standing_elsewhere(mine)
         if found is not None:
             closing[key] = found
-    return closing
+    return closing, standing_terms
+
+
+def _term_has_vat_activity(
+    company: Company,
+    termin: Termin,
+    naering: naering_module.Naering,
+    setup: naering_module.Naeringer,
+    company_lines: Sequence[_ReportableLine],
+) -> bool:
+    """Whether ``termin`` carries any reportable VAT lines in the ledger.
+
+    Uses the exact aggregation rules of :func:`myntos.domain.mva.melding.build`
+    so reversed vouchers that net to zero count as empty (0 kr), while exempt
+    turnover (codes 5/6/52) or reverse-charge lines that net to 0 kr still count
+    as reportable activity. An unbuildable VAT code also returns ``True`` so a
+    broken posting is never hidden.
+    """
+    if not company_lines:
+        return False
+    lines = [
+        taxed
+        for posting_date, account_number, taxed in company_lines
+        if termin.contains(posting_date)
+        and (not setup.is_split or setup.of_line(posting_date, account_number) is naering.category)
+    ]
+    if not lines:
+        return False
+    try:
+        melding = melding_module.build(
+            lines,
+            termin=termin,
+            category=naering.category,
+            orgnr=company.orgnr,
+        )
+    except melding_module.MeldingError:
+        return True
+    return bool(melding.lines)
 
 
 async def for_companies(
@@ -533,21 +603,134 @@ async def for_companies(
         company.id
         for company in companies
         if company.vat_registered
+        or company.vat_registered_until is not None
         or naering_module.main_category(company) is Meldingskategori.OMVENDT_AVGIFTSPLIKT
     ]
     second_by_company: dict[int, MvaSecondNaering] = {}
+    second_accounts_by_company: dict[int, set[str]] = {}
     mva_filings_by_company: dict[int, list[MvaFiling]] = {}
+    setup_by_company: dict[int, naering_module.Naeringer] = {}
+    reportable_lines_by_company: dict[int, list[_ReportableLine]] = {}
     if vat_ids:
         for row in await db.scalars(
             select(MvaSecondNaering).where(MvaSecondNaering.company_id.in_(vat_ids))
         ):
             second_by_company[row.company_id] = row
+        if second_by_company:
+            for cid, acc_no in (
+                await db.execute(
+                    select(MvaSecondNaeringAccount.company_id, Account.account_number)
+                    .join(Account, Account.id == MvaSecondNaeringAccount.account_id)
+                    .where(MvaSecondNaeringAccount.company_id.in_(list(second_by_company.keys())))
+                )
+            ).all():
+                second_accounts_by_company.setdefault(int(cid), set()).add(str(acc_no))
         for filing in await db.scalars(
             select(MvaFiling)
             .where(MvaFiling.company_id.in_(vat_ids), MvaFiling.year.in_(years))
             .order_by(MvaFiling.id.desc())
         ):
             mva_filings_by_company.setdefault(filing.company_id, []).append(filing)
+
+        # Only fetch reportable VAT lines for companies that actually have a past
+        # unfiled term (or a Brreg-inferred pre-registration term) to inspect,
+        # bounded to the narrowest date span needed, in one batch SQL query.
+        companies_needing_lines: set[int] = set()
+        min_line_date: date | None = None
+        max_line_date: date | None = None
+        for cid in vat_ids:
+            comp = by_id[cid]
+            setup = _naeringer_from_loaded(
+                comp,
+                second_by_company.get(cid),
+                frozenset(second_accounts_by_company.get(cid, ())),
+            )
+            setup_by_company[cid] = setup
+            snap = snapshots.get(cid)
+            snap_unit = snap.unit if snap is not None and isinstance(snap.unit, dict) else None
+            books_start = books_starts.get(cid)
+            filings = mva_filings_by_company.get(cid, ())
+            for naering in setup.all:
+                closing, standing_terms = _filings_from_loaded(filings, naering, setup)
+                is_omvendt = naering.category is Meldingskategori.OMVENDT_AVGIFTSPLIKT
+                for year in years:
+                    for termin in naering.terminer(year):
+                        if not is_omvendt and not vatstatus.was_registered_during(
+                            comp, termin.start, termin.end
+                        ):
+                            continue
+                        if comp.wound_up_on is not None and termin.start > comp.wound_up_on:
+                            continue
+                        deadline = termin.deadline(naering.category)
+                        if not (today - WINDOW <= deadline <= today + WINDOW):
+                            continue
+                        key = (year, termin.index)
+                        if key in closing or key in standing_terms:
+                            continue
+                        inferred_reg = is_omvendt or vatstatus.was_registered_during(
+                            comp, termin.start, termin.end, register_unit=snap_unit
+                        )
+                        in_books = books_start is not None and termin.start >= books_start
+                        needs_check = (not inferred_reg) or (deadline < today and in_books)
+                        if needs_check:
+                            companies_needing_lines.add(cid)
+                            if min_line_date is None or termin.start < min_line_date:
+                                min_line_date = termin.start
+                            if max_line_date is None or termin.end > max_line_date:
+                                max_line_date = termin.end
+
+        if companies_needing_lines and min_line_date is not None and max_line_date is not None:
+            line_rows = (
+                await db.execute(
+                    select(
+                        Journal.company_id,
+                        Transaction.gl_posting_date,
+                        Account.account_number,
+                        TaxCode.standard_tax_code,
+                        TransactionLine.tax_rate,
+                        TransactionLine.debit,
+                        TransactionLine.tax_base,
+                        TransactionLine.debit_tax_amount,
+                        TransactionLine.credit_tax_amount,
+                        TransactionLine.vat_specification,
+                    )
+                    .join(Transaction, Transaction.id == TransactionLine.transaction_pk)
+                    .join(Journal, Journal.id == Transaction.journal_id)
+                    .join(TaxCode, TaxCode.id == TransactionLine.tax_code_id)
+                    .join(Account, Account.id == TransactionLine.account_id)
+                    .where(
+                        Journal.company_id.in_(list(companies_needing_lines)),
+                        Transaction.posted_at.is_not(None),
+                        TaxCode.is_reportable.is_(True),
+                        Transaction.gl_posting_date >= min_line_date,
+                        Transaction.gl_posting_date <= max_line_date,
+                    )
+                )
+            ).all()
+            for (
+                cid,
+                posting_date,
+                account_number,
+                code,
+                rate,
+                debit,
+                base,
+                debit_tax,
+                credit_tax,
+                spesifikasjon,
+            ) in line_rows:
+                taxed = TaxedLine(
+                    code=str(code),
+                    rate=rate if isinstance(rate, Decimal) else _ZERO,
+                    is_debit=isinstance(debit, Decimal) and debit > _ZERO,
+                    base=base if isinstance(base, Decimal) else _ZERO,
+                    debit_tax=debit_tax if isinstance(debit_tax, Decimal) else _ZERO,
+                    credit_tax=credit_tax if isinstance(credit_tax, Decimal) else _ZERO,
+                    spesifikasjon=spesifikasjon if isinstance(spesifikasjon, str) else None,
+                )
+                reportable_lines_by_company.setdefault(int(cid), []).append(
+                    (posting_date, str(account_number), taxed)
+                )
 
     yearly_ids = [
         company.id for company in companies if rules.covers_yearly(company.organisation_form)
@@ -657,18 +840,16 @@ async def for_companies(
     for company in companies:
         snapshot = snapshots.get(company.id)
         found: list[Frist] = []
-        if (
-            company.vat_registered
-            or naering_module.main_category(company) is Meldingskategori.OMVENDT_AVGIFTSPLIKT
-        ):
-            setup = _naeringer_without_accounts(company, second_by_company.get(company.id))
+        if company.id in setup_by_company:
             found.extend(
                 _mva_from_loaded(
                     company,
                     today,
                     books_starts.get(company.id),
-                    setup,
+                    snapshot,
+                    setup_by_company[company.id],
                     mva_filings_by_company.get(company.id, ()),
+                    reportable_lines_by_company.get(company.id, ()),
                     years,
                 )
             )
@@ -775,25 +956,51 @@ def _mva_from_loaded(
     company: Company,
     today: date,
     books_start: date | None,
+    snapshot: CompanyRegisterSnapshot | None,
     setup: naering_module.Naeringer,
     filings: Sequence[MvaFiling],
+    company_lines: Sequence[_ReportableLine],
     years: Sequence[int],
 ) -> list[Frist]:
     found: list[Frist] = []
+    snapshot_unit = (
+        snapshot.unit if snapshot is not None and isinstance(snapshot.unit, dict) else None
+    )
     for naering in setup.all:
-        closing = _closing_from_filings(filings, naering, setup)
+        closing, standing_terms = _filings_from_loaded(filings, naering, setup)
         for year in years:
             for termin in naering.terminer(year):
-                # Registered by the term's last day: the term registration
-                # starts in is the first melding, with the days before it in.
-                # ``omvendtAvgiftsplikt`` applies to companies NOT registered in
-                # Merverdiavgiftsregisteret, so it skips the registration gate.
+                # Active for at least one day of the term: the term registration
+                # starts in is the first melding, and a mid-term deregistration
+                # still owes its closing melding. ``omvendtAvgiftsplikt`` applies
+                # to companies NOT registered in Merverdiavgiftsregisteret, so it
+                # skips the registration gate.
                 is_omvendt = naering.category is Meldingskategori.OMVENDT_AVGIFTSPLIKT
-                if not is_omvendt and not registered_on(company, termin.end):
+                if not is_omvendt and not vatstatus.was_registered_during(
+                    company, termin.start, termin.end
+                ):
                     continue
                 if company.wound_up_on is not None and termin.start > company.wound_up_on:
                     continue
-                filing = closing.get((year, termin.index))
+                key = (year, termin.index)
+                filing = closing.get(key)
+                has_standing = key in standing_terms
+                deadline = termin.deadline(naering.category)
+                # When ``vat_registered_from`` was never typed in, Brønnøysund's
+                # snapshot still knows when the company entered the VAT register
+                # (or was founded). Drop pre-registration terms unless the books
+                # actually carry a filing or reportable VAT for that term (e.g.
+                # retroactive registration approved after the term ended).
+                inferred_registered = is_omvendt or vatstatus.was_registered_during(
+                    company, termin.start, termin.end, register_unit=snapshot_unit
+                )
+                has_activity: bool | None = None
+                if not inferred_registered and filing is None and not has_standing:
+                    has_activity = _term_has_vat_activity(
+                        company, termin, naering, setup, company_lines
+                    )
+                    if not has_activity:
+                        continue
                 # Only a term wholly inside the books can be called missing: one
                 # before them was the old program's, and nothing in Myntos says
                 # whether it went.
@@ -801,13 +1008,25 @@ def _mva_from_loaded(
                 note = None
                 if filing is not None:
                     done: bool | None = True
-                    done_by = (
+                    done_by: str | None = (
                         DoneBy.MYNTOS
                         if FilingStatus(filing.status).is_filed
                         else DoneBy.ANNET_PROGRAM
                     )
                 elif in_books:
-                    done, done_by = False, None
+                    if deadline < today and not has_standing:
+                        if has_activity is None:
+                            has_activity = _term_has_vat_activity(
+                                company, termin, naering, setup, company_lines
+                            )
+                        # Past deadline with nothing filed, no check/submission
+                        # attempt, and zero reportable VAT in the books (0 kr).
+                        # Leave ``done`` unknown so pre-registration,
+                        # pre-migration, or empty 0 kr terms do not fill up
+                        # «Frister» and «Neste frister» with false overdue rows.
+                        done, done_by = (False, None) if has_activity else (None, None)
+                    else:
+                        done, done_by = False, None
                 else:
                     done, done_by = None, None
                     note = (
@@ -819,7 +1038,7 @@ def _mva_from_loaded(
                     label += f", {naering.label.lower()}"
                 frist = Frist(
                     kind=Kind.MVA_MELDING,
-                    deadline=termin.deadline(naering.category),
+                    deadline=deadline,
                     label=label,
                     year=year,
                     recipient=Recipient.SKATTEETATEN,

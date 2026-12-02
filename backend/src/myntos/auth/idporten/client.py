@@ -45,6 +45,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import logging
 import secrets
 import uuid
 from dataclasses import dataclass
@@ -64,7 +65,10 @@ from myntos.auth.signing_keys import (
 from myntos.core.clock import utc_now
 from myntos.core.config import Settings, get_settings
 
+logger = logging.getLogger(__name__)
+
 _METADATA_TTL = timedelta(hours=1)
+_JWKS_TTL = timedelta(hours=1)
 _HTTP_TIMEOUT = httpx.Timeout(10.0)
 
 # The client assertion's lifetime. ID-porten is less strict than Maskinporten
@@ -176,6 +180,7 @@ class IdPortenClient:
         self._metadata: dict[str, Any] | None = None
         self._metadata_fetched_at = utc_now() - _METADATA_TTL
         self._jwks: dict[str, Any] | None = None
+        self._jwks_fetched_at = utc_now() - _JWKS_TTL
 
     @property
     def scope(self) -> str:
@@ -202,6 +207,7 @@ class IdPortenClient:
         nonce: str,
         code_challenge: str,
         login_hint: str | None = None,
+        ui_locales: str = "nb",
     ) -> str:
         """The URL to send the browser to.
 
@@ -227,10 +233,10 @@ class IdPortenClient:
             # The level of assurance this login must reach. Checked again on the
             # way back — asking is not the same as getting.
             "acr_values": self._acr_values,
-            # Norwegian first. ID-porten's own default follows the browser, and
-            # a person filing a Norwegian tax return should not land on an
-            # English consent screen because of a stray Accept-Language.
-            "ui_locales": "nb",
+            # Norwegian by default; switches to "en" when the user explicitly chose
+            # English in Myntos so a stray browser Accept-Language never overrides
+            # Norwegian tax filers while English users get an English consent screen.
+            "ui_locales": "en" if ui_locales == "en" else "nb",
         }
         if login_hint is not None:
             query["login_hint"] = login_hint
@@ -256,24 +262,35 @@ class IdPortenClient:
                     headers={"Accept": "application/json"},
                 )
             except httpx.HTTPError as error:
+                logger.error(
+                    "ID-porten token exchange failed: %s", type(error).__name__, exc_info=error
+                )
                 raise IdPortenError("could not reach ID-porten") from error
 
         if response.status_code != httpx.codes.OK:
+            logger.error("ID-porten token exchange answered HTTP %d", response.status_code)
             raise IdPortenError(
                 f"ID-porten rejected the authorization code ({response.status_code})"
                 + _token_error(response)
             )
 
         try:
-            payload: dict[str, Any] = response.json()
+            payload: Any = response.json()
         except ValueError as error:
+            logger.error("ID-porten token response was not valid JSON", exc_info=error)
             raise IdPortenError("ID-porten's token response was not JSON") from error
+
+        if not isinstance(payload, dict):
+            logger.error("ID-porten token response was not a JSON object")
+            raise IdPortenError("ID-porten's token response was not a JSON object")
 
         access_token = payload.get("access_token")
         id_token = payload.get("id_token")
         if not isinstance(access_token, str) or not access_token:
+            logger.error("ID-porten token response carried no access_token")
             raise IdPortenError("ID-porten's token response carried no access_token")
         if not isinstance(id_token, str):
+            logger.error("ID-porten token response carried no id_token")
             raise IdPortenError("ID-porten's token response carried no id_token")
 
         claims = await self._verify_id_token(id_token, nonce=nonce)
@@ -370,43 +387,65 @@ class IdPortenClient:
             try:
                 response = await http.get(self._well_known_url)
             except httpx.HTTPError as error:
+                logger.error(
+                    "ID-porten discovery fetch failed: %s", type(error).__name__, exc_info=error
+                )
                 raise IdPortenError("could not read ID-porten's discovery document") from error
         if response.status_code != httpx.codes.OK:
+            logger.error("ID-porten discovery answered HTTP %d", response.status_code)
             raise IdPortenError(
                 f"could not read ID-porten's discovery document ({response.status_code})"
             )
         try:
-            metadata: dict[str, Any] = response.json()
+            metadata: Any = response.json()
         except ValueError as error:
+            logger.error("ID-porten discovery document was not valid JSON", exc_info=error)
             raise IdPortenError("ID-porten's discovery document was not JSON") from error
+        if not isinstance(metadata, dict):
+            logger.error("ID-porten discovery document was not a JSON object")
+            raise IdPortenError("ID-porten's discovery document was not a JSON object")
         for required in ("authorization_endpoint", "token_endpoint", "jwks_uri", "issuer"):
             if not isinstance(metadata.get(required), str):
+                logger.error("ID-porten discovery document missing required field %s", required)
                 raise IdPortenError(f"discovery document is missing '{required}'")
         self._metadata = metadata
         self._metadata_fetched_at = utc_now()
         return metadata
 
     async def _get_jwks(self, *, refresh: bool = False) -> dict[str, Any]:
-        if self._jwks is not None and not refresh:
+        if self._jwks is not None and not refresh and utc_now() - self._jwks_fetched_at < _JWKS_TTL:
             return self._jwks
         metadata = await self._get_metadata()
         async with _client() as http:
             try:
                 response = await http.get(str(metadata["jwks_uri"]))
             except httpx.HTTPError as error:
+                logger.error(
+                    "ID-porten JWKS fetch failed: %s", type(error).__name__, exc_info=error
+                )
                 raise IdPortenError("could not read ID-porten's key set") from error
         if response.status_code != httpx.codes.OK:
+            logger.error("ID-porten JWKS answered HTTP %d", response.status_code)
             raise IdPortenError(f"could not read ID-porten's key set ({response.status_code})")
         try:
-            jwks: dict[str, Any] = response.json()
+            jwks: Any = response.json()
         except ValueError as error:
+            logger.error("ID-porten JWKS was not valid JSON", exc_info=error)
             raise IdPortenError("ID-porten's key set was not JSON") from error
+        if not isinstance(jwks, dict):
+            logger.error("ID-porten JWKS was not a JSON object")
+            raise IdPortenError("ID-porten's key set was not a JSON object")
         self._jwks = jwks
+        self._jwks_fetched_at = utc_now()
         return jwks
 
     @staticmethod
     def _find_key(jwks: dict[str, Any], key_id: str) -> jwt.PyJWK | None:
-        for key in jwt.PyJWKSet.from_dict(jwks).keys:
+        try:
+            key_set = jwt.PyJWKSet.from_dict(jwks)
+        except (jwt.PyJWKSetError, ValueError, TypeError) as error:
+            raise IdPortenError("ID-porten's key set is malformed") from error
+        for key in key_set.keys:
             if key.key_id == key_id:
                 return key
         return None

@@ -69,6 +69,9 @@ def _invite(client: TestClient, company_id: int, email: str, role: str) -> dict[
 
 
 def _accept(client: TestClient, invite_url: str) -> Any:
+    from tests.conftest import verify_latest_email
+
+    verify_latest_email(client)
     token = invite_url.split("token=", maxsplit=1)[1]
     return write(client, "POST", "/api/v1/auth/invitations/accept", json={"token": token})
 
@@ -81,7 +84,7 @@ def test_two_accounts_share_one_set_of_books(client: TestClient) -> None:
     _owner, company = _books(client)
 
     invitation = _invite(client, company["id"], "ola@example.no", "member")
-    assert invitation["invite_url"].startswith("https://app.example/invitasjon/?token=")
+    assert invitation["invite_url"].startswith("https://app.example/invitasjon/#token=")
 
     colleague = _client_for(client)
     register(colleague, "ola@example.no", full_name="Ola Nordmann")

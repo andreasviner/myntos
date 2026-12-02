@@ -61,8 +61,12 @@ class KontoplanResponse(BaseModel):
 
 
 class CreateAccountRequest(BaseModel):
-    number: str = Field(min_length=4, max_length=4)
-    description: str = Field(min_length=1, max_length=255)
+    # Bounds keep payload sizes sane while letting kontoplan.validate_number and
+    # create_account refuse short, long or blank values with a domain 422
+    # (invalid_account_number) instead of a Pydantic RequestValidationError,
+    # which logs at ERROR to /drift/ and answers in English.
+    number: str = Field(max_length=32)
+    description: str = Field(max_length=255)
     # Follows from the number when left out; see kontoplan.default_type.
     account_type: AccountType | None = None
     # Both or neither. Left out, each open year gets the default by number.
@@ -71,15 +75,17 @@ class CreateAccountRequest(BaseModel):
 
 
 class UpdateAccountRequest(BaseModel):
-    description: str | None = Field(default=None, min_length=1, max_length=255)
+    # Blank names are refused by kontoplan.update_account with 422 invalid_account_number.
+    description: str | None = Field(default=None, max_length=255)
     is_active: bool | None = None
     is_bank_account: bool | None = None
 
 
 class GroupingRequest(BaseModel):
     year: int = Field(ge=2000, le=2100)
-    grouping_category: str = Field(min_length=1, max_length=64)
-    grouping_code: str = Field(min_length=1, max_length=64)
+    # Empty strings are refused by kontoplan.check_grouping with 422 invalid_grouping.
+    grouping_category: str = Field(max_length=64)
+    grouping_code: str = Field(max_length=64)
 
 
 class DefaultGroupingResponse(BaseModel):
@@ -121,7 +127,12 @@ async def _response(db: DbSession, context: CurrentCompany, year: int) -> Kontop
 
 @router.get("/companies/{company_id}/kontoplan", openapi_extra=KEY_READ)
 async def get_kontoplan(
-    context: CurrentCompany, db: DbSession, aar: int | None = Query(default=None)
+    context: CurrentCompany,
+    db: DbSession,
+    aar: int | None = Query(default=None),
+    active_only: bool = Query(default=False),
+    klasse: int | None = Query(default=None, ge=1, le=8),
+    sok: str | None = Query(default=None, max_length=100),
 ) -> KontoplanResponse:
     """The company's chart of accounts (kontoplan), with each account's grouping for one year.
 
@@ -129,8 +140,12 @@ async def get_kontoplan(
     number from the Norwegian standard chart NS 4102. The first digit is the
     class: 1 assets (eiendeler), 2 equity and liabilities (egenkapital, gjeld),
     3 income (inntekter), 4 to 7 costs (kostnader), 8 financial items, tax and
-    the result. The list holds every account the company has, deactivated
-    ones included, ordered by number.
+    the result. By default the list holds every account the company has,
+    deactivated ones included, ordered by number.
+
+    Optional query filters: ``active_only=true`` (hide deactivated accounts),
+    ``klasse`` (1-8, restrict to one NS 4102 account class), and ``sok``
+    (case-insensitive search across account number and description).
 
     Per account: ``number`` (never changes once created), ``description``
     (the name, which may be changed), ``account_type``, ``is_active`` (a
@@ -162,14 +177,35 @@ async def get_kontoplan(
     ``period_outside_books``. Needs ``ledger:read``, which every role has.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
-    return await _response(db, context, aar or utc_now().year)
+    response = await _response(db, context, aar or utc_now().year)
+    accounts = response.accounts
+    if active_only:
+        accounts = [acc for acc in accounts if acc.is_active]
+    if klasse is not None:
+        prefix = str(klasse)
+        accounts = [acc for acc in accounts if acc.number.startswith(prefix)]
+    if sok is not None and sok.strip():
+        needle = sok.strip().lower()
+        accounts = [
+            acc
+            for acc in accounts
+            if needle in acc.number.lower() or needle in acc.description.lower()
+        ]
+    response.accounts = accounts
+    return response
 
 
 @router.get("/companies/{company_id}/kontoplan/forslag", openapi_extra=KEY_READ)
 async def suggest(
-    context: CurrentCompany, nummer: str = Query(min_length=4, max_length=4), aar: int | None = None
+    context: CurrentCompany, nummer: str = Query(max_length=32), aar: int | None = None
 ) -> DefaultGroupingResponse:
-    """What a new account with this number would be, before it is created."""
+    """Suggest default NS 4102 account type and SAF-T grouping for a four-digit account number.
+
+    Preview endpoint used before ``POST /api/v1/companies/{company_id}/kontoplan``:
+    pass ``nummer`` (4 digits, e.g. ``6940``) and optional ``aar`` to receive the
+    default ``account_type``, ``grouping_category``, and ``grouping_code``.
+    Refusals: 422 ``invalid_account_number``. Needs ``ledger:read``.
+    """
     require_permission(context.membership.role, Permission.LEDGER_READ)
     number = kontoplan.validate_number(nummer)
     category, code = kontoplan.default_grouping(number, aar or utc_now().year)

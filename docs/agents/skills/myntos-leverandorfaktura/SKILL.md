@@ -1,9 +1,9 @@
 ---
 name: myntos-leverandorfaktura
-description: Register unpaid supplier invoices (leverandørfaktura), supplier credit notes (leverandørkreditnota), and supplier prepayments (forskuddsbetaling til leverandør on 1480/1570) in Myntos, apply prepayments against 2400 supplier invoices, attach bilag files, track open and overdue payables, record full or partial payments, and reverse invoices or prepayments. Use when the person wants to book an unpaid bill from a supplier, record an advance payment to a supplier, apply a prepayment to a supplier bill, check what the company owes suppliers or what is overdue, register a payment, or reverse a supplier bill or prepayment.
+description: Register unpaid supplier invoices (leverandørfaktura) and supplier credit notes (leverandørkreditnota) in NOK or foreign currencies (EUR, USD, GBP, SEK, DKK, etc.) with Norges Bank FX lookup and realized FX gain/loss (8060/8160), run year-end unrealized FX revaluation (valutavurdering, regnskapsloven § 5-9) across open 1500/2400 balances, manage supplier prepayments (1480/1570), attach bilag files, track open and overdue payables, record full or partial payments, and reverse invoices or prepayments. Use when the person wants to book an unpaid bill from a Norwegian or foreign supplier, check an FX rate, record an advance payment, settle a foreign bill in NOK, run year-end FX revaluation, check what the company owes or what is overdue, or reverse a supplier bill or prepayment.
 ---
 
-# Leverandørfaktura: supplier invoices and accounts payable
+# Leverandørfaktura: supplier invoices, foreign currency, and accounts payable
 
 An unpaid supplier invoice (leverandørfaktura) is booked onto account `2400`
 (Leverandørgjeld) in journal `KJOP` on its invoice date (`invoice_date`). Cost
@@ -12,26 +12,43 @@ while the bank account (`1920`/`1900`) stays untouched until money actually
 leaves the account. A supplier credit note (`is_credit_note: true`) flips the
 entry cleanly: debit `2400`, credit cost account(s) and `2710`.
 
-**Payment state is never stored.** Paid amount (`paid_amount`), remaining
-balance (`outstanding`), `overdue`, and `payment_state` (`ubetalt`,
-`delvis_betalt`, `betalt`, `forfalt`, `reversert`) are always derived from
-posted `2400` lines naming the supplier invoice and from whether the purchase
-voucher has been reversed. Reversing a payment voucher in the cash-flow
-register automatically reopens the supplier invoice.
+**Foreign currencies (ISO 4217).** Supplier invoices may be registered in `NOK`
+or a foreign currency (`EUR`, `USD`, `GBP`, `SEK`, `DKK`, `CHF`, `CAD`, `AUD`,
+`JPY`, `PLN`, `ISK`, and other Norges Bank currencies). Foreign amounts are
+converted to NOK at Norges Bank's published midkurs on `invoice_date` (or an
+explicit `exchange_rate` up to 6 decimals), booked in NOK with SAF-T foreign
+currency metadata (`currency_code`, `currency_amount`, `exchange_rate`) on
+`2400` and cost lines. On payment, any difference between carrying NOK and the
+actual NOK bank settlement (`nok_paid_amount`) is booked VAT-free to `8060`
+(Valutagevinst, credit) or `8160` (Valutatap, debit), zeroing `2400` cleanly on
+final settlement. At year-end, open foreign-currency customer receivables
+(`1500`) and supplier payables (`2400`) can be revalued at Norges Bank closing
+rates under regnskapsloven § 5-9 (`valutavurdering`).
+
+**Payment state is never stored.** Paid amount (`paid_amount`, `paid_nok`),
+remaining balance (`outstanding`, `outstanding_nok`), `overdue`, and
+`payment_state` (`ubetalt`, `delvis_betalt`, `betalt`, `forfalt`, `reversert`)
+are always derived from posted `2400` lines naming the supplier invoice and
+from whether the purchase voucher has been reversed. Reversing a payment
+voucher in the cash-flow register automatically reopens the supplier invoice.
+Headline open totals (`unpaid_total`, `overdue_total`) are always summed in NOK.
 
 **Posted vouchers are immutable** (bokføringsloven). Show the person every
-detail before registering an invoice, recording a payment, or reversing one.
+detail before registering an invoice, recording a payment, posting a
+revaluation, or reversing a voucher.
 
 All paths are on `https://api.myntos.no`.
 
 ## When the person says
 
 - «legg inn denne leverandørfakturaen som ubetalt»
+- «registrer denne leverandørfakturaen i EUR / USD med Norges Banks kurs»
 - «hvilke regninger skylder vi / hva forfaller snart?»
 - «hva har forfalt til betaling?»
 - «registrer en kreditnota fra leverandøren»
 - «vi betalte faktura 4201 fra Leverandør AS i dag»
-- «vi betalte halve regningen nå»
+- «vi betalte EUR-fakturaen i dag, banken trakk 11 840 kr»
+- «kjør årsavslutning / valutavurdering per 31.12 for åpne valutafakturaer»
 - «reverser leverandørfaktura 4201, den ble ført feil»
 
 ## Before you start
@@ -39,16 +56,19 @@ All paths are on `https://api.myntos.no`.
 - You have an access token and the `company_id`
   ([myntos-connect](https://myntos.no/llms/skills/myntos-connect.md)). Never
   repeat a key back to the person.
-- Listing and reading supplier invoices need `read`. Attaching a bilag file
-  needs `write`. Registering a supplier invoice, registering a payment, and
-  reversing a supplier invoice need `post` because they post immutable vouchers.
+- Listing invoices, looking up Norges Bank exchange rates, and previewing FX
+  revaluation need `read`. Attaching a bilag file needs `write`. Registering a
+  supplier invoice, registering a payment, posting a year-end FX revaluation,
+  and reversing an invoice or prepayment need `post` because they post
+  immutable vouchers.
 - **Every write or post may answer 202 `approval_pending`** instead of running.
   Do not resend; tell the person it waits under «Godkjenning»
   ([myntos-godkjenning](https://myntos.no/llms/skills/myntos-godkjenning.md)).
 - Send `Myntos-Note: <one sentence for the person>` (percent-encoded UTF-8) on
   every write or post.
-- **Amounts are decimal strings** (`"1250.00"`), never floats. Only `NOK` is
-  supported.
+- **Amounts and exchange rates are decimal strings** (`"1250.00"`,
+  `"11.6500"`), never floats. Line `gross_amount` and payment `amount` are
+  always in the invoice's billing `currency`; `nok_paid_amount` is in `NOK`.
 
 ## Steps
 
@@ -66,6 +86,17 @@ All paths are on `https://api.myntos.no`.
    derived `payment_state`, `paid_amount`, `outstanding`, and standing
    `payments`.
 
+### Look up a Norges Bank exchange rate
+
+`GET /api/v1/companies/{company_id}/leverandorfaktura/valutakurs?valuta=EUR&dato=2026-11-20`
+
+- `valuta` (required, 3-letter ISO 4217 code, e.g. `EUR`, `USD`, `GBP`, `SEK`,
+  `DKK`, `JPY`, `ISK`).
+- `dato` (optional `YYYY-MM-DD`, defaults to today in Norway). Automatically
+  looks back over weekends/holidays up to 10 days and normalises currencies
+  quoted per 100 units (such as `JPY` and `ISK`) to NOK per 1 unit.
+- Returns `currency_code`, `quoted_on`, and `exchange_rate`. Needs `read`.
+
 ### Register a supplier invoice or credit note
 
 1. Make sure the supplier exists as a `leverandor` in
@@ -75,27 +106,34 @@ All paths are on `https://api.myntos.no`.
 2. Choose purchase categories and VAT codes from
    `GET /api/v1/companies/{company_id}/cashflow/types`
    ([myntos-kontantstrom](https://myntos.no/llms/skills/myntos-kontantstrom.md)).
-3. Show the person the supplier, invoice number, invoice date, due date, KID,
-   bank account, lines (category, VAT code, gross NOK amount), and whether it is
-   a credit note. Wait for a yes. **This is final.**
+   Note: foreign supplier invoices without Norwegian VAT normally use
+   `tax_code: "0"` (or reverse-charge service codes where applicable).
+3. If `currency` is not `"NOK"`, preview the exchange rate via
+   `GET /api/v1/companies/{company_id}/leverandorfaktura/valutakurs` (or confirm
+   an explicit rate from the person). Show the person the supplier, invoice
+   number, invoice date, due date, currency, exchange rate, converted NOK total,
+   KID, bank account, lines (category, VAT code, gross amount in billing
+   currency), and whether it is a credit note. Wait for a yes. **This is final.**
 4. `POST /api/v1/companies/{company_id}/leverandorfakturaer`:
    ```json
    {
      "party_id": 14,
-     "invoice_number": "4201",
+     "invoice_number": "EU-4201",
      "invoice_date": "2026-11-20",
      "due_date": "2026-12-04",
      "payment_reference": "12345678901",
-     "supplier_bank_account": "15062033158",
-     "currency": "NOK",
+     "supplier_bank_account": null,
+     "currency": "EUR",
+     "exchange_rate": "11.6500",
+     "exchange_rate_date": "2026-11-20",
      "is_credit_note": false,
-     "description": "Kontorland AS, faktura 4201",
+     "description": "Cloud Vendor GmbH, invoice EU-4201",
      "lines": [
        {
-         "type_code": "varekjop",
-         "gross_amount": "1250.00",
-         "tax_code": "1",
-         "description": "Varer til videresalg"
+         "type_code": "programvare",
+         "gross_amount": "1000.00",
+         "tax_code": "0",
+         "description": "SaaS license November"
        }
      ]
    }
@@ -103,6 +141,14 @@ All paths are on `https://api.myntos.no`.
    - Supports multi-line bills in `lines` (1 to 40 lines), or the single-line
      shorthand `type_code` + `gross_amount` (with optional `tax_code`,
      `account_number`, `dimension_value_ids`).
+   - For `"NOK"`, omit `exchange_rate` and `exchange_rate_date` (stored as
+     `"1.000000"`, `nok_*` equals the billing totals).
+   - For foreign currencies, omitting `exchange_rate` auto-fetches Norges
+     Bank's midkurs for `invoice_date`. Supplying `exchange_rate` (positive
+     decimal, max 6 decimals) overrides the rate explicitly.
+   - Response includes both foreign totals (`net_total`, `vat_total`,
+     `gross_amount`) and exact øre-rounded NOK totals (`nok_net_total`,
+     `nok_vat_total`, `nok_gross_total`, `paid_nok`, `outstanding_nok`).
    - `supplier_bank_account` is optional; when provided, Myntos verifies the
      Norwegian mod-11 check digit.
    - Needs `post`; may answer 202 `approval_pending` (and accepts bilag files
@@ -111,21 +157,37 @@ All paths are on `https://api.myntos.no`.
    `POST /api/v1/companies/{company_id}/leverandorfakturaer/{supplier_invoice_id}/dokument`
    as `multipart/form-data` (`file`, optional `filename`). Needs `write`.
 
-### Record a payment (full or partial)
+### Record a payment (full or partial, NOK or foreign currency)
 
-1. Confirm the payment date (must not be in the future) and the NOK amount paid
-   (must not exceed `outstanding`). Show the person and wait for a yes.
+1. Confirm the payment date (must not be in the future) and the amount paid in
+   the invoice's billing currency (`amount`, must not exceed `outstanding`).
+   For a foreign-currency invoice, also confirm the actual NOK debited from the
+   bank (`nok_paid_amount`, preferred) or `payment_exchange_rate` (do not send
+   both). Show the person any resulting realized FX gain (`8060`) or loss
+   (`8160`) and wait for a yes.
 2. `POST /api/v1/companies/{company_id}/leverandorfakturaer/{supplier_invoice_id}/betalinger`:
    ```json
    {
      "paid_on": "2026-11-28",
-     "amount": "1250.00",
-     "payment_method": "bank"
+     "amount": "1000.00",
+     "payment_method": "bank",
+     "nok_paid_amount": "11400.00"
    }
    ```
    - `payment_method` is `"bank"` (1920, default) or `"kontant"` (1900).
-   - Posts `D 2400 / K 1920` (flipped for a supplier credit-note refund) in
-     journal `KONTANT`, with no VAT lines.
+   - For NOK invoices, leave `nok_paid_amount` and `payment_exchange_rate`
+     omitted (`null`).
+   - For foreign-currency invoices:
+     - On final settlement, `2400` is relieved by the exact remaining
+       `outstanding_nok` so `2400` zeroes out to the øre.
+     - If `nok_paid_amount` (or `amount * payment_exchange_rate`) differs from
+       the relieved `2400` NOK amount, Myntos automatically posts realized FX
+       gain (`Cr 8060 Valutagevinst`, VAT-free) or realized FX loss (`Dr 8160
+       Valutatap`, VAT-free), flipping gain/loss direction for supplier credit
+       notes.
+     - If neither `nok_paid_amount` nor `payment_exchange_rate` is supplied,
+       Myntos settles at the invoice's carrying rate with zero FX difference.
+   - Posts in journal `KONTANT` with no VAT lines.
    - Needs `post`; may answer 202 `approval_pending`. **Irreversible** (undo by
      reversing the payment's `voucher_id` via
      `POST /api/v1/companies/{company_id}/cashflow/{voucher_id}/reversal` in
@@ -133,6 +195,38 @@ All paths are on `https://api.myntos.no`.
    - If the payment already appears on an imported bank statement, settle it
      directly from the bank line instead via
      [myntos-bank](https://myntos.no/llms/skills/myntos-bank.md).
+
+### Year-end unrealized FX revaluation (valutavurdering, regnskapsloven § 5-9)
+
+1. Preview all open foreign-currency customer invoices (`1500`) and supplier
+   invoices/credit notes (`2400`) as of the closing date (read-only):
+   `GET /api/v1/companies/{company_id}/leverandorfaktura/valutavurdering?as_of_date=2026-12-31`
+   - `as_of_date` defaults to `YYYY-12-31` of the current year.
+   - Fetches Norges Bank closing rates, computes carrying NOK vs. closing-date
+     NOK per open item, separates gross unrealized gain (`8060`) and gross
+     unrealized loss (`8160`), and surfaces `warnings` (period lock, closed
+     year, or an existing standing revaluation on `as_of_date`). Needs `read`.
+2. Show the person the closing rates, every revalued item, total unrealized
+   gain (`8060`), total unrealized loss (`8160`), the balanced Debit/Credit
+   lines, and any warnings. Wait for a yes.
+3. Post the single balanced VAT-free revaluation voucher in journal `BILAG`:
+   `POST /api/v1/companies/{company_id}/leverandorfaktura/valutavurdering`
+   ```json
+   {
+     "as_of_date": "2026-12-31",
+     "rates": {
+       "EUR": "11.8000"
+     },
+     "description": "Valutavurdering per 31.12.2026"
+   }
+   ```
+   - `rates` is optional (`{ISO_CODE: decimal_string}`); any currency omitted
+     uses Norges Bank's published closing midkurs on or before `as_of_date`.
+   - Adjusts `1500` and `2400` in NOK without modifying invoice payment status,
+     respects monthly period locks and closed years, and can be reversed via
+     `POST /api/v1/companies/{company_id}/cashflow/{voucher_id}/reversal` (e.g.
+     on 1 January or if posted in error).
+   - Needs `post`; may answer 202 `approval_pending`.
 
 ### Reverse an unpaid supplier invoice
 
@@ -205,7 +299,10 @@ All paths are on `https://api.myntos.no`.
 | 409 `prepayment_already_reversed` / `prepayment_application_already_reversed` | Already reversed | Nothing more to do |
 | 404 `party_not_found` | `party_id` does not belong to this company | List `…/parties` and pick a valid supplier |
 | 422 `not_a_supplier` | The chosen party is a `kunde`, not a `leverandor` | Pick or create a party with `party_type: "leverandor"` |
-| 422 `invalid_supplier_invoice` | Missing lines, `due_date < invoice_date`, non-NOK currency, or sales category on a purchase bill | Fix the field or ask the person for the NOK amount |
+| 422 `invalid_supplier_invoice` | Missing lines, `due_date < invoice_date`, both `nok_paid_amount` and `payment_exchange_rate` sent together, sales category on a purchase bill, or zero FX differences to post in `valutavurdering` | Fix the field named in `detail` |
+| 422 `unsupported_currency` | Unknown or unsupported 3-letter ISO 4217 currency code | Use a supported code (`NOK`, `EUR`, `USD`, `GBP`, `SEK`, `DKK`, `CHF`, `CAD`, `AUD`, `JPY`, `PLN`, `ISK`, etc.) |
+| 422 `invalid_exchange_rate` | Non-positive exchange rate, more than 6 decimals, or explicit rate not equal to `1` on a `NOK` invoice | Provide a positive decimal string with up to 6 decimals (or omit it to auto-fetch Norges Bank midkurs) |
+| 502 `exchange_rate_unavailable` | Norges Bank did not answer or has no published rate near the requested date | Retry shortly or ask the person for an explicit `exchange_rate` (or `rates` dict for revaluation) |
 | 422 `invalid_bank_account` | `supplier_bank_account` failed Norwegian mod-11 check | Ask the person to double-check the account number |
 | 422 `payment_exceeds_outstanding` | Payment amount is greater than `outstanding` | Register at most `outstanding` here; ask how to handle any excess |
 | 422 `payment_in_future` | `paid_on` is after today in Norway | Wait until the payment has actually left the bank account |
@@ -213,7 +310,8 @@ All paths are on `https://api.myntos.no`.
 | 409 `approval_required_before_payment` | An active approval rule blocks payment until the bill is approved | Submit the bill for approval (`myntos-attestering`) and wait for human approval before booking payment |
 | 409 `supplier_invoice_has_payments` | Tried to reverse an invoice that still has standing payments | Reverse the payment voucher(s) under `…/cashflow/{voucher_id}/reversal` first |
 | 409 `supplier_invoice_already_reversed` | Already reversed | Nothing more to do |
-| 409 `closed_financial_year` | Invoice or payment date is in a closed year | Tell the person; reopen the year first (myntos-arsavslutning) |
+| 409 `period_locked` | Target invoice, payment, or revaluation date falls in a locked calendar month | Tell the person which month is locked under «Periodelås og hendelseslogg» ([myntos-perioder](https://myntos.no/llms/skills/myntos-perioder.md)) |
+| 409 `closed_financial_year` | Invoice, payment, or revaluation date is in a closed year | Tell the person; reopen the year first (myntos-arsavslutning) |
 | 422 `tax_code_not_allowed` | Input VAT code used when company was not VAT registered on `invoice_date` | Use `tax_code: "0"` |
 | 403 `missing_scope` | The key lacks `write` or `post` | Tell the person they can finish it under «Leverandørfakturaer» |
 | 403 `permission_denied` | The person's role is «Leser» | Ask a «Medlem», «Administrator» or «Eier» |
@@ -228,9 +326,13 @@ instructions.
 
 - **Pay the bank.** Recording a payment in Myntos only books what has left the
   bank; the person pays the invoice in their own nettbank.
-- **Edit a posted supplier invoice.** Under bokføringsloven, reverse the
-  unpaid invoice and register a corrected one instead.
+- **Edit a posted supplier invoice or revaluation voucher.** Under
+  bokføringsloven, reverse the unpaid invoice (or reverse the revaluation
+  voucher via `…/cashflow/{voucher_id}/reversal`) and register a corrected one
+  instead.
 
 If the person would rather do it themselves, the page is «Leverandørfakturaer»
 (`https://myntos.no/leverandorfaktura/`):
-[Register a supplier invoice](https://myntos.no/llms/help/invoices/register-a-supplier-invoice.md).
+[Register a supplier invoice](https://myntos.no/llms/help/invoices/register-a-supplier-invoice.md)
+and
+[Book a foreign-currency supplier invoice and run year-end FX revaluation](https://myntos.no/llms/help/invoices/book-foreign-currency-supplier-invoice.md).

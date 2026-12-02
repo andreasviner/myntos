@@ -1,4 +1,5 @@
 ---
+import Mascot from '../components/Mascot.astro';
 import ProviderButtons from '../components/ProviderButtons.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 ---
@@ -8,8 +9,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   description="Opprett en Myntos-konto med e-post, Google, Microsoft eller BankID, og inviter kollegaer inn i samme organisasjon."
 >
   <div class="auth-page">
-    <h1>Opprett konto</h1>
-    <p class="lead">Kontoen din hører til en organisasjon. Kollegaer inviteres inn i den samme.</p>
+    <div class="auth-head">
+      <div>
+        <h1>Opprett konto</h1>
+        <p class="lead">Kontoen din hører til en organisasjon. Kollegaer inviteres inn i den samme.</p>
+      </div>
+      <Mascot pose="velkommen" width={104} />
+    </div>
 
     <div class="card">
       <p class="status" id="status" hidden></p>
@@ -78,7 +84,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
 <script>
   import { ApiError, getProviders, registerAccount } from '../lib/api';
-  import { CALLBACK_ERRORS, renderProviderButtons } from '../lib/providers';
+  import { callbackErrorMessage, renderProviderButtons } from '../lib/providers';
   import { el, setStatus } from '../lib/dom';
   import { rememberAuth, safeNext } from '../lib/session';
 
@@ -94,20 +100,28 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const params = new URLSearchParams(window.location.search);
   const next = safeNext(params.get('neste'));
 
-  // An invitation also passes the address it was sent to, because that is the
-  // only address the acceptance will take. Filling it in is the difference
-  // between a form and a form with a trap in it.
-  const invited = params.get('epost');
+  // An invitation stores email/name in sessionStorage (SEC-24) so PII and
+  // tokens never appear in query logs; keep legacy ?epost=&navn= fallback.
+  let pendingInvite: { email?: unknown; full_name?: unknown } | null = null;
+  try {
+    const rawInvite = window.sessionStorage.getItem('myntos.pending-invite');
+    if (rawInvite !== null) {
+      pendingInvite = JSON.parse(rawInvite) as { email?: unknown; full_name?: unknown };
+    }
+  } catch {
+    pendingInvite = null;
+  }
+  const invited =
+    params.get('epost') ??
+    (typeof pendingInvite?.email === 'string' ? pendingInvite.email : null);
   if (invited !== null && invited !== '') {
     emailField.value = invited;
     el('#email-hint').textContent = 'Invitasjonen gjelder denne adressen.';
   }
 
-  // And the name, when the invitation was addressed to a person: somebody
-  // invited from a company's own styreliste, typically. Unlike the address this
-  // is only a suggestion: the field stays editable, because the name on the
-  // invitation is what a colleague typed and the account is the reader's.
-  const invitedName = params.get('navn');
+  const invitedName =
+    params.get('navn') ??
+    (typeof pendingInvite?.full_name === 'string' ? pendingInvite.full_name : null);
   if (invitedName !== null && invitedName !== '') {
     el<HTMLInputElement>('[name="full_name"]').value = invitedName;
   }
@@ -116,7 +130,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   // kode, aldri leverandørens egen tekst.
   const callbackError = params.get('error');
   if (callbackError !== null) {
-    setStatus(status, CALLBACK_ERRORS[callbackError] ?? 'Registreringen feilet. Prøv en gang til.');
+    setStatus(
+      status,
+      callbackErrorMessage(callbackError) ?? 'Registreringen feilet. Prøv en gang til.',
+    );
   }
 
   // Google og Microsoft oppretter kontoen første gang de ser en ny bruker, med
@@ -160,8 +177,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       full_name: String(data.get('full_name') ?? '').trim(),
       organization_name: organizationName === '' ? null : organizationName,
     })
-      .then(() => {
+      .then(async () => {
         rememberAuth('inn');
+        // Sender bare en anonym sign_up-hendelse dersom besøkende har godtatt
+        // annonsemåling, og hopper alltid over invitasjonslenker med ?epost=.
+        // Lastes dynamisk så en blokkert modul aldri kan stoppe registreringen.
+        await import('../lib/siteprefs')
+          .then(({ trackSignUp }) => trackSignUp('email'))
+          .catch(() => undefined);
         window.location.href = next;
       })
       .catch((error: unknown) => {

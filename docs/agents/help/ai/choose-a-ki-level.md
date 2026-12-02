@@ -1,6 +1,6 @@
 ---
 title: Choose the KI level, and add a picture to a KI box
-description: How a person chooses «Gratis», «Medium» or «Smart» under «KI-nivå» beside a KI text box in Myntos (the bilag on «Betaling», both boxes on «Faktura») or on «Analyse» and «Mottatt», what each level is, what the line under the box means, why an answer can come from «Gratis» anyway, and how «Legg ved bilde» turns a screenshot into text in the box. Use when someone asks which KI level to choose, why «Medium» or «Smart» cannot be chosen, why the answer came from the free model, or whether they can paste a screenshot into the KI box.
+description: How a person chooses «Lite», «Medium», «Smart» or «Ultra» under «KI-nivå» beside a KI text box in Myntos (the bilag on «Betaling», both boxes on «Faktura») or on «Analyse» and «Mottatt», what each level is, what the line under the box means, why an answer can come from a lower level anyway, and how «Legg ved bilde» turns a screenshot into text in the box. Use when someone asks which KI level to choose, why «Medium», «Smart» or «Ultra» cannot be chosen, why the answer came from a lower level, or whether they can paste a screenshot into the KI box.
 pages: /analyse/ /faktura/ /innkommende/ /ki/ /kontantstrom/
 skill: myntos-ki
 ---
@@ -18,18 +18,19 @@ choice also sits where KI is used without a text box: on «Analyse»
 
 | Level | What it is | Needs |
 | --- | --- | --- |
-| «Gratis» | Løynd's own model, on Løynd's machines in Norway. Chosen until someone picks another | Nothing. Every company has it, with no limit |
-| «Medium» | A larger model, which gets more out of a messy bilag or a long e-mail | A KI plan |
-| «Smart» | The largest model. It thinks before it answers, so it is slower, but best at what is hard to decide | A KI plan |
+| «Lite» | Løynd's own model, on Løynd's machines in Norway. Chosen until someone picks another | Nothing. Every company has it, with no limit |
+| «Medium» | A larger model, which gets more out of a messy bilag or a long e-mail | Any KI plan |
+| «Smart» | The largest Løynd model. It thinks before it answers, so it is slower, but strong at what is hard to decide | Any KI plan |
+| «Ultra» | Frontier Google Gemini model on Google Cloud Vertex AI in the EU (no model training, RAM-only ephemeral cache) | **KI Pro** or **KI Ekspert** |
 
-The same things are sent at every level. Only the model that reads them
-changes, and only «Medium» and «Smart» count against the plan's weekly quota.
+The same text is sent at every level. Only the model that reads it changes, and
+only «Medium», «Smart» and «Ultra» count against the plan's weekly quota.
 
 ## They might ask
 
 - «Hvilket KI-nivå bør jeg velge?»
 - «Hvorfor kan jeg ikke velge «Smart»?»
-- «Svaret sier at det kom fra den gratis modellen. Hvorfor?»
+- «Svaret sier at det kom fra «Lite». Hvorfor?»
 - «Kan jeg lime inn et skjermbilde av e-posten fra kunden?»
 - "What is the difference between Medium and Smart?"
 
@@ -40,27 +41,30 @@ changes, and only «Medium» and «Smart» count against the plan's weekly quota
   «KI i Myntos» (`https://myntos.no/organisasjon/#ki`). With KI off,
   «KI-nivå» is not shown at all.
 - For «Medium» or «Smart»: an active KI plan with weekly quota left
-  ([Buy a KI plan](https://myntos.no/llms/help/ai/buy-a-ki-plan.md)).
+  ([Buy a KI plan](https://myntos.no/llms/help/ai/buy-a-ki-plan.md)), **or** an
+  active custom AI backend configured by an owner or administrator under
+  «Utviklerinnstillinger» (`https://myntos.no/utvikler/#ki-backend`,
+  [Configure your own AI backend (Egen KI-backend)](https://myntos.no/llms/help/ai/configure-custom-ai-backend.md)).
 
 ## Steps
 
 1. Write in the box as usual, or add a picture (below).
-2. Under the box, at «KI-nivå», choose «Gratis», «Medium» or «Smart». Holding
+2. Under the box, at «KI-nivå», choose «Lite», «Medium» or «Smart». Holding
    the pointer over a choice says what it is. «Medium» and «Smart» are
    greyed out while the company has no plan, or has spent its weekly quota.
 3. Read the line under the box. It says what the company has, and always ends
-   in a link to the levels and plans on «Om KI og KI-plan»
-   (`https://myntos.no/ki/about/#planer`):
-   - «Medium og Smart krever en KI-plan.», with the link «Se KI-planene»,
-     when the company has no plan;
-   - «KI Pluss: 85 % igjen denne uken.», with the link «Om KI-nivåene», while
-     weekly quota remains;
+   in a link to «KI-planer» (`https://myntos.no/planer/`) or the level overview
+   on «Om KI i Myntos» (`https://myntos.no/ki/about/#nivaer`):
+   - «Medium, Smart og Ultra krever en KI-plan.», with the link «Se KI-planene»
+     (`/planer/`), when the company has no plan;
+   - «KI Pluss: 85 % igjen denne uken.», with the link «Om KI-nivåene»
+     (`/ki/about/#nivaer`), while weekly quota remains;
    - «Ukekvoten i KI Pluss er brukt opp (0 % igjen). Nullstilles mandag 4. mai.»,
-     with the link «Bytt plan» (for owners) or «Om KI-nivåene», when the weekly
-     quota is spent.
+     with the link «Bytt plan» (`/planer/`, for owners) or «Om KI-nivåene»
+     (`/ki/about/#nivaer`), when the weekly quota is spent.
 4. Press the page's button («Fyll ut fakturaen», «Foreslå linjer», or, on
    «Betaling», pick the files). The choice is remembered in this browser for
-   every KI box in Myntos, and the boxes show «Gratis» whenever the company
+   every KI box in Myntos, and the boxes show «Lite» whenever the company
    cannot use it.
 
 ### Add a picture to the box
@@ -90,20 +94,20 @@ in «Beskrivelse».
 | What they see | Why | What to do |
 | --- | --- | --- |
 | No «KI-nivå» under the box | KI is switched off for the company, or this copy of Myntos has no model | Switch KI on on the KI page if wanted; otherwise fill in by hand |
-| «Medium» and «Smart» are greyed out | The company has no KI plan, or this week's quota is spent. The line under the box says which | Carry on with «Gratis», wait for Monday reset, or have the owner choose or upgrade a plan with the link under the box |
-| The answer says ««Medium» krever en KI-plan. Svaret kommer fra den gratis modellen. …» | The company's plan ended while the page was open. The boxes move to «Gratis» by themselves | Carry on with «Gratis», or have the owner choose a plan: «Se KI-planene» under the box leads to the plans |
-| «Ukekvoten i KI-planen er brukt opp, så svaret kommer fra den gratis modellen. …» | This week's quota ran out, perhaps during this answer | Carry on with «Gratis», wait until Monday 00:00 when the quota resets, or have the owner switch to a larger plan under «Om KI» |
-| «Den betalte modellen svarte ikke akkurat nå, så svaret kommer fra den gratis modellen, som ikke teller mot kvoten.» | The larger model was busy or refused, so «Gratis» answered in its place | Check the answer as usual, or try again in a moment with the same level |
+| «Medium» and «Smart» are greyed out | The company has no KI plan, or this week's quota is spent. The line under the box says which | Carry on with «Lite», wait for Monday reset, or have the owner choose or upgrade a plan with the link under the box |
+| The answer says ««Medium» krever en KI-plan. Svaret kommer fra «Lite». …» | The company's plan ended while the page was open. The boxes move to «Lite» by themselves | Carry on with «Lite», or have the owner choose a plan: «Se KI-planene» under the box leads to the plans |
+| «Ukekvoten i KI-planen er brukt opp, så svaret kommer fra «Lite». …» | This week's quota ran out, perhaps during this answer | Carry on with «Lite», wait until Monday 00:00 when the quota resets, or have the owner switch to a larger plan under «Om KI» |
+| «Den betalte modellen svarte ikke akkurat nå, så svaret kommer fra «Lite», som ikke teller mot kvoten.» | The larger model was busy or refused, so «Lite» answered in its place | Check the answer as usual, or try again in a moment with the same level |
 | «Vi fant ingen tekst i bildet. Skriv det inn selv.» | The picture has no text Myntos could read | Type it in the box |
 | «Teksten fra bildet er lagt inn, men ble for lang og er kuttet. …» | The text did not fit in the box | Check the end of the box, and remove what is not needed |
 | «Vi fikk ikke lest filen nå. Skriv det inn selv, eller prøv igjen.» | Løynd did not answer | Try again in a moment, or type it |
 
 ## Good to know
 
-- An answer is never stopped for want of quota: it comes from «Gratis» and
+- An answer is never stopped for want of quota: it comes from «Lite» and
   says why, so the form is still filled in.
 - Only the person's own choice is used. A key's request without a level is
-  answered by «Gratis».
+  answered by «Lite».
 - «Medium» and «Smart» run on Løynd's own machines in Norway when they are
   free, and otherwise on extra KI capacity in the EU that Løynd uses. Nothing
   leaves the EEA, nothing is stored there, and nothing trains a model.
@@ -117,6 +121,7 @@ in «Beskrivelse».
 ## Related
 
 - [Buy a KI plan](https://myntos.no/llms/help/ai/buy-a-ki-plan.md)
+- [Configure your own AI backend (Egen KI-backend)](https://myntos.no/llms/help/ai/configure-custom-ai-backend.md)
 - [Let KI fill in the invoice from the customer's e-mail](https://myntos.no/llms/help/invoices/fill-in-an-invoice-with-ki.md)
 - [Let KI write the lines](https://myntos.no/llms/help/invoices/add-lines-with-ki.md)
 - [Record a payment from a receipt](https://myntos.no/llms/help/payments/record-a-payment-from-a-receipt.md)

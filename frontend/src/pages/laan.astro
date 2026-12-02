@@ -1,4 +1,6 @@
 ---
+import Loader from '../components/Loader.astro';
+import Mascot from '../components/Mascot.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 ---
 
@@ -17,14 +19,25 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   </header>
 
   <p class="lead">
-    Registrer bedriftslån med automatisk nedbetalingsplan (annuitetslån, serielån eller avdragsfritt)
-    og bokfør utbetaling, avdrag, renter og termingebyr i journalen <code>LAAN</code>. For
-    aksjeselskap kan du også føre avsetning til utbytte (<code>8920</code>/<code>2800</code>) og
-    utbetaling (<code>2800</code>/<code>1920</code>) med full reverseringsstøtte.
+    Registrer bedriftslån med nedbetalingsplan i <code>LAAN</code>, og bokfør utbytteavsetning og
+    utbetaling for AS.
   </p>
+  <details class="page-guide">
+    <summary>Støttede lånetyper og utbytteposteringer</summary>
+    <div class="page-guide-body">
+      <p>
+        Støtter annuitetslån, serielån og avdragsfrie lån med automatisk fordeling av avdrag, renter
+        og termingebyr. For aksjeselskap kan du også føre avsetning til utbytte
+        (<code>8920</code>/<code>2800</code>) og utbetaling (<code>2800</code>/<code>1920</code>) med
+        full reverseringsstøtte.
+      </p>
+    </div>
+  </details>
 
   <p class="status" id="page-status" hidden></p>
-  <div class="empty" id="loading">Henter …</div>
+  <div class="loading-box" id="loading">
+    <Loader variant="screen" label="Henter lån og utbytte …" />
+  </div>
 
   {/* Hovedfaner: Lån og nedbetaling vs. Utbytte (AS). */}
   <div class="main-tabs" id="main-tabs" role="tablist" aria-label="Velg seksjon" hidden>
@@ -50,6 +63,28 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   {/* Fane 1: Lån og nedbetaling */}
   <div id="panel-laan" hidden>
+    <section class="card" id="loans-card">
+      <div class="card-head">
+        <h2 class="card-title">Registrerte lån</h2>
+        <button
+          type="button"
+          class="btn btn-primary btn-small"
+          id="btn-toggle-loan-form"
+          aria-expanded="false"
+          aria-controls="loan-create-card"
+          hidden
+        >
+          + Registrer nytt lån
+        </button>
+      </div>
+      <p class="status" id="loans-list-status" hidden></p>
+      <div class="empty-box empty-box-compact" id="no-loans" hidden>
+        <Mascot pose="bank" width={92} />
+        <p>Ingen lån registrert ennå.</p>
+      </div>
+      <div id="loans-list"></div>
+    </section>
+
     <section class="card" id="loan-create-card">
       <h2 class="card-title">Registrer nytt lån</h2>
       <p class="card-hint" id="loan-readonly-hint" hidden>
@@ -163,18 +198,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
         <div class="actions">
           <button type="submit" class="btn btn-primary" id="btn-create-loan">Registrer lån</button>
+          <button type="button" class="btn btn-ghost" id="btn-cancel-loan-form" hidden>Avbryt</button>
         </div>
         <p class="status" id="loan-form-status" hidden></p>
       </form>
-    </section>
-
-    <section class="card" id="loans-card">
-      <div class="card-head">
-        <h2 class="card-title">Registrerte lån</h2>
-      </div>
-      <p class="status" id="loans-list-status" hidden></p>
-      <p class="empty" id="no-loans" hidden>Ingen lån registrert ennå.</p>
-      <div id="loans-list"></div>
     </section>
   </div>
 
@@ -188,8 +215,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         penger du tar ut til deg selv som privatuttak mot konto <code>2060 Privatkonto</code>.
       </p>
       <div class="actions">
-        <a class="btn btn-primary" href="/private-uttak/">Gå til Private uttak</a>
-        <a class="btn btn-ghost" href="/kontantstrom/">Før privatuttak under Betaling</a>
+        <a class="btn btn-primary" href="/kontantstrom/">Før privatuttak under Betaling</a>
+        <a class="btn btn-ghost" href="/private-uttak/">Uttak av egne gårdsprodukter (landbruk)</a>
       </div>
     </section>
 
@@ -256,7 +283,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         <h2 class="card-title">Utbyttevedtak og utbetalinger</h2>
       </div>
       <p class="status" id="dividends-list-status" hidden></p>
-      <p class="empty" id="no-dividends" hidden>Ingen utbyttevedtak registrert ennå.</p>
+      <div class="empty-box empty-box-compact" id="no-dividends" hidden>
+        <Mascot pose="tom" width={92} />
+        <p>Ingen utbyttevedtak registrert ennå.</p>
+      </div>
       <div id="dividends-list"></div>
     </section>
   </div>
@@ -301,19 +331,37 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
   .form-grid {
     display: grid;
-    gap: 0.35rem 1rem;
-    grid-template-columns: repeat(auto-fit, minmax(13.5rem, 1fr));
+    gap: 0.65rem 1rem;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     align-items: start;
+  }
+  .form-grid .field {
+    min-width: 0;
+  }
+  .form-grid select,
+  .form-grid input {
+    width: 100%;
+    min-width: 0;
   }
   .span-2 {
     grid-column: span 2;
   }
-  @media (max-width: 44rem) {
+  @media (max-width: 58rem) {
+    .form-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  @media (max-width: 38rem) {
+    .form-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
     .span-2 {
       grid-column: auto;
     }
   }
-  .actions {
+  .actions,
+  #loans-list :global(.actions),
+  #dividends-list :global(.actions) {
     display: flex;
     flex-wrap: wrap;
     gap: 0.5rem;
@@ -552,11 +600,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const panelLaan = el<HTMLDivElement>('#panel-laan');
   const panelUtbytte = el<HTMLDivElement>('#panel-utbytte');
 
+  const loanCreateCard = el<HTMLElement>('#loan-create-card');
+  const btnToggleLoanForm = el<HTMLButtonElement>('#btn-toggle-loan-form');
+  const btnCancelLoanForm = el<HTMLButtonElement>('#btn-cancel-loan-form');
   const loanForm = el<HTMLFormElement>('#loan-form');
   const loanReadonlyHint = el<HTMLParagraphElement>('#loan-readonly-hint');
   const loanFormStatus = el<HTMLParagraphElement>('#loan-form-status');
   const loansListStatus = el<HTMLParagraphElement>('#loans-list-status');
-  const noLoansEl = el<HTMLParagraphElement>('#no-loans');
+  const noLoansEl = el<HTMLDivElement>('#no-loans');
   const loansListEl = el<HTMLDivElement>('#loans-list');
 
   const loanNameInput = el<HTMLInputElement>('#l-name');
@@ -581,7 +632,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const dividendFormStatus = el<HTMLParagraphElement>('#dividend-form-status');
   const dividendsCard = el<HTMLElement>('#dividends-card');
   const dividendsListStatus = el<HTMLParagraphElement>('#dividends-list-status');
-  const noDividendsEl = el<HTMLParagraphElement>('#no-dividends');
+  const noDividendsEl = el<HTMLDivElement>('#no-dividends');
   const dividendsListEl = el<HTMLDivElement>('#dividends-list');
 
   const divYearInput = el<HTMLInputElement>('#d-year');
@@ -597,6 +648,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   let loansData: CompanyLoan[] = [];
   let dividendsData: DividendDecision[] = [];
   let isEnkCompany = false;
+  let loanFormExpanded = false;
   let activeTab: 'laan' | 'utbytte' = initialTabFromHash(window.location.hash);
   const loadedSchedules = new Map<number, LoanScheduleResponse>();
 
@@ -752,10 +804,27 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     return box;
   }
 
+  function syncLoanFormVisibility(): void {
+    const writable = mayWrite();
+    const hasLoans = loansData.length > 0;
+    const expanded = !hasLoans || loanFormExpanded;
+
+    show(btnToggleLoanForm, writable && hasLoans);
+    btnToggleLoanForm.setAttribute('aria-expanded', String(expanded));
+    btnToggleLoanForm.textContent = expanded ? 'Skjul skjema' : '+ Registrer nytt lån';
+    btnToggleLoanForm.className = expanded
+      ? 'btn btn-ghost btn-small'
+      : 'btn btn-primary btn-small';
+
+    show(loanCreateCard, !writable || expanded);
+    show(loanForm, writable && expanded);
+    show(loanReadonlyHint, !writable);
+    show(btnCancelLoanForm, writable && hasLoans && loanFormExpanded);
+  }
+
   function renderLoans(): void {
     const writable = mayWrite();
-    show(loanForm, writable);
-    show(loanReadonlyHint, !writable);
+    syncLoanFormVisibility();
 
     loansListEl.replaceChildren();
     show(noLoansEl, loansData.length === 0);
@@ -1743,6 +1812,22 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   tabLaanBtn.addEventListener('click', () => setTab('laan'));
   tabUtbytteBtn.addEventListener('click', () => setTab('utbytte'));
 
+  btnToggleLoanForm.addEventListener('click', () => {
+    loanFormExpanded = !loanFormExpanded;
+    clearStatus(loanFormStatus);
+    syncLoanFormVisibility();
+    if (loanFormExpanded) {
+      loanCreateCard.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      loanNameInput.focus();
+    }
+  });
+
+  btnCancelLoanForm.addEventListener('click', () => {
+    loanFormExpanded = false;
+    clearStatus(loanFormStatus);
+    syncLoanFormVisibility();
+  });
+
   loanForm.addEventListener('submit', async (ev) => {
     ev.preventDefault();
     if (!currentCompany) return;
@@ -1796,8 +1881,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       loanLenderInput.value = '';
       loanPrincipalInput.value = '';
       loanNotesInput.value = '';
-      setStatus(loanFormStatus, 'Lånet er registrert i oversikten.', 'ok');
+      loanFormExpanded = false;
       await refreshAll();
+      setStatus(loansListStatus, 'Lånet er registrert i oversikten.', 'ok');
     } catch (err) {
       setStatus(loanFormStatus, errorMessage(err, 'Kunne ikke registrere lånet.'));
     } finally {

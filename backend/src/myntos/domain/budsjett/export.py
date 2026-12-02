@@ -11,6 +11,7 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal
 
+from myntos.domain.budsjett.models import DEFAULT_SCENARIO, BudgetKind
 from myntos.domain.budsjett.service import BudgetComparison, VarianceFigure
 from myntos.domain.faktura.pdf import _kroner, truncate
 from myntos.domain.ledger.models import Company
@@ -59,9 +60,33 @@ def _ytd_label(comparison: BudgetComparison) -> str:
     return f"Januar-{_MONTH_NAMES_NB[comparison.ytd_month - 1].lower()} {comparison.year}"
 
 
+def _side_label(side: str) -> str:
+    return {
+        "inntekt": "Inntekt",
+        "kostnad": "Kostnad",
+        "eiendel": "Eiendel",
+        "gjeld_ek": "Egenkapital/gjeld",
+    }.get(side, side)
+
+
+def _scope_suffix(comparison: BudgetComparison) -> str:
+    bits: list[str] = []
+    if comparison.scenario != DEFAULT_SCENARIO:
+        bits.append(f"Scenario: {comparison.scenario}")
+    if comparison.budget_kind is not BudgetKind.RESULTAT:
+        kind_lbl = "Balanse" if comparison.budget_kind is BudgetKind.BALANSE else "Likviditet"
+        bits.append(f"Type: {kind_lbl}")
+    if comparison.dimension_label:
+        bits.append(f"Dimensjon: {comparison.dimension_label}")
+    return ("  |  " + "  |  ".join(bits)) if bits else ""
+
+
 def render_budget_csv(company: Company, comparison: BudgetComparison) -> bytes:
     """Export budget vs. actual variance and monthly breakdown as Norwegian Excel CSV."""
-    period_label = f"Budsjettår {comparison.year} (hittil i år: {_ytd_label(comparison)})"
+    period_label = (
+        f"Budsjettår {comparison.year} (hittil i år: {_ytd_label(comparison)})"
+        f"{_scope_suffix(comparison)}"
+    )
     rows = _company_header(company, f"Budsjett mot regnskap - {comparison.name}", period_label)
     if comparison.notes:
         rows.append(["Notat", _safe_text(comparison.notes)])
@@ -119,7 +144,7 @@ def render_budget_csv(company: Company, comparison: BudgetComparison) -> bytes:
         ]
     )
     for group in comparison.groups:
-        side_label = "Inntekt" if group.side == "inntekt" else "Kostnad"
+        side_label = _side_label(group.side)
         rows.append(
             [
                 "Gruppe",
@@ -196,7 +221,10 @@ def render_budget_pdf(
     generated_on: date | None = None,
 ) -> bytes:
     """Render Budget vs. Actual report as A4 landscape PDF."""
-    period_label = f"Budsjettår {comparison.year}  |  Hittil i år: {_ytd_label(comparison)}"
+    period_label = (
+        f"Budsjettår {comparison.year}  |  Hittil i år: {_ytd_label(comparison)}"
+        f"{_scope_suffix(comparison)}"
+    )
     doc = _ReportWriter(
         company=company,
         title=f"Budsjett mot regnskap - {comparison.name}",

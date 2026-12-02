@@ -37,7 +37,8 @@ def _safe_text(value: str | None) -> str:
     if not value:
         return ""
     cleaned = value.replace("\r\n", " ").replace("\n", " ").replace("\r", " ")
-    if cleaned and cleaned[0] in _FORMULA_PREFIXES:
+    stripped = cleaned.lstrip(" \t\r\n")
+    if stripped and stripped[0] in _FORMULA_PREFIXES:
         return "'" + cleaned
     return cleaned
 

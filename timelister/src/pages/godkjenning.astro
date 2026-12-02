@@ -1,0 +1,794 @@
+---
+import PortalLayout from '../layouts/PortalLayout.astro';
+---
+
+<PortalLayout title="Godkjenning & team | Myntos Timelister">
+  <div id="mgr-banner" class="notice" hidden></div>
+
+  <section id="no-access" class="card" hidden>
+    <h2>Kun for administrator og eier</h2>
+    <p class="muted">
+      Godkjenning av timelister, invitasjoner og prosjekttilgang krever administrator- eller
+      eierrolle i selskapet.
+    </p>
+    <a class="btn btn-primary" href="/">Tilbake til Min uke</a>
+  </section>
+
+  <div id="mgr-workspace" hidden>
+    <!-- 1. Teamets ukeoversikt -->
+    <section class="card">
+      <div class="card-head">
+        <h2>Teamets ukeoversikt</h2>
+        <div class="row-actions">
+          <button id="tm-prev" class="btn btn-ghost btn-sm" type="button">← Forrige</button>
+          <strong id="tm-heading" class="num">Laster …</strong>
+          <button id="tm-next" class="btn btn-ghost btn-sm" type="button">Neste →</button>
+          <a id="link-billing" class="btn btn-ghost btn-sm" href="https://myntos.no/timer/" target="_blank" rel="noopener">
+            Fakturering &amp; lønnsomhet i Myntos ↗
+          </a>
+        </div>
+      </div>
+
+      <div class="kpi-grid">
+        <div class="kpi"><div class="kpi-label">Totalt ført i teamet</div><div id="tm-kpi-hours" class="kpi-value num">0,00 t</div></div>
+        <div class="kpi"><div class="kpi-label">Til godkjenning</div><div id="tm-kpi-sub" class="kpi-value num">0</div></div>
+        <div class="kpi"><div class="kpi-label">Godkjent</div><div id="tm-kpi-app" class="kpi-value num">0</div></div>
+        <div class="kpi"><div class="kpi-label">Ikke sendt inn</div><div id="tm-kpi-miss" class="kpi-value num">0</div></div>
+      </div>
+
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Person</th>
+              <th>Rolle</th>
+              <th class="num">Ført</th>
+              <th class="num">Overtid</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody id="tm-body"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 2. Godkjenningskø med massegodkjenning og overføring til lønn -->
+    <section class="card">
+      <div class="card-head">
+        <h2>Godkjenningskø</h2>
+        <div class="row-actions">
+          <button id="btn-bulk-approve" class="btn btn-primary btn-sm" type="button" disabled>
+            Godkjenn valgte
+          </button>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th><input id="chk-all-periods" type="checkbox" aria-label="Velg alle innsendte" /></th>
+              <th>Person</th>
+              <th>Periode</th>
+              <th class="num">Timer</th>
+              <th>Status</th>
+              <th style="text-align:right;">Handling</th>
+            </tr>
+          </thead>
+          <tbody id="queue-body"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 3. Inviter til timelister uten regnskapsinnsyn -->
+    <section class="card" id="invite-section">
+      <div class="card-head">
+        <h2>Inviter til timelister (uten regnskapsinnsyn)</h2>
+      </div>
+      <p class="muted-sm" style="margin-top:0;">
+        Personer invitert med rollen <strong>Ansatt</strong> får kun tilgang til
+        <code>timelister.myntos.no</code> og <code>ansatt.myntos.no</code> — null innsyn i regnskap,
+        bank, fakturaer, timesatser, kolleger eller regnskaps-KI.
+      </p>
+
+      <form id="invite-form" class="invite-grid">
+        <div class="field">
+          <label for="inv-email">E-postadresse</label>
+          <input id="inv-email" class="input" type="email" required placeholder="kari@bedrift.no" />
+        </div>
+        <div class="field">
+          <label for="inv-name">Fullt navn (valgfri)</label>
+          <input id="inv-name" class="input" type="text" placeholder="Kari Nordmann" maxlength="200" />
+        </div>
+        <div class="field">
+          <label for="inv-role">Rolle</label>
+          <select id="inv-role" class="input">
+            <option value="ansatt" selected>Ansatt — kun timelister &amp; ansattportal (anbefalt)</option>
+            <option value="member">Medlem — også bokføring</option>
+            <option value="admin">Administrator — full tilgang &amp; godkjenning</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="inv-portal">Startportal i invitasjonslenken</label>
+          <select id="inv-portal" class="input">
+            <option value="timelister" selected>timelister.myntos.no (Timelister)</option>
+            <option value="ansatt">ansatt.myntos.no (Ansattportal)</option>
+            <option value="regnskap">myntos.no (Regnskap)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="inv-emp">Knytt til ansatt i lønn (valgfri)</label>
+          <select id="inv-emp" class="input">
+            <option value="">Ingen (innleid / kun timelister)</option>
+          </select>
+        </div>
+        <div class="field" style="justify-content: flex-end;">
+          <button class="btn btn-primary" type="submit">Send invitasjon</button>
+        </div>
+      </form>
+
+      <div id="invite-link-box" class="notice notice-ok" hidden style="margin-top:0.85rem;">
+        <div style="margin-bottom:0.4rem;"><strong>Invitasjon opprettet!</strong> Del denne lenken direkte hvis mottaker ikke bruker e-post:</div>
+        <div class="row-actions">
+          <input id="invite-link-input" class="input" type="text" readonly style="flex:1;" />
+          <button id="btn-copy-invite" class="btn btn-primary btn-sm" type="button">Kopier lenke</button>
+        </div>
+      </div>
+
+      <h3 style="margin: 1.1rem 0 0.5rem; font-size:0.95rem;">Ventende invitasjoner</h3>
+      <div id="invitations-list" class="muted-sm">Laster …</div>
+    </section>
+
+    <!-- 4. Prosjekttilgang & aktivitetsmaler -->
+    <section class="two-col">
+      <div class="card">
+        <div class="card-head">
+          <h2>Prosjekttilgang</h2>
+        </div>
+        <p class="muted-sm" style="margin-top:0;">
+          Som standard kan alle medlemmer føre på alle aktive prosjekter. Begrens et prosjekt for å
+          velge nøyaktig hvem som ser det i Timelister.
+        </p>
+        <div class="field" style="margin-bottom:0.75rem;">
+          <label for="pa-project">Velg prosjekt</label>
+          <select id="pa-project" class="input"></select>
+        </div>
+        <label class="checkbox-inline" style="margin-bottom:0.65rem;">
+          <input id="pa-restrict" type="checkbox" />
+          Begrens dette prosjektet til utvalgte personer
+        </label>
+        <div id="pa-members-box" class="member-checks"></div>
+        <button id="btn-save-pa" class="btn btn-primary btn-sm" type="button" style="margin-top:0.75rem;">
+          Lagre prosjekttilgang
+        </button>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>Aktivitetsmaler (hurtigvalg)</h2>
+        </div>
+        <p class="muted-sm" style="margin-top:0;">
+          Vises som klikkbare brikker i timelisten og stoppeklokken.
+        </p>
+        <form id="preset-form" class="row-actions" style="margin-bottom:0.75rem;">
+          <input id="preset-name" class="input" type="text" placeholder="F.eks. Utvikling, Kundemøte" required maxlength="80" style="flex:1;" />
+          <select id="preset-project" class="input" style="max-width:170px;">
+            <option value="">Alle prosjekter</option>
+          </select>
+          <button class="btn btn-primary btn-sm" type="submit">Legg til</button>
+        </form>
+        <div id="presets-list" class="muted-sm">Laster …</div>
+      </div>
+    </section>
+  </div>
+</PortalLayout>
+
+<script>
+  import {
+    MYNTOS_BASE_URL,
+    api,
+    type ActivityPreset,
+    type Company,
+    type CompanyInvitation,
+    type CompanyMember,
+    type ManagerProject,
+    type ManagerTimesheetPeriod,
+    type ProjectAccess,
+    type TeamWeeklyOverview,
+  } from '../lib/api';
+  import { reportUnexpectedError } from '../lib/clienterrors';
+  import {
+    addDaysIso,
+    escapeHtml,
+    fmtDateNo,
+    fmtHoursUnit,
+    fmtShortDateNo,
+    isoDate,
+    periodStatusLabel,
+    roleLabel,
+  } from '../lib/format';
+  import { LANG_EVENT, t, withLangParam } from '../lib/i18n';
+  import { canInCompany, requirePortalContext } from '../lib/session';
+
+  let company: Company | null = null;
+  let teamDate = isoDate(new Date());
+  let members: CompanyMember[] = [];
+  let managerProjects: ManagerProject[] = [];
+  let cachedTeamWeek: TeamWeeklyOverview | null = null;
+  let cachedQueue: ManagerTimesheetPeriod[] | null = null;
+  let cachedInvitations: CompanyInvitation[] | null = null;
+  let cachedProjectAccess: ProjectAccess | null = null;
+  let cachedPresets: ActivityPreset[] | null = null;
+  let projectAccessGen = 0;
+
+  const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+
+  function showBanner(msg: string, kind: 'ok' | 'warn' | 'err' = 'ok') {
+    const el = $('mgr-banner');
+    el.className = `notice notice-${kind}`;
+    el.textContent = msg;
+    el.hidden = false;
+  }
+
+  function renderTeamWeek() {
+    if (!cachedTeamWeek) return;
+    const ov = cachedTeamWeek;
+    $('tm-heading').textContent = `${t('Uke', 'Week')} ${ov.iso_week} (${fmtShortDateNo(ov.week_start)}–${fmtDateNo(ov.week_end)})`;
+    $('tm-kpi-hours').textContent = fmtHoursUnit(ov.total_hours);
+    $('tm-kpi-sub').textContent = String(ov.submitted_count);
+    $('tm-kpi-app').textContent = String(ov.approved_count);
+    $('tm-kpi-miss').textContent = String(ov.missing_count);
+
+    $('tm-body').innerHTML = ov.members
+      .map(
+        (m) => `
+        <tr>
+          <td data-no-translate><strong>${escapeHtml(m.full_name)}</strong><div class="muted-sm">${escapeHtml(m.email ?? '')}</div></td>
+          <td>${escapeHtml(m.role ? roleLabel(m.role) : t('Ansatt (lønn)', 'Employee (payroll)'))}</td>
+          <td class="num">${fmtHoursUnit(m.total_worked_hours)}</td>
+          <td class="num">${fmtHoursUnit(m.overtime_hours)}</td>
+          <td><span class="badge ${m.period_status === 'godkjent' || m.period_status === 'overfort_lonn' ? 'badge-ok' : m.period_status === 'innsendt' ? 'badge-warn' : ''}">${escapeHtml(periodStatusLabel(m.period_status))}</span></td>
+        </tr>`,
+      )
+      .join('');
+  }
+
+  async function loadTeamWeek() {
+    if (!company) return;
+    cachedTeamWeek = await api.getTeamWeek(company.id, teamDate);
+    renderTeamWeek();
+  }
+
+  function renderQueue() {
+    if (!company || cachedQueue === null) return;
+    const cid = company.id;
+    const periods = cachedQueue;
+    const body = $('queue-body');
+    if (periods.length === 0) {
+      body.innerHTML = `<tr><td colspan="6" class="muted">${escapeHtml(t('Ingen innsendte timelister ennå.', 'No submitted timesheets yet.'))}</td></tr>`;
+      return;
+    }
+
+    body.innerHTML = periods
+      .slice(0, 40)
+      .map((p) => {
+        const canApprove = p.status === 'innsendt';
+        const canTransfer = p.status === 'godkjent' && p.employee_id !== null;
+        return `
+          <tr>
+            <td>${canApprove ? `<input type="checkbox" class="chk-period" value="${p.id}" />` : ''}</td>
+            <td><strong data-no-translate>${escapeHtml(p.employee_name)}</strong>${p.employee_id === null ? ` <span class="badge">${escapeHtml(t('Ekstern', 'External'))}</span>` : ''}</td>
+            <td class="num">${fmtDateNo(p.period_start)} – ${fmtDateNo(p.period_end)}</td>
+            <td class="num"><strong>${fmtHoursUnit(p.hours.total_worked_hours)}</strong></td>
+            <td><span class="badge ${p.status === 'godkjent' || p.status === 'overfort_lonn' ? 'badge-ok' : p.status === 'avvist' ? 'badge-err' : 'badge-warn'}">${escapeHtml(periodStatusLabel(p.status))}</span></td>
+            <td style="text-align:right;" class="row-actions">
+              ${canApprove ? `<button class="btn btn-primary btn-sm" type="button" data-app="${p.id}">${escapeHtml(t('Godkjenn', 'Approve'))}</button> <button class="btn btn-ghost btn-sm" type="button" data-rej="${p.id}">${escapeHtml(t('Avvis', 'Reject'))}</button>` : ''}
+              ${canTransfer ? `<button class="btn btn-gold btn-sm" type="button" data-pay="${p.id}">${escapeHtml(t('Overfør til lønn', 'Transfer to payroll'))}</button>` : ''}
+            </td>
+          </tr>
+        `;
+      })
+      .join('');
+
+    const updateBulkBtn = () => {
+      const checked = Array.from(document.querySelectorAll<HTMLInputElement>('.chk-period:checked'));
+      $<HTMLButtonElement>('btn-bulk-approve').disabled = checked.length === 0;
+    };
+    document.querySelectorAll<HTMLInputElement>('.chk-period').forEach((c) => {
+      c.onchange = updateBulkBtn;
+    });
+    updateBulkBtn();
+
+    body.querySelectorAll<HTMLButtonElement>('[data-app]').forEach((btn) => {
+      btn.onclick = async () => {
+        try {
+          await api.approvePeriod(cid, Number(btn.dataset.app));
+          showBanner(t('Timelisten ble godkjent.', 'The timesheet was approved.'));
+          await Promise.all([loadQueue(), loadTeamWeek()]);
+        } catch (err) {
+          showBanner(
+            err instanceof Error
+              ? err.message
+              : t('Kunne ikke godkjenne timelisten.', 'Could not approve timesheet.'),
+            'err',
+          );
+        }
+      };
+    });
+    body.querySelectorAll<HTMLButtonElement>('[data-rej]').forEach((btn) => {
+      btn.onclick = async () => {
+        const reason = window.prompt(
+          t(
+            'Oppgi årsak til avvisning (minst 3 tegn):',
+            'Enter reason for rejection (at least 3 characters):',
+          ),
+        );
+        if (!reason || reason.trim().length < 3) return;
+        try {
+          await api.rejectPeriod(cid, Number(btn.dataset.rej), reason.trim());
+          showBanner(t('Timelisten ble avvist.', 'The timesheet was rejected.'), 'warn');
+          await Promise.all([loadQueue(), loadTeamWeek()]);
+        } catch (err) {
+          showBanner(
+            err instanceof Error
+              ? err.message
+              : t('Kunne ikke avvise timelisten.', 'Could not reject timesheet.'),
+            'err',
+          );
+        }
+      };
+    });
+    body.querySelectorAll<HTMLButtonElement>('[data-pay]').forEach((btn) => {
+      btn.onclick = async () => {
+        try {
+          const res = await api.transferPeriodToPayroll(cid, Number(btn.dataset.pay));
+          showBanner(
+            t(
+              `Overført til lønnskjøring ${res.payroll_period}.`,
+              `Transferred to payroll run ${res.payroll_period}.`,
+            ),
+          );
+          await loadQueue();
+        } catch (err) {
+          showBanner(
+            err instanceof Error
+              ? err.message
+              : t('Kunne ikke overføre til lønn.', 'Could not transfer to payroll.'),
+            'err',
+          );
+        }
+      };
+    });
+  }
+
+  async function loadQueue() {
+    if (!company) return;
+    cachedQueue = await api.listAllPeriods(company.id);
+    renderQueue();
+  }
+
+  function renderInvitations() {
+    if (!company || cachedInvitations === null) return;
+    const cid = company.id;
+    const invs = cachedInvitations;
+    const box = $('invitations-list');
+    if (invs.length === 0) {
+      box.textContent = t('Ingen ventende invitasjoner.', 'No pending invitations.');
+      return;
+    }
+    box.innerHTML = `<table class="data-table"><thead><tr><th>${escapeHtml(t('E-post', 'Email'))}</th><th>${escapeHtml(t('Rolle', 'Role'))}</th><th>Portal</th><th>${escapeHtml(t('Utløper', 'Expires'))}</th><th></th></tr></thead><tbody>${invs
+      .map(
+        (i) =>
+          `<tr>
+            <td data-no-translate>${escapeHtml(i.email)}${i.full_name ? ` (${escapeHtml(i.full_name)})` : ''}</td>
+            <td>${escapeHtml(roleLabel(i.role))}</td>
+            <td>${escapeHtml(i.portal ?? t('standard', 'default'))}</td>
+            <td class="num">${fmtDateNo(i.expires_at)}</td>
+            <td style="text-align:right;">
+              <button class="btn btn-ghost btn-sm" type="button" data-resend="${i.id}">${escapeHtml(t('Ny lenke', 'New link'))}</button>
+              <button class="btn btn-ghost btn-sm" type="button" data-revoke="${i.id}">${escapeHtml(t('Trekk tilbake', 'Revoke'))}</button>
+            </td>
+          </tr>`,
+      )
+      .join('')}</tbody></table>`;
+
+    box.querySelectorAll<HTMLButtonElement>('[data-resend]').forEach((btn) => {
+      btn.onclick = async () => {
+        try {
+          const res = await api.resendInvitation(cid, Number(btn.dataset.resend));
+          if (res.invite_url) {
+            $<HTMLInputElement>('invite-link-input').value = res.invite_url;
+            $('invite-link-box').hidden = false;
+          }
+          showBanner(t('Ny invitasjonslenke generert.', 'New invitation link generated.'));
+        } catch (err) {
+          showBanner(
+            err instanceof Error
+              ? err.message
+              : t('Kunne ikke generere ny lenke.', 'Could not generate new link.'),
+            'err',
+          );
+        }
+      };
+    });
+    box.querySelectorAll<HTMLButtonElement>('[data-revoke]').forEach((btn) => {
+      btn.onclick = async () => {
+        try {
+          await api.revokeInvitation(cid, Number(btn.dataset.revoke));
+          showBanner(t('Invitasjonen ble trukket tilbake.', 'The invitation was revoked.'));
+          await loadInvitations();
+        } catch (err) {
+          showBanner(
+            err instanceof Error
+              ? err.message
+              : t('Kunne ikke trekke tilbake invitasjonen.', 'Could not revoke invitation.'),
+            'err',
+          );
+        }
+      };
+    });
+  }
+
+  async function loadInvitations() {
+    if (!company || !canInCompany(company, 'member:manage')) {
+      $('invite-section').hidden = true;
+      return;
+    }
+    cachedInvitations = await api.listInvitations(company.id);
+    renderInvitations();
+  }
+
+  function renderProjectAccess() {
+    if (!cachedProjectAccess) return;
+    const pa = cachedProjectAccess;
+    $<HTMLInputElement>('pa-restrict').checked = pa.restrict_members;
+    const allowed = new Set(pa.members.map((m) => m.user_id));
+    const box = $('pa-members-box');
+    box.innerHTML = members
+      .map(
+        (m) => `
+        <label class="checkbox-inline" style="display:flex; padding:0.2rem 0;">
+          <input type="checkbox" class="pa-user-chk" value="${m.user_id}" ${allowed.has(m.user_id) ? 'checked' : ''} />
+          <span><span data-no-translate>${escapeHtml(m.full_name)}</span> <span class="muted-sm">(${escapeHtml(roleLabel(m.role))})</span></span>
+        </label>`,
+      )
+      .join('');
+  }
+
+  async function loadProjectAccess(projectId: number) {
+    if (!company) return;
+    const gen = ++projectAccessGen;
+    const saveBtn = $<HTMLButtonElement>('btn-save-pa');
+    saveBtn.disabled = true;
+    try {
+      const nextAccess = await api.getProjectAccess(company.id, projectId);
+      if (gen !== projectAccessGen) return;
+      cachedProjectAccess = nextAccess;
+      renderProjectAccess();
+    } catch (err) {
+      if (gen !== projectAccessGen) return;
+      reportUnexpectedError(err);
+      showBanner(
+        err instanceof Error
+          ? err.message
+          : t('Kunne ikke hente prosjekttilgang.', 'Could not load project access.'),
+        'err',
+      );
+    } finally {
+      if (gen === projectAccessGen) saveBtn.disabled = false;
+    }
+  }
+
+  function renderPresets() {
+    if (!company || cachedPresets === null) return;
+    const cid = company.id;
+    const list = cachedPresets;
+    const box = $('presets-list');
+    if (list.length === 0) {
+      box.textContent = t(
+        'Ingen aktivitetsmaler opprettet ennå.',
+        'No activity presets created yet.',
+      );
+      return;
+    }
+    box.innerHTML = `<div class="chip-row">${list
+      .map(
+        (p) =>
+          `<span class="badge"><span data-no-translate>${escapeHtml(p.name)}</span> <button type="button" data-del-preset="${p.id}" style="border:none;background:none;cursor:pointer;color:inherit;margin-left:0.25rem;" title="${escapeHtml(t('Slett', 'Delete'))}">×</button></span>`,
+      )
+      .join('')}</div>`;
+    box.querySelectorAll<HTMLButtonElement>('[data-del-preset]').forEach((btn) => {
+      btn.onclick = async () => {
+        try {
+          await api.deleteActivityPreset(cid, Number(btn.dataset.delPreset));
+          await loadPresets();
+        } catch (err) {
+          showBanner(
+            err instanceof Error
+              ? err.message
+              : t('Kunne ikke slette aktiviteten.', 'Could not delete activity.'),
+            'err',
+          );
+        }
+      };
+    });
+  }
+
+  async function loadPresets() {
+    if (!company) return;
+    cachedPresets = await api.listActivityPresets(company.id);
+    renderPresets();
+  }
+
+  async function init() {
+    try {
+      const ctx = await requirePortalContext();
+      if (!ctx || !ctx.company) return;
+      company = ctx.company;
+
+      const canClose = canInCompany(company, 'ledger:close');
+      const canInvite = canInCompany(company, 'member:manage');
+      if (!canClose && !canInvite) {
+        $('no-access').hidden = false;
+        return;
+      }
+      $('mgr-workspace').hidden = false;
+      $<HTMLAnchorElement>('link-billing').href = withLangParam(`${MYNTOS_BASE_URL}/timer/`);
+
+      const cid = company.id;
+      if (canInvite) {
+        members = await api.listMembers(cid);
+      } else {
+        $('invite-section').hidden = true;
+      }
+      if (canClose) {
+        managerProjects = await api.listManagerProjects(cid);
+      }
+
+      const paSel = $<HTMLSelectElement>('pa-project');
+      const prSel = $<HTMLSelectElement>('preset-project');
+      for (const p of managerProjects.filter((x) => x.active)) {
+        const o1 = document.createElement('option');
+        o1.value = String(p.id);
+        o1.setAttribute('data-no-translate', '');
+        o1.textContent = `${p.code} — ${p.name}`;
+        paSel.appendChild(o1);
+        const o2 = o1.cloneNode(true) as HTMLOptionElement;
+        prSel.appendChild(o2);
+      }
+      paSel.onchange = () => {
+        if (paSel.value) void loadProjectAccess(Number(paSel.value));
+      };
+      if (canClose && paSel.value) await loadProjectAccess(Number(paSel.value));
+
+      if (canInvite) {
+        try {
+          const emps = await api.listPayrollEmployees(cid);
+          const empSel = $<HTMLSelectElement>('inv-emp');
+          for (const e of emps.filter((x) => x.is_active)) {
+            const opt = document.createElement('option');
+            opt.value = String(e.id);
+            opt.setAttribute('data-no-translate', '');
+            opt.textContent = `${e.full_name}${e.email ? ` (${e.email})` : ''}`;
+            empSel.appendChild(opt);
+          }
+        } catch {
+          // Payroll employee list optional
+        }
+      }
+
+    document.addEventListener(LANG_EVENT, () => {
+      $<HTMLAnchorElement>('link-billing').href = withLangParam(`${MYNTOS_BASE_URL}/timer/`);
+      renderTeamWeek();
+      renderQueue();
+      renderInvitations();
+      renderProjectAccess();
+      renderPresets();
+    });
+
+    $('tm-prev').onclick = () => {
+      teamDate = addDaysIso(teamDate, -7);
+      void loadTeamWeek().catch((err: unknown) => {
+        reportUnexpectedError(err);
+        showBanner(
+          err instanceof Error ? err.message : t('Kunne ikke laste uken.', 'Could not load week.'),
+          'err',
+        );
+      });
+    };
+    $('tm-next').onclick = () => {
+      teamDate = addDaysIso(teamDate, 7);
+      void loadTeamWeek().catch((err: unknown) => {
+        reportUnexpectedError(err);
+        showBanner(
+          err instanceof Error ? err.message : t('Kunne ikke laste uken.', 'Could not load week.'),
+          'err',
+        );
+      });
+    };
+
+    $<HTMLInputElement>('chk-all-periods').onchange = (ev) => {
+      const checked = (ev.target as HTMLInputElement).checked;
+      document.querySelectorAll<HTMLInputElement>('.chk-period').forEach((c) => {
+        c.checked = checked;
+      });
+      $<HTMLButtonElement>('btn-bulk-approve').disabled =
+        !checked || document.querySelectorAll('.chk-period').length === 0;
+    };
+
+    $('btn-bulk-approve').onclick = async () => {
+      const ids = Array.from(document.querySelectorAll<HTMLInputElement>('.chk-period:checked')).map(
+        (c) => Number(c.value),
+      );
+      if (ids.length === 0) return;
+      try {
+        await api.bulkApprovePeriods(cid, ids);
+        showBanner(
+          t(
+            `Godkjente ${ids.length} timelister.`,
+            `Approved ${ids.length} ${ids.length === 1 ? 'timesheet' : 'timesheets'}.`,
+          ),
+        );
+        await Promise.all([loadQueue(), loadTeamWeek()]);
+      } catch (err) {
+        showBanner(
+          err instanceof Error ? err.message : t('Kunne ikke massegodkjenne.', 'Could not bulk-approve.'),
+          'err',
+        );
+      }
+    };
+
+    $('invite-form').onsubmit = async (ev) => {
+      ev.preventDefault();
+      const email = $<HTMLInputElement>('inv-email').value.trim();
+      const full_name = $<HTMLInputElement>('inv-name').value.trim() || null;
+      const role = $<HTMLSelectElement>('inv-role').value;
+      const portal = $<HTMLSelectElement>('inv-portal').value as 'timelister' | 'ansatt' | 'regnskap';
+      const empVal = $<HTMLSelectElement>('inv-emp').value;
+      const employee_id = empVal ? Number(empVal) : null;
+      try {
+        const res = await api.inviteMember(cid, { email, role, full_name, employee_id, portal });
+        $<HTMLInputElement>('inv-email').value = '';
+        $<HTMLInputElement>('inv-name').value = '';
+        if (res.invite_url) {
+          $<HTMLInputElement>('invite-link-input').value = res.invite_url;
+          $('invite-link-box').hidden = false;
+        }
+        showBanner(
+          t(`Invitasjon opprettet for ${res.email}.`, `Invitation created for ${res.email}.`),
+        );
+        await loadInvitations();
+      } catch (err) {
+        showBanner(
+          err instanceof Error
+            ? err.message
+            : t('Kunne ikke sende invitasjon.', 'Could not send invitation.'),
+          'err',
+        );
+      }
+    };
+
+    $('btn-copy-invite').onclick = async () => {
+      const val = $<HTMLInputElement>('invite-link-input').value;
+      if (!navigator.clipboard?.writeText) {
+        showBanner(
+          t(
+            'Kunne ikke kopiere automatisk — merk lenken og kopier den manuelt.',
+            'Could not copy automatically — select the link and copy it manually.',
+          ),
+          'warn',
+        );
+        return;
+      }
+      try {
+        await navigator.clipboard.writeText(val);
+        showBanner(
+          t(
+            'Invitasjonslenke kopiert til utklippstavlen.',
+            'Invitation link copied to clipboard.',
+          ),
+        );
+      } catch {
+        showBanner(
+          t(
+            'Kunne ikke kopiere automatisk — merk lenken og kopier den manuelt.',
+            'Could not copy automatically — select the link and copy it manually.',
+          ),
+          'warn',
+        );
+      }
+    };
+
+    $('btn-save-pa').onclick = async () => {
+      const pid = Number(paSel.value);
+      if (!pid) return;
+      const restrict = $<HTMLInputElement>('pa-restrict').checked;
+      const userIds = Array.from(
+        document.querySelectorAll<HTMLInputElement>('.pa-user-chk:checked'),
+      ).map((c) => Number(c.value));
+      try {
+        await api.setProjectAccess(cid, pid, restrict, userIds);
+        showBanner(t('Prosjekttilgang oppdatert.', 'Project access updated.'));
+      } catch (err) {
+        showBanner(
+          err instanceof Error ? err.message : t('Kunne ikke lagre tilgang.', 'Could not save access.'),
+          'err',
+        );
+      }
+    };
+
+    $('preset-form').onsubmit = async (ev) => {
+      ev.preventDefault();
+      const name = $<HTMLInputElement>('preset-name').value.trim();
+      const pid = prSel.value ? Number(prSel.value) : null;
+      try {
+        await api.createActivityPreset(cid, { name, project_id: pid, default_billable: true });
+        $<HTMLInputElement>('preset-name').value = '';
+        await loadPresets();
+      } catch (err) {
+        showBanner(
+          err instanceof Error
+            ? err.message
+            : t('Kunne ikke lagre aktivitet.', 'Could not save activity.'),
+          'err',
+        );
+      }
+    };
+
+      const tasks: Promise<void>[] = [];
+      if (canClose) {
+        tasks.push(loadTeamWeek(), loadQueue(), loadPresets());
+      }
+      if (canInvite) {
+        tasks.push(loadInvitations());
+      }
+      await Promise.all(tasks);
+    } catch (err) {
+      showBanner(
+        err instanceof Error
+          ? err.message
+          : t('Kunne ikke laste godkjenningssiden.', 'Could not load approval workspace.'),
+        'err',
+      );
+    }
+  }
+
+  init();
+</script>
+
+<style>
+  .row-actions,
+  #queue-body :global(.row-actions) {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    align-items: center;
+  }
+  .invite-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: 0.75rem;
+  }
+  .two-col {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+    gap: 1rem;
+    margin-top: 1rem;
+  }
+  .two-col .card + .card {
+    margin-top: 0;
+  }
+  .member-checks {
+    max-height: 220px;
+    overflow-y: auto;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    padding: 0.5rem 0.7rem;
+  }
+  .checkbox-inline,
+  .member-checks :global(.checkbox-inline) {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    font-size: 0.88rem;
+  }
+</style>

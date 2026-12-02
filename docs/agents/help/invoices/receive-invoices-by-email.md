@@ -37,16 +37,20 @@ restrict the inbox to approved senders only.
 
 ## Steps
 
-1. Open **Mottatt** from the top menu (`https://myntos.no/innkommende/`).
-2. In the **E-postfaktura** card at the top, copy your company's `@myntos.no`
+1. Open **Mottatt** from the top menu (`https://myntos.no/innkommende/`). A red
+   count badge appears beside **Mottatt** whenever unhandled (**Nye**) e-mail
+   or EHF invoices are waiting to be booked or dismissed.
+2. In the compact **E-postfaktura** bar at the top, copy your company's `@myntos.no`
    address with **Kopier**.
 3. Send or forward an e-mail with a PDF or image attachment (PDF, PNG, JPEG,
    WebP, GIF or HEIC, up to 25 MB) to that address.
 4. Use the source toggle above the table to switch between **Alle**, **Kun
    e-faktura (EHF)**, and **Kun e-postfaktura**, and the status buttons
    (**Nye**, **Bokført**, **Avvist**, **Alle**) to narrow the list.
-5. Click a row to inspect it on the right. Check the **Avsender og sikkerhet**
-   box first:
+5. Click a row (or **Behandle ubehandlede**) to open the invoice across the
+   full page width below the top menu, with **Tilbake** and **Neste
+   ubehandlede** in the top right. Check the **Avsender og sikkerhet** box on
+   the left first:
    - **Egen bruker** (green): sent from a verified member of your company.
    - **Godkjent avsender** (green): matches your company's approved-sender list.
    - **Ukjent avsender** (amber): sender is not recognised yet; verify the
@@ -61,7 +65,7 @@ restrict the inbox to approved senders only.
      **Fakturanummer**, plus optional **Forfallsdato**, **KID /
      betalingsreferanse (valgfritt)** and **Leverandørens kontonummer
      (valgfritt)**).
-   Optionally choose «Gratis», «Medium» or «Smart» at **KI-nivå** (when KI is
+   Optionally choose «Lite», «Medium» or «Smart» at **KI-nivå** (when KI is
    enabled for the company; «Medium» and «Smart» require an active KI plan with
    weekly quota left) and press **Les vedlegg med KI** to pre-fill date,
    amount, invoice number, category and VAT code, check every field, and press
@@ -73,9 +77,9 @@ press **Avvis**. You can bring it back later under **Avvist** → **Åpne på ny
 
 ## Tighten sender security
 
-Administrators and owners can open **Sikkerhet og godkjente avsendere** inside
-the **E-postfaktura** card (or use the one-click **Godkjenn …** buttons on any
-received e-mail):
+Administrators and owners can open **Sikkerhet og godkjente avsendere** on the
+right side of the **E-postfaktura** bar (or use the one-click **Godkjenn …**
+buttons on any received e-mail):
 
 - Choose **Alle, med avsendervarsel** (default) to accept mail from anyone with
   clear warnings on unknown or suspicious senders.

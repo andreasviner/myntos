@@ -11,7 +11,9 @@ without either breaking the reference or rewriting history, and the party who
 has never been used is harmless.
 """
 
-from fastapi import APIRouter, status
+from typing import Annotated
+
+from fastapi import APIRouter, Query, status
 from pydantic import BaseModel, Field
 
 from myntos.api.deps import (
@@ -88,15 +90,25 @@ def _party_response(party: Party) -> PartyResponse:
 
 @router.get("/companies/{company_id}/parties", openapi_extra=KEY_READ | FAKTURA_INTEGRATION)
 async def list_parties(
-    context: CurrentCompany, db: DbSession, party_type: PartyType | None = None
+    context: CurrentCompany,
+    db: DbSession,
+    party_type: PartyType | None = None,
+    sok: Annotated[str | None, Query(max_length=120)] = None,
+    orgnr: Annotated[str | None, Query(max_length=16)] = None,
+    limit: Annotated[int | None, Query(ge=1, le=500)] = None,
+    offset: Annotated[int, Query(ge=0)] = 0,
 ) -> list[PartyResponse]:
     """The company's customers and suppliers, by type and then by name.
 
     A party is who the company trades with: a customer (``kunde``) an invoice is
     addressed to, or a supplier (``leverandor``) a payment went to. It is master
     data rather than bookkeeping, and SAF-T exports it as the customer and
-    supplier ledgers (kunde- og leverandørreskontro). ``party_type=kunde`` or
-    ``party_type=leverandor`` narrows the list to one kind.
+    supplier ledgers (kunde- og leverandørreskontro).
+
+    Optional query filters: ``party_type`` (``kunde`` or ``leverandor``),
+    ``sok`` (case-insensitive search across name, party number, and orgnr),
+    ``orgnr`` (exact 9-digit Norwegian orgnr match, ignoring spaces), and
+    optional pagination via ``limit`` (1-500) and ``offset``.
 
     Two numbers, and they are easy to mix up. ``id`` is the one the API takes
     back: it is what ``party_id`` means on an invoice and in
@@ -107,8 +119,34 @@ async def list_parties(
     may call it.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
-    found = await parties.list_parties(db, company=context.company, party_type=party_type)
+    found = await parties.list_parties(
+        db,
+        company=context.company,
+        party_type=party_type,
+        search=sok,
+        orgnr=orgnr,
+        limit=limit,
+        offset=offset,
+    )
     return [_party_response(party) for party in found]
+
+
+@router.get("/companies/{company_id}/parties/{party_pk}", openapi_extra=KEY_READ)
+async def get_party(
+    party_pk: int,
+    context: CurrentCompany,
+    db: DbSession,
+) -> PartyResponse:
+    """Fetch one customer (``kunde``) or supplier (``leverandor``) by its API ``id``.
+
+    Returns the party's name, ``party_type``, human-facing ``party_id`` number,
+    ``orgnr``, postal address, default ``invoice_language``, and ledger balance
+    account id. Refusals: 404 ``party_not_found`` when unknown or belonging to
+    another company. Needs ``ledger:read``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_READ)
+    party = await parties.get_party(db, company=context.company, party_pk=party_pk)
+    return _party_response(party)
 
 
 @router.post(

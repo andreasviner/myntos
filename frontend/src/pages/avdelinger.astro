@@ -1,4 +1,5 @@
 ---
+import Loader from '../components/Loader.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 ---
 
@@ -27,13 +28,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   </header>
 
   <p class="lead">
-    Kontoen sier hva et beløp var. En avdeling, et prosjekt eller en driftsgren sier hvilken del av
-    virksomheten det hører til, så du kan se hva hver del tjente og kostet. Du velger den når du
-    fører en betaling, og den står på bilaget for godt.
+    Opprett avdelinger, prosjekter eller driftsgrener for å se resultat og nøkkeltall per del av
+    virksomheten.
   </p>
 
   <p class="status" id="page-status" hidden></p>
-  <div class="empty" id="loading">Henter …</div>
+  <div class="loading-box" id="loading">
+    <Loader variant="screen" label="Henter avdelinger og prosjekter …" />
+  </div>
 
   <div id="content" hidden>
     {/* Rapporten først: den er det man kommer hit for de fleste gangene. */}
@@ -185,7 +187,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     margin-top: 1rem;
   }
   .months {
-    margin-top: 0.75rem;
+    margin: 0.75rem 0;
   }
   .months summary {
     cursor: pointer;
@@ -203,7 +205,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     margin-top: 1rem;
   }
   /* Det skriptet bygger får ikke sidens stempel, så reglene ankres i markupen. */
-  #report-rows :global(tr[data-kind='sum'] td) {
+  #report-rows :global(tr[data-kind='sum'] td),
+  #months-rows :global(tr[data-kind='sum'] td) {
     font-weight: 700;
   }
   #report-rows :global(tr[data-kind='uten'] td),
@@ -235,7 +238,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   #setup-list :global(.add-value) {
     margin-top: 0.5rem;
   }
+  #setup-list :global(.row-edit input),
+  #setup-list :global(.add-value input) {
+    width: auto;
+    flex: 1 1 10rem;
+    min-width: 0;
+    padding: 0.42rem 0.65rem;
+    font-size: 0.9rem;
+  }
   #setup-list :global(.add-value input[name='value']) {
+    flex: 0 1 8rem;
     max-width: 8rem;
   }
   #nibio-sets :global(fieldset) {
@@ -508,11 +520,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     form.className = 'add-value';
     form.noValidate = true;
     const code = document.createElement('input');
+    code.type = 'text';
     code.name = 'value';
     code.maxLength = 35;
     code.placeholder = 'Kode';
     code.setAttribute('aria-label', 'Kode');
     const name = document.createElement('input');
+    name.type = 'text';
     name.name = 'description';
     name.maxLength = 255;
     name.placeholder = 'Navn';

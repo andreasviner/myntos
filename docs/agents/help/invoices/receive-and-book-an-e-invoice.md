@@ -36,13 +36,17 @@ original received EHF XML unchanged under bokføringsloven § 13.
 
 ## Steps
 
-1. Open «Mottatt» in the top menu (`https://myntos.no/innkommende/`).
+1. Open «Mottatt» in the top menu (`https://myntos.no/innkommende/`). When one
+   or more unhandled («Nye») EHF or e-mail invoices are waiting, a red count
+   badge appears beside «Mottatt» until they are booked or dismissed.
 2. Use the source toggle (**Alle**, **Kun e-faktura (EHF)**, **Kun
    e-postfaktura**) and status buttons (**Nye**, **Bokført**, **Avvist**,
    **Alle**) to choose which invoices are listed.
-3. Click a row in the list to open its details on the right: supplier name and
-   orgnr, dates, KID, bank account number, invoice lines, VAT breakdown, and
-   links to «Last ned PDF» and «Last ned EHF (XML)».
+3. Click a row in the list (or **Behandle ubehandlede**) to open the invoice
+   across the full page width below the top menu: invoice details, amounts,
+   dates, KID, bank account number, invoice lines, and links to «Last ned PDF»
+   and «Last ned EHF (XML)» sit on the left, with booking and **Avvis** on the
+   right, and **Tilbake** and **Neste ubehandlede** in the top right.
 4. Under «Bokfør som bilag», check and fill in:
    - «Hvordan skal den bokføres?»: choose «Ubetalt leverandørfaktura (konto
      2400)» (default for EHF, so the bill appears under «Leverandørfakturaer»
@@ -74,10 +78,10 @@ ever need to book it later.
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| «Mottak av e-faktura er ikke slått på for dette selskapet ennå.» | Receiving is still off | Follow «Slå på mottak under Innstillinger for selskapet» ([Register for e-invoicing](https://myntos.no/llms/help/company-and-access/register-for-e-invoicing.md)) |
+| «E-fakturainnstillinger · Av» or «Mottak av e-faktura er ikke slått på ennå.» | Receiving is still off | Open **E-fakturainnstillinger** in the top right (or «Innstillinger for selskapet» → «E-faktura») and turn on receiving ([Register for e-invoicing](https://myntos.no/llms/help/company-and-access/register-for-e-invoicing.md)) |
 | «Fakturaen er i EUR. Skriv inn beløpet i norske kroner (NOK) …» | Foreign currency invoice | Enter the NOK amount actually paid from the bank in «Beløp i NOK (inkl. mva)» |
 | No «Bokfør som bilag» form | Their role is «Leser», or the invoice is already «Bokført» / «Avvist» | Ask someone with write access, or press «Åpne på nytt» if it was dismissed |
-| «E-faktura over Peppol er ikke satt opp i denne installasjonen av Myntos.» | The installation has no Peppol access point configured | Upload the supplier's PDF under «Betaling» instead |
+| «Mottak av e-faktura er ikke satt opp i denne installasjonen av Myntos.» | The installation has no e-invoice access point configured | Upload the supplier's PDF under «Betaling» instead |
 
 ## Good to know
 

@@ -1,0 +1,38 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import { TIMELISTER_BASE_URL } from '../lib/api';
+
+const timelisterTarget = `${TIMELISTER_BASE_URL}/`;
+---
+
+<BaseLayout
+  title="Timelister har flyttet til timelister.myntos.no | Myntos"
+  description="Myntos Timelister er nå en egen, helt adskilt tjeneste på timelister.myntos.no."
+  chrome="minimal"
+>
+  <section class="card" style="max-width: 34rem; margin: 2.5rem auto; text-align: center;">
+    <p class="eyebrow">Myntos Timelister</p>
+    <h1 style="margin: 0.3rem 0 0.75rem;">Timelister har flyttet</h1>
+    <p class="muted" style="margin-bottom: 1.4rem;">
+      Timelister og stempling er nå helt adskilt fra regnskapet på
+      <strong>timelister.myntos.no</strong>, slik at ansatte og innleide kan føre timer og bruke
+      timeliste-KI uten innsyn i selskapets bøker.
+    </p>
+    <a class="btn btn-primary" id="go-timelister" href={timelisterTarget}>
+      Åpne timelister.myntos.no →
+    </a>
+    <p class="card-hint" style="margin-top: 1rem;">
+      Skal du fakturere timer eller se prosjektlønnsomhet? Det ligger fortsatt under
+      <a href="/timer/">Timer og prosjekter</a>.
+    </p>
+  </section>
+
+  <script is:inline define:vars={{ timelisterTarget }}>
+    (function () {
+      var target = timelisterTarget + window.location.search + window.location.hash;
+      var link = document.getElementById('go-timelister');
+      if (link) link.setAttribute('href', target);
+      window.location.replace(target);
+    })();
+  </script>
+</BaseLayout>

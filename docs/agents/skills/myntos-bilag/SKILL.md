@@ -40,8 +40,9 @@ repeat a key or token to the person. Reading needs only `read`.
 ## Steps
 
 1. `GET /api/v1/companies/{company_id}/bilag?aar={year}`: the first 100
-   vouchers of the year. Narrow with:
-   - `maaned` (1-12),
+   vouchers of the year (or up to `limit`, 1–500). Narrow with:
+   - `maaned` (1-12), or an exact date range `fra_dato=YYYY-MM-DD` and/or
+     `til_dato=YYYY-MM-DD` within the financial year,
    - `journal`: one of the codes in `journals`, which the answer always gives
      for the whole year with a count each (`KONTANT` payments, `SALG` invoices,
      `MVA` VAT settlements, `IB` opening balance, `IMPORT` from the previous
@@ -50,9 +51,14 @@ repeat a key or token to the person. Reading needs only `read`.
    - `sok`: text in a voucher's or a line's description, or its number,
    - `med_dokument=true`: only vouchers with a file in the bilag archive, the
      way to find which vouchers the old program's documents went on,
-   - `rekkefolge=nyeste`: the newest first; the default is `eldste`.
+   - `rekkefolge=nyeste`: the newest first; the default is `eldste`,
+   - `limit` (1–500, default 100) and `fra` (offset).
    `total_count` is how many match; `fra` is the offset of the next page, in
    the order asked for.
+   To fetch one specific posted voucher directly by its database id (for example
+   from a `bilag.bokfort` webhook or a linked `voucher_id`), call
+   `GET /api/v1/companies/{company_id}/bilag/{voucher_id}` — returns the same
+   voucher shape with all lines and attached documents, or 404 `voucher_not_found`.
 2. Each voucher has `voucher_no`, `transaction_date`, `description`, `journal`
    and `journal_description`, `total` (the sum of its debits), `lines`, who
    registered it (`created_by_name`), `reverses_id` / `reversed_by_id` when it

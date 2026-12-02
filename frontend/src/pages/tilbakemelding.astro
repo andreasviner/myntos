@@ -1,23 +1,26 @@
 ---
+import Mascot from '../components/Mascot.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 ---
 
-{/* Tilbakemelding: feil, forbedringer og ønsker, fra hvem som helst, uten navn.
+{/* Tilbakemelding: feil, forbedringer og ønsker, fra hvem som helst, anonymt som standard.
 
     Siden spør ikke hvem du er, og API-et bak den gjør det heller ikke: ruten
     leser ikke innloggingen som sendes med, tabellen har ingen kolonne for
     konto, selskap eller IP-adresse, og forespørselen står ikke i serverens
-    tilgangslogg. Se docs/feedback.md.
+    tilgangslogg. Hvis avsenderen selv ønsker direkte svar, kan de frivillig
+    fylle inn en e-postadresse — den leses bare av den som drifter Myntos,
+    publiseres aldri og slettes sammen med meldingen. Se docs/feedback.md.
 
-    Det betyr at vi ikke kan finne igjen en tilbakemelding for noen. Derfor
-    får avsenderen én lenke med en referanse, vist én gang, og den er den eneste
-    veien tilbake: til svaret vårt, og til å trekke den tilbake. Siden sier det
-    rett ut, fordi en referanse ingen forsto at de måtte ta vare på, er en
-    tilbakemelding ingen kan følge.
+    Uten e-post kan vi ikke finne igjen en tilbakemelding for noen. Derfor
+    får avsenderen en lenke med en referanse, vist bare ved innsending, og den
+    er veien tilbake: til svaret vårt, og til å trekke tilbakemeldingen tilbake.
+    Siden sier det rett ut, fordi en referanse ingen forsto at de måtte ta vare
+    på, er en tilbakemelding ingen kan følge.
 
-    Listen nederst er det vi har lest og valgt å vise, med vår egen beskrivelse.
-    Avsenderens tekst publiseres aldri: folk skriver det de ser på, og i et
-    regnskapsprogram er det ofte noens regnskap.
+    Tilbakemeldingene vises aldri offentlig: bare den som drifter Myntos leser
+    dem (på /drift/), og bare avsenderen selv kan slå opp sin egen melding med
+    referanselenken.
 
     Skjemaet kan åpnes ferdig utfylt med #type=…&tekst=…&side=… (lib/feedback.ts),
     slik at en KI som hjelper noen uten nøkkel kan skrive meldingen og gi
@@ -25,16 +28,21 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
 <BaseLayout
   title="Tilbakemelding: meld feil og ønsker | Myntos"
-  description="Meld feil, foreslå forbedringer og ønsk deg funksjoner i Myntos, uten å logge inn. Vi lagrer ikke hvem du er."
+  description="Meld feil, foreslå forbedringer og ønsk deg funksjoner i Myntos, uten å logge inn. Anonymt som standard, med valgfri e-post for svar."
   width="wide"
 >
-  <div class="head">
-    <p class="pill">Tilbakemelding</p>
-    <h1>Si fra om feil, forbedringer og ønsker</h1>
-    <p class="lead">
-      Det meste som blir bedre i Myntos, blir det fordi noen sa fra. Du trenger ikke være logget
-      inn, og vi lagrer ikke hvem du er.
-    </p>
+  <div class="head page-banner">
+    <div class="page-banner-copy">
+      <p class="pill">Tilbakemelding</p>
+      <h1>Si fra om feil, forbedringer og ønsker</h1>
+      <p class="lead">
+        Det meste som blir bedre i Myntos, blir det fordi noen sa fra. Du trenger ikke være logget
+        inn, og vi lagrer ikke hvem du er med mindre du selv skriver inn e-post for å få svar.
+      </p>
+    </div>
+    <div class="page-banner-art">
+      <Mascot pose="kaffe" width={144} />
+    </div>
   </div>
 
   <div class="columns">
@@ -49,15 +57,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             <div><dt>Type</dt><dd id="item-kind"></dd></div>
             <div><dt>Sendt</dt><dd id="item-date"></dd></div>
             <div><dt>Status</dt><dd id="item-state"></dd></div>
+            <div id="item-contact-row" hidden><dt>Kontakt</dt><dd id="item-contact"></dd></div>
           </dl>
           <p class="quote" id="item-text"></p>
           <div id="item-reply-block" hidden>
             <h3 class="reply-title">Svar fra Myntos</h3>
             <p class="quote" id="item-reply"></p>
           </div>
-          <p class="card-hint" id="item-published" hidden>
-            Den står på listen «Dette har andre meldt», med vår egen beskrivelse.
-          </p>
           <button class="btn btn-ghost btn-small" type="button" id="withdraw">Trekk tilbake</button>
         </div>
       </section>
@@ -86,8 +92,23 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             <span>Hva skjedde, eller hva ønsker du deg?</span>
             <textarea name="text" rows="7" maxlength="5000" required></textarea>
             <span class="field-hint">
-              Skriv hva du trykket på og hva du ventet skulle skje. Vi kan ikke spørre deg om mer
-              etterpå, så ta med det som trengs. Ikke skriv navn, beløp eller annet fra regnskapet.
+              Skriv hva du trykket på og hva du ventet skulle skje. Ikke skriv navn, beløp eller
+              annet fra regnskapet.
+            </span>
+          </label>
+
+          <label class="field">
+            <span>E-post hvis du vil ha svar direkte (valgfritt)</span>
+            <input
+              type="email"
+              name="contact_email"
+              maxlength="254"
+              autocomplete="email"
+              placeholder="navn@eksempel.no"
+            />
+            <span class="field-hint">
+              La feltet stå tomt hvis du vil være helt anonym. Skriver du e-post her, er det bare
+              den som drifter Myntos som ser den, og den publiseres aldri.
             </span>
           </label>
 
@@ -101,11 +122,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
         {/* Erstatter skjemaet når det er sendt, så ingen sender det samme to ganger i
             tro på at det første trykket ikke virket. */}
-        <div id="sent" hidden>
+        <div id="sent" class="sent-box" hidden>
+          <Mascot pose="levert" width={92} />
           <p class="status" data-tone="ok">Takk! Tilbakemeldingen er sendt.</p>
-          <p>
+          <p id="sent-note-anon">
             Dette er lenken til den. Ta vare på den: med den kan du se svaret vårt, eller trekke
             tilbake det du skrev. Vi vet ikke hvem du er, så vi kan ikke finne den igjen for deg.
+          </p>
+          <p id="sent-note-email" hidden>
+            Vi har lagret e-postadressen din slik at vi kan svare deg direkte. Du kan også ta vare
+            på lenken under for å følge status eller trekke tilbakemeldingen (og e-postadressen)
+            tilbake når som helst.
           </p>
           <p class="link-line"><a id="sent-link" href="/tilbakemelding/"></a></p>
           <div class="actions">
@@ -122,18 +149,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         <h2 class="card-title">Hva vi lagrer</h2>
         <ul class="plain">
           <li>Teksten, typen og siden du skrev inn</li>
+          <li>E-postadressen din, bare hvis du selv velger å skrive den inn</li>
           <li>Når den kom, og om den kom fra en person eller en KI-agent</li>
         </ul>
         <h2 class="card-title second">Hva vi ikke lagrer</h2>
         <ul class="plain">
-          <li>Hvem du er, selv om du er logget inn</li>
+          <li>Kontoen din eller hvem du er, selv om du er logget inn</li>
           <li>Selskapet du jobber i</li>
           <li>IP-adressen din eller nettleseren din</li>
         </ul>
         <p class="card-hint">
-          Bare den som drifter Myntos leser teksten. Mer i <a href="/personvern/#tilbakemelding"
-            >personvernerklæringen</a
-          >.
+          Bare den som drifter Myntos leser tilbakemeldingene — ingenting publiseres offentlig. Mer
+          i <a href="/personvern/#tilbakemelding">personvernerklæringen</a>.
         </p>
       </section>
       <p class="note">
@@ -142,23 +169,21 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       </p>
     </aside>
   </div>
-
-  <section class="listing" aria-labelledby="list-title">
-    <h2 id="list-title">Dette har andre meldt</h2>
-    <p class="card-hint">
-      Det vi har lest og valgt å vise, med vår egen beskrivelse og ikke avsenderens tekst. Står det
-      du tenkte på her allerede, er svaret der også.
-    </p>
-    <p class="status" id="list-status" hidden></p>
-    <ul class="published" id="published"></ul>
-    <p class="card-hint" id="list-empty" hidden>Ingenting er publisert ennå.</p>
-  </section>
 </BaseLayout>
 
 <style>
   .head {
+    padding: 1.5rem 0 0.75rem;
+    margin-bottom: 1.25rem;
+  }
+  .head .page-banner-copy {
     max-width: 44rem;
-    padding: 2rem 0 1rem;
+  }
+  .sent-box {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.5rem;
   }
   .columns {
     display: grid;
@@ -182,10 +207,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     flex-direction: column;
     gap: 0.15rem;
     height: 100%;
-    padding: 0.6rem 0.7rem;
-    border: 1px solid var(--border-strong);
+    padding: 0.65rem 0.78rem;
+    border: 1px solid var(--border);
     border-radius: var(--radius-small);
+    background: var(--surface-2);
     cursor: pointer;
+    transition:
+      border-color 130ms ease,
+      background-color 130ms ease;
+  }
+  .kinds span:hover {
+    border-color: var(--border-strong);
   }
   .kinds small {
     color: var(--muted);
@@ -251,60 +283,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   .second {
     margin-top: 1rem;
   }
-  .listing {
-    margin-top: 2.5rem;
-    padding-top: 1.5rem;
-    border-top: 1px solid var(--border);
-  }
-  .published {
-    list-style: none;
-    padding: 0;
-    margin: 1.25rem 0 0;
-    display: grid;
-    gap: 0.75rem;
-  }
-  /* Radene bygges av skriptet, og en sides <style> når ikke det skriptet lager
-     (docs/frontend-conventions.md). Forankret i listen, som står i markeringen. */
-  .published :global(li) {
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    padding: 0.9rem 1.1rem;
-    background: var(--surface);
-  }
-  .published :global(.entry-head) {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: 0.4rem 0.8rem;
-  }
-  .published :global(.entry-kind),
-  .published :global(.entry-state) {
-    font-size: 0.76rem;
-    font-weight: 650;
-    padding: 0.15rem 0.55rem;
-    border-radius: var(--radius-pill);
-    border: 1px solid var(--border-strong);
-    color: var(--muted);
-  }
-  .published :global(.entry-state[data-status='done']) {
-    border-color: var(--accent-line);
-    background: var(--accent-soft);
-    color: var(--accent);
-  }
-  .published :global(.entry-summary) {
-    margin: 0.45rem 0 0;
-    font-weight: 600;
-  }
-  .published :global(.entry-reply) {
-    margin: 0.35rem 0 0;
-    color: var(--muted);
-    white-space: pre-wrap;
-  }
-  .published :global(.entry-date) {
-    margin-left: auto;
-    font-size: 0.82rem;
-    color: var(--faint);
-  }
 
   @media (width < 52rem) {
     .columns {
@@ -322,11 +300,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   import {
     ApiError,
     getFeedback,
-    listPublishedFeedback,
     sendFeedback,
     withdrawFeedback,
     type FeedbackItem,
-    type PublishedFeedback,
   } from '../lib/api';
   import { el, setStatus, show } from '../lib/dom';
   import {
@@ -337,23 +313,22 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type FeedbackKind,
   } from '../lib/feedback';
   import { isoDate } from '../lib/format';
-  import { forgetFragment } from '../lib/links';
+  import { forgetFragment, safePortalLinkUrl } from '../lib/links';
 
   const form = el<HTMLFormElement>('#feedback-form');
   const formStatus = el<HTMLParagraphElement>('#form-status');
   const sendButton = el<HTMLButtonElement>('#send');
   const text = el<HTMLTextAreaElement>('textarea[name="text"]', form);
+  const contactEmail = el<HTMLInputElement>('input[name="contact_email"]', form);
   const page = el<HTMLInputElement>('input[name="page"]', form);
   const sent = el('#sent');
+  const sentNoteAnon = el('#sent-note-anon');
+  const sentNoteEmail = el('#sent-note-email');
   const sentLink = el<HTMLAnchorElement>('#sent-link');
 
   const itemCard = el('#item-card');
   const itemStatus = el<HTMLParagraphElement>('#item-status');
   const item = el('#item');
-
-  const listStatus = el<HTMLParagraphElement>('#list-status');
-  const published = el<HTMLUListElement>('#published');
-  const listEmpty = el('#list-empty');
 
   function chosenKind(): FeedbackKind {
     const checked = form.querySelector<HTMLInputElement>('input[name="kind"]:checked');
@@ -382,13 +357,22 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       setStatus(formStatus, 'Skriv litt mer, minst 10 tegn, så vi forstår hva det gjelder.');
       return;
     }
+    const email = contactEmail.value.trim() || null;
     sendButton.disabled = true;
     sendButton.textContent = 'Sender …';
     setStatus(formStatus, '');
-    void sendFeedback({ kind: chosenKind(), text: message, page: page.value.trim() || null })
+    void sendFeedback({
+      kind: chosenKind(),
+      text: message,
+      page: page.value.trim() || null,
+      contact_email: email,
+    })
       .then((answer) => {
-        sentLink.href = answer.url;
-        sentLink.textContent = answer.url;
+        const safeUrl = safePortalLinkUrl(answer.url) ?? '/tilbakemelding/';
+        sentLink.href = safeUrl;
+        sentLink.textContent = safeUrl;
+        show(sentNoteEmail, email !== null);
+        show(sentNoteAnon, email === null);
         show(form, false);
         show(sent, true);
         // Lenken i adressefeltet i stedet for det utfylte skjemaet: et nytt
@@ -415,6 +399,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   });
 
   el<HTMLButtonElement>('#copy-link').addEventListener('click', () => {
+    if (!navigator.clipboard?.writeText) {
+      window.getSelection()?.selectAllChildren(sentLink);
+      return;
+    }
     void navigator.clipboard.writeText(sentLink.href).then(
       () => setStatus(formStatus, 'Lenken er kopiert.', 'ok'),
       // Utklippstavlen kan være sperret; lenken står der og kan markeres.
@@ -432,16 +420,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     text.focus();
   });
 
-  // --- Én tilbakemelding, med referansen ----------------------------------------------
+  // --- En tilbakemelding, med referansen ----------------------------------------------
 
   function drawItem(found: FeedbackItem): void {
     el('#item-kind').textContent = KIND_LABELS[found.kind];
     el('#item-date').textContent = dayOf(found.created_at);
     el('#item-state').textContent = STATUS_LABELS[found.status];
+    el('#item-contact').textContent = found.contact_email ?? '';
+    show(el('#item-contact-row'), found.contact_email !== null);
     el('#item-text').textContent = found.text;
     el('#item-reply').textContent = found.reply ?? '';
     show(el('#item-reply-block'), found.reply !== null);
-    show(el('#item-published'), found.published);
     show(item, true);
   }
 
@@ -470,7 +459,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           show(item, false);
           setStatus(itemStatus, 'Trukket tilbake. Den er slettet hos oss.', 'ok');
           forgetFragment();
-          loadList();
         })
         .catch((error: unknown) => {
           setStatus(
@@ -482,48 +470,4 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   if (prefill.reference !== null) openItem(prefill.reference);
-
-  // --- Det som er publisert -------------------------------------------------------------
-
-  function entry(found: PublishedFeedback): HTMLLIElement {
-    const row = document.createElement('li');
-    const head = document.createElement('div');
-    head.className = 'entry-head';
-    const kind = document.createElement('span');
-    kind.className = 'entry-kind';
-    kind.textContent = KIND_LABELS[found.kind];
-    const state = document.createElement('span');
-    state.className = 'entry-state';
-    state.dataset.status = found.status;
-    state.textContent = STATUS_LABELS[found.status];
-    const date = document.createElement('span');
-    date.className = 'entry-date';
-    date.textContent = `Meldt ${isoDate(found.received_on)}`;
-    head.append(kind, state, date);
-    const summary = document.createElement('p');
-    summary.className = 'entry-summary';
-    summary.textContent = found.summary;
-    row.append(head, summary);
-    if (found.reply !== null) {
-      const reply = document.createElement('p');
-      reply.className = 'entry-reply';
-      reply.textContent = found.reply;
-      row.append(reply);
-    }
-    return row;
-  }
-
-  function loadList(): void {
-    void listPublishedFeedback()
-      .then((items) => {
-        setStatus(listStatus, '');
-        published.replaceChildren(...items.map(entry));
-        show(listEmpty, items.length === 0);
-      })
-      .catch(() => {
-        setStatus(listStatus, 'Vi fikk ikke hentet listen akkurat nå.');
-      });
-  }
-
-  loadList();
 </script>

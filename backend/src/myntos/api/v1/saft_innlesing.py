@@ -57,7 +57,7 @@ from myntos.api.v1.saft_import import (
 from myntos.db.session import get_session_factory
 from myntos.domain.identity.access import Permission, has_permission, require_permission
 from myntos.domain.ledger.models import AccountType, PartyType
-from myntos.saft import intake, jobs
+from myntos.saft import formats, intake, jobs
 from myntos.saft.models import (
     FileKind,
     ImportedDocument,
@@ -97,6 +97,7 @@ class YearResponse(BaseModel):
     year: int
     file_name: str
     software: str | None
+    software_id: str | None = None
     start_date: date
     end_date: date
     #: Whether the file runs to 31 December. Only the last year may not.
@@ -327,6 +328,16 @@ async def _response(db: DbSession, context: CurrentCompany, job: SaftImport) -> 
 class _UploadFields(BaseModel):
     til: date | None = None
     sammenlign: bool = False
+    format: Literal[
+        "auto",
+        "saft",
+        "tripletex_csv",
+        "sie4",
+        "gbat10",
+        "journal_csv",
+        "journal_xlsx",
+    ] = "auto"
+    program: str | None = Field(default=None, max_length=120)
 
 
 #: The body, written out: the route reads it itself, after the caller is
@@ -342,8 +353,10 @@ _UPLOAD_BODY: dict[str, Any] = {
                     "files": {
                         "type": "array",
                         "items": {"type": "string", "format": "binary"},
-                        "description": "One SAF-T file per year, XML or ZIP, or Fiken's "
-                        "complete export as it downloads.",
+                        "description": "Accounting ledger export files: SAF-T Financial XML/ZIP "
+                        "(including Fiken or Visma eAccounting complete exports), Tripletex "
+                        "Årsregnskap CSV dump ZIP or CSVs, Nordic SIE4 (.se/.si), Norwegian "
+                        "GBAT10, or Hovedbok / General Ledger CSV or Excel (.xlsx).",
                     },
                     "til": {
                         "type": "string",
@@ -356,6 +369,26 @@ _UPLOAD_BODY: dict[str, Any] = {
                         "description": "Compare one file with the books instead of bringing "
                         "the books over.",
                     },
+                    "format": {
+                        "type": "string",
+                        "enum": [
+                            "auto",
+                            "saft",
+                            "tripletex_csv",
+                            "sie4",
+                            "gbat10",
+                            "journal_csv",
+                            "journal_xlsx",
+                        ],
+                        "default": "auto",
+                        "description": "Optional explicit export format override; defaults to "
+                        "automatic detection from file contents.",
+                    },
+                    "program": {
+                        "type": "string",
+                        "description": "Optional source accounting program slug or name hint "
+                        "(e.g. tripletex, fiken, poweroffice, visma-eaccounting, xero).",
+                    },
                 },
             }
         }
@@ -366,7 +399,7 @@ _UPLOAD_BODY: dict[str, Any] = {
 def _fields(form: FormData) -> _UploadFields:
     raw = {
         name: value
-        for name in ("til", "sammenlign")
+        for name in ("til", "sammenlign", "format", "program")
         if isinstance(value := form.get(name), str) and value != ""
     }
     try:
@@ -391,25 +424,30 @@ async def upload_files(
     working: Working,
     background: BackgroundTasks,
 ) -> ImportResponse:
-    """Upload the previous program's SAF-T files, to be read on the server. Posts nothing.
+    """Upload accounting exports from the previous program, to be read on the server. Posts nothing.
 
-    SAF-T Financial is the export every Norwegian accounting program writes
-    (Tripletex, Fiken, PowerOffice, Visma …): the chart of accounts with every
-    balance, the customers and suppliers, and every voucher, for one financial
-    year per file. Send them as ``multipart/form-data``, each in a ``files``
-    field: the XML, or the ZIP it downloads as, at most 2 GB in all and ten
-    years. **Fiken's complete export** («Komplett eksport»,
-    ``fiken-komplett-<firma>.zip``) can be sent as it is: every SAF-T file in a
-    ZIP is taken out and read, one per year, and the documents beside them (the
-    receipts and invoices behind the vouchers) are kept with the books when the
-    import is posted, each under the folder path it had in the export, on no
-    voucher (``archives`` in the review; list them afterwards with
-    ``GET …/saft/dokumenter``). Answers **202** with the import at once; reading a year of
-    vouchers takes seconds to minutes, so poll ``GET …/saft/innlesing/{import_id}``
-    until ``status`` is ``ready`` or ``failed``. Nothing has to stay connected.
-    One file is read up to 1 GB of XML and 300 000 voucher lines; a larger year
-    is refused (``invalid_saft_file``), and the old program can usually export a
-    shorter period.
+    Automatically detects and imports full-ledger exports from Norwegian and
+    international accounting programs: **SAF-T Financial** XML/ZIP (Tripletex,
+    Fiken including «Komplett eksport» ``fiken-komplett-<firma>.zip``,
+    PowerOffice Go, Conta, Visma eAccounting/Spiris including nested SAF-T
+    ZIPs, Visma Business/Global/.net/Mamut, DNB Regnskap, SpareBank 1 Regnskap,
+    Uni Economy, 24SevenOffice/Finago, Duett, Xledger, Luca, Systima, Agro),
+    **Tripletex Årsregnskap CSV dumps** (ZIP or loose monthly CSVs), **Nordic
+    SIE4** (``.se``/``.si`` from Visma eAccounting, Fortnox, Bokio), **Norwegian
+    GBAT10**, and **Hovedbok / General Ledger CSV or Excel (``.xlsx``)** (e.g.
+    PowerOffice, Fiken Excel, Xero, QuickBooks).
+
+    Send files as ``multipart/form-data`` in ``files`` (up to 2 GB in all and
+    ten years). Optionally pass ``format`` (``auto`` default, or ``saft``,
+    ``tripletex_csv``, ``sie4``, ``gbat10``, ``journal_csv``, ``journal_xlsx``)
+    and ``program`` (optional source program slug/name hint). When a ZIP
+    contains documents alongside SAF-T or ledger files (such as Fiken's
+    «Komplett eksport» or Visma eAccounting's complete export), those documents
+    are archived on posting (``archives`` in the review; list them afterwards
+    with ``GET …/saft/dokumenter``). Answers **202** with the import at once;
+    poll ``GET …/saft/innlesing/{import_id}`` until ``status`` is ``ready`` or
+    ``failed``. One SAF-T file is read up to 1 GB of XML and 300 000 voucher
+    lines.
 
     **To bring the books over** (the default): one file per year, from
     1 January, the years in a row, all but the last one whole. The earliest
@@ -447,13 +485,38 @@ async def upload_files(
     # are (core/security.py, BodySizeLimitMiddleware). The parameters above are
     # all in the path and the headers, so nothing has read the body yet.
     require_permission(context.membership.role, Permission.LEDGER_READ)
-    async with request.form(max_files=100, max_fields=10) as form:
+    active_imports = await db.scalar(
+        select(func.count())
+        .select_from(SaftImport)
+        .where(
+            SaftImport.company_id == context.company.id,
+            SaftImport.status.in_((ImportStatus.READING, ImportStatus.READY, ImportStatus.POSTING)),
+        )
+    )
+    if (active_imports or 0) >= 10:
+        from myntos.saft.errors import InvalidSaftFileError
+
+        raise InvalidSaftFileError(
+            "selskapet har allerede 10 aktive eller upostede importer. "
+            "Slett eller fullfør en eksisterende import før du laster opp en ny."
+        )
+    async with request.form(max_files=200, max_fields=20) as form:
         fields = _fields(form)
         purpose = ImportPurpose.SAMMENLIGNING if fields.sammenlign else ImportPurpose.IMPORT
         if purpose is ImportPurpose.IMPORT:
             require_permission(context.membership.role, Permission.LEDGER_WRITE)
         uploads = [value for value in form.getlist("files") if isinstance(value, UploadFile)]
-        kept = await intake.keep_saft_files(working, purpose, uploads)
+        software_hint: str | None = None
+        if fields.program:
+            known = formats.PROGRAMS_BY_SLUG.get(fields.program.strip().lower())
+            software_hint = known.name if known is not None else fields.program.strip()
+        kept = await intake.keep_saft_files(
+            working,
+            purpose,
+            uploads,
+            format_override=fields.format,
+            software_hint=software_hint,
+        )
     try:
         job = await jobs.create(
             db,

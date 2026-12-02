@@ -1,0 +1,1226 @@
+---
+import Loader from '../components/Loader.astro';
+import Mascot from '../components/Mascot.astro';
+import BaseLayout from '../layouts/BaseLayout.astro';
+---
+
+<BaseLayout
+  title="CRM og salgspipeline | Myntos"
+  description="Følg opp kontaktpersoner, salgsmuligheter i pipeline med vektet prognose i kroner, samt samtaler, møter og oppgaver."
+  width="wide"
+>
+  <div class="crm-page">
+    <header class="page-head">
+      <div>
+        <p class="eyebrow">CRM og salgspipeline</p>
+        <h1 data-session-company></h1>
+      </div>
+      <div class="head-actions">
+        <a class="btn btn-ghost btn-small" href="/parter/">Kunder og leverandører</a>
+        <a class="btn btn-ghost btn-small" href="/tilbud/">Tilbud og ordre</a>
+      </div>
+    </header>
+
+    <p class="lead">
+      Samle kontaktpersoner per kunde og leverandør, følg salgsmuligheter fra første kontakt til
+      signert avtale med vektet prognose i kroner, og hold oversikt over kommende oppfølginger.
+    </p>
+
+    <p class="status" id="page-status" role="status" hidden></p>
+    <div class="loading-box" id="loading">
+      <Loader variant="screen" label="Henter salgspipeline, kontakter og aktiviteter …" />
+    </div>
+
+    <div id="crm-content" hidden>
+      {/* --- Nøkkeltall ----------------------------------------------------- */}
+      <section class="kpi-grid" aria-label="Nøkkeltall for salgspipeline">
+        <div class="kpi-card">
+          <span class="kpi-label">Åpen pipeline</span>
+          <strong class="kpi-value" id="kpi-open-value">0,00 kr</strong>
+          <span class="kpi-sub" id="kpi-open-count">0 muligheter</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Vektet prognose</span>
+          <strong class="kpi-value" id="kpi-weighted">0,00 kr</strong>
+          <span class="kpi-sub">Justert for sannsynlighet</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Vunnet salg</span>
+          <strong class="kpi-value" id="kpi-won">0,00 kr</strong>
+          <span class="kpi-sub" id="kpi-winrate">Vinnrate: -</span>
+        </div>
+        <div class="kpi-card" id="kpi-overdue-card">
+          <span class="kpi-label">Forfalte oppfølginger</span>
+          <strong class="kpi-value" id="kpi-overdue">0</strong>
+          <span class="kpi-sub" id="kpi-upcoming">0 kommende oppgaver</span>
+        </div>
+      </section>
+
+      <div class="card readonly-note" id="readonly" hidden>
+        <h2 class="card-title">Du har lesetilgang</h2>
+        <p class="card-hint">
+          Rollen din lar deg se salgspipeline, kontaktpersoner og aktiviteter, men ikke opprette
+          eller endre dem.
+        </p>
+      </div>
+
+      {/* --- Salgspipeline (tavle) ------------------------------------------ */}
+      <section class="card section-gap" id="pipeline">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">Salgspipeline</h2>
+            <p class="card-hint">
+              Flytt salgsmuligheter mellom fasene fra «Ny» til «Vunnet» eller «Tapt». Kommersiell
+              oversikt som ikke bokføres i regnskapet.
+            </p>
+          </div>
+          <div class="section-controls">
+            <label class="toggle-pill" for="toggle-closed-stages">
+              <input type="checkbox" id="toggle-closed-stages" />
+              <span id="toggle-closed-label">Vis vunnet og tapt</span>
+            </label>
+            <button
+              type="button"
+              class="btn btn-primary btn-small"
+              id="toggle-deal-form"
+              aria-expanded="false"
+              aria-controls="deal-form"
+              hidden
+            >
+              + Ny mulighet
+            </button>
+          </div>
+        </div>
+
+        <p class="status" id="deal-status" hidden></p>
+
+        <form class="subform subform-top" id="deal-form" hidden>
+          <h3>Ny salgsmulighet</h3>
+          <div class="field-row-3">
+            <label class="field">
+              <span>Tittel</span>
+              <input type="text" name="title" required maxlength="200" placeholder="F.eks. Årsavtale rådgivning" />
+            </label>
+            <label class="field">
+              <span>Kunde eller leverandør</span>
+              <select name="party_id" id="deal-party"></select>
+            </label>
+            <label class="field">
+              <span>Kontaktperson</span>
+              <select name="contact_id" id="deal-contact"></select>
+            </label>
+          </div>
+          <div class="field-row-4">
+            <label class="field">
+              <span>Fase</span>
+              <select name="stage">
+                <option value="ny">Ny</option>
+                <option value="kontaktet">Kontaktet</option>
+                <option value="tilbud_sendt">Tilbud sendt</option>
+                <option value="forhandling">Forhandling</option>
+                <option value="vunnet">Vunnet</option>
+                <option value="tapt">Tapt</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Verdi (kr)</span>
+              <input type="text" name="value_nok" inputmode="decimal" value="0,00" />
+            </label>
+            <label class="field">
+              <span>Sannsynlighet (%)</span>
+              <input type="number" name="probability_percent" min="0" max="100" value="50" />
+            </label>
+            <label class="field">
+              <span>Forventet avklaring</span>
+              <input type="date" name="expected_close_date" />
+            </label>
+          </div>
+          <div class="field-row">
+            <label class="field">
+              <span>Knytt til tilbud (valgfritt)</span>
+              <select name="quote_id" id="deal-quote"></select>
+            </label>
+            <label class="field">
+              <span>Notater (valgfritt)</span>
+              <input type="text" name="notes" maxlength="2000" placeholder="Kort bakgrunn eller neste steg" />
+            </label>
+          </div>
+          <div class="form-actions">
+            <button class="btn btn-primary btn-small" type="submit">Lagre salgsmulighet</button>
+            <button class="btn btn-ghost btn-small" type="button" id="cancel-deal-form">Avbryt</button>
+          </div>
+        </form>
+
+        <div class="pipeline-board" id="pipeline-board"></div>
+      </section>
+
+      {/* --- Kontaktpersoner ------------------------------------------------ */}
+      <section class="card section-gap" id="kontakter">
+        <div class="card-head">
+          <h2 class="card-title">Kontaktpersoner</h2>
+          <div class="section-controls filter-bar">
+            <select id="filter-contact-party" aria-label="Filtrer kontakter på part"></select>
+            <input
+              type="search"
+              id="contact-search"
+              placeholder="Søk på navn, e-post eller telefon …"
+              aria-label="Søk i kontaktpersoner"
+            />
+            <button
+              type="button"
+              class="btn btn-primary btn-small"
+              id="toggle-contact-form"
+              aria-expanded="false"
+              aria-controls="contact-form"
+              hidden
+            >
+              + Ny kontakt
+            </button>
+          </div>
+        </div>
+
+        <p class="status" id="contact-status" hidden></p>
+
+        <form class="subform subform-top" id="contact-form" hidden>
+          <h3>Ny kontaktperson</h3>
+          <div class="field-row-3">
+            <label class="field">
+              <span>Kunde eller leverandør</span>
+              <select name="party_id" id="contact-party" required></select>
+            </label>
+            <label class="field">
+              <span>Fullt navn</span>
+              <input type="text" name="full_name" required maxlength="160" placeholder="Kari Nordmann" />
+            </label>
+            <label class="field">
+              <span>Stilling / rolle</span>
+              <input type="text" name="role_title" maxlength="120" placeholder="Daglig leder" />
+            </label>
+          </div>
+          <div class="field-row">
+            <label class="field">
+              <span>E-post</span>
+              <input type="email" name="email" maxlength="255" placeholder="kari@bedrift.no" />
+            </label>
+            <label class="field">
+              <span>Telefon</span>
+              <input type="tel" name="phone" maxlength="40" placeholder="900 11 223" />
+            </label>
+          </div>
+          <label class="check-inline">
+            <input type="checkbox" name="is_primary" />
+            <span>Hovedkontakt</span>
+          </label>
+          <div class="form-actions">
+            <button class="btn btn-primary btn-small" type="submit">Lagre kontaktperson</button>
+            <button class="btn btn-ghost btn-small" type="button" id="cancel-contact-form">Avbryt</button>
+          </div>
+        </form>
+
+        <div class="table-scroll">
+          <table class="data" id="contacts-table">
+            <thead>
+              <tr>
+                <th>Navn</th>
+                <th>Bedrift</th>
+                <th>Stilling</th>
+                <th>E-post</th>
+                <th>Telefon</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="contacts-body"></tbody>
+          </table>
+        </div>
+        <div class="empty-box empty-box-compact" id="contacts-empty" hidden>
+          <Mascot pose="tom" width={88} />
+          <p>Ingen kontaktpersoner registrert ennå.</p>
+        </div>
+      </section>
+
+      {/* --- Aktiviteter og oppfølginger ------------------------------------ */}
+      <section class="card section-gap" id="aktiviteter">
+        <div class="card-head">
+          <h2 class="card-title">Aktiviteter og oppfølginger</h2>
+          <div class="section-controls">
+            <label class="check-inline">
+              <input type="checkbox" id="filter-upcoming" />
+              <span>Vis kun åpne med frist</span>
+            </label>
+            <button
+              type="button"
+              class="btn btn-primary btn-small"
+              id="toggle-activity-form"
+              aria-expanded="false"
+              aria-controls="activity-form"
+              hidden
+            >
+              + Ny aktivitet
+            </button>
+          </div>
+        </div>
+
+        <p class="status" id="activity-status" hidden></p>
+
+        <form class="subform subform-top" id="activity-form" hidden>
+          <h3>Ny aktivitet eller oppgave</h3>
+          <div class="field-row-3">
+            <label class="field">
+              <span>Type</span>
+              <select name="activity_kind">
+                <option value="oppgave">Oppgave</option>
+                <option value="samtale">Samtale</option>
+                <option value="mote">Møte</option>
+                <option value="epost">E-post</option>
+                <option value="notat">Notat</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Emne</span>
+              <input type="text" name="subject" required maxlength="200" placeholder="Følg opp tilbud T-1" />
+            </label>
+            <label class="field">
+              <span>Frist (valgfritt)</span>
+              <input type="date" name="due_date" />
+            </label>
+          </div>
+          <div class="field-row">
+            <label class="field">
+              <span>Kunde eller leverandør</span>
+              <select name="party_id" id="act-party"></select>
+            </label>
+            <label class="field">
+              <span>Salgsmulighet</span>
+              <select name="deal_id" id="act-deal"></select>
+            </label>
+          </div>
+          <label class="field">
+            <span>Beskrivelse (valgfritt)</span>
+            <textarea name="body" rows="2" maxlength="2000" placeholder="Notater fra samtalen eller hva som må følges opp"></textarea>
+          </label>
+          <div class="form-actions">
+            <button class="btn btn-primary btn-small" type="submit">Lagre aktivitet</button>
+            <button class="btn btn-ghost btn-small" type="button" id="cancel-activity-form">Avbryt</button>
+          </div>
+        </form>
+
+        <div class="table-scroll">
+          <table class="data" id="activities-table">
+            <thead>
+              <tr>
+                <th>Status</th>
+                <th>Type</th>
+                <th>Emne</th>
+                <th>Kunde / mulighet</th>
+                <th>Frist</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="activities-body"></tbody>
+          </table>
+        </div>
+        <p class="muted" id="activities-empty" hidden>Ingen aktiviteter registrert ennå.</p>
+      </section>
+    </div>
+  </div>
+</BaseLayout>
+
+<style>
+  .page-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-bottom: 0.75rem;
+  }
+  .page-head h1 {
+    margin: 0;
+    font-size: clamp(1.6rem, 1.2rem + 1.6vw, 2.2rem);
+  }
+  .head-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+  .eyebrow {
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: var(--muted);
+    margin: 0 0 0.35rem;
+  }
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(12.5rem, 1fr));
+    gap: 0.9rem;
+    margin: 1.25rem 0;
+  }
+  .kpi-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    padding: 0.95rem 1.1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+  }
+  .kpi-label {
+    font-size: 0.8rem;
+    color: var(--muted);
+  }
+  .kpi-value {
+    font-size: 1.32rem;
+    font-variant-numeric: tabular-nums;
+    color: var(--fg-strong);
+  }
+  .kpi-sub {
+    font-size: 0.8rem;
+    color: var(--muted);
+  }
+  .kpi-card.is-danger {
+    border-color: var(--danger-line);
+    background: var(--danger-bg);
+  }
+  .section-gap {
+    margin-top: 1.4rem;
+  }
+  .section-gap-sm {
+    margin-top: 1rem;
+  }
+  .card-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem 1rem;
+    margin-bottom: 0.9rem;
+  }
+  .card-head .card-title {
+    margin: 0;
+  }
+  .section-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.6rem 0.75rem;
+  }
+  .toggle-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.32rem 0.7rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-pill);
+    background: var(--surface-2);
+    font-size: 0.84rem;
+    font-weight: 550;
+    color: var(--fg);
+    cursor: pointer;
+    user-select: none;
+    transition:
+      border-color 120ms ease,
+      background-color 120ms ease;
+  }
+  .toggle-pill:hover {
+    border-color: var(--border-strong);
+  }
+  .toggle-pill:has(input:checked) {
+    border-color: var(--accent-line);
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  .filter-bar {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+    flex: 1 1 22rem;
+    justify-content: flex-end;
+  }
+  #filter-contact-party {
+    width: auto;
+    min-width: 10rem;
+    max-width: 14rem;
+  }
+  #contact-search {
+    width: auto;
+    flex: 1 1 13rem;
+    min-width: 11rem;
+    max-width: 18rem;
+  }
+  .subform {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    padding: 1rem 1.1rem;
+  }
+  .subform-top {
+    margin-bottom: 1rem;
+  }
+  .subform h3 {
+    margin: 0 0 0.7rem;
+    font-size: 1.02rem;
+  }
+  .field-row-3 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+    gap: 0.75rem;
+  }
+  .field-row-4 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr));
+    gap: 0.75rem;
+  }
+  .check-inline {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    font-size: 0.9rem;
+    cursor: pointer;
+  }
+  .form-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.55rem;
+    margin-top: 0.85rem;
+  }
+  .pipeline-board {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+    gap: 0.85rem;
+    padding-bottom: 0.35rem;
+  }
+  .pipeline-board[data-show-closed='true'] {
+    grid-template-columns: none;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(230px, 1fr);
+    overflow-x: auto;
+    padding-bottom: 0.65rem;
+  }
+  .num {
+    font-family: var(--font-numeric);
+  }
+
+  /* Dynamisk opprettede pipeline-kolonner, kort og rader må bruke :global. */
+  #pipeline-board :global(.stage-col) {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    padding: 0.75rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+    min-height: 11rem;
+    min-width: 0;
+  }
+  #pipeline-board :global(.stage-head) {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 0.45rem;
+    min-width: 0;
+  }
+  #pipeline-board :global(.stage-title) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.35rem;
+    font-weight: 700;
+    font-size: 0.88rem;
+  }
+  #pipeline-board :global(.stage-total) {
+    font-size: 0.76rem;
+    color: var(--muted);
+    font-family: var(--font-numeric);
+    overflow-wrap: anywhere;
+  }
+  #pipeline-board :global(.deal-card) {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    padding: 0.65rem 0.72rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+    min-width: 0;
+  }
+  #pipeline-board :global(.deal-title) {
+    font-weight: 600;
+    font-size: 0.9rem;
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+  }
+  #pipeline-board :global(.deal-meta) {
+    font-size: 0.78rem;
+    color: var(--muted);
+    overflow-wrap: anywhere;
+  }
+  #pipeline-board :global(.deal-amount) {
+    font-family: var(--font-numeric);
+    font-size: 0.84rem;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  #pipeline-board :global(.deal-notes) {
+    margin: 0.18rem 0 0;
+    padding-top: 0.35rem;
+    border-top: 1px dashed var(--border);
+    font-size: 0.78rem;
+    line-height: 1.4;
+    color: var(--muted);
+    overflow-wrap: anywhere;
+    white-space: pre-line;
+  }
+  #pipeline-board :global(.deal-controls) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.45rem;
+    margin-top: 0.3rem;
+  }
+  #pipeline-board :global(.deal-stage-select) {
+    font-size: 0.8rem;
+    padding: 0.25rem 0.45rem;
+    width: auto;
+    min-width: 7.5rem;
+    max-width: 100%;
+    flex: 1 1 7.5rem;
+  }
+  #pipeline-board :global(.stage-empty) {
+    font-size: 0.8rem;
+    color: var(--faint);
+    margin: 0.25rem 0;
+  }
+  #pipeline-board :global(.btn-link-danger),
+  #contacts-table :global(.btn-link-danger),
+  #activities-table :global(.btn-link-danger) {
+    color: color-mix(in srgb, var(--danger) 82%, var(--muted));
+    font-size: 0.82rem;
+    text-decoration: none;
+  }
+  #pipeline-board :global(.btn-link-danger:hover),
+  #contacts-table :global(.btn-link-danger:hover),
+  #activities-table :global(.btn-link-danger:hover) {
+    color: var(--danger);
+    text-decoration: underline;
+  }
+  #contacts-table :global(.primary-tag) {
+    margin-left: 0.4rem;
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  #activities-table :global(.act-subject) {
+    font-weight: 500;
+  }
+  #activities-table :global(.act-body) {
+    margin: 0.2rem 0 0;
+    font-size: 0.84rem;
+    line-height: 1.4;
+    color: var(--muted);
+    white-space: pre-line;
+    max-width: 44ch;
+  }
+  #activities-table :global(.act-done) {
+    opacity: 0.65;
+    text-decoration: line-through;
+  }
+  #activities-table :global(.due-overdue) {
+    color: var(--danger);
+    font-weight: 700;
+  }
+</style>
+
+<script>
+  import {
+    ApiError,
+    listParties,
+    listQuotes,
+    type Company,
+    type Party,
+    type QuoteResponse,
+  } from '../lib/api';
+  import {
+    createCrmActivity,
+    createCrmContact,
+    createCrmDeal,
+    deleteCrmActivity,
+    deleteCrmContact,
+    deleteCrmDeal,
+    getCrmPipelineSummary,
+    listCrmActivities,
+    listCrmContacts,
+    listCrmDeals,
+    updateCrmActivity,
+    updateCrmDeal,
+    type ActivityKind,
+    type CrmActivity,
+    type CrmDeal,
+    type DealStage,
+    type PartyContact,
+    type PipelineSummary,
+  } from '../lib/api_erp';
+  import { normaliseAmount } from '../lib/amount';
+  import { currentCompany, loadCompanies } from '../lib/company';
+  import { el, setStatus, show } from '../lib/dom';
+  import {
+    ACTIVITY_KIND_LABELS,
+    DEAL_STAGES,
+    DEAL_STAGE_LABELS,
+    groupDealsByStage,
+    isActivityOverdue,
+  } from '../lib/erp';
+  import { isoDate, kroner, todayIso } from '../lib/format';
+  import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
+
+  const pageStatus = el<HTMLParagraphElement>('#page-status');
+  const board = el<HTMLDivElement>('#pipeline-board');
+  const toggleClosedStages = el<HTMLInputElement>('#toggle-closed-stages');
+  const toggleClosedLabel = el<HTMLSpanElement>('#toggle-closed-label');
+  const toggleDealFormBtn = el<HTMLButtonElement>('#toggle-deal-form');
+  const toggleContactFormBtn = el<HTMLButtonElement>('#toggle-contact-form');
+  const toggleActivityFormBtn = el<HTMLButtonElement>('#toggle-activity-form');
+  const dealForm = el<HTMLFormElement>('#deal-form');
+  const dealStatus = el<HTMLParagraphElement>('#deal-status');
+  const contactForm = el<HTMLFormElement>('#contact-form');
+  const contactStatus = el<HTMLParagraphElement>('#contact-status');
+  const contactsBody = el<HTMLTableSectionElement>('#contacts-body');
+  const contactsEmpty = el<HTMLDivElement>('#contacts-empty');
+  const filterContactParty = el<HTMLSelectElement>('#filter-contact-party');
+  const contactSearch = el<HTMLInputElement>('#contact-search');
+  const activityForm = el<HTMLFormElement>('#activity-form');
+  const activityStatus = el<HTMLParagraphElement>('#activity-status');
+  const activitiesBody = el<HTMLTableSectionElement>('#activities-body');
+  const activitiesEmpty = el<HTMLParagraphElement>('#activities-empty');
+  const filterUpcoming = el<HTMLInputElement>('#filter-upcoming');
+
+  function setPanelOpen(
+    formEl: HTMLFormElement,
+    toggleBtn: HTMLButtonElement,
+    closedLabel: string,
+    open: boolean,
+  ): void {
+    show(formEl, open);
+    toggleBtn.setAttribute('aria-expanded', String(open));
+    toggleBtn.textContent = open ? 'Skjul skjema' : closedLabel;
+    toggleBtn.classList.toggle('btn-primary', !open);
+    toggleBtn.classList.toggle('btn-ghost', open);
+    if (open) {
+      formEl.querySelector<HTMLElement>('input:not([type="hidden"]), select, textarea')?.focus();
+    }
+  }
+
+  let company: Company;
+  let parties: Party[] = [];
+  let quotes: QuoteResponse[] = [];
+  let summary: PipelineSummary | null = null;
+  let deals: CrmDeal[] = [];
+  let contacts: PartyContact[] = [];
+  let activities: CrmActivity[] = [];
+
+  function mayWrite(): boolean {
+    return canInCompany(company, 'ledger:write');
+  }
+
+  function fillSelect(
+    select: HTMLSelectElement,
+    items: Array<{ value: string; label: string }>,
+    placeholder: string,
+  ): void {
+    const prev = select.value;
+    select.replaceChildren();
+    const empty = document.createElement('option');
+    empty.value = '';
+    empty.textContent = placeholder;
+    select.append(empty);
+    for (const item of items) {
+      const opt = document.createElement('option');
+      opt.value = item.value;
+      opt.textContent = item.label;
+      select.append(opt);
+    }
+    if (prev && Array.from(select.options).some((o) => o.value === prev)) {
+      select.value = prev;
+    }
+  }
+
+  function syncDropdowns(): void {
+    const partyOpts = parties.map((p) => ({ value: String(p.id), label: p.name }));
+    const contactOpts = contacts.map((c) => ({
+      value: String(c.id),
+      label: `${c.full_name} (${c.party_name})`,
+    }));
+    const quoteOpts = quotes.map((q) => ({
+      value: String(q.id),
+      label: `${q.quote_number} - ${q.buyer_name}`,
+    }));
+    const dealOpts = deals.map((d) => ({ value: String(d.id), label: d.title }));
+
+    fillSelect(el<HTMLSelectElement>('#deal-party'), partyOpts, 'Ingen valgt');
+    fillSelect(el<HTMLSelectElement>('#deal-contact'), contactOpts, 'Ingen valgt');
+    fillSelect(el<HTMLSelectElement>('#deal-quote'), quoteOpts, 'Ingen valgt');
+    fillSelect(el<HTMLSelectElement>('#contact-party'), partyOpts, 'Velg kunde / leverandør …');
+    fillSelect(filterContactParty, partyOpts, 'Alle parter');
+    fillSelect(el<HTMLSelectElement>('#act-party'), partyOpts, 'Ingen valgt');
+    fillSelect(el<HTMLSelectElement>('#act-deal'), dealOpts, 'Ingen valgt');
+  }
+
+  function renderSummary(): void {
+    if (summary === null) return;
+    el('#kpi-open-value').textContent = kroner(summary.open_pipeline_value_nok);
+    el('#kpi-open-count').textContent = `${summary.open_deal_count} åpne muligheter`;
+    el('#kpi-weighted').textContent = kroner(summary.open_weighted_value_nok);
+    el('#kpi-won').textContent = kroner(summary.won_value_nok);
+    el('#kpi-winrate').textContent =
+      summary.win_rate_percent !== null
+        ? `Vinnrate: ${summary.win_rate_percent.replace('.', ',')} % (${summary.won_deal_count} vunnet / ${summary.lost_deal_count} tapt)`
+        : 'Vinnrate: -';
+    el('#kpi-overdue').textContent = String(summary.overdue_activities_count);
+    el('#kpi-upcoming').textContent = `${summary.upcoming_activities_count} kommende oppgaver`;
+    el('#kpi-overdue-card').classList.toggle('is-danger', summary.overdue_activities_count > 0);
+  }
+
+  function renderBoard(): void {
+    board.replaceChildren();
+    const allColumns = groupDealsByStage(deals);
+    const closedCount = deals.filter((d) => d.stage === 'vunnet' || d.stage === 'tapt').length;
+    toggleClosedLabel.textContent =
+      closedCount > 0 ? `Vis vunnet og tapt (${closedCount})` : 'Vis vunnet og tapt';
+
+    const showClosed = toggleClosedStages.checked;
+    board.dataset.showClosed = String(showClosed);
+    const columns = showClosed
+      ? allColumns
+      : allColumns.filter((col) => col.stage !== 'vunnet' && col.stage !== 'tapt');
+    const stageMap = new Map(summary?.stages.map((s) => [s.stage, s]) ?? []);
+
+    for (const col of columns) {
+      const colEl = document.createElement('div');
+      colEl.className = 'stage-col';
+
+      const stats = stageMap.get(col.stage);
+      const head = document.createElement('div');
+      head.className = 'stage-head';
+      const titleRow = document.createElement('div');
+      titleRow.className = 'stage-title';
+      const nameSpan = document.createElement('span');
+      nameSpan.textContent = col.label;
+      const countSpan = document.createElement('span');
+      countSpan.className = 'badge';
+      countSpan.textContent = String(col.deals.length);
+      titleRow.append(nameSpan, countSpan);
+
+      const tot = document.createElement('span');
+      tot.className = 'stage-total';
+      tot.textContent = stats
+        ? `Vektet: ${kroner(stats.weighted_value_nok)}`
+        : 'Vektet: 0,00 kr';
+      head.append(titleRow, tot);
+      colEl.append(head);
+
+      if (col.deals.length === 0) {
+        const empty = document.createElement('p');
+        empty.className = 'stage-empty';
+        empty.textContent = 'Ingen i denne fasen';
+        colEl.append(empty);
+      }
+
+      for (const deal of col.deals) {
+        const card = document.createElement('article');
+        card.className = 'deal-card';
+
+        const title = document.createElement('div');
+        title.className = 'deal-title';
+        title.textContent = deal.title;
+        card.append(title);
+
+        if (deal.party_name || deal.contact_name) {
+          const partyLine = document.createElement('div');
+          partyLine.className = 'deal-meta';
+          partyLine.textContent = [deal.party_name, deal.contact_name].filter(Boolean).join(' · ');
+          card.append(partyLine);
+        }
+
+        const amountLine = document.createElement('div');
+        amountLine.className = 'deal-amount';
+        amountLine.textContent = `${kroner(deal.value_nok)} (${deal.probability_percent} %)`;
+        card.append(amountLine);
+
+        const weightedLine = document.createElement('div');
+        weightedLine.className = 'deal-meta';
+        weightedLine.textContent = `Vektet: ${kroner(deal.weighted_value_nok)}`;
+        card.append(weightedLine);
+
+        if (deal.expected_close_date || deal.quote_number) {
+          const extra = document.createElement('div');
+          extra.className = 'deal-meta';
+          extra.textContent = [
+            deal.expected_close_date ? `Avklaring: ${isoDate(deal.expected_close_date)}` : null,
+            deal.quote_number ? `Tilbud ${deal.quote_number}` : null,
+          ]
+            .filter(Boolean)
+            .join(' · ');
+          card.append(extra);
+        }
+
+        if (deal.notes) {
+          const notesEl = document.createElement('p');
+          notesEl.className = 'deal-notes';
+          notesEl.textContent = deal.notes;
+          card.append(notesEl);
+        }
+
+        if (mayWrite()) {
+          const controls = document.createElement('div');
+          controls.className = 'deal-controls';
+
+          const stageSelect = document.createElement('select');
+          stageSelect.className = 'deal-stage-select';
+          stageSelect.setAttribute('aria-label', `Flytt fase for ${deal.title}`);
+          for (const st of DEAL_STAGES) {
+            const opt = document.createElement('option');
+            opt.value = st;
+            opt.textContent = DEAL_STAGE_LABELS[st];
+            stageSelect.append(opt);
+          }
+          stageSelect.value = deal.stage;
+          stageSelect.addEventListener('change', () => {
+            void updateCrmDeal(company.id, deal.id, { stage: stageSelect.value as DealStage })
+              .then(() => refreshAll())
+              .catch((err: unknown) =>
+                setStatus(pageStatus, err instanceof ApiError ? err.message : 'Kunne ikke oppdatere fase.'),
+              );
+          });
+
+          const delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.className = 'btn-link btn-link-danger';
+          delBtn.textContent = 'Slett';
+          delBtn.addEventListener('click', () => {
+            if (!window.confirm(`Slette salgsmuligheten «${deal.title}»?`)) return;
+            void deleteCrmDeal(company.id, deal.id)
+              .then(() => refreshAll())
+              .catch((err: unknown) =>
+                setStatus(pageStatus, err instanceof ApiError ? err.message : 'Kunne ikke slette.'),
+              );
+          });
+
+          controls.append(stageSelect, delBtn);
+          card.append(controls);
+        }
+        colEl.append(card);
+      }
+
+      board.append(colEl);
+    }
+  }
+
+  function renderContacts(): void {
+    const term = contactSearch.value.trim().toLowerCase();
+    const partyFilter = filterContactParty.value ? Number(filterContactParty.value) : null;
+    const visible = contacts.filter((c) => {
+      if (partyFilter !== null && c.party_id !== partyFilter) return false;
+      if (!term) return true;
+      return [c.full_name, c.party_name, c.role_title ?? '', c.email ?? '', c.phone ?? '']
+        .join(' ')
+        .toLowerCase()
+        .includes(term);
+    });
+
+    contactsBody.replaceChildren();
+    for (const contact of visible) {
+      const tr = document.createElement('tr');
+
+      const nameTd = document.createElement('td');
+      const strong = document.createElement('strong');
+      strong.textContent = contact.full_name;
+      nameTd.append(strong);
+      if (contact.is_primary) {
+        const tag = document.createElement('span');
+        tag.className = 'badge primary-tag';
+        tag.textContent = 'Hovedkontakt';
+        nameTd.append(tag);
+      }
+
+      const partyTd = document.createElement('td');
+      partyTd.textContent = contact.party_name;
+      const roleTd = document.createElement('td');
+      roleTd.textContent = contact.role_title ?? '-';
+      const emailTd = document.createElement('td');
+      emailTd.textContent = contact.email ?? '-';
+      const phoneTd = document.createElement('td');
+      phoneTd.textContent = contact.phone ?? '-';
+
+      const actTd = document.createElement('td');
+      if (mayWrite()) {
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'btn-link btn-link-danger';
+        delBtn.textContent = 'Slett';
+        delBtn.addEventListener('click', () => {
+          if (!window.confirm(`Slette kontaktpersonen «${contact.full_name}»?`)) return;
+          void deleteCrmContact(company.id, contact.id)
+            .then(() => refreshAll())
+            .catch((err: unknown) =>
+              setStatus(pageStatus, err instanceof ApiError ? err.message : 'Kunne ikke slette.'),
+            );
+        });
+        actTd.append(delBtn);
+      }
+
+      tr.append(nameTd, partyTd, roleTd, emailTd, phoneTd, actTd);
+      contactsBody.append(tr);
+    }
+    show(contactsEmpty, visible.length === 0);
+  }
+
+  function renderActivities(): void {
+    const today = todayIso();
+    activitiesBody.replaceChildren();
+    for (const act of activities) {
+      const tr = document.createElement('tr');
+
+      const doneTd = document.createElement('td');
+      const box = document.createElement('input');
+      box.type = 'checkbox';
+      box.checked = act.completed;
+      box.disabled = !mayWrite();
+      box.setAttribute('aria-label', `Marker «${act.subject}» som fullført`);
+      box.addEventListener('change', () => {
+        void updateCrmActivity(company.id, act.id, { completed: box.checked })
+          .then(() => refreshAll())
+          .catch((err: unknown) =>
+            setStatus(pageStatus, err instanceof ApiError ? err.message : 'Kunne ikke oppdatere aktivitet.'),
+          );
+      });
+      doneTd.append(box);
+
+      const kindTd = document.createElement('td');
+      const badge = document.createElement('span');
+      badge.className = 'badge';
+      badge.textContent = ACTIVITY_KIND_LABELS[act.activity_kind] ?? act.activity_kind;
+      kindTd.append(badge);
+
+      const subjTd = document.createElement('td');
+      const subjTitle = document.createElement('div');
+      subjTitle.className = act.completed ? 'act-subject act-done' : 'act-subject';
+      subjTitle.textContent = act.subject;
+      subjTd.append(subjTitle);
+      if (act.body) {
+        const bodyEl = document.createElement('p');
+        bodyEl.className = act.completed ? 'act-body act-done' : 'act-body';
+        bodyEl.textContent = act.body;
+        subjTd.append(bodyEl);
+      }
+
+      const linkTd = document.createElement('td');
+      linkTd.textContent = [act.party_name, act.deal_title].filter(Boolean).join(' · ') || '-';
+
+      const dueTd = document.createElement('td');
+      if (act.due_date) {
+        dueTd.textContent = isoDate(act.due_date);
+        if (isActivityOverdue(act, today)) dueTd.className = 'due-overdue';
+      } else {
+        dueTd.textContent = '-';
+      }
+
+      const actTd = document.createElement('td');
+      if (mayWrite()) {
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'btn-link btn-link-danger';
+        delBtn.textContent = 'Slett';
+        delBtn.addEventListener('click', () => {
+          if (!window.confirm(`Slette aktiviteten «${act.subject}»?`)) return;
+          void deleteCrmActivity(company.id, act.id)
+            .then(() => refreshAll())
+            .catch((err: unknown) =>
+              setStatus(pageStatus, err instanceof ApiError ? err.message : 'Kunne ikke slette.'),
+            );
+        });
+        actTd.append(delBtn);
+      }
+
+      tr.append(doneTd, kindTd, subjTd, linkTd, dueTd, actTd);
+      activitiesBody.append(tr);
+    }
+    show(activitiesEmpty, activities.length === 0);
+  }
+
+  async function refreshAll(): Promise<void> {
+    const [sumData, dealData, contactData, actData, partyData, quoteData] = await Promise.all([
+      getCrmPipelineSummary(company.id),
+      listCrmDeals(company.id),
+      listCrmContacts(company.id),
+      listCrmActivities(company.id, { upcoming_only: filterUpcoming.checked }),
+      listParties(company.id),
+      listQuotes(company.id),
+    ]);
+    summary = sumData;
+    deals = dealData;
+    contacts = contactData;
+    activities = actData;
+    parties = partyData;
+    quotes = quoteData;
+
+    syncDropdowns();
+    renderSummary();
+    renderBoard();
+    renderContacts();
+    renderActivities();
+  }
+
+  toggleClosedStages.addEventListener('change', renderBoard);
+  toggleDealFormBtn.addEventListener('click', () => {
+    const opening = dealForm.hidden;
+    if (opening) setStatus(dealStatus, '');
+    setPanelOpen(dealForm, toggleDealFormBtn, '+ Ny mulighet', opening);
+  });
+  el('#cancel-deal-form').addEventListener('click', () => {
+    setPanelOpen(dealForm, toggleDealFormBtn, '+ Ny mulighet', false);
+  });
+  toggleContactFormBtn.addEventListener('click', () => {
+    const opening = contactForm.hidden;
+    if (opening) setStatus(contactStatus, '');
+    setPanelOpen(contactForm, toggleContactFormBtn, '+ Ny kontakt', opening);
+  });
+  el('#cancel-contact-form').addEventListener('click', () => {
+    setPanelOpen(contactForm, toggleContactFormBtn, '+ Ny kontakt', false);
+  });
+  toggleActivityFormBtn.addEventListener('click', () => {
+    const opening = activityForm.hidden;
+    if (opening) setStatus(activityStatus, '');
+    setPanelOpen(activityForm, toggleActivityFormBtn, '+ Ny aktivitet', opening);
+  });
+  el('#cancel-activity-form').addEventListener('click', () => {
+    setPanelOpen(activityForm, toggleActivityFormBtn, '+ Ny aktivitet', false);
+  });
+
+  filterContactParty.addEventListener('change', renderContacts);
+  contactSearch.addEventListener('input', renderContacts);
+  filterUpcoming.addEventListener('change', () => {
+    void listCrmActivities(company.id, { upcoming_only: filterUpcoming.checked }).then((rows) => {
+      activities = rows;
+      renderActivities();
+    });
+  });
+
+  dealForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    setStatus(dealStatus, '');
+    const data = new FormData(dealForm);
+    const parsedValue = normaliseAmount(String(data.get('value_nok') ?? '0')) ?? '0.00';
+    const rawParty = String(data.get('party_id') ?? '');
+    const rawContact = String(data.get('contact_id') ?? '');
+    const rawQuote = String(data.get('quote_id') ?? '');
+    const rawProb = String(data.get('probability_percent') ?? '').trim();
+
+    void createCrmDeal(company.id, {
+      title: String(data.get('title') ?? '').trim(),
+      stage: String(data.get('stage') ?? 'ny') as DealStage,
+      value_nok: parsedValue,
+      probability_percent: rawProb ? Number(rawProb) : null,
+      expected_close_date: String(data.get('expected_close_date') ?? '').trim() || null,
+      party_id: rawParty ? Number(rawParty) : null,
+      contact_id: rawContact ? Number(rawContact) : null,
+      quote_id: rawQuote ? Number(rawQuote) : null,
+      notes: String(data.get('notes') ?? '').trim() || null,
+    })
+      .then(async (saved) => {
+        dealForm.reset();
+        setPanelOpen(dealForm, toggleDealFormBtn, '+ Ny mulighet', false);
+        if (saved.stage === 'vunnet' || saved.stage === 'tapt') {
+          toggleClosedStages.checked = true;
+        }
+        setStatus(dealStatus, `Salgsmuligheten «${saved.title}» er opprettet.`, 'ok');
+        await refreshAll();
+      })
+      .catch((err: unknown) =>
+        setStatus(dealStatus, err instanceof ApiError ? err.message : 'Kunne ikke lagre salgsmulighet.'),
+      );
+  });
+
+  contactForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    setStatus(contactStatus, '');
+    const data = new FormData(contactForm);
+    void createCrmContact(company.id, {
+      party_id: Number(data.get('party_id')),
+      full_name: String(data.get('full_name') ?? '').trim(),
+      role_title: String(data.get('role_title') ?? '').trim() || null,
+      email: String(data.get('email') ?? '').trim() || null,
+      phone: String(data.get('phone') ?? '').trim() || null,
+      is_primary: data.get('is_primary') === 'on',
+    })
+      .then(async (saved) => {
+        contactForm.reset();
+        setPanelOpen(contactForm, toggleContactFormBtn, '+ Ny kontakt', false);
+        setStatus(contactStatus, `${saved.full_name} er lagt til som kontaktperson.`, 'ok');
+        await refreshAll();
+      })
+      .catch((err: unknown) =>
+        setStatus(contactStatus, err instanceof ApiError ? err.message : 'Kunne ikke lagre kontaktperson.'),
+      );
+  });
+
+  activityForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    setStatus(activityStatus, '');
+    const data = new FormData(activityForm);
+    const rawParty = String(data.get('party_id') ?? '');
+    const rawDeal = String(data.get('deal_id') ?? '');
+    void createCrmActivity(company.id, {
+      activity_kind: String(data.get('activity_kind') ?? 'oppgave') as ActivityKind,
+      subject: String(data.get('subject') ?? '').trim(),
+      body: String(data.get('body') ?? '').trim() || null,
+      due_date: String(data.get('due_date') ?? '').trim() || null,
+      party_id: rawParty ? Number(rawParty) : null,
+      deal_id: rawDeal ? Number(rawDeal) : null,
+    })
+      .then(async () => {
+        activityForm.reset();
+        setPanelOpen(activityForm, toggleActivityFormBtn, '+ Ny aktivitet', false);
+        setStatus(activityStatus, 'Aktiviteten er lagret.', 'ok');
+        await refreshAll();
+      })
+      .catch((err: unknown) =>
+        setStatus(activityStatus, err instanceof ApiError ? err.message : 'Kunne ikke lagre aktivitet.'),
+      );
+  });
+
+  void loadSession().then(async (session) => {
+    if (session === null) {
+      redirectToLogin();
+      return;
+    }
+    try {
+      const companies = await loadCompanies();
+      if (companies.length === 0) {
+        window.location.href = '/';
+        return;
+      }
+      const current = currentCompany(companies);
+      if (current === undefined) return;
+      company = current;
+
+      const writable = mayWrite();
+      show(el('#readonly'), !writable);
+      show(toggleDealFormBtn, writable);
+      show(toggleContactFormBtn, writable);
+      show(toggleActivityFormBtn, writable);
+      setPanelOpen(dealForm, toggleDealFormBtn, '+ Ny mulighet', false);
+      setPanelOpen(contactForm, toggleContactFormBtn, '+ Ny kontakt', false);
+      setPanelOpen(activityForm, toggleActivityFormBtn, '+ Ny aktivitet', false);
+
+      await refreshAll();
+      show(el('#loading'), false);
+      show(el('#crm-content'), true);
+    } catch (err: unknown) {
+      show(el('#loading'), false);
+      setStatus(pageStatus, err instanceof ApiError ? err.message : 'Kunne ikke hente CRM-data.');
+    }
+  });
+</script>

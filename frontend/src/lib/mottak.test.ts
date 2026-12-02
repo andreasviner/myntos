@@ -3,10 +3,15 @@ import { describe, expect, it } from 'vitest';
 import type { IncomingEhfSummary, IncomingMailSummary } from './api';
 import {
   authResultBadge,
+  countOtherUnreadItems,
   extractSenderDomainRule,
+  findNextUnreadItem,
   formatByteSize,
   formatSenderDisplay,
+  incomingBadge,
+  incomingBadgeTitle,
   mergeInboxItems,
+  parseDetailTarget,
   parseSourceFilter,
   senderPolicyLabel,
   trustBadge,
@@ -109,5 +114,64 @@ describe('mottak helpers', () => {
     expect(parseSourceFilter('ehf')).toBe('ehf');
     expect(parseSourceFilter('epost')).toBe('epost');
     expect(parseSourceFilter('noe-annet')).toBe('alle');
+  });
+
+  it('formats the Mottatt header badge and accessible label', () => {
+    expect(incomingBadge(0)).toBe('');
+    expect(incomingBadge(-2)).toBe('');
+    expect(incomingBadge(Number.NaN)).toBe('');
+    expect(incomingBadge(1)).toBe('1');
+    expect(incomingBadge(14)).toBe('14');
+    expect(incomingBadge(99)).toBe('99');
+    expect(incomingBadge(100)).toBe('99+');
+
+    expect(incomingBadgeTitle(0)).toBe('');
+    expect(incomingBadgeTitle(1)).toBe('1 ubehandlet faktura i Mottatt');
+    expect(incomingBadgeTitle(4)).toBe('4 ubehandlede fakturaer i Mottatt');
+  });
+
+  it('picks the next unread item cleanly across skipping, wrapping, and post-booking states', () => {
+    const ehfs = [
+      makeEhf(1, '2026-11-25T09:00:00Z'),
+      makeEhf(2, '2026-11-25T11:00:00Z'),
+    ];
+    const mails = [makeMail(10, '2026-11-25T10:00:00Z')];
+    const queue = mergeInboxItems(ehfs, mails, 'alle');
+    // Order: ['ehf-2', 'epost-10', 'ehf-1']
+
+    // Stepping while current item is still unread advances in order and wraps
+    expect(findNextUnreadItem(queue, 'ehf-2')?.key).toBe('epost-10');
+    expect(findNextUnreadItem(queue, 'epost-10')?.key).toBe('ehf-1');
+    expect(findNextUnreadItem(queue, 'ehf-1')?.key).toBe('ehf-2');
+    expect(countOtherUnreadItems(queue, 'epost-10')).toBe(2);
+
+    // Only one unread item and it's already open -> no other unread item
+    expect(findNextUnreadItem([queue[0]!], 'ehf-2')).toBeNull();
+    expect(countOtherUnreadItems([queue[0]!], 'ehf-2')).toBe(0);
+
+    // After booking/dismissing middle item (index 1 removed), preferredIndex 1 lands on 'ehf-1'
+    const afterBookMiddle = [queue[0]!, queue[2]!];
+    expect(findNextUnreadItem(afterBookMiddle, 'epost-10', 1)?.key).toBe('ehf-1');
+    expect(countOtherUnreadItems(afterBookMiddle, 'epost-10')).toBe(2);
+
+    // After booking/dismissing last item (index 2 removed), wraps to first unread item
+    const afterBookLast = [queue[0]!, queue[1]!];
+    expect(findNextUnreadItem(afterBookLast, 'ehf-1', 2)?.key).toBe('ehf-2');
+
+    // Empty queue returns null
+    expect(findNextUnreadItem([], 'ehf-1', 0)).toBeNull();
+    expect(countOtherUnreadItems([], null)).toBe(0);
+  });
+
+  it('parses deep-link query params for fullscreen invoice view', () => {
+    expect(parseDetailTarget(new URLSearchParams('ehf=42'))).toEqual({ source: 'ehf', id: 42 });
+    expect(parseDetailTarget(new URLSearchParams('epost=7&kilde=epost'))).toEqual({
+      source: 'epost',
+      id: 7,
+    });
+    expect(parseDetailTarget(new URLSearchParams('ehf=0'))).toBeNull();
+    expect(parseDetailTarget(new URLSearchParams('ehf=-3'))).toBeNull();
+    expect(parseDetailTarget(new URLSearchParams('ehf=abc'))).toBeNull();
+    expect(parseDetailTarget(new URLSearchParams(''))).toBeNull();
   });
 });

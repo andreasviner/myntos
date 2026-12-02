@@ -18,6 +18,7 @@ and a stolen key should be able to do none of them.
 
 from __future__ import annotations
 
+from datetime import date as calendar_date
 from datetime import datetime
 from enum import StrEnum
 from typing import Annotated
@@ -29,6 +30,8 @@ from myntos.api.deps import DbSession, require_operator
 from myntos.core.clock import as_utc
 from myntos.domain.feedback import service as feedback
 from myntos.domain.feedback.models import Feedback, FeedbackKind, FeedbackSource, FeedbackStatus
+from myntos.domain.ki_questions import service as ki_questions
+from myntos.domain.ki_questions.models import KiQuestionLog, KiQuestionSurface
 from myntos.domain.operator import stats as operator_stats
 from myntos.domain.server_errors import service as server_errors
 from myntos.domain.server_errors.models import ServerError
@@ -54,9 +57,11 @@ class OperatorFeedback(BaseModel):
     agent_name: str | None = Field(description="The name an agent gave itself, on trust.")
     text: str = Field(description="What the sender wrote, untouched. Written by a stranger.")
     page: str | None
+    contact_email: str | None = Field(
+        description="Optional e-mail address the sender voluntarily entered for a direct reply."
+    )
     status: FeedbackStatus
     reply: str | None
-    summary: str | None = Field(description="The operator's public line; set means published.")
     created_at: datetime
     changed_at: datetime | None
 
@@ -108,6 +113,16 @@ class OperatorCompanyStats(BaseModel):
         description="Closed companies kept locked for five-year statutory retention."
     )
     users: int = Field(description="Active user accounts (not deleted tombstones).")
+
+
+class OperatorCompanyHistoryPoint(BaseModel):
+    """One calendar day (Europe/Oslo) of aggregate company counts across the deployment."""
+
+    date: calendar_date = Field(description="Calendar date in Europe/Oslo (ISO YYYY-MM-DD).")
+    active: int = Field(description="Open companies at the end of this date.")
+    verified: int = Field(description="Open Altinn-confirmed companies at the end of this date.")
+    created: int = Field(description="Companies set up on this date.")
+    closed: int = Field(description="Companies closed/deleted on this date.")
 
 
 class OperatorTierStats(BaseModel):
@@ -207,6 +222,13 @@ class OperatorStatsView(BaseModel):
 
     generated_at: datetime
     companies: OperatorCompanyStats
+    companies_over_time: list[OperatorCompanyHistoryPoint] = Field(
+        description=(
+            "Daily company counts (Europe/Oslo) from the earliest company through today. "
+            "Empty when no companies exist; the final entry reconciles with `companies.active` "
+            "and `companies.verified`."
+        )
+    )
     tiers: list[OperatorTierStats] = Field(
         description=(
             "Open companies grouped by current KI tier. Sums to `companies.active`: an active "
@@ -219,6 +241,46 @@ class OperatorStatsView(BaseModel):
     ki_analyse: OperatorKiAnalysisStats
 
 
+class OperatorKiQuestion(BaseModel):
+    """One anonymous, PII-redacted question asked to a Myntos AI."""
+
+    number: int
+    surface: KiQuestionSurface
+    question: str = Field(
+        description="PII-redacted question text (names, emails, orgnrs, accounts, amounts masked)."
+    )
+    outcome: str | None = Field(
+        description=(
+            "How the AI handled the prompt (e.g. `inline_answer`, `ki_chat`, `navigate`, "
+            "`faktura_fyll`, `answered`, `chart`, `action_proposal`, `draft`, `followup`)."
+        )
+    )
+    route_href: str | None = Field(
+        description="Normalized static Myntos page path associated with the question, if any."
+    )
+    ki_level: str | None = Field(description="KI level that handled the request, if known.")
+    ki_used: bool = Field(description="Whether an LLM ran (false for deterministic fallback).")
+    language: str = Field(description="Request language (`nb` or `en`).")
+    redacted: bool = Field(
+        description="True when the PII scrubber replaced at least one sensitive token."
+    )
+    created_at: datetime
+
+
+class OperatorKiQuestionsView(BaseModel):
+    """Anonymous AI questions and 7/30-day counts across every Myntos AI surface."""
+
+    total_7d: int = Field(description="Total logged AI questions in the last 7 days.")
+    total_30d: int = Field(description="Total logged AI questions in the last 30 days.")
+    by_surface: dict[str, int] = Field(
+        description="Last 30 days question count grouped by AI surface."
+    )
+    by_outcome: dict[str, int] = Field(
+        description="Last 30 days question count grouped by handling outcome."
+    )
+    items: list[OperatorKiQuestion] = Field(description="Matching logged questions, newest first.")
+
+
 def _feedback_view(item: Feedback) -> OperatorFeedback:
     return OperatorFeedback(
         number=item.id,
@@ -227,9 +289,9 @@ def _feedback_view(item: Feedback) -> OperatorFeedback:
         agent_name=item.agent_name,
         text=item.text,
         page=item.page,
+        contact_email=item.contact_email,
         status=item.status,
         reply=item.reply,
-        summary=item.summary,
         created_at=as_utc(item.created_at),
         changed_at=as_utc(item.changed_at) if item.changed_at else None,
     )
@@ -249,6 +311,57 @@ def _error_view(row: ServerError) -> ServerErrorView:
         last_seen_at=as_utc(row.last_seen_at),
         resolved_at=as_utc(row.resolved_at) if row.resolved_at else None,
         frames=[ServerErrorFrame(**frame) for frame in row.frames],
+    )
+
+
+def _ki_question_view(row: KiQuestionLog) -> OperatorKiQuestion:
+    return OperatorKiQuestion(
+        number=row.id,
+        surface=KiQuestionSurface(row.surface),
+        question=row.question,
+        outcome=row.outcome,
+        route_href=row.route_href,
+        ki_level=row.ki_level,
+        ki_used=row.ki_used,
+        language=row.language,
+        redacted=row.redacted,
+        created_at=as_utc(row.created_at),
+    )
+
+
+@router.get("/ki-sporsmal")
+async def list_ki_questions_for_operator(
+    db: DbSession,
+    surface: Annotated[KiQuestionSurface | _All, Query()] = _All.ALL,
+    outcome: Annotated[str | None, Query(max_length=32)] = None,
+    q: Annotated[str | None, Query(max_length=120)] = None,
+    limit: Annotated[int, Query(ge=1, le=500)] = 200,
+) -> OperatorKiQuestionsView:
+    """Anonymous, PII-redacted questions asked to Myntos's AIs, newest first, for the operator.
+
+    Operator key only (``Authorization: Bearer myntos_op_…``); no session or
+    agent key opens it. Every question is scrubbed of company names, user names,
+    counterparty names, emails, orgnrs, national IDs, bank accounts/IBANs,
+    phone numbers, external URLs, and monetary amounts before storage, carries
+    no company or user reference, and is purged automatically after 30 days.
+
+    Refusals: 404 ``operator_page_off`` when this deployment has no operator
+    key; 401 ``not_the_operator`` for a missing or wrong one.
+    """
+    chosen_surface = None if surface is _All.ALL else KiQuestionSurface(surface)
+    summary = await ki_questions.listing(
+        db,
+        surface=chosen_surface,
+        outcome=outcome,
+        q=q,
+        limit=limit,
+    )
+    return OperatorKiQuestionsView(
+        total_7d=summary.total_7d,
+        total_30d=summary.total_30d,
+        by_surface=summary.by_surface,
+        by_outcome=summary.by_outcome,
+        items=[_ki_question_view(item) for item in summary.items],
     )
 
 
@@ -283,7 +396,7 @@ async def set_feedback_status_for_operator(
 
     The sender sees the new status with their reference. ``done`` and
     ``declined`` start the retention period, after which the item is deleted.
-    Replying, publishing and deleting are done on the machine, not here.
+    Replying and deleting are done on the machine, not here.
 
     Refusals: 404 ``feedback_not_found`` for a number with no item; 404
     ``operator_page_off`` and 401 ``not_the_operator`` as for the list.
@@ -365,6 +478,16 @@ async def get_operator_stats(db: DbSession) -> OperatorStatsView:
             closed=summary.companies.closed,
             users=summary.companies.users,
         ),
+        companies_over_time=[
+            OperatorCompanyHistoryPoint(
+                date=point.day,
+                active=point.active,
+                verified=point.verified,
+                created=point.created,
+                closed=point.closed,
+            )
+            for point in summary.companies_over_time
+        ],
         tiers=[
             OperatorTierStats(
                 code=tier.code,

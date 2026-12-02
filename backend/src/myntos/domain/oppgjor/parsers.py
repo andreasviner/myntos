@@ -1,9 +1,9 @@
 """Deterministic CSV parsers for Norwegian payment-service settlements.
 
-Supports Vipps MobilePay, Stripe, and Klarna CSV settlement/payout reports,
-plus automatic provider detection from column headers and transaction types.
-Pure Python standard library (``csv``, ``decimal``, ``datetime``) with zero
-external dependencies:
+Supports Vipps MobilePay, Stripe, Klarna, Zettle (PayPal), SumUp, and Shopify
+Payments CSV settlement/payout reports, plus automatic provider detection from
+column headers and transaction types. Pure Python standard library (``csv``,
+``decimal``, ``datetime``) with zero external dependencies:
 
 - Handles UTF-8 BOM, Windows-1252/Latin-1 fallback, and ``;``, ``,``, or tab
   delimiters.
@@ -35,7 +35,7 @@ ORE = Decimal("0.01")
 #: Hard ceiling on uploaded settlement CSV size (5 MB).
 MAX_SETTLEMENT_CSV_BYTES = 5 * 1024 * 1024
 
-ProviderChoice = Literal["auto", "vipps", "stripe", "klarna"]
+ProviderChoice = Literal["auto", "vipps", "stripe", "klarna", "zettle", "sumup", "shopify"]
 
 
 class PaymentProvider(enum.StrEnum):
@@ -44,6 +44,9 @@ class PaymentProvider(enum.StrEnum):
     VIPPS = "vipps"
     STRIPE = "stripe"
     KLARNA = "klarna"
+    ZETTLE = "zettle"
+    SUMUP = "sumup"
+    SHOPIFY = "shopify"
 
     @property
     def label(self) -> str:
@@ -51,6 +54,9 @@ class PaymentProvider(enum.StrEnum):
             PaymentProvider.VIPPS: "Vipps MobilePay",
             PaymentProvider.STRIPE: "Stripe",
             PaymentProvider.KLARNA: "Klarna",
+            PaymentProvider.ZETTLE: "Zettle (PayPal)",
+            PaymentProvider.SUMUP: "SumUp",
+            PaymentProvider.SHOPIFY: "Shopify Payments",
         }[self]
 
 
@@ -156,7 +162,7 @@ def _detect_delimiter(text: str) -> str:
         return "\t"
     raise UnsupportedSettlementFormatError(
         "klarte ikke å lese kolonnene i CSV-filen. Eksporter oppgjørsrapporten som semikolon- "
-        "eller kommaseparert CSV fra Vipps, Stripe eller Klarna"
+        "eller kommaseparert CSV fra Vipps, Stripe, Klarna, Zettle, SumUp eller Shopify Payments"
     )
 
 
@@ -378,19 +384,261 @@ _KLARNA_NET_COLS = ("net_amount", "net", "payout_amount")
 _KLARNA_CURRENCY_COLS = ("settlement_currency", "currency", "purchase_currency")
 _KLARNA_DESC_COLS = ("merchant_reference1", "order_id", "klarna_reference", "description")
 
+_ZETTLE_DATE_COLS = (
+    "payout_date",
+    "utbetalingsdato",
+    "transaction_date",
+    "transaksjonsdato",
+    "date",
+    "dato",
+    "timestamp",
+    "tidspunkt",
+)
+_ZETTLE_REF_COLS = (
+    "payout_id",
+    "utbetalings_id",
+    "utbetalingsid",
+    "payout_reference",
+    "utbetalingsreferanse",
+    "settlement_id",
+    "receipt_number",
+    "kvitteringsnummer",
+    "reference",
+    "referanse",
+)
+_ZETTLE_TYPE_COLS = (
+    "type",
+    "transaction_type",
+    "transaksjonstype",
+    "payment_method",
+    "betalingsmaate",
+    "betalingsmetode",
+)
+_ZETTLE_AMOUNT_COLS = (
+    "total",
+    "totalt",
+    "gross",
+    "gross_amount",
+    "brutto",
+    "bruttobelop",
+    "amount",
+    "belop",
+    "sales",
+    "salg",
+)
+_ZETTLE_FEE_COLS = (
+    "zettle_fee",
+    "zettle_gebyr",
+    "card_fee",
+    "kortgebyr",
+    "transaction_fee",
+    "transaksjonsgebyr",
+    "fee",
+    "gebyr",
+)
+_ZETTLE_NET_COLS = (
+    "net",
+    "netto",
+    "net_amount",
+    "nettobelop",
+    "payout_amount",
+    "utbetalt",
+)
+_ZETTLE_CURRENCY_COLS = ("currency", "valuta")
+_ZETTLE_DESC_COLS = (
+    "receipt_number",
+    "kvitteringsnummer",
+    "description",
+    "beskrivelse",
+    "payment_method",
+    "betalingsmaate",
+    "card_type",
+    "korttype",
+    "reference",
+    "referanse",
+)
+
+_SUMUP_DATE_COLS = (
+    "payout_date",
+    "utbetalingsdato",
+    "date",
+    "dato",
+    "transaction_date",
+    "transaksjonsdato",
+    "timestamp",
+    "tidspunkt",
+)
+_SUMUP_REF_COLS = (
+    "payout_reference",
+    "utbetalingsreferanse",
+    "payout_id",
+    "utbetalings_id",
+    "utbetalingsid",
+    "transaction_code",
+    "transaksjonskode",
+    "tx_code",
+    "transaction_id",
+    "transaksjons_id",
+    "transaksjonsid",
+)
+_SUMUP_TYPE_COLS = (
+    "type",
+    "transaction_type",
+    "transaksjonstype",
+    "payment_type",
+    "betalingstype",
+)
+_SUMUP_AMOUNT_COLS = (
+    "amount",
+    "belop",
+    "total",
+    "totalt",
+    "gross_amount",
+    "bruttobelop",
+    "transaction_amount",
+    "transaksjonsbelop",
+    "price_gross",
+    "gross",
+)
+_SUMUP_FEE_COLS = (
+    "sumup_fee",
+    "sumup_gebyr",
+    "transaction_fee",
+    "transaksjonsgebyr",
+    "fee",
+    "gebyr",
+)
+_SUMUP_NET_COLS = (
+    "payout",
+    "utbetaling",
+    "payout_amount",
+    "utbetalingsbelop",
+    "net",
+    "netto",
+    "net_amount",
+    "nettobelop",
+)
+_SUMUP_CURRENCY_COLS = ("currency", "valuta")
+_SUMUP_DESC_COLS = (
+    "description",
+    "beskrivelse",
+    "transaction_code",
+    "transaksjonskode",
+    "transaction_id",
+    "transaksjons_id",
+    "payment_type",
+    "betalingstype",
+    "reference",
+    "referanse",
+)
+
+_SHOPIFY_DATE_COLS = (
+    "payout_date",
+    "utbetalingsdato",
+    "available_on",
+    "tilgjengelig",
+    "transaction_date",
+    "transaksjonsdato",
+    "date",
+    "dato",
+)
+_SHOPIFY_REF_COLS = (
+    "payout_id",
+    "shopify_payout_id",
+    "utbetalings_id",
+    "utbetalingsid",
+    "payout_reference",
+    "reference",
+    "referanse",
+    "order",
+    "ordre",
+    "checkout",
+)
+_SHOPIFY_TYPE_COLS = ("type", "transaction_type", "transaksjonstype")
+_SHOPIFY_AMOUNT_COLS = ("amount", "belop", "gross", "gross_amount", "brutto", "charge")
+_SHOPIFY_FEE_COLS = (
+    "fee",
+    "gebyr",
+    "shopify_fee",
+    "shopify_gebyr",
+    "transaction_fee",
+    "transaksjonsgebyr",
+)
+_SHOPIFY_NET_COLS = ("net", "netto", "net_amount", "nettobelop")
+# Always validate the payout/settlement currency, never Presentment Currency
+# (a Norwegian Shopify store may charge a customer in EUR while settling in NOK).
+_SHOPIFY_CURRENCY_COLS = ("currency", "valuta")
+_SHOPIFY_DESC_COLS = (
+    "order",
+    "ordre",
+    "checkout",
+    "description",
+    "beskrivelse",
+    "payment_method_name",
+    "card_brand",
+    "kortmerke",
+    "reference",
+    "referanse",
+)
+
+_SUMUP_SKIP_STATUSES: frozenset[str] = frozenset(
+    {
+        "failed",
+        "declined",
+        "cancelled",
+        "canceled",
+        "pending",
+        "mislykket",
+        "avvist",
+        "avbrutt",
+        "kansellert",
+        "venter",
+    }
+)
+_SHOPIFY_SKIP_PAYOUT_STATUSES: frozenset[str] = frozenset(
+    {"failed", "canceled", "cancelled", "mislykket", "kansellert"}
+)
+
 
 # --- Provider auto-detection --------------------------------------------------
 
 
 def detect_provider(headers: set[str], sample_rows: list[dict[str, str]]) -> PaymentProvider:
-    """Detect whether a CSV is from Vipps, Stripe, or Klarna from headers and types."""
-    # Strong header signatures first.
+    """Detect Vipps, Stripe, Klarna, Zettle, SumUp, or Shopify Payments from CSV headers/rows."""
+    # 1. Shopify Payments first: real Shopify exports share ``available_on`` with Stripe,
+    #    so Shopify's distinct columns must be recognised before Stripe.
+    if _has_any(
+        headers,
+        (
+            "payout_status",
+            "utbetalingsstatus",
+            "card_brand",
+            "kortmerke",
+            "card_source",
+            "presentment_currency",
+            "presentment_amount",
+            "payment_method_name",
+            "checkout",
+            "shopify_payout_id",
+            "shopify_fee",
+            "shopify_gebyr",
+        ),
+    ) or (
+        _has_any(headers, ("order", "ordre"))
+        and _has_any(headers, ("payout_date", "utbetalingsdato"))
+        and _has_any(headers, _SHOPIFY_FEE_COLS)
+        and _has_any(headers, _SHOPIFY_NET_COLS)
+    ):
+        return PaymentProvider.SHOPIFY
+
+    # 2. Stripe strong signatures.
     if _has_any(
         headers,
         ("available_on", "available_on_utc", "reporting_category", "automatic_payout_id"),
     ) or ({"created", "type", "amount", "fee", "net", "currency"} <= headers):
         return PaymentProvider.STRIPE
 
+    # 3. Klarna strong signatures (before SumUp/Zettle so Klarna merchant_fee never collides).
     if _has_any(
         headers,
         (
@@ -401,9 +649,57 @@ def detect_provider(headers: set[str], sample_rows: list[dict[str, str]]) -> Pay
             "purchase_currency",
             "settlement_currency",
         ),
-    ) or ({"payout_date", "type", "amount"} <= headers and _has_any(headers, _KLARNA_FEE_COLS)):
+    ):
         return PaymentProvider.KLARNA
 
+    # 4. SumUp strong signatures.
+    if _has_any(
+        headers,
+        (
+            "transaction_code",
+            "transaksjonskode",
+            "sumup_fee",
+            "sumup_gebyr",
+            "payment_type",
+            "betalingstype",
+            "reader_type",
+            "kortleser",
+            "tx_code",
+        ),
+    ) or (
+        _has_any(headers, ("transaction_id", "transaksjons_id", "transaksjonsid"))
+        and "status" in headers
+        and _has_any(headers, _SUMUP_AMOUNT_COLS)
+        and _has_any(headers, _SUMUP_FEE_COLS)
+    ):
+        return PaymentProvider.SUMUP
+
+    # 5. Zettle (PayPal Zettle) strong signatures.
+    if _has_any(
+        headers,
+        (
+            "receipt_number",
+            "kvitteringsnummer",
+            "zettle_fee",
+            "zettle_gebyr",
+            "card_type",
+            "korttype",
+            "izettle_reference",
+            "zettle_reference",
+            "zettle_id",
+        ),
+    ) or (
+        _has_any(headers, ("payment_method", "betalingsmaate", "betalingsmetode"))
+        and _has_any(headers, _ZETTLE_AMOUNT_COLS)
+        and _has_any(headers, _ZETTLE_FEE_COLS)
+    ):
+        return PaymentProvider.ZETTLE
+
+    # 6. Klarna fallback signature (payout_date + type + amount + fee).
+    if {"payout_date", "type", "amount"} <= headers and _has_any(headers, _KLARNA_FEE_COLS):
+        return PaymentProvider.KLARNA
+
+    # 7. Vipps MobilePay strong signatures.
     if _has_any(
         headers,
         (
@@ -423,13 +719,32 @@ def detect_provider(headers: set[str], sample_rows: list[dict[str, str]]) -> Pay
     ):
         return PaymentProvider.VIPPS
 
-    # Secondary check on row type tokens.
+    # 8. Secondary check on row type tokens and descriptions.
     types = {
-        (row.get("type") or row.get("transactiontype") or row.get("transaction_type") or "")
+        (
+            row.get("type")
+            or row.get("transactiontype")
+            or row.get("transaction_type")
+            or row.get("transaksjonstype")
+            or ""
+        )
         .strip()
         .lower()
         for row in sample_rows
     }
+    blob = " ".join(
+        (v or "").strip().lower() for row in sample_rows[:10] for v in row.values() if v
+    )
+    if "shopify" in blob:
+        return PaymentProvider.SHOPIFY
+    if "sumup" in blob:
+        return PaymentProvider.SUMUP
+    if (
+        "zettle" in blob
+        or "izettle" in blob
+        or types & {"card payment", "kortbetaling", "card refund"}
+    ):
+        return PaymentProvider.ZETTLE
     if types & {"charge", "stripe_fee", "payment_refund"}:
         return PaymentProvider.STRIPE
     if types & {"return"} and "sale" in types:
@@ -439,8 +754,8 @@ def detect_provider(headers: set[str], sample_rows: list[dict[str, str]]) -> Pay
 
     raise UnsupportedSettlementFormatError(
         "klarte ikke å gjenkjenne formatet på oppgjørsfilen. Støttede formater er CSV-eksport "
-        "fra Vipps MobilePay, Stripe og Klarna (i NOK). Velg leverandør manuelt eller sjekk "
-        "kolonneoverskriftene"
+        "fra Vipps MobilePay, Stripe, Klarna, Zettle, SumUp og Shopify Payments (i NOK). "
+        "Velg leverandør manuelt eller sjekk kolonneoverskriftene"
     )
 
 
@@ -506,6 +821,203 @@ def _classify_klarna(raw_type: str, amount: Decimal) -> SettlementRowKind | None
     return None
 
 
+def _classify_zettle(raw_type: str, amount: Decimal) -> SettlementRowKind | None:
+    token = raw_type.strip().lower()
+    if token in {
+        "card",
+        "kort",
+        "card payment",
+        "card_payment",
+        "kortbetaling",
+        "contactless",
+        "kontaktlos",
+        "kontaktløs",
+        "apple pay",
+        "google pay",
+        "vipps",
+        "swish",
+        "klarna",
+        "invoice",
+        "invoice payment",
+        "cash",
+        "kontant",
+    }:
+        return SettlementRowKind.SALE if amount >= ZERO else SettlementRowKind.REFUND
+    if token in {"sale", "salg", "payment", "betaling", "purchase", "kjop", "kjøp"}:
+        return SettlementRowKind.SALE if amount >= ZERO else SettlementRowKind.REFUND
+    if token in {
+        "refund",
+        "card refund",
+        "card_refund",
+        "refusjon",
+        "kortrefusjon",
+        "tilbakebetaling",
+        "return",
+        "retur",
+        "credit",
+        "kreditering",
+        "chargeback",
+    }:
+        return SettlementRowKind.REFUND
+    if token in {
+        "fee",
+        "zettle fee",
+        "zettle_fee",
+        "card fee",
+        "card_fee",
+        "transaction fee",
+        "gebyr",
+        "zettle-gebyr",
+        "kortgebyr",
+        "transaksjonsgebyr",
+        "monthly fee",
+        "manedsgebyr",
+        "månedsgebyr",
+    }:
+        return SettlementRowKind.FEE
+    if token in {
+        "payout",
+        "bank payout",
+        "bank_payout",
+        "utbetaling",
+        "bankutbetaling",
+        "deposit",
+        "overforing",
+        "overføring",
+        "settlement",
+        "oppgjor",
+        "oppgjør",
+        "total",
+    }:
+        return SettlementRowKind.PAYOUT
+    if not token:
+        return SettlementRowKind.SALE if amount >= ZERO else SettlementRowKind.REFUND
+    return None
+
+
+def _classify_sumup(raw_type: str, amount: Decimal) -> SettlementRowKind | None:
+    token = raw_type.strip().lower()
+    if token in {
+        "sales",
+        "sale",
+        "salg",
+        "payment",
+        "betaling",
+        "card",
+        "kort",
+        "contactless",
+        "kontaktlos",
+        "kontaktløs",
+        "visa",
+        "mastercard",
+        "vpay",
+        "maestro",
+        "amex",
+        "pos",
+        "ecom",
+        "payment link",
+        "betalingslenke",
+        "capture",
+    }:
+        return SettlementRowKind.SALE if amount >= ZERO else SettlementRowKind.REFUND
+    if token in {
+        "refund",
+        "refunded",
+        "refusjon",
+        "refundert",
+        "return",
+        "retur",
+        "chargeback",
+        "tilbakebetaling",
+        "reversal",
+        "kreditering",
+    }:
+        return SettlementRowKind.REFUND
+    if token in {
+        "fee",
+        "sumup fee",
+        "sumup_fee",
+        "transaction fee",
+        "gebyr",
+        "sumup-gebyr",
+        "transaksjonsgebyr",
+        "commission",
+        "provisjon",
+    }:
+        return SettlementRowKind.FEE
+    if token in {
+        "payout",
+        "utbetaling",
+        "bank payout",
+        "bankutbetaling",
+        "settlement",
+        "oppgjor",
+        "oppgjør",
+        "transfer",
+    }:
+        return SettlementRowKind.PAYOUT
+    if not token:
+        return SettlementRowKind.SALE if amount >= ZERO else SettlementRowKind.REFUND
+    return None
+
+
+def _classify_shopify(raw_type: str, amount: Decimal) -> SettlementRowKind | None:
+    token = raw_type.strip().lower()
+    if token in {
+        "charge",
+        "sale",
+        "salg",
+        "payment",
+        "betaling",
+        "capture",
+        "belastning",
+        "marketplace_charge",
+    }:
+        return SettlementRowKind.SALE
+    if token in {
+        "refund",
+        "refusjon",
+        "chargeback",
+        "dispute",
+        "tilbakeforing",
+        "tilbakeføring",
+        "return",
+        "retur",
+        "credit",
+        "kreditering",
+        "adjustment",
+        "justering",
+        "chargeback_won",
+    }:
+        return SettlementRowKind.REFUND if amount <= ZERO else SettlementRowKind.SALE
+    if token in {
+        "fee",
+        "shopify_fee",
+        "shopify fee",
+        "transaction_fee",
+        "transaction fee",
+        "billing",
+        "app_fee",
+        "dispute_fee",
+        "gebyr",
+        "shopify-gebyr",
+        "transaksjonsgebyr",
+    }:
+        return SettlementRowKind.FEE
+    if token in {
+        "payout",
+        "payout_failure",
+        "payout_cancellation",
+        "utbetaling",
+        "transfer",
+        "settlement",
+    }:
+        return SettlementRowKind.PAYOUT
+    if not token:
+        return SettlementRowKind.SALE if amount >= ZERO else SettlementRowKind.REFUND
+    return None
+
+
 def _parse_provider_rows(
     provider: PaymentProvider,
     raw_rows: list[tuple[int, dict[str, str]]],
@@ -541,7 +1053,7 @@ def _parse_provider_rows(
         currency_cols = _STRIPE_CURRENCY_COLS
         desc_cols = _STRIPE_DESC_COLS
         classifier = _classify_stripe
-    else:
+    elif provider is PaymentProvider.KLARNA:
         date_cols = _KLARNA_DATE_COLS
         ref_cols = _KLARNA_REF_COLS
         type_cols = _KLARNA_TYPE_COLS
@@ -551,6 +1063,36 @@ def _parse_provider_rows(
         currency_cols = _KLARNA_CURRENCY_COLS
         desc_cols = _KLARNA_DESC_COLS
         classifier = _classify_klarna
+    elif provider is PaymentProvider.ZETTLE:
+        date_cols = _ZETTLE_DATE_COLS
+        ref_cols = _ZETTLE_REF_COLS
+        type_cols = _ZETTLE_TYPE_COLS
+        amount_cols = _ZETTLE_AMOUNT_COLS
+        fee_cols = _ZETTLE_FEE_COLS
+        net_cols = _ZETTLE_NET_COLS
+        currency_cols = _ZETTLE_CURRENCY_COLS
+        desc_cols = _ZETTLE_DESC_COLS
+        classifier = _classify_zettle
+    elif provider is PaymentProvider.SUMUP:
+        date_cols = _SUMUP_DATE_COLS
+        ref_cols = _SUMUP_REF_COLS
+        type_cols = _SUMUP_TYPE_COLS
+        amount_cols = _SUMUP_AMOUNT_COLS
+        fee_cols = _SUMUP_FEE_COLS
+        net_cols = _SUMUP_NET_COLS
+        currency_cols = _SUMUP_CURRENCY_COLS
+        desc_cols = _SUMUP_DESC_COLS
+        classifier = _classify_sumup
+    else:
+        date_cols = _SHOPIFY_DATE_COLS
+        ref_cols = _SHOPIFY_REF_COLS
+        type_cols = _SHOPIFY_TYPE_COLS
+        amount_cols = _SHOPIFY_AMOUNT_COLS
+        fee_cols = _SHOPIFY_FEE_COLS
+        net_cols = _SHOPIFY_NET_COLS
+        currency_cols = _SHOPIFY_CURRENCY_COLS
+        desc_cols = _SHOPIFY_DESC_COLS
+        classifier = _classify_shopify
 
     if not _has_any(headers, amount_cols):
         raise UnsupportedSettlementFormatError(
@@ -579,6 +1121,22 @@ def _parse_provider_rows(
     for row_number, row in raw_rows:
         if all(not (v or "").strip() for v in row.values()):
             continue
+
+        # Skip unsettled/failed rows exported by SumUp or Shopify Payments.
+        if provider is PaymentProvider.SUMUP:
+            raw_status = (row.get("status") or "").strip()
+            if raw_status.lower() in _SUMUP_SKIP_STATUSES:
+                warnings.append(
+                    f"Linje {row_number}: transaksjon med status {raw_status!r} ble hoppet over."
+                )
+                continue
+        elif provider is PaymentProvider.SHOPIFY:
+            raw_status = (row.get("payout_status") or row.get("utbetalingsstatus") or "").strip()
+            if raw_status.lower() in _SHOPIFY_SKIP_PAYOUT_STATUSES:
+                warnings.append(
+                    f"Linje {row_number}: rad med utbetalingsstatus {raw_status!r} ble hoppet over."
+                )
+                continue
 
         raw_currency, _ = _pick(row, currency_cols)
         currency = _check_currency(raw_currency, row_number=row_number)
@@ -684,10 +1242,9 @@ def _parse_provider_rows(
         elif kind is SettlementRowKind.REFUND:
             refund_gross = abs(amount)
             refunds += refund_gross
-            # Stripe may return a negative fee on a refund (fee rebate) or 0.
-            # Keep fees exact: positive fee adds cost, negative fee (on Stripe refund) reduces it
-            # when explicitly negative with positive sale fees, clamped safely below.
-            if provider is PaymentProvider.STRIPE and row_fee < ZERO:
+            # Stripe and Shopify Payments may return a negative fee on a refund (fee rebate) or 0.
+            # Keep fees exact: positive fee adds cost, negative fee reduces it when rebated.
+            if provider in {PaymentProvider.STRIPE, PaymentProvider.SHOPIFY} and row_fee < ZERO:
                 fees += row_fee
                 row_fee_out = row_fee
                 computed_net = -refund_gross - row_fee
@@ -804,7 +1361,7 @@ def parse_settlement_csv(
     provider: ProviderChoice = "auto",
     filename: str | None = None,
 ) -> ParsedSettlement:
-    """Parse a Vipps, Stripe, or Klarna settlement CSV into a :class:`ParsedSettlement`."""
+    """Parse a Vipps, Stripe, Klarna, Zettle, SumUp, or Shopify Payments settlement CSV."""
     text = _decode_csv(content)
     delimiter = _detect_delimiter(text)
 

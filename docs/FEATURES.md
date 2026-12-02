@@ -1,15 +1,18 @@
 # What is missing: features the other programs have
 
 A ranked list of everything Fiken, Tripletex and the other Norwegian programs
-(PowerOffice Go, Conta, Visma eAccounting, Uni Economy / DNB Regnskap, Duett,
-Finago) offer that Myntos does not, compiled 2026-10-10 from their product
-pages, price lists, help centres, release notes and API specs. Sources are at
-the end.
+(PowerOffice Go, 24SevenOffice, Conta, Visma eAccounting, Uni Economy / DNB
+Regnskap, Duett, Finago, Luca Regnskap) offer that Myntos does not (or only
+partially covers). Originally compiled 2026-10-10 and refreshed **2026-11-30**
+after Waves 1–4 shipped most of the original backlog. Sources are at the end.
 
 **How this differs from [ROADMAP.md](ROADMAP.md).** The roadmap is what is
-being built, phase by phase, and why it was built the way it was. This file is
-the backlog behind it: the whole gap, most important first. When work on an
-item starts, it gets a roadmap entry; when it ships, it leaves this file.
+being built, phase by phase (and Wave 5+ in the pipeline), and why it was built
+the way it was. This file is the backlog behind it: the whole remaining gap,
+most important first. Original item numbers `#1`–`#68` are preserved so existing
+cross-references in the roadmap and codebase never break; fully shipped items
+are listed in [Shipped from this backlog](#shipped-from-this-backlog) at the
+end, and newly identified gaps start at `#69`.
 
 ## How the order was decided
 
@@ -28,153 +31,228 @@ item starts, it gets a roadmap entry; when it ships, it leaves this file.
 
 Inside a tier, items are ordered by how many customers they touch.
 
-## What Myntos already has (not in the list)
+## What Myntos already has (not in the gap tables)
 
-Sign-in with password, Google, Microsoft or BankID (through a broker, built
-but not yet switched on), address confirmation and
-password reset, sessions and account deletion; one account with many
-companies, roles, invitations; company setup from Enhetsregisteret and
-ID-porten confirmation of who may act for it. The kontantstrøm register with a
-type catalogue, gross-to-net VAT split, KI reading of bilag (PDF, photo, HEIC)
-through Løynd, foreign-currency receipts at Norges Bank's rate. Customers and
-suppliers. An append-only bilag archive with thumbnails. Invoicing with
-§ 5-1 checks, gapless numbering, full kreditnota, EHF generated and validated
-against the XSD and both Schematrons, PDF. MVA-melding built from the ledger,
-validated live in TT02, settlement onto 2740, spesifikasjon (uttak, tap på
-krav, justering, tilbakeføring), VAT registration with an effective date. SAF-T
-1.30/1.40 export. Bank import from camt.053 with confirmed matching. Opening
-balance (typed or saldobalanse CSV), year-end closing and reopening for AS and
-ENK, an editable kontoplan. Composite entries: one payment split into lines,
-each with its own category and VAT (a settlement with deductions, a payout less
-fees, a receipt with two rates). Manual vouchers (manuelt bilag, formerly 23a,
-built 2026-10-15): accounts with debit and credit for the year-end adjustments
-and reclassifications, a written reason as their documentation, review before
-posting, correction and reversal with a reason. Dimensions (formerly 37, built
-2026-10-15): avdelinger, prosjekter or a sorting of the company's own, one value
-per dimension on a line, chosen on the register and per line of a composite
-entry, the result per value by month on `/avdelinger/`, and the SAF-T file's
-analysis both ways. The farming add-on (landbruk): NIBIO's
-accounts, farm categories with the farm VAT rates, settlements read as sales
-([landbruk.md](landbruk.md)).
+- **Identity, tenancy & access:** Email/password (Argon2id), TOTP 2FA with
+  recovery codes, Google, Microsoft and BankID (through a broker, built and
+  awaiting Idura activation), address confirmation, password reset, self-service
+  sessions and GDPR account/company erasure; company-as-tenant with roles
+  (`owner`, `admin`, `member`, `viewer`, read-only `revisor`), invitations,
+  multi-client `/klienter/` portfolio overview, Altinn 3 client delegations,
+  company setup from Enhetsregisteret, and ID-porten / Altinn 3 systembruker
+  onboarding.
+- **Core bookkeeping & bilag:** Cash-flow register (`/kontantstrom/`) with type
+  catalogue, gross-to-net VAT split, composite multi-line entries, manual
+  vouchers (`/manuelt-bilag/` + batch API), dimensions (`/avdelinger/`),
+  editable kontoplan (`/kontoplan/`), monthly accruals (`/periodisering/`),
+  monthly period locks and exportable chronological event log (`/perioder/`),
+  append-only bilag archive (PDF, PNG, JPEG, WebP, GIF, HEIC with EXIF-stripped
+  thumbnails), Løynd KI bilag reading in the EEA (with foreign-currency
+  receipts at Norges Bank's rate), unified «Mottatt» inbox (`/innkommende/`)
+  combining received Peppol EHF and per-company `@myntos.no` email intake, and
+  private Expo iOS/Android receipt-capture app (`myntos-mobile`) with biometric
+  login, offline queue and KI chat.
+- **Sales, receivables & purchases:** Products register (`/produkter/`), quotes
+  and order confirmations (`/tilbud/`) with 1-click invoice conversion, basic
+  project time tracking and re-invoicing (`/timer/`), § 5-1 compliant invoicing
+  (`/faktura/`) with gapless numbering, EHF / Peppol BIS Billing 3.0 sending
+  and receiving via Ademico, KID generation, full and partial kreditnota, line
+  and document discounts, English PDFs, company logo, recurring invoice draft
+  templates, foreign-currency customer invoicing (Norges Bank midkurs, § 5-1-1
+  nr. 6 NOK VAT restatement, dual TaxTotal, IBAN/BIC, agio/disagio), payment
+  settlement (full, partial, 1-to-many bank match, `2900` overpayments,
+  credit-note refunds), manual statutory reminders (`betalingspåminnelse`,
+  `purring`, `inkassovarsel`, `forsinkelsesrente`) and bad-debt write-off
+  (`7830`), unpaid supplier invoices/credit notes/prepayments on `2400`
+  (`/leverandorfaktura/`), and configurable purchase/expense approval flows with
+  two-person double approval (`/attestering/`).
+- **Bank, settlements & cash:** `camt.053` bank import (`/bank/`) with
+  arithmetic verification, deduplication, KID/supplier/1-to-many/multi-voucher
+  matching, bank rules and direct composite splitting; Vipps/Stripe/Klarna CSV
+  payment settlements and daily cash Z-reports (`/oppgjor/`).
+- **Payroll, travel & expenses:** Fixed and variable-line payroll (`/lonn/`)
+  implementing the 2026 forskuddstrekk reform, AGA zones, tabelltrekk/prosent/
+  frikort/kildeskatt, electronic Skattekort, feriepenger (incl. 60+ 6G cap and
+  June settlement), OTP, NAV sick/parental refund tracking, payslip &
+  Sammenstillingsoppgave PDFs, A-melding A02/A03/A07 (`/amelding/`), domestic
+  travel claims, employee outlays and ENK kjørebok (`/reise/`) wired into
+  payroll and A02.
+- **Tax, statutory filings & year-end:** MVA-melding (`/mva/`) with two-næring
+  support, `omvendtAvgiftsplikt`, deterministic pre-filing deviation checks,
+  `/mva-justeringer/` and production Altinn filing; SAF-T 1.30/1.40 export and
+  import (`/saft/`, `/tidligere-program/`) plus full repatriation ZIP, OOXML
+  Excel workbooks and § 7-5 EEA notice; opening balance (`/inngaende-balanse/`),
+  fixed-asset register (`/anlegg/`) with saldo groups `a`–`j` + `c2`, monthly
+  straight-line depreciation and write-downs, loans & AS dividends (`/laan/`),
+  securities & formue valuations (`/verdipapirer/`), year-end closing &
+  deferred tax (`/arsavslutning/`), AS and ENK skattemelding with
+  næringsspesifikasjon (`/skattemelding/`), aksjeeierbok and RF-1086
+  (`/aksjonaer/`), årsregnskap RR-0002 to Regnskapsregisteret (`/aarsregnskap/`),
+  statutory reports (`/regnskap/`), reconciliation center with auditor ZIP &
+  guided tax bookings (`/avstemming/`), deadlines with Norwegian holidays,
+  Skatteetaten Frister API & `.ics` feed (`/frister/`), and Altinn Dialogporten
+  + Skatteetaten Krav og betalinger (`/meldinger/`).
+- **Analyse, KI, Help & API:** `/analyse/` with charts, background KI
+  categorisation, «Dyp KI-analyse» and «KI-revisor» anomaly review; `/ki/`
+  multi-thread chat with inline charts; annual/monthly P&L budgets
+  (`/budsjett/`); multi-month cash flow forecast (`/likviditet/`); Kontohjelp,
+  Regnskapsordbok & `? Hjelp` contextual drawer (`/kontohjelp/`); public
+  OpenAPI 3.1 developer portal (`/api/`), agent keys with `/godkjenning/`,
+  invoicing integration keys, `Idempotency-Key`, and live 9-event HMAC-signed
+  webhooks (`/webhooks/`).
+- **Farming add-on (`landbruk`):** NIBIO accounts & categories, livestock/feed
+  year-end valuation (`/buskap/`), private uttak (`/private-uttak/`), farm tax
+  cards (`jordbrukskonto`, `skogOgToemmerkonto`, `jordbruksfradrag` + spouse
+  split), and dual VAT returns ([landbruk.md](landbruk.md)).
 
 ---
 
 ## Tier 1 — The law, with a date on it
 
-| # | Feature | What it means | Who has it | Why it is here |
-|---|---|---|---|---|
-| 1 | **Send and receive EHF over Peppol** | Deliver the EHF Myntos generates to the buyer's access point, look the buyer up in Peppol SML/SMP (ELMA), show delivery status, and receive/book supplier EHFs | Fiken (free), Tripletex (4 kr), PowerOffice, Conta, eAccounting | Mandatory for B2B sales from **2027-01-01** (receiving from 2030). **Built through Ademico** ([integrations/peppol.md](integrations/peppol.md)): sent as the invoice is issued, buyer looked up via public SML/SMP first, delivery status followed, and opt-in receiving into `/innkommende/` with direct booking and PDF archiving (ROADMAP Phase 1d) |
-| 2 | **Skattemelding for AS and ENK, with næringsspesifikasjon** | Build the næringsspesifikasjon from the ledger, fetch the draft, validate, submit with the person's ID-porten login; ENK business part plus hand-off to the personal part; correction after submission | Fiken (ENK 1 290 kr/yr, AS 1 590 kr/yr), Tripletex (990 kr/yr), Conta, eAccounting, PowerOffice (ENK only; AS "January 2027") | **Companies can no longer file on skatteetaten.no**; it must come from a program. **AS built 2026-10-22, ENK + farm tax cards + completeness built 2026-11-28/29** ([integrations/skatteetaten.md](integrations/skatteetaten.md#filing-from-myntos-built-2026-10-22), `/skattemelding/`, `/verdipapirer/`): AS næringsspesifikasjon + `skattemeldingUpersonlig` on orgnr (filed end to end in TT02) and ENK næringsspesifikasjon + `skattemeldingPersonlig` on the owner's fødselsnummer with beregnet personinntekt, skjermingsgrunnlag, omløpsmidler (`buskap.year_count`), farm cards (`jordbrukskonto`, `skogOgToemmerkonto`, `jordbruksfradrag` + spouse split), real estate and shares `formue` valuations distinct from book value, AS fritaksmetoden permanent differences, saldo groups beyond `a-j` (`c2` 30 %, linear and non-depreciable assets), PDF attachments (`skattemelding-vedlegg`), >10 MB async validation job API, personal posts preserved untouched, `ikkeKomplett` hand-off to skatteetaten.no (or `komplett`), and XSD validation for 2025/2026. Open: live TT02 ENK smoke test |
-| 3 | **Aksjonærregisteroppgaven (RF-1086)** | An aksjeeierbok (shareholders, transfers, capital changes, dividends), the oppgave generated from it with checks, submitted via systembruker | Fiken, Tripletex, eAccounting, Uni | **Since June 2026 it can only be filed through an end-user system**, including corrections for earlier years. Every AS needs it every January. **Built 2026-11-27** ([integrations/aksjonaer.md](integrations/aksjonaer.md), `/aksjonaer/` and `/organisasjon/#altinn`): aksjeeierbok (share classes, shareholders, 10 event types), ledger account `2000` cross-check, XSD-validated RF-1086/RF-1086-U XML, Skatteetaten prefill, Altinn 3 systembruker request/approval flow, direct RF-1086 API v1.3.0 submission with archived XMLs, and `/frister/` status. Pending live TT02 verification after deploying migration `b8e4c2a19d07` |
-| 4 | **Årsregnskap to Regnskapsregisteret** | Resultat and balanse from the closed year, mandatory small-company notes plus own notes, prior-year figures, board/general-meeting minutes templates, BankID signing by the board, submission via Altinn | Fiken (in the AS bundle), Tripletex (Penneo signing), Conta, eAccounting | Every AS files it after year-end. **Built 2026-11-28** ([integrations/aarsregnskap.md](integrations/aarsregnskap.md), `/aarsregnskap/`): resultatregnskap, disponeringer and balanse from the closed year with comparative prior-year figures (auto from prior year or manual overrides), mandatory small-company notes (regnskapsloven § 7-35 ff.) plus custom notes, printable årsregnskap and board/general-meeting minutes PDFs, XSD-validated RR-0002 + RR-0002-U XML (current and Jan 2027 schemas), Altinn 3 `brg/aarsregnskap-vanlig-202406` two-step systembruker preparation + ID-porten board signing (and direct ID-porten flow), archived receipts, and `/frister/` status. Pending live TT02 verification after deploying migration `c9f3a7d21e40` |
-| 5 | **Statutory reports and specifications** | Resultatregnskap, balanse, saldobalanse, hovedbok, bilagsjournal, kunde- and leverandørspesifikasjon (open items, aged), MVA report; per period; PDF and Excel | All of them, in the base price | Bokføringsloven § 5 requires the bokføringsspesifikasjoner to be producible. **Built 2026-11-28** (`/regnskap/` and `/bilag/`, `domain/ledger/report.py`, `statutory.py`, `report_pdf.py`, `report_csv.py`): bilagsjournal on `/bilag/`; period-filtered and year-by-year resultatregnskap and balanse, saldobalanse (proving debit == credit with `IB`/`AVS` semantics), hovedbok (kontospesifikasjon), kunde- og leverandørspesifikasjon (open items and 5-bucket aging reconciled to 1500/2400), and MVA-spesifikasjon (SAF-T code summary + voucher lines), each with pure-Python PDF and Norwegian Excel CSV exports |
-| 6 | **Settle invoices against payments (kundereskontro)** | Register a payment on an issued invoice (full, partial, overpaid, refunded, written off), from the bank line or by hand; open items closed against each other | All of them | An issued invoice posts a receivable that, until 2026-11-19, nothing in Myntos cleared. **Payments built 2026-11-19** (`domain/faktura/payments.py`): full or partial, by hand on `/faktura/` or from the bank line whose KID names the invoice, with «Ubetalt», «Delvis betalt», «Betalt», «Forfalt» and «Tapsført» on the list. **Bad-debt write-off (`tap på fordring`, konto 7830) built 2026-11-28** (`domain/faktura/reminders.py`, `POST .../faktura/{id}/tapsfor`): closes open `1500` receivable against `7830` and reclaims proportional output VAT on `2710` (`tapPåKrav`, mval. § 4-7) directly into the MVA-melding with reversal support. **1-to-many bank line matching built 2026-11-29** (`domain/bank/multi_match.py`, `POST .../bank/linjer/{line_id}/flere-fakturaer`, «Fordel på flere fakturaer» on `/bank/`): settles multiple open customer invoices on `1500` (or supplier invoices on `2400`) from one bank line in a single balanced voucher with subledger reconciliation and atomic reversal. **Overpayments (`2900 Forskudd fra kunder`) and credit-note refunds (`POST .../faktura/{id}/refusjon`) built 2026-11-29** (`domain/faktura/payments.py`, `/faktura/`): explicit `allow_overpayment` books excess to auto-seeded `2900` with customer `party_id`, and issued credit notes accept full or partial bank/cash refunds (`Dr 1500` / `Cr 1920`, capped at credit note total, reversible). Aged kundespesifikasjon built under item 5 |
-| 7 | **Fixed assets and depreciation** | Asset register, monthly straight-line booking, tax depreciation by saldogruppe for the skattemelding, sale and write-down | Fiken (base), Tripletex (Smart), eAccounting (Smart), PowerOffice, Finago | Year-end and næringsspesifikasjon are wrong for any company that owns equipment. **Built 2026-10-15 + completed 2026-11-29** ([anlegg.md](anlegg.md), `/anlegg/`, migration `a410f3c8b201`): the register, saldo per group `a`-`j` plus `c2` (nullutslipp 30 %), linear rights and non-depreciable assets, raised `h` rates, investeringstilskudd, sales and gevinst- og tapskonto, opening saldi from the old program, monthly straight-line accounting depreciation (`linear_monthly`), accounting-vs-tax temporary difference tracking (`GET .../anlegg/forskjeller`), reversible asset write-downs (`nedskrivning` on `6050`), and `saldo.specification` for item 2. Open: a saldo per næring and kommune |
-| 8 | **Prove MVA filing in production** | A TT02 test company Skatteetaten's MVA register knows, the second `process/next`, then production | (all file today) | **Proven in production 2026-11-02** (`docs/integrations/mva.md`, «Sendt og mottatt»). Open: a TT02 MVA-registered test organisation from Skatteetaten's SBS support for automated TT02 submission runs |
+All original AS and ENK statutory items (`#1`–`#8`) are now **built** (see
+[Shipped from this backlog](#shipped-from-this-backlog); remaining operational
+smoke tests and DPA sign-off live in [ROADMAP.md](ROADMAP.md)). Statutory
+support for other Norwegian legal forms (DA/ANS, NUF, SA, Stiftelse, Forening)
+is tracked under `#61`, and RF-1321 / RF-1199 under `#62`.
 
-## Tier 2 — What a business needs before it will switch
+---
 
-| # | Feature | What it means | Who has it | Why it is here |
-|---|---|---|---|---|
-| 9 | **Live bank integration** | Daily transactions and balances from the bank via an aggregator (Aritma, ZTL), not a camt.053 download; consent renewal every 90 days | Fiken 69 kr/mo (80+ banks via Aritma), Tripletex 49 kr/mo (ZTL), PowerOffice (~40 banks), Uni (all banks via Aritma), Conta | The first question every switcher asks is "does it talk to my bank". camt upload works but nobody does it monthly |
-| 10 | **Supplier invoices and unpaid purchases (leverandørreskontro)** | Register a purchase as owed with a due date, see what is unpaid, pay it later, supplier credit notes and prepayments | All of them | **Built 2026-11-28 + prepayments 2026-11-29** (`/leverandorfaktura/`, `domain/leverandor/`, migration `b420e5d9c302`): register unpaid supplier invoices and credit notes (single or multi-line, VAT split, optional bilag) onto `2400 Leverandørgjeld` in journal `KJOP`, derived payment state (`ubetalt` / `delvis_betalt` / `betalt` / `forfalt` / `reversert`) from `2400` lines, full/partial payment and reversal, supplier prepayments on `1480`/`1570` applied against subsequent `2400` invoices with full reversal support, outgoing bank-line matching and settlement in `/bank/`, direct booking of received EHF / e-mail invoices from `/innkommende/` as unpaid supplier invoices, and aged leverandørspesifikasjon export (item 5) |
-| 11 | **Pay bills from the program** | Send supplier invoices, salary, tax and VAT to the bank for payment; approve in the program (RGB) or in the bank; status back | Fiken (bank add-on), Tripletex (4 kr/payment), PowerOffice (double approval), Uni, Duett | Pairs with 9 and 10; removes retyping KID and account numbers |
-| 12 | **Inbox for incoming documents** | One place where photos, PDFs, forwarded e-mails (own address per company) and EHF land, waiting to be booked | Fiken (Innboks, Dropbox sync), Tripletex (Bilagsmottak), PowerOffice | **Built 2026-11-25** — unified «Mottatt» tab (`/innkommende/`) combining Peppol EHF and per-company `@myntos.no` email intake (`test@myntos.no` / `testas@myntos.no`), source toggle, sender identity + SPF/DKIM/DMARC security checks, optional strict allowlist mode, and direct booking ([integrations/mottak.md](integrations/mottak.md), ROADMAP Phase 2; requires deploying `infra/cloudflare/email-worker/` + `INBOUND_EMAIL_WEBHOOK_SECRET` in production) |
-| 13 | **Receive EHF** | Register in ELMA, receive EHF invoices and credit notes into the inbox, pre-fill the purchase from the XML | Fiken (free), Tripletex (4 kr), PowerOffice, eAccounting | **Built 2026-11-25** via Ademico ([integrations/peppol.md](integrations/peppol.md)): opt-in ELMA registration, Ademico webhook with a 15-minute sweep behind it, `/innkommende/` inbox with booking and PDF archiving |
-| 14 | **Payroll and a-melding** | Employees and employments, tax cards from Skatteetaten, payroll run, a-melding to Altinn, AGA by zone, feriepenger, OTP, payslips, annual summary, NAV refunds | Fiken 69 kr/user, Tripletex 65 kr/user, PowerOffice 195 kr + 35 kr/employee, Conta 49 kr/employee, Finago 49 kr/payslip | Any company with one employee, including the owner of an AS taking salary, files a-melding monthly. **Built 2026-11-29** (`domain/lonn/`, `amelding/`, `/lonn/`, `/amelding/`, migrations `e9b4c7a12f80` and `b420e5d9c302`, skills `myntos-lonn` & `myntos-amelding`): 2026 forskuddstrekk reform (no `1950` skattetrekkskonto; direct payment to Skatteetaten `7694 05 24802` next Norwegian business day after payday), 2026 AGA zones (`1`..`5` incl. `1a` 850k fribeløp), 2026 tabelltrekk / prosentkort / frikort / kildeskatt / 50 % fallback, feriepenger (10.2-14.3 % incl. 60+ 6G cap & June settlement), Nov/Dec halv skatt, OTP, Fernet-encrypted `fnr`, electronic Skattekort fetch + manual fallback, hourly/variable wage lines (`timelonn`, `overtid`, `bonus`, `provisjon`, `tillegg`, `trekk`), approved `TravelClaim` payout + A-melding `A02` integration, NAV sykepenger/foreldrepenger/pleiepenger refund tracking (`1579`/`5800`/`5820` + `2770`/`5400` AGA reduction), immutable `LONN` vouchers with reversals, payslip PDFs (zero `fnr`), A02 XML + direct Skatteetaten submission + A03 payment info, A07 vs. ledger reconciliation, and annual Sammenstillingsoppgave PDFs |
-| 15 | **Automatic reminders and debt collection** | Purring plans (dates, fees, interest at the statutory rate), manual reminder and rentenota, hand-off to Kravia/Kredinor/Intrum | All of them | Getting paid is the reason small businesses invoice from a program. **Statutory reminders, inkassovarsel and forsinkelsesrente built 2026-11-28** (`domain/faktura/reminders.py`, `reminders_pdf.py`, `/faktura/`): `betalingspaminnelse`, formal `purring` (14-day rule, 1/20 inkassosats fee cap, max 2 fee-bearing notices), `inkassovarsel` (inkassoloven § 9 mandatory text and >= 14-day deadline), date-effective half-yearly statutory default interest (`forsinkelsesrente`), archived pure-Python PDFs, and automatic VAT-exempt voucher booking (`1500` / `3900` / `8050`). Open: scheduled automatic sending and direct API hand-off to debt collection agencies (Kravia/Kredinor/Intrum) |
-| 16 | **KID on invoices and OCR matching** | KID per invoice, an OCR/Nets agreement, incoming payments booked on the invoice automatically | Fiken 69 kr/mo, Tripletex 4 kr/payment, Conta Smart, eAccounting Smart | **KID generation and camt.053 KID matching built** (`domain/faktura/kid.py`, `domain/faktura/payments.py`, `domain/bank/matching.py`). Open: Nets OCR agreement file import and automatic booking without camt.053 |
-| 17 | **Import from the old program** | SAF-T import (vouchers, opening balance, open items, accounts), customer/supplier/product import, invoice-number continuation; switching guides per competitor | Fiken, Tripletex (SAF-T 1.2–1.4, reversible), Conta and DNB (free switching help) | SAF-T files, one per year, earlier years and the running one alike, are read and posted on the server: opening balance, accounts, customers and suppliers, avdelinger and every voucher, with a comparison against a fresh file for a parallel run (2026-10-13, integrations/saf-t.md); the documents behind them from Tripletex's PDF printout of the vouchers with attachments, each put on the voucher with its number (2026-10-22). Not yet: the documents from other programs, product and invoice-number continuation. Switching cost is the main barrier |
-| 18 | **Mobile receipt capture** | An app or installable web app: photo of a receipt to the inbox, crop, several pages, offline queue | Every competitor, free | The web camera button exists; people expect an app icon |
-| 19 | **Two-factor authentication** | TOTP or passkey on password accounts; mandatory for accountants | Fiken (SMS/app), Tripletex (mandatory for accountants from 2026-09-15) | **TOTP 2FA built 2026-11-28** (`auth/totp.py`, `domain/identity/totp_service.py`, `/konto/`, `/logg-inn/`, migration `f1d8c3a64b92`): RFC 6238 authenticator app setup with QR code, Fernet-encrypted secret (`TOTP_ENCRYPTION_KEY`), and 8 single-use recovery codes. BankID login is built (2026-10-10, awaiting Idura setup). Open: passkeys and mandatory 2FA enforcement for accountants |
-| 20 | **Accruals (periodisering)** | Spread an income or cost over months from the invoice or purchase | Fiken, Tripletex, eAccounting Smart, PowerOffice | Prepaid rent and annual subscriptions are common even in micro companies. **Built 2026-11-29** (`/periodisering/`, `domain/periodisering/`, `api/v1/periodisering.py`): prepaid costs (`forskuddsbetalt_kostnad`, auto-created `1700`) and deferred revenue (`forskuddsfakturert_inntekt`, auto-created `2970`/`2900`) over 2 to 60 months with exact `Decimal` øre splitting, optional upfront reclassification voucher, optional source voucher/party/dimension links, balanced VAT-free vouchers in journal `PERIOD` (VAT stays on original voucher), due/individual posting, cancellation of remaining unposted months, and full/partial reversal via `posting.build_reversal` with written reason |
-| 21 | **Period locking and an event log** | Lock months after MVA filing or reconciliation; unlock with history; who did what and when, exportable | Fiken, Tripletex | **Built 2026-11-29** (`/perioder/`, `domain/ledger/period_locks.py`, `domain/audit/`, `api/v1/perioder.py`, migration `b4e7d2c19a53`, skill `myntos-perioder`): per-month locking and lock-up-to-month enforced centrally across every posting and reversal path (HTTP 409 `period_locked`), unlock with mandatory written reason logged permanently, and filterable chronological event log (`bilag`, `periodelas`, `arsavslutning`, `innsending`, `tilgang`) with Norwegian Excel CSV export |
-| 22 | **Deadline reminders** | MVA, a-melding, skattemelding, årsregnskap, aksjonærregister, forskuddsskatt: on the front page, by e-mail, as a calendar feed | Fiken (calendar URL), Tripletex (client deadline list) | Missed deadlines cost tilleggsskatt and gebyr; this is what "ro i regnskapet" means. **Built 2026-11-06 + 2026-11-29:** `/frister/` and «Neste frister» on the front page (`GET …/frister`, `domain/frister/`) worked out from the law for AS, ASA and ENK with official Norwegian fixed and movable public holidays (`core/holidays.py` wired into both MVA and frister deadlines), opt-in official deadline sync from Skatteetaten's Frister API (`?fra_skatteetaten=true`, `integrations/skatteetaten/frister.py`, Skatteetaten's date overrides computed dates with `kilde: "skatteetaten"` vs `"beregnet"`), monthly A-melding (5th of following month, marked done on A03 approval) and annual Sammenstillingsoppgave (1 Feb) emitted automatically for companies with active employees or posted payroll runs, and a revocable per-company iCal (`.ics`) calendar subscription feed with 7-day and 1-day `VALARM` reminders (`domain/frister/calendar_feed.py`, migration `b4e7d2c19a53`). Not built: e-mail reminders and other forms' yearly deadlines |
-| 23b | **Two VAT returns in one company (næringer)** | A næring per line or per account, and a return per næring: primærnæring yearly beside alminnelig every two months, each settled on its own account | Fiken (by e-mail to support), Tripletex, Duett, DNB Regnskap | A farm (or a fisherman) with more than 30 000 kr of other business must file both (mval § 15-1 (1)). **Built 2026-10-15** by account, each settled in its own voucher onto 2740 (no law asks for separate accounts; each filing has its own KID). Open: how input VAT on costs shared by both is divided, which Myntos leaves to the person (integrations/mva.md «Two returns») |
-| 23 | **Accountant and auditor access** | A read-only revisor role; a regnskapsfører seeing all clients at once with status, deadlines and outstanding bilag; client list from Altinn (`altinn:clientdelegations/myclients.read`) | Fiken (partners), Tripletex (Byrå account), PowerOffice, Conta (free) | **Built 2026-11-29** (`OrganizationRole.REVISOR`, `/klienter/`, `GET /api/v1/klienter`, `GET /api/v1/skatt/altinn/klienter`, `integrations/altinn/client_delegations.py`): dedicated read-only `revisor` role (reads vouchers, bilag, reports, statutory specs, SAF-T, repatriation export, period locks, hendelseslogg without private invites, filings and deadlines; cannot write, post, approve, manage company/members or mint agent keys via `Permission.AGENT_KEY_CREATE`), batched multi-client portfolio overview (`/klienter/`) with summary tiles, filters, sorting, and one-click company switching, plus Altinn 3 client delegations (`altinn:clientdelegations/myclients.read`) with one-click «Opprett i Myntos» pre-fill |
+## Remaining open gaps (external integrations, agreements & mobile repo)
 
-## Tier 3 — Daily convenience
+> **Wave 5–9 code delivery (2026-11-30):** All self-contained product features from Waves 5–9 (`#11`, `#16`, `#17`, `#19`, `#23b`, `#25`, `#26`, `#30`, `#32`, `#40`, `#46`, `#50`, `#51`, `#53`, `#54`, `#56`, `#58`, `#59`, `#60`, `#61`, `#62`, `#66`, `#67`, `#68`, `#69`, `#70`, `#71`, `#72`, `#73`, `#74`, `#76`, `#77`, `#78`, `#79`, `#80`, `#82`, `#83`, `#85`, `#86`, `#88`) are now built in code and moved into [Shipped from this backlog](#shipped-from-this-backlog) below. The items left in the tables below are strictly those that require **external commercial agreements, licensed aggregator/partner credentials, government Maskinporten scope approvals, legal certification, or the separate private `myntos-mobile` repository**.
 
-| # | Feature | What it means | Who has it |
+## Tier 2 — Remaining commercial / external-provider switchers
+
+| # | Feature | What remains (external dependency) | Who has it |
 |---|---|---|---|
-| 24 | **Products register** | Products with number, price, VAT, cost price, unit; used on invoices and quotes | All. **Built 2026-11-29** (`domain/produkter/`, `api/v1/produkter.py`, `/produkter/`, migration `d8a3f5c21e70`, skill `myntos-produkter`): reusable products/services with auto/custom product numbers, units, net price, optional cost price with margin display, SAF-T VAT code, sales account, active/inactive toggle, and quick-picker on `/faktura/` and `/tilbud/` |
-| 25 | **Recurring and mass invoicing, customer groups** | Subscriptions sent automatically; one invoice to many customers; groups | All (ROADMAP Phase 1d). **Recurring invoice templates built 2026-11-29** (`domain/faktura/recurring.py`, `/faste-fakturaer`, «Faste fakturaer» tab on `/faktura/`, migration `d8a3f5c21e70`): monthly, quarterly, half-yearly and yearly templates generating normal invoice drafts individually or for all due templates (never silently sending over Peppol). Open: mass invoicing and customer groups |
-| 26 | **Quotes and order confirmations** | Tilbud with reply deadline and acceptance, ordrebekreftelse, pakkseddel, convert to invoice | All (eAccounting as add-on). **Built 2026-11-29** (`domain/tilbud/`, `api/v1/tilbud.py`, `/tilbud/`, migration `e3c9a4b72f18`, skill `myntos-tilbud`): sequential per-company `tilbud` and `ordrebekreftelse` with customer and product pickers, line and document discounts, exact Decimal VAT-bucket totals, Norwegian/English pure-Python PDF with company logo, lifecycle tracking (`utkast`, `sendt`, `akseptert`, `avslatt`, `utlopt`, `fakturert`), promotion from `tilbud` to `ordrebekreftelse`, and 1-click conversion into a draft invoice on `/faktura/` (zero double-conversion, zero ledger impact until issued). Open: pakkseddel |
-| 27 | **Partial kreditnota, discounts, invoice in English, logo** | Credit part of an invoice; line and document discounts; English language per customer; company logo | All (ROADMAP Phase 1d). **Built 2026-11-29** (`domain/faktura/`, migration `d8a3f5c21e70`): partial kreditnota with cumulative cap and automatic receivable reduction; line discounts (0 to 100 %) and document-level discounts (% or fixed NOK ex VAT) passing UBL 2.1 XSD + CEN EN 16931 + Peppol BIS Billing 3.0 Schematron; English invoice and credit-note PDFs (`language: "en"` + `Party.invoice_language` default) retaining Norwegian § 5-1 legal disclosures; and company logo upload embedded as a pure-Python PDF Image XObject (`/DCTDecode`) |
-| 28 | **Foreign-currency invoicing** | Invoice in EUR/USD/…, rate fetched, agio/disagio at payment, IBAN/SWIFT shown | Fiken (30+ currencies), Tripletex, eAccounting (ROADMAP Phase 1d). **Built 2026-11-29** (`domain/faktura/`, `domain/ledger/bankkonto.py`, `/faktura/`, migration `e4b7c9d2f1a8`): ISO 4217 billing currencies (`EUR`, `USD`, `GBP`, `SEK`, `DKK`, `CHF`, `CAD`, `AUD`, `JPY`, `PLN`, `ISK`, etc.) with `GET .../faktura/valutakurs` Norges Bank midkurs lookup and auto-fetch at issue, bokføringsforskriften § 5-1-1 nr. 6 NOK VAT restatement on PDF (`nb`/`en`) and balanced GL posting with SAF-T currency metadata, Peppol BIS Billing 3.0 `TaxCurrencyCode=NOK` + dual `TaxTotal` validated against UBL 2.1 XSD and CEN/Peppol Schematron, IBAN/BIC validation and snapshotting, and realized agio (`8060`) / disagio (`8160`) settlement with exact `1500` zeroing |
-| 29 | **eFaktura, AvtaleGiro, SMS and letter delivery** | Invoices to consumers' nettbank or Vipps; SMS notice; printed letter | Fiken (5/3/25 kr), Tripletex (4/4/30 kr), PowerOffice |
-| 30 | **Customer invoice page** | A web page behind the e-mail link with amount, account, KID, PDF, paid status; read receipt for the seller | Fiken |
-| 31 | **Bank rules and posting suggestions** | Rules that propose category, VAT code, party and dimensions for bank fees, interest and recurring movements; "book and match" and direct composite split for unmatched lines | Fiken (Superføring), Tripletex, PowerOffice (rule engine with auto-run). **Built 2026-11-29** (`domain/bank/rules.py`, `bank_rule`, migration `e4b9a2f71c38`, `/bank/`): per-company regex-free bank rules with priority, direction, text/counterparty and min/max amount filters, 1-click starter templates (Bankgebyr, Kontohold, Renteinntekt, Rentekostnad), posting suggestions yielding to existing voucher/KID/supplier matches, explicit one-click and atomic batch confirmation (never silently auto-posting on import), plus direct bank-line-to-composite splitting (`POST .../bank/linjer/{line_id}/sammensatt`, «Del opp i sammensatt bilag») |
-| 32 | **Payment-service settlements** | Import Vipps, Klarna, Stripe, Zettle, SumUp, Shopify Payments settlements with fees split out | Fiken (daily for Vipps/Klarna/Stripe), Tripletex (Vipps/Klarna). **Built 2026-11-29 (Vipps, Stripe, Klarna CSV)** (`domain/oppgjor/parsers.py`, `domain/oppgjor/settlement.py`, `api/v1/oppgjor.py`, `/oppgjor/`, skill `myntos-oppgjor`, zero schema migrations): deterministic pure-Python CSV parser with provider auto-detection (UTF-8 BOM / Windows-1252, `;`/`,` delimiters, Norwegian and English decimals, NOK check, net-payout cross-check), VAT-free fee splitting (`7770`, tax code `0`), revenue + `2700` output VAT split with SAF-T `TaxInformation` for MVA-melding, optional `1580` clearing receivable auto-created on demand, net-refund side flipping, period-lock enforcement, and immutable `BILAG` posting (`betalingsoppgjor`) with normal reversal. Open: Zettle, SumUp, Shopify Payments and live API sync |
-| 33 | **Daily cash settlement (Z-report)** | Enter the till's day by VAT rate and payment method, check it balances | Fiken, Tripletex. **Built 2026-11-29** (`domain/oppgjor/zreport.py`, `api/v1/oppgjor.py`, `/oppgjor/`, skill `myntos-oppgjor`, zero schema migrations): multi-VAT gross sales (`3` 25 %, `31` 15 %, `33` 12 %, `5` / `6` 0 %, `0` for non-VAT companies) and payment channels (`kontant` `1900`, `bankkort`/`vipps` `1580`/`1920`, `gavekort` `2900`), live øre-exact balance indicator, configurable `kassedifferanse` (`7790` shortage / `3900` overage, VAT code `0`) with mandatory written reason above tolerance and refusal when disallowed, auto-created `1580`/`2900` with Skatteetaten SAF-T groupings, period-lock enforcement, MVA-melding integration, and immutable `BILAG` posting (`dagsoppgjor`) with normal reversal |
-| 34 | **Travel, expenses and kjørebok** | Reiseregning with diett at state rates, kilometre allowance with supplements and tolls, employee outlays, approval, payout with salary; kjørebok for ENK. **Built 2026-11-29** (`domain/reise/`, `api/v1/reise.py`, `/reise/`, migrations `e4b7c1a92f63` and `b420e5d9c302`, skill `myntos-reise`): year-versioned 2026 Norwegian statutory rates (Skatteetaten tax-free `3.50 kr/km` vs. Statens `5.30 kr/km` with `1.80 kr/km` taxable/AGA excess, `+1.00 kr/km` supplements, all 6 diett tiers + `-20 % / -30 % / -50 %` meal deductions, `452 kr` ulegitimert nattillegg), employee outlays (`utlegg`) with input VAT split for VAT-registered companies, ENK `kjorebok` with `< 6 000 km/yr` per-vehicle cap and ENK flat-rate diett refusal (skatteloven § 6-1), approval, balanced double-entry booking in journal `REISE` (`7100`/`7150`/`7140`/`7160`/`2710` -> `2910`, payout `2910` -> `1920`, ENK `7080` -> `2060`), direct payroll-run payout + A-melding `A02` reporting for tax-free and taxable km/diett items, receipt attachments, reversal with written reason, and pure-Python printable PDF | Fiken (69 kr/user), Tripletex (65 kr/user), PowerOffice, Finago |
-| 35 | **Budget and budget vs. actual** | Per year by account or group, monthly spread, from last year ±%; shown against the result | Fiken (base), Tripletex (Smart), eAccounting (add-on). **Built 2026-11-29** (`domain/budsjett/`, `api/v1/budsjett.py`, `/budsjett/`, skill `myntos-budsjett`, migration `d8f3a1c57e24`): annual and monthly budgets per P&L account (`3000`-`8299`) or NS 4102 group with exact Decimal 12-month split, seeding from prior year actuals (+/- %), live YTD/full-year/monthly variance with charts (`lib/charts.ts`), and pure-Python PDF + Norwegian Excel CSV exports |
-| 36 | **Approval flow (attestering)** | Send a purchase or payment to an approver; rules by amount, department, supplier; double approval of payments. **Built 2026-11-29** (`domain/attestering/`, `api/v1/attestering.py`, `/attestering/`, migration `f1a8b3d24e91`, skill `myntos-attestering`): prioritized per-company approval rules matching document kind (`leverandorfaktura`, `reise`, `alle`), Decimal amount range, supplier, and department/project dimension, with minimum role or designated approver (plus admin/owner fallback if the designated user left), optional two-person double approval (`to-trinns attestering`, strict segregation of duties refusing the same user twice), optional payment blocking (`block_payment_until_approved` enforced on supplier invoice payments with non-blocking default), automatic `TravelClaim` approval sync on final approval, human-only controls for rules and approve/reject while letting API keys submit bills for human review, and a quick «Send til attestering» button + status badge on `/leverandorfaktura/` | Tripletex (Smart), eAccounting Smart, PowerOffice, Duett; Fiken in beta |
-| 38 | **Time tracking, projects and re-invoicing** | Hours per project and activity, project accounting and reports, mark costs and hours for re-invoicing with a markup | Fiken (69 kr each), Tripletex (Komplett), PowerOffice. **Built 2026-11-29** (`domain/timer/`, `api/v1/timer.py`, `/timer/`, skill `myntos-timer`, migration `e4b9c1a73f20`): projects linked to customer and optional dimension value with hour budgets, decimal timesheet entries, rebill outlays with markup (optionally linked to posted vouchers), live unbilled summaries, and 1-click atomic billing into a draft `/faktura/` (grouping by activity+rate or per line, preventing double-billing) |
-| 39 | **Credit check and register warnings** | Credit score on a customer; warning when a customer is under bankruptcy; warning when a supplier charging VAT is not VAT-registered. **Free Brreg & VAT warnings built 2026-11-29** (`domain/parter/warnings.py`, `GET`/`POST .../parter/registerkontroll`, `/parter/`, zero migrations): deterministic, non-blocking Enhetsregisteret lookup flagging `konkurs`, `slettet`, `under_tvangsavvikling`, `under_avvikling`, `ikke_funnet`, and suppliers charging VAT without Merverdiavgiftsregisteret registration (`ikke_mva_registrert`, guarding input VAT deduction under mval. § 8-1), single and batch (up to 50 parties) with graceful fallback when Brreg is unreachable. Open: paid credit bureau scores | Fiken (15–19 kr per check; warnings free), Tripletex (29 kr) |
-| 40 | **Customs declarations from Altinn** | Fetch the tolldeklarasjon and book import VAT with codes 81–85 | Fiken, Tripletex |
-| 41 | **Forskuddsskatt and skatteoppgjør** | Record advance tax; fetch the skatteoppgjør, book restskatt or refund, correct the tax provision. **Built 2026-11-29** (`/meldinger/`, `/avstemming/`, `domain/altinn/dialoger.py`, `domain/skatt/krav.py`, `domain/avstemming/skatt_booking.py`, skill `myntos-avstemming`, zero migrations): view Skatteetaten letters/skatteoppgjør via Altinn Dialogporten and live tax claims/payments/refunds via Krav og betalinger, plus guided preview and VAT-free `BILAG` booking of `forskuddsskatt` (AS `Dr 2540 / Cr 1920`, ENK `Dr 2060 / Cr 1920` with private-cost explanation) and `skatteoppgjør` reconciling `2500`, `2540`, prior-year `8300` adjustment, non-taxable/non-deductible tax interest (`8050` / `8150`), and optional `1920` bank settlement down to 1 øre | Fiken, Tripletex |
-| 42 | **Loans, owner accounts, shares and dividends** | Loan register with interest and instalments; ENK private withdrawals; securities; dividend provision and payout. **Built 2026-11-29** (`domain/laan/`, `domain/verdipapirer/`, `/laan/`, `/verdipapirer/`, migrations `f2a8c4e71b90` and `c430d6e1a403`, skills `myntos-laan` & `myntos-verdipapirer`): bank loans, shareholder loans (`2220`/`2240`/`2255`/`2290`/`2380`), exact `Decimal` annuity/serial/interest-only amortization schedules with final-period residual adjustment, VAT-free drawdown and instalment booking (`8150`/`7770`/`1920`) in dedicated journal `LAAN`, immutable reversals, AS dividend resolutions (`ordinaert`/`tilleggsutbytte`/`ekstraordinaert`) with provision (`8920`/`2800`), partial/full payout (`2800`/`1920`), ENK refusal guiding to `2060`, clean `8920` year-end closing handling, plus securities register (`verdipapirer` / owned shares with fritaksmetoden eligibility) and annual real-estate & share `formue` valuations wired into skattemelding | Fiken |
-| 43 | **Reconciliation module** | Payroll vs. A07, holiday pay vs. list, VAT vs. last return, receivables vs. ledger, Skatteetaten's "Krav og betalinger" vs. the books; documentation ZIP. **Built 2026-11-29** (`/avstemming/`, `domain/avstemming/service.py`, `export.py`, `GET .../avstemming`, `GET .../avstemming/dokumentasjon.zip`, skill `myntos-avstemming`, zero migrations): 6 deterministic øre-exact checks (bank `1920` vs. latest camt.053 and unmatched lines, customer `1500`, supplier `2400`, VAT `2700`-`2740` vs. filed MVA returns, payroll `5000`/`2600`/`2770` vs. A07/A-melding plus `2940` accrued feriepenger, and corporate tax `2500`/`2540` with opt-in live Skatteetaten Krav og betalinger), drill-down links, and auditor documentation ZIP containing a multi-page A4 PDF summary, 5 Norwegian Excel CSVs, and SHA-256 `manifest.json` | Fiken (base), Tripletex (accounting firms) |
-| 44 | **Full export** | ZIP of every bilag, generated document, payslip and per-year Excel, for leaving or for the five-year retention | Fiken, Tripletex (and § 7-5 access after termination; ROADMAP Phase 3). **Built 2026-11-28 + completed 2026-11-29** (`saft/repatriation.py`, `saft/xlsx_export.py`, `/saft/`, `GET .../eksport/komplett`, `.../eksport/excel`, `.../paragraf-7-5`): complete ZIP archive of SAF-T XMLs, per-year pure-Python multi-sheet OOXML `.xlsx` workbooks (and standalone Excel download), archived bilag, issued invoices (PDF + EHF), reminder PDFs, bank statements, statutory filings/receipts (incl. A-melding A02/A03), archived employee payslip PDFs (`lonn/`), Mottatt items, imported documents, SHA-256 manifest, plus § 7-5 EEA storage notification letter |
-| 45 | **Dashboard and cash forecast** | Front page with tasks, deadlines and amounts owed; balance forecast from invoices, VAT, salary and tax. **Built 2026-11-29:** `/frister/` (with Skatteetaten Frister API dates), `/meldinger/` (live Skatteetaten claims and payments), and deterministic øre-exact multi-month Cash Flow Forecast (`domain/likviditet/`, `api/v1/likviditet.py`, `/likviditet/`, skill `myntos-likviditet`, dashboard 90-day summary tile): zero-migration live forecast across 7-365 days (30/60/90/180 presets) combining bank/cash opening balance (`1920`/`1900`/`19xx`/bank-marked accounts), open NOK and FX customer invoices (`1500`), open supplier invoices and credit notes (`2400`), projected recurring invoice templates, holiday-adjusted MVA settlements (`2700`/`2710`/`2740`), and payroll + 2026 next-business-day forskuddstrekk + bimonthly AGA (`2930`/`2600`/`2770`) without double-counting, separate overdue breakdown, negative-balance warnings, weekly/monthly SVG charts (`lib/charts.ts`), and Norwegian Excel CSV export | Tripletex (bank dashboard, 3 months), Fiken (front page) |
+| 9 | **Live bank integration (PSD2)** *(framework built)* | Commercial agreement & production PSD2 credentials with a licensed EEA aggregator (ZTL, Aritma or Neonomics) to activate live transaction & balance syncing (`integrations/open_banking.py` and consent UI on `/betalinger/` are built) | Fiken, Tripletex, PowerOffice, Uni/DNB, Conta, Visma, Luca |
+| 15 | **Debt collection API hand-off** *(auto-purring & inkasso export built)* | Direct API partner agreements with Norwegian inkasso agencies (Kravia, Kredinor, Intrum, Svea) for 1-click live case submission & status sync | All of them |
+| 29 | **eFaktura 2.0 (B2C), AvtaleGiro, Vipps invoice, SMS & postal delivery** | Commercial agreements with Nets/Mastercard (eFaktura 2.0 / AvtaleGiro), Vipps MobilePay, EEA SMS gateway and print/postal dispatch partner | Fiken, Tripletex, PowerOffice Go, Conta, Uni, Luca |
+| 75 | **Full mobile app module parity (`myntos-mobile`)** | Add mobile `timelister`/stopwatch, travel/GPS kjørebok, push `attestering` approvals, mobile invoicing/quotes and employee self-service in the separate private `myntos-mobile` Expo repository | Tripletex, PowerOffice Go, Fiken, Visma, Conta, 24SevenOffice |
 
-## Tier 4 — Where Myntos could be better
+---
 
-Each of these is something competitors charge for, do partially, or do in a
-way Myntos's own rules would not allow.
+## Tier 3 & 4 — Remaining partner / government-scope / signing items
 
-| # | Feature | What it means | Competitor state | The Myntos angle |
-|---|---|---|---|---|
-| 46 | **Automatic posting of incoming invoices** | Per-supplier rules, then model suggestions, then automatic checks; auto-post only when everything passes; line-level coding of EHF; a confidence threshold; an explanation when it did not auto-post; AI-coded postings marked and filterable | Tripletex add-on 50–2 650 kr/mo ("95%"), PowerOffice (dimensions only, off by default), Duett (rules→AI→checks), Uni | Myntos already reads bilag with Løynd, on hardware in Norway. Competitors send data to US model providers (Tripletex names Claude, Gemini, GPT). Must stay off by default per company (ARCHITECTURE § KI) |
-| 47 | **Anomaly detection** | Wrong VAT code for the counterparty's VAT status, likely duplicate, unusual amount or supplier, new activity on an account, missing project; a prioritised list at period close | Tripletex, 49 kr per client per month | **KI-revisor (Phase A WP7) built 2026-11-29** (`domain/analyse/revisor/`, `/analyse/`): 10 deterministic checks (missing documentation, likely duplicates, asset capitalisation threshold, representation with VAT deduction, foreign services missing reverse-charge VAT, tag/account mismatch, possible private spend, 90+ day overdue receivables, negative bank balance, large YoY changes) plus Løynd explanation, minimum-severity floor, voucher grounding, and dismissal memory |
-| 48 | **MVA reconciliation with deviation detection** | Before filing, compare the melding with the ledger and last period's patterns, and explain each deviation | PowerOffice (since 2026-09-23) | **Built 2026-11-29** (`domain/mva/reconciliation.py`, `GET …/mva/avstemming`, `/mva/` «Avstemming og avvikskontroll» card right above the review-and-confirm step): deterministic (zero LLM dependency, works with KI off) checks for ledger (`2700`/`2710`/`2711`) vs. melding balance and uncoded direct VAT postings, unsettled earlier terms and open `2740` balances, prior 1-3 term swings (> 50 % and > 10 000 kr), payable-to-refund flips, dropped SAF-T MVA codes, exempt sales (`5`/`6`), and unbooked «Mottatt» supplier bills |
-| 49 | **Year-end and tax return included, not an add-on** | AS skattemelding + årsregnskap + aksjonærregister in the subscription | Fiken 1 590 kr/yr, Tripletex 990 kr/yr, Conta 1 499 kr, PowerOffice AS only from January 2027 | A pricing decision, but the cheapest moat available while PowerOffice cannot file for an AS |
-| 50 | **Standalone AS year-end** | Year-end and filings for a company whose books are kept elsewhere (from an imported SAF-T) | Conta (1 499 kr) | SAF-T export and import, opening balance and year-end already exist; this is mostly packaging |
-| 51 | **Assistant inside the program** | Ask about the books and have it prepare invoices, entries and reports, nothing posted until confirmed, every action logged | Tripletex (on external US models, plus an MCP server) | **KI chat built 2026-11-27/28** (`domain/ki/chat.py`, `chat_charts.py`, `/ki/`): multi-thread Q&A over live company books with inline deterministic charts, exclusively via Løynd in the EEA. Invoice drafting exists separately on `/faktura/`. Open: preparing draft entries/invoices directly from chat |
-| 52 | **Start a company** | Guided AS or ENK formation: founding documents signed with BankID, share capital, Brønnøysund registration, then books opened with the right opening balance and aksjeeierbok | Fiken (free), Tripletex (via Stiftemaskinen) | The cheapest customer acquisition there is: the books start in the program that founded the company |
-| 53 | **Wind up an AS** | Guided avvikling: resolution, final filings, forhåndsfastsatt skattemelding, deletion | Fiken (1 590 kr) | Closes the lifecycle 52 opens. **Partly built 2026-10-22 + 2026-11-27:** the books end on the last day (`/arsavslutning/`, «Oppløsning»), the last year's skattemelding is filed as a forhåndsfastsetting (`/skattemelding/`, proven in TT02), and RF-1086 supports `likvidasjon` events (`/aksjonaer/`). Not built: the resolution templates, Brønnøysundregistrene liquidation notices, and the final MVA-melding as a guided step |
-| 54 | **Public API, agent keys and webhooks** ([agents-and-api.md](agents-and-api.md), ROADMAP Phase 7) | REST API with OAuth, webhooks on invoice and voucher events, a test environment | Fiken (99 kr/mo, no webhooks), Tripletex (552 paths, webhooks, MCP server) | **Public OpenAPI, per-user agent keys with `/godkjenning/` approvals, 32+ agent skills, server integration keys (`FAKTURA_INTEGRATION`), and outbound webhooks built** (ROADMAP Phase 7; webhooks added 2026-11-29 in `domain/webhooks/`, `api/v1/webhooks.py`, `/webhooks/`, migration `e4b9c1a73f20`: SSRF-safe HTTPS URLs, Fernet-encrypted `whsec_...` secrets, HMAC-SHA256 signatures, non-PII payloads, test-ping and delivery log). Open: OAuth 2.1 + PKCE, remote MCP server, sandbox companies, and developer portal |
-| 55 | **Help in the product** | Plain-language explanations of accounts and terms, "which account?" helper, context help per page | Fiken (Kontohjelp, Ordbok, webinars), Tripletex (Kontohjelp, Sticos) | **Built 2026-11-29** (`domain/kontohjelp/`, `api/v1/kontohjelp.py`, `/kontohjelp/`, `? Hjelp` drawer in `BaseLayout.astro`, skill `myntos-kontohjelp`): 63 Norwegian «Hvilken konto?» scenarios grounded in NS 4102/skatteloven/mval, 40 Regnskapsordbok terms, company-aware lookup (live kontoplan + custom accounts, AS/ENK applicability, VAT status), public indexable SEO page, 260+ `/llms/help/...` articles readable inline inside every working page's slide-over help drawer (shortcut `?`), plus competitor switching guides (`/kom-i-gang/`) |
-
-## Tier 5 — Niche and industry modules
-
-| # | Feature | Who has it | Segment |
+| # | Feature | What remains (external dependency) | Who has it |
 |---|---|---|---|
-| 56 | Stock and logistics (warehouses, purchase orders, goods receipt, stock counts, barcode) | Tripletex (from 248 kr/mo; Rackbeat), eAccounting (149 kr), Fiken (count only) | Retail, wholesale |
-| 57 | Webshop and POS integrations (Shopify, WooCommerce, Zettle, PCKasse, …) | Fiken and Tripletex via partners | Retail (needs 54) |
-| 58 | Primary industry: started as the landbruk add-on (ROADMAP Phase L); what is left for farms is in the section below. Fishing (råfisklag settlements, 11,11 %) has nothing yet | Fiken, Tripletex, Duett | Farming, fishing |
-| 59 | Associations (kontingent, momskompensasjon) | Fiken | Lag og foreninger |
-| 60 | Group companies (intercompany ledgers, consolidation, group view) | Tripletex (consolidation planned) | Konsern |
-| 61 | DA/ANS deltakerfastsetting, NUF, SA and other company forms in year-end | Fiken, Tripletex | The year-end refuses them today by name |
-| 62 | SkatteFUNN, konsernbidrag, rentebegrensning in the tax return | Fiken (SkatteFUNN), Tripletex | Specific AS cases |
-| 63 | OTP provider integration (Duvi and others) | Fiken | Payroll customers (needs 14) |
-| 64 | Factoring, overdraft (Aprila), business account (Folio) | Tripletex, Fiken, eAccounting, Conta | Embedded finance; partner revenue |
-| 65 | Electrical and plumbing package (wholesaler files, Nelfo forms, Boligmappa) | Tripletex (from 699 kr/mo) | Trades |
-| 66 | Control forms and checklists | Tripletex (Komplett) | Trades, construction |
-| 67 | Capacity and resource planning | Tripletex (Komplett) | Consultancies |
-| 68 | Climate accounting (spend-based emissions) | Tripletex via partners, PowerOffice (1 195 kr/yr), Finago | Reporting duty for larger firms |
+| 76 | **Live NAV Inntektsmelding & Sykmelding API** *(XML/PDF built)* | Apply for NAV vendor Maskinporten scopes to submit Inntektsmelding XML directly and poll digital `sykmelding` from Altinn/NAV | PowerOffice Go, 24SevenOffice, Visma Payroll |
+| 40 | **Live Altinn / TVINN customs feed** *(register, import & 81–85 booking built)* | Apply for Tolletaten TVINN Maskinporten scope to pull monthly customs declarations automatically | Fiken, Tripletex, PowerOffice Go |
+| 81 | **Electronic signing with BankID (`e-signering`)** | Commercial onboarding with BankID Signering / Idura / Signicat to enable legally binding BankID signing on minutes, HR contracts, engagement letters & quotes | Tripletex (Penneo), PowerOffice Go, Fiken |
+| 52 | **Start a company (`stiftelse`)** | Brønnøysundregistrene stiftelse API agreement + BankID signing (`#81`) + bank share-capital verification partner | Fiken, Tripletex (Stiftemaskinen) |
+| 39 | **Paid credit bureau checks** *(free Brreg check built)* | Commercial API contract with Creditsafe, Dun & Bradstreet (Bisnode) or Experian | Fiken, Tripletex, PowerOffice Go |
+| 84 | **Cloud storage sync & scheduled archive backup** | Live OAuth apps for Dropbox, Google Drive, and Microsoft OneDrive / SharePoint | Fiken, PowerOffice / Tripletex connectors |
+| 63 | **OTP pension provider API sync** | Partner API agreements with Duvi, Storebrand, DNB, Gjensidige or Nordea Liv | Fiken (Duvi), Tripletex, PowerOffice Go |
+
+---
+
+## Tier 5 — Remaining external ecosystem & certified POS modules
+
+| # | Feature | What remains (external dependency) | Segment |
+|---|---|---|---|
+| 57 | **Webshop & POS live OAuth connectors** *(Zettle/SumUp/Shopify CSV built)* | Live app-store / OAuth connectors for Shopify, WooCommerce, Mystore, 24Nettbutikk, PCKasse, Front Systems & Favrit | Retail, hospitality |
+| 87 | **Certified cash register / mobile POS (`kassasystem`)** | Certified counter/mobile POS software complying with kassasystemlova + SAF-T Cash Register export | Retail, salons, cafes |
+| 65 | **Electrical, plumbing & trades package (`håndverker`)** | Commercial licensing for EFO / NRF wholesaler price catalogues and Boligmappa API integration | Electrical, plumbing, construction |
+| 64 | **Embedded finance** | Commercial banking/lending partner agreements (factoring, Aprila overdraft, Folio business account) | Partner revenue / SMBs |
+
+---
 
 ## Landbruk: what is left for a farm
 
-The add-on is built ([landbruk.md](landbruk.md), ROADMAP Phase L); this is
-the rest, from the pilot with Reime Gard (an ENK) and the competitors' landbruk
-modules, in the order the pilot needs it. **Law** means a farm cannot do
-without it. Several rest on general items above, which come first.
+| Feature | Law or wish | Status |
+| --- | --- | --- |
+| Settlements and tilskudd from Landbrukets Dataflyt | Wish (~325 000–505 000 kr/yr to join, [integrations/landbrukets-dataflyt.md](integrations/landbrukets-dataflyt.md)) | Owner's commercial decision |
+| Accounts report and bank report to Dataflyt, NIBIO and the bank | Wish | Rests on Dataflyt decision |
+| Backup of the bilag archive, EHF originals and SAF-T to OneDrive / SharePoint | Wish | Rests on `#84` |
 
-| Feature | Law or wish | Who has it | Rests on |
-| --- | --- | --- | --- |
-| ~~Two VAT returns (primærnæring + alminnelig)~~ **Built 2026-10-15** (`domain/mva/naering.py`, `/mva/`) | Law above 30 000 kr of other business | Fiken, Tripletex, Duett, DNB | 23b (Built) |
-| ~~Year-end count of livestock and feed at Skattedirektoratet's yearly rates (takseringsregler), the change booked on 4690/1450~~ **Built 2026-10-15** (`/buskap/`); wired into ENK næringsspesifikasjon `spesifikasjonAvSkattemessigVarelager` (2026-11-28) | Law | Duett (values), Tripletex (autofiks), Fiken (by hand) | Built |
-| ~~Fixed assets with saldogruppe h at 6 % for husdyrbygg, and investeringstilskudd reducing cost (§ 14-42)~~ **Built 2026-10-15** (`/anlegg/`), with the tax-free Innovasjon Norge grant that does not reduce cost | Law | Duett, Tripletex | 7 |
-| ~~Farm ENK special cards in næringsspesifikasjon: `jordbrukskonto` (§ 14-82: 85 % back in 2025, 80 % from 2026) and `skogOgToemmerkonto` (§ 14-81)~~ **Built 2026-11-29** (`domain/arsoppgjor/skattekort.py`, `…/landbruk/skattekort`, `/buskap/#skattekort`, `/skattemelding/`, XSD-validated for 2025/2026) | Law | Tripletex, Fiken ("ikke alltid helt riktig"), Duett | Built |
-| ~~Jordbruksfradrag basis and estimate (2025: 95 800 + 38 %, max 200 850; 2026: 99 600 + 38 %, max 208 900), and the spouse split~~ **Built 2026-11-29** (`domain/arsoppgjor/skattekort.py`, `<naering><jordbruksfradrag>` in personal skattemelding XML, spouse split defaulting ENK owner share) | Law (Skatteetaten computes it from the basis) | Duett, Tripletex (estimate) | Built |
-| ~~Private uttak at takseringsregler rates, with the list bokføringsforskriften § 3-1 nr. 5 asks for~~ **Built 2026-10-15** (`/private-uttak/`); kår via a-melding is not | Law | Tripletex, Duett | 14 for kår |
-| Quantities (litres, kg, head) per line, beside the driftsgren (the driftsgrenregnskap itself is built: dimensions with NIBIO's codes, 2026-10-15) | Wish | Duett, Tripletex, PowerOffice, DNB | Dimensions are built |
-| Settlements and tilskudd from Landbrukets Dataflyt, coded | Wish, ~325 000–505 000 kr a year to join ([integrations/landbrukets-dataflyt.md](integrations/landbrukets-dataflyt.md)) | Duett, Tripletex, PowerOffice, DNB, Eika | The owner's decision |
-| EHF from Felleskjøpet and Tine with posting proposals | Wish (EHF itself is law from 2030) | Duett, Tripletex | 13 |
-| Accounts report and bank report to Dataflyt, NIBIO and the bank | Wish | Tripletex, Duett, PowerOffice | Dataflyt |
-| Backup of the bilag archive, EHF originals and SAF-T to the farm's own OneDrive or SharePoint | Wish | – | 44 |
+*(Shipped Landbruk items: two VAT returns `#23b`, livestock/feed count `/buskap/`, fixed assets with husdyrbygg 6 % & investeringstilskudd `/anlegg/`, `jordbrukskonto` + `skogOgToemmerkonto` + `jordbruksfradrag` + spouse split, private uttak `/private-uttak/`, `kår` pay code in `/lonn/` `#72`, and physical line quantities per driftsgren on `/toll-og-mva/` `#58`.)*
+
+---
+
+## Shipped from this backlog
+
+Original `#1`–`#68` items whose core feature has shipped (preserved here with
+their original numbers so all cross-references in `ROADMAP.md`, docs and code
+comments remain unambiguous):
+
+| # | Feature | Built | Where / Notes |
+|---|---|---|---|
+| 1 | Send and receive EHF over Peppol | 2026-11-25 / 28 | Ademico Software ([integrations/peppol.md](integrations/peppol.md)); DPA & `/personvern/` notice pending before external customers |
+| 2 | Skattemelding for AS and ENK, with næringsspesifikasjon | 2026-10-22 / 11-28 | `/skattemelding/`, `/verdipapirer/` ([integrations/skatteetaten.md](integrations/skatteetaten.md)); TT02 ENK smoke test pending |
+| 3 | Aksjonærregisteroppgaven (RF-1086) | 2026-11-27 | `/aksjonaer/`, `/organisasjon/#altinn` ([integrations/aksjonaer.md](integrations/aksjonaer.md)) |
+| 4 | Årsregnskap to Regnskapsregisteret (RR-0002) | 2026-11-28 | `/aarsregnskap/` ([integrations/aarsregnskap.md](integrations/aarsregnskap.md)); BankID minutes e-signing tracked in `#81` |
+| 5 | Statutory reports and specifications | 2026-11-28 | `/regnskap/`, `/bilag/` (PDF + Excel CSV) |
+| 6 | Settle invoices against payments (`kundereskontro`) | 2026-11-19 / 29 | `/faktura/`, `/bank/` (full, partial, 1-to-many, `2900` overpayments, credit-note refunds, `7830` bad-debt write-off) |
+| 7 | Fixed assets and depreciation (`anleggsregister`) | 2026-10-15 / 11-29 | `/anlegg/` ([anlegg.md](anlegg.md)); per-næring/kommune saldo tracked in `#83` |
+| 8 | Prove MVA filing in production | 2026-11-02 | Filed live in production ([integrations/mva.md](integrations/mva.md)) |
+| 10 | Supplier invoices and unpaid purchases (`leverandørreskontro`) | 2026-11-28 / 29 | `/leverandorfaktura/` (`2400`, prepayments, credit notes); non-NOK supplier invoices tracked in `#74` |
+| 12 | Inbox for incoming documents (`Mottatt`) | 2026-11-25 | `/innkommende/` (EHF + `@myntos.no` email intake, [integrations/mottak.md](integrations/mottak.md)); cloud-drive sync in `#84` |
+| 13 | Receive EHF | 2026-11-25 | Opt-in ELMA registration + Ademico webhook + `/innkommende/` |
+| 14 | Payroll and a-melding (core MVP) | 2026-11-29 | `/lonn/`, `/amelding/` (2026 forskuddstrekk reform, AGA zones, Skattekort, feriepenger, OTP, variable lines, travel payout, NAV refunds, A02/A03/A07); extensions in `#70`, `#71`, `#72`, `#76` |
+| 18 | Mobile receipt capture (`myntos-mobile`) | 2026-11-29 | Private Expo iOS/Android app + biometric API (`/konto/`); additional mobile modules in `#75` |
+| 20 | Accruals (`periodisering`) | 2026-11-29 | `/periodisering/` (`1700`, `2970`/`2900`, `PERIOD` journal) |
+| 21 | Period locking and event log | 2026-11-29 | `/perioder/` (central `409 period_locked`, CSV audit log) |
+| 23 | Accountant and auditor access (core) | 2026-11-29 | `revisor` role, `/klienter/`, Altinn client delegations; full bureau workspace in `#82` |
+| 23a | Manual vouchers (`manuelt bilag`) | 2026-10-15 | `/manuelt-bilag/` + batch API |
+| 24 | Products register | 2026-11-29 | `/produkter/` |
+| 27 | Partial kreditnota, discounts, English PDF, logo | 2026-11-29 | `/faktura/` (Schematron-validated `AllowanceCharge` + `BillingReference`) |
+| 28 | Foreign-currency customer invoicing | 2026-11-29 | `/faktura/` (Norges Bank midkurs, § 5-1-1 nr. 6 NOK VAT, dual `TaxTotal`, IBAN/BIC, `8060`/`8160`); supplier FX in `#74` |
+| 31 | Bank rules and posting suggestions | 2026-11-29 | `/bank/` (`bank_rule`, starter templates, batch confirm, composite split) |
+| 33 | Daily cash settlement (Z-report) | 2026-11-29 | `/oppgjor/` (`dagsoppgjør`, multi-VAT, `kassedifferanse`) |
+| 34 | Travel, expenses and ENK kjørebok (domestic) | 2026-11-29 | `/reise/` (2026 Norwegian rates, outlays, ENK kjørebok, payroll/A02 link); foreign per diem / GPS / AutoPASS in `#79` |
+| 35 | Budget and budget vs. actual (P&L) | 2026-11-29 | `/budsjett/` (monthly P&L budgets, variance, PDF/CSV); balance/liquidity/dimension budgets in `#80` |
+| 36 | Purchase and expense approval flow (`attestering`) | 2026-11-29 | `/attestering/` (rules, 2-person double approval, optional payment blocking) |
+| 37 | Dimensions (`avdelinger` / `prosjekter`) | 2026-10-15 | `/avdelinger/`, SAF-T analysis dimensions |
+| 38 | Basic project time tracking and re-invoicing | 2026-11-29 | `/timer/` (projects, decimal hours, rebill outlays with markup, 1-click draft invoice); full employee `timelister` in `#70` and project accounting/WIP in `#78` |
+| 41 | Forskuddsskatt and skatteoppgjør | 2026-11-29 | `/meldinger/` (Dialogporten + Krav og betalinger) and `/avstemming/` guided bookings |
+| 42 | Loans, owner accounts, shares and dividends | 2026-11-29 | `/laan/`, `/verdipapirer/` |
+| 43 | Reconciliation module (`avstemming`) | 2026-11-29 | `/avstemming/` (6 checks + auditor documentation ZIP) |
+| 44 | Full export | 2026-11-28 / 29 | `/saft/` (complete ZIP, per-year OOXML `.xlsx`, § 7-5 EEA notice) |
+| 45 | Dashboard and cash flow forecast (`likviditet`) | 2026-11-29 | `/likviditet/`, `/frister/`, `/meldinger/` + dashboard tile |
+| 47 | Anomaly detection (`KI-revisor`) | 2026-11-29 | `/analyse/` (10 deterministic checks + Løynd explanation + dismissal memory) |
+| 48 | MVA reconciliation with deviation detection | 2026-11-29 | `/mva/` deterministic pre-filing control card |
+| 49 | Year-end and tax return included, not an add-on | 2026-11-28 | Pricing/product decision: 0 kr including AS/ENK skattemelding, RF-1086 & RR-0002 |
+| 55 | Help in the product (`Kontohjelp` & `? Hjelp` drawer) | 2026-11-29 | `/kontohjelp/`, 280+ help articles in slide-over drawer, switching guides |
+| 11 | In-app payment batches (`remittering`, ISO 20022 `pain.001`/`pain.002`) | 2026-11-30 | `/betalinger/` (four-eyes human approval, `pain.001.001.03` XML export, `pain.002` import) |
+| 16 | Nets OCR Giro & `camt.054` incoming KID matching | 2026-11-30 | `/betalinger/` (fixed-width OCR + `camt.054` XML auto-matching & 1-click settlement) |
+| 17 | Bulk CSV/ZIP migration & invoice start-number continuation | 2026-11-30 | `/toll-og-mva/` (products/parties CSV, bilag ZIP archive import, invoice start number) |
+| 19 | WebAuthn passkeys & mandatory company 2FA policy | 2026-11-30 | `/konto/#passnokler`, `/byraa/` (pure-Python WebAuthn ES256/RS256 + company 2FA rule) |
+| 23b | Proportional input VAT split (`forholdsmessig fradrag`) | 2026-11-30 | `/toll-og-mva/` (automated proportional VAT deduction preview & booking) |
+| 25 | Customer groups, mass draft invoicing & extra invoice attachments | 2026-11-30 | `/massefakturering/` (`kundegrupper`, batch draft invoicing, extra PDF attachments) |
+| 26 | Delivery notes (`pakkseddel`) & online quote acceptance | 2026-11-30 | `/massefakturering/`, `/vis-dokument/` (A4 `pakkseddel` PDF + 1-click online quote acceptance) |
+| 30 | Customer invoice & quote portal (`fakturalenke`) | 2026-11-30 | `/vis-dokument/` (opaque 256-bit share links, PDF/attachments, read receipts, quote acceptance) |
+| 32 | Zettle, SumUp & Shopify Payments CSV settlement parsers | 2026-11-30 | `/oppgjor/` (alongside Vipps, Stripe, Klarna CSV with VAT-free fee splitting) |
+| 40 | Customs declarations & import VAT codes `81`–`85` | 2026-11-30 | `/toll-og-mva/` (register, CSV/XML import, 1-click booking; live TVINN feed awaits scope) |
+| 46 | Opt-in automatic invoice posting (`autopost`) & EHF line coding | 2026-11-30 | `/autopost/` (off by default, supplier coding rules, confidence/amount caps, audit log) |
+| 50 | Standalone AS year-end checklist from SAF-T | 2026-11-30 | `/avvikling/` (guides SAF-T import -> årsavslutning -> skattemelding/RF-1086/RR-0002) |
+| 51 | Actionable AI assistant proposals in `/ki/` chat | 2026-11-30 | `/ki/` (confirm-before-execute invoice, quote, cashflow & manual voucher draft cards) |
+| 53 | Guided AS liquidation wizard (`avvikling`) | 2026-11-30 | `/avvikling/` (checklist, dissolution steps & board/GM resolution protocol PDF) |
+| 54 | OAuth 2.1 + PKCE, Remote MCP server & developer sandbox companies | 2026-11-30 | `/utvikler/`, `/oauth-godkjenn/`, `POST /api/v1/mcp` |
+| 56 | Inventory, purchasing & logistics (`lager og innkjøp`) | 2026-11-30 | `/lager/` (multi-warehouse, FIFO/weighted avg, varetelling, pick lists, PO PDF & goods receipt) |
+| 58 | Fishing 11.11 % settlements & physical line quantities | 2026-11-30 | `/toll-og-mva/` (11.11 % fiskeri settlement booking & litres/kg/head per driftsgren) |
+| 59 | Associations & nonprofits (`lag og forening`) | 2026-11-30 | `/forening/` (member register, batch kontingent, § 6-50 gaveinnberetning CSV/XML, momskompensasjon) |
+| 60 | Group consolidation (`konsernregnskap`) & eliminations | 2026-11-30 | `/konsern/` (multi-company consolidation, eliminations, minority interest, PDF/CSV) |
+| 61 | DA/ANS `deltakerfastsetting` & nonprofit year-end tooling | 2026-11-30 | `/konsern/`, `/forening/` |
+| 62 | Advanced AS tax schedules, `mellombalanse` & RF-1321 XML | 2026-11-30 | `/konsern/` (SkatteFUNN, konsernbidrag, rentebegrensning, mellombalanse PDF, RF-1321 XML) |
+| 66 | Control forms & HMS checklists | 2026-11-30 | `/avtaler/` (Norwegian HMS vernerunde starter template, deviations & sign-off) |
+| 67 | Shift scheduling (`vaktplan / turnus`) & resource capacity | 2026-11-30 | `/vaktplan/` (weekly shifts, publish, swap requests, project capacity allocation) |
+| 68 | Climate & ESG accounting (`klimaregnskap`) | 2026-11-30 | `/klimaregnskap/` (Scope 1–3 spend + activity overrides, EFRAG VSME PDF & Excel CSV) |
+| 69 | Dedicated EEA outbound document email delivery | 2026-11-30 | `core/doc_mail.py`, `/massefakturering/` (EEA SMTP/HTTP transport + audit log; awaits live credentials) |
+| 70 | Employee timesheets (`timelister`), `stempling` & payroll transfer | 2026-11-30 | `/timelister/` (Mon–Sun grid, stopwatch, flexitime, manager approval/lock, 1-click payroll transfer) |
+| 71 | Vacation, sick leave & absence management (`ferie og fravær`) | 2026-11-30 | `/fravaer/` (`feriesaldo`, absence workflow, 16-day/week 4/7/26/52 alerts, 1-click NAV refund drafts) |
+| 72 | Complete Norwegian payroll depth & employee portal (`Min lønn`) | 2026-11-30 | `/lonn/`, `/min-lonn/` (`naturalytelser`, `utleggstrekk`, custom `lønnsarter`, `styrehonorar`/`frilanser`/`kår`) |
+| 73 | Multi-bank-account GL mapping, FX `camt.053` & voucher splits | 2026-11-30 | `/betalinger/`, `/bank/` (GL account per bank account, FX statements, many-to-one voucher splits) |
+| 74 | Foreign-currency supplier invoices (`2400`) & year-end `valutavurdering` | 2026-11-30 | `/leverandorfaktura/` (FX bills, `8060`/`8160` realized agio/disagio, year-end revaluation) |
+| 76 | NAV Inntektsmelding XML & PDF draft generator | 2026-11-30 | `/fravaer/` (3-month payroll prefill, XML + A4 PDF; live NAV API awaits vendor scope) |
+| 77 | Corporate credit cards (`firmakort`) | 2026-11-30 | `/firmakort/` (Eurocard/DNB/Nordea/Pleo/Mynt CSV, receipt matching, `2490`/`1920`, settlement) |
+| 78 | Full project accounting (`prosjektregnskap`, fastpris, WIP & margin) | 2026-11-30 | `/timer/` (a-konto milestones, NOK budgets, internal cost rates, gross margin, WIP, sub-projects) |
+| 79 | Foreign travel per diem (`utenlandsdietter`), FX outlays & AutoPASS CSV | 2026-11-30 | `/reise/` (country per diem rates, Norges Bank FX outlays, AutoPASS CSV import) |
+| 80 | Budget scenarios, dimension budgets & balance/liquidity budgets | 2026-11-30 | `/budsjett/` (`resultat`/`balanse`/`likviditet`, scenarios, department/project dimensions) |
+| 82 | Accounting bureau workspace (`byråfunksjonalitet`) | 2026-11-30 | `/byraa/` (AML/KYC, GRFS `oppdragsavtale` PDF, checklists, voucher comments) |
+| 83 | MVA-kompensasjon, OSS/VOEC & per-næring/kommune fixed assets | 2026-11-30 | `/toll-og-mva/` |
+| 85 | HR & personnel module (`HR / personal`) | 2026-11-30 | `/hr/` (`personalmappe`, aml. § 14-6 contract PDF, onboarding checklists, certificates, equipment) |
+| 86 | CRM & sales pipeline (`salgspipeline`) | 2026-11-30 | `/crm/` (contact persons, deal stages, weighted forecast, activities) |
+| 88 | Contract vault & property/lease management (`avtaler og utleie`) | 2026-11-30 | `/avtaler/` (renewal alerts, leases, SSB KPI rent indexation, batch monthly rent invoicing) |
 
 ---
 
@@ -182,13 +260,15 @@ without it. Several rest on general items above, which come first.
 
 - **Deleting a posted voucher.** Tripletex lets the last voucher in a series be
   deleted, permanently. Myntos corrects by reversal only (CLAUDE.md rule 3).
-- **Sending books to non-EEA model providers.** Tripletex's Assistant runs on
-  Claude, Gemini and GPT. Myntos uses Løynd or nothing (ARCHITECTURE § KI).
+- **Sending books to non-EEA model providers by default.** Tripletex's
+  Assistant runs on Claude, Gemini and GPT. Myntos uses Løynd in Norway by
+  default, or nothing (ARCHITECTURE § KI); a custom endpoint is strictly opt-in
+  by an owner/admin under `/utvikler/`.
 - **ID-porten as the product login.** Digdir's terms for private customers do
   not allow it; BankID comes through a broker instead.
 - **A payslip PDF whose password is the employee's fødselsnummer.** Fiken's
-  default. Anyone who has the number has the payslip; payroll (item 14) should
-  not repeat it.
+  default. Anyone who has the number has the payslip; Myntos never uses `fnr`
+  as a PDF password or prints `fnr` on payslips.
 
 ## Price points, for planning
 
@@ -213,14 +293,19 @@ without it. Several rest on general items above, which come first.
   2024-01 to 2026-09), [OpenAPI spec](https://tripletex.no/v2/openapi.json).
 - PowerOffice Go: [priser](https://poweroffice.no/priser),
   [årsoppgjør](https://poweroffice.no/arsoppgjor),
-  [help centre](https://hjelpesenter.poweroffice.no/).
+  [help centre](https://hjelpesenter.poweroffice.no/) (Timeregistrering, Lønn,
+  Ferie og fravær, Prosjekt, Inntektsmelding, AutoPay).
+- 24SevenOffice: [24sevenoffice.com](https://24sevenoffice.com/) (CRM,
+  Prosjekt, 24Payroll, Self-Service, Inntektsmelding, Lager, Konsern).
 - Conta: [priser](https://conta.no/priser),
   [årsoppgjør](https://www.conta.no/regnskap/arsoppgjor).
 - Visma eAccounting: [priser](https://www.eaccounting.no/priser/),
   [årsoppgjør](https://www.eaccounting.no/funksjoner/arsoppgjor/).
-- Finago: [priser](https://finago.no/priser). Uni Economy:
-  [byråpriser](https://unimicro.no/byrapriser). Duett:
-  [regnskapsprogram](https://www.duett.no/regnskapsprogram).
+- Finago: [priser](https://finago.no/priser) (Finago Office, Payday, Busy).
+- Uni Economy / DNB Regnskap: [byråpriser](https://unimicro.no/byrapriser),
+  [dnb.no/bedrift/regnskap](https://www.dnb.no/bedrift/regnskap).
+- Duett: [regnskapsprogram](https://www.duett.no/regnskapsprogram).
+- Luca Regnskap: [lucaregnskap.no](https://www.lucaregnskap.no/).
 - The legal dates: aksjonærregisteroppgaven via system only from June 2026
   ([Skatteetaten RF-1086](https://www.skatteetaten.no/en/forms/aksjonarregisteroppgaven));
   companies' skattemelding only from a program

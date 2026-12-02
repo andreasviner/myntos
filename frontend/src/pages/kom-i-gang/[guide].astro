@@ -1,4 +1,5 @@
 ---
+import Mascot from '../../components/Mascot.astro';
 import BaseLayout from '../../layouts/BaseLayout.astro';
 import { guider, startISteg, importStatus, SJEKKET, type Guide } from '../../data/flytting';
 import { sammenligninger } from '../../data/sammenligning';
@@ -81,9 +82,14 @@ const schema = [
     <span>{guide.navn}</span>
   </nav>
 
-  <div class="head">
-    <h1>{guide.menyTittel} til Myntos</h1>
-    <p class="lead">{guide.ingress}</p>
+  <div class="head page-banner">
+    <div class="page-banner-copy">
+      <h1>{guide.menyTittel} til Myntos</h1>
+      <p class="lead">{guide.ingress}</p>
+    </div>
+    <div class="page-banner-art">
+      <Mascot pose="flytting" width={148} />
+    </div>
   </div>
 
   {/* For den som allerede er logget inn: eksporten er det de kom for, og veien
@@ -119,7 +125,7 @@ const schema = [
 
     {/*
       Nedlastingslisten står som en aside fordi den er det man kommer tilbake
-      til: stegene leser du én gang, listen krysser du av mot.
+      til: stegene leser du en gang, listen krysser du av mot.
     */}
     <aside class="aside card" aria-labelledby="ta-vare-pa">
       <p class="eyebrow" id="ta-vare-pa">Ta vare på dette</p>
@@ -133,10 +139,13 @@ const schema = [
     </aside>
   </div>
 
-  <div class="disclaimer">
-    <strong>{importStatus.tittel}.</strong>
-    {' '}{importStatus.tekst}
-  </div>
+  <section class="card formats-card" aria-labelledby="stottede-formater">
+    <p class="eyebrow" id="stottede-formater">{importStatus.tittel}</p>
+    <p class="formats-copy">{importStatus.tekst}</p>
+    <ul class="format-chips" aria-label="Filformater som støttes">
+      {importStatus.formater.map((fmt) => <li>{fmt}</li>)}
+    </ul>
+  </section>
 
   <h2>Slik starter du i Myntos</h2>
   <ol class="steps steps-accent">
@@ -192,23 +201,29 @@ const schema = [
       eksporten pakkes; den som er logget inn, har allerede konto og trenger
       bare stedet å laste opp filene. Å be en innlogget person opprette konto
       var feil kort på feil tidspunkt. */}
-  <div class="cta card" data-auth-only="ut">
-    <div>
-      <h2 class="cta-title">Opprett kontoen mens eksporten pakkes</h2>
-      <p class="card-hint">
-        Gratis, uten betalingsopplysninger. Selskapet settes opp med kontoplan og mva-koder med én
-        gang du legger inn organisasjonsnummeret.
-      </p>
+  <div class="cta cta-banner card" data-auth-only="ut">
+    <div class="cta-banner-lead">
+      <Mascot pose="levert" width={92} />
+      <div class="cta-banner-copy">
+        <h2 class="cta-title">Opprett kontoen mens eksporten pakkes</h2>
+        <p class="card-hint">
+          Gratis, uten betalingsopplysninger. Selskapet settes opp med kontoplan og mva-koder med en
+          gang du legger inn organisasjonsnummeret.
+        </p>
+      </div>
     </div>
     <a class="btn btn-primary btn-large" href="/registrer/">Opprett konto</a>
   </div>
-  <div class="cta card" data-auth-only="inn">
-    <div>
-      <h2 class="cta-title">Hent regnskapet fra {guide.navn}</h2>
-      <p class="card-hint">
-        Last opp SAF-T-filene, én per år. Myntos leser dem på serveren, viser hva som blir ført, og
-        fører alt på én gang når du sier ja. Du kan lukke siden mens filene leses.
-      </p>
+  <div class="cta cta-banner card" data-auth-only="inn">
+    <div class="cta-banner-lead">
+      <Mascot pose="flytting" width={92} />
+      <div class="cta-banner-copy">
+        <h2 class="cta-title">Hent regnskapet fra {guide.navn}</h2>
+        <p class="card-hint">
+          Last opp SAF-T-filene, en per år. Myntos leser dem på serveren, viser hva som blir ført, og
+          fører alt på en gang når du sier ja. Du kan lukke siden mens filene leses.
+        </p>
+      </div>
     </div>
     <a class="btn btn-primary btn-large" href={hent}>Hent regnskapet</a>
   </div>
@@ -232,8 +247,11 @@ const schema = [
   }
 
   .head {
-    max-width: 44rem;
     padding: 1rem 0 0.5rem;
+    margin-bottom: 1rem;
+  }
+  .head .page-banner-copy {
+    max-width: 44rem;
   }
 
   .columns {
@@ -438,6 +456,38 @@ const schema = [
   }
   .cta .card-hint {
     max-width: 34rem;
+  }
+
+  .formats-card {
+    margin-top: 2rem;
+    border-color: var(--accent-line);
+    background: linear-gradient(155deg, var(--accent-soft), var(--surface) 64%);
+  }
+
+  .formats-copy {
+    margin: 0.25rem 0 0.85rem;
+    color: var(--muted);
+    max-width: 65ch;
+    font-size: 0.93rem;
+  }
+
+  .format-chips {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+  }
+
+  .format-chips li {
+    padding: 0.22rem 0.62rem;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--fg);
+    font-size: 0.8rem;
+    font-weight: 600;
   }
 
   @media (width < 58rem) {

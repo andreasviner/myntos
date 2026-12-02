@@ -1,4 +1,5 @@
 ---
+import Mascot from '../components/Mascot.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 ---
 
@@ -13,9 +14,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     lukkes eller låses (lib/drift.ts).
 
     Det siden kan endre, er valgt for en nøkkel som har lekket: statusen på en
-    tilbakemelding og om en feil er løst. Svar, publisering og sletting når
-    avsenderen, den offentlige listen eller er for alltid, så de gjøres på
-    maskinen med triage-kommandoen.
+    tilbakemelding og om en feil er løst. Svar og sletting når avsenderen eller
+    er for alltid, så de gjøres på maskinen med triage-kommandoen. Tilbakemeldinger
+    vises aldri offentlig — bare her på /drift/ og hos avsenderen med referansen.
 
     Alt en fremmed har skrevet, settes inn med textContent. Teksten i en
     tilbakemelding er skrevet av hvem som helst, og denne siden er den eneste
@@ -97,6 +98,33 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           </div>
         </div>
 
+        <div class="card detail-card companies-chart-card">
+          <div class="detail-head companies-chart-head">
+            <div class="companies-chart-title">
+              <h3 class="card-title">Selskaper over tid</h3>
+              <span class="tally" id="stat-companies-growth"></span>
+            </div>
+            <div class="companies-chart-controls">
+              <label class="filter">
+                <span>Visning</span>
+                <select id="companies-chart-mode">
+                  <option value="total" selected>Totalt</option>
+                  <option value="new">Nye</option>
+                </select>
+              </label>
+              <label class="filter">
+                <span>Periode</span>
+                <select id="companies-chart-range">
+                  <option value="all" selected>Hele perioden</option>
+                  <option value="90">Siste 90 dager</option>
+                  <option value="30">Siste 30 dager</option>
+                </select>
+              </label>
+            </div>
+          </div>
+          <div class="companies-chart-slot" id="stat-companies-chart"></div>
+        </div>
+
         <div class="stats-detail">
           <div class="card detail-card">
             <div class="detail-head">
@@ -139,24 +167,37 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
     <section class="block" aria-labelledby="errors-title">
       <div class="block-head">
-        <h2 id="errors-title">Feil på serveren <span class="tally" id="errors-tally"></span></h2>
-        <label class="filter">
-          <span>Vis</span>
-          <select id="errors-filter">
-            <option value="open" selected>Åpne</option>
-            <option value="resolved">Løste</option>
-            <option value="all">Alle</option>
-          </select>
-        </label>
+        <h2 id="errors-title">Feil i drift <span class="tally" id="errors-tally"></span></h2>
+        <div class="companies-chart-controls">
+          <label class="filter">
+            <span>Kilde</span>
+            <select id="errors-source">
+              <option value="all" selected>Alle kilder</option>
+              <option value="server">Server</option>
+              <option value="client">Nettleser</option>
+            </select>
+          </label>
+          <label class="filter">
+            <span>Vis</span>
+            <select id="errors-filter">
+              <option value="open" selected>Åpne</option>
+              <option value="resolved">Løste</option>
+              <option value="all">Alle</option>
+            </select>
+          </label>
+        </div>
       </div>
       <p class="card-hint">
-        Lagret uten data: typen, koden som feilet og ruten som mal, aldri meldingen, verdiene,
-        adressen eller hvem det gjaldt. Hele linjen står i journalen på maskinen, og kommandoen
-        under hver feil finner den.
+        Lagret uten data: typen, koden som feilet og ruten eller siden som mal, aldri meldingen,
+        verdiene, adressen eller hvem det gjaldt. For serverfeil står hele linjen i journalen på
+        maskinen, og kommandoen under hver feil finner den.
       </p>
       <p class="status" id="errors-status" hidden></p>
       <ul class="rows" id="errors"></ul>
-      <p class="card-hint" id="errors-empty" hidden>Ingen feil her.</p>
+      <div class="empty-box empty-box-compact" id="errors-empty" hidden>
+        <Mascot pose="levert" width={88} />
+        <p>Ingen feil her.</p>
+      </div>
     </section>
 
     <section class="block" aria-labelledby="feedback-title">
@@ -175,14 +216,60 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         </label>
       </div>
       <p class="card-hint">
-        Avsenderen ser statusen med referansen sin. Svar, publisering og sletting gjøres på
-        maskinen, for eksempel <code
+        Avsenderen ser statusen med referansen sin. Tilbakemeldinger publiseres aldri offentlig.
+        Svar og sletting gjøres på maskinen, for eksempel <code
           >uv run python -m myntos.domain.feedback.triage reply 12 "Rettet i dag."</code
         >
       </p>
       <p class="status" id="feedback-status" hidden></p>
       <ul class="rows" id="feedback"></ul>
-      <p class="card-hint" id="feedback-empty" hidden>Ingen tilbakemeldinger her.</p>
+      <div class="empty-box empty-box-compact" id="feedback-empty" hidden>
+        <Mascot pose="kaffe" width={88} />
+        <p>Ingen tilbakemeldinger her.</p>
+      </div>
+    </section>
+
+    <section class="block" aria-labelledby="ki-questions-title">
+      <div class="block-head">
+        <h2 id="ki-questions-title">Spørsmål til KI <span class="tally" id="ki-questions-tally"></span></h2>
+        <div class="companies-chart-controls">
+          <label class="filter">
+            <span>Flate</span>
+            <select id="ki-questions-surface">
+              <option value="all" selected>Alle flater</option>
+              <option value="frontpage">Forside</option>
+              <option value="chat">KI-chat</option>
+              <option value="help">Hjelp</option>
+              <option value="faktura">Faktura</option>
+              <option value="bilag">Bilag</option>
+              <option value="timelister">Timelister</option>
+              <option value="ansatt">Ansatt</option>
+            </select>
+          </label>
+          <label class="filter">
+            <span>Søk</span>
+            <input
+              type="search"
+              id="ki-questions-search"
+              class="ki-questions-search"
+              placeholder="Søk i spørsmål …"
+              maxlength="120"
+            />
+          </label>
+        </div>
+      </div>
+      <p class="card-hint">
+        Anonyme og maskerte spørsmål fra alle KI-flater i Myntos, uten kobling til selskap eller
+        bruker. Navn, e-post, orgnr, kontonummer, telefonnummer og beløp fjernes før lagring, og
+        spørsmålene slettes automatisk etter 30 dager.
+      </p>
+      <p class="card-hint ki-questions-summary" id="ki-questions-summary" hidden></p>
+      <p class="status" id="ki-questions-status" hidden></p>
+      <ul class="rows" id="ki-questions"></ul>
+      <div class="empty-box empty-box-compact" id="ki-questions-empty" hidden>
+        <Mascot pose="kaffe" width={88} />
+        <p>Ingen KI-spørsmål her ennå.</p>
+      </div>
     </section>
   </div>
 </BaseLayout>
@@ -222,6 +309,57 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     display: grid;
     gap: 1rem;
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .companies-chart-card {
+    margin-top: 1rem;
+  }
+  .companies-chart-head {
+    align-items: center;
+    gap: 0.6rem 1rem;
+  }
+  .companies-chart-title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.35rem 0.75rem;
+  }
+  .companies-chart-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.9rem;
+  }
+  .companies-chart-controls select {
+    width: auto;
+  }
+  .ki-questions-search {
+    width: 13rem;
+    max-width: 100%;
+  }
+  .ki-questions-summary {
+    margin-top: 0.35rem;
+    font-weight: 500;
+  }
+  .companies-chart-slot {
+    margin-top: 0.85rem;
+  }
+  /* Kortet har allerede overskriften i .detail-head; behold figcaption for
+     skjermlesere og tabelltekst, men skjul den visuelt så overskriften ikke gjentas. */
+  .companies-chart-slot :global(.chart-title) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+  }
+  /* Lang daglig tabell under «Vis tallene» holdes innenfor en fast høyde. */
+  .companies-chart-slot :global(.chart-numbers .table-scroll) {
+    max-height: 22rem;
+    overflow-y: auto;
   }
   @media (max-width: 720px) {
     .stats-detail {
@@ -342,18 +480,30 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   .block-head h2 {
     margin: 0;
   }
+  .block-head + .card-hint {
+    margin-top: 0.4rem;
+  }
+  .lock > .card-hint {
+    margin-top: 1rem;
+  }
   .tally {
     color: var(--muted);
     font-weight: 500;
     font-size: 0.95rem;
   }
-  .filter {
+  .filter,
+  .rows :global(.filter) {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 0.5rem;
     font-size: 0.9rem;
   }
-  code {
+  .rows :global(.filter select) {
+    width: auto;
+  }
+  code,
+  .rows :global(code) {
     overflow-wrap: anywhere;
   }
   .rows {
@@ -393,6 +543,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   .rows :global(.badge[data-tone='open']) {
     border-color: var(--danger-line);
     color: var(--danger);
+  }
+  .rows :global(.badge[data-source='client']) {
+    border-color: var(--accent);
+    color: var(--accent);
   }
   .rows :global(.row-when) {
     margin-left: auto;
@@ -448,34 +602,47 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     ApiError,
     getOperatorStats,
     listOperatorFeedback,
+    listOperatorKiQuestions,
     listServerErrors,
     setOperatorFeedbackStatus,
     setServerErrorStatus,
+    type KiQuestionSurface,
+    type OperatorCompanyHistoryPoint,
     type OperatorFeedback,
+    type OperatorKiQuestion,
     type OperatorStats,
     type OperatorTierStats,
     type ServerErrorEntry,
     type ServerErrorStatus,
   } from '../lib/api';
+  import { renderChart } from '../lib/charts';
   import { el, setStatus, show } from '../lib/dom';
   import {
     ERROR_STATUS_LABELS,
     KEY_PROBLEMS,
     SOURCE_LABELS,
     activityRows,
+    buildCompaniesOverTimeChart,
     cancelingLabel,
+    companiesGrowthSummary,
     companiesNote,
     ehfReceivedNote,
     ehfSentNote,
+    errorSourceLabel,
     forgetKey,
     formatCount,
     frameLine,
     invoicesNote,
+    isFrontendError,
     journalCommand,
     keepKey,
     keyProblem,
     kiAnalysisRows,
+    kiOutcomeLabel,
+    kiQuestionsSummary,
+    kiSurfaceLabel,
     kiWindowRows,
+    matchesErrorSource,
     moment,
     ownFrame,
     paidTiersSummary,
@@ -484,8 +651,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     storedKey,
     tierCountLabel,
     timesLabel,
+    type CompaniesChartMode,
+    type CompaniesChartRange,
+    type ErrorSourceFilter,
   } from '../lib/drift';
   import { KIND_LABELS, STATUS_LABELS, type FeedbackStatus } from '../lib/feedback';
+  import { KI_LEVEL_NAMES } from '../lib/kiinput';
 
   const lock = el('#lock');
   const lockForm = el<HTMLFormElement>('#lock-form');
@@ -496,18 +667,30 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   const statsBody = el('#stats-body');
   const statsStatus = el<HTMLParagraphElement>('#stats-status');
+  const companiesChartSlot = el('#stat-companies-chart');
+  const companiesChartMode = el<HTMLSelectElement>('#companies-chart-mode');
+  const companiesChartRange = el<HTMLSelectElement>('#companies-chart-range');
   const tiersList = el<HTMLUListElement>('#stat-tiers');
   const activityList = el<HTMLDListElement>('#stat-activity');
   const kiWindowsBody = el<HTMLTableSectionElement>('#stat-ki-windows');
   const kiFactsList = el<HTMLDListElement>('#stat-ki-facts');
   const errorsFilter = el<HTMLSelectElement>('#errors-filter');
+  const errorsSource = el<HTMLSelectElement>('#errors-source');
   const errorsList = el<HTMLUListElement>('#errors');
   const errorsStatus = el<HTMLParagraphElement>('#errors-status');
   const feedbackFilter = el<HTMLSelectElement>('#feedback-filter');
   const feedbackList = el<HTMLUListElement>('#feedback');
   const feedbackStatus = el<HTMLParagraphElement>('#feedback-status');
+  const kiQuestionsSurface = el<HTMLSelectElement>('#ki-questions-surface');
+  const kiQuestionsSearch = el<HTMLInputElement>('#ki-questions-search');
+  const kiQuestionsSummaryEl = el<HTMLParagraphElement>('#ki-questions-summary');
+  const kiQuestionsStatus = el<HTMLParagraphElement>('#ki-questions-status');
+  const kiQuestionsList = el<HTMLUListElement>('#ki-questions');
 
   let key: string | null = storedKey();
+  let companyHistory: OperatorCompanyHistoryPoint[] = [];
+  let loadedErrors: ServerErrorEntry[] = [];
+  let kiQuestionsTimer: number | null = null;
 
   function node<K extends keyof HTMLElementTagNameMap>(
     tag: K,
@@ -530,6 +713,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   function locked(message = ''): void {
     key = null;
+    companyHistory = [];
+    loadedErrors = [];
+    if (kiQuestionsTimer !== null) {
+      window.clearTimeout(kiQuestionsTimer);
+      kiQuestionsTimer = null;
+    }
+    companiesChartSlot.replaceChildren();
+    kiQuestionsList.replaceChildren();
+    show(kiQuestionsSummaryEl, false);
     forgetKey();
     show(statsBody, false);
     show(board, false);
@@ -599,6 +791,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     loadStats();
     loadErrors();
     loadFeedback();
+    loadKiQuestions();
   }
 
   // --- Statistikk -------------------------------------------------------------------------
@@ -624,6 +817,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     return row;
   }
 
+  function renderCompaniesChart(): void {
+    const mode = companiesChartMode.value as CompaniesChartMode;
+    const range = companiesChartRange.value as CompaniesChartRange;
+    const chart = buildCompaniesOverTimeChart(companyHistory, range, mode);
+    companiesChartSlot.replaceChildren(renderChart(chart));
+  }
+
   function renderStats(stats: OperatorStats): void {
     el('#stats-when').textContent = `Per ${moment(stats.generated_at)}`;
     el('#stat-companies').textContent = formatCount(stats.companies.active);
@@ -634,6 +834,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     el('#stat-ehf-sent-note').textContent = ehfSentNote(stats.ehf);
     el('#stat-ehf-received').textContent = formatCount(stats.ehf.received);
     el('#stat-ehf-received-note').textContent = ehfReceivedNote(stats.ehf);
+
+    companyHistory = stats.companies_over_time;
+    el('#stat-companies-growth').textContent = companiesGrowthSummary(companyHistory);
 
     el('#stat-paid-summary').textContent = paidTiersSummary(stats.tiers, stats.companies.active);
     tiersList.replaceChildren(...stats.tiers.map((tier) => tierRow(tier, stats.companies.active)));
@@ -668,7 +871,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       }),
     );
     show(statsBody, true);
+    renderCompaniesChart();
   }
+
+  companiesChartMode.addEventListener('change', () => renderCompaniesChart());
+  companiesChartRange.addEventListener('change', () => renderCompaniesChart());
 
   function loadStats(): void {
     if (key === null) return;
@@ -680,19 +887,26 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       .catch((error: unknown) => failed(statsStatus, error, 'Fikk ikke hentet statistikken.'));
   }
 
-  // --- Feil på serveren -----------------------------------------------------------------
+  // --- Feil i drift ---------------------------------------------------------------------
 
   function errorRow(entry: ServerErrorEntry): HTMLLIElement {
+    const clientSide = isFrontendError(entry);
     const row = document.createElement('li');
     const head = node('div', 'row-head');
     head.append(node('span', 'row-title', shortType(entry.exception)));
+    const sourceBadge = node('span', 'badge', errorSourceLabel(entry));
+    sourceBadge.dataset.source = clientSide ? 'client' : 'server';
     const badge = node('span', 'badge', ERROR_STATUS_LABELS[entry.status]);
     badge.dataset.tone = entry.status;
-    head.append(badge, node('span', 'badge', timesLabel(entry.count)));
+    head.append(sourceBadge, badge, node('span', 'badge', timesLabel(entry.count)));
     head.append(node('span', 'row-when', `Sist ${moment(entry.last_seen_at)}`));
     row.append(head);
 
-    row.append(line('Rute', entry.route ?? 'I bakgrunnen, ikke en forespørsel'));
+    row.append(
+      clientSide
+        ? line('Side', entry.route ?? 'Ukjent side')
+        : line('Rute', entry.route ?? 'I bakgrunnen, ikke en forespørsel'),
+    );
     row.append(line('Logget', `${entry.logger}: ${entry.template}`));
     const own = ownFrame(entry.frames);
     if (own !== null) row.append(line('Der', frameLine(own)));
@@ -713,20 +927,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const actions = node('div', 'row-actions');
     const rowStatus = node('p', 'status row-status');
     rowStatus.hidden = true;
-    const journal = node('code', '', journalCommand(entry));
-    const copy = node('button', 'btn btn-ghost btn-small', 'Kopier');
-    copy.type = 'button';
-    copy.addEventListener('click', () => {
-      void navigator.clipboard.writeText(journal.textContent ?? '').then(
-        () => setStatus(rowStatus, 'Kopiert.', 'ok'),
-        // Utklippstavlen kan være sperret; kommandoen står der og kan markeres.
-        () => window.getSelection()?.selectAllChildren(journal),
-      );
-    });
     const next: ServerErrorStatus = entry.status === 'open' ? 'resolved' : 'open';
     const toggle = node(
       'button',
-      'btn btn-small',
+      'btn btn-soft btn-small',
       entry.status === 'open' ? 'Merk som løst' : 'Åpne igjen',
     );
     toggle.type = 'button';
@@ -740,9 +944,30 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           failed(rowStatus, error, 'Fikk ikke endret statusen.');
         });
     });
-    actions.append(toggle, journal, copy);
+    actions.append(toggle);
+    if (!clientSide) {
+      const journal = node('code', '', journalCommand(entry));
+      const copy = node('button', 'btn btn-ghost btn-small', 'Kopier');
+      copy.type = 'button';
+      copy.addEventListener('click', () => {
+        void navigator.clipboard.writeText(journal.textContent ?? '').then(
+          () => setStatus(rowStatus, 'Kopiert.', 'ok'),
+          // Utklippstavlen kan være sperret; kommandoen står der og kan markeres.
+          () => window.getSelection()?.selectAllChildren(journal),
+        );
+      });
+      actions.append(journal, copy);
+    }
     row.append(actions, rowStatus);
     return row;
+  }
+
+  function renderErrors(): void {
+    const source = errorsSource.value as ErrorSourceFilter;
+    const visible = loadedErrors.filter((entry) => matchesErrorSource(entry, source));
+    errorsList.replaceChildren(...visible.map(errorRow));
+    el('#errors-tally').textContent = `(${visible.length})`;
+    show(el('#errors-empty'), visible.length === 0);
   }
 
   function loadErrors(): void {
@@ -751,14 +976,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     void listServerErrors(key, status)
       .then((entries) => {
         setStatus(errorsStatus, '');
-        errorsList.replaceChildren(...entries.map(errorRow));
-        el('#errors-tally').textContent = `(${entries.length})`;
-        show(el('#errors-empty'), entries.length === 0);
+        loadedErrors = entries;
+        renderErrors();
       })
       .catch((error: unknown) => failed(errorsStatus, error, 'Fikk ikke hentet feilene.'));
   }
 
   errorsFilter.addEventListener('change', () => loadErrors());
+  errorsSource.addEventListener('change', () => renderErrors());
 
   // --- Tilbakemeldinger -------------------------------------------------------------------
 
@@ -777,8 +1002,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     // Skrevet av en fremmed: textContent, aldri markering.
     row.append(node('p', 'quote', item.text));
     if (item.page !== null) row.append(line('Side', item.page));
+    if (item.contact_email !== null) row.append(line('Kontakt', item.contact_email));
     if (item.reply !== null) row.append(line('Svar', item.reply));
-    if (item.summary !== null) row.append(line('Publisert som', item.summary));
 
     const actions = node('div', 'row-actions');
     const label = node('label', 'filter');
@@ -809,7 +1034,20 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           select.disabled = false;
         });
     });
-    actions.append(label, rowStatus);
+    actions.append(label);
+    if (item.contact_email !== null) {
+      const email = item.contact_email;
+      const copyEmail = node('button', 'btn btn-ghost btn-small', 'Kopier e-post');
+      copyEmail.type = 'button';
+      copyEmail.addEventListener('click', () => {
+        void navigator.clipboard.writeText(email).then(
+          () => setStatus(rowStatus, 'E-postadressen er kopiert.', 'ok'),
+          () => setStatus(rowStatus, 'Klarte ikke å kopiere e-postadressen.'),
+        );
+      });
+      actions.append(copyEmail);
+    }
+    actions.append(rowStatus);
     row.append(actions);
     return row;
   }
@@ -828,6 +1066,71 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   feedbackFilter.addEventListener('change', () => loadFeedback());
+
+  // --- Spørsmål til KI --------------------------------------------------------------------
+
+  function kiQuestionRow(item: OperatorKiQuestion): HTMLLIElement {
+    const row = document.createElement('li');
+    const head = node('div', 'row-head');
+    head.append(node('span', 'row-title', kiSurfaceLabel(item.surface)));
+
+    const outcome = kiOutcomeLabel(item.outcome);
+    if (outcome !== null) {
+      head.append(node('span', 'badge', outcome));
+    }
+    if (item.ki_level !== null) {
+      const levelName = (KI_LEVEL_NAMES as Record<string, string>)[item.ki_level] ?? item.ki_level;
+      head.append(node('span', 'badge', levelName));
+    } else if (!item.ki_used) {
+      head.append(node('span', 'badge', 'Uten KI'));
+    }
+    if (item.redacted) {
+      head.append(node('span', 'badge', 'Maskert'));
+    }
+    if (item.language && item.language !== 'nb') {
+      head.append(node('span', 'badge', item.language.toUpperCase()));
+    }
+    head.append(node('span', 'row-when', moment(item.created_at)));
+    row.append(head);
+
+    // Maskert brukertekst: alltid textContent, aldri markering.
+    row.append(node('p', 'quote', item.question));
+    if (item.route_href !== null) {
+      row.append(line('Side', item.route_href));
+    }
+    return row;
+  }
+
+  function loadKiQuestions(): void {
+    if (key === null) return;
+    const surface = kiQuestionsSurface.value as KiQuestionSurface | 'all';
+    const q = kiQuestionsSearch.value.trim();
+    void listOperatorKiQuestions(key, {
+      surface,
+      q: q === '' ? undefined : q,
+      limit: 200,
+    })
+      .then((view) => {
+        setStatus(kiQuestionsStatus, '');
+        kiQuestionsSummaryEl.textContent = kiQuestionsSummary(view);
+        show(kiQuestionsSummaryEl, true);
+        kiQuestionsList.replaceChildren(...view.items.map(kiQuestionRow));
+        el('#ki-questions-tally').textContent = `(${view.items.length})`;
+        show(el('#ki-questions-empty'), view.items.length === 0);
+      })
+      .catch((error: unknown) =>
+        failed(kiQuestionsStatus, error, 'Fikk ikke hentet KI-spørsmålene.'),
+      );
+  }
+
+  kiQuestionsSurface.addEventListener('change', () => loadKiQuestions());
+  kiQuestionsSearch.addEventListener('input', () => {
+    if (kiQuestionsTimer !== null) window.clearTimeout(kiQuestionsTimer);
+    kiQuestionsTimer = window.setTimeout(() => {
+      kiQuestionsTimer = null;
+      loadKiQuestions();
+    }, 250);
+  });
 
   if (key !== null) opened();
 </script>

@@ -1,7 +1,7 @@
 /**
- * The KI plans as /priser/ and /ki/about/ print them.
+ * The KI plans as /planer/, /priser/ and /ki/about/ print them.
  *
- * A copy of backend/src/myntos/domain/ki/plans.py, because both pages are
+ * A copy of backend/src/myntos/domain/ki/plans.py, because those pages are
  * prerendered and a price belongs in the HTML a crawler, an answer engine and a
  * signed-out visitor read, not in a request made after the page has loaded.
  * backend/tests/test_ki_plans.py reads this file and fails when the two
@@ -15,6 +15,9 @@
  * backend.
  */
 
+/** Monthly Peppol EHF fair-use cap (sent + received) without a paid KI plan. */
+export const FREE_EHF_MONTHLY_LIMIT = 100;
+
 export interface PrintedKiPlan {
   /** What the API calls it: `PUT …/ki/abonnement` takes `{ plan: code }`. */
   code: string;
@@ -26,6 +29,10 @@ export interface PrintedKiPlan {
   /** Relative weekly quota label printed on the plan card. */
   quotaLabel: string;
   summary: string;
+  /** Whether this plan grants access to the top «Ultra» tier (Vertex AI EU). */
+  includesUltra: boolean;
+  /** Monthly Peppol EHF fair-use cap (sent + received) while this plan is active. */
+  ehfMonthlyLimit: number;
 }
 
 export const KI_PLANS: readonly PrintedKiPlan[] = [
@@ -35,29 +42,52 @@ export const KI_PLANS: readonly PrintedKiPlan[] = [
     priceExclVat: '49.00',
     priceInclVat: '61.25',
     quotaLabel: 'Standard ukekvote',
-    summary: 'Nok til omtrent hundre bilag i måneden med «Smart».',
+    summary: 'For enkel og moderat bruk av sterkere KI.',
+    includesUltra: false,
+    ehfMonthlyLimit: 500,
   },
   {
     code: 'pluss',
     name: 'KI Pluss',
     priceExclVat: '149.00',
     priceInclVat: '186.25',
-    quotaLabel: '3× ukekvote',
-    summary: 'For et selskap med jevn drift og mange bilag.',
+    quotaLabel: '5× ukekvote',
+    summary: 'For jevn bruk av KI i den daglige driften.',
+    includesUltra: false,
+    ehfMonthlyLimit: 1500,
   },
   {
     code: 'pro',
     name: 'KI Pro',
     priceExclVat: '399.00',
     priceInclVat: '498.75',
-    quotaLabel: '8× ukekvote',
-    summary: 'For regnskapsførere og selskaper med mye å føre.',
+    quotaLabel: '15× ukekvote',
+    summary: 'For selskaper som bruker KI aktivt og vil ha «Ultra».',
+    includesUltra: true,
+    ehfMonthlyLimit: 5000,
+  },
+  {
+    code: 'ekspert',
+    name: 'KI Ekspert',
+    priceExclVat: '1999.00',
+    priceInclVat: '2498.75',
+    quotaLabel: '80× ukekvote',
+    summary: 'For større, KI-drevne selskaper med høyt volum.',
+    includesUltra: true,
+    ehfMonthlyLimit: 20000,
   },
 ];
 
-/** «49 kr», «61,25 kr»: whole kroner without the øre, as a price list reads. */
+/** «1 500», «20 000»: Norwegian thousands spacing for whole numbers. */
+export function formatPlanCount(count: number): string {
+  return String(count).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+}
+
+/** «49 kr», «61,25 kr», «1 999 kr»: Norwegian spacing and whole kroner without øre. */
 export function planPrice(amount: string): string {
-  return `${amount.replace(/\.00$/, '').replace('.', ',')} kr`;
+  const [rawWhole = '0', frac] = amount.replace(/\.00$/, '').split('.');
+  const whole = rawWhole.replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+  return frac === undefined ? `${whole} kr` : `${whole},${frac} kr`;
 }
 
 /** The cheapest plan's price, for a sentence that says «fra 49 kr i måneden». */

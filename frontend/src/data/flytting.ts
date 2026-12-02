@@ -52,7 +52,7 @@ export const guider: Guide[] = [
     menyTittel: 'Flytte fra Fiken',
     menyTekst: 'Komplett eksport, bilagsarkiv og SAF-T per regnskapsår.',
     ingress:
-      'Fiken samler alt på én side, og gir deg både SAF-T-filen og en komplett kopi av bilagsarkivet. Ta begge deler: SAF-T er tallene, arkivet er dokumentasjonen bak dem.',
+      'Fiken samler alt på samme side, og gir deg både SAF-T-filen og en komplett kopi av bilagsarkivet. Ta begge deler: SAF-T er tallene, arkivet er dokumentasjonen bak dem.',
     steg: [
       {
         tittel: 'Åpne eksportsiden',
@@ -101,9 +101,9 @@ export const guider: Guide[] = [
     slug: 'tripletex',
     navn: 'Tripletex',
     menyTittel: 'Flytte fra Tripletex',
-    menyTekst: 'Regnskapseksport (SAF-T), bilagene med vedlegg som PDF, og lister som CSV.',
+    menyTekst: 'SAF-T, Årsregnskap CSV-eksport (ZIP), bilagsutskrift (PDF) og lister.',
     ingress:
-      'Tripletex legger SAF-T-eksporten under kontoplanen framfor under innstillinger, noe som er lett å lete forbi. SAF-T-filen har regnskapet, men ikke kvitteringene og fakturaene bak bilagene: Tripletex har ingen samlet eksport av dem, men skriver dem ut som PDF fra bilagsoversikten, og den utskriften leser Myntos.',
+      'Tripletex legger SAF-T-eksporten under kontoplanen framfor under innstillinger, noe som er lett å lete forbi. Har du i stedet lastet ned årsregnskapsmappen som ZIP med CSV-filer (Kontospesifikasjon, Bilagsoversikt og Saldobalanse), leser Myntos den også automatisk. Kvitteringene og fakturaene bak bilagene skriver Tripletex ut som PDF fra bilagsoversikten, og den utskriften leser Myntos.',
     steg: [
       {
         tittel: 'Finn regnskapseksporten',
@@ -130,7 +130,7 @@ export const guider: Guide[] = [
       {
         tittel: 'Ta med listene',
         tekst:
-          'Kunde- og leverandørlistene eksporteres for seg som CSV, og er de enkleste å legge inn igjen manuelt i et nytt system.',
+          'Kunde-, leverandør- og produktlistene eksporteres for seg som CSV eller Excel, og kan slippes rett inn under «Hent regnskapet fra et annet program».',
       },
     ],
     taVarePa: [
@@ -290,8 +290,9 @@ export const guider: Guide[] = [
       'Lønnsslipper og innsendte a-meldinger, hvis du har kjørt lønn',
     ],
     verdtAVite: [
-      'Kommer du fra DNB Regnskap eller SpareBank 1 Regnskap, er begge bygget på Unimicro og har samme eksportmeny.',
-      'Kommer du fra et skrivebordsprogram eller et regneark, finnes det ingen SAF-T. Da er saldobalansen per siste avsluttede år, og bilagsmappen, det du trenger.',
+      'Kommer du fra DNB Regnskap eller SpareBank 1 Regnskap, er begge bygget på Unimicro og har samme SAF-T-eksportmeny under Importsentral.',
+      'Kommer du fra Visma eAccounting (Spiris), Fortnox eller Bokio, kan du laste opp både komplett firmaeksport (ZIP), SAF-T og nordisk SIE4 (.se/.si).',
+      'Kommer du fra et eldre norsk system (Mamut, Visma Business/Global, Duett), Xero, QuickBooks eller et regneark, leser Myntos også GBAT10, hovedbok og saldobalanse i CSV/Excel samt bilagsarkiv som ZIP.',
     ],
     kilder: [
       {
@@ -356,12 +357,12 @@ export const startISteg: Steg[] = [
   {
     tittel: 'Last opp SAF-T-filene under «Hent regnskapet fra et annet program»',
     tekst:
-      'Én fil per regnskapsår, så langt tilbake du vil ha regnskapet i Myntos, og filen for året du står i fram til i dag. Myntos leser dem på serveren, så du kan lukke siden mens det pågår, og viser hva som blir ført: inngående balanse fra det første året, bilagene for hvert år, og kontoene, kundene og leverandørene som legges til.',
+      'En fil per regnskapsår, så langt tilbake du vil ha regnskapet i Myntos, pluss inneværende år. Filene leses på serveren (du kan lukke siden), og du ser nøyaktig hva som blir ført før noe bokføres.',
   },
   {
     tittel: 'Se over og før',
     tekst:
-      'Alt føres i én operasjon når du sier ja, med bilagsnumrene fra det gamle programmet. Bilagene ser du under Bilag. Fører du i begge programmene en stund, sammenligner du dem på samme side med en ny fil så ofte du vil. Tidligere år som er ferdige, avslutter du under Årsavslutning.',
+      'Alt føres i en samlet operasjon når du sier ja, med bilagsnumrene fra det gamle programmet. Tidligere ferdige år avslutter du under Årsavslutning.',
   },
   {
     tittel: 'Legg inn nye kunder og leverandører når de kommer',
@@ -375,9 +376,18 @@ export const startISteg: Steg[] = [
   },
 ];
 
-/** Statusen på import, skrevet én gang og gjenbrukt på alle sidene. */
+/** Statusen på import, skrevet på ett sted og gjenbrukt på alle flyttesidene. */
 export const importStatus = {
-  tittel: 'Myntos henter regnskapet fra SAF-T-filene, også tidligere år',
+  tittel: 'Støttede eksportformater',
   tekst:
-    'Last opp SAF-T-filene under «Hent regnskapet fra et annet program», én per regnskapsår. Myntos henter kontoene, kundene og leverandørene, inngående balanse fra det første året og bilagene for hvert år, og året du står i fram til datoen filen ble tatt ut. Det som ikke er i SAF-T, kommer ikke med av seg selv: dokumentene bak bilagene (PDF-ene), lønn, timer og prosjekter. Fra Tripletex kan bilagene med vedlegg lastes opp som PDF etterpå, og Myntos legger dem på riktig bilag. Derfor handler guidene her også om å få dataene trygt ut av det gamle programmet før du sier det opp.',
+    'Slipp eksportfilene under «Hent regnskapet fra et annet program» — Myntos gjenkjenner formatet automatisk og henter kontoer, parter, inngående balanse og bilag for hvert år. Tripletex-utskrifter (PDF) og bilagsarkiv (ZIP) kobles rett på bilagene etterpå.',
+  formater: [
+    'SAF-T (XML / ZIP)',
+    'Fiken & Visma komplett ZIP',
+    'Tripletex Årsregnskap (ZIP / CSV)',
+    'Tripletex bilagsutskrift (PDF)',
+    'SIE4 (.se / .si)',
+    'GBAT10',
+    'CSV / Excel (.xlsx)',
+  ] as const,
 };

@@ -1,0 +1,602 @@
+---
+import Mascot from '../../components/Mascot.astro';
+import BaseLayout from '../../layouts/BaseLayout.astro';
+
+/**
+ * Offentlig hjelpeside for å selvhoste en egen KI-modell og koble den til
+ * Myntos under /utvikler/#ki-backend.
+ *
+ * Indeksert i lib/indexing.ts. Oppsettene (Ollama + Caddy, vLLM, brannmur/tunnel
+ * og ferdig JSON) ligger i faner slik at siden holder seg kompakt og lett å
+ * følge uten en lang tekstvegg.
+ */
+
+const caddyExample = `ki.dittdomene.no {
+    @uautorisert not header Authorization "Bearer BYTT-TIL-LANG-HEMMELIG-NOKKEL"
+    respond @uautorisert 401
+
+    reverse_proxy 127.0.0.1:11434
+}`;
+
+const ollamaCommands = `# 1. Installer Ollama på Linux-serveren
+curl -fsSL https://ollama.com/install.sh | sh
+
+# 2. Last ned en rask Medium-modell og en sterkere Smart-modell
+ollama pull qwen2.5:14b
+ollama pull qwen3:32b`;
+
+const vllmCommand = `docker run --gpus all --restart unless-stopped \\
+  -p 127.0.0.1:8000:8000 \\
+  -e VLLM_API_KEY="BYTT-TIL-LANG-HEMMELIG-NOKKEL" \\
+  vllm/vllm-openai:latest \\
+  --model Qwen/Qwen2.5-14B-Instruct \\
+  --served-model-name qwen-medium \\
+  --enable-prefix-caching \\
+  --max-model-len 32768`;
+
+const sampleJson = `{
+  "provider": "custom",
+  "base_url": "https://ki.dittdomene.no",
+  "api_key": "BYTT-TIL-LANG-HEMMELIG-NOKKEL",
+  "medium_model": "qwen2.5:14b",
+  "smart_model": "qwen3:32b"
+}`;
+---
+
+<BaseLayout
+  title="Selvhosting av egen KI-modell med Myntos"
+  description="Slik kjører du din egen KI-modell (Løynd on-prem, Ollama, vLLM eller annet OpenAI-kompatibelt API) og kobler den enkelt til Medium og Smart i Myntos."
+  width="wide"
+>
+  <header class="page-banner head">
+    <div class="page-banner-copy">
+      <p class="pill">Selvhosting av KI</p>
+      <h1>Kjør din egen KI-modell med Myntos</h1>
+      <p class="lead">
+        Koble «Medium» og «Smart» til egen maskinvare eller egen Løynd-nøkkel til 0 kr hos Myntos.
+        Myntos snakker med enhver OpenAI-kompatibel HTTPS-adresse.
+      </p>
+      <div class="hero-actions">
+        <a class="btn btn-primary" href="/utvikler/#ki-backend" data-auth-only="inn">
+          Åpne Utviklerinnstillinger
+        </a>
+        <a class="btn btn-primary" href="/logg-inn/?neste=/utvikler/" data-auth-only="ut">
+          Logg inn og koble til
+        </a>
+        <a
+          class="btn btn-ghost"
+          href="https://loynd.no/on-prem/"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          Løynd on-prem (ferdig selvhosting) ↗
+        </a>
+      </div>
+    </div>
+    <div class="page-banner-art">
+      <Mascot pose="ki" width={144} />
+    </div>
+  </header>
+
+  <section class="card highlight-card" id="loynd">
+    <div class="loynd-grid">
+      <div>
+        <p class="eyebrow">Raskeste vei</p>
+        <h2>Løynd on-prem eller egen Løynd-nøkkel</h2>
+        <p>
+          Vil du ha privat KI på dedikerte maskiner i Norge uten å drifte GPU-drivere og TLS selv?
+          <a href="https://loynd.no/on-prem/" target="_blank" rel="noopener noreferrer">
+            <strong>Løynd on-prem</strong>
+          </a>
+          er laget av samme team som Myntos og fungerer rett ut av boksen.
+        </p>
+        <div class="actions-row">
+          <a
+            class="btn btn-primary btn-small"
+            href="https://loynd.no/on-prem/"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Les om Løynd on-prem ↗
+          </a>
+          <a class="btn btn-ghost btn-small" href="/ki/about/">Om innebygd KI i Myntos</a>
+        </div>
+      </div>
+      <div class="loynd-steps-box">
+        <p class="loynd-steps-title">
+          Har du allerede en nøkkel fra
+          <a href="https://loynd.no/developers" target="_blank" rel="noopener noreferrer">loynd.no/developers ↗</a>?
+        </p>
+        <ol class="steps">
+          <li>Åpne <a href="/utvikler/#ki-backend">Utviklerinnstillinger</a> i selskapsmenyen.</li>
+          <li>Velg hurtigvalget <strong>Løynd</strong> (<code>medium</code> og <code>high</code> fylles ut selv).</li>
+          <li>Lim inn <code>loynd_sk_…</code>, trykk <strong>Test tilkobling</strong> og lagre.</li>
+        </ol>
+      </div>
+    </div>
+  </section>
+
+  <section class="card" id="krav">
+    <p class="eyebrow">Krav og maskinvare</p>
+    <h2>Hva trenger du for å kjøre selv?</h2>
+    <p class="section-lead">
+      Myntos kaller vanlig <code>POST /v1/chat/completions</code> over offentlig <strong>HTTPS</strong>
+      med Bearer-nøkkel. Du trenger ingen plugin og ingen vision-modell (bilde-OCR kjører i Norge).
+    </p>
+
+    <div class="table-scroll krav-table-wrap">
+      <table class="data">
+        <thead>
+          <tr>
+            <th>Nivå i Myntos</th>
+            <th>Brukes til</th>
+            <th>Anbefalte modeller</th>
+            <th>Typisk GPU-minne (VRAM)</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Medium</strong></td>
+            <td>Bilagsforslag, fakturalinjer, rask KI-chat</td>
+            <td>Qwen 2.5 14B, Mistral Small 24B, Gemma 3 12B/27B</td>
+            <td>12–24 GB VRAM (RTX 3090 / 4090 / Mac Studio)</td>
+          </tr>
+          <tr>
+            <td><strong>Smart</strong></td>
+            <td>Vanskelige bilag, «Dyp KI-analyse», «KI-revisor»</td>
+            <td>Qwen 3 32B (tenkende), DeepSeek-R1 Distill 32B, GPT-OSS</td>
+            <td>24–48+ GB VRAM (eller leid EU-GPU)</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <ul class="ticks krav-ticks">
+      <li>
+        <strong>En modell holder:</strong> Bruk samme modellnavn i Medium og Smart, eller la Smart
+        stå tom.
+      </li>
+      <li>
+        <strong>Kontekstvindu:</strong> Sett minst <code>16 384</code> tokens (gjerne
+        <code>32 768</code>) for lange bilag og dype analyser.
+      </li>
+      <li>
+        <strong>Alltid HTTPS og API-nøkkel:</strong> Ukryptert <code>http://</code> og lokale
+        adresser som <code>localhost</code> / <code>192.168.x.x</code> blokkeres av sikkerhetshensyn.
+      </li>
+    </ul>
+  </section>
+
+  <section class="card" id="oppsett">
+    <p class="eyebrow">Oppsett steg for steg</p>
+    <h2>Velg hvordan du vil kjøre modellen</h2>
+
+    <div class="setup-tabs" role="tablist" aria-label="Velg selvhostingsmetode">
+      <button
+        type="button"
+        id="tab-ollama"
+        class="tab-btn"
+        role="tab"
+        aria-selected="true"
+        aria-controls="ollama"
+        data-setup-tab="ollama"
+      >
+        Ollama + Caddy
+      </button>
+      <button
+        type="button"
+        id="tab-vllm"
+        class="tab-btn"
+        role="tab"
+        aria-selected="false"
+        aria-controls="vllm"
+        data-setup-tab="vllm"
+      >
+        vLLM i Docker
+      </button>
+      <button
+        type="button"
+        id="tab-tunnel"
+        class="tab-btn"
+        role="tab"
+        aria-selected="false"
+        aria-controls="tunnel"
+        data-setup-tab="tunnel"
+      >
+        Bak brannmur / Tunnel
+      </button>
+      <button
+        type="button"
+        id="tab-json"
+        class="tab-btn"
+        role="tab"
+        aria-selected="false"
+        aria-controls="json"
+        data-setup-tab="json"
+      >
+        Hurtigoppsett (JSON)
+      </button>
+    </div>
+
+    <div class="setup-panel" id="ollama" role="tabpanel" aria-labelledby="tab-ollama" data-setup-panel="ollama">
+      <p class="panel-intro">
+        <strong>Enklest å komme i gang:</strong> Ollama snakker OpenAI-formatet rett ut av boksen,
+        og Caddy legger på automatisk HTTPS og Bearer-nøkkel på 5 linjer.
+      </p>
+      <h3>1. Installer Ollama og last ned modeller</h3>
+      <pre><code>{ollamaCommands}</code></pre>
+
+      <h3>2. Legg HTTPS og API-nøkkel foran med Caddy</h3>
+      <p class="panel-note">
+        Pek domenet ditt på serveren, legg dette i <code>/etc/caddy/Caddyfile</code> og hold Ollama
+        bundet til <code>127.0.0.1:11434</code> (lag sterk nøkkel med <code>openssl rand -hex 32</code>):
+      </p>
+      <pre><code>{caddyExample}</code></pre>
+
+      <h3>3. Koble til i Myntos</h3>
+      <p class="panel-note">
+        Åpne <a href="/utvikler/#ki-backend">Utviklerinnstillinger</a>, velg
+        <strong>Egendefinert (OpenAI-kompatibel)</strong> og legg inn
+        <code>https://ki.dittdomene.no</code>, nøkkelen din, <code>qwen2.5:14b</code> og
+        <code>qwen3:32b</code>. Trykk <strong>Test tilkobling</strong> og <strong>Lagre oppsett</strong>.
+      </p>
+    </div>
+
+    <div class="setup-panel" id="vllm" role="tabpanel" aria-labelledby="tab-vllm" data-setup-panel="vllm" hidden>
+      <p class="panel-intro">
+        <strong>Høy ytelse for flere brukere:</strong> vLLM er samme motor som Løynd bruker. Med
+        <code>--enable-prefix-caching</code> gjenbrukes bilagsteksten i minnet ved oppfølgingsspørsmål.
+      </p>
+      <pre><code>{vllmCommand}</code></pre>
+      <p class="panel-note">
+        Legg Caddy, Nginx eller Traefik med HTTPS foran <code>127.0.0.1:8000</code>, og bruk
+        <code>qwen-medium</code> som modellnavn. Med to containere krysser du av for
+        <strong>«Bruk egne adresser eller nøkler for Medium og Smart»</strong> for egen URL per modell.
+      </p>
+    </div>
+
+    <div class="setup-panel" id="tunnel" role="tabpanel" aria-labelledby="tab-tunnel" data-setup-panel="tunnel" hidden>
+      <p class="panel-intro">
+        <strong>GPU på kontoret uten fast IP eller åpne porter:</strong> Bruk
+        <strong>Cloudflare Tunnel</strong> eller <strong>Tailscale Funnel</strong> for offentlig
+        <code>https://</code>-adresse uten endringer i ruteren.
+      </p>
+      <ul class="ticks">
+        <li>
+          Beskytt alltid tunnelen med Bearer API-nøkkel i Caddy/vLLM eller
+          <strong>Cloudflare Access Service Token</strong>.
+        </li>
+        <li>
+          Med Cloudflare Access legger du <code>CF-Access-Client-Id</code> og
+          <code>CF-Access-Client-Secret</code> som JSON under
+          <strong>Avanserte innstillinger → Ekstra HTTP-headere</strong> (lagres kryptert).
+        </li>
+        <li>
+          Du kan også peke Myntos på en annen OpenAI-kompatibel leverandør (Mistral, Scaleway,
+          OpenRouter m.fl.). Selskapet har da selv ansvar for databehandleravtale og eventuelle
+          overføringer utenfor EØS.
+        </li>
+      </ul>
+    </div>
+
+    <div class="setup-panel" id="json" role="tabpanel" aria-labelledby="tab-json" data-setup-panel="json" hidden>
+      <p class="panel-intro">
+        Under <strong>Avanserte innstillinger → Hurtigoppsett med JSON</strong> i
+        <a href="/utvikler/#ki-backend">Utviklerinnstillinger</a> kan du lime inn hele oppsettet i
+        ett steg:
+      </p>
+      <pre><code id="sample-json-code">{sampleJson}</code></pre>
+      <div class="actions-row">
+        <button type="button" class="btn btn-ghost btn-small" id="copy-sample-json">
+          Kopier eksempel-JSON
+        </button>
+        <a class="btn btn-primary btn-small" href="/utvikler/#ki-backend" data-auth-only="inn">
+          Gå til Utviklerinnstillinger
+        </a>
+      </div>
+      <p class="status" id="copy-sample-status" role="status" hidden></p>
+    </div>
+  </section>
+
+  <section class="card" id="personvern">
+    <p class="eyebrow">Personvern og feilsøking</p>
+    <h2>Bilder, data og vanlige feilmeldinger</h2>
+    <ul class="ticks krav-ticks">
+      <li>
+        <strong>Bilder og kvitteringer (OCR):</strong> Gjøres fortsatt om til tekst av innebygd
+        Løynd i Norge — serveren din får kun teksten og trenger ikke vision-støtte.
+      </li>
+      <li>
+        <strong>Hva som sendes:</strong> Bilagstekst, offentlig Brreg-info, spørsmål i KI-chat og
+        sammendrag ved analyse. Beløp leses alltid av Myntos selv, og du godkjenner alt før bokføring.
+      </li>
+      <li>
+        <strong>«Lite»-nivået:</strong> Kjører på innebygd Løynd i Norge som standard. Fyll ut
+        <strong>Lite-modellnavn</strong> under Avanserte innstillinger om absolutt alt skal til
+        din egen server.
+      </li>
+    </ul>
+
+    <details class="troubleshoot-details">
+      <summary>Vanlige feilmeldinger ved «Test tilkobling»</summary>
+      <div class="table-scroll troubleshoot-table">
+        <table class="data">
+          <thead>
+            <tr>
+              <th>Feilmelding</th>
+              <th>Vanlig årsak og løsning</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>HTTP 401 / 403</strong></td>
+              <td>API-nøkkelen stemmer ikke eller mangler tilgang til modellen.</td>
+            </tr>
+            <tr>
+              <td><strong>HTTP 404</strong></td>
+              <td>Feil modellnavn (sjekk med <code>ollama list</code>) eller feil sti i URL-en.</td>
+            </tr>
+            <tr>
+              <td><strong>HTTP 400</strong></td>
+              <td>
+                Enkelte tenkende modeller godtar ikke <code>temperature: 0</code>. Legg inn
+                <code>{`{"temperature": null}`}</code> i Ekstra JSON under Avanserte innstillinger.
+              </td>
+            </tr>
+            <tr>
+              <td><strong>Blokkert (privat/lokal adresse)</strong></td>
+              <td>
+                Adressen peker på <code>localhost</code> eller LAN-IP. Legg HTTPS med offentlig
+                domene eller Cloudflare Tunnel foran.
+              </td>
+            </tr>
+            <tr>
+              <td><strong>Fikk ikke svar innen tidsfristen</strong></td>
+              <td>
+                Kald lasting til GPU ved første kall. Prøv testen en gang til, eller øk tidsgrensen
+                under Avanserte innstillinger.
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </details>
+  </section>
+</BaseLayout>
+
+<style>
+  .head {
+    padding: 1.5rem 0 0.5rem;
+    margin-bottom: 1.5rem;
+  }
+
+  .head h1 {
+    margin-top: 0;
+  }
+
+  .hero-actions,
+  .actions-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.65rem;
+    align-items: center;
+    margin-top: 1.15rem;
+  }
+
+  .highlight-card {
+    border-color: var(--accent-line);
+    background: linear-gradient(155deg, var(--accent-soft), var(--surface) 60%);
+  }
+
+  .loynd-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+    gap: 1.25rem 2rem;
+    align-items: start;
+  }
+
+  .loynd-grid h2 {
+    margin: 0.15rem 0 0.5rem;
+  }
+
+  .loynd-steps-box {
+    padding: 1rem 1.15rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+  }
+
+  .loynd-steps-title {
+    margin: 0 0 0.55rem;
+    font-size: 0.9rem;
+    font-weight: 620;
+    color: var(--fg-strong);
+  }
+
+  .steps {
+    padding-left: 1.25rem;
+    display: grid;
+    gap: 0.38rem;
+    margin: 0;
+    font-size: 0.9rem;
+  }
+
+  .section-lead {
+    margin: 0.25rem 0 1rem;
+    color: var(--muted);
+    max-width: 62ch;
+  }
+
+  .krav-table-wrap {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--bg);
+  }
+
+  .krav-ticks {
+    margin-top: 1rem;
+  }
+
+  .ticks {
+    list-style: none;
+    padding: 0;
+    margin: 0.75rem 0 0;
+    display: grid;
+    gap: 0.5rem;
+    font-size: 0.93rem;
+  }
+
+  .ticks li {
+    padding-left: 1.45rem;
+    position: relative;
+  }
+
+  .ticks li::before {
+    content: '✓';
+    position: absolute;
+    left: 0;
+    color: var(--accent);
+    font-weight: 700;
+  }
+
+  /* Faner for oppsett (samme rolige mønster som /api/). */
+  .setup-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    margin: 1rem 0 1.1rem;
+    padding-bottom: 0.85rem;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .tab-btn {
+    padding: 0.44rem 0.9rem;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-pill);
+    background: var(--surface);
+    color: var(--muted);
+    font: inherit;
+    font-size: 0.86rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition:
+      background-color 120ms ease,
+      border-color 120ms ease,
+      color 120ms ease;
+  }
+
+  .tab-btn:hover {
+    color: var(--fg-strong);
+    background: var(--surface-2);
+  }
+
+  .tab-btn[aria-selected='true'] {
+    border-color: var(--accent);
+    background: var(--accent);
+    color: var(--accent-fg);
+  }
+
+  .panel-intro {
+    margin: 0 0 0.85rem;
+    color: var(--muted);
+    max-width: 65ch;
+  }
+
+  .panel-note {
+    margin: 0.65rem 0 0.75rem;
+    font-size: 0.93rem;
+    color: var(--muted);
+    max-width: 65ch;
+  }
+
+  .setup-panel h3 {
+    margin: 1.15rem 0 0.45rem;
+    font-size: 0.98rem;
+  }
+
+  pre {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    padding: 0.85rem 1rem;
+    overflow-x: auto;
+    font-size: 0.85rem;
+    line-height: 1.5;
+    margin: 0.4rem 0;
+  }
+
+  .troubleshoot-details {
+    margin-top: 1.25rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--bg);
+  }
+
+  .troubleshoot-details summary {
+    padding: 0.85rem 1.05rem;
+    cursor: pointer;
+    font-weight: 640;
+    font-size: 0.94rem;
+    color: var(--fg-strong);
+  }
+
+  .troubleshoot-table {
+    border-top: 1px solid var(--border);
+    background: var(--surface);
+    border-radius: 0 0 var(--radius-small) var(--radius-small);
+  }
+
+  @media (max-width: 54rem) {
+    .loynd-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+</style>
+
+<script>
+  import { setStatus } from '../../lib/dom';
+
+  const tabBtns = [...document.querySelectorAll<HTMLButtonElement>('[data-setup-tab]')];
+  const panels = [...document.querySelectorAll<HTMLElement>('[data-setup-panel]')];
+
+  function activateTab(id: string): void {
+    const exists = panels.some((panel) => panel.dataset.setupPanel === id);
+    if (!exists) return;
+    for (const btn of tabBtns) {
+      btn.setAttribute('aria-selected', String(btn.dataset.setupTab === id));
+    }
+    for (const panel of panels) {
+      panel.hidden = panel.dataset.setupPanel !== id;
+    }
+  }
+
+  for (const btn of tabBtns) {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.setupTab;
+      if (id) activateTab(id);
+    });
+  }
+
+  function syncTabFromHash(): void {
+    const hash = window.location.hash.slice(1);
+    if (hash) activateTab(hash);
+  }
+
+  syncTabFromHash();
+  window.addEventListener('hashchange', syncTabFromHash);
+
+  const copyBtn = document.getElementById('copy-sample-json');
+  const codeEl = document.getElementById('sample-json-code');
+  const statusEl = document.getElementById('copy-sample-status');
+
+  copyBtn?.addEventListener('click', async () => {
+    const text = codeEl?.textContent ?? '';
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      if (statusEl) setStatus(statusEl, 'Eksempel-JSON er kopiert.', 'ok');
+    } catch {
+      if (statusEl) setStatus(statusEl, 'Marker teksten i boksen over for å kopiere den.', 'ok');
+    }
+  });
+</script>

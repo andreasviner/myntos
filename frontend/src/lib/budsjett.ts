@@ -8,7 +8,7 @@
  */
 
 import { normaliseAmount } from './amount';
-import type { BudgetRow, EligibleBudgetAccount, VarianceFigure } from './api';
+import type { EligibleBudgetAccount, VarianceFigure } from './api';
 import { kroner } from './format';
 
 export const MONTH_SHORT_NB = [
@@ -151,17 +151,28 @@ export function yearOptions(
   return [...years].sort((a, b) => b - a);
 }
 
+export type BudgetAccountSide = 'inntekt' | 'kostnad' | 'eiendel' | 'gjeld_ek';
+
 export interface DraftBudgetRow {
   account_number: string;
   description: string;
-  side: 'inntekt' | 'kostnad';
+  side: BudgetAccountSide;
   group_key: string;
   group_label: string;
   maneder: string[];
 }
 
 /** Convert backend BudgetRow items into mutable 12-month draft rows for the editor. */
-export function toDraftRows(rows: readonly BudgetRow[]): DraftBudgetRow[] {
+export function toDraftRows(
+  rows: ReadonlyArray<{
+    account_number: string;
+    description: string;
+    side: BudgetAccountSide;
+    group_key: string;
+    group_label: string;
+    maneder: string[];
+  }>,
+): DraftBudgetRow[] {
   return rows.map((row) => ({
     account_number: row.account_number,
     description: row.description,
@@ -172,8 +183,13 @@ export function toDraftRows(rows: readonly BudgetRow[]): DraftBudgetRow[] {
   }));
 }
 
-/** Create an empty 12-month draft row from an eligible P&L account. */
-export function emptyDraftRow(account: EligibleBudgetAccount): DraftBudgetRow {
+/** Create an empty 12-month draft row from an eligible account. */
+export function emptyDraftRow(
+  account: Pick<
+    EligibleBudgetAccount,
+    'account_number' | 'description' | 'group_key' | 'group_label'
+  > & { side: BudgetAccountSide },
+): DraftBudgetRow {
   return {
     account_number: account.account_number,
     description: account.description,
@@ -193,8 +209,25 @@ export interface DraftTotals {
   totalResultat: string;
 }
 
+/** Whether a row rolls up into the first (positive/inflow/assets) bucket for `budgetKind`. */
+export function isPositiveDraftRow(
+  row: Pick<DraftBudgetRow, 'side' | 'group_key'>,
+  budgetKind: 'resultat' | 'balanse' | 'likviditet' = 'resultat',
+): boolean {
+  if (budgetKind === 'resultat') return row.side === 'inntekt';
+  if (budgetKind === 'balanse') return row.side === 'eiendel';
+  return (
+    row.side === 'inntekt' ||
+    row.side === 'gjeld_ek' ||
+    (row.side === 'eiendel' && row.group_key === 'bankinnskudd')
+  );
+}
+
 /** Compute exact monthly and annual totals for the in-progress budget editor. */
-export function computeDraftTotals(rows: readonly DraftBudgetRow[]): DraftTotals {
+export function computeDraftTotals(
+  rows: readonly DraftBudgetRow[],
+  budgetKind: 'resultat' | 'balanse' | 'likviditet' = 'resultat',
+): DraftTotals {
   const monthlyInntekter: string[] = [];
   const monthlyKostnader: string[] = [];
   const monthlyResultat: string[] = [];
@@ -204,7 +237,7 @@ export function computeDraftTotals(rows: readonly DraftBudgetRow[]): DraftTotals
     let cost = 0n;
     for (const row of rows) {
       const ore = toOre(row.maneder[m] ?? '0') ?? 0n;
-      if (row.side === 'inntekt') inc += ore;
+      if (isPositiveDraftRow(row, budgetKind)) inc += ore;
       else cost += ore;
     }
     monthlyInntekter.push(fromOre(inc));
@@ -212,8 +245,14 @@ export function computeDraftTotals(rows: readonly DraftBudgetRow[]): DraftTotals
     monthlyResultat.push(fromOre(inc - cost));
   }
 
-  const totalInntekter = sumDecimals(monthlyInntekter);
-  const totalKostnader = sumDecimals(monthlyKostnader);
+  const totalInntekter =
+    budgetKind === 'balanse'
+      ? (monthlyInntekter[11] ?? '0.00')
+      : sumDecimals(monthlyInntekter);
+  const totalKostnader =
+    budgetKind === 'balanse'
+      ? (monthlyKostnader[11] ?? '0.00')
+      : sumDecimals(monthlyKostnader);
   const totalResultat = diffDecimals(totalInntekter, totalKostnader);
 
   return {

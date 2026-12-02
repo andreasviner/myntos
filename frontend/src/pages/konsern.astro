@@ -1,0 +1,1770 @@
+---
+import Loader from '../components/Loader.astro';
+import Mascot from '../components/Mascot.astro';
+import BaseLayout from '../layouts/BaseLayout.astro';
+---
+
+<BaseLayout
+  title="Konsern og avansert skatt | Myntos"
+  description="Konsernkonsolidering med elimineringer, mellombalanse etter aksjeloven § 8-2a, RF-1321, SkatteFUNN, konsernbidrag, rentebegrensning og DA/ANS deltakerfastsetting."
+  width="wide"
+>
+  <div class="konsern-page">
+    <header class="page-head">
+      <div>
+        <p class="eyebrow">Konsern og avansert skatt</p>
+        <h1 data-session-company></h1>
+        <p class="muted orgnr" id="orgnr"></p>
+      </div>
+      <div class="head-actions">
+        <label class="year-pick" for="konsern-year">
+          <span>Regnskapsår</span>
+          <input type="number" id="konsern-year" min="2000" max="2100" />
+        </label>
+        <a class="btn btn-ghost btn-small" href="/regnskap/">Regnskap</a>
+        <a class="btn btn-ghost btn-small" href="/skattemelding/">Skattemelding</a>
+      </div>
+    </header>
+
+    <p class="lead">
+      Konsolider resultatregnskap og balanse på tvers av mor- og datterselskap med elimineringer,
+      lag mellombalanse (aksjeloven § 8-2a) som PDF, generer RF-1321 XML og beregn SkatteFUNN,
+      konsernbidrag, rentebegrensning og DA/ANS deltakerfastsetting.
+    </p>
+
+    <p class="status" id="page-status" role="status" hidden></p>
+    <div class="loading-box" id="loading">
+      <Loader variant="screen" label="Henter konsern og skatteoppsett …" />
+    </div>
+
+    <div id="konsern-shell" hidden>
+      {/* Faner for konsernkonsolidering og avanserte skatteberegninger. */}
+      <div class="tabs-bar" role="tablist" aria-label="Konsern og avansert skatt">
+        <button type="button" class="tab-btn" role="tab" aria-selected="true" data-tab="konsolidering">
+          Konsernregnskap
+        </button>
+        <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="skattefunn">
+          SkatteFUNN
+        </button>
+        <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="konsernbidrag">
+          Konsernbidrag
+        </button>
+        <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="rentebegrensning">
+          Rentebegrensning
+        </button>
+        <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="mellombalanse">
+          Mellombalanse
+        </button>
+        <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="rf1321">
+          RF-1321
+        </button>
+        <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="deltaker">
+          DA/ANS deltakerfastsetting
+        </button>
+      </div>
+
+      {/* --- 1. Konsernregnskap og elimineringer ---------------------------- */}
+      <section class="tab-panel" id="panel-konsolidering" role="tabpanel">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title">Konsernstruktur</h2>
+              <p class="card-hint">
+                Velg et konsern eller opprett et nytt. Konsolidering krever at du har lesetilgang
+                til alle selskaper i konsernet.
+              </p>
+            </div>
+            <div class="card-actions" id="group-write-actions" hidden>
+              <button type="button" class="btn btn-primary btn-small" id="toggle-group-form">
+                Nytt konsern
+              </button>
+            </div>
+          </div>
+
+          <form id="group-form" class="subform" novalidate hidden>
+            <h3>Opprett nytt konsern</h3>
+            <div class="form-grid">
+              <label class="field">
+                <span>Navn på konsernet</span>
+                <input type="text" id="grp-name" maxlength="160" placeholder="F.eks. Fjord Holding Konsern" required />
+              </label>
+              <label class="field">
+                <span>Beskrivelse (valgfritt)</span>
+                <input type="text" id="grp-desc" maxlength="500" />
+              </label>
+            </div>
+            <div class="form-actions">
+              <button type="submit" class="btn btn-primary btn-small" id="grp-save-btn">
+                Opprett konsern
+              </button>
+              <button type="button" class="btn btn-ghost btn-small" id="grp-cancel-btn">Avbryt</button>
+            </div>
+            <p class="status" id="group-form-status" role="status" hidden></p>
+          </form>
+
+          <div id="groups-empty" class="empty-box empty-box-compact" hidden>
+            <Mascot pose="bilag" width={96} />
+            <p>Ingen konsern er opprettet for dette selskapet ennå.</p>
+          </div>
+
+          <div id="group-active-area" hidden>
+            <div class="toolbar-row">
+              <label class="field inline-field">
+                <span>Valgt konsern</span>
+                <select id="group-select"></select>
+              </label>
+              <div class="toolbar-buttons">
+                <button type="button" class="btn btn-primary btn-small" id="run-consolidation-btn">
+                  Kjør konsolidering
+                </button>
+                <button type="button" class="btn btn-ghost btn-small" id="cons-pdf-btn">
+                  Last ned PDF
+                </button>
+                <button type="button" class="btn btn-ghost btn-small" id="cons-csv-btn">
+                  Last ned CSV
+                </button>
+                <span class="toolbar-danger" id="delete-group-wrap" hidden>
+                  <button
+                    type="button"
+                    class="btn btn-ghost btn-small btn-danger-text"
+                    id="delete-group-btn"
+                    hidden
+                  >
+                    Slett konsern
+                  </button>
+                </span>
+              </div>
+            </div>
+            <p class="status" id="cons-status" role="status" hidden></p>
+
+            {/* Medlemmer i konsernet */}
+            <h3 class="sub-heading">Selskaper i konsernet</h3>
+            <div class="table-scroll">
+              <table class="data">
+                <thead>
+                  <tr>
+                    <th>Selskap</th>
+                    <th>Org.nr.</th>
+                    <th>Rolle</th>
+                    <th class="num">Eierandel</th>
+                    <th></th>
+                  </tr>
+                </thead>
+                <tbody id="group-members-body"></tbody>
+              </table>
+            </div>
+
+            <form id="member-form" class="subform" novalidate hidden>
+              <h3>Legg til selskap i konsernet</h3>
+              <p class="card-hint" id="mem-all-added-note" hidden>
+                Alle selskapene du har tilgang til er allerede med i dette konsernet.
+              </p>
+              <div id="member-form-fields">
+                <div class="form-grid">
+                  <label class="field">
+                    <span>Selskap du har tilgang til</span>
+                    <select id="mem-company-select"></select>
+                  </label>
+                  <label class="field">
+                    <span>Rolle</span>
+                    <select id="mem-role">
+                      <option value="datter">Datterselskap</option>
+                      <option value="mor">Morselskap</option>
+                    </select>
+                  </label>
+                  <label class="field">
+                    <span>Eierandel (%)</span>
+                    <input type="text" id="mem-ownership" value="100,00" />
+                  </label>
+                </div>
+                <div class="form-actions">
+                  <button type="submit" class="btn btn-primary btn-small" id="mem-add-btn">
+                    Legg til selskap
+                  </button>
+                </div>
+              </div>
+              <p class="status" id="mem-status" role="status" hidden></p>
+            </form>
+
+            {/* Elimineringer */}
+            <h3 class="sub-heading">Konsernelimineringer for valgt år</h3>
+            <div class="table-scroll">
+              <table class="data">
+                <thead>
+                  <tr>
+                    <th>Konto</th>
+                    <th>Beskrivelse</th>
+                    <th class="num">Debet</th>
+                    <th class="num">Kredit</th>
+                    <th></th>
+                  </tr>
+                </thead>
+                <tbody id="elims-body"></tbody>
+              </table>
+            </div>
+
+            <form id="elim-form" class="subform" novalidate hidden>
+              <h3>Legg til elimineringslinje</h3>
+              <div class="form-grid">
+                <label class="field">
+                  <span>Kontonummer (NS 4102)</span>
+                  <input type="text" id="elim-account" maxlength="32" placeholder="F.eks. 3000 eller 1550" required />
+                </label>
+                <label class="field">
+                  <span>Beskrivelse</span>
+                  <input type="text" id="elim-desc" maxlength="255" placeholder="F.eks. Internt salg mellom mor og datter" required />
+                </label>
+                <label class="field">
+                  <span>Debet (NOK)</span>
+                  <input type="text" id="elim-debit" value="0,00" />
+                </label>
+                <label class="field">
+                  <span>Kredit (NOK)</span>
+                  <input type="text" id="elim-credit" value="0,00" />
+                </label>
+              </div>
+              <div class="form-actions">
+                <button type="submit" class="btn btn-primary btn-small" id="elim-add-btn">
+                  Legg til eliminering
+                </button>
+              </div>
+              <p class="status" id="elim-status" role="status" hidden></p>
+            </form>
+          </div>
+        </div>
+
+        {/* Konsolidert resultat og balanse */}
+        <div id="cons-result-wrap" hidden>
+          <section class="kpi-grid">
+            <div class="kpi-card">
+              <span class="kpi-label">Konsernets årsresultat</span>
+              <strong class="kpi-value" id="kpi-cons-res">0,00 kr</strong>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">Majoritetens andel resultat</span>
+              <strong class="kpi-value" id="kpi-maj-res">0,00 kr</strong>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">Minoritetsinteresser resultat</span>
+              <strong class="kpi-value" id="kpi-min-res">0,00 kr</strong>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">Konsernets egenkapital</span>
+              <strong class="kpi-value" id="kpi-cons-eq">0,00 kr</strong>
+            </div>
+          </section>
+
+          <p class="notice notice-warn" id="elim-unbalanced-warn" hidden>
+            Elimineringslinjene balanserer ikke (sum debet er ulik sum kredit). Legg inn motpost så
+            konsernbalansen stemmer.
+          </p>
+
+          <div class="card">
+            <h2 class="card-title">Konsernets resultatregnskap</h2>
+            <div class="table-scroll">
+              <table class="data">
+                <thead>
+                  <tr>
+                    <th>Post</th>
+                    <th class="num">Sum selskaper</th>
+                    <th class="num">Elimineringer</th>
+                    <th class="num">Konsern</th>
+                  </tr>
+                </thead>
+                <tbody id="cons-res-body"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card">
+            <h2 class="card-title">Konsernets balanse</h2>
+            <div class="table-scroll">
+              <table class="data">
+                <thead>
+                  <tr>
+                    <th>Post</th>
+                    <th class="num">Sum selskaper</th>
+                    <th class="num">Elimineringer</th>
+                    <th class="num">Konsern</th>
+                  </tr>
+                </thead>
+                <tbody id="cons-bal-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* --- 2. SkatteFUNN (skatteloven § 16-40) ---------------------------- */}
+      <section class="tab-panel" id="panel-skattefunn" role="tabpanel" hidden>
+        <div class="card">
+          <h2 class="card-title">SkatteFUNN-beregning (skatteloven § 16-40)</h2>
+          <p class="card-hint">
+            19 % skattefradrag på godkjente FoU-kostnader inntil 25 000 000 kr per år. Intern
+            timesats begrenses til 700 kr/time og 1 850 timer per ansatt.
+          </p>
+          <form id="skattefunn-form" class="subform" novalidate>
+            <div class="form-grid">
+              <label class="field">
+                <span>Prosjektnummer (Forskningsrådet)</span>
+                <input type="text" id="sf-number" maxlength="40" placeholder="F.eks. 345678" />
+              </label>
+              <label class="field">
+                <span>Prosjektnavn</span>
+                <input type="text" id="sf-name" maxlength="160" value="FoU-prosjekt" />
+              </label>
+              <label class="field">
+                <span>Interne FoU-timer totalt</span>
+                <input type="text" id="sf-hours" value="0" />
+              </label>
+              <label class="field">
+                <span>Antall ansatte på prosjektet</span>
+                <input type="number" id="sf-headcount" min="1" value="1" />
+              </label>
+              <label class="field">
+                <span>Intern timesats (maks 700 kr)</span>
+                <input type="text" id="sf-rate" value="700" />
+              </label>
+              <label class="field">
+                <span>Innkjøpt FoU (NOK)</span>
+                <input type="text" id="sf-external" value="0" />
+              </label>
+              <label class="field">
+                <span>Andre direkte prosjektkostnader (NOK)</span>
+                <input type="text" id="sf-other" value="0" />
+              </label>
+              <label class="field">
+                <span>Annen offentlig støtte (NOK)</span>
+                <input type="text" id="sf-grants" value="0" />
+              </label>
+            </div>
+            <div class="form-actions">
+              <button type="submit" class="btn btn-primary btn-small" id="sf-calc-btn">
+                Beregn og lagre SkatteFUNN
+              </button>
+            </div>
+            <p class="status" id="sf-status" role="status" hidden></p>
+          </form>
+          <div id="sf-output" class="result-box" hidden></div>
+        </div>
+      </section>
+
+      {/* --- 3. Konsernbidrag (skatteloven §§ 10-2 til 10-4) ---------------- */}
+      <section class="tab-panel" id="panel-konsernbidrag" role="tabpanel" hidden>
+        <div class="card">
+          <h2 class="card-title">Konsernbidrag (skatteloven §§ 10-2 til 10-4)</h2>
+          <p class="card-hint">
+            Beregner skatteeffekt (22 %) ved konsernbidrag med og uten skatteeffekt, samt
+            balansert bilagsforslag etter NS 4102.
+          </p>
+          <form id="konsernbidrag-form" class="subform" novalidate>
+            <div class="form-grid">
+              <label class="field">
+                <span>Retning</span>
+                <select id="kb-direction">
+                  <option value="avgitt">Avgitt konsernbidrag (giver)</option>
+                  <option value="mottatt">Mottatt konsernbidrag (mottaker)</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Motpart (konsernselskap)</span>
+                <input type="text" id="kb-counterparty" placeholder="F.eks. Datter Drift AS" />
+              </label>
+              <label class="field">
+                <span>Beløp konsernbidrag (NOK)</span>
+                <input type="text" id="kb-amount" value="500000" />
+              </label>
+              <label class="field">
+                <span>Givers skattepliktige inntekt før bidrag (valgfritt)</span>
+                <input type="text" id="kb-giver-income" placeholder="La stå tomt for full dekning" />
+              </label>
+            </div>
+            <div class="check-row">
+              <label class="check">
+                <input type="checkbox" id="kb-tax-effect" checked />
+                <span>Med skatteeffekt (22 %)</span>
+              </label>
+              <label class="check">
+                <input type="checkbox" id="kb-own90" checked />
+                <span>Over 90 % eier- og stemmeandel ved årsslutt (§ 10-4)</span>
+              </label>
+            </div>
+            <div class="form-actions">
+              <button type="submit" class="btn btn-primary btn-small" id="kb-calc-btn">
+                Beregn og lagre konsernbidrag
+              </button>
+            </div>
+            <p class="status" id="kb-status" role="status" hidden></p>
+          </form>
+          <div id="kb-output" class="result-box" hidden></div>
+        </div>
+      </section>
+
+      {/* --- 4. Rentebegrensning (skatteloven § 6-41) ----------------------- */}
+      <section class="tab-panel" id="panel-rentebegrensning" role="tabpanel" hidden>
+        <div class="card">
+          <h2 class="card-title">Rentebegrensning (skatteloven § 6-41)</h2>
+          <p class="card-hint">
+            Kontrollerer 25 %-grensen mot skattemessig EBITDA, terskelbeløp (25 MNOK i konsern / 5
+            MNOK utenfor konsern) og balansebasert egenkapitalunntak.
+          </p>
+          <form id="rente-form" class="subform" novalidate>
+            <div class="form-grid">
+              <label class="field">
+                <span>Netto rentekostnader (NOK)</span>
+                <input type="text" id="rb-net-interest" value="0" />
+              </label>
+              <label class="field">
+                <span>Herav renter til nærstående (NOK)</span>
+                <input type="text" id="rb-related-interest" value="0" />
+              </label>
+              <label class="field">
+                <span>Skattemessig EBITDA (NOK)</span>
+                <input type="text" id="rb-ebitda" value="0" />
+              </label>
+              <label class="field">
+                <span>Egenkapitalandel selskap % (valgfritt unntak)</span>
+                <input type="text" id="rb-eq-co" placeholder="F.eks. 38,5" />
+              </label>
+              <label class="field">
+                <span>Egenkapitalandel konsern % (valgfritt unntak)</span>
+                <input type="text" id="rb-eq-grp" placeholder="F.eks. 40,0" />
+              </label>
+            </div>
+            <div class="check-row">
+              <label class="check">
+                <input type="checkbox" id="rb-in-group" checked />
+                <span>Selskapet inngår i konsern (terskel 25 MNOK)</span>
+              </label>
+            </div>
+            <div class="form-actions">
+              <button type="submit" class="btn btn-primary btn-small" id="rb-calc-btn">
+                Beregn og lagre rentebegrensning
+              </button>
+            </div>
+            <p class="status" id="rb-status" role="status" hidden></p>
+          </form>
+          <div id="rb-output" class="result-box" hidden></div>
+        </div>
+      </section>
+
+      {/* --- 5. Mellombalanse (aksjeloven § 8-2a) --------------------------- */}
+      <section class="tab-panel" id="panel-mellombalanse" role="tabpanel" hidden>
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title">Mellombalanse (aksjeloven § 8-2a)</h2>
+              <p class="card-hint">
+                Resultatregnskap hittil i år og balanse per valgt dato med veiledende beregning av
+                fri egenkapital og signaturlinjer for styret.
+              </p>
+            </div>
+          </div>
+          <form id="mb-form" class="toolbar-row" novalidate>
+            <label class="field inline-field">
+              <span>Balansedato</span>
+              <input type="date" id="mb-date" required />
+            </label>
+            <div class="toolbar-buttons">
+              <button type="submit" class="btn btn-primary btn-small" id="mb-load-btn">
+                Vis mellombalanse
+              </button>
+              <button type="button" class="btn btn-ghost btn-small" id="mb-pdf-btn">
+                Last ned mellombalanse PDF
+              </button>
+            </div>
+          </form>
+          <p class="status" id="mb-status" role="status" hidden></p>
+          <div id="mb-output" hidden>
+            <div class="kpi-grid">
+              <div class="kpi-card">
+                <span class="kpi-label">Resultat hittil i år</span>
+                <strong class="kpi-value" id="mb-res">0,00 kr</strong>
+              </div>
+              <div class="kpi-card">
+                <span class="kpi-label">Sum eiendeler</span>
+                <strong class="kpi-value" id="mb-assets">0,00 kr</strong>
+              </div>
+              <div class="kpi-card">
+                <span class="kpi-label">Sum egenkapital</span>
+                <strong class="kpi-value" id="mb-equity">0,00 kr</strong>
+              </div>
+              <div class="kpi-card">
+                <span class="kpi-label">Estimert fri egenkapital</span>
+                <strong class="kpi-value" id="mb-free">0,00 kr</strong>
+              </div>
+            </div>
+            <div class="table-scroll">
+              <table class="data">
+                <thead>
+                  <tr>
+                    <th>Balansepost</th>
+                    <th class="num">Beløp NOK</th>
+                  </tr>
+                </thead>
+                <tbody id="mb-bal-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* --- 6. RF-1321 (Betalinger til selvstendig næringsdrivende) -------- */}
+      <section class="tab-panel" id="panel-rf1321" role="tabpanel" hidden>
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title">RF-1321 – Betalinger til selvstendig næringsdrivende</h2>
+              <p class="card-hint">
+                Oppsummerer bokførte honorarer og tjenestekjøp (eks. mva.) per leverandør for valgt
+                år og eksporterer RF-1321 XML klar for Altinn (skatteforvaltningsloven § 7-10).
+              </p>
+            </div>
+            <div class="card-actions">
+              <button type="button" class="btn btn-primary btn-small" id="rf-refresh-btn">
+                Oppdater oversikt
+              </button>
+              <button type="button" class="btn btn-ghost btn-small" id="rf-xml-btn">
+                Last ned RF-1321 XML
+              </button>
+            </div>
+          </div>
+          <p class="status" id="rf-status" role="status" hidden></p>
+          <div class="table-scroll" id="rf-table-wrap" hidden>
+            <table class="data">
+              <thead>
+                <tr>
+                  <th>Leverandør</th>
+                  <th>Org.nr.</th>
+                  <th>Adresse</th>
+                  <th class="num">Bilag</th>
+                  <th class="num">Utbetalt eks. mva.</th>
+                </tr>
+              </thead>
+              <tbody id="rf-body"></tbody>
+            </table>
+          </div>
+          <p class="card-hint" id="rf-empty" hidden>
+            Ingen kostnadsbilag koblet mot leverandørparter i valgt år.
+          </p>
+        </div>
+      </section>
+
+      {/* --- 7. DA / ANS Deltakerfastsetting (RF-1215) ---------------------- */}
+      <section class="tab-panel" id="panel-deltaker" role="tabpanel" hidden>
+        <div class="card">
+          <h2 class="card-title">DA / ANS deltakerfastsetting (RF-1215-hjelper)</h2>
+          <p class="card-hint">
+            Fordeler skattepliktig resultat, netto formue og uttak mellom deltakerne etter
+            eierandel (må summere til 100 %), med skjerming og oppjusteringsfaktor 1,72 (2026).
+          </p>
+          <form id="deltaker-form" class="subform" novalidate>
+            <div class="form-grid">
+              <label class="field">
+                <span>Selskapets skattepliktige resultat (NOK)</span>
+                <input type="text" id="dk-result" value="0" />
+              </label>
+              <label class="field">
+                <span>Selskapets netto formue (NOK)</span>
+                <input type="text" id="dk-wealth" value="0" />
+              </label>
+              <label class="field">
+                <span>Skjermingsrente (%)</span>
+                <input type="text" id="dk-shield-rate" value="3,90" />
+              </label>
+            </div>
+            <h3 class="sub-heading">Deltakere</h3>
+            <div id="dk-partners-list"></div>
+            <div class="form-actions">
+              <button type="button" class="btn btn-ghost btn-small" id="dk-add-partner-btn">
+                Legg til deltaker
+              </button>
+              <button type="submit" class="btn btn-primary btn-small" id="dk-calc-btn">
+                Beregn og lagre fordeling
+              </button>
+            </div>
+            <p class="status" id="dk-status" role="status" hidden></p>
+          </form>
+          <div id="dk-output" class="result-box" hidden></div>
+        </div>
+      </section>
+    </div>
+  </div>
+</BaseLayout>
+
+<style>
+  .tabs-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    margin-bottom: 1.15rem;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 0.6rem;
+  }
+  .tab-btn {
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--fg);
+    padding: 0.48rem 0.85rem;
+    border-radius: var(--radius-pill);
+    font-size: 0.88rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .tab-btn[aria-selected='true'] {
+    background: var(--accent);
+    color: var(--accent-fg);
+    border-color: var(--accent);
+  }
+  .year-pick {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    font-size: 0.88rem;
+    font-weight: 600;
+  }
+  .year-pick input {
+    width: 5.5rem;
+  }
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+    gap: 0.75rem;
+    margin-bottom: 1.1rem;
+  }
+  .kpi-card {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    padding: 0.85rem 1rem;
+    background: var(--surface);
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+  }
+  .kpi-label {
+    font-size: 0.82rem;
+    color: var(--muted);
+  }
+  .kpi-value {
+    font-size: 1.25rem;
+    font-variant-numeric: tabular-nums;
+    color: var(--fg-strong);
+  }
+  .card {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    padding: 1.15rem;
+    margin-bottom: 1.2rem;
+    background: var(--surface);
+  }
+  .card-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 0.75rem;
+    margin-bottom: 0.9rem;
+  }
+  .card-title {
+    margin: 0;
+    font-size: 1.15rem;
+  }
+  .card-hint {
+    margin: 0.2rem 0 0;
+    color: var(--muted);
+    font-size: 0.88rem;
+  }
+  .card-actions,
+  .toolbar-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    align-items: center;
+  }
+  .toolbar-buttons {
+    flex: 1 1 auto;
+  }
+  .toolbar-danger {
+    margin-inline-start: auto;
+    padding-inline-start: 0.85rem;
+    border-inline-start: 1px solid var(--border);
+  }
+  @media (max-width: 48rem) {
+    .toolbar-danger {
+      margin-inline-start: 0;
+      padding-inline-start: 0;
+      border-inline-start: none;
+    }
+  }
+  .toolbar-row {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-end;
+    gap: 0.75rem 1rem;
+    margin-bottom: 0.9rem;
+  }
+  .inline-field {
+    min-width: 14rem;
+  }
+  .sub-heading {
+    margin: 1.2rem 0 0.55rem;
+    font-size: 0.98rem;
+  }
+  .subform {
+    margin: 0.9rem 0 1rem;
+    padding: 1rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--bg-tint);
+  }
+  .form-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+    gap: 0.75rem 1rem;
+  }
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    font-size: 0.88rem;
+  }
+  .field > span:first-child {
+    font-weight: 600;
+  }
+  .check-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1rem;
+    margin-top: 0.8rem;
+  }
+  .check {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    font-size: 0.88rem;
+  }
+  .form-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 0.9rem;
+  }
+  .notice {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    padding: 0.75rem 1rem;
+    margin-bottom: 1rem;
+    font-size: 0.9rem;
+  }
+  .notice-warn {
+    background: var(--gold-soft);
+  }
+  .result-box {
+    margin-top: 1rem;
+    padding: 1rem;
+    border: 1px solid var(--accent-line);
+    border-radius: var(--radius-small);
+    background: var(--accent-soft);
+  }
+  .table-scroll {
+    overflow-x: auto;
+  }
+  .data {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.9rem;
+  }
+  .data th,
+  .konsern-page :global(.data th),
+  .konsern-page :global(.data td) {
+    padding: 0.5rem 0.65rem;
+    border-bottom: 1px solid var(--border);
+    text-align: left;
+    vertical-align: top;
+  }
+  .data th.num,
+  .konsern-page :global(.data th.num),
+  .konsern-page :global(.data td.num) {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .konsern-page :global(tr.sum-row td) {
+    font-weight: 700;
+    background: var(--bg-tint);
+  }
+  .konsern-page :global(.partner-row) {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+    gap: 0.55rem;
+    padding: 0.65rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+    margin-bottom: 0.55rem;
+    align-items: end;
+  }
+  .konsern-page :global(.summary-list) {
+    margin: 0;
+    padding-left: 1.1rem;
+  }
+  .konsern-page :global(.warn-list) {
+    margin: 0.65rem 0 0;
+    padding-left: 1.1rem;
+    color: var(--danger);
+  }
+  .btn-danger-text,
+  .konsern-page :global(.btn-danger-text) {
+    color: var(--danger);
+    border-color: var(--danger-line);
+    background: transparent;
+  }
+  .btn-danger-text:hover:not(:disabled),
+  .konsern-page :global(.btn-danger-text:hover:not(:disabled)) {
+    background: var(--danger-bg);
+    border-color: var(--danger);
+  }
+</style>
+
+<script>
+  import { reportUnexpectedError } from '../lib/clienterrors';
+  import { normaliseAmount } from '../lib/amount';
+  import { ApiError, type Company } from '../lib/api';
+  import {
+    addKonsernGroupMember,
+    createKonsernElimination,
+    createKonsernGroup,
+    deleteKonsernElimination,
+    deleteKonsernGroup,
+    downloadKonsernCsv,
+    downloadKonsernPdf,
+    downloadMellombalansePdf,
+    downloadRf1321Xml,
+    getAdvancedTaxSchedule,
+    getKonsernConsolidation,
+    getMellombalanse,
+    getRf1321,
+    listKonsernEliminations,
+    listKonsernGroups,
+    previewAdvancedTaxSchedule,
+    removeKonsernGroupMember,
+    saveAdvancedTaxSchedule,
+    type CompanyGroup,
+    type GroupMemberRole,
+  } from '../lib/api_spesial';
+  import { currentCompany, loadCompanies } from '../lib/company';
+  import { el, setStatus, show } from '../lib/dom';
+  import { kroner, orgnummer, todayIso } from '../lib/format';
+  import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
+  import { formatPercent, triggerBlobDownload, validatePartnerOwnershipTotal } from '../lib/spesial';
+
+  let company: Company;
+  let allCompanies: Company[] = [];
+  let groups: CompanyGroup[] = [];
+  let activeGroupId: number | null = null;
+  let activeTab = 'konsolidering';
+  let lastKonsolideringYear: number | null = null;
+
+  const pageStatus = el<HTMLElement>('#page-status');
+  const yearInput = el<HTMLInputElement>('#konsern-year');
+  const groupSelect = el<HTMLSelectElement>('#group-select');
+
+  function mayWrite(): boolean {
+    return canInCompany(company, 'ledger:write');
+  }
+
+  function selectedYear(): number {
+    const y = Number(yearInput.value);
+    return Number.isInteger(y) && y >= 2000 && y <= 2100 ? y : new Date().getFullYear();
+  }
+
+  function normAmt(raw: string): string {
+    return normaliseAmount(raw) ?? '0.00';
+  }
+
+  function renderWriteGates(): void {
+    const w = mayWrite();
+    show(el('#group-write-actions'), w);
+    show(el('#member-form'), w && activeGroupId !== null);
+    show(el('#elim-form'), w && activeGroupId !== null);
+    show(el('#delete-group-wrap'), w && activeGroupId !== null);
+    show(el('#delete-group-btn'), w && activeGroupId !== null);
+  }
+
+  // --- Fanenavigasjon --------------------------------------------------------
+  const tabButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('.tab-btn'));
+  const tabPanels: Record<string, HTMLElement> = {
+    konsolidering: el('#panel-konsolidering'),
+    skattefunn: el('#panel-skattefunn'),
+    konsernbidrag: el('#panel-konsernbidrag'),
+    rentebegrensning: el('#panel-rentebegrensning'),
+    mellombalanse: el('#panel-mellombalanse'),
+    rf1321: el('#panel-rf1321'),
+    deltaker: el('#panel-deltaker'),
+  };
+
+  async function reloadActiveTabForYear(): Promise<void> {
+    const yr = selectedYear();
+    if (activeTab === 'konsolidering') {
+      await refreshEliminations();
+      if (!el('#cons-result-wrap').hidden) {
+        await runConsolidation();
+      }
+      return;
+    }
+    if (activeTab === 'skattefunn') {
+      setStatus(el('#sf-status'), '');
+      await loadSavedSchedule('skattefunn');
+      return;
+    }
+    if (activeTab === 'konsernbidrag') {
+      setStatus(el('#kb-status'), '');
+      await loadSavedSchedule('konsernbidrag');
+      return;
+    }
+    if (activeTab === 'rentebegrensning') {
+      setStatus(el('#rb-status'), '');
+      await loadSavedSchedule('rentebegrensning');
+      return;
+    }
+    if (activeTab === 'mellombalanse') {
+      const mbDate = el<HTMLInputElement>('#mb-date');
+      const currentYear = new Date().getFullYear();
+      const targetDate = yr === currentYear ? todayIso() : `${yr}-12-31`;
+      if (!mbDate.value.startsWith(`${yr}-`)) {
+        mbDate.value = targetDate;
+      }
+      await loadMellombalanse();
+      return;
+    }
+    if (activeTab === 'rf1321') {
+      await loadRf1321();
+      return;
+    }
+    if (activeTab === 'deltaker') {
+      setStatus(el('#dk-status'), '');
+      await loadSavedSchedule('deltakerfastsetting');
+    }
+  }
+
+  function openTab(name: string): void {
+    activeTab = name;
+    for (const btn of tabButtons) {
+      btn.setAttribute('aria-selected', btn.dataset.tab === name ? 'true' : 'false');
+    }
+    for (const [k, panel] of Object.entries(tabPanels)) {
+      show(panel, k === name);
+    }
+    if (name === 'konsolidering' && lastKonsolideringYear !== selectedYear()) {
+      void reloadActiveTabForYear();
+      return;
+    }
+    if (name === 'rf1321') void loadRf1321();
+    if (name === 'mellombalanse') void loadMellombalanse();
+    if (name === 'skattefunn') void loadSavedSchedule('skattefunn');
+    if (name === 'konsernbidrag') void loadSavedSchedule('konsernbidrag');
+    if (name === 'rentebegrensning') void loadSavedSchedule('rentebegrensning');
+    if (name === 'deltaker') void loadSavedSchedule('deltakerfastsetting');
+  }
+
+  for (const btn of tabButtons) {
+    btn.addEventListener('click', () => openTab(btn.dataset.tab ?? 'konsolidering'));
+  }
+
+  // --- Konsern og elimineringer ----------------------------------------------
+  function populateCompanyOptions(): void {
+    const sel = el<HTMLSelectElement>('#mem-company-select');
+    const grp = groups.find((g) => g.id === activeGroupId);
+    const existingMemberIds = new Set((grp?.members ?? []).map((m) => m.member_company_id));
+    const available = allCompanies.filter((c) => !existingMemberIds.has(c.id));
+
+    sel.replaceChildren();
+    for (const c of available) {
+      const opt = document.createElement('option');
+      opt.value = String(c.id);
+      opt.textContent = `${c.name} (${orgnummer(c.orgnr)})`;
+      sel.appendChild(opt);
+    }
+    show(el('#member-form-fields'), available.length > 0);
+    show(el('#mem-all-added-note'), available.length === 0);
+  }
+
+  async function refreshGroups(): Promise<void> {
+    groups = await listKonsernGroups(company.id);
+    show(el('#groups-empty'), groups.length === 0);
+    show(el('#group-active-area'), groups.length > 0);
+    if (groups.length === 0) {
+      activeGroupId = null;
+      show(el('#cons-result-wrap'), false);
+      renderWriteGates();
+      return;
+    }
+    if (activeGroupId === null || !groups.some((g) => g.id === activeGroupId)) {
+      activeGroupId = groups[0]!.id;
+    }
+    groupSelect.replaceChildren();
+    for (const g of groups) {
+      const opt = document.createElement('option');
+      opt.value = String(g.id);
+      opt.textContent = g.name;
+      opt.selected = g.id === activeGroupId;
+      groupSelect.appendChild(opt);
+    }
+    renderActiveGroup();
+    await refreshEliminations();
+    renderWriteGates();
+  }
+
+  function renderActiveGroup(): void {
+    const grp = groups.find((g) => g.id === activeGroupId);
+    const tbody = el<HTMLTableSectionElement>('#group-members-body');
+    tbody.replaceChildren();
+    populateCompanyOptions();
+    if (!grp) return;
+    for (const m of grp.members) {
+      const tr = document.createElement('tr');
+      const tdName = document.createElement('td');
+      tdName.textContent = m.member_company_name;
+      const tdOrg = document.createElement('td');
+      tdOrg.textContent = m.member_orgnr ? orgnummer(m.member_orgnr) : '-';
+      const tdRole = document.createElement('td');
+      tdRole.textContent = m.role === 'mor' ? 'Morselskap' : 'Datterselskap';
+      const tdOwn = document.createElement('td');
+      tdOwn.className = 'num';
+      tdOwn.textContent = formatPercent(m.ownership_percent);
+      const tdAct = document.createElement('td');
+      if (mayWrite() && m.member_company_id !== company.id) {
+        const rm = document.createElement('button');
+        rm.type = 'button';
+        rm.className = 'btn btn-ghost btn-small btn-danger-text';
+        rm.textContent = 'Fjern';
+        rm.addEventListener('click', () => {
+          if (!window.confirm(`Fjerne «${m.member_company_name}» fra konsernet?`)) return;
+          void removeKonsernGroupMember(company.id, grp.id, m.id)
+            .then(() => refreshGroups())
+            .catch((err: unknown) =>
+              setStatus(
+                el('#cons-status'),
+                err instanceof ApiError ? err.message : 'Klarte ikke å fjerne selskapet.',
+              ),
+            );
+        });
+        tdAct.appendChild(rm);
+      }
+      tr.append(tdName, tdOrg, tdRole, tdOwn, tdAct);
+      tbody.appendChild(tr);
+    }
+  }
+
+  async function refreshEliminations(): Promise<void> {
+    if (activeGroupId === null) return;
+    const yr = selectedYear();
+    lastKonsolideringYear = yr;
+    const rows = await listKonsernEliminations(company.id, activeGroupId, yr);
+    const tbody = el<HTMLTableSectionElement>('#elims-body');
+    tbody.replaceChildren();
+    if (rows.length === 0) {
+      const tr = document.createElement('tr');
+      const td = document.createElement('td');
+      td.colSpan = 5;
+      td.textContent = 'Ingen elimineringer registrert for dette året.';
+      tr.appendChild(td);
+      tbody.appendChild(tr);
+      return;
+    }
+    for (const e of rows) {
+      const tr = document.createElement('tr');
+      const tdAcc = document.createElement('td');
+      tdAcc.textContent = e.account_number;
+      const tdDesc = document.createElement('td');
+      tdDesc.textContent = e.description;
+      const tdDeb = document.createElement('td');
+      tdDeb.className = 'num';
+      tdDeb.textContent = kroner(e.debit);
+      const tdCred = document.createElement('td');
+      tdCred.className = 'num';
+      tdCred.textContent = kroner(e.credit);
+      const tdAct = document.createElement('td');
+      if (mayWrite()) {
+        const del = document.createElement('button');
+        del.type = 'button';
+        del.className = 'btn btn-ghost btn-small btn-danger-text';
+        del.textContent = 'Slett';
+        del.addEventListener('click', () => {
+          if (!window.confirm(`Slette elimineringslinjen på konto ${e.account_number}?`)) return;
+          void deleteKonsernElimination(company.id, activeGroupId!, e.id)
+            .then(() => refreshEliminations())
+            .catch((err: unknown) =>
+              setStatus(
+                el('#elim-status'),
+                err instanceof ApiError ? err.message : 'Klarte ikke å slette elimineringen.',
+              ),
+            );
+        });
+        tdAct.appendChild(del);
+      }
+      tr.append(tdAcc, tdDesc, tdDeb, tdCred, tdAct);
+      tbody.appendChild(tr);
+    }
+  }
+
+  async function runConsolidation(): Promise<void> {
+    if (activeGroupId === null) return;
+    const statusNode = el('#cons-status');
+    setStatus(statusNode, '');
+    try {
+      const rep = await getKonsernConsolidation(company.id, activeGroupId, selectedYear());
+      el('#kpi-cons-res').textContent = kroner(rep.consolidated_result);
+      el('#kpi-maj-res').textContent = kroner(rep.majority_share_result);
+      el('#kpi-min-res').textContent = kroner(rep.minority_share_result);
+      el('#kpi-cons-eq').textContent = kroner(rep.consolidated_equity);
+      show(el('#elim-unbalanced-warn'), !rep.eliminations_balanced);
+
+      const drawRows = (targetId: string, lines: typeof rep.result_lines) => {
+        const tb = el<HTMLTableSectionElement>(targetId);
+        tb.replaceChildren();
+        for (const ln of lines) {
+          const tr = document.createElement('tr');
+          if (ln.kind === 'sum') tr.className = 'sum-row';
+          const td1 = document.createElement('td');
+          td1.textContent = ln.label;
+          const td2 = document.createElement('td');
+          td2.className = 'num';
+          td2.textContent = kroner(ln.sum_companies);
+          const td3 = document.createElement('td');
+          td3.className = 'num';
+          td3.textContent = kroner(ln.eliminations);
+          const td4 = document.createElement('td');
+          td4.className = 'num';
+          td4.textContent = kroner(ln.consolidated);
+          tr.append(td1, td2, td3, td4);
+          tb.appendChild(tr);
+        }
+      };
+      drawRows('#cons-res-body', rep.result_lines);
+      drawRows('#cons-bal-body', rep.balance_lines);
+      show(el('#cons-result-wrap'), true);
+    } catch (err: unknown) {
+      show(el('#cons-result-wrap'), false);
+      setStatus(
+        statusNode,
+        err instanceof ApiError ? err.message : 'Klarte ikke å kjøre konsolidering.',
+      );
+    }
+  }
+
+  // --- Skatteberegninger (SkatteFUNN, Konsernbidrag, Rentebegrensning, DA/ANS) ---
+  function renderSkattefunnResult(result: Record<string, unknown>): void {
+    const box = el('#sf-output');
+    box.replaceChildren();
+    const h = document.createElement('h3');
+    h.textContent = `Beregnet SkatteFUNN-fradrag: ${kroner(String(result.tax_credit_nok ?? '0'))}`;
+    const ul = document.createElement('ul');
+    ul.className = 'summary-list';
+    const items = [
+      `Godkjente interne FoU-kostnader: ${kroner(String(result.eligible_internal_nok ?? '0'))}`,
+      `Innkjøpt FoU: ${kroner(String(result.external_rd_costs_nok ?? '0'))}`,
+      `Andre direkte kostnader: ${kroner(String(result.other_direct_costs_nok ?? '0'))}`,
+      `Avkortet fradragsgrunnlag (maks 25 MNOK): ${kroner(String(result.capped_basis_nok ?? '0'))}`,
+    ];
+    for (const line of items) {
+      const li = document.createElement('li');
+      li.textContent = line;
+      ul.appendChild(li);
+    }
+    box.append(h, ul);
+    const warnings = Array.isArray(result.warnings) ? (result.warnings as string[]) : [];
+    if (warnings.length > 0) {
+      const wul = document.createElement('ul');
+      wul.className = 'warn-list';
+      for (const w of warnings) {
+        const li = document.createElement('li');
+        li.textContent = w;
+        wul.appendChild(li);
+      }
+      box.appendChild(wul);
+    }
+    show(box, true);
+  }
+
+  function renderKonsernbidragResult(result: Record<string, unknown>): void {
+    const box = el('#kb-output');
+    box.replaceChildren();
+    const h = document.createElement('h3');
+    h.textContent = `Skatteeffekt (22 %): ${kroner(String(result.tax_effect_nok ?? '0'))} | Netto egenkapitaleffekt: ${kroner(String(result.net_equity_impact_nok ?? '0'))}`;
+    const tbl = document.createElement('table');
+    tbl.className = 'data';
+    const thead = document.createElement('thead');
+    thead.innerHTML =
+      '<tr><th>Konto</th><th>Tekst</th><th class="num">Debet</th><th class="num">Kredit</th></tr>';
+    const tbody = document.createElement('tbody');
+    const lines = Array.isArray(result.voucher_lines)
+      ? (result.voucher_lines as Record<string, string>[])
+      : [];
+    for (const ln of lines) {
+      const tr = document.createElement('tr');
+      const td1 = document.createElement('td');
+      td1.textContent = ln.account_number ?? '';
+      const td2 = document.createElement('td');
+      td2.textContent = ln.account_name ?? '';
+      const td3 = document.createElement('td');
+      td3.className = 'num';
+      td3.textContent = kroner(ln.debit ?? '0');
+      const td4 = document.createElement('td');
+      td4.className = 'num';
+      td4.textContent = kroner(ln.credit ?? '0');
+      tr.append(td1, td2, td3, td4);
+      tbody.appendChild(tr);
+    }
+    tbl.append(thead, tbody);
+    box.append(h, tbl);
+    show(box, true);
+  }
+
+  function renderRenteResult(result: Record<string, unknown>): void {
+    const box = el('#rb-output');
+    box.replaceChildren();
+    const h = document.createElement('h3');
+    h.textContent = `Avskåret rentefradrag: ${kroner(String(result.disallowed_interest_nok ?? '0'))} | Fradragsberettiget: ${kroner(String(result.deductible_interest_nok ?? '0'))}`;
+    const ul = document.createElement('ul');
+    ul.className = 'summary-list';
+    const lines = [
+      `Terskelbeløp: ${kroner(String(result.threshold_nok ?? '0'))}`,
+      `25 % av skattemessig EBITDA: ${kroner(String(result.ebitda_cap_nok ?? '0'))}`,
+      `Egenkapitalunntak oppfylt: ${result.equity_escape_applies === true ? 'Ja' : 'Nei'}`,
+      `Fremføringsrett ved avskjæring: ${String(result.carryforward_years ?? 10)} år`,
+    ];
+    for (const txt of lines) {
+      const li = document.createElement('li');
+      li.textContent = txt;
+      ul.appendChild(li);
+    }
+    box.append(h, ul);
+    const notes = Array.isArray(result.notes) ? (result.notes as string[]) : [];
+    for (const n of notes) {
+      const p = document.createElement('p');
+      p.textContent = n;
+      box.appendChild(p);
+    }
+    show(box, true);
+  }
+
+  function renderDeltakerResult(result: Record<string, unknown>): void {
+    const box = el('#dk-output');
+    box.replaceChildren();
+    const h = document.createElement('h3');
+    h.textContent = `Samlet estimert deltaker-skatt: ${kroner(String(result.total_estimated_tax_nok ?? '0'))}`;
+    const tbl = document.createElement('table');
+    tbl.className = 'data';
+    const thead = document.createElement('thead');
+    thead.innerHTML =
+      '<tr><th>Deltaker</th><th class="num">Eierandel</th><th class="num">Resultatandel</th><th class="num">Formuesandel</th><th class="num">Uttak</th><th class="num">Estimert skatt</th></tr>';
+    const tbody = document.createElement('tbody');
+    const rows = Array.isArray(result.partners)
+      ? (result.partners as Record<string, string>[])
+      : [];
+    for (const p of rows) {
+      const tr = document.createElement('tr');
+      const cells = [
+        p.name ?? '',
+        formatPercent(p.ownership_percent ?? '0'),
+        kroner(p.share_of_result_nok ?? '0'),
+        kroner(p.share_of_wealth_nok ?? '0'),
+        kroner(p.withdrawals_nok ?? '0'),
+        kroner(p.total_estimated_tax_nok ?? '0'),
+      ];
+      cells.forEach((val, i) => {
+        const td = document.createElement('td');
+        if (i > 0) td.className = 'num';
+        td.textContent = val;
+        tr.appendChild(td);
+      });
+      tbody.appendChild(tr);
+    }
+    tbl.append(thead, tbody);
+    box.append(h, tbl);
+    show(box, true);
+  }
+
+  function addPartnerRow(initial?: Record<string, string>): void {
+    const container = el('#dk-partners-list');
+    const row = document.createElement('div');
+    row.className = 'partner-row';
+    const mkField = (label: string, cls: string, val: string) => {
+      const lbl = document.createElement('label');
+      lbl.className = 'field';
+      const sp = document.createElement('span');
+      sp.textContent = label;
+      const inp = document.createElement('input');
+      inp.type = 'text';
+      inp.className = cls;
+      inp.value = val;
+      lbl.append(sp, inp);
+      return lbl;
+    };
+    row.append(
+      mkField('Navn', 'dk-p-name', initial?.name ?? ''),
+      mkField('Eierandel %', 'dk-p-pct', initial?.ownership_percent ?? '50'),
+      mkField('Uttak (NOK)', 'dk-p-withdrawals', initial?.withdrawals_nok ?? '0'),
+      mkField('Skjermingsgrunnlag', 'dk-p-shield', initial?.shielding_basis_nok ?? '0'),
+    );
+    const rm = document.createElement('button');
+    rm.type = 'button';
+    rm.className = 'btn btn-ghost btn-small';
+    rm.textContent = 'Fjern';
+    rm.addEventListener('click', () => row.remove());
+    row.appendChild(rm);
+    container.appendChild(row);
+  }
+
+  async function loadSavedSchedule(
+    kind: 'skattefunn' | 'konsernbidrag' | 'rentebegrensning' | 'deltakerfastsetting',
+  ): Promise<void> {
+    const outputSelector =
+      kind === 'skattefunn'
+        ? '#sf-output'
+        : kind === 'konsernbidrag'
+          ? '#kb-output'
+          : kind === 'rentebegrensning'
+            ? '#rb-output'
+            : '#dk-output';
+    try {
+      const resp = await getAdvancedTaxSchedule(company.id, kind, selectedYear());
+      if (!resp.saved || !resp.data) {
+        show(el(outputSelector), false);
+        return;
+      }
+      if (kind === 'skattefunn') renderSkattefunnResult(resp.data.result);
+      if (kind === 'konsernbidrag') renderKonsernbidragResult(resp.data.result);
+      if (kind === 'rentebegrensning') renderRenteResult(resp.data.result);
+      if (kind === 'deltakerfastsetting') renderDeltakerResult(resp.data.result);
+    } catch (error) {
+      // Ingen lagret beregning ennå eller feil ved oppslag.
+      reportUnexpectedError(error);
+      show(el(outputSelector), false);
+    }
+  }
+
+  // --- Mellombalanse & RF-1321 -----------------------------------------------
+  async function loadMellombalanse(): Promise<void> {
+    const statusNode = el('#mb-status');
+    setStatus(statusNode, '');
+    try {
+      const cutoff = el<HTMLInputElement>('#mb-date').value || todayIso();
+      const rep = await getMellombalanse(company.id, cutoff);
+      el('#mb-res').textContent = kroner(rep.resultat_ytd);
+      el('#mb-assets').textContent = kroner(rep.sum_eiendeler);
+      el('#mb-equity').textContent = kroner(rep.sum_egenkapital);
+      el('#mb-free').textContent = kroner(rep.fri_egenkapital_estimat);
+      const tb = el<HTMLTableSectionElement>('#mb-bal-body');
+      tb.replaceChildren();
+      for (const ln of rep.balance_lines) {
+        const tr = document.createElement('tr');
+        if (ln.kind === 'sum') tr.className = 'sum-row';
+        const td1 = document.createElement('td');
+        td1.textContent = ln.label;
+        const td2 = document.createElement('td');
+        td2.className = 'num';
+        td2.textContent = kroner(ln.amount);
+        tr.append(td1, td2);
+        tb.appendChild(tr);
+      }
+      show(el('#mb-output'), true);
+    } catch (err: unknown) {
+      setStatus(
+        statusNode,
+        err instanceof ApiError ? err.message : 'Klarte ikke å hente mellombalansen.',
+      );
+    }
+  }
+
+  async function loadRf1321(): Promise<void> {
+    const statusNode = el('#rf-status');
+    setStatus(statusNode, '');
+    try {
+      const rep = await getRf1321(company.id, selectedYear());
+      const tb = el<HTMLTableSectionElement>('#rf-body');
+      tb.replaceChildren();
+      show(el('#rf-table-wrap'), rep.rows.length > 0);
+      show(el('#rf-empty'), rep.rows.length === 0);
+      for (const r of rep.rows) {
+        const tr = document.createElement('tr');
+        const cols = [
+          r.name,
+          r.orgnr ? orgnummer(r.orgnr) : '-',
+          r.address ?? '-',
+          String(r.voucher_count),
+          kroner(r.total_excl_vat),
+        ];
+        cols.forEach((txt, idx) => {
+          const td = document.createElement('td');
+          if (idx >= 3) td.className = 'num';
+          td.textContent = txt;
+          tr.appendChild(td);
+        });
+        tb.appendChild(tr);
+      }
+    } catch (err: unknown) {
+      setStatus(
+        statusNode,
+        err instanceof ApiError ? err.message : 'Klarte ikke å hente RF-1321-oversikt.',
+      );
+    }
+  }
+
+  // --- Skjemahendelser -------------------------------------------------------
+  el('#toggle-group-form').addEventListener('click', () => {
+    show(el('#group-form'), el('#group-form').hidden);
+  });
+  el('#grp-cancel-btn').addEventListener('click', () => show(el('#group-form'), false));
+
+  el('#group-form').addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const btn = el<HTMLButtonElement>('#grp-save-btn');
+    btn.disabled = true;
+    const st = el('#group-form-status');
+    setStatus(st, '');
+    void createKonsernGroup(company.id, {
+      name: el<HTMLInputElement>('#grp-name').value.trim(),
+      description: el<HTMLInputElement>('#grp-desc').value.trim() || null,
+    })
+      .then((created) => {
+        activeGroupId = created.id;
+        el<HTMLFormElement>('#group-form').reset();
+        show(el('#group-form'), false);
+        return refreshGroups();
+      })
+      .catch((err: unknown) =>
+        setStatus(st, err instanceof ApiError ? err.message : 'Klarte ikke å opprette konsern.'),
+      )
+      .finally(() => {
+        btn.disabled = false;
+      });
+  });
+
+  groupSelect.addEventListener('change', () => {
+    activeGroupId = Number(groupSelect.value);
+    renderActiveGroup();
+    void refreshEliminations();
+  });
+
+  el('#delete-group-btn').addEventListener('click', () => {
+    if (activeGroupId === null) return;
+    const grp = groups.find((g) => g.id === activeGroupId);
+    const label = grp ? `konsernet «${grp.name}»` : 'konsernoppsettet';
+    if (!window.confirm(`Slette ${label} og alle tilhørende elimineringer?`)) return;
+    void deleteKonsernGroup(company.id, activeGroupId)
+      .then(() => {
+        activeGroupId = null;
+        return refreshGroups();
+      })
+      .catch((err: unknown) =>
+        setStatus(
+          el('#cons-status'),
+          err instanceof ApiError ? err.message : 'Klarte ikke å slette konsernet.',
+        ),
+      );
+  });
+
+  el('#member-form').addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    if (activeGroupId === null) return;
+    const btn = el<HTMLButtonElement>('#mem-add-btn');
+    btn.disabled = true;
+    const st = el('#mem-status');
+    setStatus(st, '');
+    void addKonsernGroupMember(company.id, activeGroupId, {
+      member_company_id: Number(el<HTMLSelectElement>('#mem-company-select').value),
+      role: el<HTMLSelectElement>('#mem-role').value as GroupMemberRole,
+      ownership_percent: normAmt(el<HTMLInputElement>('#mem-ownership').value),
+    })
+      .then(() => {
+        setStatus(st, 'Selskapet er lagt til i konsernet.', 'ok');
+        return refreshGroups();
+      })
+      .catch((err: unknown) =>
+        setStatus(st, err instanceof ApiError ? err.message : 'Klarte ikke å legge til selskapet.'),
+      )
+      .finally(() => {
+        btn.disabled = false;
+      });
+  });
+
+  el('#elim-form').addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    if (activeGroupId === null) return;
+    const btn = el<HTMLButtonElement>('#elim-add-btn');
+    btn.disabled = true;
+    const st = el('#elim-status');
+    setStatus(st, '');
+    void createKonsernElimination(company.id, activeGroupId, {
+      financial_year: selectedYear(),
+      account_number: el<HTMLInputElement>('#elim-account').value.trim(),
+      description: el<HTMLInputElement>('#elim-desc').value.trim(),
+      debit: normAmt(el<HTMLInputElement>('#elim-debit').value),
+      credit: normAmt(el<HTMLInputElement>('#elim-credit').value),
+    })
+      .then(() => {
+        el<HTMLFormElement>('#elim-form').reset();
+        el<HTMLInputElement>('#elim-debit').value = '0,00';
+        el<HTMLInputElement>('#elim-credit').value = '0,00';
+        setStatus(st, 'Elimineringslinje lagt til.', 'ok');
+        return refreshEliminations();
+      })
+      .catch((err: unknown) =>
+        setStatus(st, err instanceof ApiError ? err.message : 'Klarte ikke å lagre eliminering.'),
+      )
+      .finally(() => {
+        btn.disabled = false;
+      });
+  });
+
+  el('#run-consolidation-btn').addEventListener('click', () => void runConsolidation());
+  el('#cons-pdf-btn').addEventListener('click', () => {
+    if (activeGroupId === null) return;
+    void downloadKonsernPdf(company.id, activeGroupId, selectedYear())
+      .then((blob) =>
+        triggerBlobDownload(blob, `konsernregnskap_${company.orgnr}_${selectedYear()}.pdf`),
+      )
+      .catch((err: unknown) =>
+        setStatus(
+          el('#cons-status'),
+          err instanceof ApiError ? err.message : 'Klarte ikke å laste ned PDF.',
+        ),
+      );
+  });
+  el('#cons-csv-btn').addEventListener('click', () => {
+    if (activeGroupId === null) return;
+    void downloadKonsernCsv(company.id, activeGroupId, selectedYear())
+      .then((blob) =>
+        triggerBlobDownload(blob, `konsernregnskap_${company.orgnr}_${selectedYear()}.csv`),
+      )
+      .catch((err: unknown) =>
+        setStatus(
+          el('#cons-status'),
+          err instanceof ApiError ? err.message : 'Klarte ikke å laste ned CSV.',
+        ),
+      );
+  });
+
+  el('#skattefunn-form').addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const btn = el<HTMLButtonElement>('#sf-calc-btn');
+    btn.disabled = true;
+    const st = el('#sf-status');
+    setStatus(st, '');
+    const payload = {
+      project_number: el<HTMLInputElement>('#sf-number').value.trim(),
+      project_name: el<HTMLInputElement>('#sf-name').value.trim(),
+      internal_hours: normAmt(el<HTMLInputElement>('#sf-hours').value),
+      employee_count: Number(el<HTMLInputElement>('#sf-headcount').value) || 1,
+      internal_hourly_rate: normAmt(el<HTMLInputElement>('#sf-rate').value),
+      external_rd_costs: normAmt(el<HTMLInputElement>('#sf-external').value),
+      other_direct_costs: normAmt(el<HTMLInputElement>('#sf-other').value),
+      public_grants: normAmt(el<HTMLInputElement>('#sf-grants').value),
+    };
+    const call = mayWrite()
+      ? saveAdvancedTaxSchedule(company.id, 'skattefunn', selectedYear(), payload)
+      : previewAdvancedTaxSchedule(company.id, 'skattefunn', selectedYear(), payload);
+    void call
+      .then((res) => {
+        if (res.data) renderSkattefunnResult(res.data.result);
+        setStatus(st, res.saved ? 'SkatteFUNN-beregningen er lagret.' : 'Beregning oppdatert.', 'ok');
+      })
+      .catch((err: unknown) =>
+        setStatus(st, err instanceof ApiError ? err.message : 'Klarte ikke å beregne SkatteFUNN.'),
+      )
+      .finally(() => {
+        btn.disabled = false;
+      });
+  });
+
+  el('#konsernbidrag-form').addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const btn = el<HTMLButtonElement>('#kb-calc-btn');
+    btn.disabled = true;
+    const st = el('#kb-status');
+    setStatus(st, '');
+    const giverIncRaw = el<HTMLInputElement>('#kb-giver-income').value.trim();
+    const payload = {
+      direction: el<HTMLSelectElement>('#kb-direction').value,
+      counterparty_name: el<HTMLInputElement>('#kb-counterparty').value.trim(),
+      amount_nok: normAmt(el<HTMLInputElement>('#kb-amount').value),
+      with_tax_effect: el<HTMLInputElement>('#kb-tax-effect').checked,
+      ownership_over_90_percent: el<HTMLInputElement>('#kb-own90').checked,
+      giver_taxable_income_before: giverIncRaw ? normAmt(giverIncRaw) : null,
+    };
+    const call = mayWrite()
+      ? saveAdvancedTaxSchedule(company.id, 'konsernbidrag', selectedYear(), payload)
+      : previewAdvancedTaxSchedule(company.id, 'konsernbidrag', selectedYear(), payload);
+    void call
+      .then((res) => {
+        if (res.data) renderKonsernbidragResult(res.data.result);
+        setStatus(st, res.saved ? 'Konsernbidrag er lagret.' : 'Beregning oppdatert.', 'ok');
+      })
+      .catch((err: unknown) =>
+        setStatus(
+          st,
+          err instanceof ApiError ? err.message : 'Klarte ikke å beregne konsernbidrag.',
+        ),
+      )
+      .finally(() => {
+        btn.disabled = false;
+      });
+  });
+
+  el('#rente-form').addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const btn = el<HTMLButtonElement>('#rb-calc-btn');
+    btn.disabled = true;
+    const st = el('#rb-status');
+    setStatus(st, '');
+    const eqCo = el<HTMLInputElement>('#rb-eq-co').value.trim();
+    const eqGrp = el<HTMLInputElement>('#rb-eq-grp').value.trim();
+    const payload = {
+      is_in_group: el<HTMLInputElement>('#rb-in-group').checked,
+      net_interest_expense_nok: normAmt(el<HTMLInputElement>('#rb-net-interest').value),
+      related_party_net_interest_nok: normAmt(el<HTMLInputElement>('#rb-related-interest').value),
+      tax_ebitda_nok: normAmt(el<HTMLInputElement>('#rb-ebitda').value),
+      equity_ratio_company_percent: eqCo ? normAmt(eqCo) : null,
+      equity_ratio_group_percent: eqGrp ? normAmt(eqGrp) : null,
+    };
+    const call = mayWrite()
+      ? saveAdvancedTaxSchedule(company.id, 'rentebegrensning', selectedYear(), payload)
+      : previewAdvancedTaxSchedule(company.id, 'rentebegrensning', selectedYear(), payload);
+    void call
+      .then((res) => {
+        if (res.data) renderRenteResult(res.data.result);
+        setStatus(st, res.saved ? 'Rentebegrensning er lagret.' : 'Beregning oppdatert.', 'ok');
+      })
+      .catch((err: unknown) =>
+        setStatus(
+          st,
+          err instanceof ApiError ? err.message : 'Klarte ikke å beregne rentebegrensning.',
+        ),
+      )
+      .finally(() => {
+        btn.disabled = false;
+      });
+  });
+
+  el('#mb-form').addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    void loadMellombalanse();
+  });
+  el('#mb-pdf-btn').addEventListener('click', () => {
+    const cutoff = el<HTMLInputElement>('#mb-date').value || todayIso();
+    void downloadMellombalansePdf(company.id, cutoff)
+      .then((blob) => triggerBlobDownload(blob, `mellombalanse_${company.orgnr}_${cutoff}.pdf`))
+      .catch((err: unknown) =>
+        setStatus(
+          el('#mb-status'),
+          err instanceof ApiError ? err.message : 'Klarte ikke å laste ned mellombalanse PDF.',
+        ),
+      );
+  });
+
+  el('#rf-refresh-btn').addEventListener('click', () => void loadRf1321());
+  el('#rf-xml-btn').addEventListener('click', () => {
+    void downloadRf1321Xml(company.id, selectedYear())
+      .then((blob) => triggerBlobDownload(blob, `rf1321_${company.orgnr}_${selectedYear()}.xml`))
+      .catch((err: unknown) =>
+        setStatus(
+          el('#rf-status'),
+          err instanceof ApiError ? err.message : 'Klarte ikke å laste ned RF-1321 XML.',
+        ),
+      );
+  });
+
+  el('#dk-add-partner-btn').addEventListener('click', () => addPartnerRow());
+  el('#deltaker-form').addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const st = el('#dk-status');
+    setStatus(st, '');
+    const rows = Array.from(document.querySelectorAll<HTMLElement>('#dk-partners-list .partner-row'));
+    const partners = rows.map((row) => ({
+      name: row.querySelector<HTMLInputElement>('.dk-p-name')?.value.trim() ?? '',
+      ownership_percent: normAmt(row.querySelector<HTMLInputElement>('.dk-p-pct')?.value ?? '0'),
+      withdrawals_nok: normAmt(
+        row.querySelector<HTMLInputElement>('.dk-p-withdrawals')?.value ?? '0',
+      ),
+      shielding_basis_nok: normAmt(
+        row.querySelector<HTMLInputElement>('.dk-p-shield')?.value ?? '0',
+      ),
+    }));
+    const check = validatePartnerOwnershipTotal(partners.map((p) => p.ownership_percent));
+    if (!check.valid) {
+      setStatus(st, `Eierandelene må summere til 100,00 % (er ${formatPercent(check.totalPercent)}).`);
+      return;
+    }
+    const btn = el<HTMLButtonElement>('#dk-calc-btn');
+    btn.disabled = true;
+    const payload = {
+      company_taxable_result_nok: normAmt(el<HTMLInputElement>('#dk-result').value),
+      company_net_wealth_nok: normAmt(el<HTMLInputElement>('#dk-wealth').value),
+      shielding_rate_percent: normAmt(el<HTMLInputElement>('#dk-shield-rate').value),
+      partners,
+    };
+    const call = mayWrite()
+      ? saveAdvancedTaxSchedule(company.id, 'deltakerfastsetting', selectedYear(), payload)
+      : previewAdvancedTaxSchedule(company.id, 'deltakerfastsetting', selectedYear(), payload);
+    void call
+      .then((res) => {
+        if (res.data) renderDeltakerResult(res.data.result);
+        setStatus(
+          st,
+          res.saved ? 'Deltakerfastsetting er lagret.' : 'Fordeling beregnet.',
+          'ok',
+        );
+      })
+      .catch((err: unknown) =>
+        setStatus(
+          st,
+          err instanceof ApiError ? err.message : 'Klarte ikke å beregne deltakerfastsetting.',
+        ),
+      )
+      .finally(() => {
+        btn.disabled = false;
+      });
+  });
+
+  yearInput.value = String(new Date().getFullYear());
+  el<HTMLInputElement>('#mb-date').value = todayIso();
+  addPartnerRow({ name: 'Deltaker 1', ownership_percent: '50' });
+  addPartnerRow({ name: 'Deltaker 2', ownership_percent: '50' });
+
+  yearInput.addEventListener('change', () => {
+    const parsed = Number(yearInput.value);
+    if (!Number.isInteger(parsed) || parsed < 2000 || parsed > 2100) return;
+    void reloadActiveTabForYear();
+  });
+
+  void loadSession().then(async (session) => {
+    if (session === null) {
+      redirectToLogin();
+      return;
+    }
+    try {
+      allCompanies = await loadCompanies();
+      if (allCompanies.length === 0) {
+        window.location.href = '/';
+        return;
+      }
+      const chosen = currentCompany(allCompanies);
+      if (chosen === undefined) return;
+      company = chosen;
+      el('#orgnr').textContent = `Org.nr. ${orgnummer(company.orgnr)}`;
+      populateCompanyOptions();
+      await refreshGroups();
+      show(el('#konsern-shell'), true);
+    } catch (err: unknown) {
+      setStatus(
+        pageStatus,
+        err instanceof ApiError ? err.message : 'Klarte ikke å laste konsern- og skattesiden.',
+      );
+    } finally {
+      el('#loading').hidden = true;
+    }
+  });
+</script>

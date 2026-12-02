@@ -1,0 +1,1530 @@
+---
+import Loader from '../components/Loader.astro';
+import Mascot from '../components/Mascot.astro';
+import BaseLayout from '../layouts/BaseLayout.astro';
+import { CUSTOMS_CODE_OPTIONS, QUANTITY_UNIT_LABELS } from '../lib/skatt_ekstra';
+---
+
+<BaseLayout
+  title="Toll, forholdsmessig mva og fiskeri | Myntos"
+  description="Tolldeklarasjoner (kode 81–85), forholdsmessig mva-fradrag, mva-kompensasjon, EU OSS og VOEC, gruppering av driftsmidler samt fiskerioppgjør (11,11 %) og driftsgren-mengder."
+  width="wide"
+>
+  <div class="page-banner">
+    <div class="page-banner-copy">
+      <header class="page-head">
+        <div>
+          <p class="eyebrow"><a href="/mva/">Mva</a> · Toll, mva og fiskeri</p>
+          <h1 data-session-company></h1>
+          <p class="muted orgnr" id="orgnr"></p>
+        </div>
+        <div class="head-actions year-nav" role="group" aria-label="Regnskapsår">
+          <button type="button" class="btn btn-ghost btn-small" id="year-prev" aria-label="Året før"
+            >‹</button
+          >
+          <span class="year" id="year"></span>
+          <button
+            type="button"
+            class="btn btn-ghost btn-small"
+            id="year-next"
+            aria-label="Året etter">›</button
+          >
+        </div>
+      </header>
+      <p class="lead">
+        Før innførselsmva fra Tolletaten (kode 81–85), fordel inngående mva ved delt virksomhet,
+        hent ut kompensasjons-XML og OSS/VOEC-grunnlag, eller bokfør fiskerioppgjør med 11,11 %
+        mva og mengder per driftsgren.
+      </p>
+    </div>
+    <div class="page-banner-art">
+      <Mascot pose="mva" width={132} />
+    </div>
+  </div>
+
+  <p class="status" id="page-status" hidden></p>
+  <div class="loading-box" id="loading">
+    <Loader variant="screen" label="Henter toll- og mva-verktøy …" />
+  </div>
+
+  <div id="utvidet-rot" hidden>
+    {/* Faner for de fire hovedområdene. */}
+    <div class="tabs" role="tablist" aria-label="Funksjoner for toll, mva og fiskeri">
+      <button type="button" role="tab" class="tab" data-tab="toll" aria-selected="true">
+        Tolldeklarasjon (81–85)
+      </button>
+      <button type="button" role="tab" class="tab" data-tab="forholdsmessig" aria-selected="false">
+        Forholdsmessig mva-fradrag
+      </button>
+      <button type="button" role="tab" class="tab" data-tab="kompensasjon" aria-selected="false">
+        Mva-kompensasjon, OSS/VOEC og driftsmidler
+      </button>
+      <button type="button" role="tab" class="tab" data-tab="fiskeri" aria-selected="false">
+        Fiskerioppgjør (11,11 %) og mengder
+      </button>
+    </div>
+
+    {/* --- Fane 1: Tolldeklarasjon 81-85 --- */}
+    <section id="panel-toll" class="tab-panel" role="tabpanel">
+      <div class="split-grid" id="toll-write-cards" hidden>
+        <section class="card">
+          <h2 class="card-title">Registrer tolldeklarasjon</h2>
+          <p class="card-hint">
+            Beregn innførselsmva (25 %, 15 % eller 0 %) etter merverdiavgiftsloven § 11-1 og
+            bokfør til mva-meldingen.
+          </p>
+          <form id="toll-form" novalidate>
+            <div class="field-row">
+              <label class="field">
+                <span>Deklarasjonsnummer</span>
+                <input type="text" name="declaration_number" maxlength="64" placeholder="TOL-2026-001" />
+              </label>
+              <label class="field">
+                <span>Deklarasjonsdato</span>
+                <input type="date" name="declaration_date" id="toll-date" />
+              </label>
+            </div>
+            <div class="field-row">
+              <label class="field">
+                <span>Leverandør</span>
+                <input type="text" name="supplier_name" maxlength="255" placeholder="Utenlandsk leverandør" />
+              </label>
+              <label class="field">
+                <span>Valuta</span>
+                <input type="text" name="currency" maxlength="3" value="NOK" />
+              </label>
+            </div>
+            <div class="field-row">
+              <label class="field">
+                <span>Tollverdi (NOK)</span>
+                <input type="text" name="customs_value_nok" inputmode="decimal" placeholder="10 000,00" />
+              </label>
+              <label class="field">
+                <span>Frakt og toll (NOK)</span>
+                <input type="text" name="freight_duty_nok" inputmode="decimal" placeholder="0,00" />
+              </label>
+            </div>
+            <label class="field">
+              <span>Mva-kode</span>
+              <select name="mva_code">
+                {CUSTOMS_CODE_OPTIONS.map((opt) => (
+                  <option value={opt.code}>{opt.label}</option>
+                ))}
+              </select>
+            </label>
+            <div class="actions">
+              <button type="submit" class="btn btn-primary" id="toll-submit">
+                Registrer tolldeklarasjon
+              </button>
+            </div>
+            <p class="status" id="toll-form-status" hidden></p>
+          </form>
+        </section>
+
+        <section class="card">
+          <h2 class="card-title">Importer fra Tolletaten (XML eller CSV)</h2>
+          <p class="card-hint">
+            Last opp deklarasjonsoversikt i XML fra Altinn/Tolletaten eller CSV med semikolon eller
+            komma. Forhåndsvis først for å kontrollere kodene.
+          </p>
+          <form id="toll-import-form" novalidate>
+            <label class="field">
+              <span>Tolletaten XML- eller CSV-fil</span>
+              <input type="file" id="toll-import-file" accept=".xml,.csv,text/csv,application/xml" />
+            </label>
+            <label class="field">
+              <span>Standard mva-kode</span>
+              <select id="toll-import-code">
+                {CUSTOMS_CODE_OPTIONS.map((opt) => (
+                  <option value={opt.code}>{opt.label}</option>
+                ))}
+              </select>
+            </label>
+            <div class="actions">
+              <button type="button" class="btn btn-ghost" id="toll-import-preview">
+                Forhåndsvis fil
+              </button>
+              <button type="submit" class="btn btn-primary" id="toll-import-submit">
+                Importer deklarasjoner
+              </button>
+            </div>
+            <p class="status" id="toll-import-status" hidden></p>
+          </form>
+          <div id="toll-import-result" hidden></div>
+        </section>
+      </div>
+
+      <section class="card">
+        <h2 class="card-title">Registrerte tolldeklarasjoner</h2>
+        <p class="status" id="toll-table-status" hidden></p>
+        <div class="table-scroll">
+          <table class="data">
+            <thead>
+              <tr>
+                <th>Deklarasjon</th>
+                <th>Dato</th>
+                <th>Leverandør</th>
+                <th>Kode</th>
+                <th class="num">Tollverdi</th>
+                <th class="num">Innførselsmva</th>
+                <th>Status</th>
+                <th>Handling</th>
+              </tr>
+            </thead>
+            <tbody id="toll-rows"></tbody>
+          </table>
+        </div>
+        <div class="empty-box empty-box-compact" id="toll-empty" hidden>
+          <Mascot pose="tom" width={88} />
+          <p>Ingen tolldeklarasjoner registrert for året.</p>
+        </div>
+      </section>
+    </section>
+
+    {/* --- Fane 2: Forholdsmessig mva-fradrag --- */}
+    <section id="panel-forholdsmessig" class="tab-panel" role="tabpanel" hidden>
+      <section class="card">
+        <h2 class="card-title">Forholdsmessig fradrag (mval. § 8-2)</h2>
+        <p class="card-hint">
+          For virksomheter med delt avgiftspliktig og avgiftsunntatt omsetning. Myntos deler
+          fellesanskaffelsen i fradragsberettiget netto + mva og ikke fradragsberettiget kostnad i
+          ett balansert bilag.
+        </p>
+        <form id="prop-form" novalidate>
+          <div class="field-row">
+            <label class="field">
+              <span>Dato</span>
+              <input type="date" name="occurred_on" id="prop-date" />
+            </label>
+            <label class="field">
+              <span>Bruttobeløp (NOK)</span>
+              <input type="text" name="gross_amount" inputmode="decimal" placeholder="1 250,00" />
+            </label>
+            <label class="field">
+              <span>Mva-sats</span>
+              <select name="vat_rate_percent">
+                <option value="25">25 % (kode 1)</option>
+                <option value="15">15 % (kode 11)</option>
+                <option value="12">12 % (kode 13)</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Fradragsprosent (%)</span>
+              <input type="text" name="deductible_percent" inputmode="decimal" value="60,00" />
+            </label>
+          </div>
+          <div class="field-row">
+            <label class="field">
+              <span>Kostnadskonto</span>
+              <input type="text" name="cost_account_number" value="6300" maxlength="32" />
+            </label>
+            <label class="field">
+              <span>Motkonto</span>
+              <input type="text" name="contra_account_number" value="1920" maxlength="32" />
+            </label>
+            <label class="field">
+              <span>Tekst</span>
+              <input
+                type="text"
+                name="description"
+                maxlength="255"
+                placeholder="Felles husleie eller drift"
+              />
+            </label>
+          </div>
+          <div class="actions">
+            <button type="submit" class="btn btn-primary" id="prop-preview-btn">
+              Forhåndsvis bilag
+            </button>
+          </div>
+          <p class="status" id="prop-status" hidden></p>
+        </form>
+      </section>
+
+      <section class="card" id="prop-review-card" hidden aria-live="polite">
+        <h2 class="card-title">Kontroller før bokføring</h2>
+        <div class="summary-tiles" id="prop-summary"></div>
+        <div class="table-scroll">
+          <table class="data">
+            <thead>
+              <tr>
+                <th>Konto</th>
+                <th>Beskrivelse</th>
+                <th>Mva-kode</th>
+                <th class="num">Debet</th>
+                <th class="num">Kredit</th>
+              </tr>
+            </thead>
+            <tbody id="prop-preview-lines"></tbody>
+          </table>
+        </div>
+        <div class="actions" id="prop-book-actions" hidden>
+          <button type="button" class="btn btn-primary" id="prop-book-btn">Bokfør bilag</button>
+        </div>
+      </section>
+    </section>
+
+    {/* --- Fane 3: Mva-kompensasjon, OSS/VOEC og driftsmidler --- */}
+    <section id="panel-kompensasjon" class="tab-panel" role="tabpanel" hidden>
+      <section class="card">
+        <h2 class="card-title">Mva-kompensasjon</h2>
+        <p class="card-hint">
+          Beregner kompensasjonsberettiget inngående mva og bygger strukturert XML for
+          kompensasjonsmeldingen.
+        </p>
+        <div class="toolbar">
+          <label class="field inline-field">
+            <span>Termin</span>
+            <select id="komp-period">
+              <option value="">Hele året</option>
+              <option value="1">1. termin (jan–feb)</option>
+              <option value="2">2. termin (mar–apr)</option>
+              <option value="3">3. termin (mai–jun)</option>
+              <option value="4">4. termin (jul–aug)</option>
+              <option value="5">5. termin (sep–okt)</option>
+              <option value="6">6. termin (nov–des)</option>
+            </select>
+          </label>
+          <button type="button" class="btn btn-ghost" id="komp-refresh">Oppdater</button>
+          <button type="button" class="btn btn-primary" id="komp-xml-btn">
+            Last ned kompensasjons-XML
+          </button>
+        </div>
+        <p class="status" id="komp-status" hidden></p>
+        <div class="summary-tiles" id="komp-tiles"></div>
+        <div class="table-scroll">
+          <table class="data">
+            <thead>
+              <tr>
+                <th>Mva-kode</th>
+                <th class="num">Grunnlag</th>
+                <th class="num">Bokført mva</th>
+                <th class="num">Hele kroner</th>
+                <th class="num">Linjer</th>
+              </tr>
+            </thead>
+            <tbody id="komp-rows"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2 class="card-title">EU OSS og VOEC (B2C-salg)</h2>
+        <p class="card-hint">
+          Samler utstedte forbrukerfakturaer og kreditnotaer per kjøperland og skiller mellom norsk
+          VOEC og EU OSS.
+        </p>
+        <div class="toolbar">
+          <label class="field inline-field">
+            <span>Kvartal</span>
+            <select id="oss-quarter">
+              <option value="">Hele året</option>
+              <option value="1">1. kvartal</option>
+              <option value="2">2. kvartal</option>
+              <option value="3">3. kvartal</option>
+              <option value="4">4. kvartal</option>
+            </select>
+          </label>
+          <button type="button" class="btn btn-ghost" id="oss-refresh">Oppdater</button>
+          <button type="button" class="btn btn-primary" id="oss-csv-btn">
+            Last ned OSS/VOEC-CSV
+          </button>
+        </div>
+        <p class="status" id="oss-status" hidden></p>
+        <div class="summary-tiles" id="oss-tiles"></div>
+        <div class="table-scroll">
+          <table class="data">
+            <thead>
+              <tr>
+                <th>Ordning</th>
+                <th>Land</th>
+                <th class="num">Sats</th>
+                <th class="num">Netto NOK</th>
+                <th class="num">Mva NOK</th>
+                <th class="num">Brutto NOK</th>
+                <th class="num">Dokumenter</th>
+              </tr>
+            </thead>
+            <tbody id="oss-rows"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2 class="card-title">Driftsmidler per næring og kommune</h2>
+        <p class="card-hint">
+          Knytt driftsmidler fra <a href="/anlegg/">anleggsregisteret</a> til næringskode og
+          4-sifret kommunenummer for fordeling av saldo og formuesgrunnlag.
+        </p>
+        <form id="scope-form" class="scope-form" novalidate hidden>
+          <div class="field-row">
+            <label class="field">
+              <span>Driftsmiddel-ID</span>
+              <input type="number" name="asset_id" min="1" placeholder="F.eks. 1" />
+            </label>
+            <label class="field">
+              <span>Næringskode</span>
+              <input type="text" name="naering_code" maxlength="32" placeholder="01.410" />
+            </label>
+            <label class="field">
+              <span>Næringsnavn</span>
+              <input type="text" name="naering_name" maxlength="120" placeholder="Melkeproduksjon" />
+            </label>
+            <label class="field">
+              <span>Kommunenummer (4 sifre)</span>
+              <input type="text" name="kommune_number" maxlength="4" placeholder="0301" />
+            </label>
+            <label class="field">
+              <span>Kommunenavn</span>
+              <input type="text" name="kommune_name" maxlength="120" placeholder="Oslo" />
+            </label>
+          </div>
+          <div class="actions">
+            <button type="submit" class="btn btn-primary" id="scope-submit">Lagre tilknytning</button>
+          </div>
+          <p class="status" id="scope-status" hidden></p>
+        </form>
+        <div class="table-scroll">
+          <table class="data">
+            <thead>
+              <tr>
+                <th>Næring</th>
+                <th>Kommune</th>
+                <th>Saldogruppe</th>
+                <th class="num">Antall</th>
+                <th class="num">Kostpris</th>
+                <th class="num">Netto grunnlag</th>
+                <th class="num">Estimert utgående saldo</th>
+              </tr>
+            </thead>
+            <tbody id="scope-rows"></tbody>
+          </table>
+        </div>
+      </section>
+    </section>
+
+    {/* --- Fane 4: Fiskerioppgjør (11,11 %) og driftsgren-mengder --- */}
+    <section id="panel-fiskeri" class="tab-panel" role="tabpanel" hidden>
+      <section class="card">
+        <h2 class="card-title">Fiskerioppgjør (råfisklag og sildelaget)</h2>
+        <p class="card-hint">
+          Bokfør sluttseddel med 11,11 % utgående mva (kode 32, merverdiavgiftsloven § 5-5),
+          lagavgift, produktavgift, mannskapslott og eventuell fangstmengde i kg.
+        </p>
+        <form id="fiskeri-form" novalidate>
+          <div class="field-row">
+            <label class="field">
+              <span>Oppgjørsdato</span>
+              <input type="date" name="settlement_date" id="fiskeri-date" />
+            </label>
+            <label class="field">
+              <span>Salgslag / kjøper</span>
+              <input
+                type="text"
+                name="sales_org_name"
+                maxlength="200"
+                placeholder="Norges Råfisklag"
+              />
+            </label>
+            <label class="field">
+              <span>Sluttseddelnummer</span>
+              <input type="text" name="settlement_ref" maxlength="128" placeholder="SS-2026-001" />
+            </label>
+          </div>
+          <div class="field-row">
+            <label class="field">
+              <span>Fangstverdi eks. mva (NOK)</span>
+              <input
+                type="text"
+                name="gross_catch_ex_vat"
+                inputmode="decimal"
+                placeholder="100 000,00"
+              />
+            </label>
+            <label class="field">
+              <span>Mva-kode</span>
+              <select name="vat_code">
+                <option value="32">32: 11,11 % – Salg av fisk og marine ressurser</option>
+                <option value="0">0: 0 % – Ikke mva-registrert</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Inntektskonto</span>
+              <input type="text" name="income_account_number" value="3000" maxlength="32" />
+            </label>
+            <label class="field">
+              <span>Bankkonto</span>
+              <input type="text" name="bank_account_number" value="1920" maxlength="32" />
+            </label>
+          </div>
+          <div class="field-row">
+            <label class="field">
+              <span>Fangstmengde i kg (valgfritt)</span>
+              <input type="text" name="catch_kg" inputmode="decimal" placeholder="12 500,000" />
+            </label>
+            <label class="field">
+              <span>Art / beskrivelse</span>
+              <input type="text" name="species_label" maxlength="120" placeholder="Skrei / Torsk" />
+            </label>
+          </div>
+          <div class="deductions-block">
+            <div class="deductions-head">
+              <h3>Trekk i oppgjøret (lagavgift, produktavgift, lott)</h3>
+              <button type="button" class="btn btn-ghost btn-small" id="add-deduction">
+                Legg til trekk
+              </button>
+            </div>
+            <div id="deduction-list"></div>
+          </div>
+          <div class="actions">
+            <button type="submit" class="btn btn-primary" id="fiskeri-preview-btn">
+              Forhåndsvis oppgjør
+            </button>
+          </div>
+          <p class="status" id="fiskeri-status" hidden></p>
+        </form>
+      </section>
+
+      <section class="card" id="fiskeri-review-card" hidden aria-live="polite">
+        <h2 class="card-title">Kontroller fiskerioppgjør før bokføring</h2>
+        <div class="summary-tiles" id="fiskeri-summary"></div>
+        <div class="table-scroll">
+          <table class="data">
+            <thead>
+              <tr>
+                <th>Konto</th>
+                <th>Beskrivelse</th>
+                <th>Mva-kode</th>
+                <th class="num">Debet</th>
+                <th class="num">Kredit</th>
+              </tr>
+            </thead>
+            <tbody id="fiskeri-preview-lines"></tbody>
+          </table>
+        </div>
+        <div class="actions" id="fiskeri-book-actions" hidden>
+          <button type="button" class="btn btn-primary" id="fiskeri-book-btn">
+            Bokfør fiskerioppgjør
+          </button>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2 class="card-title">Driftsgren-mengder</h2>
+        <p class="card-hint">
+          Registrer fysiske mengder (liter, kg, stk, dyr, m3, dekar, timer) på bokførte bilag og se
+          samlet volum per driftsgren.
+        </p>
+        <form id="qty-form" novalidate hidden>
+          <div class="field-row">
+            <label class="field">
+              <span>Bilags-ID</span>
+              <input type="number" name="transaction_pk" min="1" placeholder="ID på bokført bilag" />
+            </label>
+            <label class="field">
+              <span>Mengde</span>
+              <input type="text" name="quantity" inputmode="decimal" placeholder="1 250,000" />
+            </label>
+            <label class="field">
+              <span>Enhet</span>
+              <select name="unit">
+                {Object.entries(QUANTITY_UNIT_LABELS).map(([val, lbl]) => (
+                  <option value={val}>{lbl}</option>
+                ))}
+              </select>
+            </label>
+            <label class="field">
+              <span>Vare / beskrivelse</span>
+              <input type="text" name="item_label" maxlength="120" placeholder="Melk / Torsk / Korn" />
+            </label>
+            <label class="field">
+              <span>Dimensjonsverdi-ID (valgfritt)</span>
+              <input type="number" name="dimension_value_id" min="1" placeholder="Driftsgren-ID" />
+            </label>
+          </div>
+          <div class="actions">
+            <button type="submit" class="btn btn-primary" id="qty-submit">Registrer mengde</button>
+          </div>
+          <p class="status" id="qty-status" hidden></p>
+        </form>
+
+        <h3 class="sub-title">Sammendrag per driftsgren og enhet</h3>
+        <div class="table-scroll">
+          <table class="data">
+            <thead>
+              <tr>
+                <th>Driftsgren</th>
+                <th>Vare / beskrivelse</th>
+                <th>Enhet</th>
+                <th class="num">Sum mengde</th>
+                <th class="num">Registreringer</th>
+              </tr>
+            </thead>
+            <tbody id="qty-summary-rows"></tbody>
+          </table>
+        </div>
+
+        <h3 class="sub-title">Registrerte mengder</h3>
+        <div class="table-scroll">
+          <table class="data">
+            <thead>
+              <tr>
+                <th>Dato</th>
+                <th>Bilag</th>
+                <th>Driftsgren</th>
+                <th>Vare / beskrivelse</th>
+                <th class="num">Mengde</th>
+                <th>Enhet</th>
+              </tr>
+            </thead>
+            <tbody id="qty-rows"></tbody>
+          </table>
+        </div>
+      </section>
+    </section>
+  </div>
+</BaseLayout>
+
+<style>
+  .page-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-bottom: 0.75rem;
+  }
+  .page-head h1 {
+    margin: 0;
+    font-size: clamp(1.6rem, 1.2rem + 1.6vw, 2.2rem);
+  }
+  .orgnr {
+    margin: 0.2rem 0 0;
+  }
+  .eyebrow {
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: var(--muted);
+    margin: 0 0 0.4rem;
+  }
+  .year-nav {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .year {
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    min-width: 3.5rem;
+    text-align: center;
+  }
+  .tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin: 1.25rem 0;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 0.5rem;
+  }
+  .tab {
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--fg);
+    border-radius: var(--radius-small);
+    padding: 0.55rem 0.95rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .tab[aria-selected='true'] {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-fg);
+  }
+  .split-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr));
+    gap: 1.25rem;
+    align-items: stretch;
+    margin-bottom: 1.25rem;
+  }
+  .split-grid > .card {
+    margin-top: 0;
+  }
+  .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 0.75rem;
+    margin-bottom: 1rem;
+  }
+  .inline-field {
+    min-width: 12rem;
+    margin: 0;
+  }
+  .sub-title {
+    margin: 1.4rem 0 0.6rem;
+    font-size: 1rem;
+  }
+  .deductions-block {
+    margin: 1rem 0;
+    padding: 0.85rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+  }
+  .deductions-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    margin-bottom: 0.65rem;
+  }
+  .deductions-head h3 {
+    margin: 0;
+    font-size: 0.95rem;
+  }
+  .summary-tiles {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+    gap: 0.75rem;
+    margin: 0.9rem 0 1.1rem;
+  }
+  #utvidet-rot :global(.tile) {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    padding: 0.75rem 0.9rem;
+  }
+  #utvidet-rot :global(.tile-label) {
+    font-size: 0.78rem;
+    color: var(--muted);
+    margin: 0 0 0.25rem;
+  }
+  #utvidet-rot :global(.tile-value) {
+    font-size: 1.15rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    margin: 0;
+  }
+  #utvidet-rot :global(.badge) {
+    display: inline-block;
+    padding: 0.15rem 0.5rem;
+    border-radius: 999px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+  }
+  #utvidet-rot :global(.badge-ok) {
+    background: var(--accent-soft);
+    border-color: var(--accent-line);
+    color: var(--accent);
+  }
+  #utvidet-rot :global(.deduction-row) {
+    display: grid;
+    grid-template-columns: 10rem 1fr 8rem 7rem auto;
+    gap: 0.5rem;
+    align-items: center;
+    margin-bottom: 0.5rem;
+  }
+  @media (width < 46rem) {
+    #utvidet-rot :global(.deduction-row) {
+      grid-template-columns: 1fr;
+    }
+  }
+</style>
+
+<script>
+  import { ApiError, type Company } from '../lib/api';
+  import { normaliseAmount } from '../lib/amount';
+  import {
+    bookCustomsDeclaration,
+    bookFishingSettlement,
+    bookProportionalVat,
+    createCustomsDeclaration,
+    createLineQuantity,
+    downloadMvaCompensationXml,
+    downloadOssVoecCsv,
+    getAssetScopeSummary,
+    getLineQuantitiesSummary,
+    getMvaCompensation,
+    getOssVoecSummary,
+    importCustomsFile,
+    listCustomsDeclarations,
+    listLineQuantities,
+    previewFishingSettlement,
+    previewProportionalVat,
+    putAssetScopeTag,
+    type CustomsMvaCode,
+    type FishingDeductionInput,
+    type FishingDeductionKind,
+    type FishingSettlementPayload,
+    type PreviewLine,
+    type ProportionalVatPayload,
+    type QuantityUnit,
+  } from '../lib/api_skatt_ekstra';
+  import { currentCompany, loadCompanies } from '../lib/company';
+  import { el, setStatus, show } from '../lib/dom';
+  import { isoDate, kroner, orgnummer, todayIso } from '../lib/format';
+  import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
+  import {
+    FISHING_DEDUCTION_LABELS,
+    customsStatusLabel,
+    schemeLabel,
+    validateDeductiblePercent,
+    validateKommuneNumber,
+  } from '../lib/skatt_ekstra';
+
+  const pageStatus = el<HTMLParagraphElement>('#page-status');
+  const loadingBox = el('#loading');
+  const root = el('#utvidet-rot');
+
+  let company: Company;
+  let year = new Date().getFullYear();
+  let lastPropPayload: ProportionalVatPayload | null = null;
+  let lastFishingPayload: FishingSettlementPayload | null = null;
+
+  const mayWrite = (): boolean => canInCompany(company, 'ledger:write');
+
+  function makeTile(label: string, value: string): HTMLElement {
+    const box = document.createElement('div');
+    box.className = 'tile';
+    const lbl = document.createElement('p');
+    lbl.className = 'tile-label';
+    lbl.textContent = label;
+    const val = document.createElement('p');
+    val.className = 'tile-value';
+    val.textContent = value;
+    box.append(lbl, val);
+    return box;
+  }
+
+  function renderPreviewLines(tbody: HTMLTableSectionElement, lines: PreviewLine[]): void {
+    tbody.replaceChildren(
+      ...lines.map((ln) => {
+        const tr = document.createElement('tr');
+        const cells = [
+          `${ln.account_number} ${ln.account_name}`,
+          ln.description,
+          ln.tax_code ?? '–',
+          kroner(ln.debit),
+          kroner(ln.credit),
+        ];
+        cells.forEach((txt, idx) => {
+          const td = document.createElement('td');
+          if (idx >= 3) td.className = 'num';
+          td.textContent = txt;
+          tr.append(td);
+        });
+        return tr;
+      }),
+    );
+  }
+
+  function triggerDownload(blob: Blob, filename: string): void {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function errorMessage(error: unknown, fallback: string): string {
+    return error instanceof ApiError ? error.message : fallback;
+  }
+
+  // --- Fanebytte ---
+  const tabs = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+  const panels: Record<string, HTMLElement> = {
+    toll: el('#panel-toll'),
+    forholdsmessig: el('#panel-forholdsmessig'),
+    kompensasjon: el('#panel-kompensasjon'),
+    fiskeri: el('#panel-fiskeri'),
+  };
+
+  function selectTab(name: string): void {
+    for (const tab of tabs) {
+      tab.setAttribute('aria-selected', tab.dataset.tab === name ? 'true' : 'false');
+    }
+    for (const [key, panel] of Object.entries(panels)) {
+      show(panel, key === name);
+    }
+  }
+
+  for (const tab of tabs) {
+    tab.addEventListener('click', () => {
+      if (tab.dataset.tab) selectTab(tab.dataset.tab);
+    });
+  }
+
+  // --- Fane 1: Tolldeklarasjoner ---
+  async function loadCustoms(): Promise<void> {
+    const tbody = el<HTMLTableSectionElement>('#toll-rows');
+    const empty = el('#toll-empty');
+    const tableStatus = el('#toll-table-status');
+    setStatus(tableStatus, '');
+    try {
+      const items = await listCustomsDeclarations(company.id, { year });
+      show(empty, items.length === 0);
+      tbody.replaceChildren(
+        ...items.map((item) => {
+          const tr = document.createElement('tr');
+          const cols = [
+            item.declaration_number,
+            isoDate(item.declaration_date),
+            item.supplier_name,
+            item.mva_code,
+            kroner(item.customs_value_nok),
+            kroner(item.vat_amount_nok),
+          ];
+          cols.forEach((txt, idx) => {
+            const td = document.createElement('td');
+            if (idx === 4 || idx === 5) td.className = 'num';
+            td.textContent = txt;
+            tr.append(td);
+          });
+          const statusTd = document.createElement('td');
+          const badge = document.createElement('span');
+          badge.className = item.status === 'bokfort' ? 'badge badge-ok' : 'badge';
+          badge.textContent = customsStatusLabel(item.status);
+          statusTd.append(badge);
+          tr.append(statusTd);
+
+          const actionTd = document.createElement('td');
+          if (item.status === 'registrert' && mayWrite()) {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'btn btn-ghost btn-small';
+            btn.textContent = 'Bokfør innførselsmva';
+            btn.addEventListener('click', async () => {
+              btn.disabled = true;
+              btn.textContent = 'Bokfører …';
+              try {
+                const res = await bookCustomsDeclaration(company.id, item.id);
+                setStatus(
+                  tableStatus,
+                  `Deklarasjon ${item.declaration_number} bokført som bilag ${res.voucher_no}.`,
+                  'ok',
+                );
+                await loadCustoms();
+              } catch (err) {
+                setStatus(tableStatus, errorMessage(err, 'Kunne ikke bokføre tolldeklarasjonen.'));
+                btn.disabled = false;
+                btn.textContent = 'Bokfør innførselsmva';
+              }
+            });
+            actionTd.append(btn);
+          } else {
+            actionTd.textContent = item.transaction_pk ? `Bilag #${item.transaction_pk}` : '–';
+          }
+          tr.append(actionTd);
+          return tr;
+        }),
+      );
+    } catch (err) {
+      setStatus(tableStatus, errorMessage(err, 'Kunne ikke hente tolldeklarasjoner.'));
+    }
+  }
+
+  el<HTMLFormElement>('#toll-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget as HTMLFormElement;
+    const statusNode = el('#toll-form-status');
+    const submitBtn = el<HTMLButtonElement>('#toll-submit');
+    setStatus(statusNode, '');
+    const fd = new FormData(form);
+    const val = normaliseAmount(String(fd.get('customs_value_nok') ?? ''));
+    const freight = normaliseAmount(String(fd.get('freight_duty_nok') ?? '0'));
+    if (val === null || val === '0') {
+      setStatus(statusNode, 'Oppgi en gyldig tollverdi i NOK.');
+      return;
+    }
+    if (freight === null) {
+      setStatus(statusNode, 'Frakt og toll må være et gyldig beløp.');
+      return;
+    }
+    submitBtn.disabled = true;
+    try {
+      const created = await createCustomsDeclaration(company.id, {
+        declaration_number: String(fd.get('declaration_number') ?? '').trim(),
+        declaration_date: String(fd.get('declaration_date') ?? ''),
+        supplier_name: String(fd.get('supplier_name') ?? '').trim(),
+        currency: String(fd.get('currency') ?? 'NOK').trim().toUpperCase(),
+        customs_value_nok: val,
+        mva_code: String(fd.get('mva_code') ?? '81') as CustomsMvaCode,
+        freight_duty_nok: freight,
+      });
+      setStatus(
+        statusNode,
+        `Tolldeklarasjon ${created.declaration_number} registrert (mva ${kroner(created.vat_amount_nok)}).`,
+        'ok',
+      );
+      form.reset();
+      el<HTMLInputElement>('#toll-date').value = todayIso();
+      await loadCustoms();
+    } catch (err) {
+      setStatus(statusNode, errorMessage(err, 'Kunne ikke registrere tolldeklarasjonen.'));
+    } finally {
+      submitBtn.disabled = false;
+    }
+  });
+
+  async function runCustomsImport(dryRun: boolean): Promise<void> {
+    const fileInput = el<HTMLInputElement>('#toll-import-file');
+    const statusNode = el('#toll-import-status');
+    const resultBox = el('#toll-import-result');
+    const btnPreview = el<HTMLButtonElement>('#toll-import-preview');
+    const btnImport = el<HTMLButtonElement>('#toll-import-submit');
+    setStatus(statusNode, '');
+    const file = fileInput.files?.[0];
+    if (!file) {
+      setStatus(statusNode, 'Velg en XML- eller CSV-fil først.');
+      return;
+    }
+    btnPreview.disabled = true;
+    btnImport.disabled = true;
+    try {
+      const code = el<HTMLSelectElement>('#toll-import-code').value as CustomsMvaCode;
+      const res = await importCustomsFile(company.id, file, { defaultMvaCode: code, dryRun });
+      const msg = dryRun
+        ? `Forhåndsvisning (${res.source_format.toUpperCase()}): ${res.total_rows} rader, ${res.skipped_count} duplikater, ${res.error_count} feil.`
+        : `Importerte ${res.imported_count} tolldeklarasjoner (${res.skipped_count} hoppet over, ${res.error_count} feil).`;
+      setStatus(statusNode, msg, res.error_count === 0 ? 'ok' : 'error');
+      const list = document.createElement('ul');
+      for (const r of res.rows.slice(0, 20)) {
+        const li = document.createElement('li');
+        li.textContent = `Rad ${r.row_number}: ${r.declaration_number || '(mangler nr)'} – ${r.message}`;
+        list.append(li);
+      }
+      resultBox.replaceChildren(list);
+      show(resultBox, res.rows.length > 0);
+      if (!dryRun && res.imported_count > 0) await loadCustoms();
+    } catch (err) {
+      setStatus(statusNode, errorMessage(err, 'Kunne ikke lese Tolletaten-filen.'));
+    } finally {
+      btnPreview.disabled = false;
+      btnImport.disabled = false;
+    }
+  }
+
+  el('#toll-import-preview').addEventListener('click', () => void runCustomsImport(true));
+  el<HTMLFormElement>('#toll-import-form').addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    void runCustomsImport(false);
+  });
+
+  // --- Fane 2: Forholdsmessig mva-fradrag ---
+  el<HTMLFormElement>('#prop-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget as HTMLFormElement;
+    const statusNode = el('#prop-status');
+    const previewBtn = el<HTMLButtonElement>('#prop-preview-btn');
+    setStatus(statusNode, '');
+    const fd = new FormData(form);
+    const gross = normaliseAmount(String(fd.get('gross_amount') ?? ''));
+    const pctRaw = String(fd.get('deductible_percent') ?? '');
+    const pctErr = validateDeductiblePercent(pctRaw);
+    if (gross === null || gross === '0') {
+      setStatus(statusNode, 'Oppgi et gyldig bruttobeløp i NOK.');
+      return;
+    }
+    if (pctErr !== null) {
+      setStatus(statusNode, pctErr);
+      return;
+    }
+    const payload: ProportionalVatPayload = {
+      occurred_on: String(fd.get('occurred_on') ?? todayIso()),
+      gross_amount: gross,
+      vat_rate_percent: String(fd.get('vat_rate_percent') ?? '25'),
+      deductible_percent: pctRaw.trim().replace(',', '.'),
+      cost_account_number: String(fd.get('cost_account_number') ?? '6300').trim(),
+      contra_account_number: String(fd.get('contra_account_number') ?? '1920').trim(),
+      description: String(fd.get('description') ?? '').trim() || 'Forholdsmessig mva-fradrag',
+    };
+    previewBtn.disabled = true;
+    try {
+      const preview = await previewProportionalVat(company.id, payload);
+      lastPropPayload = payload;
+      el('#prop-summary').replaceChildren(
+        makeTile('Fradragsberettiget netto', kroner(preview.deductible_net)),
+        makeTile(`Fradragsberettiget mva (kode ${preview.input_tax_code})`, kroner(preview.deductible_vat)),
+        makeTile('Ikke fradragsberettiget kostnad', kroner(preview.non_deductible_gross)),
+        makeTile('Brutto totalt', kroner(preview.gross_amount)),
+      );
+      renderPreviewLines(el<HTMLTableSectionElement>('#prop-preview-lines'), preview.lines);
+      show(el('#prop-review-card'), true);
+      show(el('#prop-book-actions'), mayWrite());
+    } catch (err) {
+      setStatus(statusNode, errorMessage(err, 'Kunne ikke beregne forholdsmessig mva.'));
+    } finally {
+      previewBtn.disabled = false;
+    }
+  });
+
+  el<HTMLButtonElement>('#prop-book-btn').addEventListener('click', async () => {
+    if (lastPropPayload === null) return;
+    const btn = el<HTMLButtonElement>('#prop-book-btn');
+    const statusNode = el('#prop-status');
+    btn.disabled = true;
+    try {
+      const booked = await bookProportionalVat(company.id, lastPropPayload);
+      setStatus(statusNode, `Bokført som bilag ${booked.voucher_no}.`, 'ok');
+      lastPropPayload = null;
+      show(el('#prop-review-card'), false);
+    } catch (err) {
+      setStatus(statusNode, errorMessage(err, 'Kunne ikke bokføre bilaget.'));
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  // --- Fane 3: Mva-kompensasjon, OSS/VOEC og driftsmidler ---
+  async function loadKompensasjon(): Promise<void> {
+    const statusNode = el('#komp-status');
+    setStatus(statusNode, '');
+    const rawPeriod = el<HTMLSelectElement>('#komp-period').value;
+    const period = rawPeriod ? Number(rawPeriod) : null;
+    try {
+      const data = await getMvaCompensation(company.id, year, period);
+      el('#komp-tiles').replaceChildren(
+        makeTile('Grunnlag totalt', kroner(data.total_basis_nok)),
+        makeTile('Kompensasjonsberettiget mva', kroner(data.total_eligible_vat_nok)),
+        makeTile('Kompensasjonsbeløp (hele kr)', kroner(data.kompensasjonsbelop_kr)),
+        makeTile(
+          'Minstegrense (20 000 kr)',
+          data.over_minimum_threshold ? 'Over minstegrense' : 'Under minstegrense',
+        ),
+      );
+      el<HTMLTableSectionElement>('#komp-rows').replaceChildren(
+        ...data.lines.map((ln) => {
+          const tr = document.createElement('tr');
+          [
+            ln.mva_kode,
+            kroner(ln.basis_nok),
+            kroner(ln.vat_amount_nok),
+            kroner(ln.rounded_vat_kr),
+            String(ln.line_count),
+          ].forEach((txt, idx) => {
+            const td = document.createElement('td');
+            if (idx > 0) td.className = 'num';
+            td.textContent = txt;
+            tr.append(td);
+          });
+          return tr;
+        }),
+      );
+    } catch (err) {
+      setStatus(statusNode, errorMessage(err, 'Kunne ikke hente mva-kompensasjon.'));
+    }
+  }
+
+  async function loadOssVoec(): Promise<void> {
+    const statusNode = el('#oss-status');
+    setStatus(statusNode, '');
+    const rawQ = el<HTMLSelectElement>('#oss-quarter').value;
+    const quarter = rawQ ? Number(rawQ) : null;
+    try {
+      const data = await getOssVoecSummary(company.id, year, quarter);
+      el('#oss-tiles').replaceChildren(
+        makeTile('VOEC netto (NO)', kroner(data.total_voec_net_nok)),
+        makeTile('VOEC mva (NO)', kroner(data.total_voec_vat_nok)),
+        makeTile('EU OSS netto', kroner(data.total_eu_oss_net_nok)),
+        makeTile('EU OSS mva', kroner(data.total_eu_oss_vat_nok)),
+      );
+      el<HTMLTableSectionElement>('#oss-rows').replaceChildren(
+        ...data.rows.map((r) => {
+          const tr = document.createElement('tr');
+          [
+            schemeLabel(r.scheme),
+            r.country_code,
+            `${r.vat_rate_percent} %`,
+            kroner(r.net_nok),
+            kroner(r.vat_nok),
+            kroner(r.gross_nok),
+            `${r.invoice_count} fakt. / ${r.credit_note_count} kred.`,
+          ].forEach((txt, idx) => {
+            const td = document.createElement('td');
+            if (idx >= 2) td.className = 'num';
+            td.textContent = txt;
+            tr.append(td);
+          });
+          return tr;
+        }),
+      );
+    } catch (err) {
+      setStatus(statusNode, errorMessage(err, 'Kunne ikke hente OSS/VOEC-oversikt.'));
+    }
+  }
+
+  async function loadAssetScopeSummary(): Promise<void> {
+    const tbody = el<HTMLTableSectionElement>('#scope-rows');
+    try {
+      const data = await getAssetScopeSummary(company.id, year);
+      tbody.replaceChildren(
+        ...data.buckets.map((b) => {
+          const tr = document.createElement('tr');
+          const naering = b.naering_code
+            ? `${b.naering_code} ${b.naering_name ?? ''}`.trim()
+            : 'Ikke gruppert';
+          const kommune = b.kommune_number
+            ? `${b.kommune_number} ${b.kommune_name ?? ''}`.trim()
+            : 'Ikke angitt';
+          [
+            naering,
+            kommune,
+            b.saldogruppe.toUpperCase(),
+            String(b.asset_count),
+            kroner(b.total_cost),
+            kroner(b.net_cost_basis),
+            kroner(b.estimated_tax_closing),
+          ].forEach((txt, idx) => {
+            const td = document.createElement('td');
+            if (idx >= 3) td.className = 'num';
+            td.textContent = txt;
+            tr.append(td);
+          });
+          return tr;
+        }),
+      );
+    } catch (err) {
+      setStatus(el('#scope-status'), errorMessage(err, 'Kunne ikke hente driftsmiddelgruppering.'));
+    }
+  }
+
+  el('#komp-refresh').addEventListener('click', () => void loadKompensasjon());
+  el('#komp-xml-btn').addEventListener('click', async () => {
+    const rawPeriod = el<HTMLSelectElement>('#komp-period').value;
+    const period = rawPeriod ? Number(rawPeriod) : null;
+    try {
+      const blob = await downloadMvaCompensationXml(company.id, year, period);
+      triggerDownload(blob, `mva-kompensasjon-${company.orgnr}-${year}.xml`);
+    } catch (err) {
+      setStatus(el('#komp-status'), errorMessage(err, 'Kunne ikke laste ned XML.'));
+    }
+  });
+
+  el('#oss-refresh').addEventListener('click', () => void loadOssVoec());
+  el('#oss-csv-btn').addEventListener('click', async () => {
+    const rawQ = el<HTMLSelectElement>('#oss-quarter').value;
+    const quarter = rawQ ? Number(rawQ) : null;
+    try {
+      const blob = await downloadOssVoecCsv(company.id, year, quarter);
+      triggerDownload(blob, `oss-voec-${company.orgnr}-${year}.csv`);
+    } catch (err) {
+      setStatus(el('#oss-status'), errorMessage(err, 'Kunne ikke laste ned CSV.'));
+    }
+  });
+
+  el<HTMLFormElement>('#scope-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget as HTMLFormElement;
+    const statusNode = el('#scope-status');
+    const submitBtn = el<HTMLButtonElement>('#scope-submit');
+    setStatus(statusNode, '');
+    const fd = new FormData(form);
+    const assetId = Number(fd.get('asset_id'));
+    const kommuneNumber = String(fd.get('kommune_number') ?? '').trim();
+    if (!Number.isInteger(assetId) || assetId < 1) {
+      setStatus(statusNode, 'Oppgi en gyldig driftsmiddel-ID.');
+      return;
+    }
+    const kErr = validateKommuneNumber(kommuneNumber);
+    if (kErr !== null) {
+      setStatus(statusNode, kErr);
+      return;
+    }
+    submitBtn.disabled = true;
+    try {
+      await putAssetScopeTag(company.id, assetId, {
+        naering_code: String(fd.get('naering_code') ?? '').trim() || null,
+        naering_name: String(fd.get('naering_name') ?? '').trim() || null,
+        kommune_number: kommuneNumber || null,
+        kommune_name: String(fd.get('kommune_name') ?? '').trim() || null,
+      });
+      setStatus(statusNode, `Lagret næring- og kommunetilknytning på driftsmiddel #${assetId}.`, 'ok');
+      await loadAssetScopeSummary();
+    } catch (err) {
+      setStatus(statusNode, errorMessage(err, 'Kunne ikke lagre tilknytning.'));
+    } finally {
+      submitBtn.disabled = false;
+    }
+  });
+
+  // --- Fane 4: Fiskerioppgjør og driftsgren-mengder ---
+  const deductionList = el('#deduction-list');
+
+  function addDeductionRow(kind: FishingDeductionKind = 'lagavgift'): void {
+    const row = document.createElement('div');
+    row.className = 'deduction-row';
+
+    const select = document.createElement('select');
+    select.dataset.role = 'kind';
+    for (const [val, label] of Object.entries(FISHING_DEDUCTION_LABELS)) {
+      const opt = document.createElement('option');
+      opt.value = val;
+      opt.textContent = label;
+      if (val === kind) opt.selected = true;
+      select.append(opt);
+    }
+
+    const labelInput = document.createElement('input');
+    labelInput.type = 'text';
+    labelInput.dataset.role = 'label';
+    labelInput.placeholder = 'Beskrivelse av trekk';
+    labelInput.value = FISHING_DEDUCTION_LABELS[kind];
+
+    const amountInput = document.createElement('input');
+    amountInput.type = 'text';
+    amountInput.dataset.role = 'amount';
+    amountInput.inputMode = 'decimal';
+    amountInput.placeholder = '0,00';
+
+    const acctInput = document.createElement('input');
+    acctInput.type = 'text';
+    acctInput.dataset.role = 'account';
+    acctInput.placeholder = kind === 'lott' ? '5000' : '7790';
+
+    const removeBtn = document.createElement('button');
+    removeBtn.type = 'button';
+    removeBtn.className = 'btn btn-ghost btn-small';
+    removeBtn.textContent = 'Fjern';
+    removeBtn.addEventListener('click', () => row.remove());
+
+    row.append(select, labelInput, amountInput, acctInput, removeBtn);
+    deductionList.append(row);
+  }
+
+  el('#add-deduction').addEventListener('click', () => addDeductionRow('lott'));
+
+  function collectDeductions(): { items: FishingDeductionInput[]; error: string | null } {
+    const items: FishingDeductionInput[] = [];
+    for (const row of deductionList.querySelectorAll<HTMLElement>('.deduction-row')) {
+      const kind = (row.querySelector<HTMLSelectElement>('[data-role="kind"]')?.value ??
+        'lagavgift') as FishingDeductionKind;
+      const label = row.querySelector<HTMLInputElement>('[data-role="label"]')?.value.trim() ?? '';
+      const rawAmt = row.querySelector<HTMLInputElement>('[data-role="amount"]')?.value ?? '';
+      const account =
+        row.querySelector<HTMLInputElement>('[data-role="account"]')?.value.trim() || null;
+      if (!rawAmt.trim()) continue;
+      const amt = normaliseAmount(rawAmt);
+      if (amt === null || amt === '0') {
+        return { items: [], error: `Ugyldig beløp på trekk «${label || kind}».` };
+      }
+      items.push({ kind, label: label || FISHING_DEDUCTION_LABELS[kind], amount: amt, account_number: account });
+    }
+    return { items, error: null };
+  }
+
+  el<HTMLFormElement>('#fiskeri-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget as HTMLFormElement;
+    const statusNode = el('#fiskeri-status');
+    const previewBtn = el<HTMLButtonElement>('#fiskeri-preview-btn');
+    setStatus(statusNode, '');
+    const fd = new FormData(form);
+    const grossCatch = normaliseAmount(String(fd.get('gross_catch_ex_vat') ?? ''));
+    if (grossCatch === null || grossCatch === '0') {
+      setStatus(statusNode, 'Oppgi en gyldig fangstverdi eks. mva i NOK.');
+      return;
+    }
+    const rawKg = String(fd.get('catch_kg') ?? '').trim();
+    const catchKg = rawKg ? normaliseAmount(rawKg, 3) : null;
+    if (rawKg && (catchKg === null || catchKg === '0')) {
+      setStatus(statusNode, 'Fangstmengde i kg må være et gyldig tall med maks tre desimaler.');
+      return;
+    }
+    const { items: deductions, error: dedErr } = collectDeductions();
+    if (dedErr !== null) {
+      setStatus(statusNode, dedErr);
+      return;
+    }
+    const payload: FishingSettlementPayload = {
+      settlement_date: String(fd.get('settlement_date') ?? todayIso()),
+      sales_org_name: String(fd.get('sales_org_name') ?? '').trim(),
+      settlement_ref: String(fd.get('settlement_ref') ?? '').trim() || null,
+      gross_catch_ex_vat: grossCatch,
+      vat_code: String(fd.get('vat_code') ?? '32'),
+      income_account_number: String(fd.get('income_account_number') ?? '3000').trim(),
+      bank_account_number: String(fd.get('bank_account_number') ?? '1920').trim(),
+      deductions,
+      catch_kg: catchKg,
+      species_label: String(fd.get('species_label') ?? '').trim() || null,
+    };
+    previewBtn.disabled = true;
+    try {
+      const preview = await previewFishingSettlement(company.id, payload);
+      lastFishingPayload = payload;
+      el('#fiskeri-summary').replaceChildren(
+        makeTile('Fangst eks. mva', kroner(preview.gross_catch_ex_vat)),
+        makeTile(`Utgående mva (kode ${preview.vat_code})`, kroner(preview.vat_amount)),
+        makeTile('Sum trekk', kroner(preview.total_deductions)),
+        makeTile('Netto til bank', kroner(preview.net_payout)),
+      );
+      renderPreviewLines(el<HTMLTableSectionElement>('#fiskeri-preview-lines'), preview.lines);
+      show(el('#fiskeri-review-card'), true);
+      show(el('#fiskeri-book-actions'), mayWrite());
+    } catch (err) {
+      setStatus(statusNode, errorMessage(err, 'Kunne ikke forhåndsvise fiskerioppgjøret.'));
+    } finally {
+      previewBtn.disabled = false;
+    }
+  });
+
+  el<HTMLButtonElement>('#fiskeri-book-btn').addEventListener('click', async () => {
+    if (lastFishingPayload === null) return;
+    const btn = el<HTMLButtonElement>('#fiskeri-book-btn');
+    const statusNode = el('#fiskeri-status');
+    btn.disabled = true;
+    try {
+      const booked = await bookFishingSettlement(company.id, lastFishingPayload);
+      setStatus(statusNode, `Fiskerioppgjør bokført som bilag ${booked.voucher_no}.`, 'ok');
+      lastFishingPayload = null;
+      show(el('#fiskeri-review-card'), false);
+      await loadQuantities();
+    } catch (err) {
+      setStatus(statusNode, errorMessage(err, 'Kunne ikke bokføre fiskerioppgjøret.'));
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  async function loadQuantities(): Promise<void> {
+    try {
+      const [summary, items] = await Promise.all([
+        getLineQuantitiesSummary(company.id, year),
+        listLineQuantities(company.id, { year }),
+      ]);
+      el<HTMLTableSectionElement>('#qty-summary-rows').replaceChildren(
+        ...summary.rows.map((r) => {
+          const tr = document.createElement('tr');
+          const dim = r.dimension_value_code
+            ? `${r.dimension_value_code} ${r.dimension_value_label ?? ''}`.trim()
+            : 'Uten driftsgren';
+          [dim, r.item_label, r.unit, r.total_quantity, String(r.entry_count)].forEach((txt, idx) => {
+            const td = document.createElement('td');
+            if (idx >= 3) td.className = 'num';
+            td.textContent = txt;
+            tr.append(td);
+          });
+          return tr;
+        }),
+      );
+      el<HTMLTableSectionElement>('#qty-rows').replaceChildren(
+        ...items.map((item) => {
+          const tr = document.createElement('tr');
+          const dim = item.dimension_value_code
+            ? `${item.dimension_value_code} ${item.dimension_value_label ?? ''}`.trim()
+            : '–';
+          [
+            isoDate(item.transaction_date),
+            item.voucher_no,
+            dim,
+            item.item_label,
+            item.quantity,
+            item.unit,
+          ].forEach((txt, idx) => {
+            const td = document.createElement('td');
+            if (idx === 4) td.className = 'num';
+            td.textContent = txt;
+            tr.append(td);
+          });
+          return tr;
+        }),
+      );
+    } catch (err) {
+      setStatus(el('#qty-status'), errorMessage(err, 'Kunne ikke hente mengderegistreringer.'));
+    }
+  }
+
+  el<HTMLFormElement>('#qty-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget as HTMLFormElement;
+    const statusNode = el('#qty-status');
+    const submitBtn = el<HTMLButtonElement>('#qty-submit');
+    setStatus(statusNode, '');
+    const fd = new FormData(form);
+    const txPk = Number(fd.get('transaction_pk'));
+    const qty = normaliseAmount(String(fd.get('quantity') ?? ''), 3);
+    const rawDim = String(fd.get('dimension_value_id') ?? '').trim();
+    if (!Number.isInteger(txPk) || txPk < 1) {
+      setStatus(statusNode, 'Oppgi en gyldig bilags-ID.');
+      return;
+    }
+    if (qty === null || qty === '0') {
+      setStatus(statusNode, 'Oppgi en gyldig mengde ulik null.');
+      return;
+    }
+    submitBtn.disabled = true;
+    try {
+      await createLineQuantity(company.id, {
+        transaction_pk: txPk,
+        dimension_value_id: rawDim ? Number(rawDim) : null,
+        quantity: qty,
+        unit: String(fd.get('unit') ?? 'kg') as QuantityUnit,
+        item_label: String(fd.get('item_label') ?? '').trim(),
+      });
+      setStatus(statusNode, 'Mengde registrert på bilaget.', 'ok');
+      form.reset();
+      await loadQuantities();
+    } catch (err) {
+      setStatus(statusNode, errorMessage(err, 'Kunne ikke registrere mengden.'));
+    } finally {
+      submitBtn.disabled = false;
+    }
+  });
+
+  async function refreshAll(): Promise<void> {
+    el('#year').textContent = String(year);
+    const writable = mayWrite();
+    show(el('#toll-write-cards'), writable);
+    show(el('#scope-form'), writable);
+    show(el('#qty-form'), writable);
+    await Promise.all([loadCustoms(), loadKompensasjon(), loadOssVoec(), loadAssetScopeSummary(), loadQuantities()]);
+  }
+
+  el('#year-prev').addEventListener('click', () => {
+    year -= 1;
+    void refreshAll();
+  });
+  el('#year-next').addEventListener('click', () => {
+    year += 1;
+    void refreshAll();
+  });
+
+  async function init(): Promise<void> {
+    const session = await loadSession();
+    if (session === null) {
+      redirectToLogin();
+      return;
+    }
+    try {
+      const companies = await loadCompanies();
+      const found = currentCompany(companies);
+      if (found === undefined) {
+        setStatus(pageStatus, 'Du har ingen selskap å vise ennå.');
+        show(loadingBox, false);
+        return;
+      }
+      company = found;
+      el('#orgnr').textContent = `Org.nr. ${orgnummer(company.orgnr)}`;
+      const today = todayIso();
+      el<HTMLInputElement>('#toll-date').value = today;
+      el<HTMLInputElement>('#prop-date').value = today;
+      el<HTMLInputElement>('#fiskeri-date').value = today;
+      addDeductionRow('lagavgift');
+      await refreshAll();
+      show(loadingBox, false);
+      show(root, true);
+    } catch (err) {
+      show(loadingBox, false);
+      setStatus(pageStatus, errorMessage(err, 'Kunne ikke laste siden.'));
+    }
+  }
+
+  void init();
+</script>

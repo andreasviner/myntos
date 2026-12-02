@@ -1,10 +1,11 @@
 ---
+import Loader from '../components/Loader.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 ---
 
 <BaseLayout
   title="Oppgjør og Z-rapport | Myntos"
-  description="Importer betalingsoppgjør fra Vipps, Stripe og Klarna (CSV) eller bokfør kassasystemets dagsoppgjør (Z-rapport) som balanserte bilag med automatisk mva-splitt."
+  description="Importer betalingsoppgjør fra Vipps, Stripe, Klarna, Zettle, SumUp og Shopify Payments (CSV) eller bokfør kassasystemets dagsoppgjør (Z-rapport) som balanserte bilag med automatisk mva-splitt."
   width="wide"
 >
   <header class="page-head">
@@ -17,14 +18,23 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   </header>
 
   <p class="lead">
-    Les inn oppgjørsfiler fra Vipps, Stripe eller Klarna og bokfør salg, refusjoner, gebyrer og
-    utbetaling i et samlet bilag, eller registrer kassasystemets dagsoppgjør (Z-rapport) med
-    flere mva-satser, betalingsmåter og eventuell kassedifferanse. Alle bilag bokføres uforanderlig
-    i journalen <code>BILAG</code> og fanges opp av mva-meldingen.
+    Importer oppgjørsfiler fra Vipps, Stripe, Klarna, Zettle, SumUp eller Shopify, eller registrer
+    dagsoppgjør (Z-rapport).
   </p>
+  <details class="page-guide">
+    <summary>Slik bokføres oppgjør og Z-rapporter</summary>
+    <div class="page-guide-body">
+      <p>
+        Salg, refusjoner, gebyrer, flere mva-satser og eventuell kassedifferanse bokføres samlet og
+        uforanderlig i journalen <code>BILAG</code> og fanges automatisk opp i mva-meldingen.
+      </p>
+    </div>
+  </details>
 
   <p class="status" id="page-status" hidden></p>
-  <div class="empty" id="loading">Henter …</div>
+  <div class="loading-box" id="loading">
+    <Loader variant="screen" label="Henter oppgjør og Z-rapport …" />
+  </div>
 
   {/* Hovedfaner: skiller betalingsformidlere (CSV) fra daglig kassaoppgjør (Z-rapport). */}
   <div class="main-tabs" id="main-tabs" role="tablist" aria-label="Velg oppgjørstype" hidden>
@@ -36,7 +46,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       aria-selected="true"
       aria-controls="panel-betaling"
     >
-      Betalingsoppgjør (Vipps / Stripe / Klarna)
+      Betalingsoppgjør (CSV)
     </button>
     <button
       type="button"
@@ -51,7 +61,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   </div>
 
   {/* ======================================================================== */}
-  {/* FANE 1: Betalingsoppgjør (Vipps / Stripe / Klarna)                       */}
+  {/* FANE 1: Betalingsoppgjør (Vipps / Stripe / Klarna / Zettle / SumUp / Shopify) */}
   {/* ======================================================================== */}
   <section
     class="tab-panel"
@@ -63,9 +73,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     <div class="card">
       <h2 class="card-title">Importer betalingsoppgjør (CSV)</h2>
       <p class="card-hint">
-        Last opp oppgjørsrapport i CSV-format fra Vipps MobilePay, Stripe eller Klarna (NOK).
-        Gebyrer føres mva-fritt (kode 0) på konto 7770, og salget splittes automatisk etter valgt
-        mva-kode før du godkjenner og bokfører bilaget.
+        Last opp oppgjørsrapport i CSV-format fra Vipps MobilePay, Stripe, Klarna, Zettle (PayPal),
+        SumUp eller Shopify Payments (NOK). Gebyrer føres mva-fritt (kode 0) på konto 7770, og
+        salget splittes automatisk etter valgt mva-kode før du godkjenner og bokfører bilaget.
       </p>
 
       <p class="readonly-hint" id="settlement-readonly-hint" hidden>
@@ -119,8 +129,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           <label for="settlement-file" class="dropzone-label">
             <span class="dropzone-title">Slipp CSV-fil her eller velg fil fra datamaskinen</span>
             <span class="dropzone-sub" id="settlement-file-info">
-              Støtter Vipps MobilePay, Stripe og Klarna (UTF-8 eller Windows-1252, komma eller
-              semikolon, inntil 5 MB)
+              Støtter Vipps MobilePay, Stripe, Klarna, Zettle, SumUp og Shopify Payments (UTF-8
+              eller Windows-1252, komma eller semikolon, inntil 5 MB)
             </span>
           </label>
         </div>
@@ -129,10 +139,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           <label class="field">
             <span>Leverandør</span>
             <select id="settlement-provider">
-              <option value="auto" selected>Automatisk gjenkjenning (Vipps / Stripe / Klarna)</option>
+              <option value="auto" selected>
+                Automatisk gjenkjenning (Vipps / Stripe / Klarna / Zettle / SumUp / Shopify)
+              </option>
               <option value="vipps">Vipps MobilePay</option>
               <option value="stripe">Stripe</option>
               <option value="klarna">Klarna</option>
+              <option value="zettle">Zettle (PayPal)</option>
+              <option value="sumup">SumUp</option>
+              <option value="shopify">Shopify Payments</option>
             </select>
           </label>
 
@@ -636,6 +651,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     background: var(--accent-soft);
   }
 
+  .dropzone:has(.dropzone-input:focus-visible) {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-soft);
+  }
+
   .dropzone-input {
     position: absolute;
     inset: 0;
@@ -664,13 +684,24 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   .form-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 0.9rem 1rem;
+    align-items: end;
     margin-bottom: 1rem;
+  }
+
+  .form-grid .field {
+    margin-bottom: 0;
   }
 
   .field-wide {
     grid-column: 1 / -1;
+  }
+
+  @media (max-width: 44rem) {
+    .form-grid {
+      grid-template-columns: 1fr;
+    }
   }
 
   .field {
@@ -1021,7 +1052,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   .balance-banner[data-state='invalid'] .balance-pill {
     background: var(--danger);
     border-color: var(--danger);
-    color: var(--accent-fg);
+    color: var(--danger-fg);
   }
 
   .balance-note {
@@ -1033,10 +1064,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     margin-top: 0.9rem;
   }
 
+  #z-sales-rows :global(.dyn-field),
+  #z-payment-rows :global(.dyn-field) {
+    min-width: 0;
+  }
+
   @media (max-width: 780px) {
     #z-sales-rows :global(.dyn-row),
     #z-payment-rows :global(.dyn-row) {
-      grid-template-columns: 1fr;
+      grid-template-columns: minmax(0, 1fr);
     }
   }
 </style>
@@ -1044,25 +1080,27 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 <script>
   import {
     ApiError,
-    bookPaymentSettlement,
     bookZReport,
     getKontoplan,
     listFinancialYears,
-    parsePaymentSettlement,
     previewZReport,
-    type BookSettlementRequest,
     type BookedOppgjorVoucher,
     type Company,
     type LedgerAccount,
     type OppgjorVoucherLine,
-    type ProviderChoice,
-    type SettlementParsePreview,
     type ZReportPaymentLineInput,
     type ZReportPaymentMethod,
     type ZReportPreview,
     type ZReportRequest,
     type ZReportSaleLineInput,
   } from '../lib/api';
+  import {
+    bookPaymentSettlementExtended,
+    parsePaymentSettlementExtended,
+    type BookSettlementExtendedRequest,
+    type ExtendedProviderChoice,
+    type SettlementParsePreviewExtended,
+  } from '../lib/api_valuta_oppgjor';
   import { normaliseAmount } from '../lib/amount';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { clearStatus, el, setStatus, show } from '../lib/dom';
@@ -1125,7 +1163,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   let company: Company;
   let accounts: LedgerAccount[] = [];
   let selectedFile: File | null = null;
-  let lastParsedSettlement: SettlementParsePreview | null = null;
+  let lastParsedSettlement: SettlementParsePreviewExtended | null = null;
   let lastSettlementOptions: {
     incomeAccount: string | null;
     feeAccount: string;
@@ -1264,7 +1302,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     selectedFile = file;
     if (file === null) {
       settlementFileInfo.textContent =
-        'Støtter Vipps MobilePay, Stripe og Klarna (UTF-8 eller Windows-1252, komma eller semikolon, inntil 5 MB)';
+        'Støtter Vipps MobilePay, Stripe, Klarna, Zettle, SumUp og Shopify Payments (UTF-8 eller Windows-1252, komma eller semikolon, inntil 5 MB)';
     } else {
       settlementFileInfo.textContent = `Valgt fil: ${file.name} (${fileSize(file.size)})`;
     }
@@ -1278,7 +1316,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     show(btnResetSettlement, selectedFile !== null);
   }
 
-  function renderSettlementPreview(result: SettlementParsePreview): void {
+  function renderSettlementPreview(result: SettlementParsePreviewExtended): void {
     const { parsed, preview } = result;
     el('#settlement-preview-title').textContent = `Forhåndsvisning: ${preview.description}`;
     el('#settlement-preview-meta').textContent =
@@ -1354,11 +1392,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     show(el('#settlement-receipt'), false);
 
     if (selectedFile === null) {
-      setStatus(settlementStatus, 'Velg en CSV-fil fra Vipps, Stripe eller Klarna først.');
+      setStatus(
+        settlementStatus,
+        'Velg en CSV-fil fra Vipps, Stripe, Klarna, Zettle, SumUp eller Shopify Payments først.',
+      );
       return;
     }
 
-    const provider = settlementProviderSelect.value as ProviderChoice;
+    const provider = settlementProviderSelect.value as ExtendedProviderChoice;
     const taxCode = settlementTaxSelect.value || null;
     const incomeAccount = settlementIncomeSelect.value || null;
     const feeAccount = settlementFeeSelect.value || '7770';
@@ -1368,7 +1409,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     btnParseSettlement.disabled = true;
     btnParseSettlement.textContent = 'Leser fil …';
     try {
-      const result = await parsePaymentSettlement(company.id, selectedFile, {
+      const result = await parsePaymentSettlementExtended(company.id, selectedFile, {
         provider,
         tax_code: taxCode,
         income_account: incomeAccount,
@@ -1400,7 +1441,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     }
 
     const { parsed, preview } = lastParsedSettlement;
-    const payload: BookSettlementRequest = {
+    const payload: BookSettlementExtendedRequest = {
       provider: parsed.provider,
       settlement_reference: parsed.settlement_reference,
       settlement_date: parsed.settlement_date,
@@ -1418,7 +1459,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     btnBookSettlement.disabled = true;
     btnBookSettlement.textContent = 'Bokfører …';
     try {
-      const booked = await bookPaymentSettlement(company.id, payload);
+      const booked = await bookPaymentSettlementExtended(company.id, payload);
       showReceipt(
         '#settlement-receipt',
         '#settlement-receipt-title',

@@ -23,15 +23,15 @@ vouchers and explanations succeeds atomically or rolls back cleanly.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from sqlalchemy import Select, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from myntos.core.clock import utc_now
+from myntos.core.clock import as_utc, utc_now
 from myntos.domain.arsoppgjor.closing import CLOSING_ACCOUNTS
 from myntos.domain.bilag import service as bilag_service
 from myntos.domain.bilag.models import Attachment, VoucherExplanation
@@ -76,6 +76,7 @@ from myntos.domain.ledger.posting import ORE, ZERO
 from myntos.domain.ledger.service import PaymentMethod
 from myntos.domain.lonn.errors import EmployeeNotFoundError
 from myntos.domain.lonn.models import Employee
+from myntos.domain.reise import autopass as autopass_parser
 from myntos.domain.reise import rates as rate_rules
 from myntos.domain.reise.errors import (
     ClaimNotApprovableError,
@@ -102,6 +103,7 @@ from myntos.domain.reise.rates import (
     DiettType,
     RateScheme,
 )
+from myntos.integrations import norgesbank
 from myntos.storage.base import DocumentStorage
 
 MAX_CLAIMANT_NAME = 200
@@ -158,11 +160,15 @@ class ClaimItemInput:
     trailer: bool = False
     off_road: bool = False
     diett_type: DiettType | None = None
+    country_code: str | None = None
     quantity: int = 1
     breakfast_covered: bool = False
     lunch_covered: bool = False
     dinner_covered: bool = False
     gross_amount: Decimal | None = None
+    currency: str = "NOK"
+    foreign_amount: Decimal | None = None
+    exchange_rate: Decimal | None = None
     tax_code: str | None = None
     account_number: str | None = None
 
@@ -230,15 +236,31 @@ class ClaimItemView:
     trailer: bool
     off_road: bool
     diett_type: DiettType | None
+    country_code: str | None
     quantity: int
     breakfast_covered: bool
     lunch_covered: bool
     dinner_covered: bool
     gross_amount: Decimal
+    currency: str
+    foreign_amount: Decimal | None
+    exchange_rate: Decimal | None
     tax_code: str | None
     account_number: str
     tax_free_amount: Decimal
     taxable_amount: Decimal
+
+
+@dataclass(frozen=True)
+class AutopassImportResult:
+    """Outcome of appending AutoPASS / bompenger CSV rows to a draft travel claim."""
+
+    claim_id: int
+    imported_count: int
+    skipped_count: int
+    added_amount: Decimal
+    warnings: tuple[str, ...]
+    claim: ClaimView
 
 
 @dataclass(frozen=True)
@@ -365,6 +387,87 @@ def _resolve_outlay_account(chosen: str | None, *, accounts: dict[str, Account])
     )
 
 
+_RATE_QUANT = Decimal("0.000001")
+
+
+def _check_positive_rate(value: Decimal, *, field: str) -> Decimal:
+    if not isinstance(value, Decimal) or not value.is_finite():
+        raise InvalidAmountError(f"{field} må være et gyldig desimaltall")
+    exponent = value.as_tuple().exponent
+    if not isinstance(exponent, int) or exponent < -6:
+        raise InvalidAmountError(f"{field} kan ha høyst seks desimaler")
+    if value <= ZERO:
+        raise InvalidAmountError(f"{field} må være større enn null")
+    return value.quantize(_RATE_QUANT, rounding=ROUND_HALF_UP)
+
+
+async def _resolve_fx_item(item: ClaimItemInput) -> ClaimItemInput:
+    """Normalize currency and convert foreign-currency outlays via Norges Bank midkurs."""
+    currency = (item.currency or "NOK").strip().upper()
+    if len(currency) != 3 or not currency.isalpha():
+        raise InvalidTravelClaimError(
+            f"ugyldig valutakode «{item.currency}». Bruk tresifret ISO 4217-kode som NOK, EUR, USD"
+        )
+    if item.item_kind is not ItemKind.UTLEGG:
+        if currency != "NOK" or item.foreign_amount is not None or item.exchange_rate is not None:
+            raise InvalidTravelClaimError(
+                "valutaomregning (currency, foreign_amount, exchange_rate) gjelder bare "
+                "utleggslinjer"
+            )
+        return replace(item, currency="NOK")
+
+    if currency == "NOK":
+        if item.foreign_amount is not None or item.exchange_rate is not None:
+            raise InvalidTravelClaimError(
+                "foreign_amount og exchange_rate kan bare oppgis når valuta ikke er NOK"
+            )
+        return replace(item, currency="NOK")
+
+    # Foreign currency outlay
+    fx_amt = _check_positive_money(item.foreign_amount, field="beløp i utenlandsk valuta")
+    if item.tax_code is not None and item.tax_code.strip() not in ("", NO_VAT_CODE):
+        raise InvalidTravelClaimError(
+            "utenlandske utlegg i fremmed valuta gir ikke norsk mva-fradrag. Bruk mva-kode 0"
+        )
+
+    if item.exchange_rate is not None:
+        resolved_rate = _check_positive_rate(item.exchange_rate, field="valutakurs")
+        if item.gross_amount is not None:
+            resolved_gross = _check_positive_money(
+                item.gross_amount, field="bruttobeløp for utlegg"
+            )
+        else:
+            resolved_gross = posting.quantize_money(fx_amt * resolved_rate)
+            if resolved_gross <= ZERO:
+                raise InvalidAmountError("omregnet beløp i NOK må være større enn null")
+    elif item.gross_amount is not None:
+        resolved_gross = _check_positive_money(item.gross_amount, field="bruttobeløp for utlegg")
+        resolved_rate = (resolved_gross / fx_amt).quantize(_RATE_QUANT, rounding=ROUND_HALF_UP)
+        if resolved_rate <= ZERO:
+            raise InvalidAmountError("beregnet valutakurs må være større enn null")
+    else:
+        try:
+            nb_rate = await norgesbank.rate_for(currency, on=item.occurred_on)
+        except norgesbank.RateUnavailableError as exc:
+            raise InvalidTravelClaimError(
+                f"Fant ikke Norges Bank-midkurs for {currency} rundt "
+                f"{item.occurred_on.isoformat()}. Oppgi valutakurs (exchange_rate) manuelt."
+            ) from exc
+        resolved_rate = nb_rate.kroner_per_unit.quantize(_RATE_QUANT, rounding=ROUND_HALF_UP)
+        resolved_gross = nb_rate.to_kroner(fx_amt)
+        if resolved_gross <= ZERO:
+            raise InvalidAmountError("omregnet beløp i NOK må være større enn null")
+
+    return replace(
+        item,
+        currency=currency,
+        foreign_amount=fx_amt,
+        exchange_rate=resolved_rate,
+        gross_amount=resolved_gross,
+        tax_code=NO_VAT_CODE,
+    )
+
+
 def _build_item(
     *,
     company: Company,
@@ -407,6 +510,11 @@ def _build_item(
             "Enkeltpersonforetak (ENK) kan ikke kreve diett eller ulegitimert nattillegg etter "
             "fast sats (skatteloven § 6-1). Faktiske, dokumenterte utgifter til kost og losji på "
             "yrkesreise føres som utlegg med kvittering på konto 7140 eller 7160."
+        )
+
+    if item.item_kind is not ItemKind.DIETT and item.country_code and item.country_code.strip():
+        raise InvalidTravelClaimError(
+            "country_code (utenlandsdiett) kan bare brukes på diettlinjer (item_kind='diett')"
         )
 
     if item.item_kind is ItemKind.KJORING:
@@ -491,6 +599,11 @@ def _build_item(
             raise InvalidTravelClaimError("diettgodtgjørelse er alltid uten mva (mva-kode 0)")
         if item.diett_type is None:
             raise InvalidTravelClaimError("diettlinje må oppgi diettype (diett_type)")
+        normalized_country = (
+            item.country_code.strip().upper()
+            if item.country_code and item.country_code.strip()
+            else None
+        )
         split = rate_rules.calculate_diett(
             rates,
             diett_type=item.diett_type,
@@ -499,8 +612,13 @@ def _build_item(
             breakfast_covered=item.breakfast_covered,
             lunch_covered=item.lunch_covered,
             dinner_covered=item.dinner_covered,
+            country_code=normalized_country,
         )
-        default_label = rates.diett[item.diett_type].label
+        if normalized_country is not None:
+            foreign_entry = rate_rules.foreign_diett_rate(normalized_country)
+            default_label = f"{foreign_entry.label} ({rates.diett[item.diett_type].label})"
+        else:
+            default_label = rates.diett[item.diett_type].label
         description = _clean_text(
             item.description or default_label,
             field="beskrivelse",
@@ -525,11 +643,15 @@ def _build_item(
             trailer=False,
             off_road=False,
             diett_type=item.diett_type.value,
+            country_code=normalized_country,
             quantity=item.quantity,
             breakfast_covered=item.breakfast_covered,
             lunch_covered=item.lunch_covered,
             dinner_covered=item.dinner_covered,
             gross_amount=split.total,
+            currency="NOK",
+            foreign_amount=None,
+            exchange_rate=None,
             tax_code=NO_VAT_CODE,
             account_number=account_number,
             tax_free_amount=split.tax_free,
@@ -610,11 +732,15 @@ def _build_item(
         trailer=False,
         off_road=False,
         diett_type=None,
+        country_code=None,
         quantity=1,
         breakfast_covered=False,
         lunch_covered=False,
         dinner_covered=False,
         gross_amount=gross,
+        currency=item.currency,
+        foreign_amount=item.foreign_amount,
+        exchange_rate=item.exchange_rate,
         tax_code=tax_code,
         account_number=account_number,
         tax_free_amount=gross,
@@ -635,11 +761,14 @@ def _claim_query() -> Select[tuple[TravelClaim]]:
     return select(TravelClaim).options(selectinload(TravelClaim.items))
 
 
-async def get_claim_row(db: AsyncSession, *, company: Company, claim_id: int) -> TravelClaim:
+async def get_claim_row(
+    db: AsyncSession, *, company: Company, claim_id: int, for_update: bool = False
+) -> TravelClaim:
     """Load one claim scoped strictly to ``company.id`` or raise 404."""
-    claim = await db.scalar(
-        _claim_query().where(TravelClaim.id == claim_id, TravelClaim.company_id == company.id)
-    )
+    stmt = _claim_query().where(TravelClaim.id == claim_id, TravelClaim.company_id == company.id)
+    if for_update:
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
+    claim = await db.scalar(stmt)
     if claim is None:
         raise TravelClaimNotFoundError("finner ikke reiseregningen eller kjøreboken")
     return claim
@@ -774,11 +903,15 @@ async def _hydrate(
                         trailer=item.trailer,
                         off_road=item.off_road,
                         diett_type=DiettType(item.diett_type) if item.diett_type else None,
+                        country_code=item.country_code,
                         quantity=item.quantity,
                         breakfast_covered=item.breakfast_covered,
                         lunch_covered=item.lunch_covered,
                         dinner_covered=item.dinner_covered,
                         gross_amount=item.gross_amount,
+                        currency=item.currency,
+                        foreign_amount=item.foreign_amount,
+                        exchange_rate=item.exchange_rate,
                         tax_code=item.tax_code,
                         account_number=item.account_number,
                         tax_free_amount=item.tax_free_amount,
@@ -831,6 +964,13 @@ async def get_claim(db: AsyncSession, *, company: Company, claim_id: int) -> Cla
     """Return one hydrated travel claim or raise 404."""
     claim = await get_claim_row(db, company=company, claim_id=claim_id)
     return (await _hydrate(db, company, [claim]))[0]
+
+
+async def hydrate_claims(
+    db: AsyncSession, *, company: Company, claims: list[TravelClaim]
+) -> list[ClaimView]:
+    """Batch-hydrate a pre-filtered list of travel claims without N+1 queries."""
+    return await _hydrate(db, company, claims)
 
 
 # --- ENK kjørebok YTD tracking ---------------------------------------------------
@@ -995,7 +1135,7 @@ async def create_claim(
     )
     assert claimant is not None and title is not None  # noqa: S101
 
-    if data.departure_at and data.return_at and data.return_at < data.departure_at:
+    if data.departure_at and data.return_at and as_utc(data.return_at) < as_utc(data.departure_at):
         raise InvalidTravelClaimError("hjemkomsttidspunkt kan ikke være før avreisetidspunkt")
     if not data.items:
         raise InvalidTravelClaimError("kravet må ha minst en linje")
@@ -1005,6 +1145,7 @@ async def create_claim(
         raise InvalidTravelClaimError("ENK kjørebok kan ikke kobles til en ansatt i lønn")
 
     accounts = await _company_accounts(db, company)
+    resolved_items = [await _resolve_fx_item(item_in) for item_in in data.items]
     built_items = [
         _build_item(
             company=company,
@@ -1015,7 +1156,7 @@ async def create_claim(
             item=item_in,
             accounts=accounts,
         )
-        for idx, item_in in enumerate(data.items, start=1)
+        for idx, item_in in enumerate(resolved_items, start=1)
     ]
 
     claim = TravelClaim(
@@ -1048,10 +1189,34 @@ async def update_claim(
     data: ClaimUpdateInput,
 ) -> TravelClaim:
     """Edit a draft (utkast) travel claim and recompute its totals."""
-    claim = await get_claim_row(db, company=company, claim_id=claim_id)
+    claim = await get_claim_row(db, company=company, claim_id=claim_id, for_update=True)
     if claim.status != ClaimStatus.UTKAST.value:
         raise ClaimNotEditableError(
             "bare utkast kan endres. Et godkjent eller bokført krav må ikke endres direkte"
+        )
+    # Prevent four-eyes approval bypass: once a draft claim is submitted to
+    # attestering, editing its lines or amount would let the claimant inflate
+    # the claim after rules were evaluated or step-1 was signed.
+    from myntos.domain.attestering.models import (
+        AttesteringRequest,
+        DocumentKind,
+        RequestStatus,
+    )
+
+    open_approval = await db.scalar(
+        select(AttesteringRequest.id).where(
+            AttesteringRequest.company_id == company.id,
+            AttesteringRequest.document_kind == DocumentKind.REISE.value,
+            AttesteringRequest.document_id == claim.id,
+            AttesteringRequest.status.in_(
+                (RequestStatus.VENTER.value, RequestStatus.DELVIS_GODKJENT.value)
+            ),
+        )
+    )
+    if open_approval is not None:
+        raise ClaimNotEditableError(
+            "kravet ligger til attestering og kan ikke endres før forespørselen er trukket tilbake "
+            "eller avvist"
         )
 
     if data.claimant_name is not None:
@@ -1093,7 +1258,11 @@ async def update_claim(
         claim.destination = _clean_text(
             data.destination, field="reisemål", max_len=MAX_DESTINATION, required=False
         )
-    if claim.departure_at and claim.return_at and claim.return_at < claim.departure_at:
+    if (
+        claim.departure_at
+        and claim.return_at
+        and as_utc(claim.return_at) < as_utc(claim.departure_at)
+    ):
         raise InvalidTravelClaimError("hjemkomsttidspunkt kan ikke være før avreisetidspunkt")
 
     new_scheme = data.rate_scheme or RateScheme(claim.rate_scheme)
@@ -1103,6 +1272,7 @@ async def update_claim(
         if not data.items:
             raise InvalidTravelClaimError("kravet må ha minst en linje")
         accounts = await _company_accounts(db, company)
+        resolved_items = [await _resolve_fx_item(item_in) for item_in in data.items]
         claim.items.clear()
         await db.flush()
         rebuilt = [
@@ -1115,7 +1285,7 @@ async def update_claim(
                 item=item_in,
                 accounts=accounts,
             )
-            for idx, item_in in enumerate(data.items, start=1)
+            for idx, item_in in enumerate(resolved_items, start=1)
         ]
         claim.items = rebuilt
         _apply_totals(claim, rebuilt)
@@ -1135,11 +1305,15 @@ async def update_claim(
                 trailer=existing.trailer,
                 off_road=existing.off_road,
                 diett_type=DiettType(existing.diett_type) if existing.diett_type else None,
+                country_code=existing.country_code,
                 quantity=existing.quantity,
                 breakfast_covered=existing.breakfast_covered,
                 lunch_covered=existing.lunch_covered,
                 dinner_covered=existing.dinner_covered,
                 gross_amount=existing.gross_amount,
+                currency=existing.currency,
+                foreign_amount=existing.foreign_amount,
+                exchange_rate=existing.exchange_rate,
                 tax_code=existing.tax_code,
                 account_number=existing.account_number,
             )
@@ -1166,9 +1340,67 @@ async def update_claim(
     return claim
 
 
+async def import_autopass_csv(
+    db: AsyncSession,
+    *,
+    company: Company,
+    claim_id: int,
+    content: bytes,
+) -> AutopassImportResult:
+    """Parse an AutoPASS / Fremtind / Flyt / bompenger CSV and append outlays to a draft claim."""
+    claim = await get_claim_row(db, company=company, claim_id=claim_id, for_update=True)
+    if claim.status != ClaimStatus.UTKAST.value:
+        raise ClaimNotEditableError(
+            "bare utkast kan motta AutoPASS-import. Et godkjent eller bokført krav kan ikke endres"
+        )
+    if ClaimType(claim.claim_type) is ClaimType.KJOREBOK:
+        raise InvalidTravelClaimError(
+            "ENK kjørebok inneholder bare kjørelinjer. Opprett en reiseregning eller "
+            "utleggsrapport for å importere AutoPASS-bompenger"
+        )
+
+    parsed = autopass_parser.parse_autopass_csv(content)
+    accounts = await _company_accounts(db, company)
+    next_line_no = max((item.line_no for item in claim.items), default=0) + 1
+    added_amount = ZERO
+
+    for offset, row in enumerate(parsed.rows):
+        built = _build_item(
+            company=company,
+            claim_type=ClaimType(claim.claim_type),
+            rate_scheme=RateScheme(claim.rate_scheme),
+            claim_purpose=claim.purpose,
+            line_no=next_line_no + offset,
+            item=ClaimItemInput(
+                item_kind=ItemKind.UTLEGG,
+                occurred_on=row.occurred_on,
+                description=row.description,
+                gross_amount=row.amount,
+                currency="NOK",
+                tax_code=NO_VAT_CODE,
+                account_number=TRAVEL_NON_REPORTABLE_ACCOUNT,
+            ),
+            accounts=accounts,
+        )
+        claim.items.append(built)
+        added_amount += built.gross_amount
+
+    _apply_totals(claim, claim.items)
+    await db.flush()
+    view = await get_claim(db, company=company, claim_id=claim.id)
+    return AutopassImportResult(
+        claim_id=claim.id,
+        imported_count=len(parsed.rows),
+        skipped_count=parsed.skipped_count,
+        added_amount=added_amount.quantize(ORE),
+        warnings=parsed.warnings,
+        claim=view,
+    )
+
+
 async def delete_claim(db: AsyncSession, *, company: Company, claim_id: int) -> None:
     """Delete an unposted claim (utkast or godkjent); refuse posted/paid/reversed."""
-    claim = await get_claim_row(db, company=company, claim_id=claim_id)
+    claim = await get_claim_row(db, company=company, claim_id=claim_id, for_update=True)
     if claim.payroll_run_id is not None:
         raise ClaimNotDeletableError(
             "kravet er koblet til en lønnskjøring og kan ikke slettes. Slett eller reverser "
@@ -1192,13 +1424,24 @@ async def approve_claim(
     company: Company,
     claim_id: int,
     approved_by_user_id: int | None,
+    _via_attestering: bool = False,
 ) -> TravelClaim:
     """Approve a draft claim so it is ready for booking."""
-    claim = await get_claim_row(db, company=company, claim_id=claim_id)
+    claim = await get_claim_row(db, company=company, claim_id=claim_id, for_update=True)
     if claim.status != ClaimStatus.UTKAST.value:
         raise ClaimNotApprovableError("bare krav med status «utkast» kan godkjennes")
     if not claim.items or claim.total_amount <= ZERO:
         raise InvalidTravelClaimError("kravet må ha minst en linje med positivt beløp")
+    if not _via_attestering:
+        from myntos.domain.attestering import service as attestering_service
+        from myntos.domain.attestering.errors import ApprovalRequiredBeforePaymentError
+
+        matched = await attestering_service.active_rule_for_travel_claim(db, company, claim)
+        if matched is not None:
+            raise ApprovalRequiredBeforePaymentError(
+                f"krav nr. {claim.claim_number} omfattes av attesteringsregel «{matched.name}» "
+                "og må godkjennes via attestering i stedet for direkte godkjenning"
+            )
     if ClaimType(claim.claim_type) is ClaimType.KJOREBOK:
         await _enforce_enk_km_cap(db, company, claim)
 
@@ -1307,7 +1550,7 @@ async def book_claim(
     booked_by_user_id: int | None = None,
 ) -> tuple[TravelClaim, Transaction]:
     """Post a balanced double-entry voucher in the ``REISE`` journal for the claim."""
-    claim = await get_claim_row(db, company=company, claim_id=claim_id)
+    claim = await get_claim_row(db, company=company, claim_id=claim_id, for_update=True)
     if claim.payroll_run_id is not None:
         raise ClaimNotBookableError(
             "kravet er koblet til en lønnskjøring og bokføres sammen med lønnskjøringen"
@@ -1327,6 +1570,10 @@ async def book_claim(
 
     if not claim.items or claim.total_amount <= ZERO:
         raise InvalidTravelClaimError("kravet må ha minst en linje med positivt beløp")
+
+    from myntos.domain.attestering import service as attestering_service
+
+    await attestering_service.assert_travel_claim_approved_for_booking_or_payout(db, company, claim)
 
     if ctype is ClaimType.KJOREBOK:
         if not is_enk(company):
@@ -1479,7 +1726,7 @@ async def payout_claim(
     paid_by_user_id: int | None = None,
 ) -> tuple[TravelClaim, Transaction]:
     """Record payout of a booked reiseregning or utlegg: Dr 2910 / Cr 1920 (or 1900)."""
-    claim = await get_claim_row(db, company=company, claim_id=claim_id)
+    claim = await get_claim_row(db, company=company, claim_id=claim_id, for_update=True)
     if claim.payroll_run_id is not None:
         raise ClaimNotPayableError(
             "kravet er koblet til en lønnskjøring og gjøres opp via lønnsutbetalingen (kan ikke "
@@ -1494,6 +1741,10 @@ async def payout_claim(
         raise ClaimNotPayableError(
             "bare bokførte krav som ikke allerede er utbetalt kan registreres som utbetalt"
         )
+
+    from myntos.domain.attestering import service as attestering_service
+
+    await attestering_service.assert_travel_claim_approved_for_booking_or_payout(db, company, claim)
 
     pay_date = paid_on or today
     financial_year = await ledger_service.ensure_financial_year(
@@ -1572,7 +1823,7 @@ async def reverse_claim(
     if len(reason) > MAX_EXPLANATION:
         raise InvalidTravelClaimError(f"begrunnelsen kan være høyst {MAX_EXPLANATION} tegn")
 
-    claim = await get_claim_row(db, company=company, claim_id=claim_id)
+    claim = await get_claim_row(db, company=company, claim_id=claim_id, for_update=True)
     if claim.payroll_run_id is not None:
         raise ClaimNotReversibleError(
             "kravet er koblet til en lønnskjøring. Reverser lønnskjøringen under Lønn først"
@@ -1640,7 +1891,7 @@ async def attach_receipt(
     uploaded_by_user_id: int | None,
 ) -> Attachment:
     """Attach a receipt PDF or image to a booked claim's ledger voucher."""
-    claim = await get_claim_row(db, company=company, claim_id=claim_id)
+    claim = await get_claim_row(db, company=company, claim_id=claim_id, for_update=True)
     if claim.transaction_pk is None:
         raise ClaimNotBookableError(
             "kravet må bokføres før kvitteringer kan legges i bilagsarkivet"

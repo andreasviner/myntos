@@ -17,7 +17,7 @@ from myntos.domain.ledger.chart import (
     LAAN_JOURNAL_ID,
 )
 from myntos.saft import codes as saft_codes
-from tests.conftest import agent_header, register, write
+from tests.conftest import agent_header, register, verify_latest_email, write
 
 AS_ORGNR = "910000004"
 ENK_ORGNR = "910000012"
@@ -875,6 +875,7 @@ def test_readonly_roles_can_read_but_cannot_write_loans_or_dividends(
 
     ro = TestClient(client.app, base_url=str(client.base_url))
     register(ro, email=f"{role}@fjord.no")
+    verify_latest_email(ro, email=f"{role}@fjord.no")
     assert (
         write(ro, "POST", "/api/v1/auth/invitations/accept", json={"token": token}).status_code
         == 200

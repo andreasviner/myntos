@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  isZeroOverduePeriod,
   reconciliationActionLink,
   reconciliationMeta,
   reconciliationSeverityLabel,
   reconciliationSummary,
+  visibleMvaPeriods,
 } from './mva';
 
 describe('MVA reconciliation helpers', () => {
@@ -109,5 +111,91 @@ describe('MVA reconciliation helpers', () => {
       label: 'Åpne Mottatt',
     });
     expect(reconciliationActionLink({ kode: 'avvik_utgaaende_konto' })).toBeNull();
+  });
+});
+
+describe('MVA overview period visibility', () => {
+  it('omits unfiled overdue zero-krone periods and keeps active, non-zero, and filed periods', () => {
+    const periods = [
+      {
+        termin: 1,
+        fastsatt_merverdiavgift: '0.00',
+        is_overdue: true,
+        status: null,
+        elsewhere_proposal: null,
+      },
+      {
+        termin: 2,
+        fastsatt_merverdiavgift: '-0.00',
+        is_overdue: true,
+        status: null,
+        elsewhere_proposal: null,
+      },
+      {
+        termin: 3,
+        fastsatt_merverdiavgift: '1250.00',
+        is_overdue: true,
+        status: null,
+        elsewhere_proposal: null,
+      },
+      {
+        termin: 4,
+        fastsatt_merverdiavgift: '0.00',
+        is_overdue: true,
+        status: 'validert' as const,
+        elsewhere_proposal: null,
+      },
+      {
+        termin: 5,
+        fastsatt_merverdiavgift: '0.00',
+        is_overdue: false,
+        status: null,
+        elsewhere_proposal: null,
+      },
+      {
+        termin: 6,
+        fastsatt_merverdiavgift: '48331.00',
+        is_overdue: false,
+        status: null,
+        elsewhere_proposal: null,
+      },
+    ];
+
+    expect(isZeroOverduePeriod(periods[0])).toBe(true);
+    expect(isZeroOverduePeriod(periods[1])).toBe(true);
+    expect(isZeroOverduePeriod(periods[2])).toBe(false);
+    expect(isZeroOverduePeriod(periods[3])).toBe(false);
+    expect(isZeroOverduePeriod(periods[4])).toBe(false);
+    expect(visibleMvaPeriods(periods).map((row) => row.termin)).toEqual([3, 4, 5, 6]);
+  });
+
+  it('keeps an overdue zero-krone period when SAF-T proposed an elsewhere filing', () => {
+    const row = {
+      fastsatt_merverdiavgift: '0.00',
+      is_overdue: true,
+      status: null,
+      elsewhere_proposal: {
+        voucher_id: 12,
+        voucher_no: '2026-0009',
+        date: '2026-02-28',
+        description: 'MVA oppgjør',
+        output_vat: '0.00',
+        input_vat: '0.00',
+        amount: '0.00',
+        matches: true,
+      },
+    };
+    expect(isZeroOverduePeriod(row)).toBe(false);
+  });
+
+  it('keeps an overdue zero-krone period when it has reportable VAT lines (e.g. reverse charge or exempt sales)', () => {
+    const row = {
+      fastsatt_merverdiavgift: '0.00',
+      line_count: 2,
+      is_overdue: true,
+      status: null,
+      elsewhere_proposal: null,
+    };
+    expect(isZeroOverduePeriod(row)).toBe(false);
   });
 });

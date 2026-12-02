@@ -1,13 +1,19 @@
 import { describe, expect, it } from 'vitest';
 
+import { KI_PLANS } from '../data/kiplaner';
 import type { KiBillingInvoice, KiPeriod, KiStatus, KiSubscription, KiWeeklyUsage } from './api';
 import {
+  addVatOre,
   buyNote,
   deliveryLabel,
+  formatOreKr,
+  formatSignedOreKr,
   mayBuy,
   mayManageSubscription,
   monthLine,
   nextLine,
+  parseOre,
+  planChangeQuote,
   purchaseOutcome,
   returnedReference,
 } from './kiplan';
@@ -33,7 +39,7 @@ function subscription(overrides: Partial<KiSubscription> = {}): KiSubscription {
     plan: 'pluss',
     plan_name: 'KI Pluss',
     status: 'active',
-    quota_label: '3× ukekvote',
+    quota_label: '5× ukekvote',
     price_excl_vat: '149.00',
     vat_amount: '37.25',
     price_incl_vat: '186.25',
@@ -124,9 +130,9 @@ describe('the reference in the link', () => {
 });
 
 describe('the month and weekly line', () => {
-  it('says there is no plan, and that «Gratis» stays unlimited', () => {
+  it('says there is no plan, and that «Lite» stays unlimited', () => {
     expect(monthLine(status())).toBe(
-      'Selskapet har ingen KI-plan nå. «Gratis» er alltid med, uten grense.',
+      'Selskapet har ingen KI-plan nå. «Lite» er alltid med, uten grense.',
     );
   });
 
@@ -137,7 +143,7 @@ describe('the month and weekly line', () => {
     expect(line).toContain('Neste fakturaperiode starter 25. desember.');
   });
 
-  it('says «Gratis» answers until Monday when weekly quota is spent', () => {
+  it('says «Lite» answers until Monday when weekly quota is spent', () => {
     const line = monthLine(
       status({
         subscription: subscription({ cancel_at_period_end: true }),
@@ -145,7 +151,7 @@ describe('the month and weekly line', () => {
       }),
     );
     expect(line).toContain('ukekvoten er brukt opp (0 % igjen)');
-    expect(line).toContain('«Gratis» svarer til mandag 30. november.');
+    expect(line).toContain('«Lite» svarer til mandag 30. november.');
     expect(line).toContain('Avsluttes 25. desember.');
   });
 
@@ -153,6 +159,16 @@ describe('the month and weekly line', () => {
     expect(monthLine(status({ current: period() }))).toBe(
       'KI Pluss: 75 % igjen, til 25. desember.',
     );
+  });
+
+  it('mentions active custom AI backend when no Myntos plan is running', () => {
+    expect(
+      monthLine(
+        status({
+          custom_backend: { enabled: true, provider: 'custom', levels: ['medium', 'thinking'] },
+        }),
+      ),
+    ).toBe('Selskapet bruker egen KI-backend for Medium og Smart (uten KI-plan i Myntos).');
   });
 });
 
@@ -176,19 +192,162 @@ describe('the line under the plans', () => {
     );
   });
 
-  it('explains monthly EHF/email invoicing when subscriptions are available', () => {
+  it('explains agreement confirmation and EHF/email invoicing when subscriptions are available', () => {
     const note = buyNote(
       status({ subscription_available: true, can_manage_subscription: true }),
       'Bygg AS',
     );
-    expect(note).toContain('ukentlig kvote');
+    expect(note).toContain('avtaleoversikt');
     expect(note).toContain('EHF');
+  });
+
+  it('notes no invoice or EHF when viewing the billing company itself', () => {
+    const note = buyNote(
+      status({
+        subscription_available: true,
+        can_manage_subscription: true,
+        is_billing_company: true,
+      }),
+      'Lindeman Technologies AS',
+    );
+    expect(note).toContain('faktureringsselskapet');
+    expect(note).toContain('sendes EHF');
   });
 
   it('points to company settings when KI is turned off', () => {
     expect(buyNote(status({ ki_enabled: false }), 'Bygg AS')).toContain(
       'Innstillinger for selskapet',
     );
+  });
+});
+
+describe('øre arithmetic and plan change quotes (+pris)', () => {
+  const [startPlan, plussPlan, proPlan, ekspertPlan] = KI_PLANS;
+
+  it('parses and formats exact integer øre without floating point error', () => {
+    expect(parseOre('49.00')).toBe(4900);
+    expect(parseOre('61.25')).toBe(6125);
+    expect(addVatOre(10000)).toBe(12500);
+    expect(addVatOre(35000)).toBe(43750);
+    expect(formatOreKr(10000)).toBe('100 kr');
+    expect(formatOreKr(43750)).toBe('437,50 kr');
+    expect(formatSignedOreKr(25000)).toBe('+250 kr');
+    expect(formatSignedOreKr(-10000)).toBe('−100 kr');
+  });
+
+  it('quotes a fresh subscription with no delta badge and explicit payment button', () => {
+    const quote = planChangeQuote(
+      startPlan!,
+      status({ subscription_available: true, can_manage_subscription: true }),
+    );
+    expect(quote.kind).toBe('new');
+    expect(quote.cardDeltaBadge).toBeNull();
+    expect(quote.buttonLabel).toBe('Velg KI Start');
+    expect(quote.dueNowExclOre).toBe(4900);
+    expect(quote.dueNowInclOre).toBe(6125);
+    expect(quote.confirmButtonLabel).toBe('Bekreft bestilling (61,25 kr/md inkl. mva)');
+  });
+
+  it('shows +pris upgrade difference from KI Start to KI Pluss and KI Pro', () => {
+    const activeStart = status({
+      subscription_available: true,
+      can_manage_subscription: true,
+      subscription: subscription({
+        plan: 'start',
+        plan_name: 'KI Start',
+        price_excl_vat: '49.00',
+        vat_amount: '12.25',
+        price_incl_vat: '61.25',
+        billed_excl_vat: '49.00',
+      }),
+    });
+
+    const toPluss = planChangeQuote(plussPlan!, activeStart);
+    expect(toPluss.kind).toBe('upgrade');
+    expect(toPluss.cardDeltaBadge).toBe('+100 kr / md');
+    expect(toPluss.cardDeltaNote).toContain('+100 kr eks. mva (+125 kr med mva) nå');
+    expect(toPluss.buttonLabel).toBe('Oppgrader til KI Pluss');
+    expect(toPluss.dueNowExclOre).toBe(10000);
+    expect(toPluss.dueNowInclOre).toBe(12500);
+    expect(toPluss.confirmButtonLabel).toBe('Bekreft oppgradering (+125 kr inkl. mva nå)');
+
+    const toPro = planChangeQuote(proPlan!, activeStart);
+    expect(toPro.kind).toBe('upgrade');
+    expect(toPro.cardDeltaBadge).toBe('+350 kr / md');
+    expect(toPro.cardDeltaNote).toContain('+350 kr eks. mva (+437,50 kr med mva) nå');
+    expect(toPro.buttonLabel).toBe('Oppgrader til KI Pro');
+    expect(toPro.confirmButtonLabel).toBe('Bekreft oppgradering (+437,50 kr inkl. mva nå)');
+
+    const toEkspert = planChangeQuote(ekspertPlan!, activeStart);
+    expect(toEkspert.kind).toBe('upgrade');
+    expect(toEkspert.cardDeltaBadge).toBe('+1 950 kr / md');
+    expect(toEkspert.dueNowExclOre).toBe(195000);
+    expect(toEkspert.dueNowInclOre).toBe(243750);
+    expect(toEkspert.buttonLabel).toBe('Oppgrader til KI Ekspert');
+  });
+
+  it('shows −pris for downgrades and 0 kr now when already billed higher this period', () => {
+    const onPro = status({
+      subscription_available: true,
+      can_manage_subscription: true,
+      subscription: subscription({
+        plan: 'pro',
+        plan_name: 'KI Pro',
+        price_excl_vat: '399.00',
+        vat_amount: '99.75',
+        price_incl_vat: '498.75',
+        billed_excl_vat: '399.00',
+      }),
+    });
+
+    const toPluss = planChangeQuote(plussPlan!, onPro);
+    expect(toPluss.kind).toBe('downgrade');
+    expect(toPluss.cardDeltaBadge).toBe('−250 kr / md');
+    expect(toPluss.dueNowExclOre).toBe(0);
+    expect(toPluss.buttonLabel).toBe('Bytt til KI Pluss');
+    expect(toPluss.confirmButtonLabel).toBe('Bekreft bytte til KI Pluss (0 kr nå)');
+
+    // Downgraded to Start after paying 399 kr for Pro -> re-upgrading to Pluss is 0 kr now.
+    const downgradedAfterPro = status({
+      subscription_available: true,
+      can_manage_subscription: true,
+      subscription: subscription({
+        plan: 'start',
+        plan_name: 'KI Start',
+        price_excl_vat: '49.00',
+        vat_amount: '12.25',
+        price_incl_vat: '61.25',
+        billed_excl_vat: '399.00',
+      }),
+    });
+    const backToPluss = planChangeQuote(plussPlan!, downgradedAfterPro);
+    expect(backToPluss.kind).toBe('upgrade');
+    expect(backToPluss.cardDeltaBadge).toBe('+100 kr / md');
+    expect(backToPluss.dueNowExclOre).toBe(0);
+    expect(backToPluss.buttonLabel).toBe('Bytt til KI Pluss');
+    expect(backToPluss.confirmButtonLabel).toBe('Bekreft bytte til KI Pluss (0 kr nå)');
+  });
+
+  it('shows +pris difference on cards but 0 kr / no invoice for the billing company itself', () => {
+    const selfBillingOnStart = status({
+      subscription_available: true,
+      can_manage_subscription: true,
+      is_billing_company: true,
+      subscription: subscription({
+        plan: 'start',
+        plan_name: 'KI Start',
+        price_excl_vat: '49.00',
+        vat_amount: '12.25',
+        price_incl_vat: '61.25',
+        billed_excl_vat: '0.00',
+      }),
+    });
+    const toPluss = planChangeQuote(plussPlan!, selfBillingOnStart);
+    expect(toPluss.cardDeltaBadge).toBe('+100 kr / md');
+    expect(toPluss.dueNowExclOre).toBe(0);
+    expect(toPluss.buttonLabel).toBe('Oppgrader til KI Pluss');
+    expect(toPluss.dueNowLine).toContain('ingen faktura');
+    expect(toPluss.confirmButtonLabel).toBe('Oppgrader til KI Pluss');
   });
 });
 

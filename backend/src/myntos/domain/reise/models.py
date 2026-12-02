@@ -178,6 +178,8 @@ class TravelClaimItem(Base):
         CheckConstraint("gross_amount > 0", name="positive_gross"),
         CheckConstraint("tax_free_amount >= 0", name="non_negative_tax_free"),
         CheckConstraint("taxable_amount >= 0", name="non_negative_taxable"),
+        CheckConstraint("foreign_amount IS NULL OR foreign_amount > 0", name="positive_fx_amt"),
+        CheckConstraint("exchange_rate IS NULL OR exchange_rate > 0", name="positive_fx_rate"),
         Index("ix_travel_item_company_date", "company_id", "occurred_on"),
     )
 
@@ -204,11 +206,20 @@ class TravelClaimItem(Base):
     trailer: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     off_road: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     diett_type: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    # Optional destination key for foreign per diem (Statens utenlandsdietter, e.g. GB_LONDON).
+    country_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
     quantity: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     breakfast_covered: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     lunch_covered: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     dinner_covered: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     gross_amount: Mapped[Decimal] = mapped_column(MONEY, nullable=False)
+    # Foreign-currency outlay support (converted to NOK gross_amount via Norges Bank midkurs
+    # or an explicit exchange_rate). Defaults to NOK for domestic claims and allowances.
+    currency: Mapped[str] = mapped_column(
+        String(3), nullable=False, default="NOK", server_default="NOK"
+    )
+    foreign_amount: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)
+    exchange_rate: Mapped[Decimal | None] = mapped_column(Numeric(14, 6), nullable=True)
     # Only receipt outlays (utlegg) may carry a deductible input VAT code (e.g.
     # 13 for 12% passenger transport/hotel, 1 for 25%). Allowances stay VAT-free.
     tax_code: Mapped[str | None] = mapped_column(String(16), nullable=True)

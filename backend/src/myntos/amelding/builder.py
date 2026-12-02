@@ -29,7 +29,7 @@ from myntos.amelding.errors import InvalidAmeldingDataError
 from myntos.core.config import Settings
 from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.posting import ZERO
-from myntos.domain.lonn import aga, pii
+from myntos.domain.lonn import aga, benefits, pii
 from myntos.domain.lonn import service as lonn_service
 from myntos.domain.lonn.models import (
     Employee,
@@ -49,6 +49,9 @@ _VARIABLE_KIND_TO_A02: dict[str, str] = {
     PayrollVariableKind.PROVISJON.value: "provisjon",
     PayrollVariableKind.TILLEGG.value: "annet",
     PayrollVariableKind.TREKK.value: "annet",
+    PayrollVariableKind.STYREHONORAR.value: "styrehonorarOgGodtgjoerelseIVerv",
+    PayrollVariableKind.FRILANSER.value: "honorarAkkordProsentEllerProvisjonsloenn",
+    PayrollVariableKind.KAAR.value: "annet",
 }
 
 
@@ -181,6 +184,7 @@ async def build_amelding(
                 selectinload(PayrollRun.lines).selectinload(PayrollRunLine.employee),
                 selectinload(PayrollRun.lines).selectinload(PayrollRunLine.employment),
                 selectinload(PayrollRun.lines).selectinload(PayrollRunLine.variable_lines),
+                selectinload(PayrollRun.lines).selectinload(PayrollRunLine.benefit_lines),
             )
             .where(
                 PayrollRun.company_id == company.id,
@@ -298,18 +302,20 @@ async def build_amelding(
         if sum_other > ZERO:
             inntekter.append(AmeldingInntekt("annet", sum_other, True, True, True))
 
-        # Hourly & variable wage lines from PayrollVariableLine (excluding post-tax net trekk).
-        var_buckets: dict[tuple[str, bool], list[Decimal]] = {}
-        var_order: list[tuple[str, bool]] = []
+        # Hourly, honorarium & variable wage lines (excluding post-tax net trekk).
+        var_buckets: dict[tuple[str, bool, bool, bool], list[Decimal]] = {}
+        var_order: list[tuple[str, bool, bool, bool]] = []
         for ln in emp_lines:
             for vl in ln.variable_lines:
                 if vl.kind == PayrollVariableKind.TREKK.value and vl.is_net_deduction:
                     continue
-                code = _VARIABLE_KIND_TO_A02[vl.kind]
+                code = (vl.amelding_beskrivelse or "").strip() or _VARIABLE_KIND_TO_A02.get(
+                    vl.kind, "annet"
+                )
                 signed_amount = (
                     -vl.amount if vl.kind == PayrollVariableKind.TREKK.value else vl.amount
                 )
-                key = (code, vl.feriepenger_eligible)
+                key = (code, vl.feriepenger_eligible, vl.aga_liable, vl.taxable)
                 if key not in var_buckets:
                     var_buckets[key] = [ZERO, ZERO]
                     var_order.append(key)
@@ -317,18 +323,43 @@ async def build_amelding(
                 if vl.hours is not None and code in ("timeloenn", "overtidsgodtgjoerelse"):
                     var_buckets[key][1] += vl.hours
 
-        for code, fp_eligible in var_order:
-            total_amt, total_hours = var_buckets[(code, fp_eligible)]
+        for code, fp_eligible, aga_liable, taxable in var_order:
+            total_amt, total_hours = var_buckets[(code, fp_eligible, aga_liable, taxable)]
             if total_amt != ZERO:
                 inntekter.append(
                     AmeldingInntekt(
                         beskrivelse=code,
                         beloep=total_amt,
-                        utloeser_arbeidsgiveravgift=True,
+                        utloeser_arbeidsgiveravgift=aga_liable,
                         inngaar_i_feriepengegrunnlag=fp_eligible,
-                        trekkpliktig=True,
+                        trekkpliktig=taxable,
                         fordel="kontantytelse",
                         antall=total_hours if total_hours > ZERO else None,
+                    )
+                )
+
+        # Non-cash taxable benefits (naturalytelser: EKOM, firmabil, forsikring, fri bolig).
+        benefit_buckets: dict[str, Decimal] = {}
+        benefit_order: list[str] = []
+        for ln in emp_lines:
+            for bl in ln.benefit_lines:
+                if bl.taxable_value <= ZERO:
+                    continue
+                bcode = benefits.BENEFIT_AMELDING_CODES.get(bl.benefit_kind, "annet")
+                if bcode not in benefit_buckets:
+                    benefit_buckets[bcode] = ZERO
+                    benefit_order.append(bcode)
+                benefit_buckets[bcode] += bl.taxable_value
+        for bcode in benefit_order:
+            if benefit_buckets[bcode] > ZERO:
+                inntekter.append(
+                    AmeldingInntekt(
+                        beskrivelse=bcode,
+                        beloep=benefit_buckets[bcode],
+                        utloeser_arbeidsgiveravgift=True,
+                        inngaar_i_feriepengegrunnlag=False,
+                        trekkpliktig=True,
+                        fordel="naturalytelse",
                     )
                 )
 
@@ -336,8 +367,11 @@ async def build_amelding(
             inntekter.append(AmeldingInntekt("trekkILoennForFerie", -sum_vac_ded, True, True, True))
         if sum_holiday > ZERO:
             # Prior-year holiday pay triggers AGA, does not accrue new feriepenger,
-            # and is exempt from withholding tax (except kildeskatt, handled in run).
-            inntekter.append(AmeldingInntekt("feriepenger", sum_holiday, True, False, False))
+            # and is exempt from withholding tax EXCEPT for kildeskatt (PAYE 25%).
+            is_kildeskatt = emp.skattekort_type == "kildeskatt"
+            inntekter.append(
+                AmeldingInntekt("feriepenger", sum_holiday, True, False, is_kildeskatt)
+            )
 
         # Travel claim allowances (kilometergodtgjoerelseBil, diett, nattillegg).
         # Receipt outlays (utlegg) are documented expense reimbursements and are not

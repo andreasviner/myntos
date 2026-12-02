@@ -15,7 +15,7 @@ company (``KI_BILLING_COMPANY_ID``, e.g. Lindeman Technologies AS):
    - First over Peppol as EHF (via Ademico) whenever Ademico is configured, the
      seller is registered on Peppol, and the buyer can receive EHF in SMP/ELMA.
    - And send a PDF copy by email when a mailer and billing email are configured.
-   - Always downloadable as PDF directly from ``/ki/about/#planer``.
+   - Always downloadable as PDF directly from ``/planer/``.
 
 Delivery failures never roll back an issued section 5-1 invoice: the invoice
 stands in the seller's books and the buyer can always download the PDF in Myntos.
@@ -74,6 +74,39 @@ Sessions = async_sessionmaker[AsyncSession]
 def is_billing_configured() -> bool:
     """Whether monthly KI subscription invoicing is configured on this deployment."""
     return get_settings().ki_billing_company_id is not None
+
+
+def is_billing_company(company_id: int) -> bool:
+    """Whether ``company_id`` is the configured seller company itself.
+
+    A Norwegian company never invoices itself, so subscriptions on the billing
+    company activate, switch, and renew without issuing a section 5-1 invoice,
+    sending an EHF over Peppol, or emailing a PDF.
+    """
+    seller_id = get_settings().ki_billing_company_id
+    return seller_id is not None and seller_id == company_id
+
+
+async def billed_excl_vat_for_period(
+    db: AsyncSession,
+    *,
+    company_id: int,
+    subscription: KiSubscription,
+) -> Decimal:
+    """Total amount (excl. VAT) already invoiced for ``subscription``'s running billing month."""
+    period_start = as_utc(subscription.current_period_start).astimezone(_OSLO).date()
+    period_end = as_utc(subscription.current_period_end).astimezone(_OSLO).date()
+    rows = list(
+        await db.scalars(
+            select(KiBillingInvoice.amount_excl_vat).where(
+                KiBillingInvoice.company_id == company_id,
+                KiBillingInvoice.period_start == period_start,
+                KiBillingInvoice.period_end == period_end,
+            )
+        )
+    )
+    total = sum((Decimal(str(amount)) for amount in rows), Decimal("0.00"))
+    return total.quantize(Decimal("0.01"))
 
 
 async def load_seller_company(db: AsyncSession) -> Company:
@@ -174,6 +207,7 @@ async def _create_and_deliver_invoice(
     invoice_note: str,
     plan_name: str,
     moment: datetime,
+    deliver: bool = True,
 ) -> KiBillingInvoice:
     issue_date = moment.astimezone(_OSLO).date()
     due_date = issue_date + timedelta(days=_DUE_DAYS)
@@ -236,16 +270,17 @@ async def _create_and_deliver_invoice(
     db.add(record)
     await db.flush()
 
-    await _deliver_invoice(
-        db,
-        mailer=mailer,
-        seller=seller,
-        buyer=buyer,
-        issued=issued,
-        record=record,
-        plan_name=plan_name,
-    )
-    await db.flush()
+    if deliver:
+        await _deliver_invoice(
+            db,
+            mailer=mailer,
+            seller=seller,
+            buyer=buyer,
+            issued=issued,
+            record=record,
+            plan_name=plan_name,
+        )
+        await db.flush()
     return record
 
 
@@ -257,8 +292,9 @@ async def issue_subscription_invoice(
     buyer: Company,
     subscription: KiSubscription,
     now: datetime | None = None,
+    deliver: bool = True,
 ) -> KiBillingInvoice | None:
-    """Issue and deliver one monthly section 5-1 invoice for ``subscription``.
+    """Issue and optionally deliver one monthly section 5-1 invoice for ``subscription``.
 
     Idempotent for ``(buyer.id, period_start, period_end, plan)``: returns the
     existing invoice row if this billing cycle and tier was already invoiced.
@@ -309,6 +345,7 @@ async def issue_subscription_invoice(
         ),
         plan_name=plan_name,
         moment=moment,
+        deliver=deliver,
     )
 
 
@@ -320,6 +357,7 @@ async def issue_upgrade_invoice(
     buyer: Company,
     subscription: KiSubscription,
     now: datetime | None = None,
+    deliver: bool = True,
 ) -> KiBillingInvoice | None:
     """Issue a section 5-1 difference invoice when upgrading mid-period.
 
@@ -384,6 +422,7 @@ async def issue_upgrade_invoice(
         ),
         plan_name=plan_name,
         moment=moment,
+        deliver=deliver,
     )
 
 
@@ -431,11 +470,19 @@ async def _deliver_invoice(
                 record.delivered_at = utc_now()
         except (peppol_smp.SmpLookupError, PeppolError, ademico.AdemicoError) as error:
             delivery_error = type(error).__name__
-            logger.warning(
-                "Could not send KI invoice %s via EHF (%s); falling back to email/portal",
-                record.invoice_number,
-                delivery_error,
-            )
+            if isinstance(error, PeppolError) or not getattr(error, "logged", False):
+                logger.error(
+                    "Could not send KI invoice %s via EHF (%s); falling back to email/portal",
+                    record.invoice_number,
+                    delivery_error,
+                    exc_info=error,
+                )
+            else:
+                logger.warning(
+                    "Could not send KI invoice %s via EHF (%s); falling back to email/portal",
+                    record.invoice_number,
+                    delivery_error,
+                )
 
     # 2. Send PDF by email when mailer and address are configured.
     if mailer.configured and record.recipient_email:
@@ -456,7 +503,7 @@ async def _deliver_invoice(
             ehf_sent=ehf_sent,
             pdf_bytes=pdf_bytes,
             pdf_filename=faktura_pdf.filename_for(issued),
-            portal_url=f"{base_url}/ki/about/#planer",
+            portal_url=f"{base_url}/planer/",
         )
         result = await mailer.send(mail)
         if result.sent:
@@ -465,7 +512,9 @@ async def _deliver_invoice(
                 record.delivery_status = KiInvoiceDeliveryStatus.SENT.value
                 record.delivered_at = utc_now()
         elif not ehf_sent:
-            delivery_error = result.error or "email_delivery_failed"
+            # Map raw mailer error prose to a fixed machine code so PII or
+            # provider error details never reach error_code or /drift/ logs.
+            delivery_error = "email_delivery_failed"
 
     if (
         not ehf_sent
@@ -474,6 +523,60 @@ async def _deliver_invoice(
     ):
         record.delivery_status = KiInvoiceDeliveryStatus.FAILED.value
         record.error_code = delivery_error[:64]
+        logger.error(
+            "KI subscription invoice %s delivery failed (%s)",
+            record.invoice_number,
+            record.error_code,
+        )
+
+
+async def deliver_billing_invoice(
+    db: AsyncSession,
+    *,
+    mailer: Mailer,
+    invoice_id: int,
+) -> KiBillingInvoice | None:
+    """Deliver a committed ``pending`` KI billing invoice via EHF and/or email.
+
+    Runs in a follow-up transaction after the section 5-1 invoice and renewal
+    period have committed so an external delivery crash can never roll back the
+    ledger voucher or cause a duplicate invoice on retry.
+    """
+    record = await db.scalar(
+        select(KiBillingInvoice).where(KiBillingInvoice.id == invoice_id).with_for_update()
+    )
+    if record is None or record.delivery_status != KiInvoiceDeliveryStatus.PENDING.value:
+        return record
+    if record.seller_document_id is None:
+        return record
+
+    seller = await db.scalar(
+        select(Company)
+        .options(selectinload(Company.bank_accounts))
+        .where(Company.id == record.seller_company_id)
+    )
+    buyer = await db.get(Company, record.company_id)
+    issued = await db.scalar(
+        select(SalesDocument)
+        .options(selectinload(SalesDocument.lines), selectinload(SalesDocument.party))
+        .where(SalesDocument.id == record.seller_document_id)
+    )
+    if seller is None or buyer is None or issued is None:
+        return record
+
+    plan = ki_plans.by_code(record.plan)
+    plan_name = plan.name if plan is not None else record.plan
+    await _deliver_invoice(
+        db,
+        mailer=mailer,
+        seller=seller,
+        buyer=buyer,
+        issued=issued,
+        record=record,
+        plan_name=plan_name,
+    )
+    await db.flush()
+    return record
 
 
 async def list_invoices(db: AsyncSession, company_id: int) -> list[KiBillingInvoice]:
@@ -542,9 +645,21 @@ async def process_due_subscriptions(
     renewed = 0
     ended = 0
     for sub_id in candidates:
+        pending_invoice_id: int | None = None
         async with sessions() as db:
-            sub = await db.get(KiSubscription, sub_id)
+            # Row-lock with skip_locked so concurrent worker instances never
+            # double-renew or double-invoice the same subscription.
+            sub = await db.scalar(
+                select(KiSubscription)
+                .where(KiSubscription.id == sub_id)
+                .with_for_update(skip_locked=True)
+            )
             if sub is None:
+                continue
+            if sub.status not in (
+                KiSubscriptionStatus.ACTIVE.value,
+                KiSubscriptionStatus.CANCELING.value,
+            ):
                 continue
             if as_utc(sub.current_period_end) > moment:
                 continue
@@ -558,11 +673,15 @@ async def process_due_subscriptions(
                 or sub.cancel_at_period_end
                 or sub.status == KiSubscriptionStatus.CANCELING.value
             ):
-                sub.status = KiSubscriptionStatus.CANCELED.value
-                sub.canceled_at = sub.canceled_at or moment
-                sub.updated_at = moment
-                await db.commit()
-                ended += 1
+                try:
+                    sub.status = KiSubscriptionStatus.CANCELED.value
+                    sub.canceled_at = sub.canceled_at or moment
+                    sub.updated_at = moment
+                    await db.commit()
+                    ended += 1
+                except Exception:
+                    await db.rollback()
+                    logger.exception("Could not finalize canceled KI subscription %d", sub_id)
                 continue
 
             if not is_billing_configured():
@@ -571,7 +690,7 @@ async def process_due_subscriptions(
             try:
                 plan = ki_plans.by_code(sub.plan)
                 if plan is not None:
-                    sub.weekly_value_nok = plan.weekly_value_nok
+                    sub.weekly_value_nok = ki_plans.effective_weekly_value_nok(plan)
                     sub.price_excl_vat = plan.price_excl_vat
                     sub.vat_amount = plan.vat
                     sub.price_incl_vat = plan.price_incl_vat
@@ -582,19 +701,42 @@ async def process_due_subscriptions(
                 sub.updated_at = moment
                 await db.flush()
 
-                await issue_subscription_invoice(
-                    db,
-                    storage,
-                    mailer,
-                    buyer=buyer,
-                    subscription=sub,
-                    now=moment,
-                )
+                # Never invoice or send EHF to the billing company itself on renewal.
+                # Commit the issued section 5-1 invoice and renewal period BEFORE
+                # calling external delivery (EHF / email) so a delivery error or
+                # timeout can never roll back an issued invoice or cause double-sends.
+                if not is_billing_company(buyer.id):
+                    record = await issue_subscription_invoice(
+                        db,
+                        storage,
+                        mailer,
+                        buyer=buyer,
+                        subscription=sub,
+                        now=moment,
+                        deliver=False,
+                    )
+                    if (
+                        record is not None
+                        and record.delivery_status == KiInvoiceDeliveryStatus.PENDING.value
+                    ):
+                        pending_invoice_id = record.id
                 await db.commit()
                 renewed += 1
             except Exception:
                 await db.rollback()
                 logger.exception("Could not renew KI subscription %d", sub_id)
+                continue
+
+        if pending_invoice_id is not None:
+            async with sessions() as db:
+                try:
+                    await deliver_billing_invoice(db, mailer=mailer, invoice_id=pending_invoice_id)
+                    await db.commit()
+                except Exception:
+                    await db.rollback()
+                    logger.exception(
+                        "Could not deliver renewed KI billing invoice %d", pending_invoice_id
+                    )
 
     return renewed, ended
 

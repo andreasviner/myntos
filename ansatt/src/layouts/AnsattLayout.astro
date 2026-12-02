@@ -1,0 +1,435 @@
+---
+import FeedbackWidget from '../components/FeedbackWidget.astro';
+import Logo from '../components/Logo.astro';
+
+interface Props {
+  title: string;
+  description?: string;
+  chrome?: 'default' | 'minimal';
+}
+
+const {
+  title,
+  description = 'Myntos Ansattportal — min lønn, vaktplan, ferie, utlegg og personlig ansatt-KI.',
+  chrome = 'default',
+} = Astro.props;
+
+const path = Astro.url.pathname;
+const isMinimal = chrome === 'minimal';
+const isActive = (target: string) =>
+  target === '/' ? path === '/' : path.startsWith(target);
+---
+
+<!doctype html>
+<html lang="nb" data-auth={isMinimal ? undefined : 'inn'}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="description" content={description} />
+    <meta name="theme-color" content="#0b7a61" />
+    <title>{title}</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48.png" />
+    <link rel="apple-touch-icon" sizes="192x192" href="/favicon-192.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <script is:inline>
+      (function () {
+        var q = (window.__myntosEarlyErrors = window.__myntosEarlyErrors || []);
+        var onErr = function (e) {
+          if (q.length < 10) {
+            q.push({
+              kind: 'unhandled_error',
+              error: e.error,
+              filename: e.filename,
+              lineno: e.lineno,
+              message: e.message,
+            });
+          }
+        };
+        var onRej = function (e) {
+          if (q.length < 10) q.push({ kind: 'unhandled_rejection', error: e.reason });
+        };
+        window.addEventListener('error', onErr);
+        window.addEventListener('unhandledrejection', onRej);
+        window.__myntosEarlyCleanup = function () {
+          window.removeEventListener('error', onErr);
+          window.removeEventListener('unhandledrejection', onRej);
+        };
+      })();
+      try {
+        const store = window.localStorage;
+        const urlLang = new URLSearchParams(window.location.search).get('lang');
+        if (urlLang === 'en' || urlLang === 'nb') {
+          store.setItem('myntos.lang', urlLang);
+        }
+        if (store.getItem('myntos.lang') === 'en') {
+          document.documentElement.dataset.lang = 'en';
+          document.documentElement.lang = 'en';
+          window.setTimeout(function () {
+            document.documentElement.dataset.i18nReady = 'true';
+          }, 350);
+        }
+        const t = store.getItem('myntos.theme');
+        if (t === 'dark' || t === 'light') document.documentElement.dataset.theme = t;
+      } catch {}
+    </script>
+  </head>
+  <body>
+    <a class="skip-link" href="#innhold">Hopp til innhold</a>
+
+    <header class="topbar">
+      <div class="topbar-inner">
+        <a class="brand" href="/">
+          <Logo class="brand-logo" />
+          <span class="brand-name">Myntos</span>
+          <span class="brand-badge">Ansatt</span>
+        </a>
+
+        {isMinimal && (
+          <div class="topbar-minimal-actions">
+            <button
+              class="icon-btn lang-btn"
+              type="button"
+              data-lang-toggle
+              data-no-translate
+              aria-label="Switch language to English"
+              title="Switch language to English"
+            >
+              EN
+            </button>
+          </div>
+        )}
+
+        {!isMinimal && (
+          <>
+            <nav class="nav" aria-label="Hovedmeny">
+              <a class:list={['nav-link', { active: isActive('/') }]} href="/">Oversikt</a>
+              <a class:list={['nav-link', { active: isActive('/lonn/') }]} href="/lonn/">Min lønn</a>
+              <a class:list={['nav-link', { active: isActive('/vakter/') }]} href="/vakter/">Vakter</a>
+              <a class:list={['nav-link', { active: isActive('/ferie/') }]} href="/ferie/">Ferie &amp; fravær</a>
+              <a class:list={['nav-link', { active: isActive('/utlegg/') }]} href="/utlegg/">Utlegg &amp; reise</a>
+              <a class:list={['nav-link', { active: isActive('/ki/') }]} href="/ki/">KI-assistent</a>
+            </nav>
+
+            <div class="topbar-right">
+              <div class="portal-links">
+                <a class="portal-pill" id="link-timelister" href="https://timelister.myntos.no/">
+                  Timelister ↗
+                </a>
+                <a class="portal-pill" id="link-regnskap" href="https://myntos.no/" hidden>
+                  Regnskap ↗
+                </a>
+              </div>
+
+              <span class="company-chip" id="chrome-company-name" hidden></span>
+              <select
+                class="company-select"
+                id="chrome-company-select"
+                aria-label="Velg selskap"
+                hidden
+              ></select>
+
+              <a class="user-link" id="chrome-user" href="/konto/" title="Min konto og tilgang"></a>
+
+              <button
+                class="icon-btn lang-btn"
+                type="button"
+                data-lang-toggle
+                data-no-translate
+                aria-label="Switch language to English"
+                title="Switch language to English"
+              >
+                EN
+              </button>
+              <button
+                class="icon-btn"
+                id="btn-theme"
+                type="button"
+                aria-label="Bytt lyst/mørkt tema"
+                title="Bytt tema"
+              >
+                <svg class="icon-sun" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <circle cx="12" cy="12" r="4.2" fill="currentColor"></circle>
+                  <path
+                    d="M12 2.5v2.2M12 19.3v2.2M4.2 12H2M22 12h-2.2M6.3 6.3 4.7 4.7M19.3 19.3l-1.6-1.6M17.7 6.3l1.6-1.6M4.7 19.3l1.6-1.6"
+                    stroke="currentColor"
+                    stroke-width="1.7"
+                    stroke-linecap="round"></path>
+                </svg>
+                <svg class="icon-moon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <path
+                    d="M20 14.2A8.2 8.2 0 0 1 9.8 4a8.4 8.4 0 1 0 10.2 10.2Z"
+                    fill="currentColor"></path>
+                </svg>
+              </button>
+              <button class="btn btn-ghost btn-sm" id="btn-logout" type="button">Logg ut</button>
+            </div>
+          </>
+        )}
+      </div>
+    </header>
+
+    <div class="other-tab-banner" id="other-tab-banner" hidden>
+      Du byttet selskap i en annen fane.
+      <button class="btn btn-sm btn-primary" id="btn-other-tab-reload" type="button">
+        Last siden på nytt
+      </button>
+    </div>
+
+    <main id="innhold" class:list={['main', { 'main-narrow': isMinimal }]}>
+      <slot />
+    </main>
+
+    <footer class="footer">
+      <div class="footer-inner">
+        <span>Myntos Ansattportal — kun dine egne opplysninger, helt adskilt fra regnskapet · © 2026 Lindeman Technologies</span>
+        <span class="footer-links">
+          {!isMinimal && (
+            <>
+              <button type="button" class="footer-link-btn" data-feedback-trigger>
+                Gi tilbakemelding
+              </button>
+              <span>·</span>
+            </>
+          )}
+          <a href="/konto/">Konto &amp; tilgang</a>
+          <span>·</span>
+          <a href="https://myntos.no/personvern/" target="_blank" rel="noopener">Personvern</a>
+        </span>
+      </div>
+    </footer>
+
+    {!isMinimal && <FeedbackWidget portalHost="ansatt.myntos.no" />}
+
+    <script>
+      import { installClientErrorReporting } from '../lib/clienterrors';
+      import { initI18n } from '../lib/i18n';
+      import { initTheme, toggleTheme } from '../lib/session';
+
+      installClientErrorReporting();
+      initI18n();
+      initTheme();
+      const themeBtn = document.getElementById('btn-theme');
+      if (themeBtn) themeBtn.addEventListener('click', () => toggleTheme());
+      const reloadBtn = document.getElementById('btn-other-tab-reload');
+      if (reloadBtn) reloadBtn.addEventListener('click', () => window.location.reload());
+    </script>
+  </body>
+</html>
+
+<style is:global>
+  :root {
+    color-scheme: light;
+    --bg: #f6f9f8;
+    --surface: #ffffff;
+    --surface-2: #f1f6f4;
+    --fg: #10201c;
+    --fg-strong: #061310;
+    --muted: #52645d;
+    --accent: #0b7a61;
+    --accent-hover: #08634e;
+    --accent-fg: #ffffff;
+    --accent-soft: #e3f3ed;
+    --accent-line: #b7dcd0;
+    --gold-soft: #fbf2db;
+    --gold-line: #ebd194;
+    --gold-ink: #7a5404;
+    --ultra: #1d5fd6;
+    --ultra-soft: #e8f1ff;
+    --ultra-line: #b4cdfa;
+    --ultra-ink: #124096;
+    --logo-ring: #1c1f1e;
+    --logo-coin: #0f8a68;
+    --border: #dfe8e4;
+    --border-strong: #c4d3cd;
+    --danger: #a4201f;
+    --danger-bg: #fdeceb;
+    --danger-line: #f0c4c2;
+    --danger-fg: #ffffff;
+    --shadow: 0 1px 2px rgb(10 26 22 / 4%), 0 8px 24px -16px rgb(10 26 22 / 14%);
+    --radius: 14px;
+    --radius-small: 9px;
+    --radius-pill: 999px;
+    --font: 'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', sans-serif;
+    --font-numeric: ui-monospace, 'SF Mono', 'Cascadia Mono', 'Segoe UI Mono', monospace;
+  }
+
+  :root[data-theme='dark'] {
+    color-scheme: dark;
+    --bg: #0a100f;
+    --surface: #121c19;
+    --surface-2: #182521;
+    --fg: #e8efec;
+    --fg-strong: #ffffff;
+    --muted: #93a59f;
+    --accent: #2ed3a5;
+    --accent-hover: #58e0ba;
+    --accent-fg: #04211a;
+    --accent-soft: #10302a;
+    --accent-line: #1d4f43;
+    --gold-soft: #2c2310;
+    --gold-line: #574318;
+    --gold-ink: #f7c95c;
+    --ultra: #5c9bff;
+    --ultra-soft: #112442;
+    --ultra-line: #274c86;
+    --ultra-ink: #9bc4ff;
+    --logo-ring: #eceeed;
+    --logo-coin: #5ee0b4;
+    --border: #21302b;
+    --border-strong: #32443e;
+    --danger: #ff8f8a;
+    --danger-bg: #2c1615;
+    --danger-line: #55231f;
+    --danger-fg: #2a0807;
+    --shadow: 0 1px 2px rgb(0 0 0 / 40%), 0 12px 32px -16px rgb(0 0 0 / 70%);
+  }
+
+  *, *::before, *::after { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    font-family: var(--font);
+    color: var(--fg);
+    background: var(--bg);
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .skip-link { position: absolute; left: -9999px; }
+  .skip-link:focus {
+    left: 1rem; top: 0.75rem; z-index: 999; padding: 0.5rem 0.9rem;
+    background: var(--accent); color: var(--accent-fg); border-radius: var(--radius-small);
+  }
+  .topbar { position: sticky; top: 0; z-index: 40; background: var(--surface); border-bottom: 1px solid var(--border); }
+  .topbar-inner {
+    max-width: 1280px; margin: 0 auto; padding: 0.65rem 1.25rem;
+    display: flex; flex-wrap: wrap; align-items: center; gap: 0.65rem 1rem;
+  }
+  .brand { display: inline-flex; align-items: center; gap: 0.5rem; color: var(--fg-strong); font-weight: 700; text-decoration: none !important; }
+  .brand-logo { width: 28px; height: 28px; }
+  .brand-name { font-size: 1.05rem; letter-spacing: -0.02em; }
+  .brand-badge {
+    font-size: 0.75rem; font-weight: 600; padding: 0.14rem 0.55rem; border-radius: var(--radius-pill);
+    background: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-line);
+  }
+  .nav { display: flex; flex-wrap: wrap; align-items: center; gap: 0.2rem; }
+  .nav-link { padding: 0.4rem 0.72rem; border-radius: var(--radius-small); color: var(--muted); font-weight: 600; font-size: 0.9rem; text-decoration: none !important; }
+  .nav-link:hover { background: var(--surface-2); color: var(--fg-strong); }
+  .nav-link.active { background: var(--accent-soft); color: var(--accent); }
+  .topbar-right { margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem; }
+  .portal-links { display: inline-flex; gap: 0.35rem; }
+  .portal-pill {
+    font-size: 0.8rem; font-weight: 600; padding: 0.24rem 0.6rem; border-radius: var(--radius-pill);
+    border: 1px solid var(--border); background: var(--surface-2); color: var(--fg); text-decoration: none !important;
+  }
+  .portal-pill:hover { border-color: var(--accent); color: var(--accent); }
+  .company-chip { font-size: 0.85rem; font-weight: 600; color: var(--fg-strong); padding: 0.28rem 0.6rem; border-radius: var(--radius-small); background: var(--surface-2); }
+  .company-select { font-size: 0.85rem; padding: 0.3rem 0.6rem; border-radius: var(--radius-small); border: 1px solid var(--border-strong); background: var(--surface); color: var(--fg-strong); }
+  .user-link { font-size: 0.85rem; color: var(--muted); font-weight: 500; padding: 0.25rem 0.45rem; border-radius: var(--radius-small); }
+  .icon-btn {
+    display: inline-flex; align-items: center; justify-content: center;
+    border: 1px solid var(--border); background: var(--surface); color: var(--muted);
+    border-radius: var(--radius-small); width: 32px; height: 32px; cursor: pointer;
+  }
+  .icon-btn:hover { background: var(--surface-2); color: var(--fg-strong); }
+  .icon-btn svg { width: 16px; height: 16px; }
+  .lang-btn {
+    width: auto;
+    min-width: 34px;
+    padding-inline: 0.45rem;
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    line-height: 1;
+    font-family: inherit;
+  }
+  .topbar-minimal-actions {
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+  }
+  :root[data-lang='en']:not([data-i18n-ready='true']) body {
+    opacity: 0;
+  }
+  .icon-btn .icon-sun { display: none; }
+  :root[data-theme='dark'] .icon-btn .icon-sun { display: block; }
+  :root[data-theme='dark'] .icon-btn .icon-moon { display: none; }
+  .other-tab-banner {
+    background: var(--gold-soft); border-bottom: 1px solid var(--gold-line); color: var(--gold-ink);
+    padding: 0.6rem 1.25rem; display: flex; align-items: center; justify-content: center; gap: 0.75rem; font-size: 0.9rem; font-weight: 600;
+  }
+  .main { flex: 1; width: 100%; max-width: 1280px; margin: 0 auto; padding: 1.4rem 1.25rem 2.5rem; }
+  .main-narrow { max-width: 540px; }
+  .footer { border-top: 1px solid var(--border); background: var(--surface); padding: 0.9rem 1.25rem; font-size: 0.82rem; color: var(--muted); }
+  body:has(.feedback-fab) .footer { padding-bottom: 4.25rem; }
+  .footer-inner { max-width: 1280px; margin: 0 auto; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.5rem; }
+  .footer-links { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+  .footer-link-btn { border: 0; background: transparent; padding: 0; font: inherit; color: var(--accent); cursor: pointer; }
+  .footer-link-btn:hover { text-decoration: underline; }
+
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 1.15rem 1.25rem; box-shadow: var(--shadow); }
+  .card + .card { margin-top: 1rem; }
+  .card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem; margin-bottom: 0.85rem; }
+  .card-head h2, .card-head h3 { margin: 0; font-size: 1.05rem; color: var(--fg-strong); }
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 0.4rem;
+    border-radius: var(--radius-small); border: 1px solid transparent; padding: 0.52rem 0.95rem;
+    font-size: 0.9rem; font-weight: 600; font-family: inherit; cursor: pointer; text-decoration: none !important;
+  }
+  .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+  .btn-sm { padding: 0.34rem 0.7rem; font-size: 0.82rem; }
+  .btn-primary { background: var(--accent); color: var(--accent-fg); }
+  .btn-primary:hover:not(:disabled) { background: var(--accent-hover); }
+  .btn-ghost { background: var(--surface); color: var(--fg); border-color: var(--border-strong); }
+  .btn-ghost:hover:not(:disabled) { background: var(--surface-2); }
+  .btn-danger { background: var(--danger); color: var(--danger-fg); }
+  .btn-gold { background: var(--gold-soft); color: var(--gold-ink); border-color: var(--gold-line); }
+
+  .field { display: flex; flex-direction: column; gap: 0.3rem; }
+  .field label { font-size: 0.82rem; font-weight: 600; color: var(--muted); }
+  .input, select.input, textarea.input {
+    font-family: inherit; font-size: 0.92rem; padding: 0.48rem 0.7rem; border-radius: var(--radius-small);
+    border: 1px solid var(--border-strong); background: var(--surface); color: var(--fg-strong); width: 100%;
+  }
+  .input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+  .notice { padding: 0.7rem 0.95rem; border-radius: var(--radius-small); font-size: 0.9rem; margin-bottom: 0.9rem; }
+  .notice-ok { background: var(--accent-soft); border: 1px solid var(--accent-line); color: var(--accent); }
+  .notice-warn { background: var(--gold-soft); border: 1px solid var(--gold-line); color: var(--gold-ink); }
+  .notice-err { background: var(--danger-bg); border: 1px solid var(--danger-line); color: var(--danger); }
+
+  .badge {
+    display: inline-flex; align-items: center; padding: 0.16rem 0.55rem; border-radius: var(--radius-pill);
+    font-size: 0.76rem; font-weight: 600; border: 1px solid var(--border); background: var(--surface-2); color: var(--muted);
+  }
+  .badge-ok { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent); }
+  .badge-warn { background: var(--gold-soft); border-color: var(--gold-line); color: var(--gold-ink); }
+  .badge-err { background: var(--danger-bg); border-color: var(--danger-line); color: var(--danger); }
+
+  .num { font-family: var(--font-numeric); font-variant-numeric: tabular-nums; }
+  .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(185px, 1fr)); gap: 0.75rem; margin-bottom: 1rem; }
+  .kpi { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.9rem 1rem; }
+  .kpi-label { font-size: 0.78rem; color: var(--muted); font-weight: 600; }
+  .kpi-value { font-size: 1.35rem; font-weight: 700; color: var(--fg-strong); margin-top: 0.15rem; }
+
+  .chip-row { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+  .chip {
+    border: 1px solid var(--border-strong); background: var(--surface-2); color: var(--fg);
+    border-radius: var(--radius-pill); padding: 0.22rem 0.65rem; font-size: 0.8rem; font-weight: 600; cursor: pointer; font-family: inherit;
+  }
+  .chip:hover, .chip.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+
+  .table-wrap { overflow-x: auto; }
+  table.data-table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+  table.data-table th, table.data-table td { padding: 0.55rem 0.6rem; border-bottom: 1px solid var(--border); text-align: left; vertical-align: middle; }
+  table.data-table th { font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.03em; color: var(--muted); background: var(--surface-2); }
+  .muted { color: var(--muted); }
+  .muted-sm { color: var(--muted); font-size: 0.84rem; }
+</style>

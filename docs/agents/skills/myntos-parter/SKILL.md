@@ -41,9 +41,13 @@ All paths are on `https://api.myntos.no`.
 
 ## Steps
 
-1. **Look first.** `GET /api/v1/companies/{company_id}/parties`, or with
-   `?party_type=kunde` or `?party_type=leverandor` for one kind. Each party
-   has:
+1. **Look first.** `GET /api/v1/companies/{company_id}/parties`, optionally
+   narrowed with `?party_type=kunde` or `?party_type=leverandor`, `?sok=<text>`
+   (case-insensitive match on name, orgnr, party_id, or city), `?orgnr=<9 digits>`
+   (exact match ignoring spaces), and optional pagination `limit` (1–500) and
+   `offset`. To fetch one party directly by its primary key, call
+   `GET /api/v1/companies/{company_id}/parties/{party_pk}` (404 `party_not_found`
+   if absent). Each party has:
    - `id`: **the number the API takes back**, as `party_pk` below and as
      `party_id` on an invoice ([myntos-faktura](https://myntos.no/llms/skills/myntos-faktura.md)).
    - `party_id`: the number people see and say, «kunde nr. 10003». Generated

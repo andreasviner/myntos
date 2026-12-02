@@ -51,12 +51,37 @@ class Permission(enum.StrEnum):
     # whoever makes one must be somebody the company chose, as for billing.
     INTEGRATION_MANAGE = "integration:manage"
     # Creating and using AI agent keys for this company. Held by viewer and
-    # above, but deliberately withheld from revisor: an external auditor reads
-    # the books, exports SAF-T and checks the audit trail directly without
-    # minting long-lived automated credentials.
+    # above, and by ansatt (strictly narrowed to self-scoped time/employee
+    # routes — never ledger:read), but deliberately withheld from revisor: an
+    # external auditor reads the books, exports SAF-T and checks the audit trail
+    # directly without minting long-lived automated credentials.
     AGENT_KEY_CREATE = "agent_key:create"
+    # Self-scoped time tracking on timelister.myntos.no (own hours, live clock,
+    # own timesheet periods, and non-financial project list). Deliberately
+    # separate from ledger:read/write so invited staff and their AI have zero
+    # visibility into the company's books, rates, or colleagues.
+    TIME_SELF_READ = "time:self:read"
+    TIME_SELF_WRITE = "time:self:write"
+    # Self-scoped employee portal on ansatt.myntos.no (own payslips, own shifts
+    # and open shifts, own vacation/absence, own expense/travel claims).
+    EMPLOYEE_SELF_READ = "employee:self:read"
+    EMPLOYEE_SELF_WRITE = "employee:self:write"
+    # Isolated employee KI assistant sharing the company's KI quota and models
+    # with context restricted strictly to the caller's own hours, shifts,
+    # vacation, payslips, and allowed project names (never books or colleagues).
+    EMPLOYEE_KI = "employee:ki"
 
 
+_EMPLOYEE: frozenset[Permission] = frozenset(
+    {
+        Permission.TIME_SELF_READ,
+        Permission.TIME_SELF_WRITE,
+        Permission.EMPLOYEE_SELF_READ,
+        Permission.EMPLOYEE_SELF_WRITE,
+        Permission.EMPLOYEE_KI,
+        Permission.AGENT_KEY_CREATE,
+    }
+)
 _REVISOR: frozenset[Permission] = frozenset(
     {
         Permission.ORGANIZATION_READ,
@@ -64,8 +89,17 @@ _REVISOR: frozenset[Permission] = frozenset(
         Permission.LEDGER_READ,
     }
 )
-_VIEWER: frozenset[Permission] = _REVISOR | {Permission.AGENT_KEY_CREATE}
-_MEMBER: frozenset[Permission] = _VIEWER | {Permission.LEDGER_WRITE}
+_VIEWER: frozenset[Permission] = _REVISOR | {
+    Permission.AGENT_KEY_CREATE,
+    Permission.TIME_SELF_READ,
+    Permission.EMPLOYEE_SELF_READ,
+}
+_MEMBER: frozenset[Permission] = _VIEWER | {
+    Permission.LEDGER_WRITE,
+    Permission.TIME_SELF_WRITE,
+    Permission.EMPLOYEE_SELF_WRITE,
+    Permission.EMPLOYEE_KI,
+}
 _ADMIN: frozenset[Permission] = _MEMBER | {
     Permission.ORGANIZATION_MANAGE,
     Permission.MEMBER_MANAGE,
@@ -84,6 +118,7 @@ ROLE_PERMISSIONS: Mapping[OrganizationRole, frozenset[Permission]] = {
     OrganizationRole.MEMBER: _MEMBER,
     OrganizationRole.VIEWER: _VIEWER,
     OrganizationRole.REVISOR: _REVISOR,
+    OrganizationRole.EMPLOYEE: _EMPLOYEE,
 }
 
 

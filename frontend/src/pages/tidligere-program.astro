@@ -1,28 +1,37 @@
 ---
+import Loader from '../components/Loader.astro';
+import Mascot from '../components/Mascot.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 import { PROGRAMS } from '../lib/programs';
+import { LEDGER_FORMAT_OPTIONS } from '../lib/uploadkind';
 ---
 
 <BaseLayout
   title="Hent regnskapet fra et annet program | Myntos"
-  description="Last opp SAF-T-filene fra det gamle regnskapsprogrammet. Myntos henter tidligere år og året du står i, og sammenligner de to programmene."
+  description="Last opp regnskapseksport fra Tripletex, Fiken, PowerOffice, Conta, Visma, DNB, SpareBank 1, Uni Economy, Xero, QuickBooks og andre. Myntos gjenkjenner formatet automatisk."
   width="wide"
 >
-  <header class="page-head">
-    <div>
-      <p class="eyebrow">Hent regnskapet fra et annet program</p>
-      {/* Selskapet er overskriften: det som hentes, føres i ett regnskap, og
-          navnet skal stå der man ser det før noe føres. */}
-      <h1 data-session-company></h1>
-      <p class="muted orgnr" id="orgnr"></p>
+  <div class="page-banner import-banner">
+    <div class="page-banner-copy">
+      <header class="page-head">
+        <div>
+          <p class="eyebrow">Hent regnskapet fra et annet program</p>
+          {/* Selskapet er overskriften: det som hentes, føres i ett regnskap, og
+              navnet skal stå der man ser det før noe føres. */}
+          <h1 data-session-company></h1>
+          <p class="muted orgnr" id="orgnr"></p>
+        </div>
+      </header>
+      <p class="lead">
+        Slipp eksportfilene fra ditt forrige regnskapsprogram her — SAF-T, Tripletex Årsregnskap
+        (ZIP/CSV), SIE4, GBAT10, Excel/CSV eller bilagsarkiv. Myntos gjenkjenner formatet
+        automatisk og viser alt før noe føres.
+      </p>
     </div>
-  </header>
-
-  <p class="lead">
-    Last opp SAF-T-filene fra det gamle regnskapsprogrammet, en fil for hvert regnskapsår. Myntos
-    henter tidligere år og året du står i, viser hva som blir ført, og fører alt samlet når du sier
-    ja.
-  </p>
+    <div class="page-banner-art">
+      <Mascot pose="flytting" width={144} />
+    </div>
+  </div>
 
   {/* Programmet personen kommer fra. Regnskapet hentes likt fra alle, med
       SAF-T-filene under; valget legger bare til det som gjelder det ene
@@ -52,38 +61,53 @@ import { PROGRAMS } from '../lib/programs';
   </ol>
 
   <p class="status" id="page-status" hidden></p>
-  <div class="empty" id="loading">Henter …</div>
+  <div class="loading-box" id="loading">
+    <Loader variant="screen" label="Henter innlesing …" />
+  </div>
 
-  {/* Opplastingen. Filene sendes én gang; alt etterpå skjer på serveren. */}
+  {/* Opplastingen. Filene gjenkjennes automatisk og sendes en gang; regnskapsimporten skjer på serveren. */}
   <section class="card" id="upload-card" hidden>
-    <h2 class="card-title">Last opp SAF-T-filene</h2>
+    <h2 class="card-title">Last opp regnskapsfilene</h2>
     <form id="upload-form" novalidate>
       <label class="dropzone" id="dropzone">
         <input
           type="file"
           id="upload-files"
           multiple
-          accept=".xml,.zip,application/xml,text/xml,application/zip"
+          accept=".xml,.zip,.pdf,.se,.si,.txt,.gbat,.csv,.xlsx,application/xml,text/xml,application/zip,application/pdf,text/csv,text/plain,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         />
-        <span class="dropzone-title">SAF-T-filer fra det gamle programmet</span>
+        <span class="dropzone-title">Slipp eksportfiler fra det gamle programmet her</span>
         <span class="dropzone-hint">
-          Dra filene hit, eller trykk for å velge. XML eller ZIP, en fil for hvert år, fra 1. januar.
+          Dra filene hit, eller trykk for å velge. SAF-T (XML/ZIP), Tripletex Årsregnskap (ZIP/CSV),
+          SIE4 (.se/.si), GBAT10, hovedbok/saldobalanse/lister (CSV/Excel) eller bilagsarkiv (ZIP/PDF).
         </span>
       </label>
-      {/* Bare for programmet som har en samlet eksport med SAF-T-filene i
-          (Fiken). En slik ZIP leses uansett hva som er valgt (lib/programs.ts). */}
+      {/* Bare for programmer som har en samlet eksport med SAF-T-filene i
+          (Fiken, Visma eAccounting). En slik ZIP leses uansett hva som er valgt. */}
       <p class="card-hint" id="program-export" hidden></p>
+      <p class="card-hint" id="detect-busy" hidden>Gjenkjenner filformat og program …</p>
       <ul class="chosen" id="chosen" hidden></ul>
       <details class="more">
         <summary>Flere valg</summary>
-        <label class="field">
-          <span>Til og med (valgfritt)</span>
-          <input type="date" id="upload-til" />
-          <span class="field-hint">
-            Tomt for alt i filene. Har du allerede ført bilag i Myntos i år, velg dagen før det
-            første av dem.
-          </span>
-        </label>
+        <div class="more-grid">
+          <label class="field">
+            <span>Eksportformat</span>
+            <select id="upload-format">
+              {LEDGER_FORMAT_OPTIONS.map((opt) => <option value={opt.value}>{opt.label}</option>)}
+            </select>
+            <span class="field-hint">
+              Myntos oppdager formatet automatisk. Overstyr bare dersom du vil tvinge et bestemt format.
+            </span>
+          </label>
+          <label class="field">
+            <span>Til og med (valgfritt)</span>
+            <input type="date" id="upload-til" />
+            <span class="field-hint">
+              Tomt for alt i filene. Har du allerede ført bilag i Myntos i år, velg dagen før det
+              første av dem.
+            </span>
+          </label>
+        </div>
       </details>
       <div class="actions">
         <button type="submit" class="btn btn-primary" id="upload-button">Last opp og les filene</button>
@@ -94,11 +118,33 @@ import { PROGRAMS } from '../lib/programs';
       </div>
       <p class="status" id="upload-status" hidden></p>
     </form>
+    <details class="more supported-overview">
+      <summary>Støttede programmer og eksportformater ({PROGRAMS.length - 1} regnskapsprogrammer)</summary>
+      <ul class="program-matrix">
+        {PROGRAMS.filter((p) => p.slug !== 'annet-program').map((p) => (
+          <li>
+            <strong>{p.name}</strong>
+            <span class="muted">{p.exportSummary}</span>
+          </li>
+        ))}
+      </ul>
+    </details>
     <p class="card-hint fineprint">
       Ingenting føres før du har sett over det. Filene ligger hos Myntos bare til regnskapet er
       ført eller innlesingen er forkastet, og høyst i 14 dager. Ta vare på dem selv: sammen med
       det gamle programmets bilagsarkiv er de dokumentasjonen for årene før Myntos.
     </p>
+  </section>
+
+  {/* Tilleggsfiler gjenkjent automatisk ved opplasting: bilagsarkiv (ZIP), saldobalanse,
+      kunder/leverandører og produkter (CSV/Excel). Ingenting importeres før du trykker. */}
+  <section class="card" id="extra-card" hidden aria-live="polite">
+    <h2 class="card-title">Gjenkjente tilleggsfiler</h2>
+    <p class="card-hint">
+      Disse filene ble automatisk gjenkjent som bilagsarkiv, saldobalanse eller registre. Forhåndsvis
+      først og importer det du ønsker.
+    </p>
+    <div id="extra-body"></div>
   </section>
 
   {/* Innlesingen slik serveren har den: under arbeid, til gjennomgang, ført
@@ -166,17 +212,17 @@ import { PROGRAMS } from '../lib/programs';
   <section class="card" id="compare-card" hidden>
     <h2 class="card-title">Sammenlign med det gamle programmet</h2>
     <p class="card-hint">
-      Fører du i begge programmene en periode, tar du ut en ny SAF-T-fil for året fra det gamle og
-      laster den opp her. Myntos sammenligner det som er ført fra 1. januar per konto, per kunde og
-      leverandør, og mva per termin.
+      Fører du i begge programmene en periode, tar du ut en ny eksportfil (SAF-T, Tripletex CSV,
+      SIE4 eller hovedbok) for året fra det gamle og laster den opp her. Myntos sammenligner det som
+      er ført fra 1. januar per konto, per kunde og leverandør, og mva per termin.
     </p>
     <form id="compare-form" novalidate>
       <label class="field">
-        <span>Ny SAF-T-fil fra det gamle programmet</span>
+        <span>Ny eksportfil fra det gamle programmet (SAF-T, Tripletex CSV, SIE4 eller hovedbok)</span>
         <input
           type="file"
           id="compare-file"
-          accept=".xml,.zip,application/xml,text/xml,application/zip"
+          accept=".xml,.zip,.se,.si,.txt,.gbat,.csv,.xlsx,application/xml,text/xml,application/zip,text/csv,text/plain,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         />
       </label>
       <label class="field til">
@@ -311,6 +357,15 @@ import { PROGRAMS } from '../lib/programs';
     border-color: var(--accent);
     background: var(--accent-soft);
   }
+  .dropzone:has(input:focus-visible) {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+    border-color: var(--accent);
+  }
+  .card-hint + form,
+  .card-hint + .kept-search {
+    margin-top: 0.9rem;
+  }
   .dropzone input {
     position: absolute;
     inset: 0;
@@ -341,10 +396,41 @@ import { PROGRAMS } from '../lib/programs';
     border-radius: var(--radius-small);
     font-size: 0.92rem;
   }
+  .chosen :global(li > span:first-child),
+  #import-card :global(.adds li > span:first-child) {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
   .chosen :global(.size) {
     color: var(--faint);
     font-variant-numeric: tabular-nums;
     margin-left: 0.5rem;
+  }
+  .chosen :global(.detect-meta) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem 0.5rem;
+    margin-top: 0.2rem;
+    font-size: 0.84rem;
+    color: var(--muted);
+  }
+  .chosen :global(.detect-badge),
+  #extra-card :global(.detect-badge) {
+    display: inline-block;
+    padding: 0.05rem 0.45rem;
+    border-radius: var(--radius-pill);
+    font-size: 0.76rem;
+    font-weight: 650;
+    border: 1px solid var(--accent-line);
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  .chosen :global(.detect-badge[data-tone='warn']),
+  #extra-card :global(.detect-badge[data-tone='warn']) {
+    border-color: var(--negative);
+    background: transparent;
+    color: var(--negative);
   }
   .more {
     margin-top: 0.9rem;
@@ -354,12 +440,64 @@ import { PROGRAMS } from '../lib/programs';
     color: var(--muted);
     font-size: 0.92rem;
   }
+  .more-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem 1.5rem;
+  }
   .til {
     max-width: 22rem;
   }
   .more .field {
     margin: 0.75rem 0 0;
     max-width: 22rem;
+    flex: 1 1 16rem;
+  }
+  .program-matrix {
+    list-style: none;
+    padding: 0;
+    margin: 0.75rem 0 0;
+    display: grid;
+    gap: 0.45rem 1.25rem;
+    grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr));
+    font-size: 0.86rem;
+  }
+  .program-matrix li {
+    display: grid;
+    gap: 0.1rem;
+    padding: 0.4rem 0;
+    border-bottom: 1px solid var(--border);
+  }
+  #extra-card :global(.extra-item) {
+    padding: 0.85rem 0;
+    border-top: 1px solid var(--border);
+    display: grid;
+    gap: 0.45rem;
+  }
+  #extra-card :global(.extra-item:first-child) {
+    border-top: none;
+    padding-top: 0.25rem;
+  }
+  #extra-card :global(.extra-head) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+  }
+  #extra-card :global(.extra-controls) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  #extra-card :global(.extra-controls select) {
+    width: auto;
+    min-width: 11rem;
+  }
+  #extra-card :global(.extra-result) {
+    margin: 0.25rem 0 0;
+    font-size: 0.9rem;
   }
   .actions {
     display: flex;
@@ -666,9 +804,11 @@ import { PROGRAMS } from '../lib/programs';
 </style>
 
 <script>
+  import { reportUnexpectedError } from '../lib/clienterrors';
   import {
     ApiError,
     archiveDocumentImport,
+    detectImportFiles,
     discardDocumentImport,
     discardSaftImport,
     getDocumentImport,
@@ -681,13 +821,16 @@ import { PROGRAMS } from '../lib/programs';
     listSaftImports,
     markMvaFiledElsewhere,
     postSaftImport,
+    readSaldobalanse,
     uploadPrintouts,
     uploadSaftFiles,
     type Company,
+    type DetectedImportFile,
     type DocumentImport,
     type DocumentReview,
     type ImportedDocument,
     type ImportedDocumentPage,
+    type LedgerFormatOverride,
     type MvaPeriodRow,
     type PrintedVoucher,
     type SaftArchive,
@@ -696,6 +839,11 @@ import { PROGRAMS } from '../lib/programs';
     type SaftImportFinding,
     type SaftMoveReview,
   } from '../lib/api';
+  import {
+    importBilagZip,
+    importPartiesCsv,
+    importProductsCsv,
+  } from '../lib/api_skatt_ekstra';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
   import { fileSize, isoDate, kroner, orgnummer, todayIso } from '../lib/format';
@@ -725,7 +873,7 @@ import { PROGRAMS } from '../lib/programs';
     switchedNote,
     type Program,
   } from '../lib/programs';
-  import { classify, place, type UploadBox } from '../lib/uploadkind';
+  import { classify, place, routeLabel, type UploadBox } from '../lib/uploadkind';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
   import {
     archiveLabel,
@@ -746,12 +894,29 @@ import { PROGRAMS } from '../lib/programs';
   const importBody = el<HTMLDivElement>('#import-body');
   const compareBody = el<HTMLDivElement>('#compare-body');
   const fileInput = el<HTMLInputElement>('#upload-files');
+  const formatSelect = el<HTMLSelectElement>('#upload-format');
+  const extraBody = el<HTMLDivElement>('#extra-body');
   const docsBody = el<HTMLDivElement>('#docs-body');
   const programSelect = el<HTMLSelectElement>('#program');
   const keptSearch = el<HTMLInputElement>('#kept-search');
 
+  /** Filer over 40 MB (f.eks. Fiken komplett eksport på 500 MB) gjenkjennes lokalt
+      så nettleseren slipper å laste opp arkivet to ganger. */
+  const MAX_SERVER_DETECT_BYTES = 40 * 1024 * 1024;
+
+  interface ExtraQueuedFile {
+    file: File;
+    detected: DetectedImportFile;
+    partyDefault: 'kunde' | 'leverandor';
+    statusText: string;
+    statusTone: 'ok' | 'error' | '';
+    busy: boolean;
+  }
+
   let company: Company;
   let chosen: File[] = [];
+  const detectedByKey = new Map<string, DetectedImportFile>();
+  let extraQueue: ExtraQueuedFile[] = [];
   let importJob: SaftImport | null = null;
   let compareJob: SaftImport | null = null;
   let history: SaftImport[] = [];
@@ -1776,24 +1941,54 @@ import { PROGRAMS } from '../lib/programs';
           renderHistory();
           renderDocs();
         })
-        .catch(() => {
+        .catch((error: unknown) => {
           // Et mistet svar er ikke en feil ved innlesingen: neste runde spør igjen.
+          reportUnexpectedError(error);
         })
         .finally(schedule);
     }, POLL_MS);
   }
 
-  // --- Opplasting --------------------------------------------------------------
+  // --- Opplasting og automatisk gjenkjenning ----------------------------------
+
+  function fileKey(file: File): string {
+    return `${file.name}::${file.size}`;
+  }
 
   function renderChosen(): void {
     const list = el<HTMLUListElement>('#chosen');
     list.replaceChildren(
       ...chosen.map((file, index) => {
         const item = node('li');
+        const info = node('div');
         const name = node('span', file.name);
         name.append(node('span', fileSize(file.size), 'size'));
+        info.append(name);
+        const det = detectedByKey.get(fileKey(file));
+        if (det !== undefined) {
+          const meta = node('div', undefined, 'detect-meta');
+          const badge = node('span', det.export_type_label, 'detect-badge');
+          meta.append(badge);
+          if (det.program_name) meta.append(node('span', det.program_name));
+          if (det.years.length > 0) {
+            meta.append(
+              node(
+                'span',
+                det.years.length === 1
+                  ? `${det.years[0]}`
+                  : `${det.years[0]}-${det.years[det.years.length - 1]}`,
+              ),
+            );
+          }
+          if (det.orgnr_matches === false) {
+            const warn = node('span', `Feil org.nr. (${det.orgnr})`, 'detect-badge');
+            warn.dataset.tone = 'warn';
+            meta.append(warn);
+          }
+          info.append(meta);
+        }
         item.append(
-          name,
+          info,
           button('Fjern', 'btn btn-ghost btn-small', () => {
             chosen = chosen.filter((_, i) => i !== index);
             renderChosen();
@@ -1805,32 +2000,251 @@ import { PROGRAMS } from '../lib/programs';
     show(list, chosen.length > 0);
   }
 
+  function renderExtra(): void {
+    const card = el('#extra-card');
+    show(card, extraQueue.length > 0);
+    if (extraQueue.length === 0) {
+      extraBody.replaceChildren();
+      return;
+    }
+    const mayWrite = canInCompany(company, 'ledger:write');
+    extraBody.replaceChildren(
+      ...extraQueue.map((entry, index) => {
+        const wrap = node('div', undefined, 'extra-item');
+        const head = node('div', undefined, 'extra-head');
+        const title = node('div');
+        const badge = node('span', routeLabel(entry.detected.target_route), 'detect-badge');
+        title.append(badge, document.createTextNode(' '), node('strong', entry.file.name));
+        title.append(node('span', fileSize(entry.file.size), 'size'));
+        head.append(
+          title,
+          button('Fjern', 'btn btn-ghost btn-small', () => {
+            extraQueue = extraQueue.filter((_, i) => i !== index);
+            renderExtra();
+          }),
+        );
+        wrap.append(head, node('p', entry.detected.summary, 'card-hint'));
+
+        const controls = node('div', undefined, 'extra-controls');
+        if (entry.detected.target_route === 'parties') {
+          const select = node('select');
+          select.setAttribute('aria-label', 'Standard partstype');
+          const optK = node('option', 'Standard: Kunder');
+          optK.value = 'kunde';
+          const optL = node('option', 'Standard: Leverandører');
+          optL.value = 'leverandor';
+          select.append(optK, optL);
+          select.value = entry.partyDefault;
+          select.addEventListener('change', () => {
+            entry.partyDefault = select.value === 'leverandor' ? 'leverandor' : 'kunde';
+          });
+          controls.append(select);
+        }
+
+        if (entry.detected.target_route === 'saldobalanse') {
+          const previewBtn = button('Forhåndsvis linjer', 'btn btn-ghost btn-small', () => {
+            void runExtra(entry, true);
+          });
+          previewBtn.disabled = entry.busy || !mayWrite;
+          controls.append(
+            previewBtn,
+            link('/inngaende-balanse/', 'Åpne Inngående balanse', 'btn btn-primary btn-small'),
+          );
+        } else if (
+          entry.detected.target_route === 'bilag_zip' ||
+          entry.detected.target_route === 'parties' ||
+          entry.detected.target_route === 'products'
+        ) {
+          const previewBtn = button('Forhåndsvis', 'btn btn-ghost btn-small', () => {
+            void runExtra(entry, true);
+          });
+          previewBtn.disabled = entry.busy || !mayWrite;
+          const importLabel =
+            entry.detected.target_route === 'bilag_zip'
+              ? 'Importer og koble vedlegg'
+              : entry.detected.target_route === 'parties'
+                ? 'Importer kontakter'
+                : 'Importer produkter';
+          const importBtn = button(importLabel, 'btn btn-primary btn-small', () => {
+            void runExtra(entry, false);
+          });
+          importBtn.disabled = entry.busy || !mayWrite;
+          controls.append(previewBtn, importBtn);
+        }
+        wrap.append(controls);
+
+        if (entry.statusText) {
+          const st = node('p', entry.statusText, 'status extra-result');
+          if (entry.statusTone) st.dataset.tone = entry.statusTone;
+          wrap.append(st);
+        }
+        return wrap;
+      }),
+    );
+  }
+
+  async function runExtra(entry: ExtraQueuedFile, dryRun: boolean): Promise<void> {
+    entry.busy = true;
+    entry.statusText = dryRun ? 'Forhåndsviser …' : 'Importerer …';
+    entry.statusTone = '';
+    renderExtra();
+    try {
+      const route = entry.detected.target_route;
+      if (route === 'bilag_zip') {
+        const res = await importBilagZip(company.id, entry.file, {
+          software: entry.detected.program_name ?? program?.name ?? undefined,
+          dryRun,
+        });
+        entry.statusText = dryRun
+          ? `Forhåndsvisning (${res.total_files} filer): ${res.matched_count} matcher eksisterende bilag, ` +
+            `${res.archived_unmatched_count} lagres i dokumentarkivet, ${res.skipped_count} hoppes over.`
+          : `Ferdig (${res.total_files} filer): ${res.matched_count} lagt på bilag, ` +
+            `${res.archived_unmatched_count} arkivert i dokumentarkivet, ${res.skipped_count} hoppet over.`;
+        entry.statusTone = 'ok';
+        if (!dryRun && res.archived_unmatched_count > 0) void loadKept();
+      } else if (route === 'parties') {
+        const res = await importPartiesCsv(company.id, entry.file, {
+          defaultType: entry.partyDefault,
+          dryRun,
+        });
+        entry.statusText = dryRun
+          ? `Forhåndsvisning (${res.total_rows} rader): ${res.valid_rows} klare, ${res.skipped_count} duplikater, ${res.error_count} feil.`
+          : `Ferdig (${res.total_rows} rader): ${res.created_count} opprettet, ${res.skipped_count} duplikater, ${res.error_count} feil.`;
+        entry.statusTone = res.error_count > 0 ? 'error' : 'ok';
+      } else if (route === 'products') {
+        const res = await importProductsCsv(company.id, entry.file, dryRun);
+        entry.statusText = dryRun
+          ? `Forhåndsvisning (${res.total_rows} rader): ${res.valid_rows} klare, ${res.skipped_count} duplikater, ${res.error_count} feil.`
+          : `Ferdig (${res.total_rows} rader): ${res.created_count} opprettet, ${res.skipped_count} duplikater, ${res.error_count} feil.`;
+        entry.statusTone = res.error_count > 0 ? 'error' : 'ok';
+      } else if (route === 'saldobalanse') {
+        const review = await readSaldobalanse(company.id, entry.file);
+        const errors = review.findings.filter((f) => f.severity === 'feil');
+        entry.statusText =
+          `Leste ${review.lines.length} kontoer (debet ${kroner(review.total_debit)}, kredit ${kroner(review.total_credit)}). ` +
+          (errors.length > 0
+            ? `${errors.length} funn å rette før føring: ${errors[0].message}`
+            : 'Balanserer — åpne Inngående balanse for å kontrollere og føre.');
+        entry.statusTone = errors.length > 0 ? 'error' : 'ok';
+      }
+    } catch (error: unknown) {
+      entry.statusText = error instanceof ApiError ? error.message : 'Handlingen feilet.';
+      entry.statusTone = 'error';
+    } finally {
+      entry.busy = false;
+      renderExtra();
+    }
+  }
+
   /**
-   * Legger filene der de hører hjemme, uansett hvor de ble sluppet: en
-   * SAF-T-fil til SAF-T-filene, en utskrift av bilag til kortet for den, og
-   * resten ingen steder, med en setning om hva den er (lib/uploadkind.ts).
-   * Sier filene hvilket program de er fra, følger valget over med.
+   * Gjenkjenner og plasserer filer automatisk uansett hvor de slippes.
+   * Normale filer (<= 40 MB) inspiseres på serveren (POST .../import/gjenkjenn) for full
+   * nøyaktighet på ZIP, Excel, CSV, SIE4, GBAT10 og PDF; store arkiver (> 40 MB) klassifiseres
+   * lokalt så nettleseren aldri laster opp et stort arkiv to ganger.
    */
   async function addFiles(files: File[], droppedOn: UploadBox): Promise<void> {
     if (files.length === 0) return;
     const notes: string[] = [];
     let refused = false;
-    const add = (list: File[], file: File): void => {
+    const addUnique = (list: File[], file: File): void => {
       if (!list.some((known) => known.name === file.name && known.size === file.size)) list.push(file);
     };
+
+    const forServer: File[] = [];
+    const forLocal: File[] = [];
     for (const file of files) {
+      if (droppedOn === 'saft' && file.size > 0 && file.size <= MAX_SERVER_DETECT_BYTES) {
+        forServer.push(file);
+      } else {
+        forLocal.push(file);
+      }
+    }
+
+    if (forServer.length > 0) {
+      show(el('#detect-busy'), true);
+      try {
+        const response = await detectImportFiles(company.id, forServer);
+        for (let i = 0; i < forServer.length; i++) {
+          const file = forServer[i];
+          const det = response.files[i];
+          if (det === undefined) {
+            forLocal.push(file);
+            continue;
+          }
+          detectedByKey.set(fileKey(file), det);
+          const detectedProgram = programBySlug(det.program_slug);
+          if (detectedProgram !== null && detectedProgram.slug !== program?.slug) {
+            choose(detectedProgram);
+            notes.push(switchedNote(detectedProgram));
+          }
+          if (det.target_route === 'ledger_import') {
+            addUnique(chosen, file);
+            if (det.orgnr_matches === false) {
+              refused = true;
+              notes.push(det.summary);
+            }
+          } else if (det.target_route === 'printout_vedlegg') {
+            const ttx = programBySlug('tripletex');
+            if (ttx !== null && program?.slug !== ttx.slug) {
+              choose(ttx);
+              notes.push(switchedNote(ttx));
+            }
+            addUnique(docsChosen, file);
+            notes.push(
+              `«${file.name}» ble gjenkjent som bilagsutskrift fra Tripletex og lagt i «Vedlegg fra Tripletex» under.`,
+            );
+          } else if (
+            det.target_route === 'bilag_zip' ||
+            det.target_route === 'saldobalanse' ||
+            det.target_route === 'parties' ||
+            det.target_route === 'products'
+          ) {
+            if (!extraQueue.some((e) => fileKey(e.file) === fileKey(file))) {
+              const suggested = det.details.suggested_party_type;
+              extraQueue.push({
+                file,
+                detected: det,
+                partyDefault: suggested === 'leverandor' ? 'leverandor' : 'kunde',
+                statusText: '',
+                statusTone: '',
+                busy: false,
+              });
+            }
+            notes.push(`«${file.name}» ble gjenkjent som ${det.export_type_label.toLowerCase()} (se under).`);
+          } else if (det.target_route === 'bank') {
+            refused = true;
+            notes.push(`«${file.name}»: ${det.summary}`);
+          } else if (det.target_route === 'ehf') {
+            refused = true;
+            notes.push(`«${file.name}»: ${det.summary}`);
+          } else {
+            refused = true;
+            notes.push(`«${file.name}»: ${det.summary}`);
+          }
+        }
+      } catch {
+        // Fallback til lokal klassifisering hvis nettverket glapp under gjenkjenning.
+        forLocal.push(...forServer);
+      } finally {
+        show(el('#detect-busy'), false);
+      }
+    }
+
+    for (const file of forLocal) {
       const placed = place(file.name, await classify(file), droppedOn, program);
       if (placed.program !== null) {
         choose(placed.program);
         notes.push(switchedNote(placed.program));
       }
-      if (placed.box === 'saft') add(chosen, file);
-      else if (placed.box === 'printout') add(docsChosen, file);
+      if (placed.box === 'saft') addUnique(chosen, file);
+      else if (placed.box === 'printout') addUnique(docsChosen, file);
       else refused = true;
       if (placed.note !== null) notes.push(placed.note);
     }
+
     renderChosen();
     renderDocsChosen();
+    renderExtra();
     const status = droppedOn === 'saft' ? uploadStatus : el<HTMLParagraphElement>('#docs-status');
     setStatus(status, notes.join(' '), refused ? 'error' : 'ok');
   }
@@ -1856,7 +2270,7 @@ import { PROGRAMS } from '../lib/programs';
   el<HTMLFormElement>('#upload-form').addEventListener('submit', (event) => {
     event.preventDefault();
     if (chosen.length === 0) {
-      setStatus(uploadStatus, 'Velg SAF-T-filene fra det gamle programmet først.');
+      setStatus(uploadStatus, 'Velg regnskapsfilene fra det gamle programmet først.');
       return;
     }
     const submit = el<HTMLButtonElement>('#upload-button');
@@ -1866,10 +2280,15 @@ import { PROGRAMS } from '../lib/programs';
     show(progress, true);
     const text = el('#upload-progress-text');
     text.textContent = 'Laster opp …';
+    const chosenFormat = (formatSelect.value || 'auto') as LedgerFormatOverride;
     uploadSaftFiles(
       company.id,
       chosen,
-      { til: el<HTMLInputElement>('#upload-til').value || null },
+      {
+        til: el<HTMLInputElement>('#upload-til').value || null,
+        format: chosenFormat,
+        program: program?.slug ?? null,
+      },
       (sent, total) => {
         el<HTMLSpanElement>('#upload-bar').style.width = `${Math.round((sent / total) * 100)}%`;
         text.textContent =
@@ -1879,6 +2298,7 @@ import { PROGRAMS } from '../lib/programs';
       },
     )
       .then((job) => {
+        for (const uploaded of chosen) detectedByKey.delete(fileKey(uploaded));
         chosen = [];
         renderChosen();
         importJob = job;
@@ -1978,7 +2398,7 @@ import { PROGRAMS } from '../lib/programs';
     event.preventDefault();
     const file = el<HTMLInputElement>('#compare-file').files?.[0];
     if (file === undefined) {
-      setStatus(compareStatus, 'Velg en ny SAF-T-fil fra det gamle programmet.');
+      setStatus(compareStatus, 'Velg en ny eksportfil fra det gamle programmet.');
       return;
     }
     const submit = el<HTMLButtonElement>('#compare-button');
@@ -1986,7 +2406,7 @@ import { PROGRAMS } from '../lib/programs';
     setStatus(compareStatus, '');
     const placed = place(file.name, await classify(file), 'saft', program);
     if (placed.box !== 'saft') {
-      setStatus(compareStatus, placed.note ?? 'Velg en ny SAF-T-fil fra det gamle programmet.');
+      setStatus(compareStatus, placed.note ?? 'Velg en ny eksportfil fra det gamle programmet.');
       submit.disabled = false;
       return;
     }
@@ -1994,7 +2414,11 @@ import { PROGRAMS } from '../lib/programs';
     uploadSaftFiles(
       company.id,
       [file],
-      { compare: true, til: el<HTMLInputElement>('#compare-til').value || null },
+      {
+        compare: true,
+        til: el<HTMLInputElement>('#compare-til').value || null,
+        program: program?.slug ?? null,
+      },
       (sent, total) => {
         compareBody.replaceChildren(
           node('p', `Laster opp … ${Math.round((sent / total) * 100)} %`, 'card-hint'),

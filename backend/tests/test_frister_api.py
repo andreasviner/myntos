@@ -125,6 +125,30 @@ def by_label(body: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return {row["label"]: row for row in body["frister"]}
 
 
+def book_entry(
+    client: TestClient,
+    company_id: int,
+    occurred_on: str,
+    *,
+    type_code: str = "salg_hoy_sats",
+    gross_amount: str = "1250.00",
+    tax_code: str | None = None,
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "type_code": type_code,
+        "occurred_on": occurred_on,
+        "gross_amount": gross_amount,
+        "description": f"Bilag {occurred_on}",
+        "payment_method": "bank",
+    }
+    if tax_code is not None:
+        payload["tax_code"] = tax_code
+    response = write(client, "POST", f"/api/v1/companies/{company_id}/cashflow", json=payload)
+    assert response.status_code == 201, response.text
+    body: dict[str, Any] = response.json()
+    return body
+
+
 def test_an_aksjeselskap_sees_its_year_soonest_first(client: TestClient) -> None:
     company = books(client)
     # The September-October term is over and filed; its deadline is ahead.
@@ -172,8 +196,10 @@ def test_an_aksjeselskap_sees_its_year_soonest_first(client: TestClient) -> None
 
 def test_a_term_in_the_books_with_nothing_filed_is_overdue(client: TestClient) -> None:
     company = books(client)
+    book_entry(client, company["id"], "2026-01-20")
+    book_entry(client, company["id"], "2026-07-20")
     insert_mva_filing(client, company["id"], year=2026, index=2, status="annet_program")
-    # Checked is not filed.
+    # Checked is not filed: even at 0 kr, a validated return waits to be sent.
     insert_mva_filing(client, company["id"], year=2026, index=3, status="validert")
     rows = by_label(frister(client, company["id"]))
 
@@ -187,6 +213,33 @@ def test_a_term_in_the_books_with_nothing_filed_is_overdue(client: TestClient) -
     # The next year's terms, up to the window's end; the fifth is due after it.
     assert rows["Mva-melding for 4. termin 2027 (juli-august)"]["deadline"] == "2027-10-11"
     assert "Mva-melding for 5. termin 2027 (september-oktober)" not in rows
+
+
+def test_empty_zero_kr_overdue_mva_terms_are_omitted_while_upcoming_and_active_stay(
+    client: TestClient,
+) -> None:
+    """Past unfiled 0 kr terms with no reportable VAT lines must not flood «Frister»."""
+    company = books(client)
+    cid = company["id"]
+    # 1. termin: completely empty (0 kr) -> omitted when overdue.
+    # 2. termin: posted VAT sale reversed in the same term -> nets to 0 kr / 0 lines -> omitted.
+    sale = book_entry(client, cid, "2026-03-10")
+    rev = write(client, "POST", f"/api/v1/companies/{cid}/cashflow/{sale['id']}/reversal")
+    assert rev.status_code in (200, 201), rev.text
+    # 3. termin: real taxable sale -> overdue.
+    book_entry(client, cid, "2026-05-15")
+    # 4. termin: VAT-exempt export sale (code 52: 0 kr payable, reportable basis line) -> overdue.
+    book_entry(client, cid, "2026-07-15", type_code="salg_eksport", tax_code="52")
+
+    rows = by_label(frister(client, cid))
+    assert "Mva-melding for 1. termin 2026 (januar-februar)" not in rows
+    assert "Mva-melding for 2. termin 2026 (mars-april)" not in rows
+    assert rows["Mva-melding for 3. termin 2026 (mai-juni)"]["is_overdue"] is True
+    assert rows["Mva-melding for 4. termin 2026 (juli-august)"]["is_overdue"] is True
+    # Upcoming 0 kr terms stay on the list so the company sees future deadlines.
+    assert rows["Mva-melding for 5. termin 2026 (september-oktober)"]["is_overdue"] is False
+    assert rows["Mva-melding for 5. termin 2026 (september-oktober)"]["done"] is False
+    assert rows["Mva-melding for 6. termin 2026 (november-desember)"]["is_overdue"] is False
 
 
 def test_a_term_from_before_the_books_is_not_called_missed(client: TestClient) -> None:
@@ -203,10 +256,62 @@ def test_a_term_from_before_the_books_is_not_called_missed(client: TestClient) -
 def test_only_terms_after_vat_registration(client: TestClient) -> None:
     company = books(client)
     set_company(client, company["id"], vat_registered_from=date(2026, 7, 15))
+    book_entry(client, company["id"], "2026-08-10")
     labels = by_label(frister(client, company["id"]))
     assert not [label for label in labels if "2026 (mai-juni)" in label]
     # The term registration starts in is the first melding.
     assert "Mva-melding for 4. termin 2026 (juli-august)" in labels
+
+
+def test_brreg_snapshot_registration_date_omits_pre_registration_mva_terms(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Even before ``vat_registered_from`` is set on Company, the stored Brreg snapshot
+    prevents pre-registration terms from appearing (both upcoming and past)."""
+    company = books(client)
+    cid = company["id"]
+    register_answer(
+        client,
+        cid,
+        fetched_at=datetime(2026, 10, 20, 8, tzinfo=UTC),
+        established_on="2026-08-24",
+        registered_on="2026-09-01",
+        registered_in_vat_register_on="2026-10-13",
+    )
+    insert_mva_filing(client, cid, year=2026, index=5, status="mottatt")
+
+    # Even before 4. termin's deadline (2026-10-12), 4. termin is omitted because
+    # registration began in 5. termin (2026-10-13).
+    monkeypatch.setattr(frister_api, "_today", lambda: date(2026, 9, 15))
+    rows_sep = by_label(frister(client, cid))
+    assert "Mva-melding for 4. termin 2026 (juli-august)" not in rows_sep
+    assert "Mva-melding for 5. termin 2026 (september-oktober)" in rows_sep
+
+    # Late November (like DIALGA AS): zero overdue MVA terms; 5. termin is met.
+    monkeypatch.setattr(frister_api, "_today", lambda: date(2026, 11, 29))
+    rows_nov = by_label(frister(client, cid))
+    assert not [r for r in rows_nov.values() if r["kind"] == "mva_melding" and r["is_overdue"]]
+    assert rows_nov["Mva-melding for 5. termin 2026 (september-oktober)"]["done"] is True
+    assert "Mva-melding for 6. termin 2026 (november-desember)" in rows_nov
+
+    # If the company had retroactive VAT booked in 4. termin while vat_registered_from
+    # is still unset, 4. termin is not hidden.
+    book_entry(client, cid, "2026-08-25")
+    rows_retro = by_label(frister(client, cid))
+    assert rows_retro["Mva-melding for 4. termin 2026 (juli-august)"]["is_overdue"] is True
+
+
+def test_deregistered_company_keeps_closing_term_only(client: TestClient) -> None:
+    """A mid-term deregistration still owes its closing term, and nothing after it."""
+    company = books(client)
+    cid = company["id"]
+    book_entry(client, cid, "2026-05-10")
+    set_company(client, cid, vat_registered=False, vat_registered_until=date(2026, 5, 15))
+
+    rows = by_label(frister(client, cid))
+    mva_terms = {(r["year"], r["termin"]) for r in rows.values() if r["kind"] == "mva_melding"}
+    assert mva_terms == {(2026, 3)}
+    assert rows["Mva-melding for 3. termin 2026 (mai-juni)"]["is_overdue"] is True
 
 
 def test_not_vat_registered_has_no_mva_terms(client: TestClient) -> None:
@@ -345,6 +450,9 @@ def test_a_form_the_list_does_not_know_gets_its_mva_terms_only(client: TestClien
 
 def test_a_wound_up_company_has_no_dates_after_its_last_day(client: TestClient) -> None:
     company = books(client)
+    book_entry(client, company["id"], "2026-01-15")
+    book_entry(client, company["id"], "2026-03-15")
+    book_entry(client, company["id"], "2026-05-15")
     set_company(client, company["id"], wound_up_on=date(2026, 6, 1))
     body = frister(client, company["id"])
     assert body["wound_up_on"] == "2026-06-01"

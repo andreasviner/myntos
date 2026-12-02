@@ -1,4 +1,5 @@
 ---
+import Loader from '../components/Loader.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 ---
 
@@ -22,14 +23,23 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   </header>
 
   <p class="lead">
-    Det du kjøper for å bruke i minst tre år, og som koster 30 000 kroner eller mer, er et
-    driftsmiddel. Det føres ikke som kostnad med en gang, men står i anleggsregisteret og avskrives
-    litt hvert år på saldoen for sin saldogruppe. Her registrerer du driftsmidlene, og fører årets
-    avskrivninger når året er over.
+    Registrer varige driftsmidler (30 000 kr eller mer) og bokfør både regnskapsmessige og
+    skattemessige avskrivninger.
   </p>
+  <details class="page-guide">
+    <summary>Hva hører hjemme i anleggsregisteret?</summary>
+    <div class="page-guide-body">
+      <p>
+        Innkjøp som skal brukes i minst tre år og koster 30 000 kr eller mer, kostnadsføres ikke med
+        en gang, men aktiveres i balansen og avskrives over levetiden og på sin saldogruppe.
+      </p>
+    </div>
+  </details>
 
   <p class="status" id="page-status" hidden></p>
-  <div class="empty" id="loading">Henter …</div>
+  <div class="loading-box" id="loading">
+    <Loader variant="screen" label="Henter anleggsregisteret …" />
+  </div>
 
   <section class="card" id="assets-card" hidden>
     <div class="card-head">
@@ -392,9 +402,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
   .card-head {
     display: flex;
+    flex-wrap: wrap;
     justify-content: space-between;
     align-items: center;
-    gap: 1rem;
+    gap: 0.75rem 1rem;
   }
   .sub {
     font-size: 1rem;
@@ -410,11 +421,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   .lines :global(td) {
     text-align: left;
     padding: 0.35rem 0.5rem;
-    border-bottom: 1px solid var(--border, #ddd);
+    border-bottom: 1px solid var(--border);
     vertical-align: top;
   }
   .lines :global(.num) {
     text-align: right;
+    white-space: nowrap;
   }
   .lines :global(input) {
     width: 8rem;
@@ -459,14 +471,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
   .month-picker {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 0.45rem;
     font-size: 0.9rem;
     flex: none;
   }
+  .month-picker select {
+    width: auto;
+  }
   .lines :global(tfoot td) {
     font-weight: 700;
-    border-top: 2px solid var(--border, #ddd);
+    border-top: 2px solid var(--border);
   }
 </style>
 
@@ -882,6 +898,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     groupCell.append(select);
     const accountCell = document.createElement('td');
     const accountInput = document.createElement('input');
+    accountInput.type = 'text';
     accountInput.className = 'o-account';
     accountInput.inputMode = 'numeric';
     accountInput.maxLength = 4;
@@ -890,6 +907,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const amountCell = document.createElement('td');
     amountCell.className = 'num';
     const amountInput = document.createElement('input');
+    amountInput.type = 'text';
     amountInput.className = 'o-amount';
     amountInput.inputMode = 'decimal';
     amountInput.value = amount;
@@ -946,6 +964,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       return td;
     }
     const input = document.createElement('input');
+    input.type = 'text';
     input.inputMode = 'decimal';
     input.dataset.key = key;
     input.value = value;

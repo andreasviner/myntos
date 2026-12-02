@@ -1,0 +1,1463 @@
+---
+import Loader from '../components/Loader.astro';
+import Mascot from '../components/Mascot.astro';
+import BaseLayout from '../layouts/BaseLayout.astro';
+---
+
+<BaseLayout
+  title="Lager og innkjøp | Myntos"
+  description="Administrer lagersteder, beholdning og verdsettelse (vektet snitt / FIFO på konto 1460), innkjøpsordrer med varemottak og PDF, plukklister og varetelling."
+  width="wide"
+>
+  <div class="lager-page">
+    <header class="page-head">
+      <div>
+        <p class="eyebrow">Lager og innkjøp</p>
+        <h1 data-session-company></h1>
+      </div>
+      <div class="head-actions">
+        <a class="btn btn-ghost btn-small" href="/produkter/">Produktregister</a>
+        <a class="btn btn-ghost btn-small" href="/leverandorfaktura/">Leverandørfaktura</a>
+      </div>
+    </header>
+
+    <p class="lead">
+      Hold løpende oversikt over varebeholdning og lagerverdi (konto 1460) med vektet gjennomsnitt
+      eller FIFO, send innkjøpsordrer til leverandører, registrer varemottak og bokfør
+      varetelling mot 4300 og 1460.
+    </p>
+
+    <p class="status" id="page-status" role="status" hidden></p>
+    <div class="loading-box" id="loading">
+      <Loader variant="screen" label="Henter lagerbeholdning og innkjøpsordrer …" />
+    </div>
+
+    <div id="lager-content" hidden>
+      {/* --- Nøkkeltall ----------------------------------------------------- */}
+      <section class="kpi-grid" aria-label="Nøkkeltall for lager">
+        <div class="kpi-card">
+          <span class="kpi-label">Lagerverdi (1460)</span>
+          <strong class="kpi-value" id="kpi-value">0,00 kr</strong>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Lagersteder</span>
+          <strong class="kpi-value" id="kpi-warehouses">0</strong>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Lagerførte varer</span>
+          <strong class="kpi-value" id="kpi-skus">0</strong>
+        </div>
+        <div class="kpi-card" id="kpi-low-card">
+          <span class="kpi-label">Lav beholdning</span>
+          <strong class="kpi-value" id="kpi-low">0</strong>
+        </div>
+      </section>
+
+      <div class="card readonly-note" id="readonly" hidden>
+        <h2 class="card-title">Du har lesetilgang</h2>
+        <p class="card-hint">
+          Rollen din lar deg se lagerbeholdning, innkjøpsordrer og laste ned PDF-er, men ikke
+          registrere bevegelser eller varetelling.
+        </p>
+      </div>
+
+      {/* --- Lagerbeholdning og verdsettelse -------------------------------- */}
+      <section class="card section-gap" id="beholdning">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">Lagerbeholdning og verdsettelse</h2>
+            <p class="card-hint">
+              Beholdning beregnes fortløpende fra lagerbevegelser. Produkter opprettes i
+              <a href="/produkter/">Produktregister</a>.
+            </p>
+          </div>
+          <div class="filter-bar">
+            <select id="filter-warehouse" aria-label="Filtrer på lagersted"></select>
+            <label class="check-inline">
+              <input type="checkbox" id="filter-low-stock" />
+              <span>Vis kun lav beholdning</span>
+            </label>
+            <button class="btn btn-ghost btn-small" type="button" id="download-picklist">
+              Last ned plukkliste (PDF)
+            </button>
+          </div>
+        </div>
+
+        <div class="table-scroll" id="stock-table-wrap">
+          <table class="data" id="stock-table">
+            <thead>
+              <tr>
+                <th>Lager</th>
+                <th>Produkt</th>
+                <th>Lokasjon / strekkode</th>
+                <th class="num">Beholdning</th>
+                <th class="num">Bestillingspunkt</th>
+                <th>Metode</th>
+                <th class="num">Enhetskost</th>
+                <th class="num">Lagerverdi</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody id="stock-body"></tbody>
+          </table>
+        </div>
+        <div class="empty-box empty-box-compact" id="stock-empty" hidden>
+          <Mascot pose="tom" width={96} />
+          <p>
+            Ingen lagerførte varer ennå. Opprett et lagersted og registrer første varemottak eller
+            lagerbevegelse nedenfor.
+          </p>
+        </div>
+
+        <div class="two-col subgrid" id="stock-write-forms" hidden>
+          <form class="subform" id="settings-form">
+            <h3>Lagerinnstillinger per produkt</h3>
+            <p class="status" id="settings-status" hidden></p>
+            <div class="field-row">
+              <label class="field">
+                <span>Produkt</span>
+                <select name="product_id" id="settings-product" required></select>
+              </label>
+              <label class="field">
+                <span>Verdsettelsesmetode</span>
+                <select name="valuation_method" id="settings-method">
+                  <option value="vektet_snitt">Vektet gjennomsnitt</option>
+                  <option value="fifo">FIFO (først inn, først ut)</option>
+                </select>
+              </label>
+            </div>
+            <div class="field-row">
+              <label class="field">
+                <span>Bestillingspunkt</span>
+                <input type="text" name="reorder_point" inputmode="decimal" value="0" />
+              </label>
+              <label class="field">
+                <span>Hylleplass</span>
+                <input type="text" name="sku_location" maxlength="64" placeholder="F.eks. A-02-1" />
+              </label>
+            </div>
+            <label class="field">
+              <span>Strekkode (EAN / GTIN)</span>
+              <input type="text" name="barcode" maxlength="64" placeholder="Valgfritt" />
+            </label>
+            <label class="check-inline">
+              <input type="checkbox" name="track_stock" checked />
+              <span>Følg lagerbeholdning for produktet</span>
+            </label>
+            <div class="form-actions">
+              <button class="btn btn-primary btn-small" type="submit">Lagre innstillinger</button>
+            </div>
+          </form>
+
+          <form class="subform" id="movement-form">
+            <h3>Registrer bevegelse eller overføring</h3>
+            <p class="status" id="movement-status" hidden></p>
+            <div class="field-row">
+              <label class="field">
+                <span>Type</span>
+                <select name="movement_kind" id="mov-kind">
+                  <option value="mottak">Varemottak (+)</option>
+                  <option value="uttak">Uttak (-)</option>
+                  <option value="salg">Salg (-)</option>
+                  <option value="justering">Justering (+/-)</option>
+                  <option value="overforing">Overføring mellom lager</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Dato</span>
+                <input type="date" name="moved_on" id="mov-date" required />
+              </label>
+            </div>
+            <div class="field-row">
+              <label class="field">
+                <span>Lagersted</span>
+                <select name="warehouse_id" id="mov-warehouse" required></select>
+              </label>
+              <label class="field" id="mov-target-wrap" hidden>
+                <span>Til lagersted</span>
+                <select name="to_warehouse_id" id="mov-to-warehouse"></select>
+              </label>
+            </div>
+            <div class="field-row">
+              <label class="field">
+                <span>Produkt</span>
+                <select name="product_id" id="mov-product" required></select>
+              </label>
+              <label class="field">
+                <span>Antall</span>
+                <input type="text" name="quantity" inputmode="decimal" required placeholder="10" />
+              </label>
+            </div>
+            <div class="field-row">
+              <label class="field" id="mov-cost-wrap">
+                <span>Enhetskost (kr)</span>
+                <input type="text" name="unit_cost" inputmode="decimal" value="0,00" />
+              </label>
+              <label class="field">
+                <span>Referanse / batch</span>
+                <input type="text" name="reference" maxlength="120" placeholder="Følgeseddel eller årsak" />
+              </label>
+            </div>
+            <div class="form-actions">
+              <button class="btn btn-primary btn-small" type="submit">Registrer bevegelse</button>
+            </div>
+          </form>
+        </div>
+      </section>
+
+      {/* --- Lagersteder ---------------------------------------------------- */}
+      <section class="card section-gap" id="lagre">
+        <div class="split-narrow">
+          <form class="subform" id="warehouse-form" hidden>
+            <h3>Nytt lagersted</h3>
+            <p class="status" id="warehouse-status" hidden></p>
+            <div class="field-row">
+              <label class="field">
+                <span>Kode</span>
+                <input type="text" name="code" required maxlength="32" placeholder="HOVED" />
+              </label>
+              <label class="field">
+                <span>Navn</span>
+                <input type="text" name="name" required maxlength="160" placeholder="Hovedlager Oslo" />
+              </label>
+            </div>
+            <label class="field">
+              <span>Adresse (valgfritt)</span>
+              <input type="text" name="address" maxlength="255" placeholder="Industriveien 10, 0665 Oslo" />
+            </label>
+            <label class="check-inline">
+              <input type="checkbox" name="is_default" />
+              <span>Standardlager</span>
+            </label>
+            <div class="form-actions">
+              <button class="btn btn-primary btn-small" type="submit">Opprett lagersted</button>
+            </div>
+          </form>
+
+          <div>
+            <h2 class="card-title">Lagersteder</h2>
+            <div class="table-scroll">
+              <table class="data" id="warehouses-table">
+                <thead>
+                  <tr>
+                    <th>Kode</th>
+                    <th>Navn</th>
+                    <th>Adresse</th>
+                    <th>Standard</th>
+                    <th></th>
+                  </tr>
+                </thead>
+                <tbody id="warehouses-body"></tbody>
+              </table>
+            </div>
+            <p class="muted" id="warehouses-empty" hidden>Ingen lagersteder registrert ennå.</p>
+          </div>
+        </div>
+      </section>
+
+      {/* --- Innkjøpsordrer og varemottak ----------------------------------- */}
+      <section class="card section-gap" id="innkjop">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">Innkjøpsordrer og varemottak</h2>
+            <p class="card-hint">
+              Lag innkjøpsordrer til leverandører, last ned PDF og registrer mottak rett inn på
+              lageret.
+            </p>
+          </div>
+        </div>
+
+        <form class="subform" id="po-form" hidden>
+          <h3>Ny innkjøpsordre</h3>
+          <p class="status" id="po-status" hidden></p>
+          <div class="field-row-3">
+            <label class="field">
+              <span>Leverandør</span>
+              <select name="supplier_id" id="po-supplier" required></select>
+            </label>
+            <label class="field">
+              <span>Mottakslager</span>
+              <select name="warehouse_id" id="po-warehouse" required></select>
+            </label>
+            <label class="field">
+              <span>Ordredato</span>
+              <input type="date" name="order_date" id="po-date" required />
+            </label>
+          </div>
+          <div class="field-row">
+            <label class="field">
+              <span>Forventet levering (valgfritt)</span>
+              <input type="date" name="expected_date" />
+            </label>
+            <label class="field">
+              <span>Merknad (valgfritt)</span>
+              <input type="text" name="notes" maxlength="2000" placeholder="Leveringsinstruks" />
+            </label>
+          </div>
+          <div class="po-lines-wrap">
+            <div class="po-lines-head">
+              <strong>Varelinjer</strong>
+              <button class="btn btn-ghost btn-small" type="button" id="po-add-line">
+                Legg til linje
+              </button>
+            </div>
+            <div id="po-lines"></div>
+          </div>
+          <div class="form-actions">
+            <button class="btn btn-primary" type="submit">Opprett innkjøpsordre</button>
+          </div>
+        </form>
+
+        <div class="subform receipt-panel" id="receipt-card" hidden>
+          <div class="card-head">
+            <h3 id="receipt-title">Registrer varemottak</h3>
+            <button class="btn btn-ghost btn-small" type="button" id="receipt-cancel">Avbryt</button>
+          </div>
+          <p class="status" id="receipt-status" hidden></p>
+          <form id="receipt-form">
+            <div class="field-row-3">
+              <label class="field">
+                <span>Mottaksdato</span>
+                <input type="date" name="received_on" id="receipt-date" required />
+              </label>
+              <label class="field">
+                <span>Referanse (følgeseddel)</span>
+                <input type="text" name="reference" maxlength="120" />
+              </label>
+              <label class="field">
+                <span>Batchnummer (valgfritt)</span>
+                <input type="text" name="batch_number" maxlength="64" />
+              </label>
+            </div>
+            <div id="receipt-lines"></div>
+            <div class="form-actions">
+              <button class="btn btn-primary" type="submit">Bekreft varemottak</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="table-scroll section-gap-sm">
+          <table class="data" id="po-table">
+            <thead>
+              <tr>
+                <th>Nr.</th>
+                <th>Leverandør</th>
+                <th>Lager</th>
+                <th>Ordredato</th>
+                <th>Forventet</th>
+                <th class="num">Sum eks. mva</th>
+                <th>Status</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="po-body"></tbody>
+          </table>
+        </div>
+        <p class="muted" id="po-empty" hidden>Ingen innkjøpsordrer opprettet ennå.</p>
+      </section>
+
+      {/* --- Varetelling og 1460/4300-bokføring ----------------------------- */}
+      <section class="card section-gap" id="varetelling">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">Varetelling og bokføring (1460 / 4300)</h2>
+            <p class="card-hint">
+              Registrer fysisk talt beholdning mot bokført lager. Avvik lagres som
+              varetellingsbevegelser og kan bokføres direkte som balansert bilag mellom 1460
+              Varelager og 4300 Varekostnad i journalen LAGER.
+            </p>
+          </div>
+        </div>
+
+        <form id="stocktake-form" hidden>
+          <p class="status" id="stocktake-status" hidden></p>
+          <div class="field-row-3">
+            <label class="field">
+              <span>Lagersted</span>
+              <select name="warehouse_id" id="st-warehouse" required></select>
+            </label>
+            <label class="field">
+              <span>Telledato</span>
+              <input type="date" name="counted_on" id="st-date" required />
+            </label>
+            <label class="field">
+              <span>Referanse</span>
+              <input type="text" name="reference" maxlength="120" placeholder="Varetelling 31.12" />
+            </label>
+          </div>
+          <div class="form-actions">
+            <button class="btn btn-ghost btn-small" type="button" id="st-prefill">
+              Fyll inn fra lagerbeholdning
+            </button>
+            <button class="btn btn-ghost btn-small" type="button" id="st-add-row">
+              Legg til produktlinje
+            </button>
+          </div>
+          <div id="st-lines" class="section-gap-sm"></div>
+          <label class="check-inline section-gap-sm">
+            <input type="checkbox" name="post_to_ledger" id="st-post-ledger" checked />
+            <span>Bokfør beholdningsendring i regnskapet (konto 1460 / 4300)</span>
+          </label>
+          <div class="form-actions">
+            <button class="btn btn-primary" type="submit">Fullfør varetelling</button>
+          </div>
+        </form>
+
+        <div class="subform section-gap-sm" id="stocktake-result" hidden>
+          <h3 id="st-result-heading">Resultat av varetelling</h3>
+          <p id="st-result-summary"></p>
+          <div class="table-scroll">
+            <table class="data" id="st-result-table">
+              <thead>
+                <tr>
+                  <th>Produkt</th>
+                  <th class="num">Bokført</th>
+                  <th class="num">Talt</th>
+                  <th class="num">Avvik antall</th>
+                  <th class="num">Avvik verdi (kr)</th>
+                </tr>
+              </thead>
+              <tbody id="st-result-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+</BaseLayout>
+
+<style>
+  .page-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-bottom: 0.75rem;
+  }
+  .page-head h1 {
+    margin: 0;
+    font-size: clamp(1.6rem, 1.2rem + 1.6vw, 2.2rem);
+  }
+  .head-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+  .eyebrow {
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: var(--muted);
+    margin: 0 0 0.35rem;
+  }
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+    gap: 0.9rem;
+    margin: 1.25rem 0;
+  }
+  .kpi-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    padding: 0.95rem 1.1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+  }
+  .kpi-label {
+    font-size: 0.8rem;
+    color: var(--muted);
+  }
+  .kpi-value {
+    font-size: 1.35rem;
+    font-variant-numeric: tabular-nums;
+    color: var(--fg-strong);
+  }
+  .kpi-card.is-warn {
+    border-color: var(--gold);
+    background: var(--gold-soft);
+  }
+  .section-gap {
+    margin-top: 1.4rem;
+  }
+  .section-gap-sm {
+    margin-top: 0.9rem;
+  }
+  .card-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.85rem 1rem;
+    margin-bottom: 1rem;
+  }
+  .card-head > :first-child {
+    flex: 1 1 18rem;
+    min-width: 0;
+  }
+  .filter-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.65rem;
+    flex-shrink: 0;
+  }
+  #filter-warehouse {
+    width: auto;
+    min-width: 11rem;
+    max-width: 16rem;
+  }
+  .two-col {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr));
+    gap: 1.2rem;
+    margin-top: 1.2rem;
+  }
+  .split-narrow {
+    display: grid;
+    grid-template-columns: minmax(17rem, 22rem) minmax(0, 1fr);
+    gap: 1.25rem;
+    align-items: start;
+  }
+  @media (max-width: 60rem) {
+    .split-narrow {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  .subform {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    padding: 1rem 1.1rem;
+  }
+  .subform h3 {
+    margin: 0 0 0.7rem;
+    font-size: 1.02rem;
+  }
+  .field-row-3 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+    gap: 0.75rem;
+  }
+  .check-inline {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    font-size: 0.9rem;
+    cursor: pointer;
+  }
+  .form-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.55rem;
+    margin-top: 0.85rem;
+  }
+  .po-lines-wrap {
+    margin-top: 0.85rem;
+  }
+  .po-lines-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 0.5rem;
+  }
+  .receipt-panel {
+    margin-top: 1rem;
+    border-color: var(--accent-line);
+    background: var(--accent-soft);
+  }
+  .num {
+    text-align: right;
+    font-family: var(--font-numeric);
+  }
+
+  /* Dynamisk genererte rader og merkelapper må bruke :global i Astro. */
+  #stock-table :global(.badge-ok) {
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  #stock-table :global(.badge-warn) {
+    background: var(--gold-soft);
+    color: var(--gold);
+  }
+  #stock-table :global(.badge-danger) {
+    background: var(--danger-bg);
+    color: var(--danger);
+  }
+  #stock-table :global(.subtext),
+  #po-table :global(.subtext) {
+    display: block;
+    font-size: 0.82rem;
+    color: var(--muted);
+  }
+  #warehouses-table :global(.row-actions),
+  #po-table :global(.row-actions) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    justify-content: flex-end;
+  }
+  #po-lines :global(.line-row),
+  #st-lines :global(.line-row),
+  #receipt-lines :global(.line-row) {
+    display: grid;
+    grid-template-columns: minmax(10rem, 1.2fr) minmax(10rem, 1.5fr) 6rem 7rem auto;
+    gap: 0.5rem;
+    align-items: end;
+    margin-bottom: 0.5rem;
+  }
+  #st-lines :global(.line-row) {
+    grid-template-columns: minmax(12rem, 2fr) minmax(7.5rem, 9rem) minmax(9.5rem, 11rem) auto;
+  }
+  @media (max-width: 44rem) {
+    #st-lines :global(.line-row) {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  #receipt-lines :global(.line-row) {
+    grid-template-columns: minmax(12rem, 2fr) 7rem 7rem 7rem;
+  }
+</style>
+
+<script>
+  import {
+    ApiError,
+    listParties,
+    listProducts,
+    type Company,
+    type Party,
+    type Product,
+  } from '../lib/api';
+  import {
+    createPurchaseOrder,
+    createStockMovement,
+    createWarehouse,
+    deleteWarehouse,
+    fetchPickListPdf,
+    fetchPurchaseOrderPdf,
+    getLagerOverview,
+    listPurchaseOrders,
+    listWarehouses,
+    receivePurchaseOrder,
+    runStocktake,
+    transferStock,
+    updatePurchaseOrderStatus,
+    updateWarehouse,
+    upsertStockSettings,
+    type MovementKind,
+    type PurchaseOrder,
+    type StockOverview,
+    type ValuationMethod,
+    type Warehouse,
+  } from '../lib/api_erp';
+  import { normaliseAmount } from '../lib/amount';
+  import { currentCompany, loadCompanies } from '../lib/company';
+  import { el, setStatus, show } from '../lib/dom';
+  import {
+    PO_STATUS_LABELS,
+    VALUATION_METHOD_LABELS,
+    formatStockQty,
+    stockHealthBadge,
+  } from '../lib/erp';
+  import { isoDate, kroner, todayIso } from '../lib/format';
+  import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
+
+  const pageStatus = el<HTMLParagraphElement>('#page-status');
+  const filterWarehouse = el<HTMLSelectElement>('#filter-warehouse');
+  const filterLowStock = el<HTMLInputElement>('#filter-low-stock');
+  const stockBody = el<HTMLTableSectionElement>('#stock-body');
+  const stockEmpty = el<HTMLDivElement>('#stock-empty');
+  const warehousesBody = el<HTMLTableSectionElement>('#warehouses-body');
+  const warehousesEmpty = el<HTMLParagraphElement>('#warehouses-empty');
+  const poBody = el<HTMLTableSectionElement>('#po-body');
+  const poEmpty = el<HTMLParagraphElement>('#po-empty');
+
+  const settingsForm = el<HTMLFormElement>('#settings-form');
+  const settingsStatus = el<HTMLParagraphElement>('#settings-status');
+  const movementForm = el<HTMLFormElement>('#movement-form');
+  const movementStatus = el<HTMLParagraphElement>('#movement-status');
+  const movKind = el<HTMLSelectElement>('#mov-kind');
+  const warehouseForm = el<HTMLFormElement>('#warehouse-form');
+  const warehouseStatus = el<HTMLParagraphElement>('#warehouse-status');
+  const poForm = el<HTMLFormElement>('#po-form');
+  const poStatus = el<HTMLParagraphElement>('#po-status');
+  const poLinesHost = el<HTMLDivElement>('#po-lines');
+  const receiptCard = el<HTMLDivElement>('#receipt-card');
+  const receiptForm = el<HTMLFormElement>('#receipt-form');
+  const receiptStatus = el<HTMLParagraphElement>('#receipt-status');
+  const receiptLinesHost = el<HTMLDivElement>('#receipt-lines');
+  const stocktakeForm = el<HTMLFormElement>('#stocktake-form');
+  const stocktakeStatus = el<HTMLParagraphElement>('#stocktake-status');
+  const stLinesHost = el<HTMLDivElement>('#st-lines');
+
+  let company: Company;
+  let warehouses: Warehouse[] = [];
+  let products: Product[] = [];
+  let suppliers: Party[] = [];
+  let overview: StockOverview | null = null;
+  let orders: PurchaseOrder[] = [];
+  let receivingPo: PurchaseOrder | null = null;
+
+  function mayWrite(): boolean {
+    return canInCompany(company, 'ledger:write');
+  }
+
+  function downloadBlob(blob: Blob, filename: string): void {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function fillSelect(
+    select: HTMLSelectElement,
+    items: Array<{ value: string; label: string }>,
+    placeholder?: string,
+  ): void {
+    const prev = select.value;
+    select.replaceChildren();
+    if (placeholder !== undefined) {
+      const opt = document.createElement('option');
+      opt.value = '';
+      opt.textContent = placeholder;
+      select.append(opt);
+    }
+    for (const item of items) {
+      const opt = document.createElement('option');
+      opt.value = item.value;
+      opt.textContent = item.label;
+      select.append(opt);
+    }
+    if (prev && Array.from(select.options).some((o) => o.value === prev)) {
+      select.value = prev;
+    }
+  }
+
+  function syncDropdowns(): void {
+    const whOpts = warehouses.map((w) => ({ value: String(w.id), label: `${w.code} - ${w.name}` }));
+    const prodOpts = products.map((p) => ({
+      value: String(p.id),
+      label: `${p.product_number} - ${p.name}`,
+    }));
+    const supOpts = suppliers.map((s) => ({ value: String(s.id), label: s.name }));
+
+    fillSelect(filterWarehouse, whOpts, 'Alle lagersteder');
+    fillSelect(el<HTMLSelectElement>('#mov-warehouse'), whOpts);
+    fillSelect(el<HTMLSelectElement>('#mov-to-warehouse'), whOpts);
+    fillSelect(el<HTMLSelectElement>('#po-warehouse'), whOpts);
+    fillSelect(el<HTMLSelectElement>('#st-warehouse'), whOpts);
+    fillSelect(el<HTMLSelectElement>('#settings-product'), prodOpts);
+    fillSelect(el<HTMLSelectElement>('#mov-product'), prodOpts);
+    fillSelect(el<HTMLSelectElement>('#po-supplier'), supOpts, 'Velg leverandør …');
+  }
+
+  function renderOverview(): void {
+    if (overview === null) return;
+    el('#kpi-value').textContent = kroner(overview.total_inventory_value_nok);
+    el('#kpi-warehouses').textContent = String(overview.warehouse_count);
+    el('#kpi-skus').textContent = String(overview.tracked_sku_count);
+    el('#kpi-low').textContent = String(overview.low_stock_count);
+    el('#kpi-low-card').classList.toggle('is-warn', overview.low_stock_count > 0);
+
+    stockBody.replaceChildren();
+    for (const row of overview.rows) {
+      const tr = document.createElement('tr');
+
+      const whTd = document.createElement('td');
+      whTd.textContent = `${row.warehouse_code} - ${row.warehouse_name}`;
+
+      const prodTd = document.createElement('td');
+      const name = document.createElement('strong');
+      name.textContent = row.product_name;
+      const num = document.createElement('span');
+      num.className = 'subtext';
+      num.textContent = row.product_number;
+      prodTd.append(name, num);
+
+      const locTd = document.createElement('td');
+      locTd.textContent = [row.sku_location, row.barcode].filter(Boolean).join(' / ') || '-';
+
+      const qtyTd = document.createElement('td');
+      qtyTd.className = 'num';
+      qtyTd.textContent = `${formatStockQty(row.on_hand_qty)} ${row.unit}`;
+
+      const reorderTd = document.createElement('td');
+      reorderTd.className = 'num';
+      reorderTd.textContent = `${formatStockQty(row.reorder_point)} ${row.unit}`;
+
+      const methodTd = document.createElement('td');
+      methodTd.textContent = VALUATION_METHOD_LABELS[row.valuation_method] ?? row.valuation_method;
+
+      const costTd = document.createElement('td');
+      costTd.className = 'num';
+      costTd.textContent = kroner(row.unit_cost);
+
+      const valTd = document.createElement('td');
+      valTd.className = 'num';
+      valTd.textContent = kroner(row.inventory_value_nok);
+
+      const badgeTd = document.createElement('td');
+      const health = stockHealthBadge(row);
+      const badge = document.createElement('span');
+      badge.className = `badge badge-${health.tone}`;
+      badge.textContent = health.label;
+      badgeTd.append(badge);
+
+      tr.append(whTd, prodTd, locTd, qtyTd, reorderTd, methodTd, costTd, valTd, badgeTd);
+      stockBody.append(tr);
+    }
+    show(stockEmpty, overview.rows.length === 0);
+  }
+
+  function renderWarehouses(): void {
+    warehousesBody.replaceChildren();
+    for (const wh of warehouses) {
+      const tr = document.createElement('tr');
+
+      const codeTd = document.createElement('td');
+      codeTd.textContent = wh.code;
+      const nameTd = document.createElement('td');
+      nameTd.textContent = wh.name;
+      const addrTd = document.createElement('td');
+      addrTd.textContent = wh.address ?? '-';
+      const defTd = document.createElement('td');
+      defTd.textContent = wh.is_default ? 'Standard' : '-';
+
+      const actTd = document.createElement('td');
+      const wrap = document.createElement('div');
+      wrap.className = 'row-actions';
+
+      const pickBtn = document.createElement('button');
+      pickBtn.type = 'button';
+      pickBtn.className = 'btn-link';
+      pickBtn.textContent = 'Plukkliste PDF';
+      pickBtn.addEventListener('click', () => {
+        void fetchPickListPdf(company.id, wh.id)
+          .then((blob) => downloadBlob(blob, `plukkliste-${wh.code}.pdf`))
+          .catch((err: unknown) =>
+            setStatus(pageStatus, err instanceof ApiError ? err.message : 'Kunne ikke laste ned PDF.'),
+          );
+      });
+      wrap.append(pickBtn);
+
+      if (mayWrite()) {
+        if (!wh.is_default) {
+          const defBtn = document.createElement('button');
+          defBtn.type = 'button';
+          defBtn.className = 'btn-link';
+          defBtn.textContent = 'Sett standard';
+          defBtn.addEventListener('click', () => {
+            void updateWarehouse(company.id, wh.id, { is_default: true })
+              .then(() => refreshAll())
+              .catch((err: unknown) =>
+                setStatus(pageStatus, err instanceof ApiError ? err.message : 'Kunne ikke oppdatere.'),
+              );
+          });
+          wrap.append(defBtn);
+        }
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'btn-link';
+        delBtn.textContent = 'Slett';
+        delBtn.addEventListener('click', () => {
+          if (!window.confirm(`Slette lagerstedet «${wh.name}»?`)) return;
+          void deleteWarehouse(company.id, wh.id)
+            .then(() => refreshAll())
+            .catch((err: unknown) =>
+              setStatus(pageStatus, err instanceof ApiError ? err.message : 'Kunne ikke slette.'),
+            );
+        });
+        wrap.append(delBtn);
+      }
+
+      actTd.append(wrap);
+      tr.append(codeTd, nameTd, addrTd, defTd, actTd);
+      warehousesBody.append(tr);
+    }
+    show(warehousesEmpty, warehouses.length === 0);
+  }
+
+  function openReceiptPanel(po: PurchaseOrder): void {
+    receivingPo = po;
+    el('#receipt-title').textContent = `Registrer varemottak for IO-${po.po_number} (${po.supplier_name})`;
+    el<HTMLInputElement>('#receipt-date').value = todayIso();
+    setStatus(receiptStatus, '');
+    receiptLinesHost.replaceChildren();
+
+    for (const ln of po.lines) {
+      if (Number(ln.remaining_qty) <= 0) continue;
+      const row = document.createElement('div');
+      row.className = 'line-row';
+      row.dataset.lineId = String(ln.id);
+
+      const label = document.createElement('div');
+      const strong = document.createElement('strong');
+      strong.textContent = ln.description;
+      const sub = document.createElement('span');
+      sub.className = 'subtext';
+      sub.textContent = `Gjenstår: ${formatStockQty(ln.remaining_qty)} av ${formatStockQty(ln.ordered_qty)}`;
+      label.append(strong, sub);
+
+      const qtyWrap = document.createElement('label');
+      qtyWrap.className = 'field';
+      const qtySpan = document.createElement('span');
+      qtySpan.textContent = 'Mottar nå';
+      const qtyInput = document.createElement('input');
+      qtyInput.type = 'text';
+      qtyInput.inputMode = 'decimal';
+      qtyInput.dataset.role = 'qty';
+      qtyInput.value = ln.remaining_qty.replace('.', ',');
+      qtyWrap.append(qtySpan, qtyInput);
+
+      const costWrap = document.createElement('label');
+      costWrap.className = 'field';
+      const costSpan = document.createElement('span');
+      costSpan.textContent = 'Enhetskost';
+      const costInput = document.createElement('input');
+      costInput.type = 'text';
+      costInput.inputMode = 'decimal';
+      costInput.dataset.role = 'cost';
+      costInput.value = ln.unit_price.replace('.', ',');
+      costWrap.append(costSpan, costInput);
+
+      row.append(label, qtyWrap, costWrap);
+      receiptLinesHost.append(row);
+    }
+    show(receiptCard, true);
+    receiptCard.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+
+  function renderPurchaseOrders(): void {
+    poBody.replaceChildren();
+    for (const po of orders) {
+      const tr = document.createElement('tr');
+
+      const numTd = document.createElement('td');
+      numTd.textContent = `IO-${po.po_number}`;
+      const supTd = document.createElement('td');
+      supTd.textContent = po.supplier_name;
+      const whTd = document.createElement('td');
+      whTd.textContent = `${po.warehouse_code} - ${po.warehouse_name}`;
+      const dateTd = document.createElement('td');
+      dateTd.textContent = isoDate(po.order_date);
+      const expTd = document.createElement('td');
+      expTd.textContent = po.expected_date ? isoDate(po.expected_date) : '-';
+      const totalTd = document.createElement('td');
+      totalTd.className = 'num';
+      totalTd.textContent = `${kroner(po.net_total)} (${po.currency})`;
+      const statusTd = document.createElement('td');
+      const badge = document.createElement('span');
+      badge.className = 'badge';
+      badge.textContent = PO_STATUS_LABELS[po.status] ?? po.status;
+      statusTd.append(badge);
+
+      const actTd = document.createElement('td');
+      const wrap = document.createElement('div');
+      wrap.className = 'row-actions';
+
+      const pdfBtn = document.createElement('button');
+      pdfBtn.type = 'button';
+      pdfBtn.className = 'btn-link';
+      pdfBtn.textContent = 'Last ned PDF';
+      pdfBtn.addEventListener('click', () => {
+        void fetchPurchaseOrderPdf(company.id, po.id)
+          .then((blob) => downloadBlob(blob, `innkjopsordre-IO-${po.po_number}.pdf`))
+          .catch((err: unknown) =>
+            setStatus(pageStatus, err instanceof ApiError ? err.message : 'Kunne ikke laste ned PDF.'),
+          );
+      });
+      wrap.append(pdfBtn);
+
+      if (mayWrite()) {
+        if (po.status === 'utkast') {
+          const sendBtn = document.createElement('button');
+          sendBtn.type = 'button';
+          sendBtn.className = 'btn-link';
+          sendBtn.textContent = 'Marker sendt';
+          sendBtn.addEventListener('click', () => {
+            void updatePurchaseOrderStatus(company.id, po.id, 'sendt')
+              .then(() => refreshAll())
+              .catch((err: unknown) =>
+                setStatus(pageStatus, err instanceof ApiError ? err.message : 'Kunne ikke oppdatere status.'),
+              );
+          });
+          wrap.append(sendBtn);
+        }
+        if (po.status === 'utkast' || po.status === 'sendt' || po.status === 'delvis_mottatt') {
+          const recBtn = document.createElement('button');
+          recBtn.type = 'button';
+          recBtn.className = 'btn-link';
+          recBtn.textContent = 'Registrer varemottak';
+          recBtn.addEventListener('click', () => openReceiptPanel(po));
+          wrap.append(recBtn);
+        }
+        if (po.status === 'utkast' || po.status === 'sendt') {
+          const cancelBtn = document.createElement('button');
+          cancelBtn.type = 'button';
+          cancelBtn.className = 'btn-link';
+          cancelBtn.textContent = 'Kanseller';
+          cancelBtn.addEventListener('click', () => {
+            if (!window.confirm(`Kansellere innkjøpsordre IO-${po.po_number}?`)) return;
+            void updatePurchaseOrderStatus(company.id, po.id, 'kansellert')
+              .then(() => refreshAll())
+              .catch((err: unknown) =>
+                setStatus(pageStatus, err instanceof ApiError ? err.message : 'Kunne ikke kansellere.'),
+              );
+          });
+          wrap.append(cancelBtn);
+        }
+      }
+
+      actTd.append(wrap);
+      tr.append(numTd, supTd, whTd, dateTd, expTd, totalTd, statusTd, actTd);
+      poBody.append(tr);
+    }
+    show(poEmpty, orders.length === 0);
+  }
+
+  function addPoLineRow(): void {
+    const row = document.createElement('div');
+    row.className = 'line-row';
+
+    const prodSel = document.createElement('select');
+    prodSel.dataset.role = 'product';
+    fillSelect(
+      prodSel,
+      products.map((p) => ({ value: String(p.id), label: `${p.product_number} - ${p.name}` })),
+      'Valgfritt produkt …',
+    );
+
+    const descInput = document.createElement('input');
+    descInput.type = 'text';
+    descInput.placeholder = 'Varebeskrivelse';
+    descInput.required = true;
+    descInput.dataset.role = 'description';
+
+    const qtyInput = document.createElement('input');
+    qtyInput.type = 'text';
+    qtyInput.inputMode = 'decimal';
+    qtyInput.value = '1';
+    qtyInput.placeholder = 'Antall';
+    qtyInput.dataset.role = 'qty';
+
+    const priceInput = document.createElement('input');
+    priceInput.type = 'text';
+    priceInput.inputMode = 'decimal';
+    priceInput.value = '0,00';
+    priceInput.placeholder = 'Pris';
+    priceInput.dataset.role = 'price';
+
+    prodSel.addEventListener('change', () => {
+      const found = products.find((p) => String(p.id) === prodSel.value);
+      if (found) {
+        descInput.value = found.name;
+        priceInput.value = (found.cost_price ?? found.unit_price).replace('.', ',');
+      }
+    });
+
+    const rmBtn = document.createElement('button');
+    rmBtn.type = 'button';
+    rmBtn.className = 'btn btn-ghost btn-small';
+    rmBtn.textContent = 'Fjern';
+    rmBtn.addEventListener('click', () => row.remove());
+
+    row.append(prodSel, descInput, qtyInput, priceInput, rmBtn);
+    poLinesHost.append(row);
+  }
+
+  function addStocktakeRow(productId?: number, countedQty?: string, unitCost?: string): void {
+    const row = document.createElement('div');
+    row.className = 'line-row';
+
+    const prodSel = document.createElement('select');
+    prodSel.dataset.role = 'product';
+    fillSelect(
+      prodSel,
+      products.map((p) => ({ value: String(p.id), label: `${p.product_number} - ${p.name}` })),
+    );
+    if (productId !== undefined) prodSel.value = String(productId);
+
+    const qtyInput = document.createElement('input');
+    qtyInput.type = 'text';
+    qtyInput.inputMode = 'decimal';
+    qtyInput.placeholder = 'Talt antall';
+    qtyInput.dataset.role = 'qty';
+    qtyInput.value = countedQty !== undefined ? countedQty.replace('.', ',') : '0';
+
+    const costInput = document.createElement('input');
+    costInput.type = 'text';
+    costInput.inputMode = 'decimal';
+    costInput.placeholder = 'Enhetskost (kr)';
+    costInput.dataset.role = 'cost';
+    if (unitCost !== undefined) costInput.value = unitCost.replace('.', ',');
+
+    const rmBtn = document.createElement('button');
+    rmBtn.type = 'button';
+    rmBtn.className = 'btn btn-ghost btn-small';
+    rmBtn.textContent = 'Fjern';
+    rmBtn.addEventListener('click', () => row.remove());
+
+    row.append(prodSel, qtyInput, costInput, rmBtn);
+    stLinesHost.append(row);
+  }
+
+  async function refreshOverviewOnly(): Promise<void> {
+    const whId = filterWarehouse.value ? Number(filterWarehouse.value) : undefined;
+    overview = await getLagerOverview(company.id, {
+      warehouse_id: whId,
+      low_stock_only: filterLowStock.checked,
+    });
+    renderOverview();
+  }
+
+  async function refreshAll(): Promise<void> {
+    const [whList, prodList, partyList, poList] = await Promise.all([
+      listWarehouses(company.id),
+      listProducts(company.id),
+      listParties(company.id),
+      listPurchaseOrders(company.id),
+    ]);
+    warehouses = whList;
+    products = prodList;
+    suppliers = partyList.filter((p) => p.party_type === 'leverandor');
+    orders = poList;
+    syncDropdowns();
+    await refreshOverviewOnly();
+    renderWarehouses();
+    renderPurchaseOrders();
+  }
+
+  movKind.addEventListener('change', () => {
+    const isTransfer = movKind.value === 'overforing';
+    show(el('#mov-target-wrap'), isTransfer);
+    show(el('#mov-cost-wrap'), !isTransfer);
+  });
+
+  filterWarehouse.addEventListener('change', () => {
+    void refreshOverviewOnly();
+  });
+  filterLowStock.addEventListener('change', () => {
+    void refreshOverviewOnly();
+  });
+
+  el('#download-picklist').addEventListener('click', () => {
+    const chosenId = filterWarehouse.value
+      ? Number(filterWarehouse.value)
+      : warehouses[0]?.id;
+    if (chosenId === undefined) {
+      setStatus(pageStatus, 'Opprett minst ett lagersted før du laster ned plukkliste.');
+      return;
+    }
+    const wh = warehouses.find((w) => w.id === chosenId);
+    void fetchPickListPdf(company.id, chosenId)
+      .then((blob) => downloadBlob(blob, `plukkliste-${wh?.code ?? chosenId}.pdf`))
+      .catch((err: unknown) =>
+        setStatus(pageStatus, err instanceof ApiError ? err.message : 'Kunne ikke laste ned plukkliste.'),
+      );
+  });
+
+  warehouseForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    setStatus(warehouseStatus, '');
+    const data = new FormData(warehouseForm);
+    void createWarehouse(company.id, {
+      code: String(data.get('code') ?? '').trim(),
+      name: String(data.get('name') ?? '').trim(),
+      address: String(data.get('address') ?? '').trim() || null,
+      is_default: data.get('is_default') === 'on',
+    })
+      .then(async (saved) => {
+        warehouseForm.reset();
+        setStatus(warehouseStatus, `Lagerstedet ${saved.name} (${saved.code}) er opprettet.`, 'ok');
+        await refreshAll();
+      })
+      .catch((err: unknown) =>
+        setStatus(warehouseStatus, err instanceof ApiError ? err.message : 'Kunne ikke opprette lagersted.'),
+      );
+  });
+
+  settingsForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    setStatus(settingsStatus, '');
+    const data = new FormData(settingsForm);
+    const productId = Number(data.get('product_id'));
+    const reorder = String(data.get('reorder_point') ?? '0').trim().replace(',', '.');
+    void upsertStockSettings(company.id, productId, {
+      track_stock: data.get('track_stock') === 'on',
+      valuation_method: String(data.get('valuation_method') ?? 'vektet_snitt') as ValuationMethod,
+      reorder_point: reorder || '0',
+      sku_location: String(data.get('sku_location') ?? '').trim() || null,
+      barcode: String(data.get('barcode') ?? '').trim() || null,
+    })
+      .then(async () => {
+        setStatus(settingsStatus, 'Lagerinnstillinger er lagret.', 'ok');
+        await refreshOverviewOnly();
+      })
+      .catch((err: unknown) =>
+        setStatus(settingsStatus, err instanceof ApiError ? err.message : 'Kunne ikke lagre innstillinger.'),
+      );
+  });
+
+  movementForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    setStatus(movementStatus, '');
+    const data = new FormData(movementForm);
+    const kind = String(data.get('movement_kind') ?? 'mottak') as MovementKind;
+    const whId = Number(data.get('warehouse_id'));
+    const productId = Number(data.get('product_id'));
+    const rawQty = String(data.get('quantity') ?? '').trim().replace(',', '.');
+    const movedOn = String(data.get('moved_on') ?? todayIso());
+    const ref = String(data.get('reference') ?? '').trim() || null;
+
+    if (kind === 'overforing') {
+      const toWhId = Number(data.get('to_warehouse_id'));
+      void transferStock(company.id, {
+        from_warehouse_id: whId,
+        to_warehouse_id: toWhId,
+        product_id: productId,
+        quantity: rawQty,
+        moved_on: movedOn,
+        reference: ref,
+      })
+        .then(async () => {
+          setStatus(movementStatus, 'Overføring mellom lagersteder er registrert.', 'ok');
+          await refreshOverviewOnly();
+        })
+        .catch((err: unknown) =>
+          setStatus(movementStatus, err instanceof ApiError ? err.message : 'Kunne ikke overføre varer.'),
+        );
+      return;
+    }
+
+    const parsedCost = normaliseAmount(String(data.get('unit_cost') ?? '0')) ?? '0.00';
+    let signedQty = rawQty;
+    if ((kind === 'uttak' || kind === 'salg') && !rawQty.startsWith('-')) {
+      signedQty = `-${rawQty}`;
+    }
+    void createStockMovement(company.id, {
+      warehouse_id: whId,
+      product_id: productId,
+      movement_kind: kind,
+      quantity_delta: signedQty,
+      unit_cost: parsedCost,
+      moved_on: movedOn,
+      reference: ref,
+    })
+      .then(async () => {
+        setStatus(movementStatus, 'Lagerbevegelse er registrert.', 'ok');
+        await refreshOverviewOnly();
+      })
+      .catch((err: unknown) =>
+        setStatus(movementStatus, err instanceof ApiError ? err.message : 'Kunne ikke registrere bevegelse.'),
+      );
+  });
+
+  el('#po-add-line').addEventListener('click', addPoLineRow);
+  el('#receipt-cancel').addEventListener('click', () => {
+    receivingPo = null;
+    show(receiptCard, false);
+  });
+
+  poForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    setStatus(poStatus, '');
+    const data = new FormData(poForm);
+    const lineEls = Array.from(poLinesHost.querySelectorAll<HTMLElement>('.line-row'));
+    const lines = lineEls.map((row) => {
+      const prodVal = row.querySelector<HTMLSelectElement>('[data-role="product"]')?.value ?? '';
+      const desc = row.querySelector<HTMLInputElement>('[data-role="description"]')?.value.trim() ?? '';
+      const qty = (row.querySelector<HTMLInputElement>('[data-role="qty"]')?.value ?? '1')
+        .trim()
+        .replace(',', '.');
+      const rawPrice = row.querySelector<HTMLInputElement>('[data-role="price"]')?.value ?? '0';
+      return {
+        product_id: prodVal ? Number(prodVal) : null,
+        description: desc,
+        ordered_qty: qty,
+        unit_price: normaliseAmount(rawPrice) ?? '0.00',
+        tax_code: '1',
+      };
+    });
+    void createPurchaseOrder(company.id, {
+      supplier_id: Number(data.get('supplier_id')),
+      warehouse_id: Number(data.get('warehouse_id')),
+      order_date: String(data.get('order_date') ?? todayIso()),
+      expected_date: String(data.get('expected_date') ?? '').trim() || null,
+      notes: String(data.get('notes') ?? '').trim() || null,
+      lines,
+    })
+      .then(async (created) => {
+        poForm.reset();
+        el<HTMLInputElement>('#po-date').value = todayIso();
+        poLinesHost.replaceChildren();
+        addPoLineRow();
+        setStatus(poStatus, `Innkjøpsordre IO-${created.po_number} er opprettet.`, 'ok');
+        await refreshAll();
+      })
+      .catch((err: unknown) =>
+        setStatus(poStatus, err instanceof ApiError ? err.message : 'Kunne ikke opprette innkjøpsordre.'),
+      );
+  });
+
+  receiptForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (receivingPo === null) return;
+    setStatus(receiptStatus, '');
+    const data = new FormData(receiptForm);
+    const rows = Array.from(receiptLinesHost.querySelectorAll<HTMLElement>('.line-row'));
+    const recLines = rows
+      .map((row) => {
+        const lineId = Number(row.dataset.lineId);
+        const qty = (row.querySelector<HTMLInputElement>('[data-role="qty"]')?.value ?? '')
+          .trim()
+          .replace(',', '.');
+        const rawCost = row.querySelector<HTMLInputElement>('[data-role="cost"]')?.value ?? '';
+        return {
+          line_id: lineId,
+          receive_qty: qty,
+          unit_cost: rawCost.trim() ? normaliseAmount(rawCost) : null,
+        };
+      })
+      .filter((ln) => Number(ln.receive_qty) > 0);
+
+    void receivePurchaseOrder(company.id, receivingPo.id, {
+      received_on: String(data.get('received_on') ?? todayIso()),
+      reference: String(data.get('reference') ?? '').trim() || null,
+      batch_number: String(data.get('batch_number') ?? '').trim() || null,
+      lines: recLines,
+    })
+      .then(async (res) => {
+        receivingPo = null;
+        show(receiptCard, false);
+        setStatus(
+          pageStatus,
+          `Varemottak registrert på IO-${res.purchase_order.po_number} (${res.movements.length} lagerbevegelser).`,
+          'ok',
+        );
+        await refreshAll();
+      })
+      .catch((err: unknown) =>
+        setStatus(receiptStatus, err instanceof ApiError ? err.message : 'Kunne ikke registrere varemottak.'),
+      );
+  });
+
+  el('#st-add-row').addEventListener('click', () => addStocktakeRow());
+  el('#st-prefill').addEventListener('click', () => {
+    const whId = Number(el<HTMLSelectElement>('#st-warehouse').value);
+    stLinesHost.replaceChildren();
+    const matching = (overview?.rows ?? []).filter((r) => r.warehouse_id === whId);
+    if (matching.length === 0) {
+      addStocktakeRow();
+      return;
+    }
+    for (const row of matching) {
+      addStocktakeRow(row.product_id, row.on_hand_qty, row.unit_cost);
+    }
+  });
+
+  stocktakeForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    setStatus(stocktakeStatus, '');
+    const data = new FormData(stocktakeForm);
+    const rows = Array.from(stLinesHost.querySelectorAll<HTMLElement>('.line-row'));
+    const items = rows.map((row) => {
+      const productId = Number(row.querySelector<HTMLSelectElement>('[data-role="product"]')?.value);
+      const qty = (row.querySelector<HTMLInputElement>('[data-role="qty"]')?.value ?? '0')
+        .trim()
+        .replace(',', '.');
+      const rawCost = row.querySelector<HTMLInputElement>('[data-role="cost"]')?.value ?? '';
+      return {
+        product_id: productId,
+        counted_qty: qty,
+        unit_cost_override: rawCost.trim() ? normaliseAmount(rawCost) : null,
+      };
+    });
+
+    void runStocktake(company.id, {
+      warehouse_id: Number(data.get('warehouse_id')),
+      counted_on: String(data.get('counted_on') ?? todayIso()),
+      reference: String(data.get('reference') ?? '').trim() || null,
+      post_to_ledger: data.get('post_to_ledger') === 'on',
+      items,
+    })
+      .then(async (res) => {
+        const voucherNote = res.posted_to_ledger
+          ? ` Bokført i regnskapet som bilag ${res.journal_id ?? 'LAGER'} #${res.voucher_no ?? ''}.`
+          : ' Ingen regnskapsføring opprettet.';
+        el('#st-result-summary').textContent =
+          `Bokført verdi: ${kroner(res.total_book_value_nok)} | Talt verdi: ${kroner(res.total_counted_value_nok)} | Avvik: ${kroner(res.total_variance_value_nok)}.${voucherNote}`;
+        const tbody = el<HTMLTableSectionElement>('#st-result-body');
+        tbody.replaceChildren();
+        for (const ln of res.lines) {
+          const tr = document.createElement('tr');
+          const c1 = document.createElement('td');
+          c1.textContent = `${ln.product_number} - ${ln.product_name}`;
+          const c2 = document.createElement('td');
+          c2.className = 'num';
+          c2.textContent = formatStockQty(ln.book_qty);
+          const c3 = document.createElement('td');
+          c3.className = 'num';
+          c3.textContent = formatStockQty(ln.counted_qty);
+          const c4 = document.createElement('td');
+          c4.className = 'num';
+          c4.textContent = formatStockQty(ln.variance_qty);
+          const c5 = document.createElement('td');
+          c5.className = 'num';
+          c5.textContent = kroner(ln.variance_value_nok);
+          tr.append(c1, c2, c3, c4, c5);
+          tbody.append(tr);
+        }
+        show(el('#stocktake-result'), true);
+        setStatus(stocktakeStatus, 'Varetellingen er fullført.', 'ok');
+        await refreshOverviewOnly();
+      })
+      .catch((err: unknown) =>
+        setStatus(stocktakeStatus, err instanceof ApiError ? err.message : 'Kunne ikke fullføre varetelling.'),
+      );
+  });
+
+  void loadSession().then(async (session) => {
+    if (session === null) {
+      redirectToLogin();
+      return;
+    }
+    try {
+      const companies = await loadCompanies();
+      if (companies.length === 0) {
+        window.location.href = '/';
+        return;
+      }
+      const current = currentCompany(companies);
+      if (current === undefined) return;
+      company = current;
+
+      const writable = mayWrite();
+      show(el('#readonly'), !writable);
+      show(el('#stock-write-forms'), writable);
+      show(warehouseForm, writable);
+      show(poForm, writable);
+      show(stocktakeForm, writable);
+
+      el<HTMLInputElement>('#mov-date').value = todayIso();
+      el<HTMLInputElement>('#po-date').value = todayIso();
+      el<HTMLInputElement>('#st-date').value = todayIso();
+
+      await refreshAll();
+      addPoLineRow();
+      addStocktakeRow();
+
+      show(el('#loading'), false);
+      show(el('#lager-content'), true);
+    } catch (err: unknown) {
+      show(el('#loading'), false);
+      setStatus(pageStatus, err instanceof ApiError ? err.message : 'Kunne ikke hente lagerdata.');
+    }
+  });
+</script>

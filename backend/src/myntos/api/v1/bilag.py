@@ -89,18 +89,62 @@ class VoucherPageResponse(BaseModel):
     closing_balance: Decimal | None
 
 
+def _voucher_response(row: vouchers.VoucherRow) -> VoucherResponse:
+    return VoucherResponse(
+        id=row.id,
+        journal=row.journal,
+        journal_description=row.journal_description,
+        voucher_no=row.voucher_no,
+        transaction_date=row.on,
+        description=row.description,
+        voucher_type=row.voucher_type,
+        source_document=row.source_document,
+        total=row.total,
+        reverses_id=row.reverses_id,
+        reversed_by_id=row.reversed_by_id,
+        created_by_name=row.created_by_name,
+        lines=[
+            VoucherLineResponse(
+                account_number=line.account_number,
+                account_description=line.account_description,
+                description=line.description,
+                debit=line.debit,
+                credit=line.credit,
+                party_name=line.party_name,
+                tax_code=line.tax_code,
+                dimensions=list(line.dimensions),
+            )
+            for line in row.lines
+        ],
+        movement=row.movement,
+        balance=row.balance,
+        documents=[
+            VoucherDocumentResponse(
+                id=document.id,
+                filename=document.filename,
+                content_type=document.content_type,
+                byte_size=document.byte_size,
+            )
+            for document in row.documents
+        ],
+    )
+
+
 @router.get("/companies/{company_id}/bilag", openapi_extra=KEY_READ)
 async def list_vouchers(
     context: CurrentCompany,
     db: DbSession,
     aar: Annotated[int, Query(ge=2000, le=2100)],
     maaned: Annotated[int | None, Query(ge=1, le=12)] = None,
+    fra_dato: Annotated[date | None, Query()] = None,
+    til_dato: Annotated[date | None, Query()] = None,
     journal: Annotated[str | None, Query(max_length=16)] = None,
     konto: Annotated[str | None, Query(max_length=32)] = None,
     sok: Annotated[str | None, Query(max_length=100)] = None,
     med_dokument: bool = False,
     rekkefolge: Literal["eldste", "nyeste"] = "eldste",
     fra: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=500)] = vouchers.PAGE_SIZE,
 ) -> VoucherPageResponse:
     """The bilagsjournal: every posted voucher of a year, with its lines, oldest first.
 
@@ -111,15 +155,16 @@ async def list_vouchers(
     (``…/cashflow``) lists only the first kind; this is where to see that an
     import came over, or what is on an account.
 
-    ``aar`` is the year. Narrow it with ``maaned`` (1-12), ``journal`` (a code
-    from ``journals`` in the answer, which counts each journal's vouchers in the
-    year), ``konto`` (an account number: only vouchers with a line on it),
-    ``sok`` (text in the voucher's or a line's description, or its number) and
-    ``med_dokument=true`` (only the vouchers with a document in the bilag
-    archive: after Tripletex's printout is archived, the vouchers that got their
-    pages). ``rekkefolge=nyeste`` lists the newest first, as the web page does;
-    the default is oldest first. 100 vouchers a page; ``fra`` is the offset in
-    that order, and ``total_count`` how many match.
+    ``aar`` is the year. Narrow it with ``maaned`` (1-12), optional exact date
+    bounds ``fra_dato`` / ``til_dato``, ``journal`` (a code from ``journals`` in
+    the answer, which counts each journal's vouchers in the year), ``konto`` (an
+    account number: only vouchers with a line on it), ``sok`` (text in the
+    voucher's or a line's description, or its number) and ``med_dokument=true``
+    (only the vouchers with a document in the bilag archive: after Tripletex's
+    printout is archived, the vouchers that got their pages).
+    ``rekkefolge=nyeste`` lists the newest first, as the web page does; the
+    default is oldest first. Page size defaults to 100 (``limit`` 1-500);
+    ``fra`` is the offset in that order, and ``total_count`` how many match.
 
     With ``konto``, each voucher has its ``movement`` on that account (debit
     positive) and the ``balance`` after it, from ``opening_balance`` (what the
@@ -138,12 +183,15 @@ async def list_vouchers(
         company=context.company,
         year=aar,
         month=maaned,
+        from_date=fra_dato,
+        to_date=til_dato,
         journal=journal,
         account_number=konto,
         search=sok,
         with_documents=med_dokument,
         newest_first=rekkefolge == "nyeste",
         offset=fra,
+        limit=limit,
     )
     return VoucherPageResponse(
         company_id=context.company.id,
@@ -151,47 +199,7 @@ async def list_vouchers(
         month=page.month,
         total_count=page.total_count,
         offset=page.offset,
-        vouchers=[
-            VoucherResponse(
-                id=row.id,
-                journal=row.journal,
-                journal_description=row.journal_description,
-                voucher_no=row.voucher_no,
-                transaction_date=row.on,
-                description=row.description,
-                voucher_type=row.voucher_type,
-                source_document=row.source_document,
-                total=row.total,
-                reverses_id=row.reverses_id,
-                reversed_by_id=row.reversed_by_id,
-                created_by_name=row.created_by_name,
-                lines=[
-                    VoucherLineResponse(
-                        account_number=line.account_number,
-                        account_description=line.account_description,
-                        description=line.description,
-                        debit=line.debit,
-                        credit=line.credit,
-                        party_name=line.party_name,
-                        tax_code=line.tax_code,
-                        dimensions=list(line.dimensions),
-                    )
-                    for line in row.lines
-                ],
-                movement=row.movement,
-                balance=row.balance,
-                documents=[
-                    VoucherDocumentResponse(
-                        id=document.id,
-                        filename=document.filename,
-                        content_type=document.content_type,
-                        byte_size=document.byte_size,
-                    )
-                    for document in row.documents
-                ],
-            )
-            for row in page.vouchers
-        ],
+        vouchers=[_voucher_response(row) for row in page.vouchers],
         journals=[
             JournalCountResponse(code=j.code, description=j.description, vouchers=j.vouchers)
             for j in page.journals
@@ -201,3 +209,25 @@ async def list_vouchers(
         opening_balance=page.opening_balance,
         closing_balance=page.closing_balance,
     )
+
+
+@router.get("/companies/{company_id}/bilag/{voucher_id}", openapi_extra=KEY_READ)
+async def get_voucher(
+    voucher_id: int,
+    context: CurrentCompany,
+    db: DbSession,
+) -> VoucherResponse:
+    """Fetch a single posted voucher by id, from any journal, with all lines and documents.
+
+    Works for every posted voucher in the company's ledger (`KONTANT`, `SALG`,
+    `MANUELT`, `LONN`, `MVA`, `IB`, `IMPORT`, `AVS`, etc.), including the
+    ``resource_id`` delivered in ``bilag.bokfort`` outbound webhook events.
+    Returns all debit/credit lines, account descriptions, tax codes, party
+    names, dimensions, reversal links, and bilag archive document references.
+
+    Refusals: 404 ``voucher_not_found`` when the id does not exist or belongs
+    to another company. Needs ``ledger:read``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_READ)
+    row = await vouchers.get_voucher(db, company=context.company, voucher_pk=voucher_id)
+    return _voucher_response(row)

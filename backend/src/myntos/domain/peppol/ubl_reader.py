@@ -16,6 +16,7 @@ from __future__ import annotations
 import base64
 import binascii
 import json
+import logging
 import re
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
@@ -29,9 +30,16 @@ from myntos.domain.ledger.orgnr import validate_orgnr
 from myntos.domain.ledger.posting import ZERO, quantize_money
 from myntos.domain.peppol.models import IncomingDocumentType
 
+logger = logging.getLogger(__name__)
+
 _NO_MVA_RE = re.compile(r"^NO(\d{9})MVA$", re.IGNORECASE)
 _DIGITS_9_RE = re.compile(r"^\d{9}$")
 _SAFE_NAME_RE = re.compile(r"[^A-Za-z0-9æøåÆØÅ._-]+")
+# Cap raw UBL XML at 35 MiB (enough for a 25 MiB embedded PDF in base64 plus XML).
+MAX_UBL_XML_BYTES = 35 * 1024 * 1024
+# Base64 expands 3 bytes to 4 chars; add modest headroom for line breaks.
+_MAX_EMBEDDED_PDF_B64_CHARS = ((MAX_ATTACHMENT_BYTES + 2) // 3) * 4 + 1024 * 1024
+_MAX_DECIMAL_EXPONENT = 15
 
 
 class InvalidEhfXmlError(Exception):
@@ -52,6 +60,8 @@ def _refuse_external(*_: object) -> int:
 
 def _parse_xml(content: bytes) -> ET.Element:
     """Parse ``content`` into an element tree, refusing any DTD or entity."""
+    if len(content) > MAX_UBL_XML_BYTES:
+        raise InvalidEhfXmlError("EHF-filen overskrider maks tillatt størrelse")
     builder = ET.TreeBuilder()
     parser = expat.ParserCreate(namespace_separator="}")
     parser.SetParamEntityParsing(expat.XML_PARAM_ENTITY_PARSING_NEVER)
@@ -108,7 +118,7 @@ def _decimal(raw: str | None) -> Decimal | None:
         value = Decimal(raw.strip())
     except InvalidOperation:
         return None
-    if not value.is_finite():
+    if not value.is_finite() or abs(value.adjusted()) > _MAX_DECIMAL_EXPONENT:
         return None
     return value
 
@@ -255,8 +265,11 @@ def _extract_embedded_pdf_from_root(root: ET.Element) -> tuple[bytes, str] | Non
         mime = (binary.attrib.get("mimeCode") or "").strip().lower()
         if mime != PDF_CONTENT_TYPE:
             continue
+        raw_b64 = binary.text.strip()
+        if len(raw_b64) > _MAX_EMBEDDED_PDF_B64_CHARS:
+            continue
         try:
-            decoded = base64.b64decode(binary.text.strip(), validate=False)
+            decoded = base64.b64decode(raw_b64, validate=False)
         except (binascii.Error, ValueError):
             continue
         if not decoded.startswith(PDF_MAGIC) or len(decoded) > MAX_ATTACHMENT_BYTES:
@@ -277,6 +290,7 @@ def extract_embedded_pdf(xml: str) -> tuple[bytes, str] | None:
     try:
         root = _parse_xml(xml.encode("utf-8"))
     except InvalidEhfXmlError:
+        logger.exception("Could not parse stored EHF XML when extracting embedded PDF")
         return None
     return _extract_embedded_pdf_from_root(root)
 
@@ -438,6 +452,7 @@ def suggest_input_tax_code(tax_subtotals_json: str, *, vat_registered: bool) -> 
     try:
         items = json.loads(tax_subtotals_json)
     except ValueError:
+        logger.exception("Corrupted tax_subtotals_json when suggesting input VAT code")
         return "1"
     if not isinstance(items, list) or not items:
         return "1"

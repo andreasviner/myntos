@@ -335,16 +335,24 @@ def _moment(value: str) -> datetime:
 def test_the_plans_and_levels_are_listed_with_their_prices(client: TestClient) -> None:
     signed_in_company(client)
     body = client.get("/api/v1/ki/planer").json()
-    assert [plan["code"] for plan in body["plans"]] == ["start", "pluss", "pro"]
-    assert [plan["price_incl_vat"] for plan in body["plans"]] == ["61.25", "186.25", "498.75"]
+    assert [plan["code"] for plan in body["plans"]] == ["start", "pluss", "pro", "ekspert"]
+    assert [plan["price_incl_vat"] for plan in body["plans"]] == [
+        "61.25",
+        "186.25",
+        "498.75",
+        "2498.75",
+    ]
     assert [plan["quota_label"] for plan in body["plans"]] == [
         "Standard ukekvote",
-        "3× ukekvote",  # noqa: RUF001
-        "8× ukekvote",  # noqa: RUF001
+        "5× ukekvote",  # noqa: RUF001
+        "15× ukekvote",  # noqa: RUF001
+        "80× ukekvote",  # noqa: RUF001
     ]
+    assert [plan["includes_ultra"] for plan in body["plans"]] == [False, False, True, True]
+    assert [plan["ehf_monthly_limit"] for plan in body["plans"]] == [500, 1500, 5000, 20000]
     assert all("tokens" not in plan and "weekly_tokens" not in plan for plan in body["plans"])
     assert body["currency"] == "NOK"
-    assert body["levels"] == ["free", "medium", "thinking"]
+    assert body["levels"] == ["free", "medium", "thinking", "ultra"]
 
 
 def test_without_a_payment_provider_nothing_is_sold(
@@ -386,7 +394,7 @@ def test_the_owner_is_sent_to_mollie_for_the_price_with_vat(
     assert body["checkout_url"] == "https://www.mollie.com/checkout/tr_test1"
     [sent] = on_sale.created
     assert sent["amount"] == Decimal("186.25")
-    assert sent["redirect_url"] == f"https://app.example/ki/about/?betaling={body['reference']}"
+    assert sent["redirect_url"] == f"https://app.example/planer/?betaling={body['reference']}"
     assert sent["metadata"] == {"reference": body["reference"], "plan": "pluss"}
     # The bank statement and Mollie's page name the plan, not the company.
     assert sent["description"] == "Myntos KI Pluss, en måned"
@@ -466,7 +474,7 @@ def test_coming_back_paid_opens_the_month_from_now(client: TestClient, on_sale: 
     assert end == ki_service.add_month(start)
     status = _ki(client, company["id"])
     assert status["current"]["reference"] == reference
-    assert [level["available"] for level in status["levels"]] == [True, True, True]
+    assert [level["available"] for level in status["levels"]] == [True, True, True, False]
 
 
 def test_a_month_bought_while_one_runs_starts_when_it_ends(

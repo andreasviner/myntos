@@ -1,6 +1,6 @@
 ---
 title: Ask Myntos KI anything about your books
-description: How a person opens KI in the top menu («Jeg har lest hele regnskapet ditt. Spør meg om hva som helst.»), asks questions about income, costs, unpaid invoices, vouchers and deadlines, switches between saved conversations, picks a KI level («Gratis», «Medium» or «Smart»), and deletes old chats. Use when someone asks how to chat with their books or use KI chat in Myntos.
+description: How a person opens KI in the top menu («Jeg har lest hele regnskapet ditt. Spør meg om hva som helst.»), asks questions about income, costs, unpaid invoices, vouchers and deadlines, switches between saved conversations, picks a KI level («Lite», «Medium» or «Smart»), and deletes old chats. Use when someone asks how to chat with their books or use KI chat in Myntos.
 pages: /ki/
 skill: myntos-ki
 ---
@@ -35,10 +35,15 @@ and tables) drawn directly from the books using the same chart backend as
 
 ## Steps
 
-1. Click **KI** in the top menu (`https://myntos.no/ki/`).
+1. Ask directly in the «Hva kan jeg hjelpe med?» box at the top of «Oversikt»
+   (`https://myntos.no/`) — direct questions (such as upcoming deadlines or
+   unpaid invoices) are answered right below the box with links to the relevant
+   page and a «Fortsett i KI-chat →» button, while requests for graphs or deeper
+   analysis open KI chat and send the question straight away — or click **KI**
+   in the top menu (`https://myntos.no/ki/`).
 2. Click one of the suggested questions or type your own question in the box
    («Spør om kostnader, fakturaer, bilag, mva eller frister …»).
-3. Under the box, choose the level at «KI-nivå»: «Gratis» (always unlimited),
+3. Under the box, choose the level at «KI-nivå»: «Lite» (always unlimited),
    «Medium» or «Smart» (requires a KI plan with weekly quota left).
 4. Press **Send** (or Enter; Shift+Enter adds a new line). The answer streams
    directly in the conversation.
@@ -50,7 +55,7 @@ and tables) drawn directly from the books using the same chart backend as
 | What they see | Why | What to do |
 | --- | --- | --- |
 | «KI er slått av for dette selskapet» | KI is switched off for this company | An owner or administrator clicks «Slå på KI i innstillinger» (`https://myntos.no/organisasjon/#ki`) and unticks «Slå av KI for …» |
-| «Medium» and «Smart» are greyed out | The company has no active KI plan or this week's quota is spent | Ask with «Gratis» (unlimited), wait until Monday 00:00 when the weekly quota resets, or have the owner choose/upgrade a plan at `https://myntos.no/ki/about/#planer` |
+| «Medium» and «Smart» are greyed out | The company has no active KI plan or this week's quota is spent | Ask with «Lite» (unlimited), wait until Monday 00:00 when the weekly quota resets, or have the owner choose/upgrade a plan at `https://myntos.no/planer/` |
 | «KI svarte ikke akkurat nå. Prøv igjen om litt.» | Løynd did not answer | Try sending the question again in a moment |
 
 ## Good to know

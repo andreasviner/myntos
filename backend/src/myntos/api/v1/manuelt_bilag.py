@@ -25,7 +25,7 @@ from decimal import Decimal
 from typing import Annotated
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Query, status
+from fastapi import APIRouter, BackgroundTasks, Query, Request, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -52,6 +52,7 @@ from myntos.domain.ledger.models import FinancialYear
 from myntos.domain.manuelt_bilag import service
 from myntos.domain.manuelt_bilag.errors import InvalidManualVoucherError
 from myntos.domain.mva.codes import kind_of
+from myntos.domain.webhooks import service as webhook_service
 
 router = APIRouter(tags=["manuelt-bilag"])
 
@@ -461,7 +462,12 @@ async def review_manual_voucher(
     openapi_extra=key_post("føre et manuelt bilag", attachments=ATTACH_TO_VOUCHER),
 )
 async def post_manual_voucher(
-    payload: ManualVoucherRequest, context: CurrentCompany, db: DbSession, user: CurrentUser
+    payload: ManualVoucherRequest,
+    request: Request,
+    background: BackgroundTasks,
+    context: CurrentCompany,
+    db: DbSession,
+    user: CurrentUser,
 ) -> ManualVoucherResponse | JSONResponse:
     """Post a manual voucher (føre et manuelt bilag). Cannot be undone, only reversed.
 
@@ -497,7 +503,101 @@ async def post_manual_voucher(
         )
     except InvalidManualVoucherError as error:
         return _refused(error)
+    await webhook_service.schedule_event(
+        db,
+        request,
+        background,
+        company_id=context.company.id,
+        event_type="bilag.bokfort",
+        resource_type="voucher",
+        resource_id=transaction.id,
+    )
     return await _one(context, db, transaction.id)
+
+
+class BatchManualVouchersRequest(BaseModel):
+    vouchers: list[ManualVoucherRequest] = Field(
+        min_length=1,
+        max_length=50,
+        description="1 to 50 balanced manual vouchers to post atomically in one transaction.",
+    )
+
+
+class BatchManualVouchersResponse(BaseModel):
+    count: int
+    vouchers: list[ManualVoucherResponse]
+
+
+@router.post(
+    "/companies/{company_id}/manuelt-bilag/batch",
+    status_code=status.HTTP_201_CREATED,
+    response_model=BatchManualVouchersResponse,
+    openapi_extra=key_post("bokføre flere manuelle bilag"),
+)
+async def post_manual_vouchers_batch(
+    payload: BatchManualVouchersRequest,
+    request: Request,
+    background: BackgroundTasks,
+    context: CurrentCompany,
+    db: DbSession,
+    user: CurrentUser,
+) -> BatchManualVouchersResponse | JSONResponse:
+    """Atomically post 1 to 50 balanced manual vouchers (manuelle bilag) in one transaction.
+
+    Built for external systems, POS integrations, payroll connectors, and batch
+    scripts that need to book multiple custom journal entries with arbitrary
+    NS 4102 accounts, VAT codes, parties, and dimensions without risking
+    half-posted imports.
+
+    Every voucher goes through the exact same bokføringsloven validation as
+    ``POST …/manuelt-bilag`` inside a single database savepoint. If any item
+    fails validation (unbalanced debit/credit, unknown account, locked period,
+    closed financial year), the entire batch rolls back cleanly and returns 422
+    ``invalid_manual_voucher`` naming ``failed_index`` (0-based) and that
+    voucher's ``findings``.
+
+    Combine with ``Idempotency-Key`` for safe network retries. Requires
+    ``ledger:write`` and ``post`` key scope (answers 202 ``approval_pending``
+    when an agent key requires approval to post).
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    posted_ids: list[int] = []
+    today = _today()
+    async with db.begin_nested() as savepoint:
+        for index, item in enumerate(payload.vouchers):
+            try:
+                transaction = await service.post_voucher(
+                    db,
+                    company=context.company,
+                    entry=item.to_domain(),
+                    today=today,
+                    created_by_user_id=user.id,
+                )
+            except InvalidManualVoucherError as error:
+                await savepoint.rollback()
+                return JSONResponse(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    content={
+                        "detail": str(error),
+                        "code": "invalid_manual_voucher",
+                        "failed_index": index,
+                        "findings": [f.model_dump(mode="json") for f in _findings(error.findings)],
+                    },
+                )
+            posted_ids.append(transaction.id)
+
+    for voucher_id in posted_ids:
+        await webhook_service.schedule_event(
+            db,
+            request,
+            background,
+            company_id=context.company.id,
+            event_type="bilag.bokfort",
+            resource_type="voucher",
+            resource_id=voucher_id,
+        )
+    results = [await _one(context, db, voucher_id) for voucher_id in posted_ids]
+    return BatchManualVouchersResponse(count=len(results), vouchers=results)
 
 
 @router.put(

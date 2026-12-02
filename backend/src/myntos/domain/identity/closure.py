@@ -47,11 +47,24 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from myntos.aarsregnskap.models import AarsregnskapFiling, AarsregnskapFilingDocument
 from myntos.aksjonaer.models import AksjonaerFiling, AksjonaerFilingDocument
 from myntos.amelding.models import AmeldingReconciliation, AmeldingSubmission
+from myntos.auth.oauth_models import OAuthAuthCode
 from myntos.core.clock import utc_now
+from myntos.domain.avtaler.models import PropertyLease
 from myntos.domain.bank.models import BankStatementFile
+from myntos.domain.bank.payment_models import (
+    BankConsent,
+    BankConsentStatus,
+    OcrImportFile,
+    PaymentBatch,
+)
 from myntos.domain.bilag.models import Attachment
 from myntos.domain.data_sharing.models import DataSharingChoice, DataSharingLevel
 from myntos.domain.faktura.models import InvoiceReminder, RecurringInvoice, SalesDocument
+from myntos.domain.faktura.portal_models import (
+    AutoPurringPlan,
+    DocumentShareLink,
+    InvoiceExtraAttachment,
+)
 from myntos.domain.frister.models import CompanyCalendarFeed
 from myntos.domain.identity.erasure import has_books
 from myntos.domain.identity.errors import (
@@ -62,6 +75,7 @@ from myntos.domain.identity.errors import (
 from myntos.domain.identity.models import (
     AgentApproval,
     AgentApprovalFile,
+    AgentApprovalStatus,
     AgentKey,
     AgentKeyStop,
     AgentToken,
@@ -74,7 +88,8 @@ from myntos.domain.identity.models import (
 
 # Models only, never services, for the reason erasure gives: deleting books
 # means naming every table that holds them.
-from myntos.domain.ki.models import KiSubscription, KiSubscriptionStatus
+from myntos.domain.ki.models import KiCustomBackend, KiSubscription, KiSubscriptionStatus
+from myntos.domain.lager.models import PurchaseOrder
 from myntos.domain.ledger.errors import CompanyNotFoundError
 from myntos.domain.ledger.models import Company, Journal, Party, Transaction, TransactionLine
 from myntos.domain.leverandor.models import (
@@ -87,10 +102,13 @@ from myntos.domain.lonn.models import (
     Employment,
     NavRefundClaim,
     PayrollRun,
+    PayrollRunBenefitLine,
+    PayrollRunDeductionLine,
     PayrollRunLine,
     PayrollSettings,
     PayrollVariableLine,
 )
+from myntos.domain.mottak.autopost_models import AutopostSettings
 from myntos.domain.mottak.models import CompanyInboxAddress, IncomingMailDocument
 from myntos.domain.mva.models import MvaFiling, MvaFilingDocument
 from myntos.domain.peppol.models import PeppolRegistration
@@ -262,6 +280,9 @@ async def close_company(
     await db.flush()
 
     if plan.outcome is ClosureOutcome.DELETED:
+        from myntos.auth import idempotency
+
+        await idempotency.purge_for_company(db, company.id)
         logo_key = company.logo_storage_key
         # The database cascades take the seeded chart, VAT codes, bank
         # accounts, register snapshot, products, memberships, keys and invitations.
@@ -271,6 +292,9 @@ async def close_company(
             await storage.delete(logo_key)
         return plan
 
+    from myntos.auth import idempotency
+
+    await idempotency.purge_for_company(db, company.id)
     company.closed_at = utc_now()
     company.retain_until = plan.retain_until
     # The switch goes off as well as every key stopping, so opening the books
@@ -314,11 +338,39 @@ async def close_company(
     await db.execute(
         delete(CompanyCalendarFeed).where(CompanyCalendarFeed.company_id == company.id)
     )
-    # Closed books pause any active recurring invoice templates.
+    # Closed books pause any active recurring invoice templates, automated
+    # purring plans, autopost rules, and active Open Banking consents (SEC-30).
     await db.execute(
         update(RecurringInvoice)
         .where(RecurringInvoice.company_id == company.id, RecurringInvoice.active.is_(True))
         .values(active=False)
+        .execution_options(synchronize_session="fetch")
+    )
+    await db.execute(
+        update(AutoPurringPlan)
+        .where(AutoPurringPlan.company_id == company.id, AutoPurringPlan.enabled.is_(True))
+        .values(enabled=False)
+        .execution_options(synchronize_session="fetch")
+    )
+    await db.execute(
+        update(AutopostSettings)
+        .where(AutopostSettings.company_id == company.id, AutopostSettings.enabled.is_(True))
+        .values(enabled=False)
+        .execution_options(synchronize_session="fetch")
+    )
+    await db.execute(
+        update(BankConsent)
+        .where(
+            BankConsent.company_id == company.id,
+            BankConsent.status.in_(
+                (
+                    BankConsentStatus.VENTER.value,
+                    BankConsentStatus.AKTIV.value,
+                    BankConsentStatus.UTLOP_SNART.value,
+                )
+            ),
+        )
+        .values(status=BankConsentStatus.TILBAKEKALT.value)
         .execution_options(synchronize_session="fetch")
     )
     # Closed books stop emitting outbound webhooks; reopening does not re-arm them.
@@ -326,6 +378,13 @@ async def close_company(
         update(WebhookEndpoint)
         .where(WebhookEndpoint.company_id == company.id, WebhookEndpoint.active.is_(True))
         .values(active=False)
+        .execution_options(synchronize_session="fetch")
+    )
+    # Closed books stop calling any custom AI backend; reopening does not re-arm it.
+    await db.execute(
+        update(KiCustomBackend)
+        .where(KiCustomBackend.company_id == company.id, KiCustomBackend.enabled.is_(True))
+        .values(enabled=False)
         .execution_options(synchronize_session="fetch")
     )
     # Closed books must never renew or receive another monthly KI invoice.
@@ -355,8 +414,20 @@ async def close_company(
             AgentToken.key_id.in_(select(AgentKey.id).where(AgentKey.company_id == company.id))
         )
     )
+    # Revoke active public document share links and clear pending OAuth codes so
+    # closed books cannot be viewed or mutated unauthenticated while locked away.
+    await db.execute(
+        update(DocumentShareLink)
+        .where(
+            DocumentShareLink.company_id == company.id,
+            DocumentShareLink.revoked_at.is_(None),
+        )
+        .values(revoked_at=utc_now())
+    )
+    await db.execute(delete(OAuthAuthCode).where(OAuthAuthCode.company_id == company.id))
     # A request waiting for approval can never run now. Its row stays as the
-    # record of what was asked, as on the erasure; its files go.
+    # record of what was asked, as on the erasure; its files and unexecuted
+    # request payloads go (SEC-30).
     await db.execute(
         update(AgentApprovalFile)
         .where(
@@ -365,6 +436,14 @@ async def close_company(
             )
         )
         .values(content=None)
+    )
+    await db.execute(
+        update(AgentApproval)
+        .where(
+            AgentApproval.company_id == company.id,
+            AgentApproval.status != AgentApprovalStatus.DONE,
+        )
+        .values(body=None, form=None)
     )
     # Everybody but the owners leaves. Their access was to books being worked
     # in, which these no longer are; the owners stay only so that one of them
@@ -566,7 +645,15 @@ async def _stored_keys(db: AsyncSession, company_id: int) -> list[str]:
         )
         if k
     ]
-    # Optional uploaded company logo stored for invoice PDFs.
+    # Optional uploaded company logo, invoice extra attachments, and OCR/camt.054 files.
+    keys += await db.scalars(
+        select(InvoiceExtraAttachment.storage_key).where(
+            InvoiceExtraAttachment.company_id == company_id
+        )
+    )
+    keys += await db.scalars(
+        select(OcrImportFile.storage_key).where(OcrImportFile.company_id == company_id)
+    )
     logo_key = await db.scalar(
         select(Company.logo_storage_key).where(
             Company.id == company_id, Company.logo_storage_key.is_not(None)
@@ -644,19 +731,30 @@ async def _delete_books(db: AsyncSession, company_id: int) -> None:
     await db.execute(
         delete(PayrollVariableLine).where(PayrollVariableLine.company_id == company_id)
     )
+    await db.execute(
+        delete(PayrollRunBenefitLine).where(PayrollRunBenefitLine.company_id == company_id)
+    )
+    await db.execute(
+        delete(PayrollRunDeductionLine).where(PayrollRunDeductionLine.company_id == company_id)
+    )
     await db.execute(delete(PayrollRunLine).where(PayrollRunLine.company_id == company_id))
     await db.execute(delete(PayrollRun).where(PayrollRun.company_id == company_id))
     await db.execute(delete(Employment).where(Employment.company_id == company_id))
     await db.execute(delete(Employee).where(Employee.company_id == company_id))
     await db.execute(delete(PayrollSettings).where(PayrollSettings.company_id == company_id))
+    # Payment batches reference CompanyBankAccount via RESTRICT.
+    await db.execute(delete(PaymentBatch).where(PaymentBatch.company_id == company_id))
     # Lines, their dimensions and attachments cascade from the voucher.
     await db.execute(
         delete(Transaction).where(
             Transaction.journal_id.in_(select(Journal.id).where(Journal.company_id == company_id))
         )
     )
-    # Recurring templates reference Party via RESTRICT, so they go before Party.
+    # Recurring templates, purchase orders, and property leases reference Party
+    # (and Warehouse) via RESTRICT, so they go before Party / Company.
     await db.execute(delete(RecurringInvoice).where(RecurringInvoice.company_id == company_id))
+    await db.execute(delete(PurchaseOrder).where(PurchaseOrder.company_id == company_id))
+    await db.execute(delete(PropertyLease).where(PropertyLease.company_id == company_id))
     await db.execute(delete(Party).where(Party.company_id == company_id))
     organization_id = await db.scalar(
         select(Company.organization_id).where(Company.id == company_id)
@@ -707,10 +805,15 @@ async def purge_expired(
     """
     purged: list[int] = []
     for company_id in await due_for_purge(db, today=today):
-        for key in await _stored_keys(db, company_id):
-            await storage.delete(key)
-        await _delete_books(db, company_id)
-        await db.commit()
+        try:
+            for key in await _stored_keys(db, company_id):
+                await storage.delete(key)
+            await _delete_books(db, company_id)
+            await db.commit()
+        except Exception:
+            await db.rollback()
+            logger.exception("Failed to purge expired closed company %s", company_id)
+            continue
         logger.warning("Purged company %s: deleted from Myntos and past its retention", company_id)
         purged.append(company_id)
     return purged

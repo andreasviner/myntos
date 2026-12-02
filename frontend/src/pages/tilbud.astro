@@ -1,4 +1,6 @@
 ---
+import Loader from '../components/Loader.astro';
+import Mascot from '../components/Mascot.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 ---
 
@@ -30,7 +32,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     <a class="btn btn-primary btn-small" href="/faktura/">Åpne fakturautkast i Faktura →</a>
   </div>
 
-  <div class="empty" id="loading">Henter …</div>
+  <div class="loading-box" id="loading">
+    <Loader variant="screen" label="Henter tilbud og ordrer …" />
+  </div>
 
   <div id="tilbud-workspace" hidden>
     <div class="card readonly-note" id="readonly" hidden>
@@ -296,9 +300,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         </table>
       </div>
 
-      <p class="empty" id="quotes-empty" hidden>
-        Ingen tilbud eller ordrebekreftelser ennå. Lag ditt første tilbud i skjemaet over.
-      </p>
+      <div class="empty-box empty-box-compact" id="quotes-empty" hidden>
+        <Mascot pose="faktura" width={104} />
+        <p>Ingen tilbud eller ordrebekreftelser ennå. Lag ditt første tilbud i skjemaet over.</p>
+      </div>
     </div>
 
     <div class="card preview-card" id="pdf-preview-card" hidden>
@@ -435,7 +440,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     margin-top: 0.75rem;
   }
   .product-picker {
-    max-width: 20rem;
+    width: auto;
+    max-width: min(100%, 20rem);
     font-size: 0.9rem;
     padding: 0.35rem 0.6rem;
   }
@@ -499,6 +505,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     align-items: center;
     gap: 0.75rem;
     margin-bottom: 1rem;
+  }
+  .filter-bar select {
+    width: auto;
+    flex: 0 1 auto;
+    max-width: 100%;
   }
   .search-input {
     flex: 1 1 16rem;
@@ -629,11 +640,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type QuoteResponse,
     type QuoteStatus,
     type QuoteStatusAction,
+    type TilbudPrefill,
   } from '../lib/api';
   import { normaliseAmount } from '../lib/amount';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
   import { isoDate, kroner, todayIso } from '../lib/format';
+  import { consumeKiHandoff } from '../lib/kirouter';
   import { PRODUCT_UNITS } from '../lib/produkter';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
   import {
@@ -685,7 +698,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const filterKind = el<HTMLSelectElement>('#filter-kind');
   const filterStatus = el<HTMLSelectElement>('#filter-status');
   const quotesBody = el<HTMLTableSectionElement>('#quotes-body');
-  const quotesEmpty = el<HTMLParagraphElement>('#quotes-empty');
+  const quotesEmpty = el<HTMLDivElement>('#quotes-empty');
   const convertedBanner = el<HTMLDivElement>('#converted-banner');
   const convertedText = el<HTMLParagraphElement>('#converted-text');
   const pdfPreviewCard = el<HTMLDivElement>('#pdf-preview-card');
@@ -972,6 +985,67 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     setStatus(formStatus, '');
   }
 
+  function applyTilbudPrefill(prefill: TilbudPrefill): void {
+    kindSelect.value = prefill.quote_kind;
+    syncKindVisibility();
+
+    const matchedParty =
+      prefill.party_id !== null ? customers.find((c) => c.id === prefill.party_id) : undefined;
+    if (matchedParty !== undefined) {
+      partySelect.value = String(matchedParty.id);
+    } else {
+      partySelect.value = '';
+      if (prefill.buyer_name) formControl('buyer_name').value = prefill.buyer_name;
+      if (prefill.buyer_orgnr) formControl('buyer_orgnr').value = prefill.buyer_orgnr;
+      if (prefill.buyer_address_line) {
+        formControl('buyer_address_line').value = prefill.buyer_address_line;
+      }
+      if (prefill.buyer_postal_code) {
+        formControl('buyer_postal_code').value = prefill.buyer_postal_code;
+      }
+      if (prefill.buyer_city) formControl('buyer_city').value = prefill.buyer_city;
+      const bizCheck = formControl('buyer_is_business');
+      if (bizCheck instanceof HTMLInputElement && prefill.buyer_is_business !== null) {
+        bizCheck.checked = prefill.buyer_is_business;
+      }
+    }
+    syncBuyerVisibility();
+
+    if (prefill.buyer_reference) formControl('buyer_reference').value = prefill.buyer_reference;
+    if (prefill.delivery_date) deliveryDateInput.value = prefill.delivery_date;
+    if (prefill.quote_kind === 'tilbud' && prefill.valid_until) {
+      validUntilInput.value = prefill.valid_until;
+    }
+
+    if (prefill.lines.length > 0) {
+      editableLines = prefill.lines.map((line) => {
+        const matchedTax =
+          catalogue.tax_options.find((opt) => opt.tax_code === line.tax_code) ??
+          catalogue.tax_options.find((opt) => opt.tax_code === defaultTaxCode()) ??
+          catalogue.tax_options[0];
+        const unit = PRODUCT_UNITS.find((u) => u.ece === line.unit_code)?.value ?? 'stk';
+        return {
+          product_id: null,
+          description: line.description,
+          quantity: line.quantity.replace('.', ','),
+          unit,
+          unit_price: line.unit_price.replace('.', ','),
+          discount_percent: '0',
+          tax_code: matchedTax?.tax_code ?? defaultTaxCode(),
+          income_account_number: matchedTax?.income_account ?? '3000',
+        };
+      });
+      renderLinesEditor();
+    }
+
+    const notes = [
+      'Utkastet er fylt ut fra forespørselen din. Kontroller feltene før du lagrer.',
+      ...prefill.warnings,
+    ];
+    setStatus(formStatus, notes.join(' '), 'ok');
+    el('#form-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
   function loadQuoteIntoEditor(quote: QuoteResponse): void {
     editingQuoteId = quote.id;
     const label = quote.kind === 'ordrebekreftelse' ? 'ordrebekreftelse' : 'tilbud';
@@ -1055,7 +1129,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       return;
     }
 
-    setStatus(pdfPreviewStatus, 'Henter PDF …');
+    setStatus(pdfPreviewStatus, 'Henter PDF …', 'ok');
     try {
       const blob = await fetchQuotePdf(company.id, quote.id);
       if (blob === null) {
@@ -1516,6 +1590,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
       show(el('#loading'), false);
       show(el('#tilbud-workspace'), true);
+
+      const handoff = consumeKiHandoff('tilbud_fyll', company.id);
+      if (handoff !== null && mayWrite()) {
+        applyTilbudPrefill(handoff.tilbud);
+      }
     } catch (error: unknown) {
       show(el('#loading'), false);
       setStatus(

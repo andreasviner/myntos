@@ -1,4 +1,6 @@
 ---
+import Loader from '../components/Loader.astro';
+import Mascot from '../components/Mascot.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 ---
 
@@ -27,14 +29,24 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   </header>
 
   <p class="lead">
-    SAF-T er filen Skatteetaten ber om ved bokettersyn. Den sendes ikke inn fast: du laster den ned
-    når du blir bedt om det, og legger den ved skjema RF-1363 i Altinn. Myntos kontrollerer det
-    Skatteetatens skjema ikke ser før filen lages. Hvilken post hver konto havner i, velges i
-    <a href="/kontoplan/">kontoplanen</a>.
+    Kontroller og last ned SAF-T Financial (XML) og komplett dokumentarkiv til bokettersyn eller
+    flytting.
   </p>
+  <details class="page-guide">
+    <summary>Når trenger jeg SAF-T?</summary>
+    <div class="page-guide-body">
+      <p>
+        SAF-T sendes ikke inn fast, men lastes ned når Skatteetaten ber om det (legges ved skjema
+        RF-1363 i Altinn). Hvilken post hver konto havner i, velges i
+        <a href="/kontoplan/">kontoplanen</a>.
+      </p>
+    </div>
+  </details>
 
   <p class="status" id="page-status" hidden></p>
-  <div class="empty" id="loading">Henter …</div>
+  <div class="loading-box" id="loading">
+    <Loader variant="screen" label="Kontrollerer SAF-T-grunnlaget …" />
+  </div>
 
   <section class="card" id="content" hidden aria-live="polite">
     <div class="summary">
@@ -71,22 +83,29 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   {/* Komplett eksport: alt selskapet må ta vare på etter bokføringsloven § 13
       samlet i en ZIP-fil, ikke bare hovedboken i SAF-T. */}
   <section class="card extra-card" id="komplett-eksport" aria-labelledby="komplett-tittel" hidden>
-    <h2 class="card-title" id="komplett-tittel">Komplett eksport</h2>
-    <p>
-      Last ned hele regnskapet som en samlet ZIP-fil: SAF-T-filer (inkludert eiere fra
-      aksjeeierboken) og en samlet Excel-arbeidsbok (<code>regnskap_ÅR.xlsx</code>) for hvert
-      regnskapsår, alle arkiverte bilag, utstedte fakturaer og kreditnotaer (PDF og EHF),
-      importerte kontoutskrifter, arkiverte innleveringer (mva-melding, skattemelding, RF-1086 og
-      årsregnskap), mottatte dokumenter og dokumenter fra tidligere regnskapsprogram. Arkivet
-      inneholder en <code>README.txt</code> med filoversikt og SHA-256-sjekksummer.
-    </p>
-    <div class="actions">
-      <a class="btn btn-primary" id="download-komplett" href="#">Last ned alt (ZIP)</a>
+    <div class="page-banner saft-banner">
+      <div class="page-banner-copy">
+        <h2 class="card-title" id="komplett-tittel">Komplett eksport</h2>
+        <p>
+          Last ned hele regnskapet som en samlet ZIP-fil: SAF-T-filer (inkludert eiere fra
+          aksjeeierboken) og en samlet Excel-arbeidsbok (<code>regnskap_ÅR.xlsx</code>) for hvert
+          regnskapsår, alle arkiverte bilag, utstedte fakturaer og kreditnotaer (PDF og EHF),
+          importerte kontoutskrifter, arkiverte innleveringer (mva-melding, skattemelding, RF-1086 og
+          årsregnskap), mottatte dokumenter og dokumenter fra tidligere regnskapsprogram. Arkivet
+          inneholder en <code>README.txt</code> med filoversikt og SHA-256-sjekksummer.
+        </p>
+        <div class="actions">
+          <a class="btn btn-primary" id="download-komplett" href="#">Last ned alt (ZIP)</a>
+        </div>
+        <p class="card-hint">
+          Inneholder personopplysninger om kunder, leverandører og bilag. Oppbevar filen trygt og del
+          den bare med dem som skal ha den.
+        </p>
+      </div>
+      <div class="page-banner-art">
+        <Mascot pose="flytting" width={124} />
+      </div>
     </div>
-    <p class="card-hint">
-      Inneholder personopplysninger om kunder, leverandører og bilag. Oppbevar filen trygt og del
-      den bare med dem som skal ha den.
-    </p>
   </section>
 
   {/* Melding etter bokføringsforskriften § 7-5: plikten til å gi skattekontoret
@@ -124,6 +143,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
   .orgnr {
     margin: 0.2rem 0 0;
+  }
+  .saft-banner {
+    margin-bottom: 0;
   }
   .eyebrow {
     text-transform: uppercase;
@@ -180,6 +202,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
   .actions {
     margin-top: 1rem;
+  }
+  .actions + .card-hint {
+    margin-top: 0.65rem;
   }
   .action-row {
     display: flex;

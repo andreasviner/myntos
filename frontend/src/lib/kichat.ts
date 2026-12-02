@@ -6,6 +6,7 @@
 
 import type { Chart } from './api';
 import { isoDate } from './format';
+import { currentLocale, t } from './i18n';
 
 export const CHAT_SUGGESTIONS: readonly string[] = [
   'Kan du vise en graf over inntekter og kostnader per måned i år?',
@@ -17,31 +18,78 @@ export const CHAT_SUGGESTIONS: readonly string[] = [
 export type InlineToken =
   | { kind: 'text'; value: string }
   | { kind: 'strong'; value: string }
-  | { kind: 'code'; value: string };
+  | { kind: 'code'; value: string }
+  | { kind: 'link'; label: string; href: string };
 
 /**
- * Parse inline **bold** and `code` spans without HTML parsing.
- * Unmatched markers stay literal text so streaming partial lines stay clean.
+ * Allowlist for markdown links in AI replies: only site-relative Myntos paths
+ * (for example `/frister/`, `/mva/`, `/organisasjon/#selskap`). Rejects
+ * external URLs, protocol-relative URLs (`//evil.example`), `javascript:` /
+ * `data:` schemes, backslashes, and control characters.
+ */
+export function safeInternalMarkdownHref(rawHref: string): string | null {
+  const trimmed = rawHref.trim();
+  if (
+    trimmed === '' ||
+    !trimmed.startsWith('/') ||
+    trimmed.startsWith('//') ||
+    trimmed.includes('\\') ||
+    /[\u0000-\u001f\u007f]/.test(trimmed)
+  ) {
+    return null;
+  }
+  try {
+    const parsed = new URL(trimmed, 'https://myntos.invalid');
+    if (parsed.origin !== 'https://myntos.invalid') return null;
+    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Parse inline **bold**, `code`, and safe internal `[label](/path/)` spans
+ * without HTML parsing. Unmatched markers and external/unsafe URLs stay literal
+ * plain text so streaming partial lines stay clean and untrusted text is safe.
  */
 export function parseInline(text: string): InlineToken[] {
   const tokens: InlineToken[] = [];
-  const pattern = /(\*\*[^*\n]+?\*\*|`[^`\n]+?`)/g;
+  const pushText = (value: string): void => {
+    if (value === '') return;
+    const prev = tokens[tokens.length - 1];
+    if (prev !== undefined && prev.kind === 'text') {
+      prev.value += value;
+    } else {
+      tokens.push({ kind: 'text', value });
+    }
+  };
+  const pattern = /(\*\*[^*\n]+?\*\*|`[^`\n]+?`|\[[^\]\n]+?\]\([^)\s\n]+?\))/g;
   let lastIndex = 0;
   let match: RegExpExecArray | null;
   while ((match = pattern.exec(text)) !== null) {
     if (match.index > lastIndex) {
-      tokens.push({ kind: 'text', value: text.slice(lastIndex, match.index) });
+      pushText(text.slice(lastIndex, match.index));
     }
     const raw = match[0];
     if (raw.startsWith('**') && raw.endsWith('**')) {
       tokens.push({ kind: 'strong', value: raw.slice(2, -2) });
     } else if (raw.startsWith('`') && raw.endsWith('`')) {
       tokens.push({ kind: 'code', value: raw.slice(1, -1) });
+    } else if (raw.startsWith('[') && raw.endsWith(')')) {
+      const split = raw.indexOf('](');
+      const label = split > 1 ? raw.slice(1, split) : '';
+      const rawHref = split > 1 ? raw.slice(split + 2, -1) : '';
+      const href = label !== '' ? safeInternalMarkdownHref(rawHref) : null;
+      if (href !== null) {
+        tokens.push({ kind: 'link', label, href });
+      } else {
+        pushText(raw);
+      }
     }
     lastIndex = match.index + raw.length;
   }
   if (lastIndex < text.length) {
-    tokens.push({ kind: 'text', value: text.slice(lastIndex) });
+    pushText(text.slice(lastIndex));
   }
   return tokens;
 }
@@ -169,6 +217,12 @@ function appendInline(parent: HTMLElement, text: string): void {
         const el = document.createElement('code');
         el.textContent = token.value;
         parent.append(el);
+      } else if (token.kind === 'link') {
+        const el = document.createElement('a');
+        el.className = 'chat-inline-link';
+        el.href = token.href;
+        el.textContent = token.label;
+        parent.append(el);
       } else {
         parent.append(document.createTextNode(token.value));
       }
@@ -236,16 +290,17 @@ export function chartPeriodLabel(chart: Chart): string | null {
   const fra = chart.dataset.params.fra;
   const til = chart.dataset.params.til;
   if (typeof fra === 'string' && typeof til === 'string' && fra !== '' && til !== '') {
-    return `${isoDate(fra)} til ${isoDate(til)}`;
+    return `${isoDate(fra)} ${t('til', 'to')} ${isoDate(til)}`;
   }
   return null;
 }
 
-/** Compact Norwegian date/time label for saved chat threads in the sidebar. */
+/** Compact date/time label for saved chat threads in the sidebar. */
 export function formatThreadTime(iso: string, now: Date = new Date()): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '';
-  const fmtDay = new Intl.DateTimeFormat('nb-NO', {
+  const locale = currentLocale();
+  const fmtDay = new Intl.DateTimeFormat(locale, {
     day: 'numeric',
     month: 'short',
     timeZone: 'Europe/Oslo',
@@ -253,7 +308,7 @@ export function formatThreadTime(iso: string, now: Date = new Date()): string {
   const today = fmtDay.format(now);
   const target = fmtDay.format(date);
   if (today === target) {
-    return new Intl.DateTimeFormat('nb-NO', {
+    return new Intl.DateTimeFormat(locale, {
       hour: '2-digit',
       minute: '2-digit',
       timeZone: 'Europe/Oslo',

@@ -1,4 +1,6 @@
 ---
+import Loader from '../components/Loader.astro';
+import Mascot from '../components/Mascot.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 ---
 
@@ -34,7 +36,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     </header>
 
     <p class="status" id="side-status" hidden></p>
-    <div class="empty" id="laster">Henter klientoversikten …</div>
+    <div class="loading-box" id="laster">
+      <Loader variant="screen" label="Henter klientoversikten …" />
+    </div>
 
     <div id="klienter-visning" hidden>
       {/* 1. Nøkkeltall på tvers av alle klienter */}
@@ -125,11 +129,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           </table>
         </div>
 
-        <p class="empty" id="klient-tom" hidden>
-          Ingen selskaper matcher filteret.
-        </p>
-        <div class="klienter-ingen" id="klient-ingen" hidden>
-          <p class="empty">Du har ingen selskaper i Myntos ennå.</p>
+        <div class="empty-box empty-box-compact" id="klient-tom" hidden>
+          <Mascot pose="tom" width={92} />
+          <p>Ingen selskaper matcher filteret.</p>
+        </div>
+        <div class="klienter-ingen empty-box" id="klient-ingen" hidden>
+          <Mascot pose="velkommen" width={120} />
+          <p>Du har ingen selskaper i Myntos ennå.</p>
           <a class="btn btn-primary" href="/nytt-selskap/" id="tom-opprett" hidden>
             Sett opp første selskap
           </a>
@@ -160,7 +166,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         </div>
 
         <p class="status" id="altinn-status" hidden></p>
-        <p class="notice" id="altinn-ikke-konfigurert" hidden>
+        <p class="note" id="altinn-ikke-konfigurert" hidden>
           Innlogging med ID-porten er ikke slått på i denne Myntos-installasjonen, så klientlisten
           fra Altinn kan ikke hentes her.
         </p>
@@ -178,9 +184,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             <tbody id="altinn-rader"></tbody>
           </table>
         </div>
-        <p class="empty" id="altinn-tom" hidden>
-          Altinn returnerte ingen delegerte klientorganisasjoner for innloggingen din.
-        </p>
+        <div class="empty-box empty-box-compact" id="altinn-tom" hidden>
+          <Mascot pose="skatt" width={96} />
+          <p>Altinn returnerte ingen delegerte klientorganisasjoner for innloggingen din.</p>
+        </div>
       </section>
     </div>
   </div>
@@ -189,9 +196,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 {/* `is:global` avgrenset under `.klienter`, fordi tabellradene bygges med
     `document.createElement` og ikke får Astros scoped-attributt. */}
 <style is:global>
-  .klienter {
+  .klienter,
+  #klienter-visning {
     display: grid;
     gap: 1.25rem;
+  }
+  #klienter-visning > .card {
+    margin-top: 0;
   }
 
   .klienter-head {
@@ -223,10 +234,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
     gap: 0.85rem;
   }
-  .klienter-flis {
+  .klienter-fliser > .klienter-flis {
     display: grid;
     gap: 0.25rem;
     padding: 1rem 1.1rem;
+    margin-top: 0;
   }
   .klienter-flis-etikett {
     margin: 0;
@@ -267,6 +279,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     grid-template-columns: minmax(14rem, 1fr) minmax(12rem, 16rem);
     gap: 0.85rem;
     align-items: end;
+  }
+  .klienter-verktoy-rad .field {
+    margin-bottom: 0;
   }
   @media (max-width: 640px) {
     .klienter-verktoy-rad {
@@ -379,6 +394,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     border-color: var(--border-strong);
     color: var(--fg-strong);
   }
+  .klient-merke[data-tone='sandkasse'] {
+    background: var(--surface-2);
+    border-color: var(--border-strong);
+    border-style: dashed;
+    color: var(--fg);
+  }
 
   .klient-frist-tittel {
     display: block;
@@ -408,13 +429,30 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
   .klient-handlinger {
     display: flex;
-    flex-wrap: wrap;
-    gap: 0.35rem;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.3rem;
   }
-  .klienter-ingen {
-    display: grid;
-    justify-items: start;
-    gap: 0.75rem;
+  .klient-snarveier {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem;
+    font-size: 0.82rem;
+    white-space: nowrap;
+  }
+  .klient-snarveier .btn-link {
+    font-size: 0.82rem;
+    font-weight: 550;
+    text-decoration: none;
+  }
+  .klient-snarveier .btn-link:hover,
+  .klient-snarveier .btn-link:focus-visible {
+    text-decoration: underline;
+  }
+  .klient-sep {
+    color: var(--faint);
+    user-select: none;
   }
 
   /* --- Altinn-klienter ---------------------------------------------------- */
@@ -443,6 +481,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 </style>
 
 <script>
+  import { reportUnexpectedError } from '../lib/clienterrors';
   import {
     ApiError,
     getClientOverview,
@@ -468,7 +507,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type ClientFilter,
     type ClientSort,
   } from '../lib/klienter';
-  import { CALLBACK_ERRORS } from '../lib/providers';
+  import { callbackErrorMessage } from '../lib/providers';
   import { loadSession, redirectToLogin, setActiveCompany } from '../lib/session';
 
   const sideStatus = el<HTMLParagraphElement>('#side-status');
@@ -482,7 +521,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const tabellWrap = el<HTMLDivElement>('#klient-tabell-wrap');
   const raderBody = el<HTMLTableSectionElement>('#klient-rader');
   const antallTekst = el<HTMLParagraphElement>('#klient-antall');
-  const tomTekst = el<HTMLParagraphElement>('#klient-tom');
+  const tomTekst = el<HTMLDivElement>('#klient-tom');
   const ingenBoks = el<HTMLDivElement>('#klient-ingen');
 
   const altinnLogin = el<HTMLAnchorElement>('#altinn-login');
@@ -492,7 +531,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const altinnIkkeKonfigurert = el<HTMLParagraphElement>('#altinn-ikke-konfigurert');
   const altinnTabellWrap = el<HTMLDivElement>('#altinn-tabell-wrap');
   const altinnRader = el<HTMLTableSectionElement>('#altinn-rader');
-  const altinnTom = el<HTMLParagraphElement>('#altinn-tom');
+  const altinnTom = el<HTMLDivElement>('#altinn-tom');
 
   let allClients: ClientOverviewRow[] = [];
   let companiesById = new Map<number, Company>();
@@ -520,12 +559,19 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     window.location.href = path;
   }
 
-  function lagMerke(text: string, tone?: 'ok' | 'varsel' | 'fare' | 'revisor'): HTMLSpanElement {
+  function lagMerke(
+    text: string,
+    tone?: 'ok' | 'varsel' | 'fare' | 'revisor' | 'sandkasse',
+  ): HTMLSpanElement {
     const span = document.createElement('span');
     span.className = 'klient-merke';
     if (tone !== undefined) span.dataset.tone = tone;
     span.textContent = text;
     return span;
+  }
+
+  function isSandboxOrgnr(orgnr: string): boolean {
+    return /^999\d{6}$/.test(orgnr.replace(/\s+/g, ''));
   }
 
   function tegnOppsummering(rows: ClientOverviewRow[]): void {
@@ -589,6 +635,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           ? `${orgnummer(row.orgnr)} · ${row.organisation_form}`
           : orgnummer(row.orgnr);
       meta.append(orgTekst);
+      if (isSandboxOrgnr(row.orgnr)) {
+        meta.append(lagMerke('Sandkasse', 'sandkasse'));
+      }
       meta.append(
         row.verified ? lagMerke('Bekreftet', 'ok') : lagMerke('Ikke bekreftet', 'varsel'),
       );
@@ -662,7 +711,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       laas.textContent = `Lås: ${formatPeriodLock(row.locked_through)}`;
       tdAktivitet.append(siste, laas);
 
-      // 7. Handlinger (ett klikk for å bytte selskap og åpne)
+      // 7. Handlinger (kompakt: primær Åpne-knapp + hurtiglenker på én linje)
       const tdHandling = document.createElement('td');
       const knapper = document.createElement('div');
       knapper.className = 'klient-handlinger';
@@ -675,23 +724,37 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         void apneKlient(row.company_id, '/');
       });
 
-      const fristerKnapp = document.createElement('button');
-      fristerKnapp.type = 'button';
-      fristerKnapp.className = 'btn btn-ghost btn-small';
-      fristerKnapp.textContent = 'Frister';
-      fristerKnapp.addEventListener('click', () => {
-        void apneKlient(row.company_id, '/frister/');
-      });
+      const snarveier = document.createElement('div');
+      snarveier.className = 'klient-snarveier';
 
-      const mottattKnapp = document.createElement('button');
-      mottattKnapp.type = 'button';
-      mottattKnapp.className = 'btn btn-ghost btn-small';
-      mottattKnapp.textContent = 'Mottatt';
-      mottattKnapp.addEventListener('click', () => {
-        void apneKlient(row.company_id, '/innkommende/');
-      });
+      const makeShortcut = (label: string, path: string): HTMLButtonElement => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btn-link';
+        btn.textContent = label;
+        btn.addEventListener('click', () => {
+          void apneKlient(row.company_id, path);
+        });
+        return btn;
+      };
 
-      knapper.append(apne, fristerKnapp, mottattKnapp);
+      const sep = (): HTMLSpanElement => {
+        const dot = document.createElement('span');
+        dot.className = 'klient-sep';
+        dot.setAttribute('aria-hidden', 'true');
+        dot.textContent = '·';
+        return dot;
+      };
+
+      snarveier.append(
+        makeShortcut('Frister', '/frister/'),
+        sep(),
+        makeShortcut('Mottatt', '/innkommende/'),
+        sep(),
+        makeShortcut('Byrå', '/byraa/'),
+      );
+
+      knapper.append(apne, snarveier);
       tdHandling.append(knapper);
 
       tr.append(tdSelskap, tdRolle, tdFrist, tdMottatt, tdPoster, tdAktivitet, tdHandling);
@@ -829,8 +892,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       if (autoFetch) {
         await hentAltinnKlienter();
       }
-    } catch {
+    } catch (error) {
       // Stille ved forbigående feil på statussjekken; brukeren kan fortsatt laste på nytt.
+      reportUnexpectedError(error);
       show(altinnLogin, true);
     }
   }
@@ -866,7 +930,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     if (errorKey !== null) {
       setStatus(
         altinnStatus,
-        CALLBACK_ERRORS[errorKey] ?? 'Innloggingen med ID-porten feilet. Prøv igjen.',
+        callbackErrorMessage(errorKey) ?? 'Innloggingen med ID-porten feilet. Prøv igjen.',
       );
     }
     if (errorKey !== null || autoFetchAltinn) {

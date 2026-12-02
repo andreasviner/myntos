@@ -21,7 +21,7 @@ import enum
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import Select, select
@@ -29,9 +29,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from myntos.domain.faktura.errors import (
+    InvalidExchangeRateError,
     PaymentExceedsOutstandingError,
     PaymentInFutureError,
+    UnsupportedCurrencyError,
 )
+from myntos.domain.faktura.models import SUPPORTED_CURRENCIES
+from myntos.domain.faktura.service import lookup_exchange_rate
+from myntos.domain.faktura.totals import allocate_amount
 from myntos.domain.ledger import (
     bankkonto,
     cashflow,
@@ -44,6 +49,8 @@ from myntos.domain.ledger import (
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.cashflow import CashFlowDirection
 from myntos.domain.ledger.chart import (
+    FX_GAIN_ACCOUNT,
+    FX_LOSS_ACCOUNT,
     INPUT_VAT_ACCOUNT,
     OUTPUT_VAT_ACCOUNT,
     PAYABLES_ACCOUNT,
@@ -51,7 +58,11 @@ from myntos.domain.ledger.chart import (
     SUPPLIER_INVOICE_VOUCHER_TYPE,
     TAX_CODES_BY_CODE,
 )
-from myntos.domain.ledger.errors import ChartIncompleteError, TaxCodeNotAllowedError
+from myntos.domain.ledger.errors import (
+    ChartIncompleteError,
+    InvalidAmountError,
+    TaxCodeNotAllowedError,
+)
 from myntos.domain.ledger.models import (
     Account,
     Company,
@@ -61,8 +72,8 @@ from myntos.domain.ledger.models import (
     Transaction,
     TransactionLine,
 )
-from myntos.domain.ledger.posting import ZERO
-from myntos.domain.ledger.service import PaymentMethod
+from myntos.domain.ledger.posting import ZERO, quantize_money
+from myntos.domain.ledger.service import PAYMENT_ACCOUNTS, PaymentMethod
 from myntos.domain.leverandor.errors import (
     InvalidSupplierInvoiceError,
     NotASupplierError,
@@ -76,6 +87,8 @@ from myntos.domain.leverandor.models import SupplierInvoice
 _OSLO = ZoneInfo("Europe/Oslo")
 _DESCRIPTION_LENGTH = 255
 MAX_SUPPLIER_INVOICE_LINES = 40
+_RATE_SCALE = Decimal("0.000001")
+_EXCHANGE_RATE_MIN_EXPONENT = -6
 
 
 class SupplierPaymentState(enum.StrEnum):
@@ -113,6 +126,7 @@ class SupplierInvoiceLineView:
     tax_code: str | None
     description: str
     dimension_value_ids: tuple[int, ...] = ()
+    currency_amount: Decimal | None = None
 
 
 @dataclass(frozen=True)
@@ -122,8 +136,15 @@ class SupplierPayment:
     voucher_id: int
     voucher_no: str
     paid_on: date
+    # Settled amount in the invoice's currency (NOK for NOK bills, foreign for FX bills).
     amount: Decimal
     payment_account: str
+    # Actual NOK leaving (or entering for credit note) 1920/1900.
+    paid_nok: Decimal = ZERO
+    # Carrying NOK relieved off 2400 Leverandørgjeld.
+    settled_nok: Decimal = ZERO
+    # Realized FX difference in NOK: > 0 = gain (Cr 8060), < 0 = loss (Dr 8160).
+    fx_gain_loss: Decimal = ZERO
 
 
 @dataclass(frozen=True)
@@ -136,11 +157,20 @@ class SupplierSettlement:
     overdue: bool
     reversed_by_voucher_id: int | None
     payments: tuple[SupplierPayment, ...]
+    paid_nok: Decimal = ZERO
+    outstanding_nok: Decimal = ZERO
+
+
+@dataclass
+class _PaymentVoucherBreakdown:
+    payment_account: str = ""
+    paid_nok: Decimal = ZERO
+    fx_gain_loss: Decimal = ZERO
 
 
 @dataclass(frozen=True)
 class PayablesSummary:
-    """Headline figures for open supplier payables."""
+    """Headline figures for open supplier payables, always restated in NOK."""
 
     unpaid_total: Decimal
     unpaid_count: int
@@ -154,6 +184,60 @@ def today_in_norway() -> date:
 
 def _kroner(value: Decimal) -> str:
     return f"{value.quantize(Decimal('0.01')):,.2f}".replace(",", " ").replace(".", ",")
+
+
+def _format_money(currency: str, value: Decimal) -> str:
+    if currency == "NOK":
+        return f"{_kroner(value)} kr"
+    return f"{currency} {_kroner(value)}"
+
+
+def _validate_currency(currency: str) -> str:
+    cleaned = currency.strip().upper()
+    if len(cleaned) != 3 or cleaned not in SUPPORTED_CURRENCIES:
+        raise UnsupportedCurrencyError(
+            f"valutaen {currency!r} støttes ikke. Oppgi en gyldig ISO-4217-valutakode "
+            "(for eksempel NOK, EUR, USD, GBP, SEK, DKK eller CHF)"
+        )
+    return cleaned
+
+
+def _validate_exchange_rate(exchange_rate: Decimal) -> Decimal:
+    if not isinstance(exchange_rate, Decimal):  # pragma: no cover - pydantic coerces first
+        raise InvalidExchangeRateError("valutakurs må være et tall")
+    exponent = exchange_rate.as_tuple().exponent
+    if not isinstance(exponent, int) or not exchange_rate.is_finite():
+        raise InvalidExchangeRateError("valutakurs er ikke et gyldig tall")
+    if exponent < _EXCHANGE_RATE_MIN_EXPONENT:
+        raise InvalidExchangeRateError("valutakurs kan ha maksimalt 6 desimaler")
+    if exchange_rate <= ZERO:
+        raise InvalidExchangeRateError("valutakurs må være større enn null")
+    return exchange_rate.quantize(_RATE_SCALE, rounding=ROUND_HALF_UP)
+
+
+async def _resolve_exchange_rate(
+    currency: str,
+    *,
+    invoice_date: date,
+    exchange_rate: Decimal | None,
+    exchange_rate_date: date | None,
+) -> tuple[Decimal, date | None]:
+    """Return ``(nok_per_unit, quoted_on)`` for registering a supplier invoice."""
+    if currency == "NOK":
+        if exchange_rate is not None and exchange_rate != Decimal("1"):
+            raise InvalidExchangeRateError("valutakurs må være 1 for leverandørfakturaer i NOK")
+        return Decimal("1.000000"), None
+    if exchange_rate is not None:
+        return _validate_exchange_rate(exchange_rate), exchange_rate_date or invoice_date
+    fetched = await lookup_exchange_rate(currency, on=exchange_rate_date or invoice_date)
+    return fetched.kroner_per_unit.quantize(_RATE_SCALE, rounding=ROUND_HALF_UP), fetched.quoted_on
+
+
+def effective_nok_gross(invoice: SupplierInvoice) -> Decimal:
+    """Carrying NOK gross amount on 2400, falling back to ``gross_amount`` for legacy NOK rows."""
+    if invoice.currency == "NOK" and invoice.nok_gross_total == ZERO:
+        return invoice.gross_amount
+    return invoice.nok_gross_total
 
 
 def _clean_payment_reference(value: str | None) -> str | None:
@@ -195,8 +279,15 @@ async def _purchase_line(
     party: Party,
     accounts: dict[str, Account],
     is_credit_note: bool,
-) -> list[TransactionLine]:
-    """Build basis + VAT ledger lines for one supplier invoice or credit note line."""
+    currency_code: str = "NOK",
+    foreign_gross: Decimal | None = None,
+    exchange_rate: Decimal | None = None,
+) -> tuple[list[TransactionLine], Decimal, Decimal]:
+    """Build basis + VAT ledger lines in NOK for one supplier invoice or credit note line.
+
+    Returns ``(lines, line_nok_net, line_nok_vat)`` and populates SAF-T foreign
+    currency metadata on the basis/cost line when ``currency_code != "NOK"``.
+    """
     registered = vatstatus.registered_on(company, invoice_date)
     if not registered and entry_type.code in vatstatus.REGISTERED_ONLY_TYPES:
         raise TaxCodeNotAllowedError(
@@ -227,13 +318,25 @@ async def _purchase_line(
     if vat_only:
         net = gross
         vat = gross
+        reported_nok_net = ZERO
     elif reverse_charge:
         net = gross
-        vat = (gross * rate).quantize(Decimal("0.01"))
+        vat = posting.compute_tax(gross, rate)
+        reported_nok_net = net
     else:
         net, vat = posting.split_gross(gross, rate)
         if net == ZERO:
             net, vat = gross, ZERO
+        reported_nok_net = net
+
+    is_foreign = currency_code != "NOK" and foreign_gross is not None and exchange_rate is not None
+    foreign_basis: Decimal | None = None
+    if is_foreign and foreign_gross is not None:
+        if vat_only or reverse_charge or rate == ZERO:
+            foreign_basis = foreign_gross
+        else:
+            f_net, _ = posting.split_gross(foreign_gross, rate)
+            foreign_basis = f_net if f_net > ZERO else foreign_gross
 
     basis_line = TransactionLine(
         account=accounts[INPUT_VAT_ACCOUNT] if vat_only else basis_account,
@@ -242,6 +345,9 @@ async def _purchase_line(
         debit=ZERO if is_credit_note else net,
         credit=net if is_credit_note else ZERO,
         entry_type=entry_type.code,
+        currency_code=currency_code if is_foreign else "NOK",
+        currency_amount=foreign_basis if is_foreign else None,
+        exchange_rate=exchange_rate if is_foreign else None,
     )
     basis = posting.quantize_money(gross / rate) if vat_only and rate > ZERO else net
     posting.set_tax_information(basis_line, tax_code=tax, rate=rate, basis=basis, amount=vat)
@@ -285,7 +391,7 @@ async def _purchase_line(
                 credit=vat if is_credit_note else ZERO,
             )
         )
-    return lines
+    return lines, reported_nok_net, vat
 
 
 def _supplier_invoice_query() -> Select[tuple[SupplierInvoice]]:
@@ -334,12 +440,20 @@ async def register_supplier_invoice(
     payment_reference: str | None = None,
     supplier_bank_account: str | None = None,
     currency: str = "NOK",
+    exchange_rate: Decimal | None = None,
+    exchange_rate_date: date | None = None,
     is_credit_note: bool = False,
     created_by_user_id: int | None = None,
 ) -> SupplierInvoice:
     """Register an unpaid supplier invoice or supplier credit note onto 2400.
 
-    Posts an immutable purchase voucher in journal ``KJOP``:
+    Supports both NOK and ISO 4217 foreign currencies (EUR, USD, GBP, SEK, DKK,
+    etc.). For foreign currencies, Norges Bank's midkurs on ``invoice_date``
+    (or ``exchange_rate_date``) is fetched automatically unless an explicit
+    ``exchange_rate`` is supplied.
+
+    Posts an immutable purchase voucher in journal ``KJOP`` in NOK with SAF-T
+    foreign-currency metadata on account ``2400`` and cost lines:
     - Invoice: D cost account(s) + D 2710 (when applicable) / K 2400 (with supplier party).
     - Credit note: D 2400 (with supplier party) / K cost account(s) + K 2710.
     """
@@ -349,12 +463,8 @@ async def register_supplier_invoice(
     if len(cleaned_number) > 128:
         raise InvalidSupplierInvoiceError("fakturanummeret er for langt")
 
-    cleaned_currency = currency.strip().upper()
-    if cleaned_currency != "NOK":
-        raise InvalidSupplierInvoiceError(
-            f"bare NOK støttes for leverandørfakturaer ennå (fikk {cleaned_currency}). "
-            "Regn om til norske kroner først"
-        )
+    cleaned_currency = _validate_currency(currency)
+    is_foreign = cleaned_currency != "NOK"
 
     if due_date < invoice_date:
         raise InvalidSupplierInvoiceError("forfallsdato kan ikke være før fakturadato")
@@ -382,8 +492,23 @@ async def register_supplier_invoice(
         landbruk.require_segment(company, entry_type.segment)
         _check_purchase_type(entry_type, is_credit_note=is_credit_note)
 
-    grosses = [ledger_service._check_gross(line.gross_amount) for line in lines]
-    total_gross = sum(grosses, ZERO)
+    foreign_grosses = [ledger_service._check_gross(line.gross_amount) for line in lines]
+    total_foreign_gross = sum(foreign_grosses, ZERO)
+
+    resolved_rate, resolved_rate_date = await _resolve_exchange_rate(
+        cleaned_currency,
+        invoice_date=invoice_date,
+        exchange_rate=exchange_rate,
+        exchange_rate_date=exchange_rate_date,
+    )
+    if is_foreign:
+        total_nok_gross = quantize_money(total_foreign_gross * resolved_rate)
+        if total_nok_gross <= ZERO:
+            raise InvalidAmountError("omregnet beløp i NOK må være større enn null")
+        nok_grosses = allocate_amount(total_nok_gross, foreign_grosses)
+    else:
+        total_nok_gross = total_foreign_gross
+        nok_grosses = foreign_grosses
 
     financial_year = await ledger_service.ensure_financial_year(
         db, company, invoice_date.year, on=invoice_date
@@ -411,25 +536,32 @@ async def register_supplier_invoice(
     voucher_description = ((description or "").strip() or default_desc)[:_DESCRIPTION_LENGTH]
 
     built_lines: list[TransactionLine] = []
-    for entry_type, line_input, gross, dim_values in zip(
-        entry_types, lines, grosses, chosen_dimensions, strict=True
+    nok_net_total = ZERO
+    nok_vat_total = ZERO
+    for entry_type, line_input, foreign_gross, nok_gross, dim_values in zip(
+        entry_types, lines, foreign_grosses, nok_grosses, chosen_dimensions, strict=True
     ):
         line_desc = ((line_input.description or "").strip() or voucher_description)[
             :_DESCRIPTION_LENGTH
         ]
-        trade_lines = await _purchase_line(
+        trade_lines, line_nok_net, line_nok_vat = await _purchase_line(
             db,
             company=company,
             entry_type=entry_type,
             invoice_date=invoice_date,
-            gross=gross,
+            gross=nok_gross,
             description=line_desc,
             tax_code=line_input.tax_code,
             account_number=line_input.account_number,
             party=party,
             accounts=accounts,
             is_credit_note=is_credit_note,
+            currency_code=cleaned_currency,
+            foreign_gross=foreign_gross if is_foreign else None,
+            exchange_rate=resolved_rate if is_foreign else None,
         )
+        nok_net_total += line_nok_net
+        nok_vat_total += line_nok_vat
         if dim_values:
             basis = trade_lines[0]
             for tl in trade_lines:
@@ -441,8 +573,11 @@ async def register_supplier_invoice(
         account=accounts[PAYABLES_ACCOUNT],
         party=party,
         description=voucher_description,
-        debit=total_gross if is_credit_note else ZERO,
-        credit=ZERO if is_credit_note else total_gross,
+        debit=total_nok_gross if is_credit_note else ZERO,
+        credit=ZERO if is_credit_note else total_nok_gross,
+        currency_code=cleaned_currency,
+        currency_amount=total_foreign_gross if is_foreign else None,
+        exchange_rate=resolved_rate if is_foreign else None,
     )
 
     transaction = Transaction(
@@ -475,7 +610,12 @@ async def register_supplier_invoice(
         payment_reference=_clean_payment_reference(payment_reference),
         supplier_bank_account=normalised_account,
         currency=cleaned_currency,
-        gross_amount=total_gross,
+        gross_amount=total_foreign_gross,
+        exchange_rate=resolved_rate,
+        exchange_rate_date=resolved_rate_date,
+        nok_net_total=nok_net_total,
+        nok_vat_total=nok_vat_total,
+        nok_gross_total=total_nok_gross,
         is_credit_note=is_credit_note,
         description=voucher_description,
         transaction_pk=transaction.id,
@@ -513,24 +653,87 @@ def lines_of(invoice: SupplierInvoice) -> tuple[SupplierInvoiceLineView, ...]:
                 tax_code=code,
                 description=line.description,
                 dimension_value_ids=dimensions.allocated_ids(line),
+                currency_amount=line.currency_amount,
             )
         )
     return tuple(parts)
 
 
-async def _payment_accounts(db: AsyncSession, voucher_pks: Sequence[int]) -> dict[int, str]:
-    """``{voucher id: the bank/cash account used}`` for supplier payment vouchers."""
+def document_totals_of(invoice: SupplierInvoice) -> tuple[Decimal, Decimal, Decimal]:
+    """Return ``(net_total, vat_total, gross_total)`` in the invoice's billing currency."""
+    if invoice.currency == "NOK":
+        if invoice.nok_gross_total > ZERO:
+            return invoice.nok_net_total, invoice.nok_vat_total, invoice.gross_amount
+        line_views = lines_of(invoice)
+        net_nok = sum((ln.net_amount for ln in line_views), ZERO)
+        vat_nok = sum((ln.vat_amount for ln in line_views), ZERO)
+        return net_nok, vat_nok, invoice.gross_amount
+
+    net_foreign = ZERO
+    for line in invoice.transaction.lines:
+        if line.entry_type is None:
+            continue
+        code = line.tax_code.code if line.tax_code is not None else None
+        seed = TAX_CODES_BY_CODE.get(code) if code is not None else None
+        if seed is not None and seed.vat_only:
+            continue
+        if line.currency_amount is not None:
+            net_foreign += line.currency_amount
+    vat_foreign = max(ZERO, invoice.gross_amount - net_foreign)
+    return net_foreign, vat_foreign, invoice.gross_amount
+
+
+def _signed_inv_amount(
+    invoice: SupplierInvoice,
+    *,
+    debit: Decimal,
+    credit: Decimal,
+    currency_code: str | None,
+    currency_amount: Decimal | None,
+) -> Decimal:
+    """Resolve signed settled amount in ``invoice.currency`` (reversal-safe)."""
+    nok_signed = (credit - debit) if invoice.is_credit_note else (debit - credit)
+    if invoice.currency == "NOK":
+        return nok_signed
+    if currency_amount is not None and currency_code == invoice.currency:
+        positive = (credit > debit) if invoice.is_credit_note else (debit > credit)
+        return currency_amount if positive else -currency_amount
+    rate = invoice.exchange_rate if invoice.exchange_rate > ZERO else Decimal("1")
+    return quantize_money(nok_signed / rate)
+
+
+async def _voucher_breakdowns(
+    db: AsyncSession, voucher_pks: Sequence[int]
+) -> dict[int, _PaymentVoucherBreakdown]:
+    """Read bank/cash (or prepayment) account, actual NOK cash movement, and FX gain/loss."""
     if not voucher_pks:
         return {}
     rows = await db.execute(
-        select(TransactionLine.transaction_pk, Account.account_number)
+        select(
+            TransactionLine.transaction_pk,
+            Account.account_number,
+            TransactionLine.debit,
+            TransactionLine.credit,
+        )
         .join(Account, Account.id == TransactionLine.account_id)
         .where(
             TransactionLine.transaction_pk.in_(list(voucher_pks)),
             Account.account_number != PAYABLES_ACCOUNT,
         )
     )
-    return dict(rows.tuples().all())
+    found: dict[int, _PaymentVoucherBreakdown] = {}
+    for voucher_pk, account_number, raw_debit, raw_credit in rows.all():
+        debit = raw_debit or ZERO
+        credit = raw_credit or ZERO
+        entry = found.setdefault(voucher_pk, _PaymentVoucherBreakdown())
+        if account_number == FX_GAIN_ACCOUNT:
+            entry.fx_gain_loss += credit - debit
+        elif account_number == FX_LOSS_ACCOUNT:
+            entry.fx_gain_loss -= debit - credit
+        elif account_number in PAYMENT_ACCOUNTS or not entry.payment_account:
+            entry.payment_account = account_number
+            entry.paid_nok = credit if credit > ZERO else debit
+    return found
 
 
 async def settlements(
@@ -571,6 +774,8 @@ async def settlements(
                 Transaction.reverses_transaction_pk,
                 TransactionLine.debit,
                 TransactionLine.credit,
+                TransactionLine.currency_code,
+                TransactionLine.currency_amount,
             )
             .join(Transaction, Transaction.id == TransactionLine.transaction_pk)
             .join(Journal, Journal.id == Transaction.journal_id)
@@ -590,33 +795,50 @@ async def settlements(
         for row in rows
         if row.reverses_transaction_pk is None and row.id not in reversed_payments
     ]
-    pay_accounts = await _payment_accounts(db, [row.id for row in standing])
+    breakdowns = await _voucher_breakdowns(db, [row.id for row in standing])
 
     by_id = {inv.id: inv for inv in invoices}
     paid_totals: dict[int, Decimal] = {}
+    paid_nok_totals: dict[int, Decimal] = {}
     for row in rows:
         inv = by_id[row.settles_supplier_invoice_pk]
-        if inv.is_credit_note:
-            moved = (row.credit or ZERO) - (row.debit or ZERO)
-        else:
-            moved = (row.debit or ZERO) - (row.credit or ZERO)
-        paid_totals[inv.id] = paid_totals.get(inv.id, ZERO) + moved
+        debit = row.debit or ZERO
+        credit = row.credit or ZERO
+        moved_nok = (credit - debit) if inv.is_credit_note else (debit - credit)
+        moved_doc = _signed_inv_amount(
+            inv,
+            debit=debit,
+            credit=credit,
+            currency_code=row.currency_code,
+            currency_amount=row.currency_amount,
+        )
+        paid_nok_totals[inv.id] = paid_nok_totals.get(inv.id, ZERO) + moved_nok
+        paid_totals[inv.id] = paid_totals.get(inv.id, ZERO) + moved_doc
 
     listed: dict[int, list[SupplierPayment]] = {}
     for row in standing:
         inv = by_id[row.settles_supplier_invoice_pk]
-        amount = (
-            (row.credit or ZERO) - (row.debit or ZERO)
-            if inv.is_credit_note
-            else (row.debit or ZERO) - (row.credit or ZERO)
+        debit = row.debit or ZERO
+        credit = row.credit or ZERO
+        settled_nok = (credit - debit) if inv.is_credit_note else (debit - credit)
+        settled_doc = _signed_inv_amount(
+            inv,
+            debit=debit,
+            credit=credit,
+            currency_code=row.currency_code,
+            currency_amount=row.currency_amount,
         )
+        detail = breakdowns.get(row.id)
         listed.setdefault(inv.id, []).append(
             SupplierPayment(
                 voucher_id=row.id,
                 voucher_no=row.transaction_id,
                 paid_on=row.transaction_date,
-                amount=amount,
-                payment_account=pay_accounts.get(row.id, ""),
+                amount=settled_doc,
+                payment_account=detail.payment_account if detail is not None else "",
+                paid_nok=detail.paid_nok if detail is not None else settled_nok,
+                settled_nok=settled_nok,
+                fx_gain_loss=detail.fx_gain_loss if detail is not None else ZERO,
             )
         )
 
@@ -624,6 +846,7 @@ async def settlements(
     for inv in invoices:
         rev_id = reversed_tx.get(inv.transaction_pk)
         paid = paid_totals.get(inv.id, ZERO)
+        paid_nok = paid_nok_totals.get(inv.id, ZERO)
         if rev_id is not None:
             result[inv.id] = SupplierSettlement(
                 paid_amount=paid,
@@ -632,9 +855,12 @@ async def settlements(
                 overdue=False,
                 reversed_by_voucher_id=rev_id,
                 payments=tuple(listed.get(inv.id, ())),
+                paid_nok=paid_nok,
+                outstanding_nok=ZERO,
             )
             continue
         outstanding = inv.gross_amount - paid
+        outstanding_nok = effective_nok_gross(inv) - paid_nok
         if outstanding <= ZERO:
             state = SupplierPaymentState.BETALT
             overdue = False
@@ -654,6 +880,8 @@ async def settlements(
             overdue=overdue,
             reversed_by_voucher_id=None,
             payments=tuple(listed.get(inv.id, ())),
+            paid_nok=paid_nok,
+            outstanding_nok=outstanding_nok,
         )
     return result
 
@@ -676,10 +904,20 @@ async def register_payment(
     paid_on: date,
     amount: Decimal,
     payment_method: PaymentMethod = PaymentMethod.BANK,
+    nok_paid_amount: Decimal | None = None,
+    payment_exchange_rate: Decimal | None = None,
     created_by_user_id: int | None = None,
     today: date | None = None,
 ) -> tuple[SupplierInvoice, Transaction, SupplierSettlement]:
-    """Record a full or partial payment of a supplier invoice (or refund of a credit note)."""
+    """Record a full or partial payment of a supplier invoice (or refund of a credit note).
+
+    ``amount`` is in the invoice's currency (NOK for NOK bills, foreign currency
+    for FX bills). For foreign-currency bills, supply ``nok_paid_amount`` (the
+    actual NOK charged by the bank) or ``payment_exchange_rate`` to book realized
+    FX gain to ``8060 Valutagevinst`` (Cr, VAT-free) or loss to ``8160 Valutatap``
+    (Dr, VAT-free). On final settlement, exact remaining NOK on ``2400`` is
+    relieved so the payable zeroes cleanly without rounding dust.
+    """
     # Lock the row FOR UPDATE so two concurrent payment requests cannot race
     # past the outstanding check and overpay the invoice.
     locked = await db.scalar(
@@ -717,11 +955,60 @@ async def register_payment(
     gross = ledger_service._check_gross(amount)
     if gross > current.outstanding:
         raise PaymentExceedsOutstandingError(
-            f"beløpet ({_kroner(gross)} kr) er høyere enn det som står igjen på "
-            f"leverandørfaktura {invoice.invoice_number} ({_kroner(current.outstanding)} kr). "
+            f"beløpet ({_format_money(invoice.currency, gross)}) er høyere enn det som står igjen "
+            f"på leverandørfaktura {invoice.invoice_number} "
+            f"({_format_money(invoice.currency, current.outstanding)}). "
             "Registrer det som står igjen på fakturaen, og før et eventuelt overskytende beløp "
             "for seg"
         )
+
+    is_foreign = invoice.currency != "NOK"
+    if not is_foreign:
+        if nok_paid_amount is not None:
+            checked_nok = ledger_service._check_gross(nok_paid_amount)
+            if checked_nok != gross:
+                raise InvalidAmountError(
+                    "beløp og betalt beløp i NOK må være like for en leverandørfaktura i NOK"
+                )
+        if payment_exchange_rate is not None and payment_exchange_rate != Decimal("1"):
+            raise InvalidExchangeRateError("valutakurs må være 1 for leverandørfakturaer i NOK")
+        actual_paid_nok = gross
+        settled_nok = gross
+        fx_gain_loss_nok = ZERO
+    else:
+        if gross == current.outstanding:
+            # Final settlement relieves the exact remaining NOK carrying value
+            # on 2400 so prior partial-payment rounding never leaves dust.
+            settled_nok = current.outstanding_nok
+        else:
+            # Reserve at least 1 øre on 2400 while foreign balance remains so a
+            # partial payment cannot exhaust NOK carrying value and strand the
+            # final settlement.
+            max_partial_nok = (
+                current.outstanding_nok - Decimal("0.01")
+                if current.outstanding_nok > Decimal("0.01")
+                else current.outstanding_nok
+            )
+            settled_nok = min(quantize_money(gross * invoice.exchange_rate), max_partial_nok)
+            if settled_nok <= ZERO and current.outstanding_nok > ZERO:
+                settled_nok = min(Decimal("0.01"), current.outstanding_nok)
+
+        if nok_paid_amount is not None:
+            actual_paid_nok = ledger_service._check_gross(nok_paid_amount)
+            if payment_exchange_rate is not None:
+                _validate_exchange_rate(payment_exchange_rate)
+        elif payment_exchange_rate is not None:
+            pay_rate = _validate_exchange_rate(payment_exchange_rate)
+            actual_paid_nok = quantize_money(gross * pay_rate)
+            if actual_paid_nok <= ZERO:
+                raise InvalidAmountError("betalt beløp i NOK må være større enn null")
+        else:
+            actual_paid_nok = settled_nok
+
+        if invoice.is_credit_note:
+            fx_gain_loss_nok = actual_paid_nok - settled_nok
+        else:
+            fx_gain_loss_nok = settled_nok - actual_paid_nok
 
     prefix = (
         f"Tilbakebetaling leverandørkreditnota {invoice.invoice_number}, {invoice.party.name}"
@@ -734,7 +1021,12 @@ async def register_payment(
         supplier_invoice_pk=invoice.id,
         party_pk=invoice.party_id,
         occurred_on=paid_on,
-        amount=gross,
+        amount=actual_paid_nok,
+        settled_payable_nok=settled_nok,
+        fx_gain_loss_nok=fx_gain_loss_nok,
+        currency_code=invoice.currency,
+        currency_amount=gross if is_foreign else None,
+        exchange_rate=invoice.exchange_rate if is_foreign else None,
         description=prefix[:_DESCRIPTION_LENGTH],
         payment_method=payment_method,
         is_credit_note=invoice.is_credit_note,
@@ -742,6 +1034,9 @@ async def register_payment(
     )
     updated = await settlement_of(db, company=company, invoice=invoice, today=as_of)
     return invoice, voucher, updated
+
+
+pay_supplier_invoice = register_payment
 
 
 async def reverse_supplier_invoice(
@@ -831,12 +1126,12 @@ async def list_supplier_invoices(
         ):
             unpaid_count += 1
             if inv.is_credit_note:
-                unpaid_total -= st.outstanding
+                unpaid_total -= st.outstanding_nok
             else:
-                unpaid_total += st.outstanding
+                unpaid_total += st.outstanding_nok
             if st.overdue:
                 overdue_count += 1
-                overdue_total += st.outstanding
+                overdue_total += st.outstanding_nok
 
     summary = PayablesSummary(
         unpaid_total=unpaid_total,

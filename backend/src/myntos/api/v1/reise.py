@@ -136,11 +136,15 @@ class ClaimItemRequest(BaseModel):
     trailer: bool = False
     off_road: bool = False
     diett_type: DiettType | None = None
+    country_code: str | None = Field(default=None, max_length=64)
     quantity: int = Field(default=1, ge=1, le=365)
     breakfast_covered: bool = False
     lunch_covered: bool = False
     dinner_covered: bool = False
     gross_amount: Decimal | None = None
+    currency: str = Field(default="NOK", min_length=3, max_length=3)
+    foreign_amount: Decimal | None = None
+    exchange_rate: Decimal | None = None
     tax_code: str | None = Field(default=None, max_length=16)
     account_number: str | None = Field(default=None, max_length=32)
 
@@ -157,11 +161,15 @@ class ClaimItemRequest(BaseModel):
             trailer=self.trailer,
             off_road=self.off_road,
             diett_type=self.diett_type,
+            country_code=self.country_code,
             quantity=self.quantity,
             breakfast_covered=self.breakfast_covered,
             lunch_covered=self.lunch_covered,
             dinner_covered=self.dinner_covered,
             gross_amount=self.gross_amount,
+            currency=self.currency,
+            foreign_amount=self.foreign_amount,
+            exchange_rate=self.exchange_rate,
             tax_code=self.tax_code,
             account_number=self.account_number,
         )
@@ -226,15 +234,52 @@ class ClaimItemResponse(BaseModel):
     trailer: bool
     off_road: bool
     diett_type: DiettType | None
+    country_code: str | None = None
     quantity: int
     breakfast_covered: bool
     lunch_covered: bool
     dinner_covered: bool
     gross_amount: Decimal
+    currency: str = "NOK"
+    foreign_amount: Decimal | None = None
+    exchange_rate: Decimal | None = None
     tax_code: str | None
     account_number: str
     tax_free_amount: Decimal
     taxable_amount: Decimal
+
+
+class ForeignDiettRateResponse(BaseModel):
+    code: str
+    country: str
+    city: str | None
+    label: str
+    daily_rate: Decimal
+    tax_free_hotel: Decimal
+    tax_free_day_6_12: Decimal
+    statens_day_6_12: Decimal
+    excess_day_6_12: Decimal
+    tax_free_day_over_12: Decimal
+    statens_day_over_12: Decimal
+    excess_day_over_12: Decimal
+
+
+class ForeignDiettListResponse(BaseModel):
+    company_id: int
+    year: int
+    provisional: bool
+    count: int
+    rates: list[ForeignDiettRateResponse]
+
+
+class AutopassImportResponse(BaseModel):
+    company_id: int
+    claim_id: int
+    imported_count: int
+    skipped_count: int
+    added_amount: Decimal
+    warnings: list[str]
+    claim: ClaimResponse
 
 
 class ClaimResponse(BaseModel):
@@ -337,11 +382,15 @@ def _claim_response(view: service.ClaimView) -> ClaimResponse:
                 trailer=item.trailer,
                 off_road=item.off_road,
                 diett_type=item.diett_type,
+                country_code=item.country_code,
                 quantity=item.quantity,
                 breakfast_covered=item.breakfast_covered,
                 lunch_covered=item.lunch_covered,
                 dinner_covered=item.dinner_covered,
                 gross_amount=item.gross_amount,
+                currency=item.currency,
+                foreign_amount=item.foreign_amount,
+                exchange_rate=item.exchange_rate,
                 tax_code=item.tax_code,
                 account_number=item.account_number,
                 tax_free_amount=item.tax_free_amount,
@@ -414,6 +463,60 @@ async def get_travel_rates(context: CurrentCompany, aar: _YearQuery = None) -> T
             )
             for entry in table.diett.values()
         ],
+    )
+
+
+@router.get(
+    "/companies/{company_id}/reise/utenlandsdietter",
+    summary="List 2026 Norwegian Statens utenlandsdietter rates",
+    openapi_extra=KEY_READ,
+)
+async def list_foreign_diett_rates(
+    context: CurrentCompany,
+    aar: _YearQuery = None,
+    sok: Annotated[str | None, Query(max_length=100)] = None,
+) -> ForeignDiettListResponse:
+    """Return 2026 Norwegian Statens utenlandsdietter rates for foreign business travel.
+
+    Lists 60+ major international destinations (plus fallback
+    ``UTLAND_STANDARD``) with daily NOK rates, tax-free overnight hotel limits,
+    and day-trip tax-free vs. Statens reiseregulativ taxable excess figures.
+    Use ``code`` (for example ``GB_LONDON``, ``SE_STOCKHOLM``, ``US_NEW_YORK``,
+    or ``UTLAND_STANDARD``) as ``country_code`` on a ``diett`` claim line.
+    Filter optionally with ``?sok=london`` or ``?aar=2026``.
+
+    Refusals: 422 ``unsupported_rate_year`` for years before 2026. Readable by
+    every company role and every read key.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_READ)
+    year = aar if aar is not None else _today().year
+    table, entries = rate_rules.list_foreign_diett_rates(year, search=sok)
+    out: list[ForeignDiettRateResponse] = []
+    for entry in entries:
+        tf_6_12, st_6_12 = entry.rate_for_diett_type(DiettType.DAG_6_12, table)
+        tf_over_12, st_over_12 = entry.rate_for_diett_type(DiettType.DAG_OVER_12, table)
+        out.append(
+            ForeignDiettRateResponse(
+                code=entry.code,
+                country=entry.country,
+                city=entry.city,
+                label=entry.label,
+                daily_rate=entry.daily_rate,
+                tax_free_hotel=entry.daily_rate,
+                tax_free_day_6_12=tf_6_12,
+                statens_day_6_12=st_6_12,
+                excess_day_6_12=max(Decimal("0.00"), st_6_12 - tf_6_12),
+                tax_free_day_over_12=tf_over_12,
+                statens_day_over_12=st_over_12,
+                excess_day_over_12=max(Decimal("0.00"), st_over_12 - tf_over_12),
+            )
+        )
+    return ForeignDiettListResponse(
+        company_id=context.company.id,
+        year=table.year,
+        provisional=table.provisional,
+        count=len(out),
+        rates=out,
     )
 
 
@@ -651,7 +754,6 @@ async def delete_travel_claim(claim_id: int, context: CurrentCompany, db: DbSess
 
 @router.post(
     "/companies/{company_id}/reise/{claim_id}/godkjenn",
-    openapi_extra=key_write("godkjenne en reiseregning, utlegg eller kjørebok"),
 )
 async def approve_travel_claim(
     claim_id: int,
@@ -890,4 +992,46 @@ async def attach_claim_receipt(
         filename=attachment.filename,
         content_type=attachment.content_type,
         byte_size=attachment.byte_size,
+    )
+
+
+@router.post(
+    "/companies/{company_id}/reise/{claim_id}/autopass-csv",
+    status_code=status.HTTP_201_CREATED,
+    summary="Import AutoPASS / bompenger CSV onto a draft travel claim",
+    openapi_extra=key_write("importere AutoPASS-/bompenge-CSV inn på et reiseutkast"),
+)
+async def import_claim_autopass_csv(
+    claim_id: int,
+    context: CurrentCompany,
+    db: DbSession,
+    file: UploadFile = File(...),  # noqa: B008
+) -> AutopassImportResponse:
+    """Parse an AutoPASS / Fremtind / Flyt / bompenger CSV and append toll outlays.
+
+    Appends each toll-road or ferry crossing as a VAT-free ``utlegg`` line
+    (account ``7140``, ``tax_code="0"``) onto an existing draft (``utkast``)
+    ``reiseregning`` or ``utlegg`` claim and recalculates claim totals
+    atomically. Refused on ENK ``kjorebok`` claims (use a ``reiseregning`` or
+    ``utlegg`` claim for tolls) and on approved/booked claims.
+
+    Refusals: 404 ``travel_claim_not_found``, 409 ``claim_not_editable``, 422
+    ``invalid_travel_claim``. Requires role Medlem or above and scope ``write``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    content = await file.read()
+    res = await service.import_autopass_csv(
+        db,
+        company=context.company,
+        claim_id=claim_id,
+        content=content,
+    )
+    return AutopassImportResponse(
+        company_id=context.company.id,
+        claim_id=res.claim_id,
+        imported_count=res.imported_count,
+        skipped_count=res.skipped_count,
+        added_amount=res.added_amount,
+        warnings=list(res.warnings),
+        claim=_claim_response(res.claim),
     )

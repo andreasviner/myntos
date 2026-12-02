@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ALL_PROVIDER_CHOICE_LABELS,
+  ALL_PROVIDER_LABELS,
   availableSalesTaxCodes,
   bilagUrl,
   computeZReportBalance,
@@ -144,5 +146,14 @@ describe('VAT helpers and account defaults', () => {
   it('builds bilag filter links safely', () => {
     expect(bilagUrl()).toBe('/bilag/');
     expect(bilagUrl('2026-0042')).toBe('/bilag/?q=2026-0042');
+  });
+
+  it('exposes labels for all six supported payment-service providers', () => {
+    expect(ALL_PROVIDER_LABELS.zettle).toBe('Zettle (PayPal)');
+    expect(ALL_PROVIDER_LABELS.sumup).toBe('SumUp');
+    expect(ALL_PROVIDER_LABELS.shopify).toBe('Shopify Payments');
+    expect(ALL_PROVIDER_CHOICE_LABELS.auto).toContain('Zettle');
+    expect(ALL_PROVIDER_CHOICE_LABELS.auto).toContain('SumUp');
+    expect(ALL_PROVIDER_CHOICE_LABELS.auto).toContain('Shopify');
   });
 });

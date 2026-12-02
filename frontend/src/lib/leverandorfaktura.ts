@@ -12,6 +12,92 @@ import type {
   SupplierPrepayment,
   SupplierPrepaymentStatus,
 } from './api';
+import type { FxRevaluationKind } from './api_valuta_oppgjor';
+import { kroner } from './format';
+
+export interface CurrencyOption {
+  code: string;
+  label: string;
+}
+
+export const SUPPLIER_CURRENCY_OPTIONS: readonly CurrencyOption[] = [
+  { code: 'NOK', label: 'NOK (norske kroner)' },
+  { code: 'EUR', label: 'EUR (euro)' },
+  { code: 'USD', label: 'USD (amerikanske dollar)' },
+  { code: 'GBP', label: 'GBP (britiske pund)' },
+  { code: 'SEK', label: 'SEK (svenske kroner)' },
+  { code: 'DKK', label: 'DKK (danske kroner)' },
+  { code: 'CHF', label: 'CHF (sveitsiske franc)' },
+  { code: 'CAD', label: 'CAD (kanadiske dollar)' },
+  { code: 'AUD', label: 'AUD (australske dollar)' },
+  { code: 'JPY', label: 'JPY (japanske yen)' },
+  { code: 'PLN', label: 'PLN (polske zloty)' },
+  { code: 'ISK', label: 'ISK (islandske kroner)' },
+];
+
+const NB_NUMBER = new Intl.NumberFormat('nb-NO', {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
+export function formatCurrencyAmount(amount: string, currency: string): string {
+  const code = currency.trim().toUpperCase() || 'NOK';
+  if (code === 'NOK') return kroner(amount);
+  const parsed = Number(amount);
+  return Number.isFinite(parsed) ? `${code} ${NB_NUMBER.format(parsed)}` : `${code} ${amount}`;
+}
+
+export function formatExchangeRate(rate: string): string {
+  const trimmed = rate.trim();
+  if (!trimmed) return '';
+  const withoutTrailingZeros = trimmed.includes('.')
+    ? trimmed.replace(/(\.\d{4,}?)0+$/, '$1').replace(/\.0+$/, '')
+    : trimmed;
+  return withoutTrailingZeros.replace('.', ',');
+}
+
+export function estimateNokFromForeign(foreignAmount: string, exchangeRate: string): string | null {
+  const f = Number(foreignAmount.trim().replace(/\s+/g, '').replace(',', '.'));
+  const r = Number(exchangeRate.trim().replace(/\s+/g, '').replace(',', '.'));
+  if (!Number.isFinite(f) || !Number.isFinite(r) || f <= 0 || r <= 0) return null;
+  return (Math.round(f * r * 100) / 100).toFixed(2);
+}
+
+export interface PaymentFxPreview {
+  kind: 'gain' | 'loss' | 'none';
+  amount: string;
+  account: '8060' | '8160' | null;
+}
+
+/**
+ * Preview realized FX gain (8060) or loss (8160) when settling a foreign-currency
+ * supplier invoice or supplier credit note.
+ */
+export function estimateSupplierPaymentFxDiff(
+  settledNok: string,
+  actualPaidNok: string,
+  isCreditNote: boolean,
+): PaymentFxPreview {
+  const s = Number(settledNok.trim().replace(/\s+/g, '').replace(',', '.'));
+  const p = Number(actualPaidNok.trim().replace(/\s+/g, '').replace(',', '.'));
+  if (!Number.isFinite(s) || !Number.isFinite(p) || s <= 0 || p <= 0) {
+    return { kind: 'none', amount: '0.00', account: null };
+  }
+  const sOre = Math.round(s * 100);
+  const pOre = Math.round(p * 100);
+  const diffOre = isCreditNote ? pOre - sOre : sOre - pOre;
+  if (diffOre > 0) {
+    return { kind: 'gain', amount: (diffOre / 100).toFixed(2), account: '8060' };
+  }
+  if (diffOre < 0) {
+    return { kind: 'loss', amount: (Math.abs(diffOre) / 100).toFixed(2), account: '8160' };
+  }
+  return { kind: 'none', amount: '0.00', account: null };
+}
+
+export function revaluationKindLabel(kind: FxRevaluationKind): string {
+  return kind === 'kundefordring' ? 'Kundefordring (1500)' : 'Leverandørgjeld (2400)';
+}
 
 export function supplierStateLabel(state: SupplierPaymentState): string {
   switch (state) {
@@ -117,10 +203,9 @@ export function canReversePrepayment(
   return prepayment.applications.every((app) => app.reversed_by_voucher_id !== null);
 }
 
-export function matchingOpenInvoicesForPrepayment(
-  prepayment: Pick<SupplierPrepayment, 'party_id'>,
-  invoices: ReadonlyArray<SupplierInvoice>,
-): SupplierInvoice[] {
+export function matchingOpenInvoicesForPrepayment<
+  T extends Pick<SupplierInvoice, 'party_id' | 'is_credit_note' | 'payment_state' | 'outstanding'>,
+>(prepayment: Pick<SupplierPrepayment, 'party_id'>, invoices: ReadonlyArray<T>): T[] {
   return invoices.filter(
     (inv) =>
       inv.party_id === prepayment.party_id &&

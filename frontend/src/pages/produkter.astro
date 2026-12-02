@@ -1,4 +1,6 @@
 ---
+import Loader from '../components/Loader.astro';
+import Mascot from '../components/Mascot.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 ---
 
@@ -23,7 +25,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   </p>
 
   <p class="status" id="page-status" hidden></p>
-  <div class="empty" id="loading">Henter …</div>
+  <div class="loading-box" id="loading">
+    <Loader variant="screen" label="Henter produktregisteret …" />
+  </div>
 
   <div class="split" id="content" hidden>
     <div class="card form-card" id="form-card">
@@ -126,9 +130,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             <tbody id="products-body"></tbody>
           </table>
         </div>
-        <p class="empty" id="products-empty" hidden>
-          Ingen produkter funnet. Legg til ditt første produkt i skjemaet til venstre.
-        </p>
+        <div class="empty-box empty-box-compact" id="products-empty" hidden>
+          <Mascot pose="tom" width={96} />
+          <p>Ingen produkter funnet. Legg til ditt første produkt i skjemaet til venstre.</p>
+        </div>
       </div>
     </div>
   </div>
@@ -234,7 +239,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     justify-content: flex-end;
   }
   #products-table :global(.badge-inactive) {
-    background: var(--surface-alt);
+    background: var(--surface-2);
     color: var(--muted);
   }
 </style>
@@ -270,7 +275,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const searchInput = el<HTMLInputElement>('#search-input');
   const showInactiveBox = el<HTMLInputElement>('#show-inactive');
   const tbody = el<HTMLTableSectionElement>('#products-body');
-  const emptyNotice = el<HTMLParagraphElement>('#products-empty');
+  const emptyNotice = el<HTMLDivElement>('#products-empty');
 
   let company: Company;
   let catalogue: FakturaCatalogue;

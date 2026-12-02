@@ -11,6 +11,7 @@ incoming EHF has a readable document in the append-only bilag archive.
 from __future__ import annotations
 
 import json
+import logging
 import re
 from datetime import date
 from decimal import Decimal, InvalidOperation
@@ -27,6 +28,7 @@ from myntos.domain.faktura.pdf import (
 from myntos.domain.peppol.models import IncomingDocumentType, PeppolIncomingDocument
 from myntos.domain.peppol.ubl_reader import extract_embedded_pdf
 
+logger = logging.getLogger(__name__)
 _SAFE_FILENAME = re.compile(r"[^A-Za-z0-9æøåÆØÅ._-]+")
 
 
@@ -71,6 +73,7 @@ def render_summary(document: PeppolIncomingDocument) -> bytes:
     try:
         lines = json.loads(document.lines_json)
     except ValueError:
+        logger.exception("Corrupted lines_json when rendering EHF PDF %s", document.id)
         lines = []
     if not isinstance(lines, list):
         lines = []
@@ -78,6 +81,7 @@ def render_summary(document: PeppolIncomingDocument) -> bytes:
     try:
         subtotals = json.loads(document.tax_subtotals_json)
     except ValueError:
+        logger.exception("Corrupted tax_subtotals_json when rendering EHF PDF %s", document.id)
         subtotals = []
     if not isinstance(subtotals, list):
         subtotals = []

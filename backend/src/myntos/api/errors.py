@@ -19,7 +19,6 @@ client should branch on.
 
 import logging
 import re
-from collections.abc import Awaitable, Callable
 
 from fastapi import Request, Response, status
 from fastapi.exception_handlers import (
@@ -29,6 +28,8 @@ from fastapi.exception_handlers import (
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.requests import ClientDisconnect
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from myntos.aarsregnskap.errors import (
     AarsregnskapChangedError,
@@ -65,9 +66,31 @@ from myntos.amelding.errors import (
     InvalidAmeldingDataError,
 )
 from myntos.auth.approvals import ApprovalHeld
+from myntos.auth.idempotency import IDEMPOTENCY_REPLAYED_HEADER, IdempotencyReplayedError
+from myntos.auth.oauth_mcp import (
+    InvalidAuthCodeError,
+    InvalidOAuthRequestError,
+    InvalidPkceVerifierError,
+    InvalidSandboxRequestError,
+    OAuthClientNotFoundError,
+    OAuthMcpError,
+    SandboxLimitError,
+    SandboxNotFoundError,
+)
 from myntos.auth.operator import NotTheOperatorError, OperatorError, OperatorPageOffError
+from myntos.auth.passkeys import (
+    DuplicatePasskeyError,
+    InvalidPasskeyPayloadError,
+    PasskeyChallengeError,
+    PasskeyError,
+    PasskeyLimitError,
+    PasskeyNotFoundError,
+    PasskeyVerificationError,
+)
 from myntos.core.clock import as_utc
 from myntos.core.config import get_settings
+from myntos.core.error_messages_en import translate_error_detail, translate_http_detail
+from myntos.core.i18n import current_language
 from myntos.domain.altinn.errors import (
     ClientDelegationsScopeMissingError,
     DialogNotFoundError,
@@ -136,6 +159,8 @@ from myntos.domain.bank.errors import (
     BankStatementNotFoundError,
     InvalidBankRuleError,
     InvalidBankStatementError,
+    OpenBankingNotConfiguredError,
+    OpenBankingRemoteError,
     UnbalancedBankStatementError,
     UnknownStatementAccountError,
     UnsupportedStatementCurrencyError,
@@ -151,6 +176,15 @@ from myntos.domain.budsjett.errors import (
     BudgetNotFoundError,
     InvalidBudgetError,
     NoPriorYearDataError,
+)
+from myntos.domain.byraa.errors import (
+    AmlCheckNotFoundError,
+    ByraaError,
+    ChecklistItemNotFoundError,
+    ChecklistNotFoundError,
+    EngagementLetterNotFoundError,
+    InvalidByraaDataError,
+    VoucherCommentNotFoundError,
 )
 from myntos.domain.faktura.errors import (
     AlreadyCreditedError,
@@ -191,6 +225,13 @@ from myntos.domain.feedback.errors import (
     FeedbackNotFoundError,
     InvalidFeedbackError,
 )
+from myntos.domain.fravaer.errors import (
+    AbsenceNotFoundError,
+    AbsenceOverlapError,
+    AbsenceStateError,
+    InntektsmeldingNotFoundError,
+    InvalidAbsenceDataError,
+)
 from myntos.domain.identity.errors import (
     AccountDisabledError,
     AccountLockedError,
@@ -206,13 +247,19 @@ from myntos.domain.identity.errors import (
     ApprovalTooLargeError,
     AttachmentsNotAcceptedError,
     BankidAccountError,
+    BiometricDeviceLimitError,
+    BiometricDeviceNotFoundError,
     CompanyClosureBlockedError,
     CompanyNameMismatchError,
     EmailAlreadyRegisteredError,
     EmailAlreadyVerifiedError,
     EmailDeliveryUnavailableError,
+    EmailVerificationRequiredError,
     ErasureBlockedError,
     FilingIsDoneOnThePageError,
+    IdempotencyConflictError,
+    IdempotencyInProgressError,
+    IdempotencyNotSupportedError,
     IdentityAlreadyLinkedError,
     IdentityError,
     IdentityNotFoundError,
@@ -220,9 +267,14 @@ from myntos.domain.identity.errors import (
     IntegrationKeyWrongAddressError,
     InvalidAgentScopeError,
     InvalidAgentTokenError,
+    InvalidBiometricChallengeError,
+    InvalidBiometricDeviceError,
+    InvalidBiometricKeyError,
+    InvalidBiometricSignatureError,
     InvalidCredentialsError,
     InvalidEmailTokenError,
     InvalidGrantError,
+    InvalidIdempotencyKeyError,
     InvalidIntegrationAddressError,
     InvalidIntegrationKeyError,
     InvalidInvitationError,
@@ -252,10 +304,15 @@ from myntos.domain.identity.errors import (
     TotpNotAvailableError,
     TotpNotEnabledError,
     TotpNotPendingError,
+    TwoFactorRequiredError,
     UnverifiedProviderEmailError,
     WeakPasswordError,
 )
 from myntos.domain.ki.errors import (
+    InvalidKiBackendConfigError,
+    InvalidKiBackendUrlError,
+    KiBackendNotAvailableError,
+    KiBackendPrivacyConsentRequiredError,
     KiBillingNotConfiguredError,
     KiChatThreadNotFoundError,
     KiError,
@@ -266,6 +323,7 @@ from myntos.domain.ki.errors import (
     KiPlanNotFoundError,
     KiPurchaseNotAvailableError,
     KiSubscriptionNotFoundError,
+    KiTermsAcceptanceRequiredError,
     KiTurnedOffError,
 )
 from myntos.domain.laan.errors import (
@@ -396,6 +454,7 @@ from myntos.domain.peppol.errors import (
     AlreadySentError,
     CompanyAddressMissingError,
     CompanyNotConfirmedError,
+    EhfMonthlyLimitError,
     IncomingInvoiceAlreadyBookedError,
     IncomingInvoiceDismissedError,
     IncomingInvoiceInvalidError,
@@ -437,7 +496,7 @@ from myntos.domain.reise.errors import (
     UnsupportedRateYearError,
 )
 from myntos.domain.server_errors.errors import ServerErrorLogError, ServerErrorNotFoundError
-from myntos.domain.server_errors.recorder import ROUTE_ATTRIBUTE
+from myntos.domain.server_errors.recorder import ROUTE_ATTRIBUTE, bind_request_scope
 from myntos.domain.skatt.krav import InvalidKravPeriodError
 from myntos.domain.tilbud.errors import (
     InvalidQuoteError,
@@ -526,6 +585,9 @@ HandledError = (
     | KiError
     | TimerError
     | WebhookError
+    | ByraaError
+    | PasskeyError
+    | OAuthMcpError
 )
 
 _STATUS_BY_ERROR: dict[type[Exception], int] = {
@@ -536,6 +598,8 @@ _STATUS_BY_ERROR: dict[type[Exception], int] = {
     # 404, not 403: a non-member must not learn whether the organization exists.
     NotAMemberError: status.HTTP_404_NOT_FOUND,
     PermissionDeniedError: status.HTTP_403_FORBIDDEN,
+    TwoFactorRequiredError: status.HTTP_403_FORBIDDEN,
+    EmailVerificationRequiredError: status.HTTP_403_FORBIDDEN,
     LastOwnerError: status.HTTP_409_CONFLICT,
     EmailAlreadyRegisteredError: status.HTTP_409_CONFLICT,
     WeakPasswordError: status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -595,6 +659,18 @@ _STATUS_BY_ERROR: dict[type[Exception], int] = {
     # 401 during step-2 login verification.
     InvalidTotpCodeError: status.HTTP_401_UNAUTHORIZED,
     InvalidTotpChallengeError: status.HTTP_401_UNAUTHORIZED,
+    # --- Idempotent retries (Idempotency-Key) ---
+    InvalidIdempotencyKeyError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    IdempotencyNotSupportedError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    IdempotencyConflictError: status.HTTP_409_CONFLICT,
+    IdempotencyInProgressError: status.HTTP_409_CONFLICT,
+    # --- Mobile biometric device sign-in ---
+    InvalidBiometricKeyError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    BiometricDeviceLimitError: status.HTTP_409_CONFLICT,
+    BiometricDeviceNotFoundError: status.HTTP_404_NOT_FOUND,
+    InvalidBiometricDeviceError: status.HTTP_401_UNAUTHORIZED,
+    InvalidBiometricChallengeError: status.HTTP_401_UNAUTHORIZED,
+    InvalidBiometricSignatureError: status.HTTP_401_UNAUTHORIZED,
     # --- Keys for agents and integrations ---
     # 401 only for the two an agent fixes by itself: refresh an expired access
     # token, exchange a connection key it sent too early. Everything else is a
@@ -650,6 +726,7 @@ _STATUS_BY_ERROR: dict[type[Exception], int] = {
     NotSendableError: status.HTTP_409_CONFLICT,
     AlreadySentError: status.HTTP_409_CONFLICT,
     RecipientNotOnPeppolError: status.HTTP_409_CONFLICT,
+    EhfMonthlyLimitError: status.HTTP_429_TOO_MANY_REQUESTS,
     IncomingInvoiceAlreadyBookedError: status.HTTP_409_CONFLICT,
     IncomingInvoiceDismissedError: status.HTTP_409_CONFLICT,
     # 422: what the booking request sent (e.g. non-NOK currency without an
@@ -753,6 +830,8 @@ _STATUS_BY_ERROR: dict[type[Exception], int] = {
     BankStatementConflictError: status.HTTP_409_CONFLICT,
     BankLineAlreadyMatchedError: status.HTTP_409_CONFLICT,
     VoucherAlreadyMatchedError: status.HTTP_409_CONFLICT,
+    OpenBankingNotConfiguredError: status.HTTP_503_SERVICE_UNAVAILABLE,
+    OpenBankingRemoteError: status.HTTP_502_BAD_GATEWAY,
     # --- Kontoplan ---
     # 404 like every sub-resource: another company's account does not exist.
     AccountNotFoundError: status.HTTP_404_NOT_FOUND,
@@ -1002,7 +1081,7 @@ _STATUS_BY_ERROR: dict[type[Exception], int] = {
     MailDocumentAlreadyBookedError: status.HTTP_409_CONFLICT,
     MailDocumentDismissedError: status.HTTP_409_CONFLICT,
     MailDocumentInvalidError: status.HTTP_422_UNPROCESSABLE_CONTENT,
-    # --- KI-planer, abonnement og chat ---
+    # --- KI-planer, abonnement, chat og egen KI-backend ---
     KiPlanNotFoundError: status.HTTP_404_NOT_FOUND,
     KiPaymentNotFoundError: status.HTTP_404_NOT_FOUND,
     KiSubscriptionNotFoundError: status.HTTP_404_NOT_FOUND,
@@ -1010,6 +1089,11 @@ _STATUS_BY_ERROR: dict[type[Exception], int] = {
     KiChatThreadNotFoundError: status.HTTP_404_NOT_FOUND,
     KiPurchaseNotAvailableError: status.HTTP_503_SERVICE_UNAVAILABLE,
     KiBillingNotConfiguredError: status.HTTP_503_SERVICE_UNAVAILABLE,
+    KiBackendNotAvailableError: status.HTTP_503_SERVICE_UNAVAILABLE,
+    InvalidKiBackendUrlError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    InvalidKiBackendConfigError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    KiBackendPrivacyConsentRequiredError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    KiTermsAcceptanceRequiredError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     KiTurnedOffError: status.HTTP_409_CONFLICT,
     KiPaymentProviderError: status.HTTP_502_BAD_GATEWAY,
     KiModelUnavailableError: status.HTTP_502_BAD_GATEWAY,
@@ -1099,6 +1183,34 @@ _STATUS_BY_ERROR: dict[type[Exception], int] = {
     SkattemeldingAttachmentNotFoundError: status.HTTP_404_NOT_FOUND,
     SkattemeldingAttachmentInvalidError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     SkattemeldingValidationJobNotFoundError: status.HTTP_404_NOT_FOUND,
+    # --- Ferie, fravær og NAV Inntektsmelding ---
+    AbsenceNotFoundError: status.HTTP_404_NOT_FOUND,
+    InntektsmeldingNotFoundError: status.HTTP_404_NOT_FOUND,
+    AbsenceOverlapError: status.HTTP_409_CONFLICT,
+    AbsenceStateError: status.HTTP_409_CONFLICT,
+    InvalidAbsenceDataError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    # --- Byråfunksjonalitet ---
+    AmlCheckNotFoundError: status.HTTP_404_NOT_FOUND,
+    EngagementLetterNotFoundError: status.HTTP_404_NOT_FOUND,
+    ChecklistNotFoundError: status.HTTP_404_NOT_FOUND,
+    ChecklistItemNotFoundError: status.HTTP_404_NOT_FOUND,
+    VoucherCommentNotFoundError: status.HTTP_404_NOT_FOUND,
+    InvalidByraaDataError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    # --- Passnøkler (WebAuthn / FIDO2) ---
+    PasskeyNotFoundError: status.HTTP_404_NOT_FOUND,
+    PasskeyChallengeError: status.HTTP_400_BAD_REQUEST,
+    InvalidPasskeyPayloadError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    PasskeyVerificationError: status.HTTP_401_UNAUTHORIZED,
+    PasskeyLimitError: status.HTTP_409_CONFLICT,
+    DuplicatePasskeyError: status.HTTP_409_CONFLICT,
+    # --- OAuth 2.1 + MCP + Sandkasse ---
+    OAuthClientNotFoundError: status.HTTP_404_NOT_FOUND,
+    SandboxNotFoundError: status.HTTP_404_NOT_FOUND,
+    InvalidOAuthRequestError: status.HTTP_400_BAD_REQUEST,
+    InvalidAuthCodeError: status.HTTP_400_BAD_REQUEST,
+    InvalidPkceVerifierError: status.HTTP_400_BAD_REQUEST,
+    InvalidSandboxRequestError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    SandboxLimitError: status.HTTP_409_CONFLICT,
 }
 
 _CAMEL_BOUNDARY = re.compile(r"(?<!^)(?=[A-Z])")
@@ -1110,6 +1222,31 @@ def error_code(error: type[Exception]) -> str:
     """``InvalidInvitationError`` → ``invalid_invitation``."""
     name = error.__name__.removesuffix("Error")
     return _CAMEL_BOUNDARY.sub("_", name).lower()
+
+
+def error_catalog() -> list[tuple[str, int, str]]:
+    """Sorted list of ``(code, http_status, description)`` for ``GET /api/v1/meta/errors``.
+
+    Derived directly from ``_STATUS_BY_ERROR`` so the published error catalog
+    cannot drift from what :func:`domain_error_handler` actually returns.
+    """
+    seen: dict[str, tuple[int, str]] = {}
+    for err_cls, http_status in _STATUS_BY_ERROR.items():
+        code = error_code(err_cls)
+        doc = (err_cls.__doc__ or "").strip().splitlines()[0] if err_cls.__doc__ else ""
+        seen.setdefault(code, (http_status, doc))
+    # Add transport-level codes emitted outside ``_STATUS_BY_ERROR``.
+    seen.setdefault(
+        "approval_pending", (status.HTTP_202_ACCEPTED, "Held for human approval on /godkjenning/.")
+    )
+    seen.setdefault(
+        "request_too_large",
+        (status.HTTP_413_CONTENT_TOO_LARGE, "Request body exceeds the route's size limit."),
+    )
+    seen.setdefault(
+        "internal_error", (status.HTTP_500_INTERNAL_SERVER_ERROR, "Unexpected server failure.")
+    )
+    return sorted((code, st, desc) for code, (st, desc) in seen.items())
 
 
 def status_for(error: Exception) -> int:
@@ -1168,7 +1305,42 @@ async def http_error_handler(request: Request, exc: Exception) -> Response:
             exc.status_code,
             route or f"{request.method} <unmatched>",
         )
+    lang = current_language()
+    if lang == "en" and isinstance(exc.detail, str):
+        translated = translate_http_detail(exc.detail, language=lang)
+        if translated != exc.detail:
+            exc = StarletteHTTPException(
+                status_code=exc.status_code,
+                detail=str(translated),
+                headers=exc.headers,
+            )
     return await http_exception_handler(request, exc)
+
+
+def _sanitized_validation_error(exc: RequestValidationError) -> RequestValidationError:
+    """Strip all request input values and error messages before logging.
+
+    Python's logging formatter calls ``str(exc)`` when rendering ``exc_info``,
+    and FastAPI's ``RequestValidationError`` embeds raw ``'input'`` values
+    (passwords, national IDs, API keys, feedback text). Passing a stripped copy
+    keeps ``fastapi.exceptions.RequestValidationError`` as the recorded type
+    without ever writing request payloads to the journal.
+    """
+    stripped = [
+        {
+            "loc": item.get("loc", ()),
+            "type": str(item.get("type") or "invalid"),
+        }
+        for item in exc.errors()[:10]
+    ]
+    return RequestValidationError(errors=stripped)
+
+
+def _safe_log_path(path: str, route: str | None) -> str:
+    """Redact raw paths carrying anonymous feedback references in journal logs."""
+    if path.startswith("/api/v1/tilbakemeldinger"):
+        return route or "/api/v1/tilbakemeldinger/<redacted>"
+    return path
 
 
 async def validation_error_handler(request: Request, exc: Exception) -> Response:
@@ -1186,7 +1358,7 @@ async def validation_error_handler(request: Request, exc: Exception) -> Response
         "request validation failed on %s (%s)",
         route or f"{request.method} <unmatched>",
         _validation_summary(exc),
-        exc_info=exc,
+        exc_info=_sanitized_validation_error(exc),
         extra={ROUTE_ATTRIBUTE: route},
     )
     return await request_validation_exception_handler(request, exc)
@@ -1220,19 +1392,21 @@ async def domain_error_handler(request: Request, exc: Exception) -> JSONResponse
             code,
             route or f"{request.method} <unmatched>",
         )
+    detail = translate_error_detail(code, str(exc), language=current_language())
     response = JSONResponse(
         status_code=status_code,
-        content={"detail": str(exc), "code": code},
+        content={"detail": detail, "code": code},
     )
     if status_code == status.HTTP_401_UNAUTHORIZED:
         # RFC 9110: a 401 must say how to authenticate. "Bearer" is the machine
         # answer; browsers get a cookie and the frontend's login form.
         response.headers["WWW-Authenticate"] = "Bearer"
     if isinstance(exc, AgentRateLimitedError):
-        # The per-key limit counts a rolling minute, so a minute is always
-        # enough. Said in the header an HTTP client already knows to read,
-        # because the agent on the other end may not read the detail at all.
-        response.headers["Retry-After"] = "60"
+        # The per-key limit counts a rolling minute. Prefer the exact reset
+        # seconds computed by check_rate_limit when available, else 60.
+        rate_limit = getattr(request.state, "rate_limit", None)
+        retry_after = getattr(rate_limit, "reset_seconds", 60)
+        response.headers["Retry-After"] = str(max(1, int(retry_after)))
     elif isinstance(exc, FeedbackInboxFullError):
         # Until the operator has read some, which is days rather than minutes.
         response.headers["Retry-After"] = str(24 * 60 * 60)
@@ -1254,16 +1428,23 @@ async def approval_held_handler(request: Request, exc: Exception) -> JSONRespons
         raise exc
     base = get_settings().frontend_base_url.rstrip("/")
     location = f"/api/v1/companies/{exc.company_id}/godkjenninger/{exc.approval_id}"
+    lang = current_language()
+    detail = (
+        "This has not been executed yet. It is waiting for approval under Approvals in Myntos. "
+        "Do not resend; poll the URL in Location for status."
+        if lang == "en"
+        else (
+            "Dette er ikke gjort ennå. Det venter på at personen godkjenner det under "
+            "Godkjenning i Myntos. Ikke send det på nytt; spør etter status på adressen i "
+            "Location."
+        )
+    )
     return JSONResponse(
         status_code=status.HTTP_202_ACCEPTED,
         headers={"Location": location},
         content={
             "code": "approval_pending",
-            "detail": (
-                "Dette er ikke gjort ennå. Det venter på at personen godkjenner det under "
-                "Godkjenning i Myntos. Ikke send det på nytt; spør etter status på adressen i "
-                "Location."
-            ),
+            "detail": detail,
             "approval_id": exc.approval_id,
             "status": "pending",
             "expires_at": as_utc(exc.expires_at).isoformat(),
@@ -1272,43 +1453,137 @@ async def approval_held_handler(request: Request, exc: Exception) -> JSONRespons
     )
 
 
-async def unhandled_error_middleware(
-    request: Request, call_next: Callable[[Request], Awaitable[Response]]
-) -> Response:
-    """Turn any unhandled exception into a 500 *response*, rather than letting it
-    escape the middleware stack.
+async def idempotency_replayed_handler(request: Request, exc: Exception) -> Response:
+    """Replay a previously completed 2xx response for a matching ``Idempotency-Key``."""
+    if not isinstance(exc, IdempotencyReplayedError):  # pragma: no cover - registered for this type
+        raise exc
+    del request
+    headers: dict[str, str] = {IDEMPOTENCY_REPLAYED_HEADER: "true"}
+    if exc.location:
+        headers["Location"] = exc.location
+    return Response(
+        content=exc.body,
+        status_code=exc.status_code,
+        media_type=exc.content_type,
+        headers=headers,
+    )
 
-    Without this, an exception nothing above has claimed propagates all the way
-    out to Starlette's ``ServerErrorMiddleware``, which is installed outside
-    every middleware we add — including ``CORSMiddleware``. Its bare
-    ``Internal Server Error`` therefore carries no ``Access-Control-Allow-Origin``,
-    and the browser refuses to show the page a 500 at all: the fetch rejects with
-    "No 'Access-Control-Allow-Origin' header is present", which reads as a
-    misconfigured allow-list and sends you looking in entirely the wrong place.
 
-    Answering here — inside ``CORSMiddleware`` — means the failure is a response
-    like any other and picks up the same headers, so the frontend sees the 500 it
-    actually got. This must stay the innermost middleware registered in
-    :func:`myntos.main.create_app` for that to hold.
+_ERROR_LOGGED_SCOPE_KEY = "_myntos_error_logged"
 
-    ``ServerErrorMiddleware`` would also have logged the traceback, so we do it
-    here; nothing else will. The record carries the route's template as well,
-    for the error log (docs/operator.md): the path in the message names the
-    company, the template does not, and the log keeps only the template.
+
+def _route_template_from_scope(scope: Scope) -> str | None:
+    """``"GET /api/v1/companies/{company_id}/..."`` from an ASGI scope, never carrying ids."""
+    route = getattr(scope.get("route"), "path", None)
+    method = scope.get("method")
+    if isinstance(route, str) and route and isinstance(method, str) and method:
+        return f"{method} {route}"
+    return None
+
+
+class UnhandledErrorMiddleware:
+    """Pure ASGI middleware that turns unhandled exceptions into logged 500s inside CORS.
+
+    Using pure ASGI rather than Starlette's ``BaseHTTPMiddleware`` is load-bearing:
+    ``BaseHTTPMiddleware`` returns from ``call_next()`` as soon as
+    ``http.response.start`` is sent, so exceptions raised afterwards — ``DbSession``
+    commit failures during yield-dependency teardown, FastAPI ``BackgroundTasks``
+    crashes, and mid-stream ``StreamingResponse`` errors — used to escape the
+    ``try/except`` completely and go only to ``uvicorn.error``, missing ``/drift/``.
+
+    Keeping this innermost (inside ``CORSMiddleware``) also ensures pre-header 500
+    responses still receive ``Access-Control-Allow-Origin`` so browsers see the 500
+    instead of a misleading CORS failure.
     """
-    try:
-        return await call_next(request)
-    except Exception:
-        route = getattr(request.scope.get("route"), "path", None)
-        _logger.exception(
-            "unhandled error on %s %s",
-            request.method,
-            request.url.path,
-            extra={ROUTE_ATTRIBUTE: f"{request.method} {route}" if route else None},
-        )
-        # Deliberately opaque: the caller gets no exception text, only that the
-        # fault was ours. The traceback is in the logs, where it belongs.
-        return JSONResponse(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            content={"detail": "Noe gikk galt hos oss.", "code": "internal_error"},
-        )
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        response_started = False
+
+        async def tracked_send(message: Message) -> None:
+            nonlocal response_started
+            if message["type"] == "http.response.start":
+                response_started = True
+            await send(message)
+
+        with bind_request_scope(scope):
+            try:
+                await self.app(scope, receive, tracked_send)
+            except ClientDisconnect:
+                # Normal browser tab close / aborted fetch: not a server failure.
+                return
+            except Exception:
+                route = _route_template_from_scope(scope)
+                method = scope.get("method", "?")
+                path = scope.get("path", "")
+                scope[_ERROR_LOGGED_SCOPE_KEY] = True
+                _logger.exception(
+                    "unhandled error on %s %s",
+                    method,
+                    _safe_log_path(path, route),
+                    extra={ROUTE_ATTRIBUTE: route},
+                )
+                if response_started:
+                    # Headers are already on the wire; re-raise so the ASGI server
+                    # terminates the broken stream cleanly rather than pretending 200 OK.
+                    raise
+                state = scope.get("state")
+                request_id = state.get("request_id") if isinstance(state, dict) else None
+                body: dict[str, object] = {
+                    "detail": (
+                        "Something went wrong on our end."
+                        if current_language() == "en"
+                        else "Noe gikk galt hos oss."
+                    ),
+                    "code": "internal_error",
+                }
+                if isinstance(request_id, str):
+                    body["request_id"] = request_id
+                response = JSONResponse(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    content=body,
+                )
+                await response(scope, receive, send)
+
+
+class OuterErrorLoggingMiddleware:
+    """Outermost pure ASGI safety net that logs failures escaping outer middlewares.
+
+    ``security_headers_middleware``, ``CORSMiddleware``, ``BodySizeLimitMiddleware``,
+    ``idempotency_middleware``, and ``request_language_middleware`` sit outside
+    :class:`UnhandledErrorMiddleware`. Any exception they raise would otherwise
+    reach Starlette's ``ServerErrorMiddleware`` and log only to ``uvicorn.error``,
+    bypassing ``myntos.*`` and ``/drift/``. Exceptions already logged by
+    :class:`UnhandledErrorMiddleware` are skipped to avoid duplicate rows.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        try:
+            await self.app(scope, receive, send)
+        except ClientDisconnect:
+            return
+        except Exception:
+            if not scope.get(_ERROR_LOGGED_SCOPE_KEY):
+                route = _route_template_from_scope(scope)
+                method = scope.get("method", "?")
+                path = scope.get("path", "")
+                scope[_ERROR_LOGGED_SCOPE_KEY] = True
+                _logger.exception(
+                    "unhandled middleware error on %s %s",
+                    method,
+                    _safe_log_path(path, route),
+                    extra={ROUTE_ATTRIBUTE: route},
+                )
+            raise

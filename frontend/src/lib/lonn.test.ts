@@ -76,6 +76,9 @@ describe('payroll display helpers', () => {
     expect(variableLineKindLabel('timelonn')).toBe('Timelønn');
     expect(variableLineKindLabel('overtid')).toBe('Overtid');
     expect(variableLineKindLabel('provisjon')).toBe('Provisjon');
+    expect(variableLineKindLabel('styrehonorar')).toContain('Styrehonorar');
+    expect(variableLineKindLabel('frilanser')).toContain('Frilanser');
+    expect(variableLineKindLabel('kaar')).toContain('Kår');
     expect(navRefundKindLabel('sykepenger')).toBe('Sykepenger');
     expect(navRefundKindLabel('foreldrepenger')).toBe('Foreldrepenger');
     expect(navRefundStatusMeta('bokfort')).toEqual({

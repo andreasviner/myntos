@@ -1,8 +1,9 @@
 """Sending and receiving EHF over Peppol via Ademico, plus public SML/SMP lookup.
 
 Structured in five parts:
-1. The Ademico client (wire format, Basic Auth + accessToken, multipart frozen
-   XML, send-only legal-entity creation, receiving toggles, error and status mapping).
+1. The Ademico client (V2 wire format, Basic Auth + X-ADEMICO-ENVIRONMENT-TOKEN,
+   multipart frozen XML, send-only legal-entity creation, receiving toggles,
+   error and status mapping).
 2. Public OpenPeppol BDXL SML/SMP lookup (hostname hash, NAPTR regexp, ServiceGroup
    parsing for Invoice vs CreditNote, DTD refusal).
 3. Incoming EHF UBL parser and readable PDF generation (Invoice, CreditNote,
@@ -18,6 +19,7 @@ Structured in five parts:
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import ipaddress
@@ -28,7 +30,7 @@ from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
-from urllib.parse import quote, unquote
+from urllib.parse import parse_qs, quote, unquote
 
 import httpx
 import pytest
@@ -47,6 +49,8 @@ from tests.test_faktura_api import CUSTOMER_ORGNR, ORGNR, create_draft, issue, m
 
 USER = "test_user"
 PASSWORD = "test_password"
+CLIENT_ID = "test-client-id"
+CLIENT_SECRET = "test-client-secret"
 TOKEN = "test-access-token"
 SECOND_ORGNR = "910000012"
 SAMPLE_PDF = b"%PDF-1.7\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"
@@ -168,12 +172,22 @@ def _extract_multipart_file(request: httpx.Request) -> tuple[str, bytes]:
 
 
 def ademico_time(when: datetime) -> str:
-    """A timestamp as Ademico writes one: UTC, milliseconds, and no zone."""
-    return when.astimezone(UTC).replace(tzinfo=None).isoformat(timespec="milliseconds")
+    """A timestamp as Ademico V2 writes one: UTC, milliseconds, and ``Z``."""
+    return when.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+
+
+def _has_timezone(raw: object) -> bool:
+    if not isinstance(raw, str) or not raw.strip():
+        return False
+    try:
+        parsed = datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    return parsed.tzinfo is not None
 
 
 class AdemicoStandIn:
-    """In-memory stand-in matching Ademico's REST API OpenAPI & live TEST responses.
+    """In-memory stand-in matching Ademico's V2 REST API OpenAPI & live TEST responses.
 
     Ademico's record of a document (``GET …/documents``) and the event that
     says it happened (the pull queue, or a push) are kept apart, as they are
@@ -194,9 +208,18 @@ class AdemicoStandIn:
         self.queries: list[tuple[str, str, dict[str, str]]] = []
         self.auth_seen: set[str] = set()
         self.tokens_seen: set[str] = set()
+        self.base_urls_seen: set[str] = set()
+        self.token_requests: list[dict[str, Any]] = []
+        self.issued_tokens: list[str] = []
+        self.revoked_tokens: set[str] = set()
+        self.reject_all_bearer_tokens = False
+        self.require_bearer = False
+        self.token_expires_in = 3600
+        self.token_error: tuple[int, dict[str, Any]] | None = None
         self.webhook: dict[str, Any] = {
             "active": False,
             "bulk": False,
+            "payloadVersion": None,
             "webhookUrl": None,
             "authentication": {"type": "NONE"},
             "additionalHeaders": {},
@@ -246,14 +269,14 @@ class AdemicoStandIn:
         document_type: str = "INVOICE",
         transmission_id: str | None = None,
     ) -> dict[str, Any]:
-        """A document arrives at Ademico. Its record and XML; the event, unsent."""
+        """A document arrives at Ademico. Its V2 record and XML; the event, unsent."""
         nid = self.next_notification_id
         self.next_notification_id += 1
         tx_id = transmission_id or f"in-tx-{nid}"
         self.ubl_by_tx[tx_id] = raw_xml
         self.received_documents[tx_id] = {
             "transmissionId": tx_id,
-            "sbdhTransmissionId": f"sbdh-{tx_id}",
+            "sbdhInstanceIdentifier": f"sbdh-{tx_id}",
             "direction": "RECEIVING",
             "peppolDocumentType": document_type,
             "documentStatus": "RECEIVED",
@@ -262,17 +285,16 @@ class AdemicoStandIn:
             "creationTime": ademico_time(utc_now()),
         }
         return {
+            "notificationType": "INVOICE_RECEIVING",
             "notificationId": nid,
             "eventType": "DOCUMENT_RECEIVED",
             "transmissionId": tx_id,
-            "sbdhTransmissionId": f"sbdh-{tx_id}",
+            "sbdhInstanceIdentifier": f"sbdh-{tx_id}",
             "documentId": f"INV-{nid}",
             "peppolDocumentType": document_type,
-            "documentStatus": "RECEIVED",
             "sender": f"0192:{sender_orgnr}",
             "receiver": f"0192:{receiver_orgnr}",
-            "receivedDate": "2026-03-14T10:00:00.000",
-            "notificationDate": "2026-03-14T10:00:01.000",
+            "notificationDate": "2026-03-14T10:00:01.000Z",
             "details": [],
         }
 
@@ -289,17 +311,23 @@ class AdemicoStandIn:
         document_status: str = "SENT",
         details: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
-        """Something happens to a send. Its record moves on; the event, unsent."""
+        """Something happens to a send. Its record moves on; the V2 event, unsent."""
         nid = self.next_notification_id
         self.next_notification_id += 1
         if transmission_id in self.documents:
             self.documents[transmission_id]["documentStatus"] = document_status
+        notif_type = {
+            "INVOICE_RESPONSE_RECEIVED": "INVOICE_RESPONSE_RECEIVING",
+            "MLR_RECEIVED": "MLR_RECEIVING",
+        }.get(event_type, "INVOICE_SENDING")
         return {
+            "notificationType": notif_type,
             "notificationId": nid,
             "eventType": event_type,
             "transmissionId": transmission_id,
+            "sbdhInstanceIdentifier": f"sbdh-{transmission_id}",
             "documentStatus": document_status,
-            "notificationDate": "2026-03-14T10:05:00.000",
+            "notificationDate": "2026-03-14T10:05:00.000Z",
             "details": details or [],
         }
 
@@ -313,17 +341,75 @@ class AdemicoStandIn:
         self.documents[transmission_id]["documentStatus"] = status
 
     def handle(self, request: httpx.Request) -> httpx.Response:
-        self.auth_seen.add(request.headers.get("authorization", ""))
-        self.tokens_seen.add(request.url.params.get("accessToken", ""))
+        if request.method == "POST" and request.url.path == "/oauth2/token":
+            form = {k: v[0] for k, v in parse_qs(request.content.decode("utf-8")).items()}
+            self.token_requests.append(
+                {
+                    "url": str(request.url),
+                    "auth": request.headers.get("authorization", ""),
+                    "env_token_header": request.headers.get(ademico.ENVIRONMENT_TOKEN_HEADER),
+                    "form": form,
+                }
+            )
+            if self.token_error is not None:
+                status_code, payload = self.token_error
+                return httpx.Response(status_code, json=payload)
+            expected_basic = base64.b64encode(f"{CLIENT_ID}:{CLIENT_SECRET}".encode()).decode()
+            if request.headers.get("authorization") != f"Basic {expected_basic}":
+                return httpx.Response(401, json={"error": "invalid_client"})
+            if form.get("grant_type") != "client_credentials":
+                return httpx.Response(400, json={"error": "unsupported_grant_type"})
+            jwt_token = f"jwt-{len(self.issued_tokens) + 1}"
+            self.issued_tokens.append(jwt_token)
+            return httpx.Response(
+                200,
+                json={
+                    "access_token": jwt_token,
+                    "expires_in": self.token_expires_in,
+                    "token_type": "Bearer",
+                    "scope": form.get("scope", ""),
+                },
+            )
+
+        # V2 rejects requests carrying accessToken in the query string, even
+        # when X-ADEMICO-ENVIRONMENT-TOKEN is also present.
+        if "accessToken" in request.url.params:
+            return httpx.Response(
+                400,
+                json={
+                    "code": "GENERIC_VALIDATION_ERROR",
+                    "message": "accessToken query parameter is not accepted in V2",
+                },
+            )
+        auth_header = request.headers.get("authorization", "")
+        self.auth_seen.add(auth_header)
+        self.tokens_seen.add(request.headers.get(ademico.ENVIRONMENT_TOKEN_HEADER, ""))
         path = request.url.path
-        if "/api/peppol/v1/" in path:
-            path = path[path.index("/api/peppol/v1/") :]
-        params = {k: v for k, v in request.url.params.items() if k != "accessToken"}
+        if "/api/peppol/v2/" in path:
+            prefix, _, tail = path.partition("/api/peppol/v2/")
+            self.base_urls_seen.add(f"{request.url.scheme}://{request.url.host}{prefix}")
+            path = f"/api/peppol/v2/{tail}"
+        if self.require_bearer:
+            scheme, _, bearer = auth_header.partition(" ")
+            if (
+                scheme != "Bearer"
+                or self.reject_all_bearer_tokens
+                or bearer not in self.issued_tokens
+                or bearer in self.revoked_tokens
+            ):
+                return httpx.Response(
+                    401, json={"code": "SECURITY_ERROR", "message": "Invalid JWT"}
+                )
+        params = dict(request.url.params.items())
         self.queries.append((request.method, path, params))
         if self.down:
             return httpx.Response(503, json={"message": "maintenance"})
 
-        if request.method == "POST" and path == "/api/peppol/v1/invoices/ubl-submissions":
+        if request.method == "GET" and path == "/api/peppol/v2/tools/connectivity":
+            self.requests.append((request.method, path, None))
+            return httpx.Response(200)
+
+        if request.method == "POST" and path == "/api/peppol/v2/invoices/ubl-submissions":
             filename, raw = _extract_multipart_file(request)
             self.requests.append((request.method, path, {"filename": filename, "xml": raw}))
             if self.send_error is not None:
@@ -333,8 +419,9 @@ class AdemicoStandIn:
             self.next_sent_id += 1
             self.documents[tx_id] = {
                 "transmissionId": tx_id,
+                "sbdhInstanceIdentifier": f"sbdh-{tx_id}",
                 "direction": "SENDING",
-                "documentStatus": "CREATED",
+                "documentStatus": "QUEUED",
                 "creationTime": ademico_time(utc_now()),
             }
             self.ubl_by_tx[tx_id] = raw
@@ -345,7 +432,7 @@ class AdemicoStandIn:
             body = json.loads(request.content)
         self.requests.append((request.method, path, body))
 
-        if request.method == "GET" and path == "/api/peppol/v1/legal-entities":
+        if request.method == "GET" and path == "/api/peppol/v2/legal-entities":
             items = list(self.entities.values())
             return httpx.Response(
                 200,
@@ -355,7 +442,16 @@ class AdemicoStandIn:
                 },
             )
 
-        if request.method == "POST" and path == "/api/peppol/v1/legal-entities":
+        if request.method == "POST" and path == "/api/peppol/v2/legal-entities":
+            details = body.get("legalEntityDetails") or {}
+            if "registrationDate" in details and not _has_timezone(details["registrationDate"]):
+                return httpx.Response(
+                    400,
+                    json={
+                        "code": "GENERIC_VALIDATION_ERROR",
+                        "message": "registrationDate must include Z or an explicit offset",
+                    },
+                )
             entity_id = self.next_entity_id
             self.next_entity_id += 1
             regs = []
@@ -365,19 +461,19 @@ class AdemicoStandIn:
                 regs.append({"peppolRegistrationId": reg_id, "peppolRegistrationDetails": reg})
             self.entities[entity_id] = {
                 "legalEntityId": entity_id,
-                "legalEntityDetails": body["legalEntityDetails"],
+                "legalEntityDetails": details,
                 "peppolRegistrations": regs,
             }
             return httpx.Response(200, json={"legalEntityId": entity_id})
 
-        m = re.fullmatch(r"/api/peppol/v1/legal-entities/(\d+)/peppol-registrations", path)
+        m = re.fullmatch(r"/api/peppol/v2/legal-entities/(\d+)/peppol-registrations", path)
         if request.method == "GET" and m:
             entity = self.entities.get(int(m.group(1)))
             if entity is None:
                 return httpx.Response(404, json={"code": "NOT_FOUND"})
             return httpx.Response(200, json={"peppolRegistrations": entity["peppolRegistrations"]})
 
-        m = re.fullmatch(r"/api/peppol/v1/legal-entities/(\d+)/peppol-registrations/(\d+)", path)
+        m = re.fullmatch(r"/api/peppol/v2/legal-entities/(\d+)/peppol-registrations/(\d+)", path)
         if request.method == "PUT" and m:
             entity = self.entities.get(int(m.group(1)))
             reg_id = int(m.group(2))
@@ -396,10 +492,10 @@ class AdemicoStandIn:
             for reg in entity["peppolRegistrations"]:
                 if reg["peppolRegistrationId"] == reg_id:
                     reg["peppolRegistrationDetails"] = details
-                    return httpx.Response(200, json=reg)
+                    return httpx.Response(200)
             return httpx.Response(404, json={"code": "NOT_FOUND"})
 
-        m = re.fullmatch(r"/api/peppol/v1/legal-entities/(\d+)", path)
+        m = re.fullmatch(r"/api/peppol/v2/legal-entities/(\d+)", path)
         if request.method == "PUT" and m:
             entity = self.entities.get(int(m.group(1)))
             if entity is None:
@@ -413,22 +509,29 @@ class AdemicoStandIn:
                         "message": "Legal entity registration date should be provided",
                     },
                 )
+            if not _has_timezone(details["registrationDate"]):
+                return httpx.Response(
+                    400,
+                    json={
+                        "code": "GENERIC_VALIDATION_ERROR",
+                        "message": "registrationDate must include Z or an explicit offset",
+                    },
+                )
             entity["legalEntityDetails"] = details
-            return httpx.Response(200, json=entity)
+            return httpx.Response(200)
 
-        if request.method == "GET" and path == "/api/peppol/v1/documents":
+        if request.method == "GET" and path == "/api/peppol/v2/documents":
             docs = [*self.documents.values(), *self.received_documents.values()]
             if wanted := params.get("transmissionId"):
                 docs = [d for d in docs if d["transmissionId"] == wanted]
             if direction := params.get("direction"):
                 docs = [d for d in docs if d["direction"] == direction]
             if start := params.get("startDateTime"):
-                # Ademico wants the filter with a zone and writes its own without.
                 since = datetime.fromisoformat(start.replace("Z", "+00:00"))
                 docs = [
                     d
                     for d in docs
-                    if datetime.fromisoformat(d["creationTime"]).replace(tzinfo=UTC) >= since
+                    if datetime.fromisoformat(d["creationTime"].replace("Z", "+00:00")) >= since
                 ]
             page = int(params.get("page", "0"))
             page_size = int(params.get("pageSize", "100"))
@@ -438,17 +541,26 @@ class AdemicoStandIn:
                 json={"documents": chunk, "pagination": {"count": len(docs), "page": page}},
             )
 
-        if path == "/api/peppol/v1/settings/webhooks":
+        if path == "/api/peppol/v2/settings/webhooks":
             if request.method == "GET":
                 return httpx.Response(200, json=self.webhook)
             if request.method == "PUT":
-                self.webhook = body
-                return httpx.Response(200, json=self.webhook)
+                preserved = self.webhook.get("payloadVersion")
+                updated = dict(body)
+                if updated.get("payloadVersion") is None:
+                    updated["payloadVersion"] = preserved
+                self.webhook = updated
+                return httpx.Response(204)
             if request.method == "PATCH":
-                self.webhook = {**self.webhook, **body}
-                return httpx.Response(200, json=self.webhook)
+                merged = dict(self.webhook)
+                for key, value in body.items():
+                    if key == "payloadVersion" and value is None:
+                        continue
+                    merged[key] = value
+                self.webhook = merged
+                return httpx.Response(204)
 
-        if request.method == "GET" and path == "/api/peppol/v1/notifications":
+        if request.method == "GET" and path == "/api/peppol/v2/notifications":
             page = int(request.url.params.get("page", "0"))
             page_size = int(request.url.params.get("pageSize", "100"))
             chunk = self.notifications[page * page_size : (page + 1) * page_size]
@@ -464,7 +576,7 @@ class AdemicoStandIn:
                 },
             )
 
-        m = re.fullmatch(r"/api/peppol/v1/notifications/(\d+)", path)
+        m = re.fullmatch(r"/api/peppol/v2/notifications/(\d+)", path)
         if request.method == "DELETE" and m:
             nid = int(m.group(1))
             if nid in self.fail_consume_once:
@@ -474,9 +586,9 @@ class AdemicoStandIn:
                 return httpx.Response(404, json={"code": "NOT_FOUND"})
             self.notifications = [n for n in self.notifications if n["notificationId"] != nid]
             self.consumed_notifications.append(nid)
-            return httpx.Response(204)
+            return httpx.Response(200)
 
-        m = re.fullmatch(r"/api/peppol/v1/invoices/([^/]+)/ubl", path)
+        m = re.fullmatch(r"/api/peppol/v2/invoices/([^/]+)/ubl", path)
         if request.method == "GET" and m:
             stored_xml = self.ubl_by_tx.get(m.group(1))
             if stored_xml is None:
@@ -552,6 +664,30 @@ def stand_in() -> Iterator[AdemicoStandIn]:
         try:
             yield stub
         finally:
+            peppol_sync.reset_sync_throttle()
+    get_settings.cache_clear()
+
+
+@pytest.fixture
+def oauth2_stand_in() -> Iterator[AdemicoStandIn]:
+    stub = AdemicoStandIn()
+    stub.require_bearer = True
+    peppol_sync.reset_sync_throttle()
+    ademico.reset_token_cache()
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("ADEMICO_CLIENT_ID", CLIENT_ID)
+        patch.setenv("ADEMICO_CLIENT_SECRET", CLIENT_SECRET)
+        patch.setenv("ADEMICO_TOKEN", TOKEN)
+        patch.setattr(
+            ademico,
+            "_client",
+            lambda timeout=None: httpx.AsyncClient(transport=httpx.MockTransport(stub.handle)),
+        )
+        get_settings.cache_clear()
+        try:
+            yield stub
+        finally:
+            ademico.reset_token_cache()
             peppol_sync.reset_sync_throttle()
     get_settings.cache_clear()
 
@@ -675,7 +811,7 @@ def sending_status(client: TestClient, company_id: int, invoice_id: int) -> dict
 
 
 def asked_for_documents(stand_in: AdemicoStandIn) -> list[dict[str, str]]:
-    return [q for method, path, q in stand_in.queries if path == "/api/peppol/v1/documents"]
+    return [q for method, path, q in stand_in.queries if path == "/api/peppol/v2/documents"]
 
 
 def downloads(stand_in: AdemicoStandIn) -> list[str]:
@@ -693,12 +829,13 @@ async def test_the_frozen_xml_goes_as_multipart_with_basic_auth_and_token(
     sent = await ademico.send(xml=xml, filename="faktura-1001.xml")
 
     method, path, payload = stand_in.requests[-1]
-    assert (method, path) == ("POST", "/api/peppol/v1/invoices/ubl-submissions")
+    assert (method, path) == ("POST", "/api/peppol/v2/invoices/ubl-submissions")
     assert payload["filename"] == "faktura-1001.xml"
     assert payload["xml"] == xml.encode("utf-8")
     expected_auth = base64.b64encode(f"{USER}:{PASSWORD}".encode()).decode()
     assert stand_in.auth_seen == {f"Basic {expected_auth}"}
     assert stand_in.tokens_seen == {TOKEN}
+    assert all("accessToken" not in params for _, _, params in stand_in.queries)
     assert sent.id == "tx-1"
     assert sent.delivery.status == "pending"
 
@@ -719,11 +856,12 @@ async def test_a_company_is_registered_send_only_and_without_contact_details(
     assert remote.peppol_registration_id is not None
 
     post_req = next(
-        r for r in stand_in.requests if r[:2] == ("POST", "/api/peppol/v1/legal-entities")
+        r for r in stand_in.requests if r[:2] == ("POST", "/api/peppol/v2/legal-entities")
     )
     body = post_req[2]
     assert body["legalEntityDetails"]["publishInPeppolDirectory"] is False
     assert body["legalEntityDetails"]["countryCode"] == "NO"
+    assert body["legalEntityDetails"]["registrationDate"].endswith("Z")
     assert "email" not in body["legalEntityDetails"]
     assert "phone" not in body["legalEntityDetails"]
     assert "contacts" not in body["legalEntityDetails"]
@@ -736,7 +874,12 @@ async def test_a_company_is_registered_send_only_and_without_contact_details(
 async def test_the_access_points_refusals_are_told_apart(stand_in: AdemicoStandIn) -> None:
     stand_in.send_error = (
         400,
-        {"code": "PARTICIPANT_LOOKUP_ERROR", "message": "Recipient not found in SML"},
+        {
+            "message": {
+                "code": "PARTICIPANT_LOOKUP_ERROR",
+                "message": "Recipient not found in SML",
+            }
+        },
     )
     with pytest.raises(ademico.RecipientUnreachableError):
         await ademico.send(xml="<Invoice/>", filename="f.xml")
@@ -744,16 +887,35 @@ async def test_the_access_points_refusals_are_told_apart(stand_in: AdemicoStandI
     stand_in.send_error = (
         400,
         {
-            "code": "INVALID_DOCUMENT",
-            "message": "Schematron error",
+            "message": {
+                "code": "SCHEMATRON_VALIDATION_ERROR",
+                "message": "The Schematron validation failed",
+            },
             "validationReport": {
-                "validationErrors": [{"ruleId": "BR-CO-15", "message": "totals differ"}]
+                "schematronValidationReport": [
+                    {
+                        "schematronValidationMessages": [
+                            {
+                                "errorLevel": "WARNING",
+                                "errorId": "PEPPOL-WARN-1",
+                                "description": "harmless warning",
+                            },
+                            {
+                                "errorLevel": "ERROR",
+                                "errorId": "BR-CO-15",
+                                "description": "totals differ",
+                            },
+                        ]
+                    }
+                ]
             },
         },
     )
     with pytest.raises(ademico.AdemicoRefusedError) as refused:
         await ademico.send(xml="<Invoice/>", filename="f.xml")
-    assert any("BR-CO-15" in item for item in refused.value.problems)
+    assert refused.value.error_code == "SCHEMATRON_VALIDATION_ERROR"
+    assert any("[BR-CO-15] totals differ" in item for item in refused.value.problems)
+    assert not any("PEPPOL-WARN-1" in item for item in refused.value.problems)
 
     stand_in.send_error = (401, {"message": "Unauthorized"})
     with pytest.raises(ademico.AdemicoUnavailableError):
@@ -853,6 +1015,91 @@ def test_sweep_failure_logs_only_one_error_not_a_duplicate(
     assert errors[0].name == "myntos.integrations.ademico"
 
 
+async def test_transient_404_and_503_on_collection_get_retry_once_while_item_404_does_not(
+    monkeypatch: pytest.MonkeyPatch,
+    stand_in: AdemicoStandIn,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Collection routes retry transient 404/503 (e.g. Domibus reload); item lookups do not."""
+    monkeypatch.setattr(ademico, "_GET_RETRY_DELAY", 0.0)
+
+    for status_code in (404, 503):
+        attempts = 0
+
+        def flaky_collection(request: httpx.Request, code: int = status_code) -> httpx.Response:
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                return httpx.Response(code)
+            return stand_in.handle(request)
+
+        monkeypatch.setattr(
+            ademico,
+            "_client",
+            lambda timeout=None, fn=flaky_collection: httpx.AsyncClient(
+                transport=httpx.MockTransport(fn)
+            ),
+        )
+        caplog.clear()
+        with caplog.at_level(logging.INFO, logger="myntos.integrations.ademico"):
+            items, total = await ademico.list_notifications()
+        assert (items, total) == ([], 0)
+        assert attempts == 2
+        assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
+
+    # Resource-by-id 404 still raises AdemicoNotFoundError immediately without retrying.
+    ubl_attempts = 0
+
+    def missing_ubl(request: httpx.Request) -> httpx.Response:
+        nonlocal ubl_attempts
+        ubl_attempts += 1
+        return httpx.Response(404)
+
+    monkeypatch.setattr(
+        ademico,
+        "_client",
+        lambda timeout=None: httpx.AsyncClient(transport=httpx.MockTransport(missing_ubl)),
+    )
+    with pytest.raises(ademico.AdemicoNotFoundError):
+        await ademico.get_invoice_ubl("tx-missing")
+    assert ubl_attempts == 1
+
+
+def test_persistent_404_on_notifications_during_sweep_logs_one_unavailable_error(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    stand_in: AdemicoStandIn,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Persistent 404 on a collection route logs one Ademico ERROR, not AdemicoNotFoundError."""
+    monkeypatch.setattr(ademico, "_GET_RETRY_DELAY", 0.0)
+    attempts = 0
+
+    def always_404(request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        return httpx.Response(404)
+
+    monkeypatch.setattr(
+        ademico,
+        "_client",
+        lambda timeout=None: httpx.AsyncClient(transport=httpx.MockTransport(always_404)),
+    )
+    sessions = client.app.dependency_overrides[get_import_sessions]()  # type: ignore[attr-defined]
+    portal = client.portal
+    assert portal is not None
+
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="myntos.integrations"):
+        portal.call(peppol_sync.sweep_and_report, sessions)
+
+    assert attempts == 2
+    errors = [r for r in caplog.records if r.levelno >= logging.ERROR]
+    assert len(errors) == 1
+    assert errors[0].name == "myntos.integrations.ademico"
+    assert "404" in errors[0].getMessage()
+
+
 async def test_a_blank_credential_is_unconfigured(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("ADEMICO_USER", USER)
     monkeypatch.setenv("ADEMICO_PASSWORD", PASSWORD)
@@ -864,6 +1111,200 @@ async def test_a_blank_credential_is_unconfigured(monkeypatch: pytest.MonkeyPatc
             await ademico.find_legal_entity(ORGNR)
     finally:
         get_settings.cache_clear()
+
+
+async def test_oauth2_fetches_jwt_targets_oauth2_host_and_sends_frozen_xml(
+    oauth2_stand_in: AdemicoStandIn,
+) -> None:
+    assert ademico.is_configured()
+    assert ademico.auth_mode() == "oauth2"
+    assert ademico.api_base_url() == "https://peppol-api.ademico-software.com"
+
+    xml = "<Invoice>æøå &amp; oauth2 verbatim</Invoice>"
+    sent = await ademico.send(xml=xml, filename="faktura-2001.xml")
+    await ademico.check_connectivity()
+
+    assert len(oauth2_stand_in.token_requests) == 1
+    token_req = oauth2_stand_in.token_requests[0]
+    assert token_req["url"] == "https://peppol-oauth2.ademico-software.com/oauth2/token"
+    expected_basic = base64.b64encode(f"{CLIENT_ID}:{CLIENT_SECRET}".encode()).decode()
+    assert token_req["auth"] == f"Basic {expected_basic}"
+    assert token_req["env_token_header"] is None
+    assert token_req["form"] == {
+        "grant_type": "client_credentials",
+        "scope": "peppol/document",
+    }
+
+    assert oauth2_stand_in.base_urls_seen == {"https://peppol-api.ademico-software.com"}
+    assert oauth2_stand_in.auth_seen == {"Bearer jwt-1"}
+    assert oauth2_stand_in.tokens_seen == {TOKEN}
+    assert all("accessToken" not in params for _, _, params in oauth2_stand_in.queries)
+    send_req = next(
+        r
+        for r in oauth2_stand_in.requests
+        if r[:2] == ("POST", "/api/peppol/v2/invoices/ubl-submissions")
+    )
+    assert send_req[2]["filename"] == "faktura-2001.xml"
+    assert send_req[2]["xml"] == xml.encode("utf-8")
+    assert sent.id == "tx-1"
+
+
+async def test_oauth2_token_is_cached_shared_concurrently_and_refreshed_before_expiry(
+    monkeypatch: pytest.MonkeyPatch, oauth2_stand_in: AdemicoStandIn
+) -> None:
+    now = 1000.0
+    monkeypatch.setattr(ademico, "_monotonic", lambda: now)
+
+    results = await asyncio.gather(
+        ademico.find_legal_entity(ORGNR),
+        ademico.find_legal_entity(ORGNR),
+        ademico.find_legal_entity(ORGNR),
+    )
+    assert list(results) == [None, None, None]
+    assert len(oauth2_stand_in.token_requests) == 1
+
+    # Still usable 1 second before the 60-second safety margin.
+    now += 3539.0
+    await ademico.check_connectivity()
+    assert len(oauth2_stand_in.token_requests) == 1
+    assert oauth2_stand_in.auth_seen == {"Bearer jwt-1"}
+
+    # Past the safety margin (3600 - 60 = 3540 s), a fresh JWT is obtained.
+    now += 2.0
+    await ademico.check_connectivity()
+    assert len(oauth2_stand_in.token_requests) == 2
+    assert oauth2_stand_in.auth_seen == {"Bearer jwt-1", "Bearer jwt-2"}
+
+
+async def test_oauth2_refreshes_and_retries_once_on_401_including_for_send(
+    oauth2_stand_in: AdemicoStandIn, caplog: pytest.LogCaptureFixture
+) -> None:
+    await ademico.check_connectivity()
+    assert oauth2_stand_in.issued_tokens == ["jwt-1"]
+
+    # Revoke the cached JWT server-side; POST /ubl-submissions should refresh once and succeed.
+    oauth2_stand_in.revoked_tokens.add("jwt-1")
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="myntos.integrations.ademico"):
+        sent = await ademico.send(xml="<Invoice/>", filename="f.xml")
+    assert sent.id == "tx-1"
+    assert oauth2_stand_in.issued_tokens == ["jwt-1", "jwt-2"]
+    assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
+
+    # If the refreshed JWT is also refused, fail after one refresh without looping.
+    oauth2_stand_in.reject_all_bearer_tokens = True
+    caplog.clear()
+    with (
+        caplog.at_level(logging.ERROR, logger="myntos.integrations.ademico"),
+        pytest.raises(ademico.AdemicoUnavailableError) as err,
+    ):
+        await ademico.check_connectivity()
+    assert err.value.logged is True
+    assert len(oauth2_stand_in.issued_tokens) == 3
+    assert len([r for r in caplog.records if r.levelno >= logging.ERROR]) == 1
+
+
+async def test_oauth2_token_endpoint_refusal_and_transient_recovery(
+    monkeypatch: pytest.MonkeyPatch,
+    oauth2_stand_in: AdemicoStandIn,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setattr(ademico, "_GET_RETRY_DELAY", 0.0)
+    token_attempts = 0
+
+    def flaky_token(request: httpx.Request) -> httpx.Response:
+        nonlocal token_attempts
+        if request.url.path == "/oauth2/token":
+            token_attempts += 1
+            if token_attempts == 1:
+                return httpx.Response(503, json={"message": "temporarily unavailable"})
+        return oauth2_stand_in.handle(request)
+
+    monkeypatch.setattr(
+        ademico,
+        "_client",
+        lambda timeout=None: httpx.AsyncClient(transport=httpx.MockTransport(flaky_token)),
+    )
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger="myntos.integrations.ademico"):
+        await ademico.check_connectivity()
+    assert token_attempts == 2
+    assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
+
+    # Permanent 401 from token server fails immediately without leaking the secret.
+    ademico.reset_token_cache()
+    oauth2_stand_in.token_error = (401, {"error": "invalid_client"})
+    monkeypatch.setattr(
+        ademico,
+        "_client",
+        lambda timeout=None: httpx.AsyncClient(
+            transport=httpx.MockTransport(oauth2_stand_in.handle)
+        ),
+    )
+    oauth2_stand_in.token_requests.clear()
+    caplog.clear()
+    with (
+        caplog.at_level(logging.DEBUG, logger="myntos.integrations.ademico"),
+        pytest.raises(ademico.AdemicoUnavailableError) as err,
+    ):
+        await ademico.check_connectivity()
+    assert err.value.logged is True
+    assert len(oauth2_stand_in.token_requests) == 1
+    assert len([r for r in caplog.records if r.levelno >= logging.ERROR]) == 1
+    assert CLIENT_SECRET not in caplog.text
+
+
+def test_oauth2_precedence_half_configured_fail_closed_and_base_url_override(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Both OAuth2 and Basic Auth set -> OAuth2 wins and selects the OAuth2 host.
+    monkeypatch.setenv("ADEMICO_USER", USER)
+    monkeypatch.setenv("ADEMICO_PASSWORD", PASSWORD)
+    monkeypatch.setenv("ADEMICO_CLIENT_ID", CLIENT_ID)
+    monkeypatch.setenv("ADEMICO_CLIENT_SECRET", CLIENT_SECRET)
+    monkeypatch.setenv("ADEMICO_TOKEN", TOKEN)
+    monkeypatch.setenv("ADEMICO_API_BASE_URL", " ")
+    get_settings.cache_clear()
+    try:
+        assert ademico.is_configured()
+        assert ademico.auth_mode() == "oauth2"
+        assert ademico.api_base_url() == "https://peppol-api.ademico-software.com"
+
+        # Explicit base URL overrides default and trims trailing slash.
+        monkeypatch.setenv("ADEMICO_API_BASE_URL", "https://test-peppol-api.ademico-software.com/")
+        get_settings.cache_clear()
+        assert ademico.api_base_url() == "https://test-peppol-api.ademico-software.com"
+
+        # Half-configured OAuth2 fails closed instead of silently using Basic Auth.
+        monkeypatch.setenv("ADEMICO_CLIENT_SECRET", "")
+        get_settings.cache_clear()
+        assert not ademico.is_configured()
+        assert ademico.auth_mode() is None
+
+        # Clearing OAuth2 completely falls back to legacy Basic Auth and its host.
+        monkeypatch.setenv("ADEMICO_CLIENT_ID", "")
+        monkeypatch.setenv("ADEMICO_API_BASE_URL", "")
+        get_settings.cache_clear()
+        assert ademico.is_configured()
+        assert ademico.auth_mode() == "basic"
+        assert ademico.api_base_url() == "https://peppol-api1.ademico-software.com/domibus"
+    finally:
+        get_settings.cache_clear()
+
+
+def test_peppol_sync_show_works_under_oauth2_without_leaking_secrets(
+    oauth2_stand_in: AdemicoStandIn,
+    capsys: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level(logging.DEBUG):
+        assert peppol_sync.main(["show"]) == 0
+    shown = capsys.readouterr().out
+    assert "auth:           oauth2 (https://peppol-api.ademico-software.com)" in shown
+    assert CLIENT_SECRET not in shown
+    assert "jwt-1" not in shown
+    assert CLIENT_SECRET not in caplog.text
+    assert "jwt-1" not in caplog.text
 
 
 async def test_delivery_status_mapping(stand_in: AdemicoStandIn) -> None:
@@ -1023,6 +1464,7 @@ def test_without_an_access_point_nothing_can_be_sent_or_synced(
         "verified": False,
         "can_send": False,
         "can_receive": False,
+        "monthly_usage": None,
     }
     for method, url, kwargs in (
         ("POST", f"/api/v1/companies/{company['id']}/peppol", {}),
@@ -1056,7 +1498,12 @@ def test_registering_creates_send_only_entity_and_is_immediately_ready_to_send(
     registered = register_peppol(client, company["id"])
 
     assert registered.status_code == 200, registered.text
-    assert registered.json() == {
+    body = registered.json()
+    monthly_usage = body.pop("monthly_usage")
+    assert monthly_usage["used"] == 0
+    assert monthly_usage["limit"] == 100
+    assert monthly_usage["remaining"] == 100
+    assert body == {
         "available": True,
         "company_confirmed": True,
         "registered": True,
@@ -1065,7 +1512,7 @@ def test_registering_creates_send_only_entity_and_is_immediately_ready_to_send(
         "can_receive": False,
         "verification_url": None,
     }
-    created = [r for r in stand_in.requests if r[:2] == ("POST", "/api/peppol/v1/legal-entities")]
+    created = [r for r in stand_in.requests if r[:2] == ("POST", "/api/peppol/v2/legal-entities")]
     assert len(created) == 1
     assert created[0][2]["peppolRegistrations"][0]["peppolRegistration"] is False
 
@@ -1079,7 +1526,7 @@ def test_an_existing_company_at_the_access_point_is_adopted(
     body = register_peppol(client, company["id"]).json()
 
     assert body["registered"] is True and body["can_send"] is True and body["can_receive"] is False
-    assert not [r for r in stand_in.requests if r[:2] == ("POST", "/api/peppol/v1/legal-entities")]
+    assert not [r for r in stand_in.requests if r[:2] == ("POST", "/api/peppol/v2/legal-entities")]
 
 
 def test_only_an_admin_registers_or_toggles_receiving(
@@ -1126,17 +1573,18 @@ def test_enabling_and_disabling_receiving_publishes_and_unpublishes_in_smp(
     )
     assert entity["legalEntityDetails"]["publishInPeppolDirectory"] is True
     preserved_reg_date = entity["legalEntityDetails"]["registrationDate"]
-    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}", preserved_reg_date)
+    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z", preserved_reg_date)
 
     # Simulate partial remote state where ELMA registration already succeeded but
     # Peppol Directory publishing had failed earlier: retrying still syncs both
-    # and preserves the existing registrationDate verbatim.
+    # and preserves an existing offset-aware registrationDate verbatim (and
+    # normalizes any legacy offset-less UTC date to carry Z so V2 accepts it).
     entity["legalEntityDetails"]["publishInPeppolDirectory"] = False
     entity["legalEntityDetails"]["registrationDate"] = "2024-05-01T00:00:00.000"
     retried = set_receiving(client, company["id"], enabled=True)
     assert retried.status_code == 200, retried.text
     assert entity["legalEntityDetails"]["publishInPeppolDirectory"] is True
-    assert entity["legalEntityDetails"]["registrationDate"] == "2024-05-01T00:00:00.000"
+    assert entity["legalEntityDetails"]["registrationDate"] == "2024-05-01T00:00:00.000Z"
 
     disabled = set_receiving(client, company["id"], enabled=False)
     assert disabled.status_code == 200, disabled.text
@@ -1146,7 +1594,7 @@ def test_enabling_and_disabling_receiving_publishes_and_unpublishes_in_smp(
         entity["peppolRegistrations"][0]["peppolRegistrationDetails"]["peppolRegistration"] is False
     )
     assert entity["legalEntityDetails"]["publishInPeppolDirectory"] is False
-    assert entity["legalEntityDetails"]["registrationDate"] == "2024-05-01T00:00:00.000"
+    assert entity["legalEntityDetails"]["registrationDate"] == "2024-05-01T00:00:00.000Z"
 
 
 def test_receiving_conflict_in_elma_returns_409_and_keeps_receiving_off(
@@ -1453,6 +1901,40 @@ def test_the_sweep_is_idempotent_when_consume_fails_after_commit(
     assert len(inbox(client, company["id"])) == 1
 
 
+def test_the_sweep_treats_already_consumed_404_notification_as_done_without_error(
+    client: TestClient,
+    database: sa.Engine,
+    monkeypatch: pytest.MonkeyPatch,
+    stand_in: AdemicoStandIn,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A DELETE 404 on a notification already acked by a webhook push logs no ERROR."""
+    company = books(client, database)
+    assert set_receiving(client, company["id"], enabled=True).status_code == 200
+    nid, _ = stand_in.queue_received(receiver_orgnr=ORGNR, raw_xml=build_incoming_ubl())
+
+    async def already_gone(notification_id: int) -> None:
+        assert notification_id == nid
+        stand_in.notifications = [
+            n for n in stand_in.notifications if n["notificationId"] != notification_id
+        ]
+        raise ademico.AdemicoNotFoundError("tilgangspunktet kjenner ikke denne")
+
+    monkeypatch.setattr(ademico, "consume_notification", already_gone)
+    sessions = client.app.dependency_overrides[get_import_sessions]()  # type: ignore[attr-defined]
+    portal = client.portal
+    assert portal is not None
+
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="myntos.integrations"):
+        summary = portal.call(peppol_sync.sync_once, sessions)
+
+    assert summary.received == 1
+    assert summary.consumed == 1
+    assert summary.skipped == 0
+    assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
+
+
 def test_the_webhook_is_closed_until_a_secret_is_set(
     client: TestClient, stand_in: AdemicoStandIn
 ) -> None:
@@ -1571,8 +2053,6 @@ def test_a_bulk_push_and_a_repeated_one_store_each_invoice_once(
     assert set_receiving(client, company["id"], enabled=True).status_code == 200
     webhook.queue_received(receiver_orgnr=ORGNR, raw_xml=build_incoming_ubl(invoice_number="B-1"))
     webhook.queue_received(receiver_orgnr=ORGNR, raw_xml=build_incoming_ubl(invoice_number="B-2"))
-    # Whether Ademico also keeps a pushed event in the pull queue is not
-    # documented; here it does, so handling the push consumes it there.
     first, second = list(webhook.notifications)
 
     assert push(client, {"notifications": [first, second]}).status_code == 200
@@ -1581,9 +2061,101 @@ def test_a_bulk_push_and_a_repeated_one_store_each_invoice_once(
 
     assert inbox(client, company["id"]) == ["B-1", "B-2"]
     assert len(downloads(webhook)) == 2
-    assert webhook.notifications == []
+    # V2 documents that returning HTTP 200 acknowledges pushed notifications,
+    # so the webhook handler must not issue redundant DELETE calls.
+    assert webhook.consumed_notifications == []
+    # If the events ever remained in the pull queue, the sweep deduplicates and
+    # drains them cleanly without reporting duplicates.
     synced = write(client, "POST", f"/api/v1/companies/{company['id']}/peppol/synkroniser")
     assert synced.json() == {"received": 0, "deliveries_updated": 0}
+    assert webhook.notifications == []
+
+
+def test_v2_webhook_verification_probe_returns_200_without_error_and_requires_auth(
+    client: TestClient, webhook: AdemicoStandIn, caplog: pytest.LogCaptureFixture
+) -> None:
+    single_probe = {
+        "notificationType": "WEBHOOK_VERIFICATION",
+        "verificationId": "d2fe3a28-f66f-4e52-8c94-d06e1dd07cad",
+        "notificationDate": "2026-11-29T12:00:00.000Z",
+    }
+    bulk_probe = {
+        "pagination": {"page": 0, "pageSize": 1, "count": 1},
+        "notifications": [single_probe],
+    }
+
+    # Authentication still applies to verification probes.
+    assert push(client, single_probe, auth=None).status_code == 401
+    assert push(client, single_probe, auth=(ademico.WEBHOOK_USER, "wrong")).status_code == 401
+
+    with caplog.at_level(logging.INFO, logger="myntos.api.v1.peppol"):
+        assert push(client, single_probe).status_code == 200
+        assert push(client, bulk_probe).status_code == 200
+
+    assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
+    assert webhook.queries == []
+
+
+def test_webhook_accepts_both_v1_and_v2_payloads_and_ignores_non_invoice_notification_types(
+    client: TestClient, database: sa.Engine, webhook: AdemicoStandIn
+) -> None:
+    company = books(client, database)
+    assert set_receiving(client, company["id"], enabled=True).status_code == 200
+
+    # V1 webhook delivery still in flight during migration: no notificationType,
+    # sbdhTransmissionId, and offset-less receivedDate.
+    v1_event = webhook.receive(
+        receiver_orgnr=ORGNR, raw_xml=build_incoming_ubl(invoice_number="V1-1")
+    )
+    v1_payload = {
+        "notificationId": v1_event["notificationId"],
+        "eventType": "DOCUMENT_RECEIVED",
+        "transmissionId": v1_event["transmissionId"],
+        "sbdhTransmissionId": v1_event["sbdhInstanceIdentifier"],
+        "documentId": v1_event["documentId"],
+        "peppolDocumentType": "INVOICE",
+        "sender": v1_event["sender"],
+        "receiver": v1_event["receiver"],
+        "receivedDate": "2026-03-14T10:00:00.000",
+        "notificationDate": "2026-03-14T10:00:01.000",
+        "details": [],
+    }
+    assert push(client, v1_payload).status_code == 200
+
+    # V2 webhook delivery: notificationType=INVOICE_RECEIVING, sbdhInstanceIdentifier,
+    # UTC notificationDate with Z, no receivedDate.
+    v2_payload = webhook.receive(
+        receiver_orgnr=ORGNR, raw_xml=build_incoming_ubl(invoice_number="V2-1")
+    )
+    assert "receivedDate" not in v2_payload
+    assert push(client, v2_payload).status_code == 200
+    assert inbox(client, company["id"]) == ["V1-1", "V2-1"]
+
+    # V2 order notification shares eventType=DOCUMENT_RECEIVED but carries
+    # notificationType=ORDER_RECEIVING: ignored without even asking /documents.
+    queries_before = len(webhook.queries)
+    order_push = {
+        "notificationType": "ORDER_RECEIVING",
+        "notificationId": 999,
+        "eventType": "DOCUMENT_RECEIVED",
+        "transmissionId": "order-tx-1",
+        "sbdhInstanceIdentifier": "sbdh-order-1",
+        "peppolDocumentType": "ORDER",
+        "sender": f"0192:{CUSTOMER_ORGNR}",
+        "receiver": f"0192:{ORGNR}",
+        "notificationDate": "2026-03-14T10:05:00.000Z",
+        "details": [],
+    }
+    assert push(client, order_push).status_code == 200
+    assert len(webhook.queries) == queries_before
+
+    # The same non-invoice V2 notification on the pull queue is consumed cleanly.
+    webhook.notifications.append(order_push)
+    synced = write(client, "POST", f"/api/v1/companies/{company['id']}/peppol/synkroniser")
+    assert synced.status_code == 200
+    assert synced.json() == {"received": 0, "deliveries_updated": 0}
+    assert webhook.notifications == []
+    assert 999 in webhook.consumed_notifications
 
 
 def test_what_ademico_cannot_confirm_yet_is_pushed_again(
@@ -1706,6 +2278,7 @@ def test_the_webhook_is_switched_on_one_event_at_a_time_and_its_secret_never_sho
     assert webhook.webhook == {
         "active": True,
         "bulk": False,
+        "payloadVersion": "V2",
         "webhookUrl": "https://api.myntos.no/api/v1/webhooks/ademico",
         "authentication": {
             "type": "BASIC_AUTH",
@@ -1716,12 +2289,19 @@ def test_the_webhook_is_switched_on_one_event_at_a_time_and_its_secret_never_sho
     }
     shown = capsys.readouterr().out
     assert "BASIC_AUTH" in shown
+    assert "payloadVersion: V2" in shown
     assert WEBHOOK_SECRET not in shown
     assert WEBHOOK_SECRET not in caplog.text
 
     assert peppol_sync.main(["off"]) == 0
     assert webhook.webhook["active"] is False
+    assert webhook.webhook["payloadVersion"] == "V2"
     assert webhook.webhook["webhookUrl"] == "https://api.myntos.no/api/v1/webhooks/ademico"
+
+    # Explicit rollback to V1 remains selectable during the V1 support window.
+    assert peppol_sync.main(["on", "--payload-version", "V1"]) == 0
+    assert webhook.webhook["active"] is True
+    assert webhook.webhook["payloadVersion"] == "V1"
 
 
 def test_without_a_secret_the_webhook_is_not_switched_on(
@@ -2022,3 +2602,108 @@ def test_closing_company_clears_receiving_and_keeps_incoming_books(
     claimed = set_receiving(second_client, reopened_company["id"], enabled=True)
     assert claimed.status_code == 200, claimed.text
     assert claimed.json()["can_receive"] is True
+
+
+def test_monthly_ehf_fair_use_cap_blocks_excess_sends_keeps_incoming_and_lifts_on_plan(
+    client: TestClient,
+    database: sa.Engine,
+    stand_in: AdemicoStandIn,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Monthly EHF fair-use cap counts sent + received, blocks extra sends with 429,
+    never drops incoming supplier EHFs, and raises immediately on a paid KI plan.
+    """
+    from myntos.domain.ki import plans as ki_plans
+    from myntos.domain.ki import service as ki_service
+
+    monkeypatch.setenv("PEPPOL_EHF_FREE_MONTHLY_LIMIT", "2")
+    monkeypatch.setenv("PEPPOL_EHF_START_MONTHLY_LIMIT", "5")
+    get_settings.cache_clear()
+
+    try:
+        company = books(client, database)
+        assert register_peppol(client, company["id"]).status_code == 200
+        assert set_receiving(client, company["id"], enabled=True).status_code == 200
+
+        # Standing reports live monthly usage and free-tier cap (0 of 2).
+        standing0 = client.get(f"/api/v1/companies/{company['id']}/peppol").json()
+        assert standing0["monthly_usage"]["used"] == 0
+        assert standing0["monthly_usage"]["limit"] == 2
+        assert standing0["monthly_usage"]["remaining"] == 2
+
+        # 1) One outgoing EHF send -> 1 of 2 used.
+        d1 = create_draft(client, company["id"])
+        i1 = issue(client, company["id"], d1["id"]).json()
+        r1 = write(client, "POST", f"/api/v1/companies/{company['id']}/faktura/{i1['id']}/send")
+        assert r1.status_code == 201, r1.text
+
+        # 2) One incoming supplier EHF -> 2 of 2 used (cap reached).
+        stand_in.queue_received(
+            receiver_orgnr=ORGNR, raw_xml=build_incoming_ubl(invoice_number="CAP-IN-1")
+        )
+        assert (
+            write(
+                client, "POST", f"/api/v1/companies/{company['id']}/peppol/synkroniser"
+            ).status_code
+            == 200
+        )
+
+        standing2 = client.get(f"/api/v1/companies/{company['id']}/peppol").json()
+        assert standing2["monthly_usage"]["sent"] == 1
+        assert standing2["monthly_usage"]["received"] == 1
+        assert standing2["monthly_usage"]["used"] == 2
+        assert standing2["monthly_usage"]["remaining"] == 0
+
+        # 3) A second outgoing EHF send is blocked with 429 ehf_monthly_limit
+        #    without hitting Ademico.
+        sends_before = len(stand_in.documents)
+        d2 = create_draft(client, company["id"])
+        i2 = issue(client, company["id"], d2["id"]).json()
+        blocked = write(
+            client, "POST", f"/api/v1/companies/{company['id']}/faktura/{i2['id']}/send"
+        )
+        assert blocked.status_code == 429, blocked.text
+        assert blocked.json()["code"] == "ehf_monthly_limit"
+        assert "KI-planer" in blocked.json()["detail"]
+        assert len(stand_in.documents) == sends_before
+
+        # 4) Incoming supplier EHFs are STILL stored even when over the cap.
+        stand_in.queue_received(
+            receiver_orgnr=ORGNR, raw_xml=build_incoming_ubl(invoice_number="CAP-IN-2")
+        )
+        sessions = client.app.dependency_overrides[get_import_sessions]()  # type: ignore[attr-defined]
+        assert client.portal is not None
+        summary = client.portal.call(
+            lambda: peppol_sync.sync_once(sessions, respect_cooldown=False)
+        )
+        assert summary.received_for(company["id"]) == 1
+
+        # 5) Activating KI Start raises the monthly cap to 5 and unblocks sending.
+        start_plan = ki_plans.by_code("start")
+        assert start_plan is not None
+
+        async def activate_start() -> None:
+            async with sessions() as db:
+                await ki_service.activate_subscription(
+                    db,
+                    company_id=company["id"],
+                    plan=start_plan,
+                    user_id=None,
+                )
+                await db.commit()
+
+        client.portal.call(activate_start)
+        standing_paid = client.get(f"/api/v1/companies/{company['id']}/peppol").json()
+        assert standing_paid["monthly_usage"]["used"] == 3
+        assert standing_paid["monthly_usage"]["limit"] == 5
+        assert standing_paid["monthly_usage"]["remaining"] == 2
+
+        unblocked = write(
+            client, "POST", f"/api/v1/companies/{company['id']}/faktura/{i2['id']}/send"
+        )
+        assert unblocked.status_code == 201, unblocked.text
+        assert len(stand_in.documents) == sends_before + 1
+    finally:
+        monkeypatch.delenv("PEPPOL_EHF_FREE_MONTHLY_LIMIT", raising=False)
+        monkeypatch.delenv("PEPPOL_EHF_START_MONTHLY_LIMIT", raising=False)
+        get_settings.cache_clear()

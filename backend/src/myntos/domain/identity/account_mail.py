@@ -29,20 +29,34 @@ import html
 from datetime import datetime
 
 from myntos.core.brand import INK, LOGO_CID, LOGO_WIDTH, logo_png
+from myntos.core.i18n import Language
 from myntos.core.mail import InlineImage, Mail
-from myntos.domain.identity.invitation_mail import _first_name, _norwegian_date
+from myntos.domain.identity.invitation_mail import _first_name, _format_date
 
 _QUIET = "#5f6661"
 _FAINT = "#8a8f8b"
 _RULE = "#e8e8e3"
 
 
-def _greeting(full_name: str | None) -> str:
+def _greeting(full_name: str | None, *, language: Language = "nb") -> str:
     first = _first_name(full_name)
-    return f"Hei {first}," if first is not None else "Hei,"
+    hi = "Hi" if language == "en" else "Hei"
+    return f"{hi} {first}," if first is not None else f"{hi},"
 
 
-def _html(*, greeting: str, lead: str, button: str, url: str, notes: tuple[str, ...]) -> str:
+def _sign_off(language: Language = "nb") -> str:
+    return "Best regards,\nMyntos" if language == "en" else "Hilsen Myntos"
+
+
+def _html(
+    *,
+    greeting: str,
+    lead: str,
+    button: str,
+    url: str,
+    notes: tuple[str, ...],
+    language: Language = "nb",
+) -> str:
     """The shared card: mark, greeting, one sentence, one button, notes, raw link.
 
     Every argument is escaped here, so a caller cannot forget to: the greeting
@@ -53,8 +67,14 @@ def _html(*, greeting: str, lead: str, button: str, url: str, notes: tuple[str, 
         f'<p style="margin:0 0 10px;font-size:0.85rem;color:{_QUIET};">{html.escape(note)}</p>'
         for note in notes
     )
+    fallback_line = (
+        "If the button does not work, copy this link into your browser:"
+        if language == "en"
+        else "Virker ikke knappen, kopier denne lenken inn i nettleseren:"
+    )
+    html_lang = "en" if language == "en" else "nb"
     return f"""<!doctype html>
-<html lang="nb">
+<html lang="{html_lang}">
   <head>
     <meta charset="utf-8" />
     <meta name="color-scheme" content="light" />
@@ -88,7 +108,7 @@ def _html(*, greeting: str, lead: str, button: str, url: str, notes: tuple[str, 
       {notes_markup}
       <p style="margin:12px 0 0;padding-top:15px;border-top:1px solid {_RULE};
                 font-size:0.78rem;color:{_FAINT};">
-        Virker ikke knappen, kopier denne lenken inn i nettleseren:<br />
+        {fallback_line}<br />
         <a href="{safe_url}" style="color:{_FAINT};word-break:break-all;">{safe_url}</a>
       </p>
     </div>
@@ -109,16 +129,36 @@ def _mail(*, to: str, subject: str, text: str, html_body: str) -> Mail:
     )
 
 
-def verification_mail(*, to: str, full_name: str | None, url: str, expires_at: datetime) -> Mail:
+def verification_mail(
+    *,
+    to: str,
+    full_name: str | None,
+    url: str,
+    expires_at: datetime,
+    language: Language = "nb",
+) -> Mail:
     """Ask the owner of ``to`` to confirm that it is theirs."""
-    greeting = _greeting(full_name)
-    deadline = _norwegian_date(expires_at)
-    lead = "Bekreft at denne e-postadressen er din, så vet vi hvor vi kan nå deg."
-    notes = (
-        f"Lenken virker til {deadline}, og bare én gang.",
-        "Har du ikke laget en Myntos-konto med denne adressen, kan du se bort fra "
-        "denne e-posten. Ingenting skjer før noen følger lenken.",
-    )
+    en = language == "en"
+    greeting = _greeting(full_name, language=language)
+    deadline = _format_date(expires_at, language=language)
+    if en:
+        lead = "Confirm that this email address is yours so we know where to reach you."
+        notes = (
+            f"The link is valid until {deadline}, and can only be used once.",
+            "If you did not create a Myntos account with this address, you can ignore "
+            "this email. Nothing happens until someone follows the link.",
+        )
+        subject = "Confirm your email address for Myntos"
+        button = "Confirm email address"
+    else:
+        lead = "Bekreft at denne e-postadressen er din, så vet vi hvor vi kan nå deg."
+        notes = (
+            f"Lenken virker til {deadline}, og bare én gang.",
+            "Har du ikke laget en Myntos-konto med denne adressen, kan du se bort fra "
+            "denne e-posten. Ingenting skjer før noen følger lenken.",
+        )
+        subject = "Bekreft e-postadressen din for Myntos"
+        button = "Bekreft e-postadressen"
     text = f"""{greeting}
 
 {lead}
@@ -129,32 +169,57 @@ def verification_mail(*, to: str, full_name: str | None, url: str, expires_at: d
 
 {notes[1]}
 
-Hilsen Myntos
+{_sign_off(language)}
 """
     return _mail(
         to=to,
-        subject="Bekreft e-postadressen din for Myntos",
+        subject=subject,
         text=text,
         html_body=_html(
             greeting=greeting,
             lead=lead,
-            button="Bekreft e-postadressen",
+            button=button,
             url=url,
             notes=notes,
+            language=language,
         ),
     )
 
 
-def password_reset_mail(*, to: str, full_name: str | None, url: str, minutes: int) -> Mail:
+def password_reset_mail(
+    *,
+    to: str,
+    full_name: str | None,
+    url: str,
+    minutes: int,
+    language: Language = "nb",
+) -> Mail:
     """Send the owner of ``to`` a link that sets a new password."""
-    greeting = _greeting(full_name)
-    lead = "Noen ba om et nytt passord til Myntos-kontoen din. Var det deg, velger du det her."
-    notes = (
-        f"Lenken virker i {minutes} minutter, og bare én gang. Når du har valgt et nytt "
-        "passord, blir alle som er logget inn på kontoen logget ut.",
-        "Ba du ikke om dette, trenger du ikke gjøre noe. Passordet ditt er det samme "
-        "til noen følger lenken, og lenken går ut av seg selv.",
-    )
+    en = language == "en"
+    greeting = _greeting(full_name, language=language)
+    if en:
+        lead = (
+            "Someone requested a new password for your Myntos account. "
+            "If that was you, choose one here."
+        )
+        notes = (
+            f"The link is valid for {minutes} minutes, and can only be used once. Once you "
+            "choose a new password, every active session on the account is signed out.",
+            "If you did not request this, you do not need to do anything. Your password stays "
+            "the same unless someone follows the link, and the link expires automatically.",
+        )
+        subject = "Reset your Myntos password"
+        button = "Choose new password"
+    else:
+        lead = "Noen ba om et nytt passord til Myntos-kontoen din. Var det deg, velger du det her."
+        notes = (
+            f"Lenken virker i {minutes} minutter, og bare én gang. Når du har valgt et nytt "
+            "passord, blir alle som er logget inn på kontoen logget ut.",
+            "Ba du ikke om dette, trenger du ikke gjøre noe. Passordet ditt er det samme "
+            "til noen følger lenken, og lenken går ut av seg selv.",
+        )
+        subject = "Nytt passord til Myntos"
+        button = "Velg nytt passord"
     text = f"""{greeting}
 
 {lead}
@@ -165,82 +230,122 @@ def password_reset_mail(*, to: str, full_name: str | None, url: str, minutes: in
 
 {notes[1]}
 
-Hilsen Myntos
+{_sign_off(language)}
 """
     return _mail(
         to=to,
-        subject="Nytt passord til Myntos",
+        subject=subject,
         text=text,
         html_body=_html(
             greeting=greeting,
             lead=lead,
-            button="Velg nytt passord",
+            button=button,
             url=url,
             notes=notes,
+            language=language,
         ),
     )
 
 
-def bankid_sign_in_mail(*, to: str, full_name: str | None, url: str) -> Mail:
-    """Answer a reset request for an account that signs in with BankID.
-
-    It goes where a reset link would have gone, so that asking cannot tell a
-    stranger which addresses are BankID accounts, and so the person who asked
-    learns why no link came. It sets nothing: a password on an account BankID
-    opened is what BankID's terms forbid, and the only button is the login page.
-    """
-    greeting = _greeting(full_name)
-    lead = (
-        "Noen ba om et nytt passord til Myntos-kontoen din. Kontoen logger inn med BankID og "
-        "har ikke passord, så det er ingenting å tilbakestille."
-    )
-    notes = (
-        "Vil du heller logge inn med e-post og passord, logg inn med BankID og velg «Bytt til "
-        "innlogging med e-post» under «Din konto».",
-        "Ba du ikke om dette, trenger du ikke gjøre noe. Ingenting er endret på kontoen.",
-    )
+def bankid_sign_in_mail(
+    *, to: str, full_name: str | None, url: str, language: Language = "nb"
+) -> Mail:
+    """Answer a reset request for an account that signs in with BankID."""
+    en = language == "en"
+    greeting = _greeting(full_name, language=language)
+    if en:
+        lead = (
+            "Someone requested a new password for your Myntos account. This account signs in "
+            "with BankID and has no password, so there is nothing to reset."
+        )
+        notes = (
+            "If you would rather sign in with email and password, sign in with BankID and choose "
+            "'Switch to email sign-in' under 'Your account'.",
+            "If you did not request this, you do not need to do anything. Nothing has changed.",
+        )
+        login_line = f"Sign in with BankID here: {url}"
+        subject = "You sign in to Myntos with BankID"
+        button = "Sign in with BankID"
+    else:
+        lead = (
+            "Noen ba om et nytt passord til Myntos-kontoen din. Kontoen logger inn med BankID og "
+            "har ikke passord, så det er ingenting å tilbakestille."
+        )
+        notes = (
+            "Vil du heller logge inn med e-post og passord, logg inn med BankID og velg «Bytt til "
+            "innlogging med e-post» under «Din konto».",
+            "Ba du ikke om dette, trenger du ikke gjøre noe. Ingenting er endret på kontoen.",
+        )
+        login_line = f"Logg inn med BankID her: {url}"
+        subject = "Du logger inn på Myntos med BankID"
+        button = "Logg inn med BankID"
     text = f"""{greeting}
 
 {lead}
 
-Logg inn med BankID her: {url}
+{login_line}
 
 {notes[0]}
 
 {notes[1]}
 
-Hilsen Myntos
+{_sign_off(language)}
 """
     return _mail(
         to=to,
-        subject="Du logger inn på Myntos med BankID",
+        subject=subject,
         text=text,
         html_body=_html(
-            greeting=greeting, lead=lead, button="Logg inn med BankID", url=url, notes=notes
+            greeting=greeting,
+            lead=lead,
+            button=button,
+            url=url,
+            notes=notes,
+            language=language,
         ),
     )
 
 
-def switch_to_email_mail(*, to: str, full_name: str | None, url: str, minutes: int) -> Mail:
-    """Send a BankID account the link that moves it to e-mail and password.
-
-    The "if you did not ask" line differs from the reset's on purpose. Only
-    somebody signed in to the account can ask for this one, so a message
-    nobody asked for means somebody is, and doing nothing is safe only up to
-    the point of telling the person where to sign them out.
-    """
-    greeting = _greeting(full_name)
-    lead = (
-        "Du ba om å logge inn på Myntos med e-post og passord i stedet for BankID. Velg "
-        "passordet her, så er byttet gjort."
-    )
-    notes = (
-        f"Lenken virker i {minutes} minutter, og bare én gang. Når du har valgt passord, slutter "
-        "innlogging med BankID å virke for kontoen, og alle som er logget inn på den, blir "
-        "logget ut. Til da logger du inn med BankID som før.",
-        "Ba du ikke om dette, ikke følg lenken. Da har noen hatt tilgang til en innlogging på "
-        "kontoen din: logg inn med BankID og logg ut alle andre enheter under «Din konto».",
-    )
+def switch_to_email_mail(
+    *,
+    to: str,
+    full_name: str | None,
+    url: str,
+    minutes: int,
+    language: Language = "nb",
+) -> Mail:
+    """Send a BankID account the link that moves it to e-mail and password."""
+    en = language == "en"
+    greeting = _greeting(full_name, language=language)
+    if en:
+        lead = (
+            "You requested to sign in to Myntos with email and password instead of BankID. "
+            "Choose your password here to complete the switch."
+        )
+        notes = (
+            f"The link is valid for {minutes} minutes, and can only be used once. Once you set "
+            "a password, BankID sign-in stops working for this account and all active sessions "
+            "are signed out. Until then, continue signing in with BankID.",
+            "If you did not request this, do not follow the link. Someone had access to a session "
+            "on your account: sign in with BankID and sign out all other devices under "
+            "'Your account'.",
+        )
+        subject = "Switch to email sign-in in Myntos"
+        button = "Choose password"
+    else:
+        lead = (
+            "Du ba om å logge inn på Myntos med e-post og passord i stedet for BankID. Velg "
+            "passordet her, så er byttet gjort."
+        )
+        notes = (
+            f"Lenken virker i {minutes} minutter, og bare én gang. Når du har valgt passord, "
+            "slutter innlogging med BankID å virke for kontoen, og alle som er logget inn på "
+            "den, blir logget ut. Til da logger du inn med BankID som før.",
+            "Ba du ikke om dette, ikke følg lenken. Da har noen hatt tilgang til en innlogging på "
+            "kontoen din: logg inn med BankID og logg ut alle andre enheter under «Din konto».",
+        )
+        subject = "Bytt til innlogging med e-post i Myntos"
+        button = "Velg passord"
     text = f"""{greeting}
 
 {lead}
@@ -251,32 +356,51 @@ def switch_to_email_mail(*, to: str, full_name: str | None, url: str, minutes: i
 
 {notes[1]}
 
-Hilsen Myntos
+{_sign_off(language)}
 """
     return _mail(
         to=to,
-        subject="Bytt til innlogging med e-post i Myntos",
+        subject=subject,
         text=text,
-        html_body=_html(greeting=greeting, lead=lead, button="Velg passord", url=url, notes=notes),
+        html_body=_html(
+            greeting=greeting,
+            lead=lead,
+            button=button,
+            url=url,
+            notes=notes,
+            language=language,
+        ),
     )
 
 
-def switched_to_bankid_mail(*, to: str, full_name: str | None, url: str) -> Mail:
-    """Tell the account's address that it now signs in with BankID, and only so.
-
-    Sent after the fact, because the switch takes the password and every
-    other session with it, and the person who did not do it has to hear that
-    from somewhere other than a login page that no longer lets them in.
-    """
-    greeting = _greeting(full_name)
-    lead = "Kontoen din logger nå inn med BankID, og bare med BankID."
-    notes = (
-        "Passordet og eventuell innlogging med Google eller Microsoft er fjernet, og du er "
-        "logget ut på alle andre enheter. Vil du tilbake til e-post og passord, velger du «Bytt "
-        "til innlogging med e-post» under «Din konto».",
-        "Var det ikke deg, har noen vært logget inn på kontoen din og koblet til en BankID. Ta "
-        "kontakt med oss med en gang.",
-    )
+def switched_to_bankid_mail(
+    *, to: str, full_name: str | None, url: str, language: Language = "nb"
+) -> Mail:
+    """Tell the account's address that it now signs in with BankID, and only so."""
+    en = language == "en"
+    greeting = _greeting(full_name, language=language)
+    if en:
+        lead = "Your account now signs in with BankID, and only with BankID."
+        notes = (
+            "Your password and any Google or Microsoft login have been removed, and you have "
+            "been signed out on all other devices. To return to email and password later, choose "
+            "'Switch to email sign-in' under 'Your account'.",
+            "If this was not you, someone was signed in to your account and linked BankID. "
+            "Contact us immediately.",
+        )
+        subject = "You now sign in to Myntos with BankID"
+        button = "View your account"
+    else:
+        lead = "Kontoen din logger nå inn med BankID, og bare med BankID."
+        notes = (
+            "Passordet og eventuell innlogging med Google eller Microsoft er fjernet, og du er "
+            "logget ut på alle andre enheter. Vil du tilbake til e-post og passord, velger du "
+            "«Bytt til innlogging med e-post» under «Din konto».",
+            "Var det ikke deg, har noen vært logget inn på kontoen din og koblet til en BankID. Ta "
+            "kontakt med oss med en gang.",
+        )
+        subject = "Du logger nå inn på Myntos med BankID"
+        button = "Se kontoen din"
     text = f"""{greeting}
 
 {lead}
@@ -287,13 +411,75 @@ def switched_to_bankid_mail(*, to: str, full_name: str | None, url: str) -> Mail
 
 {notes[1]}
 
-Hilsen Myntos
+{_sign_off(language)}
 """
     return _mail(
         to=to,
-        subject="Du logger nå inn på Myntos med BankID",
+        subject=subject,
         text=text,
         html_body=_html(
-            greeting=greeting, lead=lead, button="Se kontoen din", url=url, notes=notes
+            greeting=greeting,
+            lead=lead,
+            button=button,
+            url=url,
+            notes=notes,
+            language=language,
+        ),
+    )
+
+
+def security_event_mail(
+    *,
+    to: str,
+    full_name: str | None,
+    event_nb: str,
+    event_en: str,
+    url: str,
+    language: Language = "nb",
+) -> Mail:
+    """Alert the account owner immediately whenever an authentication factor changes (SEC-06)."""
+    en = language == "en"
+    greeting = _greeting(full_name, language=language)
+    if en:
+        lead = f"Security change on your Myntos account: {event_en}."
+        notes = (
+            "If this was you, you do not need to do anything.",
+            "If you did not make this change, open 'Your account' immediately, revoke the "
+            "factor, sign out all other devices, and change your password.",
+        )
+        subject = f"Security notice: {event_en} in Myntos"
+        button = "Open your account"
+    else:
+        lead = f"Sikkerhetsendring på Myntos-kontoen din: {event_nb}."
+        notes = (
+            "Var dette deg, trenger du ikke å gjøre noe.",
+            "Var dette ikke deg, gå til «Din konto» med en gang, fjern endringen, logg ut alle "
+            "andre enheter og bytt passord.",
+        )
+        subject = f"Sikkerhetsvarsel: {event_nb} i Myntos"
+        button = "Åpne kontoen din"
+    text = f"""{greeting}
+
+{lead}
+
+{url}
+
+{notes[0]}
+
+{notes[1]}
+
+{_sign_off(language)}
+"""
+    return _mail(
+        to=to,
+        subject=subject,
+        text=text,
+        html_body=_html(
+            greeting=greeting,
+            lead=lead,
+            button=button,
+            url=url,
+            notes=notes,
+            language=language,
         ),
     )

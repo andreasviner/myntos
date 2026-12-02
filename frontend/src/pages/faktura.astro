@@ -1,5 +1,7 @@
 ---
 import KiInput from '../components/KiInput.astro';
+import Loader from '../components/Loader.astro';
+import Mascot from '../components/Mascot.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 ---
 
@@ -22,11 +24,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   </header>
 
   <p class="lead">
-    Fakturaen kontrolleres mot bokføringsforskriften § 5-1 før den utstedes, og
-    <em>først</em> da får den et nummer. Du får se den over før noe skjer; et utkast kan endres
-    og slettes fritt, mens en utstedt faktura bare kan rettes med kreditnota, slik § 5-2-7
-    krever.
+    Skriv og send fakturaer som e-faktura (EHF) eller PDF, kontrollert mot bokføringsforskriften § 5-1.
   </p>
+  <details class="page-guide">
+    <summary>Om nummerering og retting av fakturaer</summary>
+    <div class="page-guide-body">
+      <p>
+        Fakturaen får først et nummer når den utstedes. Et utkast kan endres og slettes fritt, mens
+        en utstedt faktura bare kan rettes med kreditnota, slik bokføringsforskriften § 5-2-7
+        krever.
+      </p>
+    </div>
+  </details>
 
   <p class="status" id="page-status" hidden></p>
 
@@ -49,7 +58,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     plass.
   </p>
 
-  <div class="empty" id="loading">Henter …</div>
+  <div class="loading-box" id="loading">
+    <Loader variant="screen" label="Henter fakturaer …" />
+  </div>
 
   {/* Ett steg under det andre, hvert i hele bredden. Skjemaet sto i en smal
       kolonne ved siden av listen, så hver linje ble fire rader med felt, og en
@@ -95,6 +106,42 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       <p class="card-hint">Rollen din lar deg se fakturaene, men ikke skrive eller utstede.</p>
     </div>
 
+    <div class="card" id="list-card">
+      <div class="section-head list-head">
+        <h2 class="card-title">Utstedte fakturaer og utkast</h2>
+        <div class="list-head-actions" id="new-faktura-wrap" hidden>
+          <button
+            type="button"
+            class="btn btn-primary"
+            id="toggle-new-faktura"
+            aria-expanded="false"
+            aria-controls="form-card"
+          >
+            + Ny faktura
+          </button>
+        </div>
+      </div>
+      <div class="table-scroll">
+        <table class="data">
+          <thead>
+            <tr>
+              <th>Nr.</th>
+              <th>Dato</th>
+              <th>Kjøper</th>
+              <th class="num">Beløp</th>
+              <th>Status</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="faktura-list"></tbody>
+        </table>
+      </div>
+      <div class="empty-box empty-box-compact" id="list-empty" hidden>
+        <Mascot pose="faktura" width={108} />
+        <p>Ingen fakturaer ennå. Skriv din første faktura i skjemaet nedenfor.</p>
+      </div>
+    </div>
+
     {/* Fra 1. januar 2027 er e-faktura (EHF over Peppol) lovpålagt ved salg til
         andre bokføringspliktige, og e-faktura er standard i Myntos. Når
         installasjonen har tilgangspunkt og selskapet ikke har aktivert sending
@@ -105,8 +152,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       <h2 class="card-title">Sett opp e-faktura (EHF) før første faktura</h2>
       <p class="card-hint">
         Fra <span id="efaktura-setup-date"></span> skal fakturaer til andre bedrifter sendes som
-        EHF over Peppol, og e-faktura er standard i Myntos. Når du utsteder en faktura til en
-        bedrift på Peppol, sendes den automatisk som EHF.
+        e-faktura (EHF), og e-faktura er standard i Myntos. Når du utsteder en faktura til en
+        bedrift som kan ta imot e-faktura, sendes den automatisk som EHF.
       </p>
       <p class="card-hint">
         Oppsettet gjelder bare <strong>sending</strong> og endrer ikke hvor selskapet mottar
@@ -138,8 +185,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       </p>
     </div>
 
-    <div class="card form-card" id="form-card">
-      <h2 class="card-title" id="form-title">Ny faktura</h2>
+    <div class="card form-card" id="form-card" hidden>
+      <div class="form-card-head">
+        <h2 class="card-title" id="form-title">Ny faktura</h2>
+        <button type="button" class="btn btn-ghost btn-small" id="close-faktura-form">Skjul</button>
+      </div>
 
       {/* Det første i skjemaet, fordi det fyller ut resten. Det folk har når de
           skal fakturere, er tekst: kundens e-post med fakturaopplysningene, eller
@@ -236,156 +286,153 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
           <fieldset class="group">
             <legend>Levering og betaling</legend>
-            <div class="terms">
-              <div>
-                <div class="field-row">
-                  <label class="field">
-                    <span>Leveringsdato</span>
-                    <input type="date" name="delivery_date" />
-                    <span class="field-hint">§ 5-1-1 nr. 4</span>
-                  </label>
-                  <label class="field">
-                    <span>Forfallsdato</span>
-                    <input type="date" name="due_date" />
-                  </label>
-                </div>
-                <label class="field">
-                  <span>Leveringssted</span>
-                  <input type="text" name="delivery_place" maxlength="255" placeholder="Oslo" />
-                  <span class="field-hint">Stedet ytelsen ble levert. Også § 5-1-1 nr. 4.</span>
-                </label>
-                <label class="field">
-                  <span>Deres referanse</span>
-                  <input type="text" name="buyer_reference" maxlength="128" />
-                  <span class="field-hint">Kreves av offentlige kjøpere.</span>
-                </label>
+            <div class="field-row">
+              <label class="field">
+                <span>Leveringsdato</span>
+                <input type="date" name="delivery_date" />
+                <span class="field-hint">§ 5-1-1 nr. 4</span>
+              </label>
+              <label class="field">
+                <span>Forfallsdato</span>
+                <input type="date" name="due_date" />
+              </label>
+            </div>
+            <label class="field">
+              <span>Leveringssted</span>
+              <input type="text" name="delivery_place" maxlength="255" placeholder="Oslo" />
+              <span class="field-hint">Stedet ytelsen ble levert. Også § 5-1-1 nr. 4.</span>
+            </label>
+            <label class="field">
+              <span>Deres referanse</span>
+              <input type="text" name="buyer_reference" maxlength="128" />
+              <span class="field-hint">Kreves av offentlige kjøpere.</span>
+            </label>
+          </fieldset>
+
+          <fieldset class="group">
+            <legend>KID, valuta og språk</legend>
+            <!--
+              Bare når det er noe å velge mellom. Et selskap med én konto får
+              ingen nedtrekksliste med ett valg i: det ville lest som et
+              spørsmål man forventes å ha en mening om. Har selskapet flere,
+              er dette spørsmålet som gjør flere kontoer til noe annet enn en
+              liste: driftskontoen eller skattetrekkskontoen.
+            -->
+            <label class="field" id="konto-box" hidden>
+              <span>Betales til</span>
+              <select name="bank_account_id"></select>
+              <span class="field-hint">
+                Kontoen kunden får beskjed om å betale til. Endres under
+                Organisasjon → Selskapet.
+              </span>
+            </label>
+
+            <!--
+              The KID carries the invoice number, and a draft has none, so
+              what stands here before issue is a preview, and the field is
+              read-only until someone says otherwise. See
+              backend/src/myntos/domain/faktura/kid.py.
+            -->
+            <label class="check">
+              <input type="checkbox" name="payment_reference_auto" checked />
+              <span>Bruk KID på fakturaen</span>
+            </label>
+            <div class="field kid" id="kid-box">
+              <span>KID</span>
+              <div class="kid-row">
+                <input
+                  type="text"
+                  name="payment_reference"
+                  inputmode="numeric"
+                  maxlength="32"
+                  readonly
+                />
+                <button type="button" class="btn-link" id="kid-edit">Endre selv</button>
               </div>
-
-              <div>
-                <!--
-                  Bare når det er noe å velge mellom. Et selskap med én konto får
-                  ingen nedtrekksliste med ett valg i: det ville lest som et
-                  spørsmål man forventes å ha en mening om. Har selskapet flere,
-                  er dette spørsmålet som gjør flere kontoer til noe annet enn en
-                  liste: driftskontoen eller skattetrekkskontoen.
-                -->
-                <label class="field" id="konto-box" hidden>
-                  <span>Betales til</span>
-                  <select name="bank_account_id"></select>
-                  <span class="field-hint">
-                    Kontoen kunden får beskjed om å betale til. Endres under
-                    Organisasjon → Selskapet.
-                  </span>
-                </label>
-
-                <!--
-                  The KID carries the invoice number, and a draft has none, so
-                  what stands here before issue is a preview, and the field is
-                  read-only until someone says otherwise. See
-                  backend/src/myntos/domain/faktura/kid.py.
-                -->
-                <label class="check">
-                  <input type="checkbox" name="payment_reference_auto" checked />
-                  <span>Bruk KID på fakturaen</span>
-                </label>
-                <div class="field kid" id="kid-box">
-                  <span>KID</span>
+              <span class="field-hint" id="kid-hint"></span>
+            </div>
+            <label class="check">
+              <input type="checkbox" name="reverse_charge" />
+              <span>Omvendt avgiftsplikt (kjøper beregner mva)</span>
+            </label>
+            <label class="field">
+              <span>Valuta</span>
+              <select name="currency_code">
+                <option value="NOK">NOK (norske kroner)</option>
+                <option value="EUR">EUR (euro)</option>
+                <option value="USD">USD (amerikanske dollar)</option>
+                <option value="GBP">GBP (britiske pund)</option>
+                <option value="SEK">SEK (svenske kroner)</option>
+                <option value="DKK">DKK (danske kroner)</option>
+                <option value="CHF">CHF (sveitsiske franc)</option>
+                <option value="CAD">CAD (kanadiske dollar)</option>
+                <option value="AUD">AUD (australske dollar)</option>
+                <option value="JPY">JPY (japanske yen)</option>
+                <option value="PLN">PLN (polske zloty)</option>
+                <option value="ISK">ISK (islandske kroner)</option>
+              </select>
+            </label>
+            {/* Vises bare for utenlandsk valuta slik at NOK-fakturaer holdes enkle. */}
+            <div id="fx-rate-box" hidden>
+              <div class="field-row">
+                <label class="field">
+                  <span>Valutakurs (NOK per 1 <span id="fx-currency-unit">EUR</span>)</span>
                   <div class="kid-row">
                     <input
                       type="text"
-                      name="payment_reference"
-                      inputmode="numeric"
-                      maxlength="32"
-                      readonly
-                    />
-                    <button type="button" class="btn-link" id="kid-edit">Endre selv</button>
-                  </div>
-                  <span class="field-hint" id="kid-hint"></span>
-                </div>
-                <label class="check">
-                  <input type="checkbox" name="reverse_charge" />
-                  <span>Omvendt avgiftsplikt (kjøper beregner mva)</span>
-                </label>
-                <label class="field">
-                  <span>Valuta</span>
-                  <select name="currency_code">
-                    <option value="NOK">NOK (norske kroner)</option>
-                    <option value="EUR">EUR (euro)</option>
-                    <option value="USD">USD (amerikanske dollar)</option>
-                    <option value="GBP">GBP (britiske pund)</option>
-                    <option value="SEK">SEK (svenske kroner)</option>
-                    <option value="DKK">DKK (danske kroner)</option>
-                    <option value="CHF">CHF (sveitsiske franc)</option>
-                    <option value="CAD">CAD (kanadiske dollar)</option>
-                    <option value="AUD">AUD (australske dollar)</option>
-                    <option value="JPY">JPY (japanske yen)</option>
-                    <option value="PLN">PLN (polske zloty)</option>
-                    <option value="ISK">ISK (islandske kroner)</option>
-                  </select>
-                </label>
-                {/* Vises bare for utenlandsk valuta slik at NOK-fakturaer holdes enkle. */}
-                <div id="fx-rate-box" hidden>
-                  <div class="field-row">
-                    <label class="field">
-                      <span>Valutakurs (NOK per 1 <span id="fx-currency-unit">EUR</span>)</span>
-                      <div class="kid-row">
-                        <input
-                          type="text"
-                          name="exchange_rate"
-                          inputmode="decimal"
-                          autocomplete="off"
-                          placeholder="Hentes automatisk"
-                        />
-                        <button type="button" class="btn-link" id="fx-fetch-rate">
-                          Hent kurs fra Norges Bank
-                        </button>
-                      </div>
-                    </label>
-                    <label class="field">
-                      <span>Kursdato</span>
-                      <input type="date" name="exchange_rate_date" />
-                    </label>
-                  </div>
-                  <span class="field-hint" id="fx-rate-hint">
-                    La feltet stå tomt for å hente Norges Banks midkurs automatisk ved utstedelse,
-                    eller hent kurs nå for forhåndsvisning av mva i NOK (§ 5-1-1 nr. 6).
-                  </span>
-                </div>
-                <label class="field">
-                  <span>Språk på faktura-PDF</span>
-                  <select name="language">
-                    <option value="nb">Norsk (bokmål)</option>
-                    <option value="en">Engelsk (English)</option>
-                  </select>
-                  <span class="field-hint">
-                    Norske lovkrav (org.nr., MVA, Foretaksregisteret) beholdes på engelsk PDF.
-                  </span>
-                </label>
-                <div class="field-row">
-                  <label class="field">
-                    <span>Fakturarabatt</span>
-                    <select name="document_discount_mode">
-                      <option value="none">Ingen</option>
-                      <option value="percent">Prosent (%)</option>
-                      <option value="amount">Beløp eks. mva (kr)</option>
-                    </select>
-                  </label>
-                  <label class="field" id="doc-discount-value-wrap" hidden>
-                    <span id="doc-discount-value-label">Rabatt</span>
-                    <input
-                      type="text"
-                      name="document_discount_value"
+                      name="exchange_rate"
                       inputmode="decimal"
-                      placeholder="0"
+                      autocomplete="off"
+                      placeholder="Hentes automatisk"
                     />
-                  </label>
-                </div>
+                    <button type="button" class="btn-link" id="fx-fetch-rate">
+                      Hent kurs fra Norges Bank
+                    </button>
+                  </div>
+                </label>
                 <label class="field">
-                  <span>Fritekst på fakturaen</span>
-                  <input type="text" name="note" maxlength="1000" />
+                  <span>Kursdato</span>
+                  <input type="date" name="exchange_rate_date" />
                 </label>
               </div>
+              <span class="field-hint" id="fx-rate-hint">
+                La feltet stå tomt for å hente Norges Banks midkurs automatisk ved utstedelse,
+                eller hent kurs nå for forhåndsvisning av mva i NOK (§ 5-1-1 nr. 6).
+              </span>
             </div>
+            <label class="field">
+              <span>Språk på faktura-PDF</span>
+              <select name="language">
+                <option value="nb">Norsk (bokmål)</option>
+                <option value="en">Engelsk (English)</option>
+              </select>
+              <span class="field-hint">
+                Norske lovkrav (org.nr., MVA, Foretaksregisteret) beholdes på engelsk PDF.
+              </span>
+            </label>
+            <div class="field-row">
+              <label class="field">
+                <span>Fakturarabatt</span>
+                <select name="document_discount_mode">
+                  <option value="none">Ingen</option>
+                  <option value="percent">Prosent (%)</option>
+                  <option value="amount">Beløp eks. mva (kr)</option>
+                </select>
+              </label>
+              <label class="field" id="doc-discount-value-wrap" hidden>
+                <span id="doc-discount-value-label">Rabatt</span>
+                <input
+                  type="text"
+                  name="document_discount_value"
+                  inputmode="decimal"
+                  placeholder="0"
+                />
+              </label>
+            </div>
+            <label class="field">
+              <span>Fritekst på fakturaen</span>
+              <input type="text" name="note" maxlength="1000" />
+            </label>
           </fieldset>
         </div>
 
@@ -923,28 +970,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       </div>
     </div>
 
-    <div class="card">
-      <h2 class="card-title">Fakturaer</h2>
-      <div class="table-scroll">
-        <table class="data">
-          <thead>
-            <tr>
-              <th>Nr.</th>
-              <th>Dato</th>
-              <th>Kjøper</th>
-              <th class="num">Beløp</th>
-              <th>Status</th>
-              <th></th>
-            </tr>
-          </thead>
-          <tbody id="faktura-list"></tbody>
-        </table>
-      </div>
-      <p class="empty" id="list-empty" hidden>
-        Ingen fakturaer ennå. Den første skrives i skjemaet.
-      </p>
-    </div>
-
     <div class="card note-card">
       <h2 class="card-title">Om e-faktura</h2>
       <p class="card-hint" id="efaktura-note"></p>
@@ -960,7 +985,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             <p class="card-hint">
               Opprett maler for faste fakturaer (månedlig, kvartalsvis, halvårlig eller årlig).
               Generering lager alltid vanlige fakturautkast som du ser over før utstedelse og
-              sending over Peppol.
+              sending.
             </p>
           </div>
           <div class="form-actions" id="recurring-top-actions" hidden>
@@ -987,9 +1012,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             <tbody id="recurring-body"></tbody>
           </table>
         </div>
-        <p class="empty" id="recurring-empty" hidden>
-          Ingen faste fakturaer ennå. Opprett din første mal nedenfor.
-        </p>
+        <div class="empty-box empty-box-compact" id="recurring-empty" hidden>
+          <Mascot pose="faktura" width={100} />
+          <p>Ingen faste fakturaer ennå. Opprett din første mal nedenfor.</p>
+        </div>
       </div>
 
       <div class="card" id="recurring-form-card" hidden>
@@ -1210,8 +1236,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     gap: 0.4rem;
   }
   .faktura-tab:hover {
-    color: var(--ink);
-    background: var(--surface-alt);
+    color: var(--fg-strong);
+    background: var(--surface-2);
   }
   .faktura-tab[aria-selected='true'] {
     color: var(--accent-fg);
@@ -1224,11 +1250,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     font-weight: 700;
     padding: 0.05rem 0.4rem;
     border-radius: 999px;
-    background: var(--warn-bg);
-    color: var(--warn-ink);
+    background: var(--gold-soft);
+    color: var(--gold);
   }
   .product-picker {
-    max-width: 18rem;
+    width: auto;
+    max-width: min(100%, 18rem);
     font-size: 0.9rem;
     padding: 0.35rem 0.6rem;
   }
@@ -1239,6 +1266,30 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     justify-content: space-between;
     gap: 1rem;
     margin-bottom: 0.75rem;
+  }
+  .list-head {
+    align-items: center;
+    margin-bottom: 1rem;
+  }
+  .list-head .card-title {
+    margin: 0;
+  }
+  .list-head-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .form-card-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    margin-bottom: 0.9rem;
+  }
+  .form-card-head .card-title {
+    margin: 0;
   }
   .credit-mode-group {
     display: flex;
@@ -1254,7 +1305,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     padding: 1rem;
     border: 1px dashed var(--border-strong);
     border-radius: var(--radius-small);
-    background: var(--surface);
+    /* Faktura-PDF-en har hvitt papir, så forhåndsvisningen viser logoen mot hvitt også i mørk modus. */
+    background: #ffffff;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -1274,6 +1326,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     width: 100%;
     min-width: 4.5rem;
   }
+  #credit-lines-table :global(input[name='description']),
+  #recurring-lines-table :global(input[name='description']) {
+    min-width: 14rem;
+  }
+  #recurring-lines-table :global(select[name='tax_code']) {
+    min-width: 9rem;
+  }
   #recurring-table :global(.rec-actions) {
     display: flex;
     flex-wrap: wrap;
@@ -1283,27 +1342,26 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   #recurring-table :global(.rec-inactive) {
     opacity: 0.65;
   }
-  /* The buyer and the terms side by side once there is room, and the terms in
-     two columns of their own, delivery and payment. The terms are twice as long
-     as the buyer, so two equal halves left a hole under the buyer and pushed the
-     lines, the part that changes on every invoice, a screen down. */
+  /* Kjøper, levering/betaling og KID/valuta/språk i tre jevne kolonner med lik
+     overskriftlinje så første felt i hver kolonne starter på samme nivå. */
   #faktura-form {
     container: skjema / inline-size;
   }
   .form-top {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: 0 2.5rem;
+    gap: 0.75rem 2.25rem;
+    align-items: start;
   }
-  @container skjema (width >= 52rem) {
+  @container skjema (width >= 38rem) {
     .form-top {
-      grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+      grid-template-columns: repeat(2, minmax(0, 1fr));
     }
   }
-  .terms {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
-    gap: 0 2.5rem;
+  @container skjema (width >= 56rem) {
+    .form-top {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
   }
   .field-row.postal {
     grid-template-columns: minmax(0, 6.5rem) minmax(0, 1fr);
@@ -1325,6 +1383,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     font-weight: 700;
     font-size: 0.9rem;
     padding: 0 0.4rem 0 0;
+    margin-bottom: 0.65rem;
+  }
+  .form-top .group > legend + .check,
+  .form-top .group > #konto-box[hidden] + .check {
+    margin-top: 0.25rem;
   }
   .lines-group > .card-hint {
     margin-bottom: 0.8rem;
@@ -1344,17 +1407,19 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
   .buyer-note[data-tone='warn'] {
     color: var(--fg-strong);
-    border-left: 3px solid #d68910;
+    border-left: 3px solid var(--gold);
     padding-left: 0.6rem;
   }
   .kid-row {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 0.6rem;
+    gap: 0.45rem 0.6rem;
   }
   .kid-row input {
-    flex: 1;
+    flex: 1 1 8rem;
     min-width: 0;
+    width: auto;
   }
   .kid-row input[readonly] {
     background: var(--surface-2);
@@ -1726,24 +1791,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     margin: 0 0 1.1rem;
     font-size: 0.92rem;
   }
-  #review-summary :global(dt),
-  #payment-summary :global(dt),
-  #reminder-summary :global(dt),
-  #reminder-preview-summary :global(dt),
-  #writeoff-summary :global(dt) {
+  .summary :global(dt) {
     color: var(--muted);
   }
-  #review-summary :global(dd),
-  #payment-summary :global(dd),
-  #reminder-summary :global(dd),
-  #reminder-preview-summary :global(dd),
-  #writeoff-summary :global(dd) {
+  .summary :global(dd) {
     margin: 0;
   }
-  #payment-summary :global(dd.grand),
-  #reminder-summary :global(dd.grand),
-  #reminder-preview-summary :global(dd.grand),
-  #writeoff-summary :global(dd.grand) {
+  .summary :global(dd.grand) {
     font-weight: 700;
   }
   .payments {
@@ -1751,8 +1805,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     margin: 0 0 1.1rem;
     padding: 0;
   }
-  #payment-list :global(li),
-  #reminder-list :global(li) {
+  .payments :global(li) {
     display: flex;
     flex-wrap: wrap;
     gap: 0.25rem 0.8rem;
@@ -1762,21 +1815,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     margin-bottom: 0.5rem;
     font-size: 0.9rem;
   }
-  #payment-list :global(.amount),
-  #reminder-list :global(.amount) {
+  .payments :global(.amount) {
     font-weight: 600;
     font-variant-numeric: tabular-nums;
   }
   #faktura-list :global(td[data-tone='warn']) {
-    color: #c0392b;
+    color: var(--danger);
     font-weight: 600;
   }
-  #review-summary :global(dd[data-tone='warn']),
-  #payment-summary :global(dd[data-tone='warn']),
-  #reminder-summary :global(dd[data-tone='warn']),
-  #reminder-preview-summary :global(dd[data-tone='warn']),
-  #writeoff-summary :global(dd[data-tone='warn']) {
-    color: #c0392b;
+  .summary :global(dd[data-tone='warn']) {
+    color: var(--danger);
     font-weight: 600;
   }
   .reminder-check {
@@ -1788,7 +1836,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     margin: 0.9rem 0 1rem;
   }
   #reminder-warnings :global(li) {
-    border-left: 3px solid #d68910;
+    border-left: 3px solid var(--gold);
     padding: 0.4rem 0 0.4rem 0.7rem;
     margin-bottom: 0.5rem;
     font-size: 0.88rem;
@@ -1824,10 +1872,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     font-size: 0.9rem;
   }
   #violations :global(li[data-severity='blokkerende']) {
-    border-left-color: #c0392b;
+    border-left-color: var(--danger);
   }
   #violations :global(li[data-severity='advarsel']) {
-    border-left-color: #d68910;
+    border-left-color: var(--gold);
   }
   #violations :global(.rule) {
     display: block;
@@ -1905,6 +1953,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type Faktura,
     type FakturaCatalogue,
     type InvoiceLanguage,
+    type KiLevel,
     type LinePayload,
     type Party,
     type PaymentState,
@@ -1931,6 +1980,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   import { el, setStatus, show } from '../lib/dom';
   import { isoDate, kontonummer, kroner, todayIso } from '../lib/format';
   import { mountKiInputs } from '../lib/kiinput';
+  import { consumeKiHandoff } from '../lib/kirouter';
   import {
     FILLABLE_FIELDS,
     describeFill,
@@ -1998,6 +2048,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   let mayRegister = false;
   /** True once the user chose to write a private-consumer (B2C) invoice without EHF setup. */
   let consumerOnly = false;
+  /** Whether the invoice creation/edit card is expanded below the invoice list. */
+  let composerOpen = false;
   /** The draft being edited, or null when the form is writing a new one. */
   let editing: Faktura | null = null;
   /**
@@ -2961,7 +3013,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     updateBuyerContext();
   }
 
-  async function requestProposal(): Promise<void> {
+  async function requestProposal(explicitLevel?: KiLevel): Promise<void> {
     const text = el<HTMLTextAreaElement>('#fill-text').value.trim();
     const status = el('#fill-status');
     const button = el<HTMLButtonElement>('#fill-draft');
@@ -2970,7 +3022,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       return;
     }
     button.disabled = true;
-    const level = ki.level('faktura-fyll');
+    const level = explicitLevel ?? ki.level('faktura-fyll');
     setStatus(status, 'Fyller ut fakturaen …', 'ok');
     try {
       const proposal = await draftFaktura(company.id, text, level);
@@ -3076,9 +3128,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     if (document_.lines.length === 0) addLine();
     show(el('#vat-note'), mayWrite && !invoiceVatActive());
     updateBuyerContext();
+    composerOpen = true;
     showStep('form');
     setStatus(formStatus, '');
-    form.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    el('#form-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
   function renderSetupCard(): void {
@@ -3108,23 +3161,34 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   function updateEfakturaNote(): void {
     el('#efaktura-note').textContent =
       `Fra ${isoDate(catalogue.e_invoice_mandatory_from)} skal salg til andre bokføringspliktige ` +
-      'faktureres elektronisk (EHF/Peppol). Myntos lager EHF-filen for hver utstedte faktura. ' +
+      'faktureres elektronisk (EHF). Myntos lager EHF-filen for hver utstedte faktura. ' +
       efakturaNote(peppol);
   }
 
+  function syncComposerToggle(): void {
+    const toggle = el<HTMLButtonElement>('#toggle-new-faktura');
+    const formVisible = !el('#form-card').hidden || !el('#efaktura-setup-card').hidden;
+    toggle.setAttribute('aria-expanded', String(formVisible));
+    toggle.textContent = formVisible ? 'Skjul skjema' : '+ Ny faktura';
+    toggle.classList.toggle('btn-primary', !formVisible);
+    toggle.classList.toggle('btn-ghost', formVisible);
+  }
+
   /**
-   * Which step the left column is showing.
+   * Which step the composer section is showing.
    *
    * Four cards, one at a time: the EHF setup gate (until sending is active, or
    * the user explicitly writes a private-consumer invoice), the form, the
    * review, and what came out.
    */
   function showStep(step: 'form' | 'review' | 'done'): void {
-    const gate = step === 'form' && mayWrite && needsSetupGate(peppol) && !consumerOnly && editing === null;
+    const wantForm = step === 'form' && mayWrite && composerOpen;
+    const gate = wantForm && needsSetupGate(peppol) && !consumerOnly && editing === null;
     show(el('#efaktura-setup-card'), gate);
-    show(el('#form-card'), step === 'form' && mayWrite && !gate);
+    show(el('#form-card'), wantForm && !gate);
     show(el('#review-card'), step === 'review');
     show(el('#done-card'), step === 'done');
+    syncComposerToggle();
   }
 
   function setField(name: string, text: string): void {
@@ -3443,13 +3507,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   /** The second half of the note at the bottom, by how far the company has come. */
   function efakturaNote(state: PeppolStanding | null): string {
     if (state === null || !state.available) {
-      return 'Denne installasjonen av Myntos har ikke et tilgangspunkt for Peppol, så filen sendes for hånd.';
+      return 'Sending av e-faktura er ikke satt opp i denne installasjonen av Myntos, så filen sendes for hånd.';
     }
     if (state.can_send) {
       return (
-        'Fakturaer til kunder på Peppol sendes som EHF når de utstedes, rett inn i kundens ' +
-        'regnskapssystem, adressert til kundens organisasjonsnummer. Kunder som ikke kan ta ' +
-        'imot EHF, får PDF-en fra deg.'
+        'Fakturaer til bedrifter som kan ta imot e-faktura, sendes som EHF når de utstedes, rett ' +
+        'inn i kundens regnskapssystem, adressert til kundens organisasjonsnummer. Kunder som ikke ' +
+        'kan ta imot EHF, får PDF-en fra deg.'
       );
     }
     return (
@@ -3466,12 +3530,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     if (sending) return 'PDF-en og EHF-filen er lagret sammen med bilaget.';
     if (how === 'ehf') {
       return (
-        'EHF-filen er laget, men ikke sendt. Send den over Peppol med «Send som EHF» ' +
+        'EHF-filen er laget, men ikke sendt. Send den med «Send som EHF» ' +
         'når du er klar.'
       );
     }
     if (how === 'not-on-peppol') {
-      return 'Kunden kan ikke ta imot EHF over Peppol, så last ned PDF-en og send den selv.';
+      return 'Kunden kan ikke ta imot e-faktura (EHF), så last ned PDF-en og send den selv.';
     }
     if (peppol?.can_send) {
       return 'EHF-filen er laget, men kunden har ikke organisasjonsnummer, så send PDF-en selv.';
@@ -3724,8 +3788,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     if (!window.confirm(`Slette utkastet til ${item.buyer_name || 'kjøperen'}?`)) return;
     try {
       await deleteFaktura(company.id, item.id);
-      if (editing?.id === item.id) resetForm();
+      const wasEditing = editing?.id === item.id;
       await refresh();
+      if (wasEditing) {
+        composerOpen = documents.length === 0;
+        resetForm();
+      } else if (documents.length === 0 && mayWrite && !composerOpen) {
+        composerOpen = true;
+        showStep('form');
+      }
     } catch (error: unknown) {
       setStatus(pageStatus, error instanceof ApiError ? error.message : 'Sletting feilet.');
     }
@@ -5087,6 +5158,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   async function refreshLogo(): Promise<void> {
     show(logoForm, mayWrite);
+    if (!company.has_logo) {
+      setLogoPreviewBlob(null);
+      return;
+    }
     const blob = await fetchFakturaLogo(company.id);
     setLogoPreviewBlob(blob);
   }
@@ -5105,7 +5180,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     }
     logoUploadBtn.disabled = true;
     void uploadFakturaLogo(company.id, file)
-      .then(async () => {
+      .then(async (status) => {
+        company.has_logo = status.has_logo ?? true;
         logoFileInput.value = '';
         await refreshLogo();
         setStatus(logoStatus, 'Firmalogoen er lastet opp og legges på nye faktura-PDF-er.', 'ok');
@@ -5127,6 +5203,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     setStatus(logoStatus, '');
     void deleteFakturaLogo(company.id)
       .then(() => {
+        company.has_logo = false;
         setLogoPreviewBlob(null);
         setStatus(logoStatus, 'Firmalogoen er fjernet.', 'ok');
       })
@@ -5519,7 +5596,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const confirmed = window.confirm(
       `Sende ${item.document_type === 'kreditnota' ? 'kreditnota' : 'faktura'} ` +
         `${item.document_number} som EHF til ${item.buyer_name} (${item.buyer_orgnr})?\n\n` +
-        'Den går over Peppol til kundens regnskapssystem og kan ikke kalles tilbake.',
+        'Den går rett inn i kundens regnskapssystem og kan ikke kalles tilbake.',
     );
     if (!confirmed) return null;
     return transmit(item, status);
@@ -5537,7 +5614,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     status: HTMLElement,
     lead = '',
   ): Promise<EhfSending | null> {
-    setStatus(status, `${lead}Sender EHF-en over Peppol …`, 'ok');
+    setStatus(status, `${lead}Sender e-faktura (EHF) …`, 'ok');
     let sent: EhfSending | null = null;
     try {
       sent = await sendFaktura(company.id, item.id);
@@ -5627,9 +5704,30 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   });
 
   el('#back-to-form').addEventListener('click', () => {
+    composerOpen = true;
     showStep('form');
     setStatus(formStatus, 'Utkastet er lagret. Endre det du vil, og se over på nytt.', 'ok');
-    form.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    el('#form-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+
+  el('#toggle-new-faktura').addEventListener('click', () => {
+    const formVisible = !el('#form-card').hidden || !el('#efaktura-setup-card').hidden;
+    if (formVisible) {
+      composerOpen = false;
+      showStep('form');
+      return;
+    }
+    composerOpen = true;
+    resetForm();
+    const target = !el('#efaktura-setup-card').hidden
+      ? el('#efaktura-setup-card')
+      : el('#form-card');
+    target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+
+  el('#close-faktura-form').addEventListener('click', () => {
+    composerOpen = false;
+    showStep('form');
   });
 
   // No confirm(): the review *is* the confirmation, and it says more than a
@@ -5647,8 +5745,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         await refresh();
         // Cleared, then the preview refreshed, then the result shown, in that
         // order. The issue moved the series on, so the preview has to be asked
-        // again; and resetForm() puts the form step on screen, which is what
-        // renderDone() has to come after.
+        // again; and resetForm() resets state while renderDone() shows the result.
+        composerOpen = false;
         resetForm();
         await refreshKidPreview();
         renderDone(issued, how, send);
@@ -5714,7 +5812,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       resetForm();
       setStatus(
         pageStatus,
-        'E-faktura (EHF) er aktivert. Fakturaer til bedrifter på Peppol sendes nå automatisk som EHF når du utsteder.',
+        'E-faktura (EHF) er aktivert. Fakturaer til bedrifter som kan ta imot e-faktura, sendes nå automatisk som EHF når du utsteder.',
         'ok',
       );
     });
@@ -5746,8 +5844,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   });
 
   el('#done-new').addEventListener('click', () => {
+    composerOpen = true;
     resetForm();
-    form.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    el('#form-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
 
   el('#add-line').addEventListener('click', () => addLine());
@@ -5861,7 +5960,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       show(el('#ki-card'), kiOffered);
       show(el('#fill-card'), kiOffered);
       // Hvilke nivåer selskapet har nå. Ikke ventet på: boksene virker på
-      // «Gratis» til svaret kommer, og nivåvalget vises når det er kommet.
+      // «Lite» til svaret kommer, og nivåvalget vises når det er kommet.
       if (kiOffered) void ki.refresh();
 
       // The list first, so "copy the previous invoice" knows whether there is
@@ -5871,6 +5970,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       populateRecurringParties();
       await Promise.all([refresh(), refreshRecurring(), refreshLogo()]);
       void refreshPending();
+      const params = new URLSearchParams(window.location.search);
+      const handoff = consumeKiHandoff('faktura_fyll', company.id);
+      const wantsHandoff = handoff !== null && mayWrite;
+      const wantsNew = wantsHandoff || params.get('ny') === '1' || window.location.hash === '#ny';
+      composerOpen = mayWrite && (wantsNew || documents.length === 0);
+      show(el('#new-faktura-wrap'), mayWrite);
       if (mayWrite) {
         await refreshKidPreview();
         resetForm();
@@ -5880,6 +5985,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       }
       el('#loading').hidden = true;
       el('#content').hidden = false;
+      if (wantsHandoff && handoff !== null) {
+        const fillText = el<HTMLTextAreaElement>('#fill-text');
+        const limit = fillText.maxLength > 0 ? fillText.maxLength : 2000;
+        fillText.value = handoff.text.slice(0, limit);
+        el('#form-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+        if (kiOffered) void requestProposal(handoff.level);
+      } else if (wantsNew && composerOpen) {
+        const target = !el('#efaktura-setup-card').hidden
+          ? el('#efaktura-setup-card')
+          : el('#form-card');
+        target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
     } catch (error: unknown) {
       el('#loading').hidden = true;
       setStatus(

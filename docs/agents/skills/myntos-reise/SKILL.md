@@ -1,6 +1,6 @@
 ---
 name: myntos-reise
-description: Draft, review, approve, book, pay out, reverse, and export PDFs for Norwegian travel claims (reiseregning), employee receipt outlays (utlegg), and ENK kjørebok with 2026 statutory rates in Myntos. Use when the person wants to claim mileage, per-diem (diett), overnight allowance (nattillegg), employee expenses, or log private car driving for an ENK under the 6 000 km limit.
+description: Draft, review, approve, book, pay out, reverse, and export PDFs for Norwegian travel claims (reiseregning), foreign per-diem (utenlandsdietter), foreign-currency employee outlays (valutautlegg), AutoPASS toll CSV imports, and ENK kjørebok with 2026 statutory rates in Myntos. Use when the person wants to claim mileage, domestic or foreign per-diem (diett/utenlandsdiett), overnight allowance (nattillegg), NOK or FX employee expenses, import AutoPASS/bompenger CSV, or log private car driving for an ENK under the 6 000 km limit.
 ---
 
 # Reise, utlegg og kjørebok: travel claims, expenses, and ENK mileage log
@@ -13,13 +13,16 @@ Handles three Norwegian bookkeeping workflows in the dedicated `REISE` journal w
 
 Three rules of Norwegian law you must not get wrong here:
 
-- **2026 statutory rates and tax split.** Skatteetaten tax-free mileage is `"3.50"` kr/km; Statens reiseregulativ is `"5.30"` kr/km (the `"1.80"` kr/km excess is taxable and AGA-liable in the a-melding). Supplements (`+1.00` kr/km per passenger, trailer, forest/construction road) are always tax-free. Diett 2026: day 6 to 12h `"200.00"` (Statens `"397.00"`), day >12h `"400.00"` (Statens `"736.00"`), overnight hotel `"693.00"` (Statens `"1012.00"`), hybel without cooking / pensjonat `"400.00"`, hybel with cooking / private `"107.00"`, long-haul `"400.00"`, unsubstantiated overnight (`nattillegg`) `"452.00"`. Meal deductions: breakfast `-20 %`, lunch `-30 %`, dinner `-50 %`. Always send amounts and distances as **decimal strings** (`"125.50"`), never floats.
+- **2026 statutory rates and tax split.** Skatteetaten tax-free mileage is `"3.50"` kr/km; Statens reiseregulativ is `"5.30"` kr/km (the `"1.80"` kr/km excess is taxable and AGA-liable in the a-melding). Supplements (`+1.00` kr/km per passenger, trailer, forest/construction road) are always tax-free. Domestic diett 2026: day 6 to 12h `"200.00"` (Statens `"397.00"`), day >12h `"400.00"` (Statens `"736.00"`), overnight hotel `"693.00"` (Statens `"1012.00"`), hybel without cooking / pensjonat `"400.00"`, hybel with cooking / private `"107.00"`, long-haul `"400.00"`, unsubstantiated overnight (`nattillegg`) `"452.00"`. Foreign per diem (**Statens utenlandsdietter**) uses destination-specific NOK daily rates for 60+ cities/countries (plus fallback `UTLAND_STANDARD`), where overnight hotel is tax-free up to the destination's daily rate and day trips apply the domestic tax-free cap (`200`/`400` kr) with any Statens excess flagged as taxable. Meal deductions: breakfast `-20 %`, lunch `-30 %`, dinner `-50 %`. Foreign-currency `utlegg` converts into NOK using Norges Bank's official midkurs on `occurred_on` (or an explicit `exchange_rate`) and **must always use `tax_code: "0"`** (foreign VAT is never deductible in Norwegian mva-melding). Always send amounts, exchange rates, and distances as **decimal strings** (`"125.50"`), never floats.
 - **ENK restrictions.** Sole proprietors (`ENK`) **cannot** claim flat-rate `diett` or `nattillegg` (skatteloven § 6-1); documented hotel/meal receipts on business trips are booked as `utlegg` on `7140` or `7160`. ENK `kjorebok` must use `skatteetaten_trekkfri` and stops if cumulative booked km for a vehicle would reach `>= 6 000 km`.
 - **Posted vouchers are permanent.** Drafts (`utkast`) can be edited or deleted; approved unposted claims (`godkjent`) can be deleted; booked or paid claims (`bokfort`, `utbetalt`) can never be edited or deleted, only reversed with a written reason of at least 10 characters (bokføringsforskriften § 5-12).
 
 ## When the person says
 
 - «lag en reiseregning for turen til Bergen, 240 km og to hotellnetter med frokost»
+- «lag reiseregning for tjenestereise til London (2 hotellnetter) og taxiutlegg på 45 GBP»
+- «hva er statens utenlandsdiett for Stockholm, Berlin eller New York i 2026?»
+- «importer denne AutoPASS-CSV-en fra Fremtind / Flyt inn på reiseutkast #4»
 - «registrer utlegg på 1 250 kr for flybillett (12 % mva) og 380 kr for parkering»
 - «før kjørebok for ENK: 85 km fra Oslo til Drammen for kundemøte»
 - «hvor mange kilometer har jeg igjen opp til 6 000 km i år?»
@@ -32,7 +35,7 @@ Three rules of Norwegian law you must not get wrong here:
 You have an access token and the `company_id` ([myntos-connect](https://myntos.no/llms/skills/myntos-connect.md)). Never repeat a key back to the person.
 
 - Reading rates, kjørebok status, claims, and downloading PDFs need `read`.
-- Creating, editing, deleting, and approving drafts (`POST/PATCH/DELETE .../reise`, `POST .../godkjenn`) need `write`.
+- Creating, editing, and deleting drafts (`POST/PATCH/DELETE .../reise`) need `write`. Approving travel claims (`godkjenn`) is human-only in the browser (never callable by API keys).
 - Booking (`bokfor`), recording payout (`utbetal`), reversing (`reverser`), and attaching receipts (`vedlegg`) change immutable ledger/bilag records and need `post`.
 - Every write may answer **202** `approval_pending` when the person approves that scope one by one ([myntos-godkjenning](https://myntos.no/llms/skills/myntos-godkjenning.md)). Send a one-sentence `Myntos-Note` header on every write.
 
@@ -40,7 +43,8 @@ You have an access token and the `company_id` ([myntos-connect](https://myntos.n
 
 ### 1. Check statutory rates and ENK mileage headroom
 
-- `GET /api/v1/companies/{company_id}/reise/satser`: returns year-versioned Norwegian statutory rates (pass `?aar=2026`), `is_enk`, mileage rates, supplements, all 6 diett rates, `nattillegg_ulegitimert`, and meal deduction percentages.
+- `GET /api/v1/companies/{company_id}/reise/satser`: returns year-versioned Norwegian statutory rates (pass `?aar=2026`), `is_enk`, mileage rates, supplements, all 6 domestic diett rates, `nattillegg_ulegitimert`, and meal deduction percentages.
+- `GET /api/v1/companies/{company_id}/reise/utenlandsdietter`: returns the 2026 Norwegian **Statens utenlandsdietter** table covering 60+ major international destinations (e.g. `SE_STOCKHOLM`, `DK_KOBENHAVN`, `GB_LONDON`, `DE_BERLIN`, `US_NEW_YORK`, `CH_ZURICH`, plus fallback `UTLAND_STANDARD`) with daily NOK rate, tax-free hotel limit, and day-trip tax-free vs. taxable excess splits. Optional query filters: `?aar=2026`, `?sok=london`.
 - `GET /api/v1/companies/{company_id}/reise/kjorebok/status`: returns ENK year-to-date booked and draft km per vehicle (`vehicle_reg`) against the `6 000 km` cap (`remaining_km`, `percent_used`, `approaching_cap`, `cap_reached`). Pass `?aar=2026`.
 - `GET /api/v1/companies/{company_id}/reise`: lists claims newest first. Optional filters: `?type=reiseregning|utlegg|kjorebok`, `?status=utkast|godkjent|bokfort|utbetalt|reversert`, `?aar=2026`.
 
@@ -58,19 +62,20 @@ Body fields:
 - `rate_scheme`: `"skatteetaten_trekkfri"` (default) or `"statens_sats"` (refused on ENK `kjorebok`).
 - `items`: non-empty list of lines. Each line has `item_kind` (`"kjoring"`, `"diett"`, `"nattillegg"`, `"utlegg"`) and `occurred_on` (`"YYYY-MM-DD"`):
   - `kjoring`: `km` (decimal string, e.g. `"85.0"`), optional `from_place`, `to_place` (both required on `kjorebok`), `vehicle_reg`, `passengers` (`0`..`20`), `trailer` (`bool`), `off_road` (`bool`), `description`. Always VAT-free.
-  - `diett` (not allowed on ENK): `diett_type` (`"dag_6_12"`, `"dag_over_12"`, `"over_hotell"`, `"over_hybel_uten_kok"`, `"over_hybel_med_kok"`, `"langtransport"`), `quantity` (`1`..`365`), `breakfast_covered`, `lunch_covered`, `dinner_covered`, optional `description`. Always VAT-free.
+  - `diett` (not allowed on ENK): `diett_type` (`"dag_6_12"`, `"dag_over_12"`, `"over_hotell"`, `"over_hybel_uten_kok"`, `"over_hybel_med_kok"`, `"langtransport"`), optional `country_code` (destination key from `GET .../reise/utenlandsdietter`, e.g. `"GB_LONDON"` or `"UTLAND_STANDARD"`, omit for domestic Norway), `quantity` (`1`..`365`), `breakfast_covered`, `lunch_covered`, `dinner_covered`, optional `description`. Always VAT-free.
   - `nattillegg` (not allowed on ENK): `quantity` (number of nights, `452.00` kr/night), optional `description`. Always VAT-free.
-  - `utlegg`: `description` (required), `gross_amount` (decimal string), optional `tax_code` (`"0"`, `"1"`, `"11"`, `"12"`, `"13"`; must be `"0"` if company is not VAT-registered on `occurred_on`), optional `account_number` (defaults to `"7140"`, e.g. `"7160"` for documented travel meals).
+  - `utlegg`: `description` (required), either NOK `gross_amount` (decimal string) OR foreign-currency `currency` (3-letter ISO code, e.g. `"EUR"`, `"USD"`, `"GBP"`, `"SEK"`, `"DKK"`) + `foreign_amount` (decimal string) + optional `exchange_rate` (decimal string; if omitted, Myntos fetches Norges Bank's official midkurs on `occurred_on` automatically), optional `tax_code` (`"0"`, `"1"`, `"11"`, `"12"`, `"13"`; **must be `"0"`** for foreign-currency outlays or when the company is not VAT-registered on `occurred_on`), optional `account_number` (defaults to `"7140"`, e.g. `"7160"` for documented travel meals).
 
 - `GET /api/v1/companies/{company_id}/reise/{claim_id}`: read full claim detail with items, linked vouchers, and attached receipts.
 - `PATCH /api/v1/companies/{company_id}/reise/{claim_id}`: edit an `utkast` claim (fields and/or full replacement `items` list). Needs `write` scope; may answer 202 `approval_pending`.
+- `POST /api/v1/companies/{company_id}/reise/{claim_id}/autopass-csv`: multipart upload (`file`: CSV from AutoPASS, Fremtind Service, Flyt, or bompenger) parsing toll-road and ferry crossings and appending each row as a VAT-free `utlegg` line (`7140`, `tax_code: "0"`) onto an existing draft (`utkast`) `reiseregning` or `utlegg` claim (refused on ENK `kjorebok` or non-draft claims). Needs `write` scope; may answer 202 `approval_pending`.
 - `DELETE /api/v1/companies/{company_id}/reise/{claim_id}`: delete an unposted claim (`utkast` or `godkjent`). Needs `write` scope; may answer 202 `approval_pending`.
 
 **Show the calculated summary (`total_amount`, `tax_free_amount`, `taxable_amount`, accounts, and VAT split) to the person and wait for a yes before booking.**
 
-### 3. Approve, book, attach receipts, pay out, and download PDF
+### 3. Book, attach receipts, pay out, and download PDF
 
-- `POST /api/v1/companies/{company_id}/reise/{claim_id}/godkjenn`: approves an `utkast` -> `godkjent` and records the approver (required before booking a `reiseregning` or `utlegg`; optional on ENK `kjorebok`). Re-checks the ENK 6 000 km cap. Needs `write` scope; may answer 202 `approval_pending`.
+- Approval of travel claims (`utkast` -> `godkjent`) is performed by a human approver in Myntos (directly or through the company's attestering workflow when a rule applies) and is closed to API keys.
 - `POST /api/v1/companies/{company_id}/reise/{claim_id}/bokfor`: books a `godkjent` claim (or an `utkast` ENK `kjorebok`) into the `REISE` journal (auto-creating `7100`/`7130`/`7150`/`7160`/`7080`/`2910` if missing). Optional body `{"posting_date": "YYYY-MM-DD"}` (defaults to latest item date). Irreversible; needs `post` scope; may answer 202 `approval_pending`.
 - `POST /api/v1/companies/{company_id}/reise/{claim_id}/vedlegg`: multipart upload (`file`: PDF or image) attaching a receipt to the booked claim's voucher in the bilag archive. Needs `post` scope; may answer 202 `approval_pending`.
 - `POST /api/v1/companies/{company_id}/reise/{claim_id}/utbetal`: posts Debit `2910` / Credit `1920` (or `1900` when `payment_method: "kontant"`) for a booked employer claim (`reiseregning` or `utlegg`, never `kjorebok`). Body: `{"paid_on": "YYYY-MM-DD", "payment_method": "bank"}`. Irreversible; needs `post` scope; may answer 202 `approval_pending`.
@@ -103,4 +108,4 @@ Body fields:
 
 - You cannot initiate an actual bank transfer to the employee's bank account; `utbetal` only records the accounting voucher once the payout is made from the company's bank.
 - Once an AS travel claim is linked to a payroll run (`payroll_run_id` is set via `myntos-lonn`), separate booking, payout, reversal, or deletion on `/reise/` is refused to prevent double payment; manage or reverse it through the payroll run in `myntos-lonn`.
-- Help articles for people using the web app: [Record travel claims and expenses](https://myntos.no/llms/help/travel/record-travel-and-expenses.md) and [Keep a kjørebok for an ENK](https://myntos.no/llms/help/travel/keep-a-kjorebok-for-enk.md).
+- Help articles for people using the web app: [Record travel claims and expenses](https://myntos.no/llms/help/travel/record-travel-and-expenses.md), [Claim foreign per diem, FX outlays, and AutoPASS tolls](https://myntos.no/llms/help/travel/claim-foreign-per-diem-and-fx-outlays.md), and [Keep a kjørebok for an ENK](https://myntos.no/llms/help/travel/keep-a-kjorebok-for-enk.md).

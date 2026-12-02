@@ -40,11 +40,41 @@ export function forgetFragment(): void {
 export function safeExternalHttpsUrl(raw: string | null | undefined): string | null {
   if (!raw) return null;
   const trimmed = raw.trim();
-  if (!trimmed) return null;
+  if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return null;
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol !== 'https:' || !parsed.hostname) return null;
     if (parsed.username !== '' || parsed.password !== '') return null;
+    return parsed.href;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Validate a backend-returned link that may be `https:`, `http:` (local dev),
+ * or a safe site-relative `/...` path — rejecting `javascript:`, `data:`,
+ * embedded credentials, control chars, and protocol-relative origins.
+ */
+export function safePortalLinkUrl(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return null;
+  if (trimmed.startsWith('/')) {
+    if (trimmed.startsWith('//') || trimmed.startsWith('/\\')) return null;
+    try {
+      const base = 'https://myntos.invalid';
+      const parsed = new URL(trimmed, base);
+      if (parsed.origin !== base) return null;
+      return parsed.pathname + parsed.search + parsed.hash;
+    } catch {
+      return null;
+    }
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+    if (!parsed.hostname || parsed.username !== '' || parsed.password !== '') return null;
     return parsed.href;
   } catch {
     return null;

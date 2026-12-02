@@ -4,9 +4,9 @@
  * sign in again.
  */
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { safeNext } from './session';
+import { clearClientSessionState, safeNext } from './session';
 
 describe('safeNext', () => {
   it('keeps a page of our own, with its query and anchor', () => {
@@ -56,5 +56,58 @@ describe('can', () => {
     // If this ever finds nothing, the grep is broken, not the pages.
     expect(calls.length).toBeGreaterThan(0);
     expect(calls.filter((call) => !call.endsWith(': organization:manage'))).toEqual([]);
+  });
+});
+
+describe('clearClientSessionState', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('scrubs auth hints, company chrome, analyse cache, and sensitive sessionStorage keys', () => {
+    const local = new Map<string, string>([
+      ['myntos.signed-in', '1'],
+      ['myntos.company', '{"id":1,"name":"Test AS"}'],
+      ['myntos.chrome', '{"user":"Ola"}'],
+      ['myntos.analyse.1', 'cached'],
+      ['myntos.analyse.2', 'cached'],
+      ['myntos.theme', 'dark'],
+    ]);
+    const sess = new Map<string, string>([
+      ['myntos.pending-invite', 'tok-123'],
+      ['myntos.pending-signup', 'email'],
+      ['unrelated', 'keep'],
+    ]);
+    const mk = (m: Map<string, string>): Storage => ({
+      get length() {
+        return m.size;
+      },
+      clear: () => m.clear(),
+      getItem: (k) => m.get(k) ?? null,
+      key: (i) => [...m.keys()][i] ?? null,
+      removeItem: (k) => {
+        m.delete(k);
+      },
+      setItem: (k, v) => {
+        m.set(k, v);
+      },
+    });
+    const dataset: Record<string, string> = { auth: 'inn' };
+    vi.stubGlobal('window', { localStorage: mk(local), sessionStorage: mk(sess) });
+    vi.stubGlobal('document', { documentElement: { dataset } });
+
+    clearClientSessionState();
+
+    expect(dataset.auth).toBe('ut');
+
+    expect(local.has('myntos.signed-in')).toBe(false);
+    expect(local.has('myntos.company')).toBe(false);
+    expect(local.has('myntos.chrome')).toBe(false);
+    expect(local.has('myntos.analyse.1')).toBe(false);
+    expect(local.has('myntos.analyse.2')).toBe(false);
+    expect(local.get('myntos.theme')).toBe('dark');
+    expect(sess.has('myntos.pending-invite')).toBe(false);
+    expect(sess.has('myntos.pending-signup')).toBe(false);
+    expect(sess.get('unrelated')).toBe('keep');
   });
 });

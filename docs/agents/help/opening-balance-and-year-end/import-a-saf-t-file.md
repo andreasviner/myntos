@@ -43,7 +43,8 @@ corrected with a reversal and a new balance.
 1. Open `https://myntos.no/inngaende-balanse/` (from «Oversikt», the link
    «Inngående balanse» in the note under «Største poster i år»).
 2. In the card «Saldoer per 1. januar …», use «Last inn SAF-T-fil eller
-   saldobalanse» and choose the file.
+   saldobalanse» and choose the file (SAF-T XML/ZIP, or a saldobalanse in CSV
+   or Excel `.xlsx`).
 3. If the file has balances on accounts the chart of accounts does not have,
    or open items on customers and suppliers Myntos does not know, the box
    «Dette mangler i Myntos før balansen kan føres» lists them. Press «Legg til

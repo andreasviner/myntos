@@ -418,13 +418,23 @@ year's final term is open and its figure is real. Zeroing the card on the
 person's say-so was considered and refused: it would be a payment the books do
 not hold, and the bank balance beside it would still be last year's.
 
-## Registration status (built 2026-10-09)
+## Registration status (built 2026-10-09, updated 2026-11-29)
 
 `company.vat_registered` says whether the company is in Merverdiavgiftsregisteret
-now; `company.vat_registered_from` (nullable) says from which day.
-`domain/ledger/vatstatus.registered_on(company, date)` is the only reader, and
-it is always asked with the **entry's own date**: a purchase made before the
-registration took effect carried no deduction, whenever it is typed in.
+now; `company.vat_registered_from` (nullable) says from which day;
+`company.vat_registered_until` (nullable) says until which day (inclusive) when
+deregistered. Refreshing from Enhetsregisteret (`refresh_company_from_register`)
+fills `vat_registered_from` from `registreringsdatoMerverdiavgiftsregisteret`
+when it is still unset (never overwriting a date the user set by hand), and the
+deadline and MVA overview paths fall back to the stored register snapshot's
+`registered_in_vat_register_on` / `established_on` / `registered_on` for
+companies that have not refreshed yet.
+`domain/ledger/vatstatus.registered_on(company, date)` is the only reader for
+single entries, and it is always asked with the **entry's own date**: a purchase
+made before the registration took effect carried no deduction, whenever it is
+typed in. Term-level checks use `vatstatus.was_registered_during` so both the
+first term of registration and the closing term of a mid-term deregistration are
+included while pre-registration and post-deregistration empty terms are excluded.
 
 What the status decides, for *new* entries only:
 

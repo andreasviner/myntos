@@ -533,6 +533,24 @@ def test_klienter_overview_aggregates_metrics_and_enforces_strict_isolation(
             )
             assert sp.status_code == 201, sp.text
 
+    # Book a VAT-liable sale in April (2. termin, due 2026-06-10) so 2. termin is
+    # genuinely overdue on 2026-06-15, while empty 0 kr 1. termin is not flagged.
+    assert (
+        write(
+            client,
+            "POST",
+            f"/api/v1/companies/{cid}/cashflow",
+            json={
+                "type_code": "salg_hoy_sats",
+                "occurred_on": "2026-04-15",
+                "gross_amount": "1250.00",
+                "description": "Kontantsalg april",
+                "payment_method": "bank",
+            },
+        ).status_code
+        == 201
+    )
+
     # Lock Jan-Mar 2026 on active_company.
     assert (
         write(
@@ -634,10 +652,11 @@ def test_klienter_overview_aggregates_metrics_and_enforces_strict_isolation(
     assert active_row["role"] == "owner"
     assert active_row["verified"] is True
     assert active_row["system_user_approved"] is True
-    # 2026-06-15: 1. termin (due 2026-04-10) and 2. termin (due 2026-06-10) MVA are overdue.
-    assert active_row["overdue_deadlines_count"] == 2
+    # 2026-06-15: 2. termin (due 2026-06-10) has issued VAT invoices and is overdue;
+    # 1. termin (Jan-Feb) has 0 kr / no VAT lines so it is not flagged as overdue.
+    assert active_row["overdue_deadlines_count"] == 1
     assert active_row["next_deadline"]["overdue"] is True
-    assert active_row["next_deadline"]["due_date"] == "2026-04-10"
+    assert active_row["next_deadline"]["due_date"] == "2026-06-10"
     assert active_row["next_deadline"]["kind"] == "mva_melding"
     # 2 ny Peppol + 1 ny email = 3.
     assert active_row["unbooked_incoming_count"] == 3

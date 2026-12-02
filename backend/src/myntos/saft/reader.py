@@ -52,14 +52,17 @@ worse than a refusal.
 
 from __future__ import annotations
 
+import contextlib
 import io
 import re
+import tempfile
 import zipfile
+import zlib
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, InvalidOperation
-from typing import IO, BinaryIO, Literal, Protocol
+from typing import BinaryIO, Literal, Protocol
 from xml.etree import ElementTree as ET
 from xml.parsers import expat
 
@@ -180,6 +183,10 @@ class SaftBalances:
     #: writes its avdelinger here, and beside them its voucher types and its
     #: employees by name, which is why the import picks among them.
     analysis: tuple[AnalysisRecord, ...] = ()
+    #: ``Header/SoftwareID``, e.g. ``Visma eAccounting`` or ``PowerOffice Go``,
+    #: used alongside ``software`` (``SoftwareCompanyName``) to identify the
+    #: source accounting program when a vendor ships several products.
+    software_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -240,6 +247,9 @@ class SourceTransaction:
     description: str
     voucher_type: str | None
     lines: tuple[SourceLine, ...]
+    #: ``Journal/JournalID`` the transaction sat in (e.g. ``K`` or ``L`` in
+    #: Visma eAccounting), needed when different journals reuse ``TransactionID``.
+    journal_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -253,7 +263,8 @@ class SaftEntries:
 # --- Getting at the XML -------------------------------------------------------------
 
 
-def _xml_stream(upload: BinaryIO, *, whole: bool = False) -> IO[bytes]:
+@contextlib.contextmanager
+def _xml_stream(upload: BinaryIO, *, whole: bool = False) -> Iterator[Readable]:
     """The XML inside ``upload``: the upload itself, or the one file in its ZIP.
 
     ``whole`` when the vouchers are wanted: a file delivered in parts has them
@@ -264,39 +275,55 @@ def _xml_stream(upload: BinaryIO, *, whole: bool = False) -> IO[bytes]:
     upload.seek(0)
     if head != _ZIP_MAGIC:
         refuse_unless_saft(upload, "Filen")
-        return upload
+        yield upload
+        return
     try:
         archive = zipfile.ZipFile(upload)
     except zipfile.BadZipFile as error:
         raise InvalidSaftFileError("ZIP-filen kan ikke åpnes. Last den ned på nytt") from error
-    names = [info.filename for info in archive.infolist() if info.filename.lower().endswith(".xml")]
-    if len(names) > 1:
-        # Fiken's complete export, or any ZIP with documents beside the file:
-        # only the XML whose document element is AuditFile is a SAF-T file.
+    with archive:
         names = [
-            info.filename
-            for info in archive.infolist()
-            if info.filename in names and _saft(archive, info)
+            info.filename for info in archive.infolist() if info.filename.lower().endswith(".xml")
         ]
-    if len(names) > 1:
-        # A file too big for one part is delivered as several, each a whole
-        # SAF-T document; the first one is the one with the master data.
-        parts = [name for name in names if _PART.search(name)]
-        if whole and parts:
+        if len(names) > 1:
+            # Fiken's complete export, or any ZIP with documents beside the file:
+            # only the XML whose document element is AuditFile is a SAF-T file.
+            names = [
+                info.filename
+                for info in archive.infolist()
+                if info.filename in names and _saft(archive, info)
+            ]
+        if len(names) > 1:
+            # A file too big for one part is delivered as several, each a whole
+            # SAF-T document; the first one is the one with the master data.
+            parts = [name for name in names if _PART.search(name)]
+            if whole and parts:
+                raise InvalidSaftFileError(
+                    f"SAF-T-filen er delt i {len(names)} deler, og bilagene leses bare fra en fil "
+                    "som ikke er delt. Ta ut filen for en kortere periode, for eksempel et halvår"
+                )
+            names = parts or names
+        if not names:
+            nested = nested_saft_members(archive)
+            if len(nested) == 1:
+                with open_nested_saft_stream(archive, nested[0]) as nested_stream:
+                    yield nested_stream
+                return
+            if len(nested) > 1:
+                raise InvalidSaftFileError(
+                    f"ZIP-filen har {len(nested)} SAF-T-filer, en for hvert år. Her leses en "
+                    "fil om gangen: pakk ut og last opp den for riktig år, eller hent alle årene "
+                    "samlet under «Hent regnskapet fra et annet program»"
+                )
+            raise InvalidSaftFileError(f"ZIP-filen {without_saft(archive)}")
+        if len(names) > 1:
             raise InvalidSaftFileError(
-                f"SAF-T-filen er delt i {len(names)} deler, og bilagene leses bare fra en fil "
-                "som ikke er delt. Ta ut filen for en kortere periode, for eksempel et halvår"
+                f"ZIP-filen har {len(names)} SAF-T-filer, en for hvert år. Her leses en fil om "
+                "gangen: pakk ut og last opp den for riktig år, eller hent alle årene samlet "
+                "under «Hent regnskapet fra et annet program»"
             )
-        names = parts or names
-    if not names:
-        raise InvalidSaftFileError(f"ZIP-filen {without_saft(archive)}")
-    if len(names) > 1:
-        raise InvalidSaftFileError(
-            f"ZIP-filen har {len(names)} SAF-T-filer, en for hvert år. Her leses en fil om gangen: "
-            "pakk ut og last opp den for riktig år, eller hent alle årene samlet under «Hent "
-            "regnskapet fra et annet program»"
-        )
-    return archive.open(names[0])
+        with archive.open(names[0]) as member_stream:
+            yield member_stream
 
 
 def _saft(archive: zipfile.ZipFile, info: zipfile.ZipInfo) -> bool:
@@ -397,6 +424,171 @@ def saft_members(archive: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
     return found
 
 
+@dataclass(frozen=True)
+class NestedSaftMember:
+    """A SAF-T XML stored inside a nested ``.zip`` member of an outer export archive.
+
+    Visma eAccounting's complete export («Eksport av firma og regnskapsdata»)
+    and some agency backup ZIPs place one SAF-T ``.zip`` per financial year
+    inside an outer archive alongside voucher PDFs.
+    """
+
+    outer: zipfile.ZipInfo
+    inner_name: str
+    display_name: str
+    uncompressed_size: int
+
+
+class ZipMemberTooLargeError(ValueError):
+    """Raised when a ZIP member decompresses past its actual byte budget."""
+
+
+def read_zip_member_bounded(
+    archive: zipfile.ZipFile,
+    info: zipfile.ZipInfo,
+    *,
+    max_bytes: int,
+    chunk_size: int = _CHUNK,
+) -> bytes:
+    """Decompress one ZIP member in chunks, aborting immediately past ``max_bytes``.
+
+    Never trusts ``info.file_size`` from the central directory, which can be
+    forged in a ZIP bomb to bypass pre-read size checks.
+    """
+    if max_bytes < 0:
+        raise ZipMemberTooLargeError("ZIP-medlem overstiger tillatt størrelse")
+    pieces: list[bytes] = []
+    total = 0
+    with archive.open(info) as stream:
+        while chunk := stream.read(chunk_size):
+            total += len(chunk)
+            if total > max_bytes:
+                raise ZipMemberTooLargeError("ZIP-medlem overstiger tillatt størrelse")
+            pieces.append(chunk)
+    return b"".join(pieces)
+
+
+_MAX_NESTED_ZIPS = 15
+_MAX_NESTED_ZIP_TOTAL_BYTES = 250 * 1024 * 1024
+_SPOOLED_INNER_ZIP_MEMORY = 16 * 1024 * 1024
+
+
+class _BoundedStream:
+    """File-like wrapper that aborts if decompressed reads exceed ``max_bytes`` (SEC-11)."""
+
+    def __init__(self, inner: Readable, *, max_bytes: int, display_name: str) -> None:
+        self._inner = inner
+        self._max_bytes = max_bytes
+        self._display_name = display_name
+        self._read_total = 0
+
+    def read(self, size: int = -1) -> bytes:
+        chunk = self._inner.read(size)
+        if chunk:
+            self._read_total += len(chunk)
+            if self._read_total > self._max_bytes:
+                raise InvalidSaftFileError(
+                    f"«{self._display_name}» er mer enn 1 GB XML, og så mye leser ikke Myntos "
+                    "fra en SAF-T-fil. Ta ut SAF-T-filen for en kortere periode"
+                )
+        return chunk
+
+
+@contextlib.contextmanager
+def open_nested_saft_stream(
+    archive: zipfile.ZipFile, member: NestedSaftMember
+) -> Iterator[Readable]:
+    """Stream one nested SAF-T XML member without materialising 2+ GB in RAM (SEC-11)."""
+    with tempfile.SpooledTemporaryFile(max_size=_SPOOLED_INNER_ZIP_MEMORY) as spooled:
+        total_zip = 0
+        with archive.open(member.outer) as outer_stream:
+            while chunk := outer_stream.read(_CHUNK):
+                total_zip += len(chunk)
+                if total_zip > MAX_UPLOAD_BYTES:
+                    raise InvalidSaftFileError(
+                        f"«{member.display_name}» i det indre ZIP-arkivet er større enn "
+                        "tillatt grense"
+                    )
+                spooled.write(chunk)
+        spooled.seek(0)
+        with zipfile.ZipFile(spooled) as inner_archive:
+            inner_info = inner_archive.getinfo(member.inner_name)
+            if inner_info.file_size > MAX_DOCUMENT_BYTES:
+                raise InvalidSaftFileError(
+                    f"«{member.display_name}» er mer enn 1 GB XML, og så mye leser ikke Myntos "
+                    "fra en SAF-T-fil. Ta ut SAF-T-filen for en kortere periode"
+                )
+            with inner_archive.open(inner_info) as inner_stream:
+                yield _BoundedStream(
+                    inner_stream,
+                    max_bytes=MAX_DOCUMENT_BYTES,
+                    display_name=member.display_name,
+                )
+
+
+def nested_saft_members(archive: zipfile.ZipFile) -> list[NestedSaftMember]:
+    """Find SAF-T Financial XML files one level deep inside nested ``.zip`` entries.
+
+    Caps inner ZIP count and cumulative decompressed bytes to block decompression
+    amplification DoS (SEC-11).
+    """
+    found: list[NestedSaftMember] = []
+    inspected_zips = 0
+    total_inner_bytes = 0
+    for info in sorted(archive.infolist(), key=lambda item: item.filename):
+        name = info.filename
+        if info.is_dir() or not name.lower().endswith(".zip") or "__MACOSX/" in name:
+            continue
+        if info.flag_bits & 0x1 or info.file_size > MAX_UPLOAD_BYTES:
+            continue
+        if inspected_zips >= _MAX_NESTED_ZIPS or total_inner_bytes >= _MAX_NESTED_ZIP_TOTAL_BYTES:
+            break
+        inspected_zips += 1
+        budget = min(MAX_UPLOAD_BYTES, _MAX_NESTED_ZIP_TOTAL_BYTES - total_inner_bytes)
+        try:
+            with tempfile.SpooledTemporaryFile(max_size=_SPOOLED_INNER_ZIP_MEMORY) as spooled:
+                member_total = 0
+                with archive.open(info) as outer_stream:
+                    while chunk := outer_stream.read(_CHUNK):
+                        member_total += len(chunk)
+                        if member_total > budget:
+                            raise ZipMemberTooLargeError("ZIP-medlem overstiger tillatt størrelse")
+                        spooled.write(chunk)
+                total_inner_bytes += member_total
+                spooled.seek(0)
+                with zipfile.ZipFile(spooled) as inner_archive:
+                    inner_members = saft_members(inner_archive)
+        except (
+            zipfile.BadZipFile,
+            EOFError,
+            RuntimeError,
+            zlib.error,
+            NotImplementedError,
+            ZipMemberTooLargeError,
+        ):
+            continue
+        for inner in inner_members:
+            display = inner.filename.rsplit("/", 1)[-1]
+            found.append(
+                NestedSaftMember(
+                    outer=info,
+                    inner_name=inner.filename,
+                    display_name=display,
+                    uncompressed_size=inner.file_size,
+                )
+            )
+    return found
+
+
+def read_nested_saft_bytes(archive: zipfile.ZipFile, member: NestedSaftMember) -> bytes:
+    """Extract XML bytes of one :class:`NestedSaftMember` within :data:`MAX_DOCUMENT_BYTES`."""
+    pieces: list[bytes] = []
+    with open_nested_saft_stream(archive, member) as stream:
+        while chunk := stream.read(_CHUNK):
+            pieces.append(chunk)
+    return b"".join(pieces)
+
+
 class _FirstElementError(Exception):
     def __init__(self, name: str) -> None:
         self.name = name
@@ -428,7 +620,15 @@ def document_element(stream: Readable) -> tuple[str, str] | None:
     except _FirstElementError as element:
         namespace, _, local = element.name.rpartition("}")
         return namespace, local
-    except (_DeclarationRefusedError, expat.ExpatError, zipfile.BadZipFile, EOFError):
+    except (
+        _DeclarationRefusedError,
+        expat.ExpatError,
+        zipfile.BadZipFile,
+        EOFError,
+        zlib.error,
+        RuntimeError,
+        NotImplementedError,
+    ):
         return None
     return None
 
@@ -470,20 +670,30 @@ class _Reader:
     stops where the entries start.
     """
 
-    def __init__(self, on_voucher: Callable[[ET.Element], None] | None) -> None:
+    def __init__(self, on_voucher: Callable[[ET.Element, str | None], None] | None) -> None:
         self.on_voucher = on_voucher
         self.head = ET.TreeBuilder()
         self.root: ET.Element | None = None
         self.in_entries = False
         self.voucher: ET.TreeBuilder | None = None
         self.depth = 0
+        self.line_count = 0
         self.totals: dict[str, str] = {}
+        self.current_journal_id: str | None = None
         self._capture: str | None = None
         self._text: list[str] = []
 
     def start(self, tag: str, attributes: dict[str, str]) -> None:
         name = _local(tag)
         if self.voucher is not None:
+            if name == "Line":
+                self.line_count += 1
+                if self.line_count > MAX_LINES:
+                    raise InvalidSaftFileError(
+                        f"filen har mer enn {MAX_LINES:,} bilagslinjer".replace(",", "\u00a0")
+                        + ", som er flere enn Myntos henter på en gang. Ta ut SAF-T-filen for en "
+                        "kortere periode"
+                    )
             self.voucher.start(tag, attributes)
             self.depth += 1
         elif self.in_entries:
@@ -491,7 +701,9 @@ class _Reader:
                 self.voucher = ET.TreeBuilder()
                 self.voucher.start(tag, attributes)
                 self.depth = 1
-            elif name in _ENTRY_TOTALS:
+            elif name == "Journal":
+                self.current_journal_id = None
+            elif name == "JournalID" or name in _ENTRY_TOTALS:
                 self._capture = name
                 self._text = []
         elif name == "GeneralLedgerEntries":
@@ -511,15 +723,21 @@ class _Reader:
                 element = self.voucher.close()
                 self.voucher = None
                 assert self.on_voucher is not None  # noqa: S101
-                self.on_voucher(element)
+                self.on_voucher(element, self.current_journal_id)
         elif self.in_entries:
             name = _local(tag)
             if name == "GeneralLedgerEntries":
                 # SourceDocuments may follow, the invoices again in another
                 # shape. Nothing in them is wanted.
                 raise _HeadReadError
-            if name == self._capture:
-                self.totals[name] = "".join(self._text).strip()
+            if name == "Journal":
+                self.current_journal_id = None
+            elif name == self._capture:
+                captured = "".join(self._text).strip()
+                if name == "JournalID":
+                    self.current_journal_id = captured or None
+                else:
+                    self.totals[name] = captured
                 self._capture = None
         else:
             self.head.end(tag)
@@ -572,7 +790,14 @@ def _parse(stream: Readable, reader: _Reader) -> ET.Element:
             "filen inneholder en DTD-deklarasjon. Det gjør aldri en SAF-T-fil, så den blir "
             "ikke lest"
         ) from error
-    except (expat.ExpatError, zipfile.BadZipFile, EOFError) as error:
+    except (
+        expat.ExpatError,
+        zipfile.BadZipFile,
+        EOFError,
+        zlib.error,
+        RuntimeError,
+        NotImplementedError,
+    ) as error:
         raise InvalidSaftFileError(
             "filen er ikke gyldig XML. Last ned SAF-T-filen på nytt fra det gamle systemet"
         ) from error
@@ -581,7 +806,7 @@ def _parse(stream: Readable, reader: _Reader) -> ET.Element:
     return reader.root
 
 
-def _read_head(stream: IO[bytes]) -> ET.Element:
+def _read_head(stream: Readable) -> ET.Element:
     """The document's root with ``Header`` and ``MasterFiles`` under it, and nothing after."""
     return _parse(stream, _Reader(None))
 
@@ -863,7 +1088,7 @@ def _line(element: ET.Element, voucher: str, on: date) -> SourceLine:
     )
 
 
-def _voucher(element: ET.Element) -> SourceTransaction:
+def _voucher(element: ET.Element, *, journal_id: str | None = None) -> SourceTransaction:
     transaction_id = _text(element, "TransactionID")
     if transaction_id is None:
         raise InvalidSaftFileError("et bilag i filen har ikke TransactionID")
@@ -878,6 +1103,7 @@ def _voucher(element: ET.Element) -> SourceTransaction:
         description=_text(element, "Description") or "",
         voucher_type=_text(element, "VoucherType") or _text(element, "TransactionType"),
         lines=tuple(_line(line, transaction_id, on) for line in _children(element, "Line")),
+        journal_id=journal_id,
     )
 
 
@@ -913,6 +1139,7 @@ def _balances(root: ET.Element) -> SaftBalances:
         register=_register(master),
         tax_codes=_tax_codes(master),
         analysis=_analysis_table(master),
+        software_id=_text(header, "SoftwareID"),
     )
 
 
@@ -922,7 +1149,8 @@ def read(upload: BinaryIO) -> SaftBalances:
     ``upload`` must be seekable (an upload spooled to disk is), because a ZIP is
     read from its directory at the end.
     """
-    return _balances(_read_head(_xml_stream(upload)))
+    with _xml_stream(upload) as stream:
+        return _balances(_read_head(stream))
 
 
 def read_bytes(content: bytes) -> SaftBalances:
@@ -932,7 +1160,8 @@ def read_bytes(content: bytes) -> SaftBalances:
 
 def read_entries(upload: BinaryIO) -> SaftEntries:
     """The head and every voucher of a SAF-T Financial file, XML or zipped."""
-    return read_entries_xml(_xml_stream(upload, whole=True))
+    with _xml_stream(upload, whole=True) as stream:
+        return read_entries_xml(stream)
 
 
 def read_entries_xml(stream: Readable) -> SaftEntries:
@@ -944,9 +1173,9 @@ def read_entries_xml(stream: Readable) -> SaftEntries:
     transactions: list[SourceTransaction] = []
     lines = 0
 
-    def take(element: ET.Element) -> None:
+    def take(element: ET.Element, journal_id: str | None) -> None:
         nonlocal lines
-        voucher = _voucher(element)
+        voucher = _voucher(element, journal_id=journal_id)
         lines += len(voucher.lines)
         if lines > MAX_LINES:
             raise InvalidSaftFileError(

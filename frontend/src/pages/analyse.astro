@@ -1,5 +1,7 @@
 ---
 import KiLevelPicker from '../components/KiLevelPicker.astro';
+import Loader from '../components/Loader.astro';
+import Mascot from '../components/Mascot.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 ---
 
@@ -18,14 +20,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   width="wide"
 >
   <header class="page-head">
-    <p class="eyebrow">Analyse</p>
-    {/* Selskapet er overskriften: tallene er ett regnskaps. */}
-    <h1 data-session-company></h1>
-    <p class="muted orgnr" id="orgnr"></p>
+    <div>
+      <p class="eyebrow">Analyse</p>
+      {/* Selskapet er overskriften: tallene er ett regnskaps. */}
+      <h1 data-session-company></h1>
+      <p class="muted orgnr" id="orgnr"></p>
+    </div>
   </header>
 
   <p class="status" id="page-status" hidden></p>
-  <div class="empty" id="loading">Henter …</div>
+  <div class="loading-box" id="loading">
+    <Loader variant="screen" label="Henter analysen …" />
+  </div>
 
   <div id="content" hidden>
     <div class="period-bar">
@@ -107,7 +113,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       </p>
     </div>
 
-    <div class="card" id="period-empty" hidden>
+    <div class="card empty-box empty-box-compact" id="period-empty" hidden>
+      <Mascot pose="tom" width={100} />
       <h2 class="card-title">Ingen bilag i perioden</h2>
       <p class="card-hint" id="period-empty-text"></p>
     </div>
@@ -163,8 +170,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       {/* Framdrift mens analysen eller gjennomgangen pågår: brukeren kan lukke
           siden, og resultatet blir liggende her når det er ferdig. */}
       <div class="progress" id="deep-progress" hidden>
-        <div class="bar" id="deep-bar-wrap" data-indeterminate="true">
-          <span id="deep-bar"></span>
+        <div class="deep-progress-head">
+          <Loader variant="mark" size={34} shadow={false} label="" />
+          <div class="bar" id="deep-bar-wrap" data-indeterminate="true">
+            <span id="deep-bar"></span>
+          </div>
         </div>
         <div class="deep-progress-row">
           <p class="card-hint" id="deep-step" aria-live="polite"></p>
@@ -188,7 +198,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     </section>
   </div>
 
-  <div class="card" id="empty" hidden>
+  <div class="card empty-box" id="empty" hidden>
+    <Mascot pose="ki" width={128} />
     <h2 class="card-title">Ingen inntekter eller kostnader er ført ennå.</h2>
     <p class="card-hint">
       Når det er ført bilag, ser du her hva selskapet tjener og bruker, måned for måned. Det første
@@ -317,6 +328,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
   .ki-reading {
     margin-top: 0.6rem;
+  }
+  .deep-progress-head {
+    display: flex;
+    align-items: center;
+    gap: 0.85rem;
+  }
+  .deep-progress-head .bar {
+    flex: 1;
   }
   /* Linjen under kostnadskaken med KI av bygges av skriptet, så den trenger
      en global regel for å bli stylet i det hele tatt. */
@@ -783,6 +802,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 </style>
 
 <script>
+  import { reportUnexpectedError } from '../lib/clienterrors';
   import {
     ApiError,
     cancelAnalysisRun,
@@ -841,6 +861,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   import { clearStatus, el, setStatus, show } from '../lib/dom';
   import { isoDate, orgnummer } from '../lib/format';
   import { mountKiInputs, type KiInputs } from '../lib/kiinput';
+  import { createLoaderElement } from '../lib/mascot';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
 
   const TILES: Tile[] = ['inntekter', 'kostnader', 'resultat'];
@@ -1106,7 +1127,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     for (const notice of notices) {
       const p = document.createElement('p');
       const link = document.createElement('a');
-      link.href = '/ki/about/#planer';
+      link.href = '/planer/';
       link.textContent = 'Se KI-planene';
       p.append(notice, ' ', link);
       box.append(p);
@@ -1705,11 +1726,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     if (openReport !== null && openReport.id === openReportId) {
       renderReportView(openReport);
     } else if (openReportId !== null) {
-      view.replaceChildren();
-      const loading = document.createElement('p');
-      loading.className = 'card-hint';
-      loading.textContent = 'Henter rapport …';
-      view.append(loading);
+      view.replaceChildren(
+        createLoaderElement({ variant: 'inline', size: 32, shadow: false, label: 'Henter rapport …' }),
+      );
       show(view, true);
     } else {
       show(view, false);
@@ -1735,8 +1754,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         keepDismissedOpen = false;
         await openReportById(autoOpenId);
       }
-    } catch {
+    } catch (error) {
       // Stille feil: tallene over er fortsatt riktige.
+      reportUnexpectedError(error);
     }
   }
 

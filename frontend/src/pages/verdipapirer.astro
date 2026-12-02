@@ -1,4 +1,6 @@
 ---
+import Loader from '../components/Loader.astro';
+import Mascot from '../components/Mascot.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 ---
 
@@ -30,14 +32,24 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   </header>
 
   <p class="lead">
-    Hold oversikt over aksjer, fond og andre verdipapirer selskapet eier, samt skattemessige
-    formuesverdier for fast eiendom og aksjer når formuesverdien skiller seg fra bokført verdi.
-    Tallene brukes direkte i <a href="/skattemelding/">skattemeldingen</a> (permanente forskjeller
-    etter fritaksmetoden og formuesberegning).
+    Registrer eide aksjer, fond og skattemessige formuesverdier for direkte bruk i
+    <a href="/skattemelding/">skattemeldingen</a>.
   </p>
+  <details class="page-guide">
+    <summary>Slik brukes tallene i skattemeldingen</summary>
+    <div class="page-guide-body">
+      <p>
+        Verdipapirene og skattemessige formuesverdier for fast eiendom og aksjer (når de skiller
+        seg fra bokført verdi) brukes direkte i beregningen av permanente forskjeller etter
+        fritaksmetoden og i formuesberegningen.
+      </p>
+    </div>
+  </details>
 
   <p class="status" id="page-status" hidden></p>
-  <div class="empty" id="loading">Henter …</div>
+  <div class="loading-box" id="loading">
+    <Loader variant="screen" label="Henter verdipapirer og formue …" />
+  </div>
 
   <div id="content" hidden>
     <section class="card summary-card" aria-label="Sammendrag">
@@ -92,7 +104,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           <tbody id="securities-body"></tbody>
         </table>
       </div>
-      <p class="empty" id="securities-empty" hidden>Ingen eide verdipapirer er registrert ennå.</p>
+      <div class="empty-box empty-box-compact" id="securities-empty" hidden>
+        <Mascot pose="bank" width={92} />
+        <p>Ingen eide verdipapirer er registrert ennå.</p>
+      </div>
 
       <details class="form-details" id="security-details" hidden>
         <summary id="security-form-summary">Legg til verdipapir</summary>
@@ -199,9 +214,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           <tbody id="formue-body"></tbody>
         </table>
       </div>
-      <p class="empty" id="formue-empty" hidden>
-        Ingen skattemessige formuesverdier er registrert for dette inntektsåret.
-      </p>
+      <div class="empty-box empty-box-compact" id="formue-empty" hidden>
+        <Mascot pose="skatt" width={88} />
+        <p>Ingen skattemessige formuesverdier er registrert for dette inntektsåret.</p>
+      </div>
 
       <details class="form-details" id="formue-details" hidden>
         <summary id="formue-form-summary">Registrer formuesverdi</summary>
@@ -337,9 +353,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
   .grid-form {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
     gap: 0.85rem 1rem;
     margin-top: 0.75rem;
+  }
+  .grid-form .field {
+    margin-bottom: 0;
   }
   .full-width {
     grid-column: 1 / -1;
@@ -355,7 +374,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     gap: 0.5rem;
     margin-top: 0.25rem;
   }
-  .row-actions {
+  /* Handlingskolonnen bygges av skriptet og trenger :global(). */
+  table.data :global(td.row-actions) {
     display: flex;
     gap: 0.5rem;
     justify-content: flex-end;

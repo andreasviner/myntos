@@ -6,11 +6,21 @@ pages: /webhooks/
 
 # Configure outbound webhooks
 
-«Utgående webhooks» lets a company receive signed HTTPS notifications in its
-own systems when key accounting events happen: an invoice is issued
-(`faktura.utstedt`), an invoice is paid (`faktura.betalt`), a voucher is posted
-(`bilag.bokfort`), an incoming document lands in Mottatt
-(`innkommende.mottatt`), or a monthly period lock changes (`periodelas.endret`).
+«Utgående webhooks» lets a company receive signed HTTPS notifications in real
+time in its own systems when key accounting events happen:
+- `faktura.utstedt`: sales invoice issued
+- `faktura.betalt`: customer payment registered on an invoice
+- `faktura.kreditert`: credit note (kreditnota) issued against an invoice
+- `faktura.sendt`: invoice or credit note sent as EHF over Peppol
+- `bilag.bokfort`: payment or manual voucher (including batch manual vouchers) posted to the ledger
+- `leverandorfaktura.bokfort`: supplier invoice posted to account 2400
+- `leverandorfaktura.betalt`: payment registered on a supplier invoice
+- `innkommende.mottatt`: incoming EHF invoice or e-mailed PDF/image landed in Mottatt
+- `periodelas.endret`: monthly period lock locked or unlocked
+
+The complete machine-readable event catalogue is also available without a key
+at `GET /api/v1/webhooks/events` and displayed on
+[API og utviklere](https://myntos.no/api/#webhooks).
 
 For security, webhook management is **human-only** (closed to all AI agent keys
 and integration keys): no API key can register an external URL or exfiltrate
@@ -54,7 +64,8 @@ never customer names, voucher descriptions or attachments.
    to send a signed `webhook.test` ping and immediately see the HTTP result.
 2. Press «Leveringslogg» to open the delivery history table («Tidspunkt»,
    «Hendelse», «Status», «Resultat», «Forsøk», and «Vis JSON» for the sent
-   payload).
+   payload). On any failed or pending delivery, press «Send på nytt» to retry
+   sending that exact signed payload immediately.
 3. Press «Roter hemmelighet» and confirm to generate a new `whsec_...` signing
    secret. The old secret stops working immediately; copy the new one from the
    box at the top.

@@ -1,5 +1,7 @@
 ---
 import KiInput from '../components/KiInput.astro';
+import Loader from '../components/Loader.astro';
+import Mascot from '../components/Mascot.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 ---
 
@@ -18,7 +20,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   </header>
 
   <p class="status" id="page-status" hidden></p>
-  <div class="empty" id="loading">Henter registeret …</div>
+  <div class="loading-box" id="loading">
+    <Loader variant="screen" label="Henter registeret …" />
+  </div>
 
   <div class="inbox-tip" id="inbox-tip" hidden>
     <p class="inbox-tip-text">
@@ -281,7 +285,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         </div>
 
 
-        <p class="reading" id="doc-reading" hidden>Leser bilaget …</p>
+        <div class="reading" id="doc-reading" hidden>
+          <Loader variant="inline" size={34} shadow={false} label="Leser bilaget …" />
+        </div>
         <ul class="doc-warnings" id="doc-warnings" hidden></ul>
 
         <p class="manual" id="manual-row">
@@ -334,7 +340,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           <fieldset class="lines" id="lines" hidden>
             <legend>Linjer</legend>
             <p class="field-hint lines-intro">
-              Én linje per post på bilaget, med beløpet inkludert mva slik det står. Penger inn
+              En linje per post på bilaget, med beløpet inkludert mva slik det står. Penger inn
               legges til, penger ut trekkes fra.
             </p>
             <ol class="line-list" id="line-list"></ol>
@@ -565,9 +571,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             <tbody id="entries"></tbody>
           </table>
         </div>
-        <p class="empty" id="entries-empty" hidden>
-          Ingen føringer ennå. Registrer den første betalingen i skjemaet.
-        </p>
+        <div class="empty-box empty-box-compact" id="entries-empty" hidden>
+          <Mascot pose="bilag" width={104} />
+          <p>Ingen føringer ennå. Registrer den første betalingen i skjemaet.</p>
+        </div>
       </div>
     </section>
   </div>
@@ -749,9 +756,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     justify-content: space-between;
     gap: 0.5rem 0.9rem;
     margin: 0 0 1rem;
-    padding: 0.65rem 0.95rem;
+    padding: 0.7rem 1rem;
     border: 1px solid var(--border);
-    border-radius: var(--radius-small);
+    border-radius: var(--radius);
     background: var(--surface, var(--bg));
     font-size: 0.92rem;
   }
@@ -762,9 +769,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     margin: 0;
   }
   .inbox-tip-addr {
+    font-family: var(--font-numeric);
+    font-size: 0.88em;
     font-weight: 700;
-    padding: 0.1rem 0.4rem;
-    border-radius: var(--radius-small);
+    padding: 0.1rem 0.35rem;
+    border-radius: 6px;
     background: var(--accent-soft);
     word-break: break-all;
   }
@@ -1192,7 +1201,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
   @media (max-width: 40rem) {
     .line-list :global(li) {
-      grid-template-columns: 1fr 1fr;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
     }
     .line-list :global(.line-type) {
       grid-column: 1 / -1;
@@ -1361,7 +1370,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     listCashFlow,
     listParties,
     createParty,
-    mvaDocumentUrl,
+    downloadMvaDocument,
     COMPOSITE_TYPE,
     INVOICE_PAYMENT_TYPE,
     editCashFlow,
@@ -1382,6 +1391,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type AttachmentInfo,
     type DocumentRead,
     type InvoiceSuggestion,
+    type KontantstromPrefill,
     type MvaFiling,
     type Party,
     type SuggestionAnswer,
@@ -1403,6 +1413,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   import { postedReceipt, submitLabel, submittingLabel } from '../lib/cashflow-form';
   import { el, setStatus, show } from '../lib/dom';
   import { forwardFilesToInput, mountKiInputs, pastedFiles } from '../lib/kiinput';
+  import { consumeKiHandoff } from '../lib/kirouter';
   import { netOf } from '../lib/lines';
   import { isVatActiveOn } from '../lib/oppgjor';
   import {
@@ -1468,8 +1479,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const askOther = el<HTMLButtonElement>('#ask-other');
   const askSend = el<HTMLButtonElement>('#ask-send');
   const askStatus = el<HTMLParagraphElement>('#ask-status');
-  const reading = el<HTMLParagraphElement>('#doc-reading');
-  const readingText = reading;
+  const reading = el<HTMLDivElement>('#doc-reading');
+  /* Oppdater bare tekstlinjen inne i <Loader />, så selve SVG-animasjonen ikke slettes. */
+  const readingText = reading.querySelector<HTMLElement>('.myntos-loader-text') ?? reading;
   const warningList = el<HTMLUListElement>('#doc-warnings');
   const formFields = el<HTMLDivElement>('#form-fields');
   const manualRow = el<HTMLParagraphElement>('#manual-row');
@@ -3519,7 +3531,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         !hasDocument(row) && !row.lead.is_reversal && row.lead.reversed_by_id === null,
     ).length;
     const flag = el('#missing-docs');
-    const what = missing === 1 ? 'Én føring mangler' : `${missing} føringer mangler`;
+    const what = missing === 1 ? 'En føring mangler' : `${missing} føringer mangler`;
     flag.textContent = mayWrite
       ? `${what} bilag. Legg ved PDF-en i registeret under.`
       : `${what} bilag.`;
@@ -3579,7 +3591,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     input.type = 'file';
     input.multiple = true;
     input.accept = ATTACHMENT_ACCEPT;
-    input.hidden = true;
+    input.className = 'visually-hidden';
     input.addEventListener('change', () => {
       const files = [...(input.files ?? [])];
       if (files.length === 0) return;
@@ -3876,15 +3888,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     let attached = false;
     if (receipt !== undefined) {
       try {
-        const response = await fetch(mvaDocumentUrl(company.id, filing.id, 'kvittering'), {
-          credentials: 'include',
-        });
-        if (response.ok) {
-          const blob = await response.blob();
-          chosen = [new File([blob], receipt.filename, { type: receipt.content_type })];
-          showFiles();
-          attached = true;
-        }
+        const blob = await downloadMvaDocument(company.id, filing.id, 'kvittering');
+        chosen = [new File([blob], receipt.filename, { type: receipt.content_type })];
+        showFiles();
+        attached = true;
       } catch {
         // Skjemaet står fylt ut likevel; linjen under sier at PDF-en mangler.
       }
@@ -4270,7 +4277,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       show(el('#form-card'), mayWrite);
       show(el('#readonly'), !mayWrite);
       // Hvilke KI-nivåer selskapet har nå. Ikke ventet på: lesingen virker på
-      // «Gratis» til svaret kommer.
+      // «Lite» til svaret kommer.
       if (mayWrite) void ki.refresh();
 
       fillTaxSelect(taxSelect, catalogue.tax_codes);
@@ -4429,6 +4436,77 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         }
       }
       if (mayWrite && Number.isInteger(filingId) && filingId > 0) await fillFromMva(filingId);
+
+      const handoff = consumeKiHandoff('kontantstrom_fyll', company.id);
+      if (mayWrite && handoff !== null) {
+        const prefill: KontantstromPrefill = handoff.kontantstrom;
+        if (prefill.direction === 'inn' || prefill.direction === 'ut') {
+          const dirRadio = form.querySelector<HTMLInputElement>(
+            `input[name="direction"][value="${prefill.direction}"]`,
+          );
+          if (dirRadio !== null) {
+            dirRadio.checked = true;
+            fillTypes();
+            fillParties();
+            syncSubmitLabel();
+          }
+        }
+        if (prefill.description !== null && prefill.description !== '') {
+          descriptionBox.value = prefill.description;
+          written = prefill.description;
+          readWith = prefill.description;
+          ownDescription = false;
+          markField('description', SOURCE_LABEL.ki, 'ki');
+        }
+        const hasFields =
+          prefill.gross_amount !== null ||
+          prefill.type_code !== null ||
+          prefill.counterparty_name !== null ||
+          prefill.party_id !== null ||
+          prefill.occurred_on !== null;
+        if (hasFields) {
+          revealFields();
+          if (prefill.occurred_on !== null) {
+            dateInput.value = prefill.occurred_on;
+            markField('occurred_on', SOURCE_LABEL.ki, 'ki');
+            await refreshVatForDate(dateInput.value);
+            fillTypes();
+          }
+          if (prefill.type_code !== null) {
+            const matchedType = catalogue.types.find((entry) => entry.code === prefill.type_code);
+            if (matchedType !== undefined) {
+              typeSelect.value = matchedType.code;
+              applyType();
+              markField('type_code', SOURCE_LABEL.ki, 'ki');
+              const allowedCodes = new Set(catalogue.tax_codes.map((c) => c.code));
+              if (prefill.tax_code !== null && allowedCodes.has(prefill.tax_code)) {
+                taxSelect.value = prefill.tax_code;
+              }
+              markField('tax_code', SOURCE_LABEL.ki, 'ki');
+            }
+          }
+          if (prefill.gross_amount !== null) {
+            const amountInput = form.querySelector<HTMLInputElement>('input[name="gross_amount"]');
+            if (amountInput !== null) {
+              amountInput.value = prefill.gross_amount;
+              markField('gross_amount', SOURCE_LABEL.ki, 'ki');
+            }
+          }
+          if (prefill.party_id !== null) {
+            const matchedParty = parties.find((p) => p.id === prefill.party_id) ?? null;
+            setPartyText(matchedParty?.name ?? prefill.counterparty_name ?? '', matchedParty);
+            markField('party_id', SOURCE_LABEL.ki, 'ki');
+          } else if (prefill.counterparty_name !== null) {
+            setPartyText(prefill.counterparty_name, null);
+            markField('party_id', SOURCE_LABEL.ki, 'ki');
+          }
+          setStatus(
+            formStatus,
+            'Fylt ut fra beskrivelsen din. Kontroller feltene og legg gjerne ved bilag før du fører.',
+            'ok',
+          );
+        }
+      }
     } catch (error: unknown) {
       loading.hidden = true;
       setStatus(

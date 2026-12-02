@@ -18,15 +18,18 @@ Neither raw upstream payloads nor personal identifiers are logged.
 
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from typing import Any
 
 import httpx
 
 from myntos.core.config import Settings, get_settings
 from myntos.integrations.altinn import systemregister
+
+logger = logging.getLogger(__name__)
 
 SCOPE = "skatteetaten:frister"
 RESOURCE = systemregister.FRISTER_RESOURCE
@@ -106,6 +109,8 @@ def base_url(settings: Settings | None = None) -> str:
 
 
 def _parse_date(value: Any) -> date | None:
+    if isinstance(value, datetime):
+        return value.date()
     if isinstance(value, date):
         return value
     if not isinstance(value, str):
@@ -309,10 +314,12 @@ def parse_frister_response(payload: Any) -> tuple[SkatteetatenFrist, ...]:
             or []
         )
     else:
-        return ()
+        logger.error("Skatteetaten Frister API returned unexpected JSON shape")
+        raise SkatteetatenFristerError("Uventet svar fra Skatteetatens Frister API.")
 
     if not isinstance(raw_items, list):
-        return ()
+        logger.error("Skatteetaten Frister API returned non-list items")
+        raise SkatteetatenFristerError("Uventet svar fra Skatteetatens Frister API.")
 
     parsed: list[SkatteetatenFrist] = []
     for entry in raw_items:
@@ -349,16 +356,24 @@ async def fetch_frister(
         async with _client() as client:
             response = await client.get(url, params=params, headers=headers)
     except httpx.HTTPError as err:
+        logger.error(
+            "Skatteetaten Frister API request failed: %s", type(err).__name__, exc_info=err
+        )
         raise SkatteetatenFristerError("Klarte ikke å nå Skatteetatens Frister API.") from err
 
     if response.status_code == httpx.codes.NOT_FOUND:
         return ()
     if response.status_code >= 400:
+        if response.status_code in (401, 403):
+            logger.warning("Skatteetaten Frister API answered HTTP %d", response.status_code)
+        else:
+            logger.error("Skatteetaten Frister API answered HTTP %d", response.status_code)
         raise _parse_error(response)
 
     try:
         body: Any = response.json()
     except ValueError as err:
+        logger.error("Skatteetaten Frister API returned unreadable JSON", exc_info=err)
         raise SkatteetatenFristerError(
             "Uventet svar fra Skatteetatens Frister API.",
             status_code=response.status_code,

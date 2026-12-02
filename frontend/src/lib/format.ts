@@ -7,24 +7,64 @@
  * would be a second source of truth, and a float one at that.
  */
 
-const KRONER = new Intl.NumberFormat('nb-NO', {
+import { isEnglish } from './i18n';
+
+const KRONER_NB = new Intl.NumberFormat('nb-NO', {
   style: 'currency',
   currency: 'NOK',
   minimumFractionDigits: 2,
 });
 
-const DATE = new Intl.DateTimeFormat('nb-NO', { day: '2-digit', month: 'short', year: 'numeric' });
+const KRONER_EN = new Intl.NumberFormat('en-GB', {
+  style: 'currency',
+  currency: 'NOK',
+  minimumFractionDigits: 2,
+});
+
+const DATE_NB = new Intl.DateTimeFormat('nb-NO', { day: '2-digit', month: 'short', year: 'numeric' });
+const DATE_EN = new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+
+const ISO_DATE_PREFIX = /^(\d{4})-(\d{2})-(\d{2})/;
 
 export function kroner(amount: string): string {
   const value = Number(amount);
-  return Number.isFinite(value) ? KRONER.format(value) : `${amount} kr`;
+  const en = isEnglish();
+  if (!Number.isFinite(value)) return en ? `NOK ${amount}` : `${amount} kr`;
+  return (en ? KRONER_EN : KRONER_NB).format(value);
 }
 
-/** Formats an ISO date (`2026-03-14`) without letting the timezone shift it. */
+/**
+ * Formats an ISO date (`2026-03-14`) or ISO datetime (`2026-03-14T12:34:56Z`)
+ * without letting the timezone shift it. Returns `value` unchanged if it does
+ * not start with a valid calendar date.
+ */
 export function isoDate(value: string): string {
-  const [year, month, day] = value.split('-').map(Number);
-  if (year === undefined || month === undefined || day === undefined) return value;
-  return DATE.format(new Date(year, month - 1, day));
+  const match = ISO_DATE_PREFIX.exec(value.trim());
+  if (match === null) return value;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (
+    !Number.isFinite(year) ||
+    !Number.isFinite(month) ||
+    !Number.isFinite(day) ||
+    month < 1 ||
+    month > 12 ||
+    day < 1 ||
+    day > 31
+  ) {
+    return value;
+  }
+  const date = new Date(year, month - 1, day);
+  if (
+    !Number.isFinite(date.getTime()) ||
+    date.getFullYear() !== year ||
+    date.getMonth() !== month - 1 ||
+    date.getDate() !== day
+  ) {
+    return value;
+  }
+  return (isEnglish() ? DATE_EN : DATE_NB).format(date);
 }
 
 /** Today as `yyyy-mm-dd`, in the browser's own calendar. */

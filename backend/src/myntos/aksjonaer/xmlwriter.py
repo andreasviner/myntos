@@ -14,6 +14,7 @@ schema validation succeeds.
 from __future__ import annotations
 
 import hashlib
+import logging
 import re
 import xml.etree.ElementTree as ET
 from collections.abc import Sequence
@@ -30,6 +31,8 @@ from myntos.aksjonaer.codes import (
 )
 from myntos.aksjonaer.compute import ComputedShareClass, ShareholderYearState
 from myntos.domain.ledger.models import Company
+
+logger = logging.getLogger(__name__)
 
 _ZERO = Decimal("0")
 _TWO = Decimal("0.01")
@@ -1135,6 +1138,7 @@ def parse_prefill_documents(
         try:
             root = ET.fromstring(xml_text)  # noqa: S314 - trusted Skatteetaten API response
         except ET.ParseError:
+            logger.exception("Skatteetaten RF-1086 prefill XML could not be parsed")
             continue
         blankett = (root.attrib.get("blankettnummer") or "").strip().upper()
         skjemanr = (root.attrib.get("skjemanummer") or "").strip()

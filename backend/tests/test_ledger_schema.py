@@ -25,6 +25,8 @@ from alembic.script import ScriptDirectory
 from myntos.aarsregnskap import models as aarsregnskap_models  # noqa: F401
 from myntos.aksjonaer import models as aksjonaer_models  # noqa: F401
 from myntos.amelding import models as amelding_models  # noqa: F401
+from myntos.auth import oauth_models as oauth_models
+from myntos.auth import passkey_models as passkey_models
 from myntos.db.base import Base
 
 # Both imported for the side effect of registering their tables on
@@ -32,29 +34,53 @@ from myntos.db.base import Base
 # registered, so a new model module that is not imported here would silently
 # drop out of the check.
 from myntos.domain.altinn import models as altinn_models  # noqa: F401
+from myntos.domain.analyse import models as analyse_models  # noqa: F401
 from myntos.domain.anlegg import models as anlegg_models  # noqa: F401
 from myntos.domain.arsoppgjor import landbruk_models  # noqa: F401
+from myntos.domain.arsoppgjor import models as arsoppgjor_models  # noqa: F401
 from myntos.domain.attestering import models as attestering_models  # noqa: F401
+from myntos.domain.avtaler import models as avtaler_models  # noqa: F401
 from myntos.domain.bank import models as bank_models  # noqa: F401
+from myntos.domain.bank import payment_models as bank_payment_models  # noqa: F401
 from myntos.domain.bilag import models as bilag_models  # noqa: F401
 from myntos.domain.budsjett import models as budsjett_models  # noqa: F401
+from myntos.domain.byraa import models as byraa_models  # noqa: F401
+from myntos.domain.crm import models as crm_models  # noqa: F401
 from myntos.domain.data_sharing import models as data_sharing_models  # noqa: F401
+from myntos.domain.faktura import models as faktura_models  # noqa: F401
+from myntos.domain.faktura import portal_models as faktura_portal_models  # noqa: F401
+from myntos.domain.feedback import models as feedback_models  # noqa: F401
+from myntos.domain.firmakort import models as firmakort_models  # noqa: F401
+from myntos.domain.forening import models as forening_models  # noqa: F401
+from myntos.domain.fravaer import models as fravaer_models  # noqa: F401
 from myntos.domain.frister import models as frister_models  # noqa: F401
+from myntos.domain.hr import models as hr_models  # noqa: F401
 from myntos.domain.identity import models as identity_models  # noqa: F401
+from myntos.domain.ki import chat_actions as ki_chat_action_models  # noqa: F401
 from myntos.domain.ki import models as ki_models  # noqa: F401
+from myntos.domain.ki_questions import models as ki_question_models  # noqa: F401
+from myntos.domain.klima import models as klima_models  # noqa: F401
+from myntos.domain.konsern import models as konsern_models  # noqa: F401
 from myntos.domain.laan import models as laan_models  # noqa: F401
+from myntos.domain.lager import models as lager_models  # noqa: F401
 from myntos.domain.ledger import models  # noqa: F401
 from myntos.domain.leverandor import models as leverandor_models  # noqa: F401
 from myntos.domain.lonn import models as lonn_models  # noqa: F401
+from myntos.domain.mottak import autopost_models as autopost_models
+from myntos.domain.mottak import models as mottak_models  # noqa: F401
 from myntos.domain.mva import models as mva_models  # noqa: F401
+from myntos.domain.peppol import models as peppol_models  # noqa: F401
 from myntos.domain.periodisering import models as periodisering_models  # noqa: F401
 from myntos.domain.produkter import models as produkter_models  # noqa: F401
 from myntos.domain.reise import models as reise_models  # noqa: F401
 from myntos.domain.server_errors import models as server_error_models  # noqa: F401
+from myntos.domain.skatt_ekstra import models as skatt_ekstra_models  # noqa: F401
 from myntos.domain.tilbud import models as tilbud_models  # noqa: F401
 from myntos.domain.timer import models as timer_models  # noqa: F401
+from myntos.domain.vaktplan import models as vaktplan_models  # noqa: F401
 from myntos.domain.verdipapirer import models as verdipapirer_models  # noqa: F401
 from myntos.domain.webhooks import models as webhooks_models  # noqa: F401
+from myntos.saft import models as saft_models  # noqa: F401
 from myntos.skattemelding import models as skattemelding_models  # noqa: F401
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
@@ -992,4 +1018,73 @@ def test_quotes_and_orders_migration_roundtrips_upgrade_and_downgrade() -> None:
         reupgraded = _reflect(connection)
         assert reupgraded["quote"] == upgraded["quote"]
         assert reupgraded["quote_line"] == upgraded["quote_line"]
+    engine.dispose()
+
+
+def test_company_created_at_migration_backfills_and_roundtrips() -> None:
+    """Migration ``c3d4e5f6a703`` backfills ``company.created_at`` honestly and roundtrips."""
+    engine = sa.create_engine("sqlite://")
+    with engine.begin() as connection:
+        _run_until(
+            connection,
+            "c3d4e5f6a703",
+            [
+                "INSERT INTO organization (id, name, slug, created_at, name_is_placeholder) "
+                "VALUES (1, 'Konto', 'konto', '2026-08-15 08:00:00', 0)",
+                "INSERT INTO app_user (id, email, full_name, is_active, failed_login_attempts, "
+                "created_at) VALUES (1, 'eier@example.no', 'Eier', 1, 0, '2026-08-15 08:00:00')",
+                # Co 1: set up in October, long after org signup — must keep membership time.
+                "INSERT INTO company (id, organization_id, orgnr, name, country, currency_code, "
+                "vat_registered, in_foretaksregisteret, plan, ki_enabled, agent_access_enabled, "
+                "data_sharing, vat_period_type, vat_category) VALUES "
+                "(1, 1, '910000004', 'Oktober AS', 'NO', 'NOK', 1, 0, 'free', 1, 0, 'none', "
+                "'toMaaneder', 'alminnelig')",
+                "INSERT INTO company_membership (id, company_id, user_id, role, created_at) "
+                "VALUES (1, 1, 1, 'owner', '2026-10-12 10:30:00')",
+                # Co 2: verified in August, membership backfilled on 2026-09-03 — earliest wins.
+                "INSERT INTO company (id, organization_id, orgnr, name, country, currency_code, "
+                "vat_registered, in_foretaksregisteret, plan, ki_enabled, agent_access_enabled, "
+                "data_sharing, vat_period_type, vat_category, verified_at) VALUES "
+                "(2, 1, '910000012', 'August AS', 'NO', 'NOK', 1, 0, 'free', 1, 0, 'none', "
+                "'toMaaneder', 'alminnelig', '2026-08-29 14:00:00')",
+                "INSERT INTO company_membership (id, company_id, user_id, role, created_at) "
+                "VALUES (2, 2, 1, 'owner', '2026-09-03 12:00:00')",
+                # Co 3: no company-scoped timestamps at all — falls back to organization.created_at.
+                "INSERT INTO company (id, organization_id, orgnr, name, country, currency_code, "
+                "vat_registered, in_foretaksregisteret, plan, ki_enabled, agent_access_enabled, "
+                "data_sharing, vat_period_type, vat_category) VALUES "
+                "(3, 1, '910000020', 'Uten Spor AS', 'NO', 'NOK', 1, 0, 'free', 1, 0, 'none', "
+                "'toMaaneder', 'alminnelig')",
+            ],
+        )
+
+        rows = {
+            row[0]: str(row[1])[:19]
+            for row in connection.execute(
+                sa.text("SELECT id, created_at FROM company ORDER BY id")
+            ).fetchall()
+        }
+        assert rows == {
+            1: "2026-10-12 10:30:00",
+            2: "2026-08-29 14:00:00",
+            3: "2026-08-15 08:00:00",
+        }
+
+        config = Config(str(BACKEND_ROOT / "alembic.ini"))
+        config.set_main_option("script_location", str(BACKEND_ROOT / "migrations"))
+        script = ScriptDirectory.from_config(config)
+        target = next(item for item in script.walk_revisions() if item.revision == "c3d4e5f6a703")
+        context = MigrationContext.configure(connection, opts={"target_metadata": Base.metadata})
+        upgraded = _reflect(connection)
+        assert "created_at" in upgraded["company"]["columns"]
+
+        with Operations.context(context):
+            target.module.downgrade()
+        downgraded = _reflect(connection)
+        assert "created_at" not in downgraded["company"]["columns"]
+
+        with Operations.context(context):
+            target.module.upgrade()
+        reupgraded = _reflect(connection)
+        assert reupgraded["company"] == upgraded["company"]
     engine.dispose()

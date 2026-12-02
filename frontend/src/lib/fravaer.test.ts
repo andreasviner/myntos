@@ -1,0 +1,152 @@
+import { describe, expect, it } from 'vitest';
+
+import type {
+  AbsenceListResponse,
+  SickLeaveFollowupListResponse,
+  VacationBalanceListResponse,
+} from './api_fravaer';
+import {
+  ABSENCE_KIND_OPTIONS,
+  INNTEKTSMELDING_YTELSE_OPTIONS,
+  absenceKindLabel,
+  absenceStatusMeta,
+  canApproveOrReject,
+  canCancelAbsence,
+  canCreateNavRefund,
+  canDeleteAbsence,
+  formatDays,
+  formatDaysUntilDue,
+  formatPeriodSplit,
+  inntektsmeldingStatusMeta,
+  milestoneStatusMeta,
+  normaliseDecimalInput,
+  summarizeFravaerKpis,
+  ytelseLabel,
+} from './fravaer';
+
+describe('fravaer pure helpers', () => {
+  it('maps all Norwegian absence kinds and statuses', () => {
+    expect(ABSENCE_KIND_OPTIONS).toHaveLength(7);
+    expect(absenceKindLabel('ferie')).toBe('Ferie');
+    expect(absenceKindLabel('sykemelding')).toBe('Sykemelding');
+    expect(absenceKindLabel('foreldrepermisjon')).toBe('Foreldrepermisjon');
+    expect(absenceKindLabel('ukjent')).toBe('ukjent');
+
+    expect(absenceStatusMeta('godkjent')).toEqual({ label: 'Godkjent', tone: 'positive' });
+    expect(absenceStatusMeta('sokt')).toEqual({ label: 'Til godkjenning', tone: 'warning' });
+    expect(absenceStatusMeta('avslatt')).toEqual({ label: 'Avslått', tone: 'danger' });
+    expect(absenceStatusMeta('kansellert')).toEqual({ label: 'Kansellert', tone: 'neutral' });
+  });
+
+  it('maps NAV Inntektsmelding ytelse, status, and follow-up tones', () => {
+    expect(INNTEKTSMELDING_YTELSE_OPTIONS).toHaveLength(5);
+    expect(ytelseLabel('sykepenger')).toBe('Sykepenger');
+    expect(ytelseLabel('svangerskapspenger')).toBe('Svangerskapspenger');
+
+    expect(inntektsmeldingStatusMeta('sendt_manuelt')).toEqual({
+      label: 'Sendt manuelt',
+      tone: 'positive',
+    });
+    expect(inntektsmeldingStatusMeta('klar')).toEqual({ label: 'Klar', tone: 'warning' });
+    expect(milestoneStatusMeta('forfalt')).toEqual({ label: 'Forfalt', tone: 'danger' });
+    expect(milestoneStatusMeta('snart')).toEqual({ label: 'Innen 7 dager', tone: 'warning' });
+    expect(milestoneStatusMeta('kommende')).toEqual({ label: 'Kommende', tone: 'neutral' });
+  });
+
+  it('formats days, due offsets, and 16-day employer vs NAV period splits', () => {
+    expect(formatDays('1.00')).toBe('1 dag');
+    expect(formatDays('25.00')).toBe('25 dager');
+    expect(formatDays('3.50')).toBe('3,5 dager');
+    expect(formatDays('2.25')).toBe('2,25 dager');
+
+    expect(formatDaysUntilDue(-5)).toBe('Forfalt for 5 dager siden');
+    expect(formatDaysUntilDue(-1)).toBe('Forfalt i går');
+    expect(formatDaysUntilDue(0)).toBe('Frist i dag');
+    expect(formatDaysUntilDue(1)).toBe('Om 1 dag');
+    expect(formatDaysUntilDue(6)).toBe('Om 6 dager');
+
+    expect(formatPeriodSplit(16, 9, 'sykemelding')).toBe('16 d. arbeidsgiver · 9 d. NAV');
+    expect(formatPeriodSplit(5, 0, 'egenmelding')).toBe('5 d. arbeidsgiverperiode');
+    expect(formatPeriodSplit(0, 60, 'foreldrepermisjon')).toBe('60 d. NAV');
+    expect(formatPeriodSplit(0, 0, 'ferie')).toBe('–');
+  });
+
+  it('enforces action eligibility rules for approval, NAV refund, cancel, and delete', () => {
+    expect(canApproveOrReject({ status: 'sokt' })).toBe(true);
+    expect(canApproveOrReject({ status: 'godkjent' })).toBe(false);
+
+    expect(
+      canCreateNavRefund({
+        status: 'godkjent',
+        kind: 'sykemelding',
+        nav_period_days: 7,
+        nav_refund_claim_id: null,
+      }),
+    ).toBe(true);
+    expect(
+      canCreateNavRefund({
+        status: 'godkjent',
+        kind: 'sykemelding',
+        nav_period_days: 0,
+        nav_refund_claim_id: null,
+      }),
+    ).toBe(false);
+    expect(
+      canCreateNavRefund({
+        status: 'godkjent',
+        kind: 'sykemelding',
+        nav_period_days: 7,
+        nav_refund_claim_id: 42,
+      }),
+    ).toBe(false);
+    expect(
+      canCreateNavRefund({
+        status: 'sokt',
+        kind: 'sykemelding',
+        nav_period_days: 7,
+        nav_refund_claim_id: null,
+      }),
+    ).toBe(false);
+
+    expect(canDeleteAbsence({ status: 'sokt', nav_refund_claim_id: null })).toBe(true);
+    expect(canDeleteAbsence({ status: 'godkjent', nav_refund_claim_id: null })).toBe(false);
+    expect(canCancelAbsence({ status: 'godkjent', nav_refund_claim_id: null })).toBe(true);
+    expect(canCancelAbsence({ status: 'godkjent', nav_refund_claim_id: 12 })).toBe(false);
+  });
+
+  it('summarizes KPI tiles and normalises Norwegian decimal input', () => {
+    const balances: VacationBalanceListResponse = {
+      company_id: 1,
+      year: 2026,
+      total_entitled_days: 56,
+      total_transferred_days: 4,
+      total_used_days: '10.00',
+      total_planned_days: '5.00',
+      total_remaining_days: '45.00',
+      balances: [],
+    };
+    const absences: AbsenceListResponse = {
+      company_id: 1,
+      pending_count: 2,
+      active_sick_count: 1,
+      items: [],
+    };
+    const followups: SickLeaveFollowupListResponse = {
+      company_id: 1,
+      as_of: '2026-04-01',
+      overdue_milestone_count: 1,
+      upcoming_within_7d_count: 2,
+      cases: [],
+    };
+
+    expect(summarizeFravaerKpis(balances, absences, followups)).toEqual({
+      remainingVacationDays: '45 dager',
+      pendingApprovalCount: 2,
+      activeSickCount: 1,
+      urgentFollowupsCount: 3,
+    });
+
+    expect(normaliseDecimalInput(' 52 500,50 ')).toBe('52500.50');
+    expect(normaliseDecimalInput('')).toBeNull();
+  });
+});

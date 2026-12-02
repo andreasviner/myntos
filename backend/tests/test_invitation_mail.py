@@ -595,7 +595,7 @@ def test_the_invitation_still_works_when_the_relay_refuses(
     invitation = _invite(client, company_id, "ola@example.no")
 
     assert invitation["email_sent"] is False
-    assert invitation["invite_url"].startswith("https://app.example/invitasjon/?token=")
+    assert invitation["invite_url"].startswith("https://app.example/invitasjon/#token=")
     # And it is a real invitation: the colleague can still use the link.
     colleague = TestClient(client.app, base_url=TEST_ORIGIN)
     register(colleague, "ola@example.no", full_name="Ola Nordmann")

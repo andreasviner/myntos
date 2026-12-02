@@ -33,10 +33,15 @@ anybody can make a key.
 - Myntos's own KI (reading receipts, filling in invoices, reading the
   vouchers for «Analyse») is different: Løynd, inside the EEA, and nothing
   stored there
-  (https://myntos.no/llms/help/ai/what-myntos-ki-does.md). The card
-  «KI-agenter og API-nøkler» and the window «Inviter en KI eller et program»
-  on the company page say so too, with the link «Les mer om KI i Myntos» to
-  the «Om KI» page (`https://myntos.no/ki/about/`).
+  (https://myntos.no/llms/help/ai/what-myntos-ki-does.md), unless an owner or
+  administrator explicitly configures a custom AI backend under
+  «Utviklerinnstillinger» (`https://myntos.no/utvikler/#ki-backend`), in which
+  case text prompts for the configured levels go to the endpoint the company
+  chose and the company itself is responsible for where it runs
+  ([Configure your own AI backend (Egen KI-backend)](https://myntos.no/llms/help/ai/configure-custom-ai-backend.md)).
+  The card «KI-agenter og API-nøkler» and the window «Inviter en KI eller et
+  program» on the company page say so too, with the link «Les mer om KI i
+  Myntos» to the «Om KI» page (`https://myntos.no/ki/about/`).
 - Myntos's privacy statement (`https://myntos.no/personvern/`) says the same.
 
 ## Related

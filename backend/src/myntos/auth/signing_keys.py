@@ -354,11 +354,14 @@ def warn_expiring_digdir_keys(
                 warn_before_days=warn_before_days,
             )
         except SigningKeyError:
-            logger.warning("Configured Digdir signing key file for %s could not be read", client)
+            logger.exception(
+                "Configured Digdir signing key file for %s could not be read",
+                client,
+            )
             continue
         checked.append(status)
         if status.state is KeyAgeState.EXPIRED:
-            logger.warning(
+            logger.error(
                 "Digdir signing key for %s is %d days old (limit %d days); "
                 "rotate in Samarbeidsportalen now (see docs/integrations/maskinporten.md)",
                 client,

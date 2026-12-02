@@ -203,8 +203,10 @@ class BankStatementLine(Base):
         ForeignKey("gl_transaction.id", ondelete="SET NULL")
     )
     # "bekreftet" when somebody confirmed an existing voucher, "opprettet" when
-    # the voucher was posted from this line, or "flere_bilag" when the line is
-    # reconciled against several existing vouchers via BankLineVoucherMatch.
+    # the voucher was posted from this line, "flere_bilag" when the line is
+    # reconciled against several existing vouchers via BankLineVoucherMatch, or
+    # "splittet_bilag" when one voucher is split across multiple bank lines via
+    # BankVoucherSplitLine.
     match_kind: Mapped[str | None] = mapped_column(String(16))
     matched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     matched_by_user_id: Mapped[int | None] = mapped_column(
@@ -221,8 +223,12 @@ class BankStatementLine(Base):
 
     @property
     def is_matched(self) -> bool:
-        """True when reconciled to one voucher or to several via ``voucher_matches``."""
-        return self.transaction_pk is not None or bool(self.voucher_matches)
+        """True when reconciled to one voucher, several vouchers, or a split voucher."""
+        return (
+            self.transaction_pk is not None
+            or bool(self.voucher_matches)
+            or self.match_kind == "splittet_bilag"
+        )
 
 
 class BankLineVoucherMatch(Base):

@@ -19,7 +19,7 @@ export const WEBHOOK_EVENT_OPTIONS: readonly WebhookEventOption[] = [
   {
     value: 'faktura.utstedt',
     label: 'Faktura utstedt',
-    description: 'Når en salgsfaktura eller kreditnota blir utstedt.',
+    description: 'Når en salgsfaktura blir utstedt og bokført.',
   },
   {
     value: 'faktura.betalt',
@@ -27,9 +27,29 @@ export const WEBHOOK_EVENT_OPTIONS: readonly WebhookEventOption[] = [
     description: 'Når en innbetaling registreres på en faktura.',
   },
   {
+    value: 'faktura.kreditert',
+    label: 'Faktura kreditert',
+    description: 'Når en hel eller delvis kreditnota utstedes.',
+  },
+  {
+    value: 'faktura.sendt',
+    label: 'Faktura sendt (EHF)',
+    description: 'Når en faktura sendes elektronisk over Peppol.',
+  },
+  {
     value: 'bilag.bokfort',
     label: 'Bilag bokført',
-    description: 'Når et nytt bilag føres i regnskapet.',
+    description: 'Når et nytt bilag føres (betaling, sammensatt eller manuelt bilag).',
+  },
+  {
+    value: 'leverandorfaktura.bokfort',
+    label: 'Leverandørfaktura bokført',
+    description: 'Når en leverandørfaktura eller kreditnota føres på 2400.',
+  },
+  {
+    value: 'leverandorfaktura.betalt',
+    label: 'Leverandørfaktura betalt',
+    description: 'Når en betaling registreres mot en leverandørfaktura.',
   },
   {
     value: 'innkommende.mottatt',

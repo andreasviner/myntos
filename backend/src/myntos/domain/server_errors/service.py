@@ -24,6 +24,11 @@ if TYPE_CHECKING:
     from myntos.domain.server_errors.recorder import Occurrence
 
 
+CLIENT_LOGGER_PREFIX = "myntos.frontend."
+#: Maximum distinct open browser error rows in ``server_error`` (SEC-29).
+MAX_OPEN_CLIENT_ERRORS = 50
+
+
 class ServerErrorStatus(enum.StrEnum):
     """Whether the operator has called it fixed. ``resolved_at`` is the stored form."""
 
@@ -46,11 +51,28 @@ async def store(db: AsyncSession, occurrences: Iterable[Occurrence]) -> list[Ser
     (``recorder.store_pending``). One that was already open is not news.
     """
     news: list[ServerError] = []
+    open_client_errors: int | None = None
     for seen in occurrences:
         row = await db.scalar(
             select(ServerError).where(ServerError.fingerprint == seen.fingerprint)
         )
         if row is None:
+            if seen.logger.startswith(CLIENT_LOGGER_PREFIX):
+                if open_client_errors is None:
+                    open_client_errors = int(
+                        await db.scalar(
+                            select(func.count())
+                            .select_from(ServerError)
+                            .where(
+                                ServerError.resolved_at.is_(None),
+                                ServerError.logger.like(f"{CLIENT_LOGGER_PREFIX}%"),
+                            )
+                        )
+                        or 0
+                    )
+                if open_client_errors >= MAX_OPEN_CLIENT_ERRORS:
+                    continue
+                open_client_errors += 1
             row = ServerError(
                 fingerprint=seen.fingerprint,
                 logger=seen.logger,

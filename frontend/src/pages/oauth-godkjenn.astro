@@ -1,0 +1,406 @@
+---
+import Loader from '../components/Loader.astro';
+import BaseLayout from '../layouts/BaseLayout.astro';
+
+/*
+  Godkjenningsside for OAuth 2.1 + PKCE (S256).
+
+  Eksterne klienter (for eksempel Claude Desktop, Cursor eller en egen MCP-klient)
+  sender brukeren hit med client_id, redirect_uri, code_challenge (S256), scope
+  og valgfri state. Brukeren velger hvilket selskap tilgangen gjelder, ser over
+  tilgangsnivå og eventuelle godkjenningskrav, og godkjenner før nettleseren
+  sender tilbake en engangs autorisasjonskode.
+*/
+---
+
+<BaseLayout
+  title="Godkjenn OAuth-tilgang | Myntos"
+  description="Velg selskap og godkjenn tilgang for en ekstern OAuth 2.1- eller MCP-klient."
+  chrome="minimal"
+>
+  <section class="card oauth-card" aria-labelledby="oauth-tittel">
+    <p class="eyebrow">OAuth 2.1 + PKCE</p>
+    <h1 id="oauth-tittel">Godkjenn OAuth-tilgang</h1>
+
+    <p class="status" id="oauth-status" role="status" hidden></p>
+
+    <div class="loading-box" id="oauth-loading">
+      <Loader variant="inline" size={32} shadow={false} label="Forbereder godkjenning …" />
+    </div>
+
+    <div id="oauth-invalid" hidden>
+      <p class="card-hint" id="oauth-invalid-text"></p>
+      <a class="btn btn-ghost" href="/utvikler/">Tilbake til Utviklerinnstillinger</a>
+    </div>
+
+    <form id="oauth-form" class="oauth-form" novalidate hidden>
+      <div class="oauth-meta">
+        <p><strong>Klient:</strong> <span id="oauth-client-name"></span> (<code id="oauth-client-id"></code>)</p>
+        <p><strong>Tilbakekoblingsadresse:</strong> <code id="oauth-redirect-uri"></code></p>
+      </div>
+
+      <label class="field">
+        <span>Velg hvilket selskap tilgangen skal gjelde for</span>
+        <select id="oauth-company"></select>
+        <span class="field-hint">
+          Tilgangen låses strengt til dette ene selskapet og følger dine rettigheter og Myntos sine
+          regler for API-nøkler.
+        </span>
+      </label>
+
+      <div class="notice-box" id="oauth-api-off-notice" hidden>
+        <p>
+          <strong>API- og KI-tilgang er slått av for dette selskapet.</strong> En eier eller
+          administrator må slå på tilgangen under
+          <a href="/organisasjon/#tilgang">Innstillinger for selskapet → Tilgang</a> før OAuth-koden
+          kan utstedes.
+        </p>
+      </div>
+
+      <fieldset class="scope-box">
+        <legend>Tilganger som gis</legend>
+        <label class="check-row">
+          <input type="checkbox" checked disabled />
+          <span><strong>Lese (read)</strong> – lese regnskap, bilag, fakturaer, rapporter og frister</span>
+        </label>
+        <label class="check-row">
+          <input type="checkbox" id="oauth-scope-write" />
+          <span><strong>Forberede (write)</strong> – opprette fakturautkast, kunder og forslag</span>
+        </label>
+        <label class="check-row indent" id="oauth-approval-write-row" hidden>
+          <input type="checkbox" id="oauth-approval-write" />
+          <span>Krev min godkjenning på /godkjenning/ før «write» utføres</span>
+        </label>
+        <label class="check-row">
+          <input type="checkbox" id="oauth-scope-post" />
+          <span><strong>Bokføre (post)</strong> – bokføre bilag og utstede fakturaer (kan ikke angres)</span>
+        </label>
+        <label class="check-row indent" id="oauth-approval-post-row" hidden>
+          <input type="checkbox" id="oauth-approval-post" checked />
+          <span>Krev min godkjenning på /godkjenning/ før «post» utføres (anbefalt)</span>
+        </label>
+      </fieldset>
+
+      <p class="card-hint">
+        Klienten kan aldri endre bankkontonummer, styre brukertilgang eller sende noe til
+        Skatteetaten uten din godkjenning. Du kan når som helst stoppe tilgangen under
+        <a href="/organisasjon/#tilgang">Tilgang</a>.
+      </p>
+
+      <div class="oauth-actions">
+        <button type="submit" class="btn btn-primary" id="oauth-approve-btn">
+          Godkjenn og send tilbake
+        </button>
+        <button type="button" class="btn btn-ghost" id="oauth-cancel-btn">Avbryt</button>
+      </div>
+    </form>
+  </section>
+</BaseLayout>
+
+<style>
+  .oauth-card {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+  }
+
+  .eyebrow {
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: var(--muted);
+    margin: 0;
+  }
+
+  .oauth-card h1 {
+    margin: 0;
+  }
+
+  .oauth-form {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+  }
+
+  .oauth-meta {
+    padding: 0.85rem 1rem;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    font-size: 0.92rem;
+    word-break: break-all;
+  }
+
+  .oauth-meta p {
+    margin: 0;
+  }
+
+  .notice-box {
+    padding: 0.85rem 1rem;
+    background: var(--gold-soft);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-small);
+    font-size: 0.92rem;
+  }
+
+  .notice-box p {
+    margin: 0;
+  }
+
+  .scope-box {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    padding: 0.9rem 1rem;
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+  }
+
+  .scope-box legend {
+    font-weight: 600;
+    padding: 0 0.35rem;
+  }
+
+  .check-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.5rem;
+    font-size: 0.94rem;
+    cursor: pointer;
+  }
+
+  .check-row input[type='checkbox'] {
+    margin-top: 0.2rem;
+    width: auto;
+  }
+
+  .check-row.indent {
+    margin-left: 1.5rem;
+    color: var(--muted);
+    font-size: 0.88rem;
+  }
+
+  .oauth-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.65rem;
+  }
+</style>
+
+<script>
+  import { ApiError, type Company } from '../lib/api';
+  import { authorizeOAuth, getOAuthAuthorizeInfo } from '../lib/api_byraa_dev';
+  import {
+    buildOAuthCallbackUrl,
+    parseOAuthQueryParams,
+    type ParsedOAuthQuery,
+  } from '../lib/byraa';
+  import { loadCompanies } from '../lib/company';
+  import { clearStatus, el, setStatus, show } from '../lib/dom';
+  import { orgnummer } from '../lib/format';
+  import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
+  import { activeCompanyId } from '../lib/tenant';
+
+  const statusBox = el<HTMLParagraphElement>('#oauth-status');
+  const loadingBox = el<HTMLDivElement>('#oauth-loading');
+  const invalidBox = el<HTMLDivElement>('#oauth-invalid');
+  const invalidText = el<HTMLParagraphElement>('#oauth-invalid-text');
+  const form = el<HTMLFormElement>('#oauth-form');
+  const companySelect = el<HTMLSelectElement>('#oauth-company');
+  const apiOffNotice = el<HTMLDivElement>('#oauth-api-off-notice');
+  const scopeWrite = el<HTMLInputElement>('#oauth-scope-write');
+  const approvalWriteRow = el<HTMLLabelElement>('#oauth-approval-write-row');
+  const approvalWrite = el<HTMLInputElement>('#oauth-approval-write');
+  const scopePost = el<HTMLInputElement>('#oauth-scope-post');
+  const approvalPostRow = el<HTMLLabelElement>('#oauth-approval-post-row');
+  const approvalPost = el<HTMLInputElement>('#oauth-approval-post');
+  const approveBtn = el<HTMLButtonElement>('#oauth-approve-btn');
+  const cancelBtn = el<HTMLButtonElement>('#oauth-cancel-btn');
+
+  let parsedQuery: ParsedOAuthQuery | null = null;
+  let verifiedRedirectUri: string | null = null;
+  let allCompanies: Company[] = [];
+
+  function selectedCompany(): Company | undefined {
+    const id = Number(companySelect.value);
+    return allCompanies.find((c) => c.id === id);
+  }
+
+  function syncScopeControls(): void {
+    const company = selectedCompany();
+    const apiEnabled = company?.agent_access_enabled === true;
+    const mayCreate = canInCompany(company, 'agent_key:create');
+    const mayWrite =
+      canInCompany(company, 'ledger:write') ||
+      canInCompany(company, 'time:self:write') ||
+      canInCompany(company, 'employee:self:write');
+    const mayPost = canInCompany(company, 'ledger:write');
+
+    show(apiOffNotice, company !== undefined && !apiEnabled);
+    scopeWrite.disabled = !mayWrite;
+    if (!mayWrite) scopeWrite.checked = false;
+    scopePost.disabled = !mayPost || !scopeWrite.checked;
+    if (!mayPost || !scopeWrite.checked) scopePost.checked = false;
+
+    show(approvalWriteRow, scopeWrite.checked);
+    show(approvalPostRow, scopePost.checked);
+    approveBtn.disabled =
+      verifiedRedirectUri === null || company === undefined || !apiEnabled || !mayCreate;
+  }
+
+  companySelect.addEventListener('change', syncScopeControls);
+  scopeWrite.addEventListener('change', syncScopeControls);
+  scopePost.addEventListener('change', syncScopeControls);
+
+  cancelBtn.addEventListener('click', () => {
+    if (parsedQuery === null || verifiedRedirectUri === null) return;
+    window.location.assign(
+      buildOAuthCallbackUrl(verifiedRedirectUri, {
+        error: 'access_denied',
+        state: parsedQuery.state,
+      }),
+    );
+  });
+
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (parsedQuery === null || verifiedRedirectUri === null) return;
+    const company = selectedCompany();
+    if (company === undefined) return;
+    clearStatus(statusBox);
+    approveBtn.disabled = true;
+    approveBtn.textContent = 'Godkjenner …';
+
+    const scopes: string[] = ['read'];
+    const approvalScopes: string[] = [];
+
+    if (scopeWrite.checked) {
+      if (approvalWrite.checked) approvalScopes.push('write');
+      else scopes.push('write');
+    }
+    if (scopePost.checked) {
+      if (approvalPost.checked || approvalWrite.checked) approvalScopes.push('post');
+      else scopes.push('post');
+    }
+
+    void authorizeOAuth({
+      client_id: parsedQuery.clientId,
+      company_id: company.id,
+      redirect_uri: verifiedRedirectUri,
+      scopes,
+      approval_scopes: approvalScopes,
+      code_challenge: parsedQuery.codeChallenge,
+      code_challenge_method: parsedQuery.codeChallengeMethod,
+      state: parsedQuery.state,
+    })
+      .then((res) => {
+        window.location.assign(
+          buildOAuthCallbackUrl(res.redirect_uri, {
+            code: res.code,
+            state: res.state,
+          }),
+        );
+      })
+      .catch((error: unknown) => {
+        setStatus(
+          statusBox,
+          error instanceof ApiError ? error.message : 'Kunne ikke utstede OAuth-kode.',
+        );
+        approveBtn.textContent = 'Godkjenn og send tilbake';
+        syncScopeControls();
+      });
+  });
+
+  async function init(): Promise<void> {
+    const parsed = parseOAuthQueryParams(window.location.search);
+    if (!parsed.ok) {
+      show(loadingBox, false);
+      invalidText.textContent = parsed.error;
+      show(invalidBox, true);
+      return;
+    }
+    parsedQuery = parsed.value;
+
+    try {
+      const session = await loadSession();
+      if (session === null) {
+        redirectToLogin();
+        return;
+      }
+
+      // Bekreft client_id og nøyaktig registrert redirect_uri hos backend før vi
+      // viser samtykkeskjemaet eller lar brukeren sendes tilbake (OAuth 2.1 §4.1.2.1).
+      let clientInfo;
+      try {
+        clientInfo = await getOAuthAuthorizeInfo(parsedQuery.clientId, parsedQuery.redirectUri);
+      } catch (error: unknown) {
+        if (error instanceof ApiError && error.isUnauthenticated) {
+          redirectToLogin();
+          return;
+        }
+        show(loadingBox, false);
+        invalidText.textContent =
+          error instanceof ApiError
+            ? error.message
+            : 'Ugyldig OAuth-klient eller uregistrert tilbakekoblingsadresse.';
+        show(invalidBox, true);
+        return;
+      }
+      verifiedRedirectUri = clientInfo.redirect_uri;
+
+      allCompanies = await loadCompanies();
+      if (allCompanies.length === 0) {
+        show(loadingBox, false);
+        invalidText.textContent =
+          'Du har ingen selskaper ennå. Opprett et selskap først før du kobler til en OAuth-klient.';
+        show(invalidBox, true);
+        return;
+      }
+
+      el('#oauth-client-name').textContent = clientInfo.client_name;
+      el('#oauth-client-id').textContent = clientInfo.client_id;
+      el('#oauth-redirect-uri').textContent = verifiedRedirectUri;
+
+      companySelect.replaceChildren(
+        ...allCompanies.map((c) => {
+          const opt = document.createElement('option');
+          opt.value = String(c.id);
+          opt.textContent = `${c.name} (${orgnummer(c.orgnr)})${c.agent_access_enabled ? '' : ' – API avslått'}`;
+          return opt;
+        }),
+      );
+
+      const preferredId = activeCompanyId();
+      const defaultCompany =
+        (preferredId !== null ? allCompanies.find((c) => c.id === preferredId) : undefined) ??
+        allCompanies[0];
+      if (defaultCompany !== undefined) {
+        companySelect.value = String(defaultCompany.id);
+      }
+
+      scopeWrite.checked = parsedQuery.requestedScopes.includes('write');
+      scopePost.checked = parsedQuery.requestedScopes.includes('post');
+      syncScopeControls();
+
+      show(loadingBox, false);
+      show(form, true);
+    } catch (error: unknown) {
+      if (error instanceof ApiError && error.isUnauthenticated) {
+        redirectToLogin();
+        return;
+      }
+      show(loadingBox, false);
+      setStatus(
+        statusBox,
+        error instanceof ApiError ? error.message : 'Kunne ikke laste godkjenningssiden.',
+      );
+    }
+  }
+
+  void init();
+</script>

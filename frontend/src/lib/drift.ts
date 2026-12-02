@@ -5,17 +5,24 @@
  */
 
 import type {
+  Chart,
+  ChartAxis,
+  ChartSeries,
+  KiQuestionSurface,
   OperatorActivityStats,
+  OperatorCompanyHistoryPoint,
   OperatorCompanyStats,
   OperatorEhfStats,
   OperatorInvoiceStats,
   OperatorKiAnalysisStats,
   OperatorKiAnalysisWindowStats,
+  OperatorKiQuestionsView,
   OperatorTierStats,
   ServerErrorEntry,
   ServerErrorFrame,
   ServerErrorStatus,
 } from './api';
+import { dateLong } from './charts';
 
 export const OPERATOR_KEY_PREFIX = 'myntos_op_';
 
@@ -92,6 +99,35 @@ export const SOURCE_LABELS: Record<'person' | 'agent', string> = {
   agent: 'KI-agent',
 };
 
+export type ErrorSourceFilter = 'all' | 'server' | 'client';
+
+const OWN_FRAME_PREFIXES = ['myntos/', '/_astro/', 'frontend/', 'timelister/', 'ansatt/'];
+
+const FRONTEND_APP_LABELS: Record<string, string> = {
+  'myntos.frontend.web': 'Nettleser (myntos.no)',
+  'myntos.frontend.timelister': 'Nettleser (timelister)',
+  'myntos.frontend.ansatt': 'Nettleser (ansatt)',
+};
+
+/** Whether a recorded error originated in one of Myntos's browser apps. */
+export function isFrontendError(entry: Pick<ServerErrorEntry, 'logger'>): boolean {
+  return entry.logger.startsWith('myntos.frontend.');
+}
+
+/** Human label distinguishing server-side failures from browser-side failures. */
+export function errorSourceLabel(entry: Pick<ServerErrorEntry, 'logger'>): string {
+  if (!isFrontendError(entry)) return 'Server';
+  return FRONTEND_APP_LABELS[entry.logger] ?? 'Nettleser';
+}
+
+export function matchesErrorSource(
+  entry: Pick<ServerErrorEntry, 'logger'>,
+  source: ErrorSourceFilter,
+): boolean {
+  if (source === 'all') return true;
+  return source === 'client' ? isFrontendError(entry) : !isFrontendError(entry);
+}
+
 /** `myntos.saft.jobs.ImportFailed` as `ImportFailed`: the module is in the frames anyway. */
 export function shortType(qualified: string | null): string {
   if (qualified === null) return 'Logget uten unntak';
@@ -102,7 +138,12 @@ export function shortType(qualified: string | null): string {
 export function ownFrame(frames: ServerErrorFrame[]): ServerErrorFrame | null {
   for (let index = frames.length - 1; index >= 0; index -= 1) {
     const frame = frames[index];
-    if (frame !== undefined && frame.file.startsWith('myntos/')) return frame;
+    if (
+      frame !== undefined &&
+      OWN_FRAME_PREFIXES.some((prefix) => frame.file.startsWith(prefix))
+    ) {
+      return frame;
+    }
   }
   return frames.at(-1) ?? null;
 }
@@ -310,4 +351,241 @@ export function kiAnalysisRows(stats: OperatorKiAnalysisStats): ActivityFact[] {
     { label: 'Utelatte avsnitt i dype rapporter', value: formatCount(stats.dropped_paragraphs) },
     { label: 'Feil etter feilkode', value: kiFailuresSummary(stats.failures_by_code) },
   ];
+}
+
+// --- Anonymous AI question log (/drift/) --------------------------------------------
+
+export const KI_SURFACE_LABELS: Readonly<Record<KiQuestionSurface, string>> = {
+  frontpage: 'Forside',
+  chat: 'KI-chat',
+  help: 'Hjelp',
+  timelister: 'Timelister',
+  ansatt: 'Ansatt',
+  faktura: 'Faktura',
+  bilag: 'Bilag',
+};
+
+export const KI_OUTCOME_LABELS: Readonly<Record<string, string>> = {
+  inline_answer: 'Direktesvar',
+  ki_chat: 'KI-chat',
+  navigate: 'Navigering',
+  faktura_fyll: 'Fakturafyll',
+  tilbud_fyll: 'Tilbudsfyll',
+  kontantstrom_fyll: 'Kontantstrøm',
+  manuelt_bilag_fyll: 'Manuelt bilag',
+  answered: 'Besvart',
+  chart: 'Diagram',
+  action_proposal: 'Handlingsforslag',
+  draft: 'Fakturautkast',
+  lines: 'Fakturalinjer',
+  forklaring: 'Bilagsforklaring',
+  followup: 'Oppfølging',
+  error: 'Feil',
+};
+
+const KI_SURFACE_ORDER: readonly KiQuestionSurface[] = [
+  'frontpage',
+  'chat',
+  'help',
+  'faktura',
+  'bilag',
+  'timelister',
+  'ansatt',
+];
+
+export function kiSurfaceLabel(surface: string): string {
+  return (KI_SURFACE_LABELS as Record<string, string>)[surface] ?? surface;
+}
+
+export function kiOutcomeLabel(outcome: string | null): string | null {
+  if (outcome === null || outcome === '') return null;
+  return KI_OUTCOME_LABELS[outcome] ?? outcome;
+}
+
+export function kiQuestionsSummary(
+  view: Pick<OperatorKiQuestionsView, 'total_7d' | 'total_30d' | 'by_surface'>,
+): string {
+  const parts = [
+    `${formatCount(view.total_7d)} siste 7 dager`,
+    `${formatCount(view.total_30d)} siste 30 dager`,
+  ];
+  const bySurface = breakdown(view.by_surface, KI_SURFACE_ORDER, KI_SURFACE_LABELS);
+  if (bySurface !== 'Ingen') parts.push(bySurface);
+  return parts.join(' · ');
+}
+
+// --- Companies over time chart ------------------------------------------------------
+
+export type CompaniesChartMode = 'total' | 'new';
+export type CompaniesChartRange = 'all' | '90' | '30';
+
+const MINUS = '−';
+
+export function sliceCompanyHistory(
+  points: readonly OperatorCompanyHistoryPoint[],
+  range: CompaniesChartRange,
+): OperatorCompanyHistoryPoint[] {
+  if (range === 'all' || points.length === 0) return [...points];
+  const days = range === '30' ? 30 : 90;
+  return points.slice(-days);
+}
+
+export function companiesGrowthSummary(points: readonly OperatorCompanyHistoryPoint[]): string {
+  if (points.length === 0) return 'Ingen selskaper ennå';
+  const recent = points.slice(-30);
+  const added = recent.reduce((sum, point) => sum + point.created, 0);
+  const closed = recent.reduce((sum, point) => sum + point.closed, 0);
+  if (added === 0 && closed === 0) return 'Ingen endring siste 30 dager';
+  if (closed > 0) return `+${formatCount(added)} / ${MINUS}${formatCount(closed)} siste 30 dager`;
+  return `+${formatCount(added)} siste 30 dager`;
+}
+
+function isoWeekOf(isoDate: string): { key: string; year: number; week: number } {
+  const [y, m, d] = isoDate.split('-').map(Number);
+  const dt = new Date(Date.UTC(y ?? 1970, (m ?? 1) - 1, d ?? 1));
+  const dayNum = dt.getUTCDay() || 7;
+  dt.setUTCDate(dt.getUTCDate() + 4 - dayNum);
+  const yearStart = new Date(Date.UTC(dt.getUTCFullYear(), 0, 1));
+  const week = Math.ceil(((dt.getTime() - yearStart.getTime()) / 86_400_000 + 1) / 7);
+  const year = dt.getUTCFullYear();
+  return { key: `${year}-W${String(week).padStart(2, '0')}`, year, week };
+}
+
+function spanText(firstDate: string, lastDate: string): string {
+  return firstDate === lastDate
+    ? dateLong(firstDate)
+    : `fra ${dateLong(firstDate)} til ${dateLong(lastDate)}`;
+}
+
+/**
+ * Build a `Chart` spec for `lib/charts.ts` from the deployment's daily company
+ * history. `total` draws cumulative active (and Altinn-confirmed, once any are
+ * verified) companies as a line; `new` draws newly created companies as columns,
+ * automatically choosing day, ISO week, or month buckets to keep bars legible.
+ */
+export function buildCompaniesOverTimeChart(
+  points: readonly OperatorCompanyHistoryPoint[],
+  range: CompaniesChartRange = 'all',
+  mode: CompaniesChartMode = 'total',
+): Chart {
+  const sliced = sliceCompanyHistory(points, range);
+  if (sliced.length === 0) {
+    return {
+      id: `drift-selskaper-${mode}`,
+      view: mode === 'total' ? 'linje' : 'kolonner',
+      title: mode === 'total' ? 'Selskaper over tid' : 'Nye selskaper',
+      caption: null,
+      unit: 'antall',
+      x: { kind: 'dato', labels: [] },
+      series: [
+        {
+          key: mode === 'total' ? 'active' : 'created',
+          label: mode === 'total' ? 'Aktive selskaper' : 'Nye selskaper',
+          role: 'hoved',
+          values: [],
+        },
+      ],
+      slices: null,
+      total: null,
+      dataset: { name: 'drift_selskaper_over_tid', params: { periode: range, visning: mode } },
+    };
+  }
+
+  const first = sliced[0]!;
+  const latest = sliced[sliced.length - 1]!;
+  const addedInRange = sliced.reduce((sum, point) => sum + point.created, 0);
+  const closedInRange = sliced.reduce((sum, point) => sum + point.closed, 0);
+
+  if (mode === 'total') {
+    const hasVerified = sliced.some((point) => point.verified > 0);
+    const series: ChartSeries[] = [
+      {
+        key: 'active',
+        label: 'Aktive selskaper',
+        role: 'hoved',
+        values: sliced.map((point) => String(point.active)),
+      },
+    ];
+    if (hasVerified) {
+      series.push({
+        key: 'verified',
+        label: 'Bekreftet',
+        role: 'serie',
+        values: sliced.map((point) => String(point.verified)),
+      });
+    }
+    const currentText = hasVerified
+      ? `${noun(latest.active, 'aktivt selskap', 'aktive selskaper')} (${formatCount(latest.verified)} bekreftet) per ${dateLong(latest.date)}`
+      : `${noun(latest.active, 'aktivt selskap', 'aktive selskaper')} per ${dateLong(latest.date)}`;
+    const changes = [noun(addedInRange, 'nytt', 'nye')];
+    if (closedInRange > 0) changes.push(`${formatCount(closedInRange)} stengt`);
+    return {
+      id: 'drift-selskaper-totalt',
+      view: 'linje',
+      title: 'Selskaper over tid',
+      caption: `${currentText} · ${changes.join(', ')} ${spanText(first.date, latest.date)}.`,
+      unit: 'antall',
+      x: { kind: 'dato', labels: sliced.map((point) => point.date) },
+      series,
+      slices: null,
+      total: null,
+      dataset: { name: 'drift_selskaper_over_tid', params: { periode: range, visning: mode } },
+    };
+  }
+
+  // `new`: bucket by day (<= 45d), ISO week (46-180d), or month (> 180d) so
+  // columns never collapse into 1px slivers on long-running deployments.
+  let axis: ChartAxis;
+  let values: string[];
+  let bucketNote: string;
+
+  if (sliced.length <= 45) {
+    axis = { kind: 'dato', labels: sliced.map((point) => point.date) };
+    values = sliced.map((point) => String(point.created));
+    bucketNote = 'per dag';
+  } else if (sliced.length <= 180) {
+    const buckets = new Map<string, { year: number; week: number; created: number }>();
+    for (const point of sliced) {
+      const info = isoWeekOf(point.date);
+      const existing = buckets.get(info.key);
+      if (existing !== undefined) {
+        existing.created += point.created;
+      } else {
+        buckets.set(info.key, { year: info.year, week: info.week, created: point.created });
+      }
+    }
+    const ordered = [...buckets.values()];
+    const multiYear = new Set(ordered.map((b) => b.year)).size > 1;
+    axis = {
+      kind: 'kategori',
+      labels: ordered.map((b) =>
+        multiYear ? `${b.year}-U${String(b.week).padStart(2, '0')}` : `Uke ${b.week}`,
+      ),
+    };
+    values = ordered.map((b) => String(b.created));
+    bucketNote = 'per uke';
+  } else {
+    const buckets = new Map<string, number>();
+    for (const point of sliced) {
+      const month = point.date.slice(0, 7);
+      buckets.set(month, (buckets.get(month) ?? 0) + point.created);
+    }
+    axis = { kind: 'maned', labels: [...buckets.keys()] };
+    values = [...buckets.values()].map(String);
+    bucketNote = 'per måned';
+  }
+
+  const closedSuffix = closedInRange > 0 ? `, ${formatCount(closedInRange)} stengt` : '';
+  return {
+    id: 'drift-selskaper-nye',
+    view: 'kolonner',
+    title: `Nye selskaper ${bucketNote}`,
+    caption: `${noun(addedInRange, 'nytt selskap', 'nye selskaper')}${closedSuffix} ${spanText(first.date, latest.date)} (vist ${bucketNote}).`,
+    unit: 'antall',
+    x: axis,
+    series: [{ key: 'created', label: 'Nye selskaper', role: 'hoved', values }],
+    slices: null,
+    total: null,
+    dataset: { name: 'drift_selskaper_nye', params: { periode: range, visning: mode } },
+  };
 }

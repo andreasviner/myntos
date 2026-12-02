@@ -1,10 +1,10 @@
 # Convenience targets. On Windows without make, run the underlying commands
 # directly — they are listed in README.md.
 
-.PHONY: help backend frontend test lint format deploy
+.PHONY: help backend frontend timelister ansatt test lint format deploy
 
 help:
-	@echo "Targets: backend frontend test lint format deploy"
+	@echo "Targets: backend frontend timelister ansatt test lint format deploy"
 
 backend:
 	cd backend && uv run uvicorn myntos.main:app --reload --port 8000
@@ -12,13 +12,23 @@ backend:
 frontend:
 	cd frontend && pnpm dev
 
+timelister:
+	cd timelister && pnpm dev
+
+ansatt:
+	cd ansatt && pnpm dev
+
 test:
 	cd backend && uv run pytest
 	cd frontend && pnpm test
+	cd timelister && pnpm test
+	cd ansatt && pnpm test
 
 lint:
 	cd backend && uv run ruff check . && uv run ruff format --check . && uv run mypy src tests
 	cd frontend && pnpm check && pnpm build && pnpm check:seo
+	cd timelister && pnpm check && pnpm build
+	cd ansatt && pnpm check && pnpm build
 
 format:
 	cd backend && uv run ruff check --fix . && uv run ruff format .

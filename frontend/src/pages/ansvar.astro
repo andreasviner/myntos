@@ -1,4 +1,5 @@
 ---
+import Mascot from '../components/Mascot.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 ---
 
@@ -8,12 +9,25 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 >
   {/* En <div> og ikke en <main>: BaseLayout har sidens eneste main-landemerke. */}
   <div>
-    <h1>Ansvarsfraskrivelse og bruksvilkår</h1>
+    <header class="page-banner ansvar-head">
+      <div class="page-banner-copy">
+        <p class="pill">Ansvar</p>
+        <h1>Ansvarsfraskrivelse og bruksvilkår</h1>
+        <p class="lead">
+          Kort og rett frem om garanti, rådgivning og hva som er ditt ansvar når du fører regnskap
+          med Myntos.
+        </p>
+      </div>
+      <div class="page-banner-art">
+        <Mascot pose="kaffe" width={136} />
+      </div>
+    </header>
 
     <aside class="disclaimer" role="note" aria-label="Ansvarsfraskrivelse">
-      <strong>⚠️ All bruk av Myntos skjer på eget ansvar og egen risiko.</strong>
+      <strong>All bruk av Myntos skjer på eget ansvar og egen risiko.</strong>
     </aside>
 
+    <section class="card ansvar-body">
     <p>
       Ved å bruke Myntos, altså programvaren, nettstedet eller andre deler av prosjektet,
       aksepterer du disse vilkårene. Aksepterer du dem ikke, skal du ikke bruke programvaren.
@@ -82,15 +96,34 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       ansvarsfraskrivelse og ansvarsbegrensning (avsnittet «No Liability»). Ved motstrid om selve
       koden går lisensteksten foran.
     </p>
+    </section>
   </div>
 </BaseLayout>
 
 <style>
+  .ansvar-head {
+    padding: 1.5rem 0 0.5rem;
+    margin-bottom: 1.25rem;
+  }
+  .ansvar-head h1 {
+    margin-top: 0;
+  }
   .disclaimer {
-    background: var(--warn-bg);
-    border: 1px solid var(--warn-border);
-    border-radius: 8px;
-    padding: 0.9rem 1.1rem;
-    margin: 1.5rem 0;
+    background: var(--gold-soft);
+    border: 1px solid var(--gold-line);
+    border-left: 3.5px solid var(--gold);
+    border-radius: var(--radius-small);
+    padding: 0.95rem 1.15rem;
+    margin: 0 0 1.4rem;
+  }
+  .ansvar-body > p:first-child {
+    margin-top: 0;
+  }
+  h2 {
+    margin-top: 2rem;
+  }
+  ul {
+    display: grid;
+    gap: 0.5rem;
   }
 </style>

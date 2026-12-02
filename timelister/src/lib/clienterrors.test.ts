@@ -1,0 +1,71 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import {
+  extractExceptionName,
+  parseStackFrames,
+  reportClientError,
+  reportUnexpectedError,
+  resetClientErrorReporting,
+  sanitizePagePath,
+  setClientErrorReportingEnabled,
+} from './clienterrors';
+
+afterEach(() => {
+  resetClientErrorReporting();
+  vi.unstubAllGlobals();
+});
+
+describe('timelister clienterrors', () => {
+  it('sanitizes paths and reports with app=timelister and credentials omit', () => {
+    const fetchMock = vi.fn(() => Promise.resolve(new Response(null, { status: 204 })));
+    vi.stubGlobal('window', {
+      location: { origin: 'https://timelister.myntos.no', pathname: '/godkjenning/77/?x=1' },
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    expect(sanitizePagePath('/godkjenning/77/?x=1')).toBe('/godkjenning/{id}/');
+    expect(extractExceptionName(new TypeError('hidden'))).toBe('TypeError');
+
+    const err = new TypeError('hidden');
+    err.stack =
+      'TypeError: hidden\n    at submitWeek (https://timelister.myntos.no/_astro/index.ABCD1234.js:19:4)';
+    expect(parseStackFrames(err.stack, 'https://timelister.myntos.no', '/')).toEqual([
+      { file: '/_astro/index.ABCD1234.js', line: 19, function: 'submitWeek' },
+    ]);
+
+    reportClientError('unhandled_error', err);
+    reportUnexpectedError({ name: 'ApiError', message: 'HTTP 400' });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(init.credentials).toBe('omit');
+    expect(JSON.parse(String(init.body))).toMatchObject({
+      app: 'timelister',
+      kind: 'unhandled_error',
+      exception: 'TypeError',
+      page: '/godkjenning/{id}/',
+    });
+  });
+
+  it('holds errors on authenticated pages until data_sharing preference resolves', () => {
+    const fetchMock = vi.fn(() => Promise.resolve(new Response(null, { status: 204 })));
+    vi.stubGlobal('window', {
+      location: { origin: 'https://timelister.myntos.no', pathname: '/godkjenning/' },
+    });
+    vi.stubGlobal('document', {
+      documentElement: { dataset: { auth: 'inn' } },
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    reportClientError('unhandled_error', new TypeError('before-optout'));
+    expect(fetchMock).toHaveBeenCalledTimes(0);
+    setClientErrorReportingEnabled(false);
+    expect(fetchMock).toHaveBeenCalledTimes(0);
+
+    resetClientErrorReporting();
+    reportClientError('unhandled_error', new RangeError('before-optin'));
+    expect(fetchMock).toHaveBeenCalledTimes(0);
+    setClientErrorReportingEnabled(true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});

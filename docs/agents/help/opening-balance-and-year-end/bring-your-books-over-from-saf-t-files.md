@@ -1,6 +1,6 @@
 ---
 title: Bring your books over from the previous program's SAF-T files
-description: How a person moving to Myntos from Tripletex, Fiken, PowerOffice, Visma or another program uploads that program's SAF-T files, one per year, on the page «Hent regnskapet fra et annet program», lets Myntos read them on the server, checks what will be posted and posts it, earlier years and the unfinished current year alike. Use when someone asks how to import SAF-T, whether earlier years or this year's vouchers can come over, why the import is slow, or whether they can leave the page while it runs.
+description: How a person moving to Myntos from Tripletex, Fiken, PowerOffice Go, Conta, Visma, DNB, SpareBank 1, Uni Economy, 24SevenOffice, Duett, Xledger, Luca, Systima, Xero, QuickBooks or another program uploads export files (SAF-T, Tripletex Årsregnskap ZIP/CSV, SIE4, GBAT10, general ledger CSV/Excel, or bilag ZIPs) on the page «Hent regnskapet fra et annet program», lets Myntos auto-detect the format and read them on the server, checks what will be posted and posts it, earlier years and the unfinished current year alike. Use when someone asks how to import SAF-T or another accounting export, whether earlier years or this year's vouchers can come over, why the import is slow, or whether they can leave the page while it runs.
 pages: /tidligere-program/
 skill: myntos-tidligere-program
 ---
@@ -9,7 +9,14 @@ skill: myntos-tidligere-program
 
 Every Norwegian accounting program exports **SAF-T files**, one per financial
 year, with the chart of accounts, every balance, the customers and suppliers and
-every voucher. Myntos reads them and brings **every year in them** over in one
+every voucher. In addition to SAF-T (XML, ZIP, and complete exports with nested
+ZIPs such as Fiken and Visma eAccounting), Myntos also automatically detects and
+reads **Tripletex Årsregnskap dumps** (ZIP or loose CSVs), **Nordic SIE4**
+(`.se`/`.si`), **Norwegian GBAT10**, and **general ledger CSV or Excel (`.xlsx`)
+exports** — plus additional files like **bilag ZIP archives**, **saldobalanse**,
+**customer/supplier lists**, and **product lists** dropped in the same box.
+
+Myntos reads the ledger files and brings **every year in them** over in one
 go: the opening balance (inngående balanse) from the earliest file, the
 accounts, customers, suppliers and avdelinger it needs, and each year's vouchers
 under the old program's own numbers. Earlier years are fine, as far back as the
@@ -20,8 +27,9 @@ edited, only corrected in the old program. The receipts and invoices behind
 them (the PDFs) are not in SAF-T. From Tripletex they come over afterwards from
 its printout of the vouchers:
 [Bring the documents behind the vouchers over from Tripletex](https://myntos.no/llms/help/opening-balance-and-year-end/bring-the-documents-over-from-tripletex.md).
-From other programs they stay in the old program's archive, which the person
-must keep.
+From Fiken or Visma eAccounting complete exports they are kept automatically;
+from other programs a bilag ZIP can be dropped directly on the page to match
+attachments to imported vouchers, and unmatched files are archived safely.
 
 ## They might ask
 
@@ -35,16 +43,18 @@ must keep.
 
 - The role «Medlem», «Administrator» or «Eier». When the files need accounts
   the chart of accounts does not have, only «Administrator» or «Eier» can post.
-- The SAF-T files from the old program: one per year, each from 1 January,
-  the years one after another with none missing, every year but the last one
-  whole. ZIP or XML, at most 2 GB in all, each not split in parts. From Fiken
-  the complete export (`fiken-komplett-….zip`) can be uploaded as it is: it has
-  the SAF-T file for every year in it, and Myntos keeps the documents in it
-  too. Where to find them in each program:
+- The export files from the old program: SAF-T (one per year, each from
+  1 January, the years one after another with none missing, every year but the
+  last one whole, ZIP or XML, at most 2 GB in all, not split in parts), or a
+  complete export from Fiken (`fiken-komplett-….zip`) or Visma eAccounting
+  (with nested SAF-T ZIPs), or a Tripletex Årsregnskap dump (`Årsregnskap (YYYY)
+  - Åpent.zip` or loose CSVs), or SIE4 (`.se`/`.si`), GBAT10, or a general
+  ledger CSV/Excel (`.xlsx`). Where to find them in each program:
   [Move your books to Myntos](https://myntos.no/llms/help/getting-started/move-your-books-to-myntos.md).
 - Nothing registered in Myntos yet for the months the files cover. If there is,
   they choose a date before the first of those entries under «Flere valg» →
-  «Til og med (valgfritt)».
+  «Til og med (valgfritt)». Under «Flere valg» → «Eksportformat» Myntos defaults
+  to «Automatisk gjenkjenning (anbefalt)», which can be overridden if needed.
 
 ## Steps
 
@@ -53,21 +63,30 @@ must keep.
    the move guides under «Kom i gang», or the link «Hent regnskapet fra et
    annet program» in the note at the bottom of «Oversikt». A move guide's
    «Hent regnskapet» opens it with that program chosen.
-2. Optionally, choose the program under «Programmet du kommer fra». It adds a
-   link to the move guide for finding the SAF-T files in that program, says
-   what becomes of the documents behind the vouchers, for «Tripletex» shows the
-   card for its printout further down (step 11), and for «Fiken» says under
-   the upload box that the complete export can be uploaded as it is. Myntos
-   chooses the program by itself when a file names it (the SAF-T header,
-   or Fiken's export by its name) and says so: «Filene er fra Fiken, så Fiken
-   er valgt som programmet du kommer fra.»
-3. In the card «Last opp SAF-T-filene», drag the files into the box «SAF-T-filer
-   fra det gamle programmet», or press it to choose them. They are listed with
-   their size; «Fjern» takes one out. A file in the wrong box is moved where it
-   belongs, with a line saying so: Tripletex's printout of the vouchers (a PDF)
-   goes to «Vedlegg fra Tripletex», and a SAF-T file dropped there comes up
-   here. A file that is neither (a spreadsheet, a bank statement, an invoice)
-   is left out, with a line saying what it is.
+2. Optionally, choose the program under «Programmet du kommer fra» (18 named
+   programs plus «Annet program»). It adds a link to the move guide for finding
+   the export files in that program, says what becomes of the documents behind
+   the vouchers, for «Tripletex» shows the card for its printout further down
+   (step 11), and for «Fiken» and «Visma eAccounting» says under the upload box
+   that the complete export can be uploaded as it is. Myntos chooses the program
+   by itself when a file names it (the SAF-T header, Tripletex CSV dump, SIE4
+   header, or Fiken/Visma export) and says so: «Filene er fra Fiken, så Fiken er
+   valgt som programmet du kommer fra.» The expandable «Støttede programmer og
+   eksportformater» list under the form summarizes all supported programs.
+3. In the card «Last opp regnskapsfilene», drag the files into the box «Slipp
+   eksportfiler fra det gamle programmet her», or press it to choose them.
+   Myntos automatically detects each file's format, program, year, and org.nr.,
+   and shows a badge beside each file («Fjern» takes one out):
+   - Ledger exports (SAF-T, complete exports, Tripletex Årsregnskap ZIP/CSV,
+     SIE4, GBAT10, Hovedbok CSV/Excel) stay in the main upload list.
+   - Tripletex's PDF printout of vouchers goes automatically to «Vedlegg fra
+     Tripletex» further down.
+   - Additional files (a generic bilag ZIP archive, a saldobalanse CSV/Excel,
+     customer/supplier list, or product list) appear in «Gjenkjente
+     tilleggsfiler» below the upload card, where the person can preview
+     («Forhåndsvis») and import them directly.
+   - Files meant for another page (bank statements `camt.053`, EHF invoices) are
+     left out with a line pointing to Bank or Innkommende.
 4. Press «Last opp og les filene». A bar shows the upload; keep the page open
    until it says «Lastet opp. Myntos leser filene nå.»
 5. The card «Myntos leser filene» shows how far it has come («Leser «2025.zip»

@@ -106,3 +106,51 @@ class InvalidBankRuleError(BankStatementError):
 
 class BankRuleNotMatchedError(BankStatementError):
     """No active bank rule matches this bank line, or the named rule does not apply."""
+
+
+class OcrImportNotFoundError(BankStatementNotFoundError):
+    """No such OCR or camt.054 import file on this company. Same answer for one next door."""
+
+
+class InvalidOcrFileError(InvalidBankStatementError):
+    """The uploaded file is not a valid Nets OCR Giro or ISO 20022 camt.054 payment file."""
+
+
+class OcrAlreadySettledError(BankStatementConflictError):
+    """Every matchable payment in this OCR import has already been settled."""
+
+
+class PaymentBatchNotFoundError(BankStatementNotFoundError):
+    """No such payment batch (remitteringsbunt) on this company. Same answer for one next door."""
+
+
+class InvalidPaymentBatchError(InvalidBankStatementError):
+    """The payment batch request is empty, invalid, or references non-payable items."""
+
+
+class PaymentBatchStateError(BankStatementConflictError):
+    """The payment batch cannot perform this action in its current status."""
+
+
+class SelfApprovalForbiddenError(BankStatementConflictError):
+    """Two-person approval requires a different user than the one who created the batch."""
+
+
+class InvalidPain002Error(InvalidBankStatementError):
+    """The uploaded pain.002 status report is malformed or targets another payment batch."""
+
+
+class BankConsentNotFoundError(BankStatementNotFoundError):
+    """No such Open Banking consent on this company. Same answer for one next door."""
+
+
+class InvalidOpenBankingRequestError(InvalidBankStatementError):
+    """The Open Banking provider, redirect URL, or validity period is invalid."""
+
+
+class OpenBankingNotConfiguredError(BankStatementError):
+    """The selected Open Banking / PSD2 provider does not have credentials configured in .env."""
+
+
+class OpenBankingRemoteError(BankStatementError):
+    """The configured Open Banking / PSD2 provider could not be reached or returned invalid data."""

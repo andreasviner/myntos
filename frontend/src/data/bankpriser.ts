@@ -56,7 +56,7 @@ export const banker: Bank[] = [
   {
     id: 'sparebank1-smn',
     navn: 'SpareBank 1 SMN',
-    nettbank: { nok: 0, note: 'én bruker inkludert' },
+    nettbank: { nok: 0, note: 'en bruker inkludert' },
     nettbankApi: { nok: 300, note: 'integrasjon mot økonomisystem' },
     oppstart: { nok: 0, note: 'både nettbank og integrasjon' },
     skjulteGebyrer: 'Lav',
@@ -109,7 +109,7 @@ export const banker: Bank[] = [
     oppstart: { nok: 750, note: 'bestilling/endring av nettbank m/integrasjon' },
     skjulteGebyrer: 'Lav',
     skjulteGebyrerHvorfor:
-      'Laveste publiserte månedspris for integrasjon. API-tilgang ligger inne i brukerprisen, og nystartede selskaper får nettbank gratis i 12 måneder.',
+      'Blant de laveste publiserte månedsprisene for integrasjon (og lavest blant SpareBank 1-bankene), uten kompliserte pakkestrukturer. API-tilgang ligger inne i brukerprisen, og nystartede selskaper får nettbank gratis i 12 måneder, men oppstart koster 750 kr.',
     kid: true,
     norskBank: true,
     detaljer: [
@@ -178,7 +178,7 @@ export const banker: Bank[] = [
     kid: true,
     norskBank: true,
     detaljer: [
-      'Ekstra bruker utover én administrator: 40 kr/mnd',
+      'Ekstra bruker utover en administrator: 40 kr/mnd',
       'Tilknytning av tilleggsavtaler: 0 kr etablering',
       'SpareBank 1 Regnskap, ekstra bruker: 99 kr/mnd',
       'Lag/foreninger: 0 kr for hovedavtale med filoverføring',
@@ -213,7 +213,7 @@ export const banker: Bank[] = [
   {
     id: 'landkreditt',
     navn: 'Landkreditt Bank',
-    nettbank: { nok: 200, note: 'én bruker; 100 kr for lag/foreninger og landbrukskunder' },
+    nettbank: { nok: 200, note: 'en bruker; 100 kr for lag/foreninger og landbrukskunder' },
     nettbankApi: { nok: 300, note: 'med filutveksling' },
     oppstart: { nok: 1500, note: 'nettbank med filutveksling (uten: 0 kr)' },
     skjulteGebyrer: 'Middels',
@@ -235,7 +235,7 @@ export const banker: Bank[] = [
   {
     id: 'handelsbanken',
     navn: 'Handelsbanken',
-    nettbank: { nok: 250, note: 'Nettbedrift, én bruker inkludert' },
+    nettbank: { nok: 250, note: 'Nettbedrift, en bruker inkludert' },
     nettbankApi: { nok: 500, note: 'Nettbedrift + filtjenester, faktureres samlet' },
     oppstart: { nok: 1500, note: 'etablering av filtjenester (Nettbedrift 0 kr)' },
     skjulteGebyrer: 'Middels',

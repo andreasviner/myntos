@@ -119,8 +119,8 @@ async def _validate_and_serialize_lines(
             )
         if item.unit_code not in UNIT_CODES:
             raise InvalidLineError(f"ukjent enhet: {item.unit_code!r}")
-        if item.quantity == ZERO:
-            raise InvalidLineError("antallet kan ikke være null")
+        if item.quantity <= ZERO:
+            raise InvalidLineError("antallet må være større enn null")
         if item.unit_price < ZERO:
             raise InvalidLineError("prisen kan ikke være negativ")
         if not ZERO <= item.discount_rate <= Decimal(1):
@@ -392,12 +392,15 @@ async def generate_draft(
     Never issues or sends over Peppol: the generated document is always an
     editable ``utkast`` for human review before issue.
     """
-    await db.execute(
-        select(RecurringInvoice.id)
+    template = await db.scalar(
+        select(RecurringInvoice)
+        .options(selectinload(RecurringInvoice.party))
         .where(RecurringInvoice.id == recurring_id, RecurringInvoice.company_id == company.id)
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
-    template = await get_recurring(db, company=company, recurring_id=recurring_id)
+    if template is None:
+        raise RecurringInvoiceNotFoundError("finner ikke den faste fakturaen")
     if not template.active:
         raise InvalidRecurringInvoiceError("den faste fakturaen er deaktivert")
     if template.end_date is not None and template.next_issue_date > template.end_date:
@@ -455,7 +458,14 @@ async def generate_due_drafts(
     )
     results: list[tuple[SalesDocument, RecurringInvoice]] = []
     for template_id in due_ids:
-        template = await get_recurring(db, company=company, recurring_id=template_id)
+        template = await db.scalar(
+            select(RecurringInvoice)
+            .where(RecurringInvoice.id == template_id, RecurringInvoice.company_id == company.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if template is None or not template.active or template.next_issue_date > as_of:
+            continue
         if template.end_date is not None and template.next_issue_date > template.end_date:
             template.active = False
             await db.flush()

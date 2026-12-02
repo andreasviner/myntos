@@ -24,7 +24,9 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from myntos.auth.oauth_models import OAuthAuthCode
 from myntos.auth.oidc import OidcProfile
+from myntos.auth.passkey_models import PasskeyChallenge, PasskeyCredential
 from myntos.auth.passwords import hashed, needs_rehash, verified
 from myntos.auth.tokens import generate_token, hash_token
 from myntos.core.clock import as_utc, utc_now
@@ -50,6 +52,8 @@ from myntos.domain.identity.errors import (
     UnverifiedProviderEmailError,
 )
 from myntos.domain.identity.models import (
+    BiometricDevice,
+    BiometricLoginChallenge,
     CompanyMembership,
     EmailTokenPurpose,
     IdentityProvider,
@@ -72,6 +76,7 @@ from myntos.domain.identity.models import (
 # dependency runs one way (ledger.service reads identity.models, and
 # ledger.models imports neither) so naming it here closes no loop.
 from myntos.domain.ledger.models import Company
+from myntos.domain.lonn.models import Employee
 
 # Norwegian letters have to be transliterated before Unicode decomposition:
 # NFKD turns "å" into "a" + combining ring, which strips to "a" and loses the
@@ -170,6 +175,16 @@ async def _become_bankid_only(db: AsyncSession, user: User, *, keep: UserIdentit
     await db.execute(delete(UserRecoveryCode).where(UserRecoveryCode.user_id == user.id))
     await db.execute(delete(UserTotp).where(UserTotp.user_id == user.id))
     await db.execute(
+        delete(BiometricLoginChallenge).where(BiometricLoginChallenge.user_id == user.id)
+    )
+    await db.execute(delete(BiometricDevice).where(BiometricDevice.user_id == user.id))
+    # Passkeys and pending OAuth authorization codes belong to non-BankID sign-in
+    # flows only: remove them so switching to BankID-only leaves no backdoor
+    # credential that could resurrect if the account later switches back to email.
+    await db.execute(delete(PasskeyChallenge).where(PasskeyChallenge.user_id == user.id))
+    await db.execute(delete(PasskeyCredential).where(PasskeyCredential.user_id == user.id))
+    await db.execute(delete(OAuthAuthCode).where(OAuthAuthCode.user_id == user.id))
+    await db.execute(
         update(UserEmailToken)
         .where(
             UserEmailToken.user_id == user.id,
@@ -237,7 +252,7 @@ async def confirm_identity(
                 else f"skriv inn passordet ditt for å {action}"
             )
         if not await verified(password, user.password_hash):
-            _record_failed_login(user)
+            await record_failed_login(db, user)
             # Committed for the reason authenticate_with_password commits: the
             # request is about to fail, and its rollback would otherwise
             # discard the counter that makes the lockout work.
@@ -357,6 +372,7 @@ async def register_with_password(
     full_name: str,
     password: str,
     organization_name: str | None = None,
+    preferred_language: str = "nb",
 ) -> tuple[User, Organization]:
     """Create an account, its first organization, and the owner membership."""
     normalised = normalise_email(email)
@@ -366,7 +382,13 @@ async def register_with_password(
     if await get_user_by_email(db, normalised) is not None:
         raise EmailAlreadyRegisteredError(normalised)
 
-    user = User(email=normalised, full_name=full_name.strip(), password_hash=password_hash)
+    lang = "en" if preferred_language == "en" else "nb"
+    user = User(
+        email=normalised,
+        full_name=full_name.strip(),
+        password_hash=password_hash,
+        preferred_language=lang,
+    )
     db.add(user)
     try:
         await db.flush()
@@ -396,12 +418,17 @@ async def authenticate_with_password(db: AsyncSession, *, email: str, password: 
     user = await get_user_by_email(db, email)
     now = utc_now()
 
-    if user is not None and user.locked_until is not None and as_utc(user.locked_until) > now:
+    if (
+        user is not None
+        and user.password_hash is not None
+        and user.locked_until is not None
+        and as_utc(user.locked_until) > now
+    ):
         raise AccountLockedError("kontoen er midlertidig låst etter for mange forsøk")
 
     if not await verified(password, user.password_hash if user else None) or user is None:
-        if user is not None:
-            _record_failed_login(user)
+        if user is not None and user.password_hash is not None:
+            await record_failed_login(db, user)
             # Committed here, against the rule in the module docstring: the
             # request is about to fail, and the request-scoped rollback would
             # otherwise discard the counter that makes lockout work — turning
@@ -443,15 +470,33 @@ async def authenticate_with_password(db: AsyncSession, *, email: str, password: 
     return user
 
 
-def _record_failed_login(user: User) -> None:
-    """Count a failed attempt and lock the account once the limit is reached."""
+async def record_failed_login(db: AsyncSession, user: User) -> None:
+    """Atomically increment failed_login_attempts and lock the account at the limit.
+
+    Uses SQL-side ``UPDATE ... RETURNING`` so concurrent wrong guesses cannot
+    suffer lost updates under READ COMMITTED isolation (SEC-07).
+    """
     settings = get_settings()
-    user.failed_login_attempts += 1
-    if user.failed_login_attempts >= settings.login_max_failed_attempts:
-        user.locked_until = utc_now() + timedelta(minutes=settings.login_lockout_minutes)
-        # Reset the counter with the lock, so the next lock needs another full
-        # run of failures rather than a single attempt.
+    now = utc_now()
+    next_attempts = await db.scalar(
+        update(User)
+        .where(User.id == user.id)
+        .values(failed_login_attempts=User.failed_login_attempts + 1)
+        .returning(User.failed_login_attempts)
+        .execution_options(synchronize_session="fetch")
+    )
+    if int(next_attempts or 0) >= settings.login_max_failed_attempts:
+        locked_until = now + timedelta(minutes=settings.login_lockout_minutes)
+        await db.execute(
+            update(User)
+            .where(User.id == user.id)
+            .values(locked_until=locked_until, failed_login_attempts=0)
+            .execution_options(synchronize_session="fetch")
+        )
+        user.locked_until = locked_until
         user.failed_login_attempts = 0
+    else:
+        user.failed_login_attempts = int(next_attempts or 0)
 
 
 async def change_password(db: AsyncSession, user: User, *, current: str, new: str) -> None:
@@ -475,15 +520,21 @@ async def change_password(db: AsyncSession, user: User, *, current: str, new: st
     if user.locked_until is not None and as_utc(user.locked_until) > utc_now():
         raise AccountLockedError("kontoen er midlertidig låst etter for mange forsøk")
     if not await verified(current, user.password_hash):
-        _record_failed_login(user)
+        await record_failed_login(db, user)
         # Committed because the request is about to fail, and its rollback
         # would discard the counter.
         await db.commit()
         raise InvalidCredentialsError("feil nåværende passord")
     user.failed_login_attempts = 0
     user.password_hash = await hashed(new)
-    # Any open TOTP login challenge was minted under the old password.
+    # Any open TOTP, biometric, passkey, or OAuth authorization challenge was
+    # minted under the old password.
     await db.execute(delete(TotpLoginChallenge).where(TotpLoginChallenge.user_id == user.id))
+    await db.execute(
+        delete(BiometricLoginChallenge).where(BiometricLoginChallenge.user_id == user.id)
+    )
+    await db.execute(delete(PasskeyChallenge).where(PasskeyChallenge.user_id == user.id))
+    await db.execute(delete(OAuthAuthCode).where(OAuthAuthCode.user_id == user.id))
 
 
 @dataclass(frozen=True)
@@ -615,6 +666,16 @@ async def sign_in_with_provider(
             )
             await db.execute(delete(UserRecoveryCode).where(UserRecoveryCode.user_id == user.id))
             await db.execute(delete(UserTotp).where(UserTotp.user_id == user.id))
+            await db.execute(
+                delete(BiometricLoginChallenge).where(BiometricLoginChallenge.user_id == user.id)
+            )
+            await db.execute(delete(BiometricDevice).where(BiometricDevice.user_id == user.id))
+            # A squatter on an unverified email could have enrolled passkeys or
+            # started an OAuth authorization flow; purge both on reclaim so no
+            # passwordless login path survives.
+            await db.execute(delete(PasskeyChallenge).where(PasskeyChallenge.user_id == user.id))
+            await db.execute(delete(PasskeyCredential).where(PasskeyCredential.user_id == user.id))
+            await db.execute(delete(OAuthAuthCode).where(OAuthAuthCode.user_id == user.id))
             reclaimed = True
 
     db.add(
@@ -907,8 +968,10 @@ async def invite_member(
     email: str,
     role: OrganizationRole,
     full_name: str | None = None,
+    employee_id: int | None = None,
+    portal: str | None = None,
 ) -> tuple[OrganizationInvitation, str]:
-    """Invite an address to one company's books; returns the invitation and token.
+    """Invite an address to one company's books or employee portals.
 
     The plaintext token is returned exactly once, to be put in a link. Only its
     hash is stored, so it cannot be recovered afterwards — a lost invitation is
@@ -919,6 +982,11 @@ async def invite_member(
     requires signing in as it. What the name buys is a message that greets a
     person and a register role list that can show they have been asked.
 
+    ``employee_id``, when supplied, must belong to ``company.id`` and is linked
+    to the accepting user account automatically on acceptance if still unlinked.
+    ``portal`` records the intended landing app (``timelister``, ``ansatt``, or
+    ``regnskap``) so resends preserve the portal URL.
+
     The invitation is for **one company**, and the account that owns it is
     recorded alongside only so the row goes away with the account. Inviting a
     colleague to one client's books used to hand them every client's at once,
@@ -926,6 +994,30 @@ async def invite_member(
     """
     access.require_can_grant_role(actor.role, role)
     normalised = normalise_email(email)
+
+    validated_employee_id: int | None = None
+    if employee_id is not None:
+        emp = await db.scalar(
+            select(Employee).where(
+                Employee.id == employee_id,
+                Employee.company_id == company.id,
+            )
+        )
+        if emp is None:
+            raise InvalidInvitationError("finner ikke den valgte ansatte i dette selskapet")
+        if emp.user_id is not None:
+            raise InvalidInvitationError("denne ansattprofilen er allerede koblet til en bruker")
+        validated_employee_id = emp.id
+        if full_name is None or not full_name.strip():
+            full_name = emp.full_name
+
+    clean_portal: str | None = None
+    if portal is not None:
+        if portal not in {"regnskap", "timelister", "ansatt"}:
+            raise InvalidInvitationError("ugyldig portalvalg for invitasjonen")
+        clean_portal = portal
+    elif role is OrganizationRole.EMPLOYEE:
+        clean_portal = "timelister"
 
     already_member = await db.scalar(
         select(CompanyMembership.id)
@@ -960,6 +1052,8 @@ async def invite_member(
         email=normalised,
         full_name=_clean_name(full_name),
         role=role,
+        employee_id=validated_employee_id,
+        portal=clean_portal,
         token_hash=hash_token(token),
         invited_by_user_id=actor.user_id,
         created_at=now,
@@ -1013,6 +1107,10 @@ async def resend_invitation(
     )
     if invitation is None:
         raise InvitationNotFoundError("invitasjonen finnes ikke")
+    # Match invite_member's privilege boundary: an admin must never be able to
+    # rotate and retrieve a pending owner invitation token (which would allow
+    # privilege escalation to owner).
+    access.require_can_grant_role(actor.role, invitation.role)
 
     token = generate_token()
     now = utc_now()
@@ -1042,7 +1140,15 @@ async def list_invitations(
     return list(result)
 
 
-async def revoke_invitation(db: AsyncSession, *, company_id: int, invitation_id: int) -> None:
+async def revoke_invitation(
+    db: AsyncSession,
+    *,
+    company_id: int,
+    invitation_id: int,
+    actor: CompanyMembership | None = None,
+) -> None:
+    if actor is not None:
+        access.require_permission(actor.role, access.Permission.MEMBER_MANAGE)
     invitation = await db.scalar(
         select(OrganizationInvitation).where(
             OrganizationInvitation.id == invitation_id,
@@ -1052,6 +1158,9 @@ async def revoke_invitation(db: AsyncSession, *, company_id: int, invitation_id:
     )
     if invitation is None:
         raise InvitationNotFoundError("invitasjonen finnes ikke")
+    if actor is not None:
+        # Admins may not withdraw a pending owner invitation they could not grant.
+        access.require_can_grant_role(actor.role, invitation.role)
     await db.delete(invitation)
 
 
@@ -1123,7 +1232,13 @@ async def describe_invitation(db: AsyncSession, *, token: str) -> InvitationDesc
     )
 
 
-async def accept_invitation(db: AsyncSession, *, token: str, user: User) -> CompanyMembership:
+async def accept_invitation(
+    db: AsyncSession,
+    *,
+    token: str,
+    user: User,
+    require_verified_email: bool = False,
+) -> CompanyMembership:
     """Turn an invitation token into access to one company for ``user``.
 
     The signed-in account's email must equal the invited address. An invitation
@@ -1154,12 +1269,65 @@ async def accept_invitation(db: AsyncSession, *, token: str, user: User) -> Comp
             "invitasjonen er sendt til en annen e-postadresse enn den du er logget inn med"
         )
 
+    if require_verified_email and user.email_verified_at is None:
+        privileged = invitation.role in {
+            OrganizationRole.OWNER,
+            OrganizationRole.ADMIN,
+            OrganizationRole.REVISOR,
+        }
+        if privileged or await is_bankid_account(db, user.id):
+            from myntos.domain.identity.errors import EmailVerificationRequiredError
+
+            raise EmailVerificationRequiredError(
+                "bekreft e-postadressen din først (lenken i e-posten fra Myntos) før du tar "
+                "imot denne invitasjonen"
+            )
+
     invitation.accepted_at = now
     invitation.accepted_by_user_id = user.id
 
-    return await grant_company_access(
+    membership = await grant_company_access(
         db, company_id=invitation.company_id, user_id=user.id, role=invitation.role
     )
+
+    # Link the accepting user to their payroll Employee row if the invitation
+    # named one (and it is still unlinked and in the same company), or — for
+    # ``ansatt`` invitations — if exactly one active unlinked employee row in
+    # this company carries the invited email address.
+    existing_link = await db.scalar(
+        select(Employee.id).where(
+            Employee.company_id == invitation.company_id,
+            Employee.user_id == user.id,
+        )
+    )
+    if existing_link is None:
+        target_emp: Employee | None = None
+        if invitation.employee_id is not None:
+            target_emp = await db.scalar(
+                select(Employee).where(
+                    Employee.id == invitation.employee_id,
+                    Employee.company_id == invitation.company_id,
+                    Employee.user_id.is_(None),
+                )
+            )
+        elif invitation.role is OrganizationRole.EMPLOYEE:
+            matches = list(
+                await db.scalars(
+                    select(Employee).where(
+                        Employee.company_id == invitation.company_id,
+                        Employee.user_id.is_(None),
+                        Employee.is_active.is_(True),
+                        func.lower(Employee.email) == invitation.email,
+                    )
+                )
+            )
+            if len(matches) == 1:
+                target_emp = matches[0]
+        if target_emp is not None:
+            target_emp.user_id = user.id
+            await db.flush()
+
+    return membership
 
 
 async def change_member_role(
@@ -1182,6 +1350,9 @@ async def change_member_role(
         new_role=role,
     )
     target.role = role
+    from myntos.auth import idempotency
+
+    await idempotency.purge_for_user(db, user_id=target.user_id, company_scope=target.company_id)
     return target
 
 
@@ -1205,6 +1376,9 @@ async def remove_member(
         current_role=target.role,
         new_role=None,
     )
+    from myntos.auth import idempotency
+
+    await idempotency.purge_for_user(db, user_id=target.user_id, company_scope=target.company_id)
     await db.delete(target)
 
 
@@ -1215,7 +1389,7 @@ async def link_government_identity(
     db: AsyncSession,
     *,
     user_id: int,
-    pid: str,
+    pid: str | None = None,
     full_name: str | None = None,
     acr: str | None = None,
 ) -> UserGovernmentIdentity:
@@ -1244,10 +1418,11 @@ async def link_government_identity(
         select(UserGovernmentIdentity).where(UserGovernmentIdentity.user_id == user_id)
     )
     cleaned = _clean_name(full_name)
+    _ = pid  # Intentionally never persisted in plaintext (personopplysningsloven § 12 / SEC-23).
     if existing is None:
         identity = UserGovernmentIdentity(
             user_id=user_id,
-            pid=pid,
+            pid=None,
             full_name=cleaned,
             acr=acr,
             linked_at=now,
@@ -1257,7 +1432,7 @@ async def link_government_identity(
         await db.flush()
         return identity
 
-    existing.pid = pid
+    existing.pid = None
     if cleaned is not None:
         existing.full_name = cleaned
     existing.acr = acr

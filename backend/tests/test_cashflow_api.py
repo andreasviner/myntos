@@ -1656,7 +1656,7 @@ def test_a_failed_correction_leaves_the_original_alone(client: TestClient) -> No
             "party_id": None,
         },
     )
-    assert refused.status_code >= 400
+    assert refused.status_code == 422, refused.text
 
     entries = client.get(f"/api/v1/companies/{company['id']}/cashflow").json()
     assert len(entries) == 1

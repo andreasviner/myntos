@@ -1,4 +1,6 @@
 ---
+import Loader from '../components/Loader.astro';
+import Mascot from '../components/Mascot.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 ---
 
@@ -25,22 +27,93 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   </header>
 
   <p class="lead">
-    Alle aksjeselskaper skal utarbeide årsregnskap med noter og sende det til Regnskapsregisteret i
-    Brønnøysund innen en måned etter fastsettelse i generalforsamlingen og senest 31. juli. Du kan
-    klargjøre innsendingen med Altinn-systembruker eller ID-porten, og signere og sende inn med
-    ID-porten.
+    Utarbeid årsregnskap med noter og protokoller, og send RR-0002 til Regnskapsregisteret via
+    Altinn 3.
   </p>
+  <details class="page-guide">
+    <summary>Frist og innsending</summary>
+    <div class="page-guide-body">
+      <p>
+        Alle aksjeselskaper skal sende årsregnskapet til Brønnøysund innen en måned etter
+        fastsettelse i generalforsamlingen og senest 31. juli. Du kan klargjøre innsendingen med
+        Altinn-systembruker eller ID-porten, og signere og sende inn med ID-porten.
+      </p>
+    </div>
+  </details>
 
   <p class="status" id="page-status" role="status" hidden></p>
-  <div class="empty" id="loading">Henter årsregnskapet …</div>
+  <div class="loading-box" id="loading">
+    <Loader variant="screen" label="Henter årsregnskapet …" />
+  </div>
 
   <div id="content" hidden>
     {/* Feil som stopper innsendingen vises øverst, med merknader rett under. */}
     <ul class="findings errors" id="errors" hidden></ul>
     <ul class="findings notes" id="notes" hidden></ul>
 
-    {/* --- Nøkkeltall og nedlastinger --------------------------------------- */}
-    <section class="card">
+    {/* Ulagrede endringer: alltid synlig på tvers av fanene når utkastet er endret. */}
+    <div class="dirty-banner" id="dirty-banner" role="status" hidden>
+      <span class="dirty-banner-text">
+        Du har ulagrede endringer — lagre før du laster ned PDF eller sender til Altinn
+      </span>
+      <button type="button" class="btn btn-primary btn-small" id="dirty-save-btn">
+        Lagre utkast
+      </button>
+    </div>
+    <p class="status" id="draft-status" role="status" hidden></p>
+
+    {/* Arbeidsflate-faner: holder oversikt, styre/protokoll, noter og innsending ryddig adskilt. */}
+    <div class="tabs-bar" role="tablist" aria-label="Seksjoner i årsregnskapet">
+      <button
+        type="button"
+        class="tab-btn"
+        id="tab-oversikt"
+        role="tab"
+        aria-selected="true"
+        aria-controls="panel-oversikt"
+        data-tab="oversikt"
+      >
+        Oversikt og dokumenter
+      </button>
+      <button
+        type="button"
+        class="tab-btn"
+        id="tab-selskap"
+        role="tab"
+        aria-selected="false"
+        aria-controls="panel-selskap"
+        data-tab="selskap"
+      >
+        Selskap og styre
+      </button>
+      <button
+        type="button"
+        class="tab-btn"
+        id="tab-noter"
+        role="tab"
+        aria-selected="false"
+        aria-controls="panel-noter"
+        data-tab="noter"
+      >
+        Noter
+      </button>
+      <button
+        type="button"
+        class="tab-btn"
+        id="tab-innsending"
+        role="tab"
+        aria-selected="false"
+        aria-controls="panel-innsending"
+        data-tab="innsending"
+      >
+        Innsending (Altinn 3)
+      </button>
+    </div>
+
+    {/* --- Fane 1: Oversikt og dokumenter ----------------------------------- */}
+    <div class="tab-panel" id="panel-oversikt" role="tabpanel" aria-labelledby="tab-oversikt">
+      {/* --- Nøkkeltall og nedlastinger ------------------------------------- */}
+      <section class="card">
       <div class="card-head">
         <div>
           <h2 class="card-title" id="period-title">Sammendrag</h2>
@@ -56,18 +129,30 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       </div>
 
       <dl class="totals">
-        <dt>Sum driftsinntekter</dt>
-        <dd id="sum-inntekter"></dd>
-        <dt>Driftsresultat</dt>
-        <dd id="sum-driftsres"></dd>
-        <dt>Årsresultat</dt>
-        <dd class="grand" id="sum-aarsres"></dd>
-        <dt>Sum eiendeler</dt>
-        <dd id="sum-eiendeler"></dd>
-        <dt>Sum egenkapital</dt>
-        <dd id="sum-egenkapital"></dd>
-        <dt>Sum gjeld</dt>
-        <dd id="sum-gjeld"></dd>
+        <div>
+          <dt>Sum driftsinntekter</dt>
+          <dd id="sum-inntekter"></dd>
+        </div>
+        <div>
+          <dt>Driftsresultat</dt>
+          <dd id="sum-driftsres"></dd>
+        </div>
+        <div>
+          <dt>Årsresultat</dt>
+          <dd class="grand" id="sum-aarsres"></dd>
+        </div>
+        <div>
+          <dt>Sum eiendeler</dt>
+          <dd id="sum-eiendeler"></dd>
+        </div>
+        <div>
+          <dt>Sum egenkapital</dt>
+          <dd id="sum-egenkapital"></dd>
+        </div>
+        <div>
+          <dt>Sum gjeld</dt>
+          <dd id="sum-gjeld"></dd>
+        </div>
       </dl>
     </section>
 
@@ -165,9 +250,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       </div>
       <p class="status" id="prior-status" role="status" hidden></p>
     </section>
+    </div>
 
-    {/* --- Fastsettelse, noter og protokoller ------------------------------- */}
+    {/* --- Fane 2 og 3 i samme skjema: Fastsettelse, styre og noter --------- */}
     <form id="draft-form" novalidate>
+      <div
+        class="tab-panel"
+        id="panel-selskap"
+        role="tabpanel"
+        aria-labelledby="tab-selskap"
+        hidden
+      >
       <section class="card">
         <div class="card-head">
           <div>
@@ -269,7 +362,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           </label>
         </details>
       </section>
+      </div>
 
+      <div
+        class="tab-panel"
+        id="panel-noter"
+        role="tabpanel"
+        aria-labelledby="tab-noter"
+        hidden
+      >
       <section class="card">
         <div class="card-head">
           <div>
@@ -397,17 +498,25 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             <textarea id="n-ytterligere" rows="3"></textarea>
           </label>
         </div>
-
-        <div class="form-actions" id="draft-actions" hidden>
-          <button type="submit" class="btn btn-primary" id="save-draft-btn">
-            Lagre utkast og noter
-          </button>
-        </div>
-        <p class="status" id="draft-status" role="status" hidden></p>
       </section>
+      </div>
+
+      <div class="draft-save-bar" id="draft-actions" hidden>
+        <button type="submit" class="btn btn-primary" id="save-draft-btn">
+          Lagre utkast og noter
+        </button>
+        <span class="field-hint">Lagrer opplysninger fra både «Selskap og styre» og «Noter».</span>
+      </div>
     </form>
 
-    {/* --- Innsending til Altinn 3 (Brønnøysundregistrene) ------------------ */}
+    {/* --- Fane 4: Innsending til Altinn 3 og arkiv ------------------------- */}
+    <div
+      class="tab-panel"
+      id="panel-innsending"
+      role="tabpanel"
+      aria-labelledby="tab-innsending"
+      hidden
+    >
     <section class="card">
       <div class="card-head">
         <div>
@@ -471,11 +580,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       </div>
 
       <div id="filings-list" class="filings"></div>
-      <p class="empty" id="filings-empty" hidden>
-        Ingen innsendinger for dette regnskapsåret ennå.
-      </p>
+      <div class="empty-box empty-box-compact" id="filings-empty" hidden>
+        <Mascot pose="skatt" width={92} />
+        <p>Ingen innsendinger for dette regnskapsåret ennå.</p>
+      </div>
       <p class="status" id="filings-status" role="status" hidden></p>
     </section>
+    </div>
   </div>
 </BaseLayout>
 
@@ -505,9 +616,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     font-variant-numeric: tabular-nums;
   }
   .lead {
-    color: var(--ink-muted);
+    color: var(--muted);
     max-width: 68ch;
-    margin: 0 0 1.25rem;
+    margin: 0 0 1rem;
   }
   .findings {
     list-style: none;
@@ -525,8 +636,77 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
   .findings.notes {
     background: var(--accent-soft);
-    color: var(--ink);
+    color: var(--fg);
     border: 1px solid var(--border);
+  }
+  .dirty-banner {
+    position: sticky;
+    top: 4.5rem;
+    z-index: 20;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.65rem 1rem;
+    padding: 0.7rem 1rem;
+    margin: 0 0 1rem;
+    border-radius: var(--radius-small);
+    border: 1px solid var(--gold);
+    background: var(--gold-soft);
+    color: var(--fg-strong);
+    box-shadow: var(--shadow);
+  }
+  .dirty-banner-text {
+    font-size: 0.92rem;
+    font-weight: 600;
+  }
+  .tabs-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    margin: 0 0 1.2rem;
+    padding-bottom: 0.65rem;
+    border-bottom: 1px solid var(--border);
+  }
+  .tab-btn {
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--fg);
+    padding: 0.48rem 0.95rem;
+    border-radius: var(--radius-pill);
+    font: inherit;
+    font-size: 0.9rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition:
+      background-color 130ms ease,
+      border-color 130ms ease,
+      color 130ms ease;
+  }
+  .tab-btn:hover {
+    background: var(--surface-2);
+    border-color: var(--border-strong);
+  }
+  .tab-btn[aria-selected='true'] {
+    background: var(--accent);
+    color: var(--accent-fg);
+    border-color: var(--accent);
+  }
+  .tab-btn:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .draft-save-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem 1rem;
+    padding: 1rem 1.25rem;
+    margin-bottom: 1.25rem;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
   }
   .card {
     margin-bottom: 1.25rem;
@@ -547,15 +727,21 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   .totals {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 0.5rem 1.25rem;
+    gap: 0.85rem 1.15rem;
     margin: 0;
+  }
+  .totals > div {
+    padding: 0.7rem 0.9rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
   }
   .totals dt {
     font-size: 0.82rem;
-    color: var(--ink-muted);
+    color: var(--muted);
   }
   .totals dd {
-    margin: 0 0 0.5rem;
+    margin: 0.15rem 0 0;
     font-size: 1.05rem;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
@@ -583,7 +769,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
   .form-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
     gap: 0.85rem;
     margin-bottom: 0.85rem;
   }
@@ -592,13 +778,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     margin-bottom: 0.85rem;
   }
   .field textarea {
-    width: 100%;
-    font: inherit;
-    padding: 0.55rem 0.7rem;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    background: var(--surface);
-    color: var(--ink);
     resize: vertical;
   }
   .check-grid {
@@ -651,19 +830,22 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
   #custom-notes-list :global(.custom-note-item) {
     border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-small);
     padding: 0.75rem;
     margin-bottom: 0.75rem;
-    background: var(--bg-soft);
+    background: var(--surface-2);
   }
   #custom-notes-list :global(.custom-note-top) {
     display: flex;
+    flex-wrap: wrap;
     gap: 0.5rem;
     align-items: center;
     margin-bottom: 0.5rem;
   }
   #custom-notes-list :global(.custom-note-top input) {
-    flex: 1;
+    flex: 1 1 12rem;
+    min-width: 0;
+    width: auto;
   }
   .form-actions {
     display: flex;
@@ -680,7 +862,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     border: 1px solid var(--border);
     border-radius: var(--radius);
     padding: 0.9rem 1rem;
-    background: var(--bg-soft);
+    background: var(--surface-2);
   }
   .filings :global(.filing-head) {
     display: flex;
@@ -700,12 +882,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     color: var(--accent);
   }
   .filings :global(.badge[data-tone='ok']) {
-    background: var(--positive-bg, var(--accent-soft));
-    color: var(--positive, var(--accent));
+    background: var(--accent-soft);
+    color: var(--positive);
   }
   .filings :global(.badge[data-tone='warn']) {
-    background: var(--accent-soft);
-    color: var(--ink);
+    background: var(--gold-soft);
+    color: var(--fg-strong);
   }
   .filings :global(.badge[data-tone='err']) {
     background: var(--danger-bg);
@@ -713,7 +895,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
   .filings :global(.filing-meta) {
     font-size: 0.86rem;
-    color: var(--ink-muted);
+    color: var(--muted);
     margin: 0.25rem 0 0.6rem;
   }
   .filings :global(.filing-actions) {
@@ -730,6 +912,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   @media (max-width: 48rem) {
     .totals {
       grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  @media (max-width: 28rem) {
+    .totals {
+      grid-template-columns: minmax(0, 1fr);
     }
   }
 </style>
@@ -781,13 +968,69 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const btnPrepareSys = el<HTMLButtonElement>('#btn-prepare-sys');
   const btnPrepareIdp = el<HTMLButtonElement>('#btn-prepare-idp');
   const btnSignDirect = el<HTMLButtonElement>('#btn-sign-direct');
+  const draftForm = el<HTMLFormElement>('#draft-form');
+  const dirtyBanner = el<HTMLDivElement>('#dirty-banner');
+  const dirtySaveBtn = el<HTMLButtonElement>('#dirty-save-btn');
+  const tabButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('.tab-btn'));
+
+  type WorkspaceTab = 'oversikt' | 'selskap' | 'noter' | 'innsending';
+  const tabPanels: Record<WorkspaceTab, HTMLElement> = {
+    oversikt: el('#panel-oversikt'),
+    selskap: el('#panel-selskap'),
+    noter: el('#panel-noter'),
+    innsending: el('#panel-innsending'),
+  };
 
   let company: Company;
   let year: number;
   let view: AarsregnskapOverview | null = null;
   let editingPrior = false;
+  let activeTab: WorkspaceTab = 'oversikt';
+  let isDirty = false;
 
-  const mayWrite = (): boolean => canInCompany(company, 'ledger:write');
+  const mayWrite = (): boolean => company !== undefined && canInCompany(company, 'ledger:write');
+
+  function syncDraftActionsVisibility(): void {
+    const onFormTab = activeTab === 'selskap' || activeTab === 'noter';
+    show(el('#draft-actions'), mayWrite() && onFormTab);
+  }
+
+  function setDirty(next: boolean): void {
+    isDirty = next && mayWrite();
+    show(dirtyBanner, isDirty);
+  }
+
+  function openTab(nextTab: WorkspaceTab): void {
+    activeTab = nextTab;
+    for (const btn of tabButtons) {
+      btn.setAttribute('aria-selected', btn.dataset.tab === nextTab ? 'true' : 'false');
+    }
+    for (const [key, panel] of Object.entries(tabPanels)) {
+      show(panel, key === nextTab);
+    }
+    syncDraftActionsVisibility();
+  }
+
+  for (const btn of tabButtons) {
+    btn.addEventListener('click', () => {
+      const target = btn.dataset.tab as WorkspaceTab | undefined;
+      if (target && target in tabPanels) openTab(target);
+    });
+    btn.addEventListener('keydown', (event) => {
+      if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
+      event.preventDefault();
+      const idx = tabButtons.indexOf(btn);
+      const nextIdx =
+        event.key === 'ArrowRight'
+          ? (idx + 1) % tabButtons.length
+          : (idx - 1 + tabButtons.length) % tabButtons.length;
+      const nextBtn = tabButtons[nextIdx];
+      if (!nextBtn) return;
+      nextBtn.focus();
+      const target = nextBtn.dataset.tab as WorkspaceTab | undefined;
+      if (target && target in tabPanels) openTab(target);
+    });
+  }
 
   function makeCell(text: string, className?: string): HTMLTableCellElement {
     const td = document.createElement('td');
@@ -849,7 +1092,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     removeBtn.className = 'btn btn-ghost btn-small';
     removeBtn.textContent = 'Fjern';
     removeBtn.hidden = !mayWrite();
-    removeBtn.addEventListener('click', () => wrap.remove());
+    removeBtn.addEventListener('click', () => {
+      wrap.remove();
+      setDirty(true);
+    });
 
     top.append(titleInput, removeBtn);
 
@@ -968,7 +1214,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         signBtn.disabled = !data.id_porten_logged_in;
         signBtn.addEventListener('click', () => {
           signBtn.disabled = true;
-          setStatus(filingsStatus, 'Signerer og sender årsregnskapet til Regnskapsregisteret …');
+          setStatus(filingsStatus, 'Signerer og sender årsregnskapet til Regnskapsregisteret …', 'ok');
           void signAarsregnskapFiling(company.id, filing.id, {
             bekreftet: true,
             sjekk_endringer: !filing.stale,
@@ -1016,7 +1262,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         pollBtn.textContent = 'Hent status og kvittering';
         pollBtn.addEventListener('click', () => {
           pollBtn.disabled = true;
-          setStatus(filingsStatus, 'Henter status fra Altinn …');
+          setStatus(filingsStatus, 'Henter status fra Altinn …', 'ok');
           void refreshAarsregnskapStatus(company.id, filing.id)
             .then(async () => {
               setStatus(filingsStatus, 'Status oppdatert fra Altinn.', 'ok');
@@ -1044,6 +1290,30 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       card.append(actions);
       container.append(card);
     }
+  }
+
+  function renderStatements(data: AarsregnskapOverview): void {
+    const currCol = String(data.year);
+    const priorCol = String(data.year - 1);
+    el('#res-col-curr').textContent = currCol;
+    el('#res-col-prior').textContent = priorCol;
+    el('#disp-col-curr').textContent = currCol;
+    el('#disp-col-prior').textContent = priorCol;
+    el('#asset-col-curr').textContent = currCol;
+    el('#asset-col-prior').textContent = priorCol;
+    el('#eq-col-curr').textContent = currCol;
+    el('#eq-col-prior').textContent = priorCol;
+
+    renderStatementTable(el('#result-body'), data.result_lines);
+    renderStatementTable(el('#disp-body'), data.disposition_lines);
+    renderStatementTable(el('#asset-body'), data.balance_asset_lines);
+    renderStatementTable(el('#eq-body'), data.balance_equity_liability_lines);
+
+    show(el('#prior-actions'), mayWrite());
+    show(el('#prior-save-bar'), editingPrior && mayWrite());
+    el<HTMLButtonElement>('#toggle-prior-edit').textContent = editingPrior
+      ? 'Avslutt redigering av fjorårstall'
+      : 'Rediger sammenligningstall (fjoråret)';
   }
 
   function render(data: AarsregnskapOverview): void {
@@ -1090,28 +1360,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     el('#sum-gjeld').textContent = `${formatWholeKr(data.sum_gjeld)} kr`;
 
     renderFindings(data);
-
-    const currCol = String(data.year);
-    const priorCol = String(data.year - 1);
-    el('#res-col-curr').textContent = currCol;
-    el('#res-col-prior').textContent = priorCol;
-    el('#disp-col-curr').textContent = currCol;
-    el('#disp-col-prior').textContent = priorCol;
-    el('#asset-col-curr').textContent = currCol;
-    el('#asset-col-prior').textContent = priorCol;
-    el('#eq-col-curr').textContent = currCol;
-    el('#eq-col-prior').textContent = priorCol;
-
-    renderStatementTable(el('#result-body'), data.result_lines);
-    renderStatementTable(el('#disp-body'), data.disposition_lines);
-    renderStatementTable(el('#asset-body'), data.balance_asset_lines);
-    renderStatementTable(el('#eq-body'), data.balance_equity_liability_lines);
-
-    show(el('#prior-actions'), mayWrite());
-    show(el('#prior-save-bar'), editingPrior && mayWrite());
-    el<HTMLButtonElement>('#toggle-prior-edit').textContent = editingPrior
-      ? 'Avslutt redigering av fjorårstall'
-      : 'Rediger sammenligningstall (fjoråret)';
+    renderStatements(data);
 
     // Draft form fields
     const d = data.draft;
@@ -1182,13 +1431,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
     // Lock inputs when user has read-only access
     const writable = mayWrite();
-    for (const control of el('#draft-form').querySelectorAll<
-      HTMLInputElement | HTMLTextAreaElement
-    >('input, textarea')) {
+    for (const control of draftForm.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
+      'input, textarea',
+    )) {
       control.disabled = !writable;
     }
-    show(el('#draft-actions'), writable);
+    syncDraftActionsVisibility();
     show(el('#add-custom-note'), writable);
+    setDirty(false);
 
     // Submission section
     el('#send-readiness').textContent = submissionReadinessText(data);
@@ -1212,24 +1462,52 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     render(data);
   }
 
+  draftForm.addEventListener('input', () => {
+    if (mayWrite()) setDirty(true);
+  });
+  draftForm.addEventListener('change', () => {
+    if (mayWrite()) setDirty(true);
+  });
+
+  dirtySaveBtn.addEventListener('click', () => {
+    draftForm.requestSubmit();
+  });
+
+  window.addEventListener('beforeunload', (event) => {
+    if (isDirty) {
+      event.preventDefault();
+    }
+  });
+
+  for (const id of ['#pdf-aarsregnskap', '#pdf-styre', '#pdf-gf', '#xml-hoved', '#xml-under']) {
+    el<HTMLAnchorElement>(id).addEventListener('click', (event) => {
+      if (!isDirty) return;
+      const proceed = window.confirm(
+        'Du har ulagrede endringer som ikke vil vises i dokumentet før du lagrer. Vil du laste ned likevel?',
+      );
+      if (!proceed) event.preventDefault();
+    });
+  }
+
   el('#n-usikker-drift').addEventListener('change', () => {
     show(el('#n-usikker-wrap'), el<HTMLInputElement>('#n-usikker-drift').checked);
   });
 
   el('#add-custom-note').addEventListener('click', () => {
     appendCustomNoteRow({ tittel: '', tekst: '' });
+    setDirty(true);
   });
 
   el('#toggle-prior-edit').addEventListener('click', () => {
     editingPrior = !editingPrior;
     setStatus(priorStatus, '');
-    if (view) render(view);
+    if (view) renderStatements(view);
   });
 
   el('#cancel-prior-btn').addEventListener('click', () => {
     editingPrior = false;
     setStatus(priorStatus, '');
-    if (view) render(view);
+    if (view) renderStatements(view);
   });
 
   el('#save-prior-btn').addEventListener('click', () => {
@@ -1251,11 +1529,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         overrides[key] = parsed;
       }
     }
-    setStatus(priorStatus, 'Lagrer sammenligningstall …');
+    setStatus(priorStatus, 'Lagrer sammenligningstall …', 'ok');
     void saveAarsregnskapDraft(company.id, { aar: year, prior_year_overrides: overrides })
       .then((updated) => {
+        view = updated;
         editingPrior = false;
-        render(updated);
+        renderFindings(updated);
+        renderStatements(updated);
         setStatus(priorStatus, 'Sammenligningstall lagret.', 'ok');
       })
       .catch((error: unknown) => {
@@ -1266,12 +1546,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       });
   });
 
-  el('#draft-form').addEventListener('submit', (event) => {
+  draftForm.addEventListener('submit', (event) => {
     event.preventDefault();
     if (!mayWrite()) return;
     const saveBtn = el<HTMLButtonElement>('#save-draft-btn');
     saveBtn.disabled = true;
-    setStatus(draftStatus, 'Lagrer utkast og noter …');
+    dirtySaveBtn.disabled = true;
+    setStatus(draftStatus, 'Lagrer utkast og noter …', 'ok');
 
     const dividendRaw = el<HTMLInputElement>('#d-dividend').value.trim().replace(',', '.') || '0';
     void saveAarsregnskapDraft(company.id, {
@@ -1328,15 +1609,23 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       })
       .finally(() => {
         saveBtn.disabled = false;
+        dirtySaveBtn.disabled = false;
       });
   });
 
   sendConfirm.addEventListener('change', updateSendButtons);
 
+  function confirmIfDirtyBeforeAltinn(): boolean {
+    if (!isDirty) return true;
+    return window.confirm(
+      'Du har ulagrede endringer i utkastet og notene som ikke blir med til Altinn før du lagrer. Vil du fortsette uten å lagre først?',
+    );
+  }
+
   btnPrepareSys.addEventListener('click', () => {
-    if (!view) return;
+    if (!view || !confirmIfDirtyBeforeAltinn()) return;
     btnPrepareSys.disabled = true;
-    setStatus(sendStatus, 'Klargjør og låser årsregnskapet i Altinn med systembruker …');
+    setStatus(sendStatus, 'Klargjør og låser årsregnskapet i Altinn med systembruker …', 'ok');
     void prepareAarsregnskapSystembruker(company.id, {
       aar: view.year,
       aarsresultat: view.aarsresultat,
@@ -1363,7 +1652,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   });
 
   function sendWithIdPorten(signDirect: boolean): void {
-    if (!view) return;
+    if (!view || !confirmIfDirtyBeforeAltinn()) return;
     btnPrepareIdp.disabled = true;
     btnSignDirect.disabled = true;
     setStatus(
@@ -1371,6 +1660,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       signDirect
         ? 'Sender og signerer årsregnskapet til Regnskapsregisteret med ID-porten …'
         : 'Klargjør årsregnskapet i Altinn med ID-porten …',
+      'ok',
     );
     void sendAarsregnskapIdPorten(company.id, {
       aar: view.year,
@@ -1404,8 +1694,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   btnSignDirect.addEventListener('click', () => sendWithIdPorten(true));
 
   function changeYear(delta: number): void {
+    if (
+      isDirty &&
+      !window.confirm('Du har ulagrede endringer i utkastet. Bytte regnskapsår uten å lagre?')
+    ) {
+      return;
+    }
     year += delta;
     editingPrior = false;
+    setDirty(false);
     history.replaceState(null, '', `/aarsregnskap/#${year}`);
     setStatus(draftStatus, '');
     setStatus(sendStatus, '');
@@ -1435,6 +1732,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       el('#orgnr').textContent = `Org.nr. ${orgnummer(company.orgnr)}`;
       const fallbackYear = new Date().getFullYear() - 1;
       year = yearFromHash(window.location.hash, fallbackYear);
+      el('#year').textContent = String(year);
       await refresh();
       el('#loading').hidden = true;
       el('#content').hidden = false;

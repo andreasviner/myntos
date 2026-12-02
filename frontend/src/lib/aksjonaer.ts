@@ -131,3 +131,91 @@ export function systemUserSentence(status: SystemUserStatus): string {
 export function formatShares(shares: number): string {
   return new Intl.NumberFormat('nb-NO', { maximumFractionDigits: 0 }).format(shares);
 }
+
+/**
+ * Which pending-request action button carries primary (green) emphasis on
+ * `/organisasjon/#altinn`:
+ * - `'approve'`: «Godkjenn i Altinn ↗» is primary, «Sjekk status i Altinn» is ghost.
+ * - `'check'`: «Sjekk status i Altinn» is primary, «Godkjenn i Altinn ↗» is ghost
+ *   (after opening Altinn or returning from another tab, because confirming status
+ *   is the next step).
+ */
+export type SystemUserPendingFocus = 'approve' | 'check';
+
+export type SystemUserCheckTrigger = 'manual' | 'return' | 'load';
+
+export interface SystemUserCheckOutcome {
+  focus: SystemUserPendingFocus;
+  statusMessage: string | null;
+  statusTone: 'ok' | 'error';
+}
+
+/** True when a company has an open Altinn systembruker request waiting for approval. */
+export function isSystemUserPending(status: SystemUserStatus | null): boolean {
+  return Boolean(
+    status &&
+      status.available &&
+      !status.approved &&
+      status.system_user !== null &&
+      status.system_user.status === 'new',
+  );
+}
+
+/**
+ * Decide button emphasis and status feedback after polling Altinn for a pending
+ * systembruker request (`POST .../altinn/systembruker/oppdater`).
+ *
+ * - `'return'` (returning from another tab/window): keeps «Sjekk status i Altinn»
+ *   primary when Altinn has not recorded approval yet, with a short hint so the
+ *   user can press it again once Altinn updates.
+ * - `'manual'` (user pressed «Sjekk status i Altinn»): if still unapproved, resets
+ *   emphasis back to `'approve'` («Godkjenn i Altinn ↗» primary again) so the user
+ *   is pointed back to Altinn with a clear notice.
+ * - `'load'` (automatic check when `/organisasjon/` opens, e.g. Altinn's redirect):
+ *   updates silently to approved if done, otherwise stays quiet.
+ */
+export function resolveSystemUserCheck(params: {
+  answer: SystemUserStatus;
+  trigger: SystemUserCheckTrigger;
+  previousFocus: SystemUserPendingFocus;
+}): SystemUserCheckOutcome {
+  const { answer, trigger, previousFocus } = params;
+  if (answer.approved) {
+    return {
+      focus: 'approve',
+      statusMessage:
+        trigger === 'load'
+          ? null
+          : 'Systembrukeren er godkjent i Altinn. Selskapet kan nå sende oppgaver direkte fra Myntos.',
+      statusTone: 'ok',
+    };
+  }
+  if (trigger === 'load') {
+    return { focus: previousFocus, statusMessage: null, statusTone: 'error' };
+  }
+  if (trigger === 'return') {
+    if (!isSystemUserPending(answer)) {
+      return {
+        focus: 'approve',
+        statusMessage: 'Status er oppdatert fra Altinn, men forespørselen ble ikke godkjent.',
+        statusTone: 'error',
+      };
+    }
+    return {
+      focus: 'check',
+      statusMessage:
+        'Ikke oppdatert i Altinn ennå. Trykk «Sjekk status i Altinn» når du har godkjent, eller åpne lenken på nytt.',
+      statusTone: 'error',
+    };
+  }
+  // Manual click while unapproved: flip back to original emphasis so «Godkjenn i Altinn ↗»
+  // is clearly the primary action again.
+  return {
+    focus: 'approve',
+    statusMessage:
+      previousFocus === 'check'
+        ? 'Ikke godkjent i Altinn ennå. Åpne «Godkjenn i Altinn» for å fullføre godkjenningen.'
+        : 'Status er oppdatert, men forespørselen er ikke godkjent i Altinn ennå.',
+    statusTone: 'error',
+  };
+}

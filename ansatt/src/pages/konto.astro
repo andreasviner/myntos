@@ -1,0 +1,195 @@
+---
+import AnsattLayout from '../layouts/AnsattLayout.astro';
+---
+
+<AnsattLayout title="Konto & tilgang | Myntos Ansattportal">
+  <div id="acc-banner" class="notice" hidden></div>
+
+  <section class="card">
+    <div class="card-head"><h2>Min konto og tilgang</h2></div>
+    <dl class="acc-dl">
+      <dt>Navn</dt><dd id="acc-name">—</dd>
+      <dt>E-post</dt><dd id="acc-email">—</dd>
+      <dt>Aktivt selskap</dt><dd id="acc-company">—</dd>
+      <dt>Rolle</dt><dd id="acc-role">—</dd>
+    </dl>
+    <p class="muted-sm" style="margin-top:0.85rem;">
+      Passord, passnøkler og tofaktor-innstillinger administreres på
+      <a id="link-full-account" href="https://myntos.no/konto/" target="_blank" rel="noopener">
+        myntos.no/konto/ ↗
+      </a>.
+    </p>
+  </section>
+
+  <section class="card" id="sprak-kort" aria-labelledby="sprak-tittel">
+    <div class="card-head"><h2 id="sprak-tittel">Språk</h2></div>
+    <p class="muted-sm" style="margin-top:0;">
+      Velg hvilket språk Myntos skal bruke i grensesnittet, e-poster, feilmeldinger og KI-chat.
+      Valget lagres på kontoen din og følger deg på tvers av enheter og portaler.
+    </p>
+    <div id="sprak-status" class="notice notice-ok" role="status" hidden></div>
+    <div class="field" style="max-width:18rem; margin-top:0.75rem;">
+      <label for="sprak-velger">Språk i Myntos</label>
+      <select id="sprak-velger" class="input" data-lang-select data-no-translate>
+        <option value="nb">Norsk (bokmål)</option>
+        <option value="en">English</option>
+      </select>
+    </div>
+  </section>
+
+  <section id="agent-card" class="card" hidden>
+    <div class="card-head"><h2>Mine KI-agent- og MCP-nøkler</h2></div>
+    <p class="muted-sm" style="margin-top:0;">
+      Nøkler du oppretter her er strengt avgrenset til dine egne ansattdata og timelister — aldri
+      selskapets regnskap eller kollegers opplysninger.
+    </p>
+    <form id="key-form" class="key-form">
+      <input id="key-name" class="input" type="text" required maxlength="64" placeholder="Navn (f.eks. Min Claude MCP)" />
+      <select id="key-scope" class="input" style="max-width:230px;">
+        <option value="read">Kun lese (mine vakter, ferie, lønn)</option>
+        <option value="read,write" selected>Lese og registrere egne timer/utlegg</option>
+      </select>
+      <button class="btn btn-primary btn-sm" type="submit">Opprett nøkkel</button>
+    </form>
+    <div id="new-key-box" class="notice notice-ok" hidden style="margin-top:0.75rem;">
+      <strong>Lagre tilkoblingsnøkkelen nå (vises bare én gang):</strong>
+      <div style="margin-top:0.4rem;"><code id="new-key-secret" class="num" style="word-break:break-all;"></code></div>
+    </div>
+    <div id="keys-list" class="muted-sm" style="margin-top:0.75rem;">Laster …</div>
+  </section>
+</AnsattLayout>
+
+<script>
+  import { MYNTOS_BASE_URL, api, type Company } from '../lib/api';
+  import { ROLE_LABELS, escapeHtml, fmtDateNo } from '../lib/format';
+  import {
+    LANG_EVENT,
+    currentLanguage,
+    setLanguage,
+    t,
+    withLangParam,
+    type AppLanguage,
+  } from '../lib/i18n';
+  import { canInCompany, requirePortalContext } from '../lib/session';
+
+  let company: Company | null = null;
+  const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+
+  function showBanner(msg: string, kind: 'ok' | 'err' = 'ok') {
+    const el = $('acc-banner');
+    el.className = `notice notice-${kind}`;
+    el.textContent = msg;
+    el.hidden = false;
+  }
+
+  function syncDynamicCopy() {
+    if (!company) {
+      $('acc-company').textContent = t('Ingen', 'None');
+    }
+    ($<HTMLAnchorElement>('link-full-account')).href = withLangParam(`${MYNTOS_BASE_URL}/konto/`);
+    document.querySelectorAll<HTMLButtonElement>('[data-rev]').forEach((btn) => {
+      btn.textContent = t('Trekk tilbake', 'Revoke');
+    });
+  }
+
+  async function loadKeys() {
+    if (!company) return;
+    const cid = company.id;
+    try {
+      const list = await api.listAgentKeys(cid);
+      const ownActive = list.filter(
+        (k) => k.is_own && (k.state === 'active' || k.state === 'waiting'),
+      );
+      const box = $('keys-list');
+      if (ownActive.length === 0) {
+        box.textContent = 'Du har ingen aktive agentnøkler for dette selskapet.';
+        return;
+      }
+      box.innerHTML = `<table class="data-table"><thead><tr><th>Navn</th><th>Tilganger</th><th>Opprettet</th><th></th></tr></thead><tbody>${ownActive
+        .map(
+          (k) =>
+            `<tr><td><strong data-no-translate>${escapeHtml(k.name)}</strong></td><td data-no-translate>${escapeHtml(k.scopes.join(', '))}</td><td class="num">${fmtDateNo(k.created_at)}</td><td style="text-align:right;"><button class="btn btn-ghost btn-sm" type="button" data-rev="${k.id}" data-no-translate>${t('Trekk tilbake', 'Revoke')}</button></td></tr>`,
+        )
+        .join('')}</tbody></table>`;
+      box.querySelectorAll<HTMLButtonElement>('[data-rev]').forEach((btn) => {
+        btn.onclick = async () => {
+          try {
+            await api.revokeAgentKey(cid, Number(btn.dataset.rev));
+            showBanner('Agentnøkkelen ble trukket tilbake.');
+            await loadKeys();
+          } catch (err) {
+            showBanner(
+              err instanceof Error ? err.message : 'Kunne ikke trekke tilbake nøkkelen.',
+              'err',
+            );
+          }
+        };
+      });
+    } catch (err) {
+      showBanner(err instanceof Error ? err.message : 'Kunne ikke hente agentnøkler.', 'err');
+    }
+  }
+
+  async function init() {
+    const sprakSelect = $<HTMLSelectElement>('sprak-velger');
+    const sprakStatus = $('sprak-status');
+    sprakSelect.value = currentLanguage();
+    document.addEventListener(LANG_EVENT, () => {
+      sprakSelect.value = currentLanguage();
+      syncDynamicCopy();
+    });
+    sprakSelect.addEventListener('change', () => {
+      const next: AppLanguage = sprakSelect.value === 'en' ? 'en' : 'nb';
+      void setLanguage(next, { persist: true, syncAccount: true }).then(() => {
+        sprakStatus.textContent = t('Språkinnstillingen er lagret.', 'Language preference saved.');
+        sprakStatus.hidden = false;
+      });
+    });
+
+    try {
+      const ctx = await requirePortalContext();
+      if (!ctx) return;
+      company = ctx.company;
+      sprakSelect.value = currentLanguage();
+      $('acc-name').textContent = ctx.session.user.full_name;
+      $('acc-email').textContent = ctx.session.user.email;
+      $('acc-company').textContent = company ? company.name : t('Ingen', 'None');
+      $('acc-role').textContent = company ? (ROLE_LABELS[company.role] ?? company.role) : '—';
+      ($<HTMLAnchorElement>('link-full-account')).href = withLangParam(`${MYNTOS_BASE_URL}/konto/`);
+
+      if (company && company.agent_access_enabled && canInCompany(company, 'agent_key:create')) {
+        $('agent-card').hidden = false;
+        $('key-form').onsubmit = async (ev) => {
+          ev.preventDefault();
+          if (!company) return;
+          try {
+            const issued = await api.createAgentKey(
+              company.id,
+              $<HTMLInputElement>('key-name').value.trim(),
+              $<HTMLSelectElement>('key-scope').value.split(','),
+            );
+            $<HTMLInputElement>('key-name').value = '';
+            $('new-key-secret').textContent = issued.connection_key;
+            $('new-key-box').hidden = false;
+            await loadKeys();
+          } catch (err) {
+            showBanner(err instanceof Error ? err.message : 'Kunne ikke opprette nøkkel.', 'err');
+          }
+        };
+        await loadKeys();
+      }
+    } catch (err) {
+      showBanner(err instanceof Error ? err.message : 'Kunne ikke laste kontoinformasjon.', 'err');
+    }
+  }
+
+  init();
+</script>
+
+<style>
+  .acc-dl { display: grid; grid-template-columns: 140px 1fr; gap: 0.4rem 1rem; margin: 0; }
+  .acc-dl dt { color: var(--muted); font-weight: 600; }
+  .acc-dl dd { margin: 0; color: var(--fg-strong); }
+  .key-form { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+  .key-form input { flex: 1; min-width: 200px; }
+</style>

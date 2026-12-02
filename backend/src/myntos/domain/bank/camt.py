@@ -43,10 +43,10 @@ from __future__ import annotations
 import hashlib
 import re
 import xml.etree.ElementTree as ET
-from collections.abc import Iterable, Iterator
-from dataclasses import dataclass, field
+from collections.abc import Iterable, Iterator, Mapping
+from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from xml.parsers import expat
 
 from myntos.domain.bank.errors import (
@@ -60,6 +60,31 @@ from myntos.domain.ledger.errors import InvalidBankAccountError
 
 NOK = "NOK"
 ZERO = Decimal("0.00")
+_ORE = Decimal("0.01")
+
+# Supported ISO 4217 currencies for camt.053 statements (NOK plus Norges Bank / major FX).
+SUPPORTED_STATEMENT_CURRENCIES: frozenset[str] = frozenset(
+    {
+        "NOK",
+        "EUR",
+        "USD",
+        "GBP",
+        "SEK",
+        "DKK",
+        "CHF",
+        "CAD",
+        "AUD",
+        "JPY",
+        "PLN",
+        "ISK",
+        "CZK",
+        "HUF",
+        "NZD",
+        "SGD",
+        "HKD",
+        "CNY",
+    }
+)
 
 # The message family is "camt.053.001.NN". Versions 02 and 08 are the ones
 # Norwegian banks export and the ones the tests carry fixtures for. The fields
@@ -118,6 +143,11 @@ class ParsedEntry:
     # when neither the counterparty nor the message says anything.
     additional_info: str | None
     reversal: bool = False
+    # Preserved original currency, amount, and applied NOK exchange rate when
+    # a foreign-currency camt.053 statement is parsed or converted to NOK.
+    original_currency: str | None = None
+    original_amount: Decimal | None = None
+    exchange_rate: Decimal | None = None
 
 
 @dataclass(frozen=True)
@@ -137,6 +167,8 @@ class ParsedStatement:
     # a pending entry can still change or vanish, and the balances the file is
     # checked against are booked balances. Counted so the import can say so.
     skipped_unbooked: int = 0
+    # ISO 4217 currency of this statement (NOK or a supported foreign currency).
+    currency: str = NOK
 
 
 @dataclass(frozen=True)
@@ -297,15 +329,24 @@ def _account_number(statement: ET.Element) -> str:
         ) from error
 
 
-def _require_nok(currency: str, *, where: str) -> None:
-    if currency != NOK:
+def _require_supported_currency(currency: str, *, where: str) -> None:
+    if currency not in SUPPORTED_STATEMENT_CURRENCIES:
         raise UnsupportedStatementCurrencyError(
-            f"{where} er i {currency}. Myntos importerer bare kontoutskrifter i norske kroner "
-            "ennå, og en utskrift uten valutalinjene ville ikke gått opp"
+            f"{where} er i {currency}, som ikke er en støttet kontoutskriftsvaluta"
         )
 
 
-def _balance(statement: ET.Element, codes: Iterable[str]) -> tuple[Decimal, date | None] | None:
+def _require_matching_currency(currency: str, *, expected: str, where: str) -> None:
+    if currency != expected:
+        raise UnsupportedStatementCurrencyError(
+            f"{where} er i {currency}, men kontoutskriften er i {expected}. "
+            "En kontoutskrift kan ikke blande valutaer fordi saldoen da ikke går opp"
+        )
+
+
+def _balance(
+    statement: ET.Element, codes: Iterable[str]
+) -> tuple[Decimal, str, date | None] | None:
     """The first balance of the first type in ``codes`` the statement carries."""
     balances = list(_children(statement, "Bal"))
     for code in codes:
@@ -314,13 +355,13 @@ def _balance(statement: ET.Element, codes: Iterable[str]) -> tuple[Decimal, date
             if type_code != code:
                 continue
             value, currency = _amount(_child(balance, "Amt"), where=f"Saldoen {code}")
-            _require_nok(currency, where=f"Saldoen {code}")
+            _require_supported_currency(currency, where=f"Saldoen {code}")
             signed = (
                 value
                 if _sign(balance, where=f"Saldoen {code}") is CashFlowDirection.INN
                 else -value
             )
-            return signed, _date(_child(balance, "Dt"))
+            return signed, currency, _date(_child(balance, "Dt"))
     return None
 
 
@@ -340,7 +381,7 @@ def _party_name(details: ET.Element, role: str) -> str | None:
     return None
 
 
-def _entry(element: ET.Element, *, index: int) -> ParsedEntry | None:
+def _entry(element: ET.Element, *, index: int, statement_currency: str) -> ParsedEntry | None:
     """One ``Ntry``, or ``None`` when it is not booked."""
     where = f"Postering {index}"
     status = _text(element, "Sts") or _text(element, "Sts", "Cd")
@@ -348,7 +389,8 @@ def _entry(element: ET.Element, *, index: int) -> ParsedEntry | None:
         return None
 
     amount, currency = _amount(_child(element, "Amt"), where=where)
-    _require_nok(currency, where=where)
+    _require_supported_currency(currency, where=where)
+    _require_matching_currency(currency, expected=statement_currency, where=where)
     direction = _sign(element, where=where)
 
     booking_date = _date(_child(element, "BookgDt"))
@@ -411,10 +453,14 @@ def _entry(element: ET.Element, *, index: int) -> ParsedEntry | None:
         bank_reference=reference,
         additional_info=_text(element, "AddtlNtryInf"),
         reversal=(_text(element, "RvslInd") or "").lower() == "true",
+        original_currency=currency if currency != NOK else None,
+        original_amount=amount if currency != NOK else None,
     )
 
 
-def _check_summary(statement: ET.Element, entries: list[ParsedEntry], *, where: str) -> None:
+def _check_summary(
+    statement: ET.Element, entries: list[ParsedEntry], *, where: str, currency: str
+) -> None:
     """The bank's own totals, when it sent them, must agree with its entries.
 
     Optional in the format, so only checked when present. When it is, it is the
@@ -424,6 +470,7 @@ def _check_summary(statement: ET.Element, entries: list[ParsedEntry], *, where: 
     summary = _child(statement, "TxsSummry")
     if summary is None:
         return
+    unit = "kroner" if currency == NOK else currency
     for element_name, direction in (
         ("TtlCdtNtries", CashFlowDirection.INN),
         ("TtlDbtNtries", CashFlowDirection.UT),
@@ -439,7 +486,7 @@ def _check_summary(statement: ET.Element, entries: list[ParsedEntry], *, where: 
         if actual != expected:
             side = "innbetalinger" if direction is CashFlowDirection.INN else "utbetalinger"
             raise UnbalancedBankStatementError(
-                f"{where}: banken oppgir {expected} kroner i {side}, men posteringene i filen "
+                f"{where}: banken oppgir {expected} {unit} i {side}, men posteringene i filen "
                 f"summerer til {actual}. Filen er trolig ufullstendig"
             )
 
@@ -448,9 +495,12 @@ def _statement(element: ET.Element, *, number: int) -> ParsedStatement:
     where = f"Kontoutskrift {number}"
     statement_id = _text(element, "Id") or f"utskrift-{number}"
     account_number = _account_number(element)
-    account_currency = _text(element, "Acct", "Ccy")
+    account_currency_raw = _text(element, "Acct", "Ccy")
+    account_currency = account_currency_raw.upper() if account_currency_raw else None
     if account_currency is not None:
-        _require_nok(account_currency.upper(), where=f"Konto {format_bank_account(account_number)}")
+        _require_supported_currency(
+            account_currency, where=f"Konto {format_bank_account(account_number)}"
+        )
 
     opening = _balance(element, _OPENING_CODES)
     closing = _balance(element, (_CLOSING_CODE,))
@@ -459,10 +509,20 @@ def _statement(element: ET.Element, *, number: int) -> ParsedStatement:
     if closing is None:
         raise InvalidBankStatementError(f"{where} mangler utgående saldo (CLBD)")
 
+    opening_balance, opening_currency, opening_date = opening
+    closing_balance, closing_currency, closing_date = closing
+    statement_currency = account_currency or opening_currency
+    _require_matching_currency(
+        opening_currency, expected=statement_currency, where="Inngående saldo"
+    )
+    _require_matching_currency(
+        closing_currency, expected=statement_currency, where="Utgående saldo"
+    )
+
     entries: list[ParsedEntry] = []
     skipped = 0
     for index, raw in enumerate(_children(element, "Ntry"), start=1):
-        entry = _entry(raw, index=index)
+        entry = _entry(raw, index=index, statement_currency=statement_currency)
         if entry is None:
             skipped += 1
             continue
@@ -471,10 +531,8 @@ def _statement(element: ET.Element, *, number: int) -> ParsedStatement:
     # The bank's summary counts every entry in the report, booked or not, so it
     # is only comparable when every entry was booked.
     if skipped == 0:
-        _check_summary(element, entries, where=where)
+        _check_summary(element, entries, where=where, currency=statement_currency)
 
-    opening_balance, opening_date = opening
-    closing_balance, closing_date = closing
     movement = sum(
         (e.amount if e.direction is CashFlowDirection.INN else -e.amount for e in entries), ZERO
     )
@@ -511,7 +569,82 @@ def _statement(element: ET.Element, *, number: int) -> ParsedStatement:
         closing_balance=closing_balance,
         entries=tuple(entries),
         skipped_unbooked=skipped,
+        currency=statement_currency,
     )
+
+
+def convert_entry_to_nok(entry: ParsedEntry, *, exchange_rate: Decimal) -> ParsedEntry:
+    """Return a copy of ``entry`` converted to NOK while preserving original FX fields."""
+    if exchange_rate <= ZERO:
+        raise InvalidBankStatementError("valutakurs må være større enn null")
+    orig_currency = entry.original_currency or entry.currency
+    orig_amount = entry.original_amount if entry.original_amount is not None else entry.amount
+    if orig_currency == NOK:
+        return entry
+    nok_amount = (orig_amount * exchange_rate).quantize(_ORE, rounding=ROUND_HALF_UP)
+    if nok_amount <= ZERO:
+        raise InvalidBankStatementError("omregnet beløp i NOK ble null eller negativt")
+    fx_note = f"({orig_currency} {orig_amount:.2f} @ {exchange_rate})"
+    combined_info = (
+        f"{entry.additional_info} {fx_note}".strip() if entry.additional_info else fx_note
+    )
+    return replace(
+        entry,
+        amount=nok_amount,
+        currency=NOK,
+        original_currency=orig_currency,
+        original_amount=orig_amount,
+        exchange_rate=exchange_rate,
+        additional_info=combined_info[:500],
+    )
+
+
+def convert_statement_to_nok(
+    statement: ParsedStatement,
+    *,
+    rates_by_date: Mapping[date, Decimal] | None = None,
+    default_rate: Decimal | None = None,
+) -> ParsedStatement:
+    """Convert a foreign-currency :class:`ParsedStatement` to NOK using supplied rates.
+
+    Balances are converted with ``rates_by_date[from_date/to_date]`` or ``default_rate``,
+    while every entry preserves ``original_currency``, ``original_amount``, and
+    ``exchange_rate`` alongside its NOK ``amount``.
+    """
+    if statement.currency == NOK:
+        return statement
+    rate_map = rates_by_date or {}
+
+    def _rate_for(day: date) -> Decimal:
+        rate = rate_map.get(day, default_rate)
+        if rate is None or rate <= ZERO:
+            raise UnsupportedStatementCurrencyError(
+                f"Mangler valutakurs for {statement.currency} per {day.isoformat()}"
+            )
+        return rate
+
+    opening_rate = _rate_for(statement.from_date)
+    closing_rate = _rate_for(statement.to_date)
+    converted_entries = tuple(
+        convert_entry_to_nok(entry, exchange_rate=_rate_for(entry.booking_date))
+        for entry in statement.entries
+    )
+    return replace(
+        statement,
+        opening_balance=(statement.opening_balance * opening_rate).quantize(
+            _ORE, rounding=ROUND_HALF_UP
+        ),
+        closing_balance=(statement.closing_balance * closing_rate).quantize(
+            _ORE, rounding=ROUND_HALF_UP
+        ),
+        entries=converted_entries,
+        currency=statement.currency,
+    )
+
+
+def parse_xml_strict(content: bytes) -> ET.Element:
+    """Public alias for DTD-refusing XML parsing shared with camt.054 and pain.002."""
+    return _parse_xml(content)
 
 
 def parse(content: bytes) -> ParsedFile:
@@ -581,13 +714,15 @@ def dedup_keys(entries: Iterable[ParsedEntry]) -> list[str]:
         if entry.bank_reference:
             keys.append(f"ref:{entry.bank_reference}"[:160])
             continue
+        raw_amount = entry.original_amount if entry.original_amount is not None else entry.amount
+        raw_currency = entry.original_currency or entry.currency
         material = "|".join(
             (
                 entry.booking_date.isoformat(),
                 entry.value_date.isoformat() if entry.value_date else "",
                 entry.direction.value,
-                str(entry.amount),
-                entry.currency,
+                str(raw_amount),
+                raw_currency,
                 entry.counterparty_name or "",
                 entry.remittance or "",
                 entry.kid or "",

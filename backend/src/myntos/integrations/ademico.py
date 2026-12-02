@@ -15,7 +15,7 @@ push them.
 
 Four choices shape it (docs/integrations/peppol.md):
 
-**The frozen XML, byte for byte.** ``POST /api/peppol/v1/invoices/ubl-submissions``
+**The frozen XML, byte for byte.** ``POST /api/peppol/v2/invoices/ubl-submissions``
 takes the stored ``ehf_xml`` verbatim. Nothing is rebuilt or e-mailed.
 
 **Send-only by default; receiving is explicit opt-in.** A new company is
@@ -28,26 +28,33 @@ invoices arrive in Myntos.
 **Events for the whole workspace.** A delivery or a received document for
 *every* legal entity under the deployment's credentials comes through one
 channel: pushed to Myntos's webhook, or read from ``GET …/notifications``. Each
-notification is consumed (``DELETE``) only after Myntos has committed the
-result locally (myntos.integrations.peppol_sync).
+polled notification is consumed (``DELETE``) only after Myntos has committed the
+result locally (myntos.integrations.peppol_sync); pushed notifications are
+acknowledged by returning HTTP 2xx.
 
 **A push is checked against Ademico's own record.** Ademico cannot sign a
 webhook body, so :func:`find_document` reads each pushed document back with the
 deployment's credentials before anything is believed.
 
-One set of Basic Auth credentials plus the environment ``accessToken`` for the
-whole deployment (``ADEMICO_USER``, ``ADEMICO_PASSWORD``, ``ADEMICO_TOKEN``).
-Logging never carries a document body: every request is an invoice and an error
-body may quote it.
+One set of deployment credentials plus the environment token in the
+``X-ADEMICO-ENVIRONMENT-TOKEN`` header for the whole deployment: OAuth2 client
+credentials (preferred: ``ADEMICO_CLIENT_ID``, ``ADEMICO_CLIENT_SECRET``,
+``ADEMICO_TOKEN``, exchanging for a short-lived Bearer JWT cached in memory) or
+legacy Basic Auth (``ADEMICO_USER``, ``ADEMICO_PASSWORD``, ``ADEMICO_TOKEN``).
+V2 rejects ``accessToken`` in the query string. Logging never carries a
+document body or credentials: every request is an invoice and an error body may
+quote it.
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Literal
+from weakref import WeakKeyDictionary
 
 import httpx
 from pydantic import SecretStr
@@ -55,6 +62,13 @@ from pydantic import SecretStr
 from myntos.core.config import get_settings
 
 logger = logging.getLogger(__name__)
+
+# Ademico V2 serves OAuth2 and Basic Auth on distinct hosts.
+DEFAULT_OAUTH2_API_BASE_URL = "https://peppol-api.ademico-software.com"
+DEFAULT_BASIC_API_BASE_URL = "https://peppol-api1.ademico-software.com/domibus"
+# Ademico issues 1-hour JWTs; refresh a minute early so no request starts with
+# a token that expires mid-flight.
+_OAUTH2_EXPIRY_MARGIN_SECONDS = 60.0
 
 # Norway's Peppol participant scheme: the organisasjonsnummer. ELMA and
 # OpenPeppol register Norwegian businesses under this scheme.
@@ -75,9 +89,16 @@ SUPPORTED_DOCUMENTS: tuple[str, ...] = (
 # accepted it.
 _HTTP_TIMEOUT = httpx.Timeout(15.0, connect=10.0)
 _SEND_TIMEOUT = httpx.Timeout(90.0, connect=10.0)
-# Brief pause before retrying an idempotent GET that failed during TCP/TLS
-# connect (never retried for POST/PUT/DELETE or after a request was sent).
+# Brief pause before retrying an idempotent GET that failed on a transient
+# transport error or upstream reload status (never retried for POST/PUT/DELETE).
 _GET_RETRY_DELAY = 1.0
+_TRANSIENT_GET_STATUSES = frozenset(
+    {
+        httpx.codes.BAD_GATEWAY,
+        httpx.codes.SERVICE_UNAVAILABLE,
+        httpx.codes.GATEWAY_TIMEOUT,
+    }
+)
 
 # Ademico DocumentStatusEnumRO values that mean the document left Ademico over
 # AS4 and reached the receiving access point (or further along the buyer flow).
@@ -100,6 +121,18 @@ _FAILED_STATUSES = frozenset({"SEND_FAILED", "REJECTED"})
 # secret is the password: a second setting would only be a second thing to get
 # out of step between .env and Ademico.
 WEBHOOK_USER = "ademico"
+
+# Every V2 request carries the environment token in this header alongside Basic
+# Auth; V2 rejects ``accessToken`` in the query string with HTTP 400.
+ENVIRONMENT_TOKEN_HEADER = "X-ADEMICO-ENVIRONMENT-TOKEN"  # noqa: S105
+
+# Explicit webhook payload version requested on V2 webhook settings updates.
+# Leaving it unset defaults to V1 (which retires on 2027-05-29).
+WEBHOOK_PAYLOAD_VERSION = "V2"
+
+# V2 ``notificationType`` sent synchronously by Ademico before saving active V2
+# webhook settings; carries no ``eventType`` or ``notificationId``.
+WEBHOOK_VERIFICATION_TYPE = "WEBHOOK_VERIFICATION"
 
 # The most notifications one pushed body may carry before the rest are left to
 # the sweep. Ademico is told to push one at a time (``bulk: false``); this only
@@ -200,8 +233,10 @@ class Sent:
 class Notification:
     """One event across the workspace, from the pull queue or a webhook body.
 
-    ``notification_id`` is always there on the queue. A pushed body is not
-    documented, so there it may be missing, and then nothing can be consumed.
+    ``notification_type`` is V2's discriminator (e.g. ``INVOICE_RECEIVING``,
+    ``INVOICE_SENDING``) and ``None`` on V1 webhook payloads still in flight
+    during migration. ``sbdh_transmission_id`` holds V2's
+    ``sbdhInstanceIdentifier`` (or V1's ``sbdhTransmissionId``).
     """
 
     notification_id: int | None
@@ -216,6 +251,7 @@ class Notification:
     received_at: datetime | None
     notification_at: datetime | None
     details: tuple[str, ...] = ()
+    notification_type: str | None = None
 
 
 @dataclass(frozen=True)
@@ -245,6 +281,54 @@ class WebhookSettings:
     url: str | None
     authentication: str
     user: str | None
+    payload_version: str | None = None
+
+
+@dataclass(frozen=True)
+class _OAuth2Credentials:
+    client_id: str
+    client_secret: str
+    token: str
+    token_url: str
+    scope: str
+
+
+@dataclass(frozen=True)
+class _BasicCredentials:
+    user: str
+    password: str
+    token: str
+
+
+@dataclass(frozen=True)
+class _CachedOAuth2Token:
+    cache_key: tuple[str, str, str, str]
+    access_token: str
+    usable_until: float
+
+
+_cached_oauth2_token: _CachedOAuth2Token | None = None
+_token_locks: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = WeakKeyDictionary()
+
+
+def _monotonic() -> float:
+    """Monotonic clock seam so tests can expire cached OAuth2 tokens deterministically."""
+    return time.monotonic()
+
+
+def _token_lock() -> asyncio.Lock:
+    loop = asyncio.get_running_loop()
+    lock = _token_locks.get(loop)
+    if lock is None:
+        lock = asyncio.Lock()
+        _token_locks[loop] = lock
+    return lock
+
+
+def reset_token_cache() -> None:
+    """Clear the in-memory OAuth2 access token cache (for tests)."""
+    global _cached_oauth2_token
+    _cached_oauth2_token = None
 
 
 def _secret(value: SecretStr | None) -> str | None:
@@ -254,24 +338,64 @@ def _secret(value: SecretStr | None) -> str | None:
     return text or None
 
 
-def _credentials() -> tuple[str, str, str] | None:
-    """``(user, password, token)``, treating any blank part as unconfigured.
+def _auth_config() -> _OAuth2Credentials | _BasicCredentials | None:
+    """Resolve active Ademico credentials, preferring OAuth2 over Basic Auth.
 
     A blank variable in ``.env`` is how a deployment or test suite turns
     Peppol off, so half-filled credentials must never reach the live gateway.
+    Half-configured OAuth2 (client id without secret, or vice versa) fails
+    closed rather than silently falling back to legacy Basic Auth.
     """
     settings = get_settings()
+    token = _secret(settings.ademico_token)
+    if token is None:
+        return None
+    client_id = (settings.ademico_client_id or "").strip()
+    client_secret = _secret(settings.ademico_client_secret)
+    if client_id or client_secret is not None:
+        token_url = (settings.ademico_oauth2_token_url or "").strip()
+        if not client_id or client_secret is None or not token_url:
+            return None
+        scope = (settings.ademico_oauth2_scope or "").strip()
+        return _OAuth2Credentials(
+            client_id=client_id,
+            client_secret=client_secret,
+            token=token,
+            token_url=token_url,
+            scope=scope,
+        )
     user = (settings.ademico_user or "").strip()
     password = _secret(settings.ademico_password)
-    token = _secret(settings.ademico_token)
-    if not user or password is None or token is None:
+    if not user or password is None:
         return None
-    return user, password, token
+    return _BasicCredentials(user=user, password=password, token=token)
 
 
 def is_configured() -> bool:
     """Whether this deployment has Ademico credentials configured."""
-    return _credentials() is not None
+    return _auth_config() is not None
+
+
+def auth_mode() -> Literal["oauth2", "basic"] | None:
+    """Which Ademico authentication scheme is active, or ``None`` if unconfigured."""
+    active = _auth_config()
+    if isinstance(active, _OAuth2Credentials):
+        return "oauth2"
+    if isinstance(active, _BasicCredentials):
+        return "basic"
+    return None
+
+
+def api_base_url(auth: _OAuth2Credentials | _BasicCredentials | None = None) -> str:
+    """Resolved Ademico API base URL for the active authentication mode."""
+    settings = get_settings()
+    explicit = (settings.ademico_api_base_url or "").strip()
+    if explicit:
+        return explicit.rstrip("/")
+    active = auth if auth is not None else _auth_config()
+    if isinstance(active, _OAuth2Credentials):
+        return DEFAULT_OAUTH2_API_BASE_URL
+    return DEFAULT_BASIC_API_BASE_URL
 
 
 def peppol_address(orgnr: str) -> str:
@@ -295,7 +419,7 @@ def _client(timeout: httpx.Timeout = _HTTP_TIMEOUT) -> httpx.AsyncClient:
 
 
 def _parse_utc(raw: object) -> datetime | None:
-    """Ademico timestamps are UTC without timezone suffix (``yyyy-MM-dd'T'HH:mm:ss.SSS``)."""
+    """Parse an Ademico UTC timestamp (V2 ``...Z`` or legacy V1 without a zone suffix)."""
     if not isinstance(raw, str) or not raw.strip():
         return None
     try:
@@ -306,14 +430,27 @@ def _parse_utc(raw: object) -> datetime | None:
 
 
 def _error_details(body: object) -> tuple[str | None, list[str]]:
-    """Extract Ademico's error code and human-readable problem list from a response body."""
+    """Extract Ademico's error code and human-readable problem list from a response body.
+
+    Ademico uses two shapes across its endpoints: flat ``ApplicationMessage``
+    (``{"code": ..., "message": "..."}``) on entity/webhook/auth errors, and
+    ``FileSubmissionResultErrorROV2`` (``{"message": {"code": ..., "message": "..."},
+    "validationReport": {...}}``) on UBL submission errors.
+    """
     if not isinstance(body, dict):
         return None, []
     code = body.get("code")
     code_str = str(code) if isinstance(code, str) and code else None
     problems: list[str] = []
     message = body.get("message")
-    if isinstance(message, str) and message.strip():
+    if isinstance(message, dict):
+        nested_code = message.get("code")
+        if code_str is None and isinstance(nested_code, str) and nested_code:
+            code_str = nested_code
+        nested_msg = message.get("message")
+        if isinstance(nested_msg, str) and nested_msg.strip():
+            problems.append(nested_msg.strip())
+    elif isinstance(message, str) and message.strip():
         problems.append(message.strip())
     # Validation reports or details arrays may list individual Schematron/XSD findings.
     for key in ("details", "errors"):
@@ -339,7 +476,169 @@ def _error_details(body: object) -> tuple[str | None, list[str]]:
                     text = f"[{rule}] {msg.strip()}" if rule else msg.strip()
                     if text not in problems:
                         problems.append(text)
+        # PeppolValidationReportROV2 splits XML, XSD and Schematron findings by stage.
+        for stage_key, msgs_key in (
+            ("xmlValidationReport", "xmlValidationMessages"),
+            ("xsdValidationReport", "xsdValidationMessages"),
+        ):
+            stage = report.get(stage_key)
+            if isinstance(stage, dict):
+                for item in stage.get(msgs_key) or []:
+                    if isinstance(item, dict) and item.get("errorLevel") not in ("WARNING", "INFO"):
+                        desc = item.get("description") or item.get("message")
+                        if isinstance(desc, str) and desc.strip() and desc.strip() not in problems:
+                            problems.append(desc.strip())
+        for stage in report.get("schematronValidationReport") or []:
+            if not isinstance(stage, dict):
+                continue
+            for item in stage.get("schematronValidationMessages") or []:
+                if isinstance(item, dict) and item.get("errorLevel") not in ("WARNING", "INFO"):
+                    desc = item.get("description") or item.get("message")
+                    rule = item.get("errorId") or item.get("ruleId") or item.get("code")
+                    if isinstance(desc, str) and desc.strip():
+                        text = f"[{rule}] {desc.strip()}" if rule else desc.strip()
+                        if text not in problems:
+                            problems.append(text)
     return code_str, problems[:20]
+
+
+async def _fetch_oauth2_token(creds: _OAuth2Credentials) -> tuple[str, float]:
+    """Request a fresh OAuth2 JWT access token via the client_credentials grant."""
+    form: dict[str, str] = {"grant_type": "client_credentials"}
+    if creds.scope:
+        form["scope"] = creds.scope
+    max_attempts = 2
+    transient_error: str | None = None
+    response: httpx.Response | None = None
+    for attempt in range(max_attempts):
+        try:
+            async with _client(_HTTP_TIMEOUT) as client:
+                response = await client.post(
+                    creds.token_url,
+                    data=form,
+                    headers={"Accept": "application/json"},
+                    auth=httpx.BasicAuth(creds.client_id, creds.client_secret),
+                )
+            if response.status_code in _TRANSIENT_GET_STATUSES and attempt + 1 < max_attempts:
+                transient_error = f"HTTP {response.status_code}"
+                if _GET_RETRY_DELAY > 0:
+                    await asyncio.sleep(_GET_RETRY_DELAY)
+                continue
+            if transient_error is not None and not response.is_error:
+                logger.info(
+                    "Ademico OAuth2 token fetch recovered on retry after transient %s",
+                    transient_error,
+                )
+            break
+        except (httpx.ConnectTimeout, httpx.ConnectError, httpx.RemoteProtocolError) as error:
+            if attempt + 1 < max_attempts:
+                transient_error = type(error).__name__
+                if _GET_RETRY_DELAY > 0:
+                    await asyncio.sleep(_GET_RETRY_DELAY)
+                continue
+            logger.error(
+                "Ademico OAuth2 token endpoint could not be reached: %s",
+                type(error).__name__,
+                exc_info=error,
+            )
+            raise AdemicoUnavailableError(
+                "fikk ikke kontakt med tilgangspunktet", logged=True
+            ) from error
+        except httpx.HTTPError as error:
+            logger.error(
+                "Ademico OAuth2 token endpoint could not be reached: %s",
+                type(error).__name__,
+                exc_info=error,
+            )
+            raise AdemicoUnavailableError(
+                "fikk ikke kontakt med tilgangspunktet", logged=True
+            ) from error
+
+    if response is None:
+        raise AdemicoUnavailableError("fikk ikke kontakt med tilgangspunktet", logged=True)
+
+    if response.status_code in (
+        httpx.codes.BAD_REQUEST,
+        httpx.codes.UNAUTHORIZED,
+        httpx.codes.FORBIDDEN,
+    ):
+        logger.error(
+            "Ademico OAuth2 token endpoint refused credentials with HTTP %d",
+            response.status_code,
+        )
+        raise AdemicoUnavailableError(
+            "tilgangspunktet godtok ikke nøkkelen til Myntos", logged=True
+        )
+    if response.is_error:
+        logger.error(
+            "Ademico OAuth2 token endpoint answered HTTP %d",
+            response.status_code,
+        )
+        raise AdemicoUnavailableError("uventet svar fra tilgangspunktet", logged=True)
+
+    try:
+        payload: object = response.json()
+    except ValueError as error:
+        logger.error("Ademico OAuth2 token endpoint returned unreadable JSON", exc_info=error)
+        raise AdemicoUnavailableError(
+            "uventet svarformat fra tilgangspunktet", logged=True
+        ) from error
+    if not isinstance(payload, dict):
+        logger.error("Ademico OAuth2 token endpoint returned unexpected JSON shape")
+        raise AdemicoUnavailableError("uventet svarformat fra tilgangspunktet", logged=True)
+    access_token = payload.get("access_token")
+    if not isinstance(access_token, str) or not access_token.strip():
+        logger.error("Ademico OAuth2 token endpoint returned no access_token")
+        raise AdemicoUnavailableError("uventet svarformat fra tilgangspunktet", logged=True)
+    raw_expires = payload.get("expires_in")
+    try:
+        expires_in = float(raw_expires) if raw_expires is not None else 0.0
+    except (TypeError, ValueError):
+        expires_in = 0.0
+    if isinstance(raw_expires, bool) or expires_in <= 0.0:
+        expires_in = 0.0
+    usable_seconds = max(expires_in - _OAUTH2_EXPIRY_MARGIN_SECONDS, 0.0)
+    return access_token.strip(), usable_seconds
+
+
+async def _get_oauth2_token(
+    creds: _OAuth2Credentials, *, invalidated_token: str | None = None
+) -> str:
+    """Return a valid OAuth2 access token, fetching and caching one when needed."""
+    global _cached_oauth2_token
+    cache_key = (creds.token_url, creds.client_id, creds.client_secret, creds.scope)
+    cached = _cached_oauth2_token
+    if (
+        cached is not None
+        and cached.cache_key == cache_key
+        and cached.access_token != invalidated_token
+        and _monotonic() < cached.usable_until
+    ):
+        return cached.access_token
+
+    async with _token_lock():
+        cached = _cached_oauth2_token
+        if (
+            cached is not None
+            and cached.cache_key == cache_key
+            and cached.access_token != invalidated_token
+            and _monotonic() < cached.usable_until
+        ):
+            return cached.access_token
+        if (
+            invalidated_token is not None
+            and cached is not None
+            and cached.access_token == invalidated_token
+        ):
+            _cached_oauth2_token = None
+        access_token, usable_seconds = await _fetch_oauth2_token(creds)
+        if usable_seconds > 0.0:
+            _cached_oauth2_token = _CachedOAuth2Token(
+                cache_key=cache_key,
+                access_token=access_token,
+                usable_until=_monotonic() + usable_seconds,
+            )
+        return access_token
 
 
 async def _raw_request(
@@ -351,19 +650,35 @@ async def _raw_request(
     files: dict[str, tuple[str, bytes, str]] | None = None,
     accept: str = "application/json",
     timeout: httpx.Timeout = _HTTP_TIMEOUT,
+    allow_not_found: bool = True,
 ) -> httpx.Response:
-    credentials = _credentials()
-    if credentials is None:
+    auth_cfg = _auth_config()
+    if auth_cfg is None:
         raise AdemicoNotConfiguredError("e-faktura er ikke satt opp i denne installasjonen")
-    user, password, token = credentials
-    url = f"{get_settings().ademico_api_base_url.rstrip('/')}{path}"
+    url = f"{api_base_url(auth_cfg)}{path}"
     query: dict[str, str | int] = dict(params or {})
-    query["accessToken"] = token
-    headers = {"Accept": accept}
+    # V2 requires the environment token in X-ADEMICO-ENVIRONMENT-TOKEN and
+    # rejects requests that carry accessToken in the URL query string.
+    base_headers = {"Accept": accept, ENVIRONMENT_TOKEN_HEADER: auth_cfg.token}
     max_attempts = 2 if method == "GET" else 1
+    refreshed_token = False
+    next_bearer: str | None = None
     transient_error: str | None = None
     response: httpx.Response | None = None
-    for attempt in range(max_attempts):
+    attempt = 0
+    while attempt < max_attempts:
+        headers = dict(base_headers)
+        request_auth: httpx.BasicAuth | None = None
+        bearer_token: str | None = None
+        if isinstance(auth_cfg, _OAuth2Credentials):
+            bearer_token = (
+                next_bearer if next_bearer is not None else await _get_oauth2_token(auth_cfg)
+            )
+            next_bearer = None
+            headers["Authorization"] = f"Bearer {bearer_token}"
+        else:
+            request_auth = httpx.BasicAuth(auth_cfg.user, auth_cfg.password)
+
         try:
             async with _client(timeout) as client:
                 response = await client.request(
@@ -373,17 +688,11 @@ async def _raw_request(
                     params=query,
                     files=files,
                     headers=headers,
-                    auth=httpx.BasicAuth(user, password),
+                    auth=request_auth,
                 )
-            if transient_error is not None:
-                logger.info(
-                    "Ademico GET %s recovered on retry after transient %s",
-                    path,
-                    transient_error,
-                )
-            break
-        except (httpx.ConnectTimeout, httpx.ConnectError) as error:
-            if attempt + 1 < max_attempts:
+        except (httpx.ConnectTimeout, httpx.ConnectError, httpx.RemoteProtocolError) as error:
+            attempt += 1
+            if attempt < max_attempts:
                 transient_error = type(error).__name__
                 if _GET_RETRY_DELAY > 0:
                     await asyncio.sleep(_GET_RETRY_DELAY)
@@ -396,7 +705,7 @@ async def _raw_request(
             if method == "POST" and path.endswith("/ubl-submissions"):
                 # The XML was on its way and no answer came: it may well have gone.
                 # At ERROR so the operator's page and mail catch it (docs/operator.md).
-                logger.error("Ademico did not answer a send in time")
+                logger.error("Ademico did not answer a send in time", exc_info=error)
                 raise SendTimedOutError(
                     "tilgangspunktet svarte ikke i tide", logged=True
                 ) from error
@@ -409,6 +718,40 @@ async def _raw_request(
             raise AdemicoUnavailableError(
                 "fikk ikke kontakt med tilgangspunktet", logged=True
             ) from error
+
+        # A cached OAuth2 JWT may be rejected early (revocation, key rotation,
+        # clock skew). Because HTTP 401 happens at auth before any business
+        # mutation executes, refresh the token once and retry — even for POST.
+        if (
+            response.status_code == httpx.codes.UNAUTHORIZED
+            and isinstance(auth_cfg, _OAuth2Credentials)
+            and bearer_token is not None
+            and not refreshed_token
+        ):
+            refreshed_token = True
+            next_bearer = await _get_oauth2_token(auth_cfg, invalidated_token=bearer_token)
+            continue
+
+        # Fixed collection/settings routes never return 404 when empty (they
+        # return 200 with an empty list), so a 404 there — like 502/503/504 —
+        # happens when Ademico's Domibus servlet is mid-reload (seen in prod
+        # 2026-11-29 on GET …/notifications). Retry once on idempotent GETs.
+        retryable_status = response.status_code in _TRANSIENT_GET_STATUSES or (
+            not allow_not_found and response.status_code == httpx.codes.NOT_FOUND
+        )
+        attempt += 1
+        if method == "GET" and retryable_status and attempt < max_attempts:
+            transient_error = f"HTTP {response.status_code}"
+            if _GET_RETRY_DELAY > 0:
+                await asyncio.sleep(_GET_RETRY_DELAY)
+            continue
+        if transient_error is not None and not response.is_error:
+            logger.info(
+                "Ademico GET %s recovered on retry after transient %s",
+                path,
+                transient_error,
+            )
+        break
     if response is None:
         raise AdemicoUnavailableError("fikk ikke kontakt med tilgangspunktet", logged=True)
 
@@ -418,7 +761,7 @@ async def _raw_request(
         raise AdemicoUnavailableError(
             "tilgangspunktet godtok ikke nøkkelen til Myntos", logged=True
         )
-    if response.status_code == httpx.codes.NOT_FOUND:
+    if response.status_code == httpx.codes.NOT_FOUND and allow_not_found:
         raise AdemicoNotFoundError("tilgangspunktet kjenner ikke denne")
 
     if response.is_error:
@@ -455,9 +798,16 @@ async def _json_request(
     params: dict[str, str | int] | None = None,
     files: dict[str, tuple[str, bytes, str]] | None = None,
     timeout: httpx.Timeout = _HTTP_TIMEOUT,
+    allow_not_found: bool = True,
 ) -> dict[str, Any]:
     response = await _raw_request(
-        method, path, json=json, params=params, files=files, timeout=timeout
+        method,
+        path,
+        json=json,
+        params=params,
+        files=files,
+        timeout=timeout,
+        allow_not_found=allow_not_found,
     )
     if not response.content:
         return {}
@@ -475,9 +825,28 @@ async def _json_request(
 
 
 def _ademico_timestamp(when: datetime | None = None) -> str:
-    """Format a UTC timestamp as Ademico's ``yyyy-MM-dd'T'HH:mm:ss.SSS`` (no ``Z``)."""
+    """Format a UTC instant as Ademico V2's ``yyyy-MM-dd'T'HH:mm:ss.SSSZ``."""
     dt = (when or datetime.now(UTC)).astimezone(UTC)
-    return dt.strftime("%Y-%m-%dT%H:%M:%S.000")
+    return dt.strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+
+def _normalize_v2_timestamp(raw: str | None) -> str:
+    """Ensure a writable Ademico V2 timestamp carries ``Z`` or an explicit offset.
+
+    V2 rejects offset-less timestamps on writes (such as ``registrationDate``).
+    An existing value that already carries an offset is preserved verbatim; a
+    legacy V1 UTC string without a zone gets an explicit ``Z``.
+    """
+    if not raw or not raw.strip():
+        return _ademico_timestamp()
+    text = raw.strip()
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return _ademico_timestamp()
+    if parsed.tzinfo is not None:
+        return text
+    return parsed.replace(tzinfo=UTC).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
 
 
 def _entity_from_registration(
@@ -522,13 +891,18 @@ async def find_legal_entity(orgnr: str) -> RemoteEntity | None:
     """Find the existing Ademico legal entity for ``0192:<orgnr>``, if any."""
     page = 0
     page_size = 100
-    while True:
+    max_pages = 100
+    for _ in range(max_pages):
         body = await _json_request(
-            "GET", "/api/peppol/v1/legal-entities", params={"page": page, "pageSize": page_size}
+            "GET",
+            "/api/peppol/v2/legal-entities",
+            params={"page": page, "pageSize": page_size},
+            allow_not_found=False,
         )
         entities = body.get("legalEntities")
         if not isinstance(entities, list):
-            raise AdemicoUnavailableError("uventet svarformat fra tilgangspunktet")
+            logger.error("Ademico returned unexpected legalEntities shape")
+            raise AdemicoUnavailableError("uventet svarformat fra tilgangspunktet", logged=True)
         for raw in entities:
             if not isinstance(raw, dict) or raw.get("legalEntityId") is None:
                 continue
@@ -541,10 +915,13 @@ async def find_legal_entity(orgnr: str) -> RemoteEntity | None:
             if found is not None:
                 return found
         pagination = body.get("pagination")
-        count = pagination.get("count", 0) if isinstance(pagination, dict) else 0
+        raw_count = pagination.get("count") if isinstance(pagination, dict) else 0
+        count = raw_count if isinstance(raw_count, int) and not isinstance(raw_count, bool) else 0
         if not entities or (page + 1) * page_size >= count:
             return None
         page += 1
+    logger.error("Ademico legal-entities pagination exceeded %d pages", max_pages)
+    return None
 
 
 def _legal_entity_details(
@@ -559,15 +936,16 @@ def _legal_entity_details(
     """Legal entity metadata for Ademico. No email or phone is ever sent.
 
     Ademico requires ``registrationDate`` on legal-entity updates (especially
-    when ``publishInPeppolDirectory`` is enabled). Preserve the existing value
-    from Ademico whenever present, falling back to the current UTC timestamp.
+    when ``publishInPeppolDirectory`` is enabled), and V2 requires an explicit
+    UTC ``Z`` or offset. Preserve the existing value from Ademico whenever
+    present, falling back to the current UTC timestamp.
     """
     return {
         "publishInPeppolDirectory": publish,
         "name": name,
         "countryCode": "NO",
         "geographicalInformation": f"{address}, {postal_code} {city}",
-        "registrationDate": registration_date or _ademico_timestamp(),
+        "registrationDate": _normalize_v2_timestamp(registration_date),
     }
 
 
@@ -580,8 +958,11 @@ def _registration_details(*, orgnr: str, receiving: bool) -> dict[str, Any]:
 
 
 async def _find_registration_id(legal_entity_id: str, orgnr: str) -> str | None:
+    from urllib.parse import quote
+
+    safe_entity = quote(legal_entity_id, safe="")
     body = await _json_request(
-        "GET", f"/api/peppol/v1/legal-entities/{legal_entity_id}/peppol-registrations"
+        "GET", f"/api/peppol/v2/legal-entities/{safe_entity}/peppol-registrations"
     )
     found = _entity_from_registration(legal_entity_id, body.get("peppolRegistrations"), orgnr)
     return found.peppol_registration_id if found is not None else None
@@ -600,7 +981,7 @@ async def create_legal_entity(
     reg_date = _ademico_timestamp()
     body = await _json_request(
         "POST",
-        "/api/peppol/v1/legal-entities",
+        "/api/peppol/v2/legal-entities",
         json={
             "legalEntityDetails": _legal_entity_details(
                 name=name,
@@ -615,7 +996,8 @@ async def create_legal_entity(
     )
     raw_id = body.get("legalEntityId")
     if raw_id is None:
-        raise AdemicoUnavailableError("uventet svarformat fra tilgangspunktet")
+        logger.error("Ademico legal-entity creation returned no legalEntityId")
+        raise AdemicoUnavailableError("uventet svarformat fra tilgangspunktet", logged=True)
     legal_entity_id = str(raw_id)
     registration_id = await _find_registration_id(legal_entity_id, orgnr)
     return RemoteEntity(
@@ -647,17 +1029,21 @@ async def set_receiving(
     touching the directory flag, then keeps ``publishInPeppolDirectory`` in
     step with ``enabled``.
     """
+    from urllib.parse import quote
+
+    safe_entity = quote(legal_entity_id, safe="")
+    safe_reg = quote(registration_id, safe="")
     if update_registration:
         await _json_request(
             "PUT",
-            f"/api/peppol/v1/legal-entities/{legal_entity_id}/peppol-registrations/{registration_id}",
+            f"/api/peppol/v2/legal-entities/{safe_entity}/peppol-registrations/{safe_reg}",
             json={
                 "peppolRegistrationDetails": _registration_details(orgnr=orgnr, receiving=enabled)
             },
         )
     await _json_request(
         "PUT",
-        f"/api/peppol/v1/legal-entities/{legal_entity_id}",
+        f"/api/peppol/v2/legal-entities/{safe_entity}",
         json={
             "legalEntityDetails": _legal_entity_details(
                 name=name,
@@ -675,15 +1061,16 @@ async def send(*, xml: str, filename: str) -> Sent:
     """Submit the frozen EHF XML verbatim to Ademico's UBL submission endpoint."""
     body = await _json_request(
         "POST",
-        "/api/peppol/v1/invoices/ubl-submissions",
+        "/api/peppol/v2/invoices/ubl-submissions",
         files={"file": (filename, xml.encode("utf-8"), "application/xml")},
         timeout=_SEND_TIMEOUT,
     )
     transmission_id = body.get("transmissionId")
     if not isinstance(transmission_id, str) or not transmission_id:
-        raise AdemicoUnavailableError("uventet svarformat fra tilgangspunktet")
+        logger.error("Ademico UBL submission returned no transmissionId")
+        raise AdemicoUnavailableError("uventet svarformat fra tilgangspunktet", logged=True)
     # Submissions are queued asynchronously; delivery arrives as a pushed or
-    # queued notification, or by asking GET /api/peppol/v1/documents.
+    # queued notification, or by asking GET /api/peppol/v2/documents.
     return Sent(id=transmission_id, delivery=Delivery(status="pending"))
 
 
@@ -717,7 +1104,8 @@ def _document_record(raw: object) -> DocumentRecord | None:
         document_status=_text(raw, "documentStatus"),
         sender=_text(raw, "sender"),
         receiver=_text(raw, "receiver"),
-        sbdh_transmission_id=_text(raw, "sbdhTransmissionId"),
+        # V2 renamed sbdhTransmissionId to sbdhInstanceIdentifier and omits the old name.
+        sbdh_transmission_id=_text(raw, "sbdhInstanceIdentifier"),
         created_at=_parse_utc(raw.get("creationTime")),
     )
 
@@ -725,7 +1113,8 @@ def _document_record(raw: object) -> DocumentRecord | None:
 def _documents(body: dict[str, Any]) -> list[DocumentRecord]:
     raw_items = body.get("documents")
     if not isinstance(raw_items, list):
-        raise AdemicoUnavailableError("uventet svarformat fra tilgangspunktet")
+        logger.error("Ademico returned unexpected documents list shape")
+        raise AdemicoUnavailableError("uventet svarformat fra tilgangspunktet", logged=True)
     return [record for raw in raw_items if (record := _document_record(raw)) is not None]
 
 
@@ -738,8 +1127,9 @@ async def find_document(transmission_id: str, *, direction: str) -> DocumentReco
     """
     body = await _json_request(
         "GET",
-        "/api/peppol/v1/documents",
+        "/api/peppol/v2/documents",
         params={"transmissionId": transmission_id, "direction": direction, "pageSize": 5},
+        allow_not_found=False,
     )
     for record in _documents(body):
         if record.transmission_id == transmission_id and record.direction == direction:
@@ -753,15 +1143,14 @@ async def list_documents(
     """One page of the documents exchanged in ``direction`` since ``since``, all companies."""
     body = await _json_request(
         "GET",
-        "/api/peppol/v1/documents",
+        "/api/peppol/v2/documents",
         params={
             "direction": direction,
-            # The filter takes ISO 8601 with a zone, unlike the timestamps
-            # Ademico writes, which have none.
             "startDateTime": since.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.000Z"),
             "page": page,
             "pageSize": page_size,
         },
+        allow_not_found=False,
     )
     records = _documents(body)
     pagination = body.get("pagination")
@@ -782,9 +1171,9 @@ def _notification(raw: object, *, require_id: bool = True) -> Notification | Non
         return None
     nid = raw.get("notificationId")
     event_type = raw.get("eventType")
-    if not isinstance(event_type, str):
+    if not isinstance(event_type, str) or not event_type:
         return None
-    if not isinstance(nid, int):
+    if not isinstance(nid, int) or isinstance(nid, bool):
         if require_id:
             return None
         nid = None
@@ -807,10 +1196,10 @@ def _notification(raw: object, *, require_id: bool = True) -> Notification | Non
         notification_id=nid,
         event_type=event_type,
         transmission_id=str(transmission_id) if isinstance(transmission_id, str) else None,
+        # Accept V2's sbdhInstanceIdentifier first, falling back to V1's
+        # sbdhTransmissionId so webhooks decode both formats during transition.
         sbdh_transmission_id=(
-            str(raw["sbdhTransmissionId"])
-            if isinstance(raw.get("sbdhTransmissionId"), str)
-            else None
+            _text(raw, "sbdhInstanceIdentifier") or _text(raw, "sbdhTransmissionId")
         ),
         document_id=str(raw["documentId"]) if isinstance(raw.get("documentId"), str) else None,
         document_type=(
@@ -823,9 +1212,12 @@ def _notification(raw: object, *, require_id: bool = True) -> Notification | Non
         ),
         sender=str(raw["sender"]) if isinstance(raw.get("sender"), str) else None,
         receiver=str(raw["receiver"]) if isinstance(raw.get("receiver"), str) else None,
+        # V2 removed receivedDate in favour of notificationDate; kept here for
+        # V1 webhook payloads still arriving before/during payloadVersion switch.
         received_at=_parse_utc(raw.get("receivedDate")),
         notification_at=_parse_utc(raw.get("notificationDate")),
         details=tuple(details),
+        notification_type=_text(raw, "notificationType"),
     )
 
 
@@ -848,33 +1240,56 @@ async def list_notifications(
     """Fetch one page of unconsumed notifications for all companies in the workspace."""
     body = await _json_request(
         "GET",
-        "/api/peppol/v1/notifications",
+        "/api/peppol/v2/notifications",
         params={"page": page, "pageSize": page_size},
+        allow_not_found=False,
     )
     raw_items = body.get("notifications")
     if not isinstance(raw_items, list):
-        raise AdemicoUnavailableError("uventet svarformat fra tilgangspunktet")
+        logger.error("Ademico returned unexpected notifications list shape")
+        raise AdemicoUnavailableError("uventet svarformat fra tilgangspunktet", logged=True)
     items = [parsed for raw in raw_items if (parsed := _notification(raw)) is not None]
     pagination = body.get("pagination")
     count = pagination.get("count", len(items)) if isinstance(pagination, dict) else len(items)
     return items, int(count)
 
 
-def notifications_from_push(body: object) -> list[Notification]:
-    """The notifications in a webhook body, whatever envelope it came in.
+def _push_items(body: object) -> list[object]:
+    if isinstance(body, dict):
+        nested = body.get("notifications")
+        if isinstance(nested, list):
+            return list(nested)
+    if isinstance(body, list):
+        return list(body)
+    return [body]
 
-    Ademico documents its webhook settings but not the body it pushes. With
-    ``bulk: false`` it is presumably one notification as the queue lists them,
-    with ``bulk: true`` several. Accepted: one notification, a JSON array of
-    them, or ``{"notifications": [...]}`` as ``GET …/notifications`` answers.
+
+def is_webhook_verification(body: object) -> bool:
+    """Whether a webhook body is Ademico's V2 ``WEBHOOK_VERIFICATION`` probe.
+
+    Ademico posts this synchronously before saving active V2 webhook settings
+    (single bare object when ``bulk: false``, or wrapped in ``notifications``
+    when ``bulk: true``). It carries no ``eventType`` or ``notificationId``
+    and expects HTTP 2xx without business processing.
+    """
+    items = _push_items(body)
+    return bool(items) and all(
+        isinstance(item, dict) and item.get("notificationType") == WEBHOOK_VERIFICATION_TYPE
+        for item in items
+    )
+
+
+def notifications_from_push(body: object) -> list[Notification]:
+    """The notifications in a webhook body, in V1 or V2 shape.
+
+    Ademico V2 documents single delivery (``bulk: false``) as a bare
+    notification object and bulk delivery (``bulk: true``) as
+    ``{"pagination": ..., "notifications": [...]}``; bare JSON arrays are also
+    accepted defensively. Both V1 and V2 notification payloads are decoded so
+    in-flight V1 retries keep working while switching ``payloadVersion`` to V2.
     Nothing read here is believed (myntos.integrations.peppol_sync).
     """
-    if isinstance(body, dict) and isinstance(body.get("notifications"), list):
-        items: list[object] = body["notifications"]
-    elif isinstance(body, list):
-        items = body
-    else:
-        items = [body]
+    items = _push_items(body)
     parsed = [
         notification
         for raw in items[:_MAX_PUSHED_NOTIFICATIONS]
@@ -885,7 +1300,7 @@ def notifications_from_push(body: object) -> list[Notification]:
 
 async def consume_notification(notification_id: int) -> None:
     """Remove a processed notification from Ademico's queue."""
-    await _raw_request("DELETE", f"/api/peppol/v1/notifications/{notification_id}")
+    await _raw_request("DELETE", f"/api/peppol/v2/notifications/{notification_id}")
 
 
 def _webhook_settings(body: dict[str, Any]) -> WebhookSettings:
@@ -897,15 +1312,24 @@ def _webhook_settings(body: dict[str, Any]) -> WebhookSettings:
         url=_text(body, "webhookUrl"),
         authentication=_text(auth, "type") or "NONE",
         user=_text(auth, "user"),
+        payload_version=_text(body, "payloadVersion"),
     )
 
 
 async def webhook_settings() -> WebhookSettings:
     """Where Ademico pushes this deployment's events now."""
-    return _webhook_settings(await _json_request("GET", "/api/peppol/v1/settings/webhooks"))
+    return _webhook_settings(
+        await _json_request("GET", "/api/peppol/v2/settings/webhooks", allow_not_found=False)
+    )
 
 
-async def set_webhook(*, url: str, secret: str) -> None:
+async def set_webhook(
+    *,
+    url: str,
+    secret: str,
+    payload_version: str = WEBHOOK_PAYLOAD_VERSION,
+    skip_verification: bool = False,
+) -> None:
     """Tell Ademico to push every event to ``url``, one per request, with Basic Auth.
 
     ``PUT`` rather than ``PATCH``, so nothing set by hand in Ademico's portal
@@ -913,13 +1337,23 @@ async def set_webhook(*, url: str, secret: str) -> None:
     (``bulk: false``) so a 503 asks Ademico to push again only the event that
     could not be confirmed, and so each request stays well inside Ademico's
     timeout: a received invoice costs Myntos two calls back to Ademico.
+
+    Explicitly selects ``payloadVersion`` (``V2`` by default): with
+    ``active: true`` and ``payloadVersion: V2``, Ademico synchronously sends a
+    ``WEBHOOK_VERIFICATION`` probe to ``url`` before saving unless
+    ``skip_verification=True``.
     """
+    params: dict[str, str | int] | None = (
+        {"skipVerification": "true"} if skip_verification else None
+    )
     await _json_request(
         "PUT",
-        "/api/peppol/v1/settings/webhooks",
+        "/api/peppol/v2/settings/webhooks",
+        params=params,
         json={
             "active": True,
             "bulk": False,
+            "payloadVersion": payload_version,
             "webhookUrl": url,
             "authentication": {"type": "BASIC_AUTH", "user": WEBHOOK_USER, "password": secret},
             "additionalHeaders": {},
@@ -929,16 +1363,33 @@ async def set_webhook(*, url: str, secret: str) -> None:
 
 async def disable_webhook() -> None:
     """Stop Ademico pushing. Everything is then left to the sweep."""
-    await _json_request("PATCH", "/api/peppol/v1/settings/webhooks", json={"active": False})
+    await _json_request("PATCH", "/api/peppol/v2/settings/webhooks", json={"active": False})
+
+
+async def check_connectivity() -> None:
+    """Verify credentials and environment token against Ademico's V2 connectivity probe."""
+    await _raw_request("GET", "/api/peppol/v2/tools/connectivity", allow_not_found=False)
 
 
 async def get_invoice_ubl(transmission_id: str) -> bytes:
     """Download the raw UBL XML of a received (or sent) invoice or credit note."""
+    from urllib.parse import quote
+
+    from myntos.domain.peppol.ubl_reader import MAX_UBL_XML_BYTES
+
+    safe_tx = quote(transmission_id, safe="")
     response = await _raw_request(
         "GET",
-        f"/api/peppol/v1/invoices/{transmission_id}/ubl",
+        f"/api/peppol/v2/invoices/{safe_tx}/ubl",
         accept="application/xml",
     )
     if not response.content:
-        raise AdemicoUnavailableError("tomt svar fra tilgangspunktet")
+        logger.error("Ademico returned empty UBL XML body")
+        raise AdemicoUnavailableError("tomt svar fra tilgangspunktet", logged=True)
+    if len(response.content) > MAX_UBL_XML_BYTES:
+        logger.error(
+            "Ademico returned oversized UBL XML body (%d bytes)",
+            len(response.content),
+        )
+        raise AdemicoUnavailableError("EHF-filen fra tilgangspunktet er for stor", logged=True)
     return response.content

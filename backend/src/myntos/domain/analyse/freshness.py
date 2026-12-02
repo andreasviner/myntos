@@ -36,7 +36,7 @@ PROMPT_VERSION = 1
 #: The levels, cheapest first. Keyed by the level's value, which is what the
 #: stamp stores; :class:`myntos.integrations.loynd.Level` is a ``StrEnum`` and
 #: looks itself up here as well.
-LEVEL_RANK: Mapping[str, int] = {"free": 0, "medium": 1, "thinking": 2}
+LEVEL_RANK: Mapping[str, int] = {"free": 0, "medium": 1, "thinking": 2, "ultra": 3}
 
 #: How long a voucher that failed is left alone before it is asked again: an
 #: hour, a day, then a week. A voucher the model cannot answer today will most

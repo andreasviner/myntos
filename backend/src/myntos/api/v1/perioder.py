@@ -19,7 +19,7 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Query, Response
+from fastapi import APIRouter, BackgroundTasks, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from myntos.api.deps import KEY_READ, CurrentCompany, CurrentUser, DbSession, key_post
@@ -33,6 +33,7 @@ from myntos.domain.audit import (
 )
 from myntos.domain.identity.access import Permission, has_permission, require_permission
 from myntos.domain.ledger import period_locks
+from myntos.domain.webhooks import service as webhook_service
 
 router = APIRouter(tags=["perioder"])
 
@@ -199,6 +200,8 @@ async def get_period_locks(
 )
 async def lock_period(
     payload: LockMonthRequest,
+    request: Request,
+    background: BackgroundTasks,
     context: CurrentCompany,
     user: CurrentUser,
     db: DbSession,
@@ -222,10 +225,20 @@ async def lock_period(
         note=payload.notat,
     )
     found = await period_locks.overview(db, company=context.company, year=payload.aar)
+    period_label = f"{row.year:04d}-{row.month:02d}"
+    await webhook_service.schedule_event(
+        db,
+        request,
+        background,
+        company_id=context.company.id,
+        event_type="periodelas.endret",
+        resource_type="period_lock",
+        resource_id=period_label,
+    )
     return LockActionResponse(
         company_id=context.company.id,
         year=payload.aar,
-        locked_periods=[f"{row.year:04d}-{row.month:02d}"],
+        locked_periods=[period_label],
         overview=_overview_response(context.company.id, found),
     )
 
@@ -236,6 +249,8 @@ async def lock_period(
 )
 async def lock_periods_up_to(
     payload: LockUpToRequest,
+    request: Request,
+    background: BackgroundTasks,
     context: CurrentCompany,
     user: CurrentUser,
     db: DbSession,
@@ -259,10 +274,21 @@ async def lock_periods_up_to(
         note=payload.notat,
     )
     found = await period_locks.overview(db, company=context.company, year=payload.aar)
+    locked = [f"{r.year:04d}-{r.month:02d}" for r in rows]
+    for period_label in locked:
+        await webhook_service.schedule_event(
+            db,
+            request,
+            background,
+            company_id=context.company.id,
+            event_type="periodelas.endret",
+            resource_type="period_lock",
+            resource_id=period_label,
+        )
     return LockActionResponse(
         company_id=context.company.id,
         year=payload.aar,
-        locked_periods=[f"{r.year:04d}-{r.month:02d}" for r in rows],
+        locked_periods=locked,
         overview=_overview_response(context.company.id, found),
     )
 
@@ -273,6 +299,8 @@ async def lock_periods_up_to(
 )
 async def unlock_period(
     payload: UnlockMonthRequest,
+    request: Request,
+    background: BackgroundTasks,
     context: CurrentCompany,
     user: CurrentUser,
     db: DbSession,
@@ -295,10 +323,20 @@ async def unlock_period(
         user_id=user.id,
     )
     found = await period_locks.overview(db, company=context.company, year=payload.aar)
+    period_label = f"{row.year:04d}-{row.month:02d}"
+    await webhook_service.schedule_event(
+        db,
+        request,
+        background,
+        company_id=context.company.id,
+        event_type="periodelas.endret",
+        resource_type="period_lock",
+        resource_id=period_label,
+    )
     return UnlockActionResponse(
         company_id=context.company.id,
         year=payload.aar,
-        unlocked_period=f"{row.year:04d}-{row.month:02d}",
+        unlocked_period=period_label,
         overview=_overview_response(context.company.id, found),
     )
 

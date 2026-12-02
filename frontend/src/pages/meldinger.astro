@@ -1,4 +1,6 @@
 ---
+import Loader from '../components/Loader.astro';
+import Mascot from '../components/Mascot.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 ---
 
@@ -34,7 +36,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   </p>
 
   <p class="status" id="page-status" hidden></p>
-  <div class="empty" id="loading">Henter meldinger og krav …</div>
+  <div class="loading-box" id="loading">
+    <Loader variant="screen" label="Henter meldinger og krav …" />
+  </div>
 
   <div id="meldinger-view" hidden>
     {/* Del 1: Meldinger fra Altinn (Dialogporten) */}
@@ -105,9 +109,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         <p class="meta-inline" id="dialoger-summary-line" hidden></p>
 
         <div class="dialog-list" id="dialoger-list"></div>
-        <p class="empty" id="dialoger-empty" hidden>
-          Ingen meldinger funnet i Altinn for dette selskapet med gjeldende filter.
-        </p>
+        <div class="empty-box empty-box-compact" id="dialoger-empty" hidden>
+          <Mascot pose="levert" width={96} />
+          <p>Ingen meldinger funnet i Altinn for dette selskapet med gjeldende filter.</p>
+        </div>
 
         <div class="pager" id="dialoger-pager" hidden>
           <button type="button" class="btn btn-ghost btn-small" id="dialoger-more-btn">
@@ -183,7 +188,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               <tbody id="krav-rows"></tbody>
             </table>
           </div>
-          <p class="empty" id="krav-empty" hidden>Ingen åpne krav registrert hos Skatteetaten.</p>
+          <div class="empty-box empty-box-compact" id="krav-empty" hidden>
+            <Mascot pose="kaffe" width={96} />
+            <p>Ingen åpne krav registrert hos Skatteetaten.</p>
+          </div>
         </div>
 
         <div class="card sub-card" id="tilgode-card" hidden>
@@ -218,9 +226,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               <tbody id="betalinger-rows"></tbody>
             </table>
           </div>
-          <p class="empty" id="betalinger-empty" hidden>
-            Ingen registrerte inn- eller utbetalinger i perioden.
-          </p>
+          <div class="empty-box empty-box-compact" id="betalinger-empty" hidden>
+            <Mascot pose="tom" width={88} />
+            <p>Ingen registrerte inn- eller utbetalinger i perioden.</p>
+          </div>
         </div>
       </div>
     </section>
@@ -315,13 +324,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     gap: 0.25rem;
     font-size: 0.85rem;
     color: var(--muted);
+    min-width: 0;
   }
   .filter-field select,
   .filter-field input {
-    min-width: 11rem;
+    min-width: 0;
+    padding: 0.42rem 0.65rem;
+    font-size: 0.9rem;
+    line-height: 1.2;
   }
   .filter-search {
     flex: 1 1 14rem;
+    min-width: 0;
   }
   .meta-inline {
     margin: 0 0 0.75rem;
@@ -500,6 +514,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { clearStatus, el, setStatus, show } from '../lib/dom';
   import { isoDate, kroner, orgnummer, todayIso } from '../lib/format';
+  import { createLoaderElement } from '../lib/mascot';
   import {
     dialogStatusLabel,
     dialogStatusTone,
@@ -694,7 +709,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       toggleBtn.textContent = 'Skjul detaljer';
       if (detailLoaded || activeCompany === null) return;
       toggleBtn.disabled = true;
-      detailBox.replaceChildren(textEl('p', 'Henter detaljer fra Altinn …', 'muted'));
+      detailBox.replaceChildren(
+        createLoaderElement({
+          variant: 'inline',
+          size: 28,
+          shadow: false,
+          label: 'Henter detaljer fra Altinn …',
+        }),
+      );
       void getAltinnDialog(activeCompany.id, item.dialog_id)
         .then((detail) => {
           detailLoaded = true;

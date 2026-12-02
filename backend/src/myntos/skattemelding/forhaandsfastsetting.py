@@ -17,6 +17,7 @@ says whether the year is the company's last (``final``).
 from __future__ import annotations
 
 import asyncio
+import logging
 from datetime import date
 
 from myntos.integrations.skatteetaten import client as skattemelding_integration
@@ -25,6 +26,8 @@ from myntos.skattemelding.errors import (
     SkattemeldingNotAvailableError,
     SkattemeldingYearNotSupportedError,
 )
+
+logger = logging.getLogger(__name__)
 
 # How long a check waits for the melding Skatteetaten prepares: about 20
 # seconds in TT02, and Skatteetaten's own notebook only says "litt". Past this
@@ -97,6 +100,8 @@ async def fetch_for_check(
     )
     if answer not in (skattemelding_integration.PREPARED, "PART_HAR_GJELDENDE"):
         message = _REFUSALS.get(answer)
+        if message is None:
+            logger.error("Skatteetaten refused forhåndsfastsetting with unknown code")
         raise SkattemeldingNotAvailableError(
             message.format(year=year)
             if message is not None

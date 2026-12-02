@@ -21,7 +21,7 @@ dependencies = [
     # receive EHF over Peppol before an invoice is issued. Also pulled in by
     # email-validator; listed here directly because myntos.integrations.peppol_smp
     # imports dns.asyncresolver itself.
-    "dnspython>=2.7",
+    "dnspython>=2.9.2",
     # RS256 signing of Maskinporten JWT grants; also verifies Google ID tokens.
     # The floors below are the releases that fixed advisories reachable here:
     # login tokens for pyjwt, an uploaded bilag for pypdf and Pillow.
@@ -33,7 +33,7 @@ dependencies = [
     # Reads the text layer of an uploaded faktura so the entry form can fill
     # itself in. Pure Python on purpose: the bytes come from a user, and a native
     # PDF parser is a much larger thing to trust with them.
-    "pypdf>=6.21.1",
+    "pypdf>=6.21.4",
     # Thumbnails of photographed bilag, and the JPEG a HEIC photo is read as.
     # Native decoders handed user bytes, which is why they only ever run in a
     # short-lived child process with a memory ceiling and a timeout: see

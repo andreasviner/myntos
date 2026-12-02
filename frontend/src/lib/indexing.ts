@@ -27,10 +27,13 @@
 export const PUBLIC_PAGES: readonly string[] = [
   '/',
   '/about/',
+  '/api/',
   '/funksjoner/',
   '/priser/',
+  '/planer/',
   '/bankpriser/',
   '/ki/about/',
+  '/ki/selvhosting/',
   '/datadeling/',
   '/kom-i-gang/',
   '/kontohjelp/',

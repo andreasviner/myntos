@@ -1,0 +1,2126 @@
+---
+import Loader from '../components/Loader.astro';
+import BaseLayout from '../layouts/BaseLayout.astro';
+
+/**
+ * Utviklerinnstillinger for selskapet.
+ *
+ * Samler oppsett for egen KI-backend (Løynd-nøkkel, Løynd on-prem eller egen
+ * OpenAI-kompatibel server for Medium og Smart, pluss valgfrie avanserte
+ * innstillinger i JSON) sammen med snarveier til webhooks, integrasjonsnøkler,
+ * API-nøkler og API-dokumentasjon.
+ *
+ * Krever rollen Administrator eller Eier (`organization:manage`) for å lese og
+ * endre egen KI-backend. Andre roller ser fortsatt snarveiene og hjelpesiden.
+ */
+---
+
+<BaseLayout
+  title="Utviklerinnstillinger | Myntos"
+  description="Koble til din egen KI-modell (Løynd, selvhostet Ollama/vLLM eller OpenAI-kompatibelt API) for selskapet, og finn webhooks, integrasjonsnøkler og API-verktøy."
+  width="wide"
+>
+  <header class="page-head">
+    <div>
+      <p class="eyebrow" data-session-company>Utviklerinnstillinger</p>
+      <h1>Utviklerinnstillinger</h1>
+    </div>
+    <div class="head-actions">
+      <a class="btn btn-ghost" href="/ki/selvhosting/">Hjelp til selvhosting</a>
+      <a class="btn btn-ghost" href="/organisasjon/#selskap">Innstillinger for selskapet</a>
+    </div>
+  </header>
+
+  <p class="lead">
+    Her kan du koble til din egen KI-modell som motor for Myntos, eller hoppe rett til webhooks,
+    integrasjonsnøkler og API-tilgang for selskapet.
+  </p>
+
+  <p class="status" id="dev-page-status" role="status" hidden></p>
+  <div class="loading-box" id="dev-loading">
+    <Loader variant="screen" label="Henter utviklerinnstillinger …" />
+  </div>
+
+  <div id="dev-content" hidden>
+    <section class="card backend-card" id="ki-backend">
+      <div class="section-head">
+        <div>
+          <div class="title-row">
+            <h2>Egen KI-backend</h2>
+            <span class="badge" id="backend-badge" data-tone="off">Av</span>
+          </div>
+          <p class="card-hint">
+            Bruk din egen Løynd-nøkkel, Løynd on-prem eller en selvhostet KI-modell til «Medium» og
+            «Smart» i Myntos – uten å trenge en KI-plan i Myntos.
+          </p>
+        </div>
+        <div class="section-actions">
+          <button
+            type="button"
+            class="btn btn-ghost btn-small"
+            id="backend-collapse-btn"
+            aria-controls="backend-form"
+            hidden
+          >
+            Skjul skjema
+          </button>
+          <a class="btn btn-ghost btn-small" href="/ki/selvhosting/">Trenger du hjelp?</a>
+        </div>
+      </div>
+
+      <div class="notice-box" id="backend-no-access" hidden>
+        <p>
+          <strong>Krever administrator- eller eierrolle.</strong> Bare en Administrator eller Eier i
+          selskapet kan se eller endre oppsettet for egen KI-backend.
+        </p>
+      </div>
+
+      <div class="notice-box" id="backend-unavailable" hidden>
+        <p>
+          <strong>Krypteringsnøkkel mangler på serveren.</strong> Denne installasjonen av Myntos har
+          ikke satt opp kryptering for API-nøkler ennå, så nøkler kan ikke lagres her. Kontakt den
+          som drifter installasjonen.
+        </p>
+      </div>
+
+      <div class="notice-box" id="backend-ki-off" hidden>
+        <p>
+          KI er slått av for dette selskapet. Du kan fortsatt lagre og teste oppsettet her, men
+          modellene brukes ikke før KI slås på under
+          <a href="/organisasjon/#ki">Innstillinger for selskapet → KI i Myntos</a>.
+        </p>
+      </div>
+
+      <div class="backend-collapsed" id="backend-collapsed" hidden>
+        <p class="card-hint">
+          Selskapet bruker innebygd Løynd i Norge. Du kan koble til din egen Løynd-nøkkel eller en
+          selvhostet OpenAI-kompatibel server når du ønsker det.
+        </p>
+        <div class="inline-actions">
+          <button
+            type="button"
+            class="btn btn-primary btn-small"
+            id="backend-configure-btn"
+            aria-expanded="false"
+            aria-controls="backend-form"
+          >
+            Konfigurer egen KI-backend
+          </button>
+        </div>
+      </div>
+
+      <form id="backend-form" novalidate hidden>
+        {/* Hurtigvalg: Løynd eller egendefinert OpenAI-kompatibel server. */}
+        <div class="preset-group" role="radiogroup" aria-label="Velg type KI-backend">
+          <label class="preset-card" data-preset-card="loynd">
+            <input type="radio" name="provider" value="loynd" />
+            <span class="preset-title">Løynd</span>
+            <span class="preset-desc">
+              Enklest i Norge og EØS. Lim inn din egen Løynd API-nøkkel eller pek på din egen
+              Løynd on-prem-server.
+            </span>
+          </label>
+          <label class="preset-card" data-preset-card="custom">
+            <input type="radio" name="provider" value="custom" checked />
+            <span class="preset-title">Egendefinert (OpenAI-kompatibel)</span>
+            <span class="preset-desc">
+              Ollama, vLLM, llama.cpp eller en annen OpenAI-kompatibel HTTPS-adresse.
+            </span>
+          </label>
+        </div>
+
+        <p class="provider-tip" id="loynd-tip" hidden>
+          Løynd bruker adressen <code>https://api.loynd.no</code> og modellene <code>medium</code> og
+          <code>high</code> som standard. Hent nøkkel på
+          <a href="https://loynd.no/developers" target="_blank" rel="noopener noreferrer">loynd.no/developers ↗</a>,
+          eller les om egen server hos
+          <a href="https://loynd.no/on-prem/" target="_blank" rel="noopener noreferrer">Løynd on-prem ↗</a>.
+        </p>
+
+        <div class="field-grid">
+          <label class="field">
+            <span>Adresse (URL)</span>
+            <input
+              type="url"
+              id="base-url"
+              name="base_url"
+              maxlength="500"
+              placeholder="https://ki.mittselskap.no"
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <span class="field-hint" id="base-url-preview">
+              Offentlig HTTPS-adresse. Du kan skrive bare domenet eller ta med <code>/v1</code>.
+            </span>
+          </label>
+
+          <div class="field">
+            <label for="api-key">API-nøkkel</label>
+            <div class="secret-input-row">
+              <input
+                type="password"
+                id="api-key"
+                name="api_key"
+                maxlength="512"
+                placeholder="sk-... eller loynd_sk_..."
+                autocomplete="new-password"
+                spellcheck="false"
+              />
+              <button
+                type="button"
+                class="btn btn-ghost btn-small"
+                data-toggle-secret="api-key"
+              >
+                Vis
+              </button>
+            </div>
+            <div class="key-meta" id="api-key-saved" hidden>
+              <span class="field-hint" id="api-key-hint"></span>
+              <label class="inline-check">
+                <input type="checkbox" id="clear-api-key" />
+                <span>Fjern lagret nøkkel</span>
+              </label>
+            </div>
+            <span class="field-hint" id="api-key-empty-hint">
+              Sendes som <code>Authorization: Bearer …</code>. Lagres kryptert og vises aldri igjen.
+            </span>
+          </div>
+        </div>
+
+        <div class="tier-grid">
+          <div class="tier-box">
+            <div class="tier-head">
+              <h3>Medium-modell</h3>
+              <span class="tier-pill">Medium</span>
+            </div>
+            <p class="field-hint">
+              Raskere modell for bilagslesing, fakturaforslag, KI-chat og analyser.
+            </p>
+            <label class="field">
+              <span>Modellnavn</span>
+              <input
+                type="text"
+                id="medium-model"
+                name="medium_model"
+                maxlength="160"
+                placeholder="f.eks. medium eller qwen2.5:14b"
+                autocomplete="off"
+                spellcheck="false"
+              />
+            </label>
+            <div class="tier-overrides" data-per-tier-fields hidden>
+              <label class="field">
+                <span>Egen URL for Medium (valgfritt)</span>
+                <input
+                  type="url"
+                  id="medium-base-url"
+                  name="medium_base_url"
+                  maxlength="500"
+                  placeholder="Bruker hovedadressen hvis tom"
+                  autocomplete="off"
+                  spellcheck="false"
+                />
+              </label>
+              <div class="field">
+                <label for="medium-api-key">Egen API-nøkkel for Medium (valgfritt)</label>
+                <div class="secret-input-row">
+                  <input
+                    type="password"
+                    id="medium-api-key"
+                    name="medium_api_key"
+                    maxlength="512"
+                    placeholder="Bruker hovednøkkelen hvis tom"
+                    autocomplete="new-password"
+                    spellcheck="false"
+                  />
+                  <button
+                    type="button"
+                    class="btn btn-ghost btn-small"
+                    data-toggle-secret="medium-api-key"
+                  >
+                    Vis
+                  </button>
+                </div>
+                <div class="key-meta" id="medium-key-saved" hidden>
+                  <span class="field-hint" id="medium-key-hint"></span>
+                  <label class="inline-check">
+                    <input type="checkbox" id="clear-medium-api-key" />
+                    <span>Fjern</span>
+                  </label>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="tier-box">
+            <div class="tier-head">
+              <h3>Smart-modell</h3>
+              <span class="tier-pill">Smart</span>
+            </div>
+            <p class="field-hint">
+              Større eller tenkende modell for vanskelige bilag, «Dyp KI-analyse» og «KI-revisor».
+            </p>
+            <label class="field">
+              <span>Modellnavn</span>
+              <input
+                type="text"
+                id="smart-model"
+                name="smart_model"
+                maxlength="160"
+                placeholder="f.eks. high eller qwen3:32b"
+                autocomplete="off"
+                spellcheck="false"
+              />
+            </label>
+            <div class="tier-overrides" data-per-tier-fields hidden>
+              <label class="field">
+                <span>Egen URL for Smart (valgfritt)</span>
+                <input
+                  type="url"
+                  id="smart-base-url"
+                  name="smart_base_url"
+                  maxlength="500"
+                  placeholder="Bruker hovedadressen hvis tom"
+                  autocomplete="off"
+                  spellcheck="false"
+                />
+              </label>
+              <div class="field">
+                <label for="smart-api-key">Egen API-nøkkel for Smart (valgfritt)</label>
+                <div class="secret-input-row">
+                  <input
+                    type="password"
+                    id="smart-api-key"
+                    name="smart_api_key"
+                    maxlength="512"
+                    placeholder="Bruker hovednøkkelen hvis tom"
+                    autocomplete="new-password"
+                    spellcheck="false"
+                  />
+                  <button
+                    type="button"
+                    class="btn btn-ghost btn-small"
+                    data-toggle-secret="smart-api-key"
+                  >
+                    Vis
+                  </button>
+                </div>
+                <div class="key-meta" id="smart-key-saved" hidden>
+                  <span class="field-hint" id="smart-key-hint"></span>
+                  <label class="inline-check">
+                    <input type="checkbox" id="clear-smart-api-key" />
+                    <span>Fjern</span>
+                  </label>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <label class="check-row">
+          <input type="checkbox" id="per-tier-toggle" />
+          <span>Bruk egne adresser eller nøkler for Medium og Smart</span>
+        </label>
+
+        {/* Avanserte innstillinger: Lite-overstyring, ekstra JSON, headere og hurtigoppsett. */}
+        <details class="advanced-box" id="advanced-details">
+          <summary>Avanserte innstillinger (JSON, Lite-modell og tidsgrense)</summary>
+
+          <div class="advanced-body">
+            <div class="advanced-block">
+              <h3>Overstyr «Lite»-nivået (valgfritt)</h3>
+              <p class="field-hint">
+                La stå tom for å beholde Myntos sin innebygde «Lite»-modell hos Løynd i Norge.
+                Fyller du inn et modellnavn her, sendes også «Lite» og bakgrunnsmerking på
+                «Analyse» til din egen server. Bilde-OCR (avlesing av foto) kjører alltid hos
+                innebygd Løynd i Norge.
+              </p>
+              <div class="field-grid">
+                <label class="field">
+                  <span>Lite-modellnavn</span>
+                  <input
+                    type="text"
+                    id="free-model"
+                    name="free_model"
+                    maxlength="160"
+                    placeholder="La stå tom for innebygd Løynd"
+                    autocomplete="off"
+                    spellcheck="false"
+                  />
+                </label>
+                <label class="field">
+                  <span>Egen URL for Lite (valgfritt)</span>
+                  <input
+                    type="url"
+                    id="free-base-url"
+                    name="free_base_url"
+                    maxlength="500"
+                    placeholder="Bruker hovedadressen hvis tom"
+                    autocomplete="off"
+                    spellcheck="false"
+                  />
+                </label>
+              </div>
+              <div class="field">
+                <label for="free-api-key">Egen API-nøkkel for Lite (valgfritt)</label>
+                <div class="secret-input-row">
+                  <input
+                    type="password"
+                    id="free-api-key"
+                    name="free_api_key"
+                    maxlength="512"
+                    placeholder="Bruker hovednøkkelen hvis tom"
+                    autocomplete="new-password"
+                    spellcheck="false"
+                  />
+                  <button
+                    type="button"
+                    class="btn btn-ghost btn-small"
+                    data-toggle-secret="free-api-key"
+                  >
+                    Vis
+                  </button>
+                </div>
+                <div class="key-meta" id="free-key-saved" hidden>
+                  <span class="field-hint" id="free-key-hint"></span>
+                  <label class="inline-check">
+                    <input type="checkbox" id="clear-free-api-key" />
+                    <span>Fjern</span>
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            <div class="advanced-block">
+              <h3>Ekstra JSON-parametere og headere</h3>
+              <div class="field-grid">
+                <label class="field">
+                  <span>Ekstra JSON i forespørselen (<code>extra_body</code>)</span>
+                  <textarea
+                    id="extra-body"
+                    rows="5"
+                    spellcheck="false"
+                    placeholder={'{\n  "temperature": 0.1,\n  "reasoning_effort": "medium"\n}'}
+                  ></textarea>
+                  <span class="field-hint">
+                    Slås sammen med JSON-kroppen til <code>/chat/completions</code>. Sett en nøkkel
+                    til <code>null</code> for å fjerne standardverdien (for eksempel
+                    <code>{`{"temperature": null}`}</code>).
+                  </span>
+                </label>
+
+                <div class="field">
+                  <label for="extra-headers">Ekstra HTTP-headere som JSON (krypteres)</label>
+                  <textarea
+                    id="extra-headers"
+                    rows="5"
+                    spellcheck="false"
+                    placeholder={'{\n  "CF-Access-Client-Id": "...",\n  "CF-Access-Client-Secret": "..."\n}'}
+                  ></textarea>
+                  <div class="key-meta" id="extra-headers-saved" hidden>
+                    <span class="field-hint" id="extra-headers-names"></span>
+                    <label class="inline-check">
+                      <input type="checkbox" id="clear-extra-headers" />
+                      <span>Fjern lagrede headere</span>
+                    </label>
+                  </div>
+                  <span class="field-hint">
+                    Nyttig for Cloudflare Access, egne proxy-tokens eller ekstra autentisering.
+                    Verdiene vises aldri igjen etter lagring.
+                  </span>
+                </div>
+              </div>
+
+              <label class="field timeout-field">
+                <span>Tidsgrense i sekunder (valgfritt, 10–600)</span>
+                <input
+                  type="number"
+                  id="timeout-seconds"
+                  min="10"
+                  max="600"
+                  step="1"
+                  placeholder="Standard (120 s for Medium, 300 s for Smart)"
+                />
+              </label>
+            </div>
+
+            <div class="advanced-block">
+              <h3>Hurtigoppsett med JSON</h3>
+              <p class="field-hint">
+                Har du fått et ferdig JSON-oppsett fra Løynd on-prem, en kollega eller
+                <a href="/ki/selvhosting/#json">selvhosting-guiden</a>? Lim det inn her for å fylle
+                ut feltene over med et trykk.
+              </p>
+              <textarea
+                id="quick-json"
+                rows="5"
+                spellcheck="false"
+                placeholder={'{\n  "provider": "custom",\n  "base_url": "https://ki.mittselskap.no",\n  "medium_model": "qwen2.5:14b",\n  "smart_model": "qwen3:32b"\n}'}
+              ></textarea>
+              <div class="inline-actions">
+                <button type="button" class="btn btn-ghost btn-small" id="apply-quick-json">
+                  Bruk JSON i skjemaet
+                </button>
+                <button type="button" class="btn btn-ghost btn-small" id="copy-quick-json">
+                  Kopier oppsett som JSON (uten nøkler)
+                </button>
+              </div>
+              <p class="status" id="quick-json-status" role="status" hidden></p>
+            </div>
+          </div>
+        </details>
+
+        {/* Aktivering og personvernbekreftelse. */}
+        <div class="consent-box">
+          <label class="check-row check-row--strong">
+            <input type="checkbox" id="backend-enabled" />
+            <span>Bruk denne KI-backenden for selskapet</span>
+          </label>
+          <p class="card-hint">
+            Når egen KI-backend er på, sender Myntos bilagstekster, spørsmål og regnskapssammendrag
+            for de konfigurerte nivåene direkte til adressen du oppgir. Du trenger ingen KI-plan i
+            Myntos for nivåene du legger inn her. Bilde-OCR leses fortsatt hos innebygd Løynd i
+            Norge.
+          </p>
+          <label class="check-row" id="privacy-row">
+            <input type="checkbox" id="privacy-ack" />
+            <span>
+              Jeg forstår at regnskapsopplysninger og bilagstekster sendes til endepunktet jeg
+              legger inn, og at selskapet selv har ansvaret for personvern og hvor serveren kjører
+              (innenfor eller utenfor EØS).
+            </span>
+          </label>
+        </div>
+
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary" id="backend-save">Lagre oppsett</button>
+          <button type="button" class="btn btn-ghost" id="backend-test">Test tilkobling</button>
+          <button type="button" class="btn btn-ghost btn-danger" id="backend-delete" hidden>
+            Tilbakestill til innebygd Løynd
+          </button>
+          <a class="help-link" href="/ki/selvhosting/">Trenger du hjelp med selvhosting?</a>
+        </div>
+
+        <div class="test-results" id="test-results" hidden>
+          <h3>Resultat fra tilkoblingstest</h3>
+          <ul class="test-list" id="test-list"></ul>
+        </div>
+      </form>
+
+      <p class="status" id="backend-status" role="status" hidden></p>
+    </section>
+
+    {/* OAuth 2.1 + PKCE-klienter */}
+    <section class="card backend-card" id="oauth-klienter" aria-labelledby="oauth-klienter-tittel">
+      <div class="section-head">
+        <div>
+          <div class="title-row">
+            <h2 id="oauth-klienter-tittel">OAuth 2.1 + PKCE-klienter</h2>
+            <span class="badge" data-tone="on">PKCE S256</span>
+          </div>
+          <p class="card-hint">
+            Registrer offentlige OAuth 2.1-klienter (for eksempel Claude Desktop, Cursor eller din
+            egen app). Klienten får en selskapsbundet Myntos-tilgangsnøkkel som følger alle
+            godkjenningsporter og sikkerhetsregler.
+          </p>
+        </div>
+        <div class="section-actions">
+          <button type="button" class="btn btn-ghost btn-small" id="copy-oauth-metadata">
+            Kopier metadata-URL
+          </button>
+        </div>
+      </div>
+
+      <p class="field-hint">
+        RFC 8414 metadata: <code id="oauth-metadata-url">/api/v1/oauth/metadata</code> ·
+        Godkjenningsside: <code>/oauth-godkjenn/</code> · Token-endepunkt:
+        <code>/api/v1/oauth/token</code>
+      </p>
+
+      <p class="status" id="oauth-clients-status" role="status" hidden></p>
+
+      <form id="oauth-client-form" class="dev-subform" novalidate>
+        <div class="field-grid">
+          <label class="field">
+            <span>Navn på OAuth-klient</span>
+            <input
+              type="text"
+              id="oauth-client-name"
+              maxlength="120"
+              placeholder="F.eks. Claude Desktop MCP eller Min Regnskapsapp"
+            />
+          </label>
+          <label class="field">
+            <span>Tillatte tilbakekoblingsadresser (redirect_uri, en per linje)</span>
+            <textarea
+              id="oauth-client-uris"
+              rows="2"
+              spellcheck="false"
+              placeholder="http://localhost:8765/callback"
+            ></textarea>
+            <span class="field-hint">
+              Krever <code>https://</code> eller lokal loopback (<code>http://localhost</code> /
+              <code>http://127.0.0.1</code>) uten <code>#</code>-fragment.
+            </span>
+          </label>
+        </div>
+        <div class="inline-actions">
+          <button type="submit" class="btn btn-primary btn-small" id="oauth-client-create-btn">
+            Registrer OAuth-klient
+          </button>
+        </div>
+      </form>
+
+      <p class="card-hint" id="oauth-clients-empty" hidden>
+        Du har ikke registrert noen OAuth 2.1-klienter ennå.
+      </p>
+      <ul class="dev-resource-list" id="oauth-clients-list"></ul>
+    </section>
+
+    {/* Ekstern MCP-server (/api/v1/mcp) */}
+    <section class="card backend-card" id="ekstern-mcp" aria-labelledby="mcp-tittel">
+      <div class="section-head">
+        <div>
+          <div class="title-row">
+            <h2 id="mcp-tittel">Ekstern MCP-server (<code>/api/v1/mcp</code>)</h2>
+            <span class="badge" data-tone="on">JSON-RPC 2.0</span>
+          </div>
+          <p class="card-hint">
+            Koble MCP-kompatible KI-assistenter direkte mot Myntos over Streamable HTTP med en
+            <code>Bearer myntos_at_…</code>-nøkkel fra OAuth 2.1 eller <code>/api/v1/agent/token</code>.
+            Hvert kall er strengt låst til nøkkelens ene selskap og omgår aldri godkjenningskøen.
+          </p>
+        </div>
+        <div class="section-actions">
+          <button type="button" class="btn btn-ghost btn-small" id="copy-mcp-snippet">
+            Kopier MCP-oppsett
+          </button>
+        </div>
+      </div>
+
+      <p class="status" id="mcp-status" role="status" hidden></p>
+      <p class="field-hint">
+        Endepunkt: <code id="mcp-endpoint-url">/api/v1/mcp</code> · Verktøy:
+        <code>get_company_overview</code>, <code>list_vouchers</code>,
+        <code>get_resultat_balanse</code>, <code>list_invoices</code>,
+        <code>list_deadlines</code>, <code>search_kontohjelp</code>,
+        <code>create_invoice_draft</code>
+      </p>
+      <pre class="mcp-code"><code id="mcp-snippet-code"></code></pre>
+    </section>
+
+    {/* Sandkasseselskaper for utvikling */}
+    <section class="card backend-card" id="sandkasse" aria-labelledby="sandkasse-tittel">
+      <div class="section-head">
+        <div>
+          <div class="title-row">
+            <h2 id="sandkasse-tittel">Sandkasseselskaper for utvikling</h2>
+            <span class="badge" data-tone="off">Demodata</span>
+          </div>
+          <p class="card-hint">
+            Opprett et eget isolert sandkasseselskap (syntetisk org.nr. i 999-serien) ferdig fylt
+            med kontoplan, kunder, leverandør, produkter, 5 bilag og 2 fakturautkast. Perfekt for å
+            teste API, OAuth 2.1 og MCP uten å røre ekte regnskap.
+          </p>
+        </div>
+      </div>
+
+      <p class="status" id="sandbox-status" role="status" hidden></p>
+
+      <form id="sandbox-form" class="dev-subform" novalidate>
+        <div class="field-grid">
+          <label class="field">
+            <span>Navn på nytt sandkasseselskap (valgfritt)</span>
+            <input
+              type="text"
+              id="sandbox-name"
+              maxlength="200"
+              placeholder="F.eks. Min API-sandkasse AS"
+            />
+          </label>
+        </div>
+        <div class="inline-actions">
+          <button type="submit" class="btn btn-primary btn-small" id="sandbox-create-btn">
+            Opprett sandkasseselskap
+          </button>
+        </div>
+      </form>
+
+      <p class="card-hint" id="sandbox-empty" hidden>
+        Du har ingen aktive sandkasseselskaper ennå.
+      </p>
+      <ul class="dev-resource-list" id="sandbox-list"></ul>
+    </section>
+
+    <section class="tools-section" id="verktoy">
+      <h2>Andre utvikler- og integrasjonsverktøy</h2>
+      <div class="tools-grid">
+        <article class="card tool-card">
+          <h3>Utgående webhooks</h3>
+          <p class="card-hint">
+            Få signerte HTTPS-varsler til dine egne systemer når fakturaer utstedes, betales, bilag
+            bokføres eller periodelåser endres.
+          </p>
+          <a class="btn btn-ghost btn-small" href="/webhooks/">Åpne Utgående webhooks</a>
+        </article>
+
+        <article class="card tool-card">
+          <h3>Integrasjonsnøkler</h3>
+          <p class="card-hint">
+            IP-låste servernøkler for nettbutikk eller fagsystem som skal utstede og sende fakturaer
+            automatisk som EHF.
+          </p>
+          <a class="btn btn-ghost btn-small" href="/organisasjon/#integrasjoner">
+            Åpne Integrasjoner
+          </a>
+        </article>
+
+        <article class="card tool-card">
+          <h3>KI-agenter og API-nøkler</h3>
+          <p class="card-hint">
+            Gi ChatGPT, Claude, et eget skript eller din egen agent tilgang til å lese og føre i
+            regnskapet via det offentlige API-et.
+          </p>
+          <a class="btn btn-ghost btn-small" href="/organisasjon/#tilgang">Åpne Tilgang</a>
+        </article>
+
+        <article class="card tool-card">
+          <h3>API-portal, selvhosting og OpenAPI</h3>
+          <p class="card-hint">
+            Interaktiv API-utforsker, hurtigstart med kodeeksempler, feilkodekatalog, guide til
+            egen KI-modell og OpenAPI 3.1-spesifikasjonen.
+          </p>
+          <div class="inline-actions">
+            <a class="btn btn-ghost btn-small" href="/api/">API-portal og utforsker</a>
+            <a class="btn btn-ghost btn-small" href="/ki/selvhosting/">Guide til selvhosting</a>
+            <a class="btn btn-ghost btn-small" href="/llms.txt">llms.txt</a>
+            <a
+              class="btn btn-ghost btn-small"
+              href="https://api.myntos.no/api/v1/openapi.json"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              OpenAPI ↗
+            </a>
+          </div>
+        </article>
+      </div>
+    </section>
+  </div>
+</BaseLayout>
+
+<style>
+  .page-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-bottom: 0.75rem;
+  }
+
+  .page-head h1 {
+    margin: 0;
+    font-size: clamp(1.6rem, 1.2rem + 1.6vw, 2.2rem);
+  }
+
+  .head-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+    align-items: center;
+  }
+
+  .eyebrow {
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: var(--muted);
+    margin: 0 0 0.35rem;
+  }
+
+  .lead {
+    margin-top: 0;
+    max-width: 66ch;
+    color: var(--muted);
+  }
+
+  .backend-card {
+    margin-top: 1.25rem;
+  }
+
+  .section-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 1rem;
+    margin-bottom: 1rem;
+  }
+
+  .title-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.65rem;
+  }
+
+  .title-row h2 {
+    margin: 0;
+  }
+
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.2rem 0.65rem;
+    border-radius: 999px;
+    font-size: 0.78rem;
+    font-weight: 700;
+    background: var(--surface-2);
+    color: var(--muted);
+    border: 1px solid var(--border);
+  }
+
+  .badge[data-tone='on'] {
+    background: var(--accent-soft);
+    color: var(--accent);
+    border-color: var(--accent-line);
+  }
+
+  .section-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    align-items: center;
+  }
+
+  .backend-collapsed {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem 1.25rem;
+    padding: 0.95rem 1.1rem;
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+  }
+
+  .backend-collapsed .card-hint {
+    margin: 0;
+    flex: 1 1 18rem;
+  }
+
+  #backend-status {
+    margin: 0.9rem 0 0;
+  }
+
+  .notice-box {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 0.65rem;
+    padding: 0.85rem 1rem;
+    margin-bottom: 1rem;
+  }
+
+  .notice-box p {
+    margin: 0;
+  }
+
+  .preset-group {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+    gap: 0.75rem;
+    margin-bottom: 1rem;
+  }
+
+  .preset-card {
+    display: grid;
+    gap: 0.25rem;
+    padding: 0.9rem 1rem;
+    border: 1.5px solid var(--border-strong);
+    border-radius: 0.75rem;
+    background: var(--surface);
+    cursor: pointer;
+    position: relative;
+  }
+
+  .preset-card input {
+    position: absolute;
+    opacity: 0;
+    inset: 0;
+    cursor: pointer;
+  }
+
+  .preset-card[data-selected='true'] {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+
+  .preset-card:has(input:focus-visible) {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  .preset-title {
+    font-weight: 700;
+    color: var(--fg-strong);
+  }
+
+  .preset-desc {
+    font-size: 0.86rem;
+    color: var(--muted);
+  }
+
+  .provider-tip {
+    margin: 0 0 1rem;
+    padding: 0.75rem 0.95rem;
+    border-radius: 0.65rem;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    font-size: 0.9rem;
+  }
+
+  .field-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+    gap: 1rem;
+    margin-bottom: 1rem;
+  }
+
+  .tier-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+    gap: 1rem;
+    margin-bottom: 0.85rem;
+  }
+
+  .tier-box {
+    border: 1px solid var(--border);
+    border-radius: 0.75rem;
+    padding: 1rem;
+    background: var(--surface-2);
+    display: grid;
+    gap: 0.65rem;
+    align-content: start;
+  }
+
+  .tier-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+  }
+
+  .tier-head h3 {
+    margin: 0;
+    font-size: 1rem;
+  }
+
+  .tier-pill {
+    font-size: 0.75rem;
+    font-weight: 700;
+    padding: 0.15rem 0.55rem;
+    border-radius: 999px;
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    color: var(--muted);
+  }
+
+  .tier-overrides {
+    display: grid;
+    gap: 0.65rem;
+    padding-top: 0.65rem;
+    border-top: 1px solid var(--border);
+  }
+
+  .secret-input-row {
+    display: flex;
+    gap: 0.45rem;
+    align-items: stretch;
+  }
+
+  .field > label {
+    display: block;
+    font-size: 0.9rem;
+    font-weight: 600;
+    margin-bottom: 0.35rem;
+  }
+
+  .secret-input-row input {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .key-meta {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem;
+    margin-top: 0.3rem;
+  }
+
+  .inline-check {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    font-size: 0.84rem;
+    color: var(--muted);
+    cursor: pointer;
+  }
+
+  .check-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.55rem;
+    margin: 0.75rem 0;
+    cursor: pointer;
+  }
+
+  .check-row input {
+    margin-top: 0.22rem;
+    flex-shrink: 0;
+  }
+
+  .check-row--strong span {
+    font-weight: 700;
+    color: var(--fg-strong);
+  }
+
+  .advanced-box {
+    margin: 1rem 0;
+    border: 1px solid var(--border);
+    border-radius: 0.75rem;
+    background: var(--surface);
+  }
+
+  .advanced-box summary {
+    padding: 0.85rem 1rem;
+    font-weight: 600;
+    cursor: pointer;
+    color: var(--fg-strong);
+  }
+
+  .advanced-body {
+    padding: 0 1rem 1rem;
+    display: grid;
+    gap: 1.25rem;
+    border-top: 1px solid var(--border);
+  }
+
+  .advanced-block {
+    padding-top: 0.9rem;
+    display: grid;
+    gap: 0.6rem;
+  }
+
+  .advanced-block h3 {
+    margin: 0;
+    font-size: 0.98rem;
+  }
+
+  .advanced-block textarea {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 0.85rem;
+  }
+
+  .timeout-field {
+    max-width: 24rem;
+  }
+
+  .consent-box {
+    border: 1px solid var(--border-strong);
+    border-radius: 0.75rem;
+    padding: 1rem;
+    background: var(--surface-2);
+    margin: 1rem 0;
+  }
+
+  .consent-box .card-hint {
+    margin: 0.35rem 0 0.5rem;
+  }
+
+  .form-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.7rem;
+    margin-top: 1rem;
+  }
+
+  .btn-danger,
+  .dev-resource-list :global(.btn-danger) {
+    color: var(--danger);
+    border-color: var(--danger-line);
+  }
+
+  .btn-danger:hover:not(:disabled),
+  .dev-resource-list :global(.btn-danger:hover:not(:disabled)) {
+    background: var(--danger-bg);
+    border-color: var(--danger);
+    color: var(--danger);
+  }
+
+  .help-link {
+    margin-left: auto;
+    font-size: 0.9rem;
+  }
+
+  .inline-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+
+  .test-results {
+    margin-top: 1.25rem;
+    padding-top: 1rem;
+    border-top: 1px solid var(--border);
+  }
+
+  .test-results h3 {
+    margin: 0 0 0.6rem;
+    font-size: 1rem;
+  }
+
+  .test-list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: grid;
+    gap: 0.55rem;
+  }
+
+  .test-list :global(li) {
+    display: grid;
+    gap: 0.2rem;
+    padding: 0.7rem 0.9rem;
+    border-radius: 0.6rem;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+  }
+
+  .test-list :global(li[data-ok='true']) {
+    border-color: var(--accent-line);
+    background: var(--accent-soft);
+  }
+
+  .test-list :global(li[data-ok='false']) {
+    border-color: var(--danger-line);
+    background: var(--danger-bg);
+  }
+
+  .test-list :global(.test-row-head) {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0.5rem;
+    font-weight: 700;
+  }
+
+  .test-list :global(.test-row-meta) {
+    font-size: 0.84rem;
+    color: var(--muted);
+    word-break: break-all;
+  }
+
+  .tools-section {
+    margin-top: 2rem;
+  }
+
+  .tools-section h2 {
+    margin: 0 0 0.85rem;
+  }
+
+  .tools-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+    gap: 1rem;
+  }
+
+  .tool-card {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 0.75rem;
+  }
+
+  .tool-card h3 {
+    margin: 0;
+  }
+
+  .tool-card .card-hint {
+    margin: 0;
+    flex: 1;
+  }
+
+  .dev-subform {
+    display: flex;
+    flex-direction: column;
+    gap: 0.85rem;
+    margin-top: 0.75rem;
+  }
+
+  #oauth-client-form .inline-actions {
+    margin-top: 0.75rem;
+  }
+
+  #oauth-clients-empty,
+  #sandbox-empty {
+    margin-top: 0.75rem;
+  }
+
+  .dev-resource-list {
+    list-style: none;
+    margin: 0.9rem 0 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+  }
+
+  .dev-resource-list :global(li) {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.8rem 1rem;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+  }
+
+  .dev-resource-list :global(.res-main) {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    min-width: 220px;
+    flex: 1;
+  }
+
+  .dev-resource-list :global(.res-meta) {
+    font-size: 0.84rem;
+    color: var(--muted);
+    word-break: break-all;
+  }
+
+  .dev-resource-list :global(.res-actions) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    align-items: center;
+  }
+
+  .mcp-code {
+    margin: 0.5rem 0 0;
+    padding: 0.9rem 1rem;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    overflow-x: auto;
+    font-size: 0.84rem;
+    line-height: 1.45;
+  }
+</style>
+
+<script>
+  import {
+    API_BASE_URL,
+    ApiError,
+    deleteKiBackend,
+    getKiBackend,
+    testKiBackend,
+    updateKiBackend,
+    type Company,
+    type KiCustomBackend,
+    type KiCustomBackendProvider,
+    type UpdateKiCustomBackendPayload,
+  } from '../lib/api';
+  import {
+    createOAuthClient,
+    createSandbox,
+    deleteOAuthClient,
+    deleteSandbox,
+    getOAuthMetadata,
+    listOAuthClients,
+    listSandboxes,
+    resetSandbox,
+    type OAuthClient,
+    type SandboxCompany,
+  } from '../lib/api_byraa_dev';
+  import { buildMcpClientConfigSnippet, parseRedirectUriLines } from '../lib/byraa';
+  import { currentCompany, loadCompanies } from '../lib/company';
+  import { el, setStatus, show } from '../lib/dom';
+  import { isoDate, orgnummer } from '../lib/format';
+  import { setActiveCompany } from '../lib/session';
+  import {
+    LOYND_PRESET,
+    backendBadge,
+    buildShareableJson,
+    parseExtraHeadersJson,
+    parseJsonObject,
+    parseQuickSetupJson,
+    previewChatUrl,
+  } from '../lib/kibackend';
+  import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
+
+  const loading = el<HTMLElement>('#dev-loading');
+  const content = el<HTMLElement>('#dev-content');
+  const pageStatus = el<HTMLElement>('#dev-page-status');
+  const badge = el<HTMLElement>('#backend-badge');
+  const noAccess = el<HTMLElement>('#backend-no-access');
+  const unavailable = el<HTMLElement>('#backend-unavailable');
+  const kiOffBox = el<HTMLElement>('#backend-ki-off');
+  const backendCollapsed = el<HTMLElement>('#backend-collapsed');
+  const backendConfigureBtn = el<HTMLButtonElement>('#backend-configure-btn');
+  const backendCollapseBtn = el<HTMLButtonElement>('#backend-collapse-btn');
+  const form = el<HTMLFormElement>('#backend-form');
+  const formStatus = el<HTMLElement>('#backend-status');
+
+  const loyndTip = el<HTMLElement>('#loynd-tip');
+  const baseUrlInput = el<HTMLInputElement>('#base-url');
+  const baseUrlPreview = el<HTMLElement>('#base-url-preview');
+  const apiKeyInput = el<HTMLInputElement>('#api-key');
+  const apiKeySaved = el<HTMLElement>('#api-key-saved');
+  const apiKeyHint = el<HTMLElement>('#api-key-hint');
+  const clearApiKey = el<HTMLInputElement>('#clear-api-key');
+
+  const mediumModelInput = el<HTMLInputElement>('#medium-model');
+  const mediumUrlInput = el<HTMLInputElement>('#medium-base-url');
+  const mediumKeyInput = el<HTMLInputElement>('#medium-api-key');
+  const mediumKeySaved = el<HTMLElement>('#medium-key-saved');
+  const mediumKeyHint = el<HTMLElement>('#medium-key-hint');
+  const clearMediumKey = el<HTMLInputElement>('#clear-medium-api-key');
+
+  const smartModelInput = el<HTMLInputElement>('#smart-model');
+  const smartUrlInput = el<HTMLInputElement>('#smart-base-url');
+  const smartKeyInput = el<HTMLInputElement>('#smart-api-key');
+  const smartKeySaved = el<HTMLElement>('#smart-key-saved');
+  const smartKeyHint = el<HTMLElement>('#smart-key-hint');
+  const clearSmartKey = el<HTMLInputElement>('#clear-smart-api-key');
+
+  const perTierToggle = el<HTMLInputElement>('#per-tier-toggle');
+  const perTierSections = [...document.querySelectorAll<HTMLElement>('[data-per-tier-fields]')];
+
+  const freeModelInput = el<HTMLInputElement>('#free-model');
+  const freeUrlInput = el<HTMLInputElement>('#free-base-url');
+  const freeKeyInput = el<HTMLInputElement>('#free-api-key');
+  const freeKeySaved = el<HTMLElement>('#free-key-saved');
+  const freeKeyHint = el<HTMLElement>('#free-key-hint');
+  const clearFreeKey = el<HTMLInputElement>('#clear-free-api-key');
+
+  const extraBodyInput = el<HTMLTextAreaElement>('#extra-body');
+  const extraHeadersInput = el<HTMLTextAreaElement>('#extra-headers');
+  const extraHeadersSaved = el<HTMLElement>('#extra-headers-saved');
+  const extraHeadersNames = el<HTMLElement>('#extra-headers-names');
+  const clearExtraHeaders = el<HTMLInputElement>('#clear-extra-headers');
+  const timeoutInput = el<HTMLInputElement>('#timeout-seconds');
+
+  const quickJsonInput = el<HTMLTextAreaElement>('#quick-json');
+  const quickJsonStatus = el<HTMLElement>('#quick-json-status');
+  const applyQuickJsonBtn = el<HTMLButtonElement>('#apply-quick-json');
+  const copyQuickJsonBtn = el<HTMLButtonElement>('#copy-quick-json');
+
+  const enabledInput = el<HTMLInputElement>('#backend-enabled');
+  const privacyAckInput = el<HTMLInputElement>('#privacy-ack');
+  const saveBtn = el<HTMLButtonElement>('#backend-save');
+  const testBtn = el<HTMLButtonElement>('#backend-test');
+  const deleteBtn = el<HTMLButtonElement>('#backend-delete');
+
+  const testResultsBox = el<HTMLElement>('#test-results');
+  const testList = el<HTMLUListElement>('#test-list');
+
+  let activeCompany: Company | null = null;
+  let currentConfig: KiCustomBackend | null = null;
+  let canManageBackend = false;
+  let backendFormExpanded = false;
+
+  function syncBackendVisibility(): void {
+    show(form, canManageBackend && backendFormExpanded);
+    show(backendCollapsed, canManageBackend && !backendFormExpanded);
+    show(
+      backendCollapseBtn,
+      canManageBackend && backendFormExpanded && !(currentConfig?.enabled === true),
+    );
+    backendConfigureBtn.setAttribute('aria-expanded', String(backendFormExpanded));
+  }
+
+  backendConfigureBtn.addEventListener('click', () => {
+    backendFormExpanded = true;
+    syncBackendVisibility();
+    baseUrlInput.focus();
+  });
+
+  backendCollapseBtn.addEventListener('click', () => {
+    backendFormExpanded = false;
+    syncBackendVisibility();
+    backendConfigureBtn.focus();
+  });
+
+  function selectedProvider(): KiCustomBackendProvider {
+    const checked = form.querySelector<HTMLInputElement>('input[name="provider"]:checked');
+    return checked?.value === 'loynd' ? 'loynd' : 'custom';
+  }
+
+  function paintProviderCards(provider: KiCustomBackendProvider): void {
+    for (const radio of form.querySelectorAll<HTMLInputElement>('input[name="provider"]')) {
+      radio.checked = radio.value === provider;
+    }
+    for (const card of form.querySelectorAll<HTMLElement>('[data-preset-card]')) {
+      card.dataset.selected = card.dataset.presetCard === provider ? 'true' : 'false';
+    }
+    show(loyndTip, provider === 'loynd');
+    baseUrlInput.placeholder =
+      provider === 'loynd' ? LOYND_PRESET.base_url : 'https://ki.mittselskap.no';
+    apiKeyInput.placeholder =
+      provider === 'loynd' ? 'loynd_sk_...' : 'sk-... (valgfritt hvis serveren ikke krever nøkkel)';
+  }
+
+  function updateUrlPreview(): void {
+    const raw = baseUrlInput.value.trim();
+    const effective = raw === '' && selectedProvider() === 'loynd' ? LOYND_PRESET.base_url : raw;
+    const resolved = previewChatUrl(effective);
+    if (resolved !== null) {
+      baseUrlPreview.textContent = `Kaller: ${resolved}`;
+      return;
+    }
+    baseUrlPreview.textContent =
+      'Offentlig HTTPS-adresse. Du kan skrive bare domenet eller ta med /v1.';
+  }
+
+  function paintPerTierFields(visible: boolean): void {
+    perTierToggle.checked = visible;
+    for (const block of perTierSections) show(block, visible);
+  }
+
+  function paintSavedKey(
+    box: HTMLElement,
+    hintEl: HTMLElement,
+    clearEl: HTMLInputElement,
+    hasKey: boolean,
+    hint: string | null,
+  ): void {
+    clearEl.checked = false;
+    show(box, hasKey);
+    hintEl.textContent = hasKey
+      ? `Lagret nøkkel (${hint ?? '••••'}) – la feltet stå tomt for å beholde den.`
+      : '';
+  }
+
+  function paintConfig(cfg: KiCustomBackend): void {
+    currentConfig = cfg;
+    const statusBadge = backendBadge(cfg);
+    badge.textContent = statusBadge.label;
+    badge.dataset.tone = statusBadge.tone;
+
+    show(unavailable, !cfg.available);
+    paintProviderCards(cfg.provider);
+    baseUrlInput.value = cfg.base_url ?? '';
+    apiKeyInput.value = '';
+    paintSavedKey(apiKeySaved, apiKeyHint, clearApiKey, cfg.has_api_key, cfg.api_key_hint);
+
+    mediumModelInput.value = cfg.medium_model ?? '';
+    mediumUrlInput.value = cfg.medium_base_url ?? '';
+    mediumKeyInput.value = '';
+    paintSavedKey(
+      mediumKeySaved,
+      mediumKeyHint,
+      clearMediumKey,
+      cfg.has_medium_api_key,
+      cfg.medium_api_key_hint,
+    );
+
+    smartModelInput.value = cfg.smart_model ?? '';
+    smartUrlInput.value = cfg.smart_base_url ?? '';
+    smartKeyInput.value = '';
+    paintSavedKey(
+      smartKeySaved,
+      smartKeyHint,
+      clearSmartKey,
+      cfg.has_smart_api_key,
+      cfg.smart_api_key_hint,
+    );
+
+    const hasPerTierOverrides = Boolean(
+      cfg.medium_base_url ||
+        cfg.has_medium_api_key ||
+        cfg.smart_base_url ||
+        cfg.has_smart_api_key,
+    );
+    paintPerTierFields(hasPerTierOverrides);
+
+    freeModelInput.value = cfg.free_model ?? '';
+    freeUrlInput.value = cfg.free_base_url ?? '';
+    freeKeyInput.value = '';
+    paintSavedKey(
+      freeKeySaved,
+      freeKeyHint,
+      clearFreeKey,
+      cfg.has_free_api_key,
+      cfg.free_api_key_hint,
+    );
+
+    extraBodyInput.value =
+      Object.keys(cfg.extra_body).length > 0 ? JSON.stringify(cfg.extra_body, null, 2) : '';
+    extraHeadersInput.value = '';
+    clearExtraHeaders.checked = false;
+    const hasHeaders = cfg.extra_header_names.length > 0;
+    show(extraHeadersSaved, hasHeaders);
+    extraHeadersNames.textContent = hasHeaders
+      ? `Lagrede headere: ${cfg.extra_header_names.join(', ')}`
+      : '';
+
+    timeoutInput.value = cfg.timeout_seconds !== null ? String(cfg.timeout_seconds) : '';
+    enabledInput.checked = cfg.enabled;
+    privacyAckInput.checked = cfg.privacy_acknowledged_at !== null;
+    show(deleteBtn, cfg.configured);
+    backendFormExpanded = cfg.configured || cfg.enabled;
+    syncBackendVisibility();
+    updateUrlPreview();
+  }
+
+  function buildPayload(): { ok: true; payload: UpdateKiCustomBackendPayload } | { ok: false; error: string } {
+    const extraBodyParsed = parseJsonObject(extraBodyInput.value, 'Ekstra JSON-parametere');
+    if (!extraBodyParsed.ok) return extraBodyParsed;
+
+    const extraHeadersParsed = parseExtraHeadersJson(extraHeadersInput.value);
+    if (!extraHeadersParsed.ok) return extraHeadersParsed;
+
+    const rawTimeout = timeoutInput.value.trim();
+    let timeoutSeconds: number | null = null;
+    if (rawTimeout !== '') {
+      const num = Number(rawTimeout);
+      if (!Number.isInteger(num) || num < 10 || num > 600) {
+        return { ok: false, error: 'Tidsgrense må være et heltall mellom 10 og 600 sekunder.' };
+      }
+      timeoutSeconds = num;
+    }
+
+    const usePerTier = perTierToggle.checked;
+    return {
+      ok: true,
+      payload: {
+        enabled: enabledInput.checked,
+        provider: selectedProvider(),
+        base_url: baseUrlInput.value.trim() || null,
+        api_key: apiKeyInput.value.trim() || null,
+        clear_api_key: clearApiKey.checked,
+        medium_model: mediumModelInput.value.trim() || null,
+        medium_base_url: usePerTier ? mediumUrlInput.value.trim() || null : null,
+        medium_api_key: usePerTier ? mediumKeyInput.value.trim() || null : null,
+        clear_medium_api_key: usePerTier ? clearMediumKey.checked : Boolean(currentConfig?.has_medium_api_key),
+        smart_model: smartModelInput.value.trim() || null,
+        smart_base_url: usePerTier ? smartUrlInput.value.trim() || null : null,
+        smart_api_key: usePerTier ? smartKeyInput.value.trim() || null : null,
+        clear_smart_api_key: usePerTier ? clearSmartKey.checked : Boolean(currentConfig?.has_smart_api_key),
+        free_model: freeModelInput.value.trim() || null,
+        free_base_url: freeUrlInput.value.trim() || null,
+        free_api_key: freeKeyInput.value.trim() || null,
+        clear_free_api_key: clearFreeKey.checked,
+        extra_body: extraBodyParsed.value,
+        extra_headers: extraHeadersParsed.value,
+        clear_extra_headers: clearExtraHeaders.checked,
+        timeout_seconds: timeoutSeconds,
+        privacy_acknowledged: privacyAckInput.checked,
+      },
+    };
+  }
+
+  function paintTestResults(
+    results: {
+      label: string;
+      model: string;
+      chat_url: string;
+      ok: boolean;
+      detail: string;
+      answered_model: string | null;
+    }[],
+  ): void {
+    testList.replaceChildren();
+    for (const item of results) {
+      const li = document.createElement('li');
+      li.dataset.ok = item.ok ? 'true' : 'false';
+
+      const head = document.createElement('div');
+      head.className = 'test-row-head';
+      const title = document.createElement('span');
+      title.textContent = `${item.ok ? '✓' : '✕'} ${item.label}: ${item.model}`;
+      const status = document.createElement('span');
+      status.textContent = item.detail;
+      head.append(title, status);
+
+      const meta = document.createElement('div');
+      meta.className = 'test-row-meta';
+      const answered =
+        item.answered_model && item.answered_model !== item.model
+          ? ` · svarte som ${item.answered_model}`
+          : '';
+      meta.textContent = `${item.chat_url}${answered}`;
+
+      li.append(head, meta);
+      testList.append(li);
+    }
+    show(testResultsBox, results.length > 0);
+  }
+
+  // Vis/skjul på passordfeltene for API-nøkler.
+  for (const button of form.querySelectorAll<HTMLButtonElement>('[data-toggle-secret]')) {
+    button.addEventListener('click', () => {
+      const targetId = button.dataset.toggleSecret;
+      if (!targetId) return;
+      const input = document.getElementById(targetId);
+      if (!(input instanceof HTMLInputElement)) return;
+      const showing = input.type === 'text';
+      input.type = showing ? 'password' : 'text';
+      button.textContent = showing ? 'Vis' : 'Skjul';
+    });
+  }
+
+  // Hurtigvalg mellom Løynd og egendefinert server.
+  for (const radio of form.querySelectorAll<HTMLInputElement>('input[name="provider"]')) {
+    radio.addEventListener('change', () => {
+      const provider = selectedProvider();
+      paintProviderCards(provider);
+      if (provider === 'loynd') {
+        if (baseUrlInput.value.trim() === '') baseUrlInput.value = LOYND_PRESET.base_url;
+        if (mediumModelInput.value.trim() === '') mediumModelInput.value = LOYND_PRESET.medium_model;
+        if (smartModelInput.value.trim() === '') smartModelInput.value = LOYND_PRESET.smart_model;
+      }
+      updateUrlPreview();
+    });
+  }
+
+  baseUrlInput.addEventListener('input', updateUrlPreview);
+
+  perTierToggle.addEventListener('change', () => {
+    paintPerTierFields(perTierToggle.checked);
+  });
+
+  // Hurtigoppsett med JSON: lim inn og fyll skjemaet.
+  applyQuickJsonBtn.addEventListener('click', () => {
+    setStatus(quickJsonStatus, '');
+    const parsed = parseQuickSetupJson(quickJsonInput.value);
+    if (!parsed.ok) {
+      setStatus(quickJsonStatus, parsed.error, 'error');
+      return;
+    }
+    const cfg = parsed.value;
+    if (cfg.provider !== undefined) paintProviderCards(cfg.provider);
+    if (cfg.base_url !== undefined) baseUrlInput.value = cfg.base_url;
+    if (cfg.api_key !== undefined) {
+      apiKeyInput.value = cfg.api_key;
+      clearApiKey.checked = false;
+    }
+    if (cfg.medium_model !== undefined) mediumModelInput.value = cfg.medium_model;
+    if (cfg.medium_base_url !== undefined) mediumUrlInput.value = cfg.medium_base_url;
+    if (cfg.medium_api_key !== undefined) {
+      mediumKeyInput.value = cfg.medium_api_key;
+      clearMediumKey.checked = false;
+    }
+    if (cfg.smart_model !== undefined) smartModelInput.value = cfg.smart_model;
+    if (cfg.smart_base_url !== undefined) smartUrlInput.value = cfg.smart_base_url;
+    if (cfg.smart_api_key !== undefined) {
+      smartKeyInput.value = cfg.smart_api_key;
+      clearSmartKey.checked = false;
+    }
+    if (
+      cfg.medium_base_url !== undefined ||
+      cfg.medium_api_key !== undefined ||
+      cfg.smart_base_url !== undefined ||
+      cfg.smart_api_key !== undefined
+    ) {
+      paintPerTierFields(true);
+    }
+    if (cfg.free_model !== undefined) freeModelInput.value = cfg.free_model;
+    if (cfg.free_base_url !== undefined) freeUrlInput.value = cfg.free_base_url;
+    if (cfg.free_api_key !== undefined) {
+      freeKeyInput.value = cfg.free_api_key;
+      clearFreeKey.checked = false;
+    }
+    if (cfg.extra_body !== undefined) {
+      extraBodyInput.value = JSON.stringify(cfg.extra_body, null, 2);
+    }
+    if (cfg.extra_headers !== undefined) {
+      extraHeadersInput.value = JSON.stringify(cfg.extra_headers, null, 2);
+      clearExtraHeaders.checked = false;
+    }
+    if (cfg.timeout_seconds !== undefined) {
+      timeoutInput.value = String(cfg.timeout_seconds);
+    }
+    updateUrlPreview();
+    setStatus(
+      quickJsonStatus,
+      'Feltene er fylt ut fra JSON. Se over, test tilkoblingen og trykk «Lagre oppsett».',
+      'ok',
+    );
+  });
+
+  copyQuickJsonBtn.addEventListener('click', async () => {
+    setStatus(quickJsonStatus, '');
+    const extraBodyParsed = parseJsonObject(extraBodyInput.value, 'Ekstra JSON-parametere');
+    if (!extraBodyParsed.ok) {
+      setStatus(quickJsonStatus, extraBodyParsed.error, 'error');
+      return;
+    }
+    const rawTimeout = timeoutInput.value.trim();
+    const timeoutVal =
+      rawTimeout !== '' && Number.isInteger(Number(rawTimeout)) ? Number(rawTimeout) : null;
+    const text = buildShareableJson({
+      provider: selectedProvider(),
+      base_url: baseUrlInput.value,
+      medium_model: mediumModelInput.value,
+      medium_base_url: perTierToggle.checked ? mediumUrlInput.value : '',
+      smart_model: smartModelInput.value,
+      smart_base_url: perTierToggle.checked ? smartUrlInput.value : '',
+      free_model: freeModelInput.value,
+      free_base_url: freeUrlInput.value,
+      extra_body: extraBodyParsed.value,
+      timeout_seconds: timeoutVal,
+    });
+    quickJsonInput.value = text;
+    try {
+      await navigator.clipboard.writeText(text);
+      setStatus(quickJsonStatus, 'Oppsettet er kopiert som JSON (uten hemmelige nøkler).', 'ok');
+    } catch {
+      setStatus(quickJsonStatus, 'JSON-oppsettet er lagt i tekstfeltet over – kopier det derfra.', 'ok');
+    }
+  });
+
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (activeCompany === null) return;
+    setStatus(formStatus, '');
+    const built = buildPayload();
+    if (!built.ok) {
+      setStatus(formStatus, built.error, 'error');
+      return;
+    }
+    saveBtn.disabled = true;
+    testBtn.disabled = true;
+    saveBtn.textContent = 'Lagrer …';
+    try {
+      const saved = await updateKiBackend(activeCompany.id, built.payload);
+      paintConfig(saved);
+      setStatus(
+        formStatus,
+        saved.enabled
+          ? 'Oppsettet er lagret og aktivert for selskapet.'
+          : 'Oppsettet er lagret (egen KI-backend er slått av).',
+        'ok',
+      );
+    } catch (error) {
+      setStatus(
+        formStatus,
+        error instanceof ApiError ? error.message : 'Kunne ikke lagre oppsettet nå.',
+        'error',
+      );
+    } finally {
+      saveBtn.disabled = false;
+      testBtn.disabled = false;
+      saveBtn.textContent = 'Lagre oppsett';
+    }
+  });
+
+  testBtn.addEventListener('click', async () => {
+    if (activeCompany === null) return;
+    setStatus(formStatus, '');
+    show(testResultsBox, false);
+    const built = buildPayload();
+    if (!built.ok) {
+      setStatus(formStatus, built.error, 'error');
+      return;
+    }
+    testBtn.disabled = true;
+    saveBtn.disabled = true;
+    testBtn.textContent = 'Tester tilkobling …';
+    try {
+      const outcome = await testKiBackend(activeCompany.id, built.payload);
+      paintTestResults(outcome.results);
+      setStatus(
+        formStatus,
+        outcome.ok
+          ? 'Alle konfigurerte modeller svarte som forventet.'
+          : 'Minst en modell feilet i testen. Se detaljene under.',
+        outcome.ok ? 'ok' : 'error',
+      );
+    } catch (error) {
+      setStatus(
+        formStatus,
+        error instanceof ApiError ? error.message : 'Kunne ikke teste tilkoblingen nå.',
+        'error',
+      );
+    } finally {
+      testBtn.disabled = false;
+      saveBtn.disabled = false;
+      testBtn.textContent = 'Test tilkobling';
+    }
+  });
+
+  deleteBtn.addEventListener('click', async () => {
+    if (activeCompany === null) return;
+    const confirmed = window.confirm(
+      `Vil du fjerne egen KI-backend og alle lagrede nøkler for ${activeCompany.name}? Selskapet går tilbake til innebygd Løynd.`,
+    );
+    if (!confirmed) return;
+    setStatus(formStatus, '');
+    deleteBtn.disabled = true;
+    try {
+      await deleteKiBackend(activeCompany.id);
+      const fresh = await getKiBackend(activeCompany.id);
+      paintConfig(fresh);
+      show(testResultsBox, false);
+      setStatus(
+        formStatus,
+        'Egen KI-backend er fjernet. Selskapet bruker nå innebygd Løynd igjen.',
+        'ok',
+      );
+    } catch (error) {
+      setStatus(
+        formStatus,
+        error instanceof ApiError ? error.message : 'Kunne ikke tilbakestille oppsettet nå.',
+        'error',
+      );
+    } finally {
+      deleteBtn.disabled = false;
+    }
+  });
+
+  // --- OAuth 2.1 + PKCE, Ekstern MCP og Sandkasseselskaper --------------------
+
+  const oauthMetadataUrlEl = el<HTMLElement>('#oauth-metadata-url');
+  const copyOAuthMetaBtn = el<HTMLButtonElement>('#copy-oauth-metadata');
+  const oauthStatus = el<HTMLParagraphElement>('#oauth-clients-status');
+  const oauthForm = el<HTMLFormElement>('#oauth-client-form');
+  const oauthNameInput = el<HTMLInputElement>('#oauth-client-name');
+  const oauthUrisInput = el<HTMLTextAreaElement>('#oauth-client-uris');
+  const oauthCreateBtn = el<HTMLButtonElement>('#oauth-client-create-btn');
+  const oauthEmpty = el<HTMLParagraphElement>('#oauth-clients-empty');
+  const oauthList = el<HTMLUListElement>('#oauth-clients-list');
+
+  const mcpEndpointUrlEl = el<HTMLElement>('#mcp-endpoint-url');
+  const mcpSnippetCodeEl = el<HTMLElement>('#mcp-snippet-code');
+  const mcpStatus = el<HTMLParagraphElement>('#mcp-status');
+  const copyMcpBtn = el<HTMLButtonElement>('#copy-mcp-snippet');
+
+  const sandboxStatus = el<HTMLParagraphElement>('#sandbox-status');
+  const sandboxForm = el<HTMLFormElement>('#sandbox-form');
+  const sandboxNameInput = el<HTMLInputElement>('#sandbox-name');
+  const sandboxCreateBtn = el<HTMLButtonElement>('#sandbox-create-btn');
+  const sandboxEmpty = el<HTMLParagraphElement>('#sandbox-empty');
+  const sandboxList = el<HTMLUListElement>('#sandbox-list');
+
+  let oauthMetadataFullUrl = `${API_BASE_URL}/api/v1/oauth/metadata`;
+  let mcpEndpointFullUrl = `${API_BASE_URL}/api/v1/mcp`;
+
+  function paintOAuthClients(clients: OAuthClient[]): void {
+    show(oauthEmpty, clients.length === 0);
+    oauthList.replaceChildren(
+      ...clients.map((client) => {
+        const li = document.createElement('li');
+        const main = document.createElement('div');
+        main.className = 'res-main';
+        const title = document.createElement('strong');
+        title.textContent = client.name;
+        const meta = document.createElement('span');
+        meta.className = 'res-meta';
+        meta.textContent = `client_id: ${client.client_id} · redirect_uri: ${client.redirect_uris.join(', ')} · Opprettet ${isoDate(client.created_at)}`;
+        main.append(title, meta);
+
+        const actions = document.createElement('div');
+        actions.className = 'res-actions';
+
+        const copyBtn = document.createElement('button');
+        copyBtn.type = 'button';
+        copyBtn.className = 'btn btn-ghost btn-small';
+        copyBtn.textContent = 'Kopier client_id';
+        copyBtn.addEventListener('click', async () => {
+          try {
+            await navigator.clipboard.writeText(client.client_id);
+            setStatus(oauthStatus, `Kopierte ${client.client_id}.`, 'ok');
+          } catch {
+            setStatus(oauthStatus, `Klient-ID: ${client.client_id}`, 'ok');
+          }
+        });
+
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'btn btn-ghost btn-small btn-danger';
+        delBtn.textContent = 'Tilbakekall';
+        delBtn.addEventListener('click', () => {
+          if (
+            !window.confirm(
+              `Tilbakekalle OAuth-klienten «${client.name}»? Nye godkjenninger og ventende autorisasjonskoder slutter å virke umiddelbart. Eventuelle allerede utstedte tilgangsnøkler må trekkes tilbake under Tilgang på /organisasjon/#tilgang.`,
+            )
+          ) {
+            return;
+          }
+          delBtn.disabled = true;
+          void deleteOAuthClient(client.client_id)
+            .then(() => listOAuthClients())
+            .then((fresh) => {
+              paintOAuthClients(fresh);
+              setStatus(oauthStatus, `OAuth-klienten «${client.name}» er tilbakekalt.`, 'ok');
+            })
+            .catch((error: unknown) => {
+              setStatus(
+                oauthStatus,
+                error instanceof ApiError ? error.message : 'Kunne ikke tilbakekalle klienten.',
+                'error',
+              );
+              delBtn.disabled = false;
+            });
+        });
+
+        actions.append(copyBtn, delBtn);
+        li.append(main, actions);
+        return li;
+      }),
+    );
+  }
+
+  function paintSandboxes(sandboxes: SandboxCompany[]): void {
+    show(sandboxEmpty, sandboxes.length === 0);
+    sandboxList.replaceChildren(
+      ...sandboxes.map((sb) => {
+        const li = document.createElement('li');
+        const main = document.createElement('div');
+        main.className = 'res-main';
+        const title = document.createElement('strong');
+        title.textContent = `${sb.name} (org.nr. ${orgnummer(sb.orgnr)})`;
+        const meta = document.createElement('span');
+        meta.className = 'res-meta';
+        const resetNote = sb.last_reset_at ? ` · Sist nullstilt ${isoDate(sb.last_reset_at)}` : '';
+        meta.textContent = `Selskap #${sb.company_id} · Mal: ${sb.template} · API-tilgang på · Opprettet ${isoDate(sb.created_at)}${resetNote}`;
+        main.append(title, meta);
+
+        const actions = document.createElement('div');
+        actions.className = 'res-actions';
+
+        const openBtn = document.createElement('button');
+        openBtn.type = 'button';
+        openBtn.className = 'btn btn-ghost btn-small';
+        openBtn.textContent = 'Åpne i Myntos';
+        openBtn.addEventListener('click', async () => {
+          const fresh = await loadCompanies(true);
+          const match = fresh.find((c) => c.id === sb.company_id);
+          if (match !== undefined) {
+            setActiveCompany(match);
+            window.location.href = '/';
+          }
+        });
+
+        const resetBtn = document.createElement('button');
+        resetBtn.type = 'button';
+        resetBtn.className = 'btn btn-ghost btn-small';
+        resetBtn.textContent = 'Nullstill demodata';
+        resetBtn.addEventListener('click', () => {
+          if (
+            !window.confirm(
+              `Nullstille sandkassen «${sb.name}» tilbake til standard demodata? Eventuelle endringer du har gjort i sandkassen blir slettet.`,
+            )
+          ) {
+            return;
+          }
+          resetBtn.disabled = true;
+          resetBtn.textContent = 'Nullstiller …';
+          void resetSandbox(sb.company_id)
+            .then(() => listSandboxes())
+            .then((fresh) => {
+              paintSandboxes(fresh);
+              setStatus(sandboxStatus, `Sandkassen «${sb.name}» er nullstilt til rene demodata.`, 'ok');
+            })
+            .catch((error: unknown) => {
+              setStatus(
+                sandboxStatus,
+                error instanceof ApiError ? error.message : 'Kunne ikke nullstille sandkassen.',
+                'error',
+              );
+              resetBtn.disabled = false;
+              resetBtn.textContent = 'Nullstill demodata';
+            });
+        });
+
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'btn btn-ghost btn-small btn-danger';
+        delBtn.textContent = 'Slett';
+        delBtn.addEventListener('click', () => {
+          if (
+            !window.confirm(
+              `Vil du slette sandkasseselskapet «${sb.name}» og alle demodata permanent? Dette kan ikke angres.`,
+            )
+          ) {
+            return;
+          }
+          delBtn.disabled = true;
+          void deleteSandbox(sb.company_id)
+            .then(async () => {
+              const fresh = await listSandboxes();
+              paintSandboxes(fresh);
+              setStatus(sandboxStatus, `Sandkassen «${sb.name}» er slettet.`, 'ok');
+            })
+            .catch((error: unknown) => {
+              setStatus(
+                sandboxStatus,
+                error instanceof ApiError ? error.message : 'Kunne ikke slette sandkassen.',
+                'error',
+              );
+              delBtn.disabled = false;
+            });
+        });
+
+        actions.append(openBtn, resetBtn, delBtn);
+        li.append(main, actions);
+        return li;
+      }),
+    );
+  }
+
+  copyOAuthMetaBtn.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(oauthMetadataFullUrl);
+      setStatus(oauthStatus, 'Kopierte RFC 8414 metadata-URL.', 'ok');
+    } catch {
+      setStatus(oauthStatus, `Metadata-URL: ${oauthMetadataFullUrl}`, 'ok');
+    }
+  });
+
+  copyMcpBtn.addEventListener('click', async () => {
+    const snippet = buildMcpClientConfigSnippet(mcpEndpointFullUrl);
+    try {
+      await navigator.clipboard.writeText(snippet);
+      setStatus(mcpStatus, 'MCP-konfigurasjon er kopiert til utklippstavlen.', 'ok');
+    } catch {
+      setStatus(mcpStatus, 'Kopier JSON-oppsettet fra kodefeltet under.', 'ok');
+    }
+  });
+
+  oauthForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    setStatus(oauthStatus, '');
+    const uris = parseRedirectUriLines(oauthUrisInput.value);
+    if (!oauthNameInput.value.trim() || uris.length === 0) {
+      setStatus(oauthStatus, 'Oppgi både navn og minst en gyldig redirect_uri.', 'error');
+      return;
+    }
+    oauthCreateBtn.disabled = true;
+    oauthCreateBtn.textContent = 'Registrerer …';
+    void createOAuthClient({ name: oauthNameInput.value.trim(), redirect_uris: uris })
+      .then(() => listOAuthClients())
+      .then((fresh) => {
+        oauthNameInput.value = '';
+        oauthUrisInput.value = '';
+        paintOAuthClients(fresh);
+        setStatus(oauthStatus, 'Ny OAuth 2.1-klient er registrert.', 'ok');
+      })
+      .catch((error: unknown) => {
+        setStatus(
+          oauthStatus,
+          error instanceof ApiError ? error.message : 'Kunne ikke registrere OAuth-klienten.',
+          'error',
+        );
+      })
+      .finally(() => {
+        oauthCreateBtn.disabled = false;
+        oauthCreateBtn.textContent = 'Registrer OAuth-klient';
+      });
+  });
+
+  sandboxForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    setStatus(sandboxStatus, '');
+    sandboxCreateBtn.disabled = true;
+    sandboxCreateBtn.textContent = 'Oppretter sandkasse …';
+    void createSandbox({ name: sandboxNameInput.value.trim() || null, template: 'as_demo' })
+      .then(() => listSandboxes())
+      .then((fresh) => {
+        sandboxNameInput.value = '';
+        paintSandboxes(fresh);
+        setStatus(
+          sandboxStatus,
+          'Nytt sandkasseselskap med demodata er opprettet og klart for API/MCP-testing.',
+          'ok',
+        );
+      })
+      .catch((error: unknown) => {
+        setStatus(
+          sandboxStatus,
+          error instanceof ApiError ? error.message : 'Kunne ikke opprette sandkasseselskap.',
+          'error',
+        );
+      })
+      .finally(() => {
+        sandboxCreateBtn.disabled = false;
+        sandboxCreateBtn.textContent = 'Opprett sandkasseselskap';
+      });
+  });
+
+  async function loadDeveloperPlatformCards(): Promise<void> {
+    try {
+      const [meta, clients, sandboxes] = await Promise.all([
+        getOAuthMetadata().catch(() => null),
+        listOAuthClients().catch(() => []),
+        listSandboxes().catch(() => []),
+      ]);
+      if (meta !== null) {
+        oauthMetadataFullUrl = `${meta.issuer.replace(/\/+$/, '')}/api/v1/oauth/metadata`;
+        mcpEndpointFullUrl = meta.mcp_endpoint;
+      }
+      oauthMetadataUrlEl.textContent = oauthMetadataFullUrl;
+      mcpEndpointUrlEl.textContent = mcpEndpointFullUrl;
+      mcpSnippetCodeEl.textContent = buildMcpClientConfigSnippet(mcpEndpointFullUrl);
+      paintOAuthClients(clients);
+      paintSandboxes(sandboxes);
+    } catch {
+      mcpSnippetCodeEl.textContent = buildMcpClientConfigSnippet(mcpEndpointFullUrl);
+    }
+  }
+
+  async function init(): Promise<void> {
+    try {
+      await loadSession();
+      const companies = await loadCompanies();
+      const company = currentCompany(companies);
+      if (company === undefined) {
+        window.location.replace('/nytt-selskap/');
+        return;
+      }
+      activeCompany = company;
+      for (const slot of document.querySelectorAll<HTMLElement>('[data-session-company]')) {
+        slot.textContent = company.name;
+      }
+
+      const mayManage = canInCompany(company, 'organization:manage');
+      canManageBackend = mayManage;
+      show(noAccess, !mayManage);
+      show(kiOffBox, mayManage && !company.ki_enabled);
+      syncBackendVisibility();
+
+      if (mayManage) {
+        const cfg = await getKiBackend(company.id);
+        paintConfig(cfg);
+      }
+
+      await loadDeveloperPlatformCards();
+
+      show(loading, false);
+      show(content, true);
+    } catch (error) {
+      if (error instanceof ApiError && error.isUnauthenticated) {
+        redirectToLogin();
+        return;
+      }
+      show(loading, false);
+      setStatus(
+        pageStatus,
+        error instanceof ApiError ? error.message : 'Kunne ikke laste utviklerinnstillingene.',
+        'error',
+      );
+    }
+  }
+
+  void init();
+</script>

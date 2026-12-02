@@ -44,46 +44,99 @@ from myntos.api.deps import (
     get_mailer,
     get_working_files,
 )
+from myntos.api.v1 import autopost as autopost_api
+from myntos.api.v1 import client_errors as client_errors_api
+from myntos.api.v1 import ki as ki_api
+from myntos.api.v1 import passkeys as passkeys_api
 from myntos.api.v1.saft_innlesing import get_import_sessions
 from myntos.auth import agent_keys
+from myntos.auth import oauth_models as oauth_models
+from myntos.auth import passkey_models as passkey_models
+from myntos.auth.idporten import client as idporten_client
+from myntos.auth.maskinporten import client as maskinporten_client
+from myntos.auth.oidc import providers as oidc_providers
 from myntos.core.config import Settings, get_settings
 from myntos.core.mail import Delivery, Mail
 from myntos.db.base import Base
 from myntos.db.session import get_session
 from myntos.domain.altinn import models as altinn_models  # noqa: F401  (registers tables)
 from myntos.domain.analyse import models as analyse_models  # noqa: F401  (registers tables)
+from myntos.domain.anlegg import models as anlegg_models  # noqa: F401  (registers tables)
+from myntos.domain.arsoppgjor import (
+    landbruk_models as arsoppgjor_landbruk_models,  # noqa: F401  (registers tables)
+)
 from myntos.domain.arsoppgjor import models as arsoppgjor_models  # noqa: F401  (registers tables)
+from myntos.domain.attestering import models as attestering_models  # noqa: F401  (registers tables)
+from myntos.domain.avtaler import models as avtaler_models  # noqa: F401  (registers tables)
 from myntos.domain.bank import models as bank_models  # noqa: F401  (registers tables)
+from myntos.domain.bank import (
+    payment_models as bank_payment_models,  # noqa: F401  (registers tables)
+)
 from myntos.domain.bilag import models as bilag_models  # noqa: F401  (registers tables)
 from myntos.domain.bilag import reading_cache, readings
 from myntos.domain.budsjett import models as budsjett_models  # noqa: F401  (registers tables)
+from myntos.domain.byraa import models as byraa_models  # noqa: F401  (registers tables)
+from myntos.domain.crm import models as crm_models  # noqa: F401  (registers tables)
 from myntos.domain.data_sharing import (
     models as data_sharing_models,  # noqa: F401  (registers tables)
 )
+from myntos.domain.faktura import logo as faktura_logo
 from myntos.domain.faktura import models as faktura_models  # noqa: F401  (registers tables)
+from myntos.domain.faktura import (
+    portal_models as faktura_portal_models,  # noqa: F401  (registers tables)
+)
 from myntos.domain.feedback import models as feedback_models  # noqa: F401  (registers tables)
+from myntos.domain.feedback import service as feedback_service
+from myntos.domain.firmakort import models as firmakort_models  # noqa: F401  (registers tables)
+from myntos.domain.forening import models as forening_models  # noqa: F401  (registers tables)
+from myntos.domain.fravaer import models as fravaer_models  # noqa: F401  (registers tables)
 from myntos.domain.frister import models as frister_models  # noqa: F401  (registers tables)
+from myntos.domain.hr import models as hr_models  # noqa: F401  (registers tables)
 from myntos.domain.identity import models as identity_models  # noqa: F401  (registers tables)
+from myntos.domain.ki import chat_actions as ki_chat_action_models  # noqa: F401  (registers tables)
 from myntos.domain.ki import models as ki_models  # noqa: F401  (registers tables)
+from myntos.domain.ki_questions import (
+    models as ki_question_models,  # noqa: F401  (registers tables)
+)
+from myntos.domain.klima import models as klima_models  # noqa: F401  (registers tables)
+from myntos.domain.konsern import models as konsern_models  # noqa: F401  (registers tables)
+from myntos.domain.laan import models as laan_models  # noqa: F401  (registers tables)
+from myntos.domain.lager import models as lager_models  # noqa: F401  (registers tables)
 from myntos.domain.ledger import models as ledger_models  # noqa: F401  (registers tables)
 from myntos.domain.leverandor import models as leverandor_models  # noqa: F401  (registers tables)
 from myntos.domain.lonn import models as lonn_models  # noqa: F401  (registers tables)
+from myntos.domain.mottak import (
+    autopost_models as autopost_models,
+)
 from myntos.domain.mottak import models as mottak_models  # noqa: F401  (registers tables)
 from myntos.domain.mva import models as mva_models  # noqa: F401  (registers tables)
+from myntos.domain.parter import warnings as parter_warnings
 from myntos.domain.peppol import models as peppol_models  # noqa: F401  (registers tables)
 from myntos.domain.periodisering import (
     models as periodisering_models,  # noqa: F401  (registers tables)
 )
+from myntos.domain.produkter import models as produkter_models  # noqa: F401  (registers tables)
+from myntos.domain.reise import models as reise_models  # noqa: F401  (registers tables)
 from myntos.domain.server_errors import (
     models as server_error_models,  # noqa: F401  (registers tables)
 )
 from myntos.domain.server_errors.recorder import RECORDER
+from myntos.domain.skatt_ekstra import (
+    models as skatt_ekstra_models,  # noqa: F401  (registers tables)
+)
+from myntos.domain.tilbud import models as tilbud_models  # noqa: F401  (registers tables)
 from myntos.domain.timer import models as timer_models  # noqa: F401  (registers tables)
+from myntos.domain.vaktplan import models as vaktplan_models  # noqa: F401  (registers tables)
+from myntos.domain.verdipapirer import (
+    models as verdipapirer_models,  # noqa: F401  (registers tables)
+)
 from myntos.domain.webhooks import models as webhooks_models  # noqa: F401  (registers tables)
-from myntos.integrations import brreg, loynd, norgesbank, peppol_smp
+from myntos.integrations import ademico, brreg, loynd, norgesbank, peppol_smp, peppol_sync
+from myntos.integrations.altinn import tokens as altinn_tokens
 from myntos.main import create_app
 from myntos.saft import models as saft_models  # noqa: F401  (registers tables)
 from myntos.skattemelding import models as skattemelding_models  # noqa: F401  (registers tables)
+from myntos.storage import get_storage, get_working_store
 from myntos.storage.local import LocalDocumentStorage
 from myntos.storage.working import LocalWorkingStore
 
@@ -121,6 +174,8 @@ def test_settings() -> Iterator[None]:
     # reaches the network is a suite that fails for reasons unrelated to the
     # code. The tests that want a model stub it themselves.
     patcher.setenv("LOYND_KEY", "")
+    patcher.setenv("VERTEX_AI_API_KEY", "")
+    patcher.setenv("VERTEX_AI_PROJECT_ID", "")
     # And no federated provider, for the same reason. Several tests assert on
     # what an *unconfigured* deployment offers, so a developer with real client
     # credentials in their .env would see them fail while CI — which has none —
@@ -158,15 +213,20 @@ def test_settings() -> Iterator[None]:
         "SKATTEETATEN_KRAV_API_BASE_URL",
         "SKATTEETATEN_SKATTEKORT_API_BASE_URL",
         "SKATTEETATEN_AMELDING_API_BASE_URL",
+        "ADEMICO_CLIENT_ID",
+        "ADEMICO_CLIENT_SECRET",
         "ADEMICO_USER",
         "ADEMICO_PASSWORD",
         "ADEMICO_TOKEN",
+        "ADEMICO_API_BASE_URL",
         "ADEMICO_WEBHOOK_SECRET",
         "INBOUND_EMAIL_WEBHOOK_SECRET",
         "SERVER_ERROR_NOTIFY_TO",
         "DEVELOPER_MAIL",
     ):
         patcher.setenv(name, "")
+    for name in ("ADEMICO_OAUTH2_TOKEN_URL", "ADEMICO_OAUTH2_SCOPE"):
+        patcher.delenv(name, raising=False)
     # Never start the background Ademico or KI billing sweeps inside unrelated tests.
     patcher.setenv("PEPPOL_SWEEP_INTERVAL_SECONDS", "0")
     patcher.setenv("KI_BILLING_COMPANY_ID", "")
@@ -211,6 +271,14 @@ def a_cold_loynd_pricing_cache() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
+def a_cold_ademico_token_cache() -> Iterator[None]:
+    """Every test starts with no cached Ademico OAuth2 access token."""
+    ademico.reset_token_cache()
+    yield
+    ademico.reset_token_cache()
+
+
+@pytest.fixture(autouse=True)
 def an_empty_error_recorder() -> Iterator[None]:
     """Every test starts with nothing counted for the error log.
 
@@ -239,8 +307,40 @@ def fresh_key_counters() -> Iterator[None]:
     unrelated test's key was stopped for probing.
     """
     agent_keys.forget_counts()
+    feedback_service.forget_rate_limits()
+    client_errors_api.reset_rate_limit()
+    passkeys_api.reset_passkey_login_rate_limits()
+    autopost_api._preview_calls.clear()
+    ki_api._paid_stream_semaphores.clear()
+    faktura_logo._CHILD_SEMAPHORES.clear()
+    loynd._models_cache = None
+    parter_warnings.clear_cache()
+    norgesbank._CACHE.clear()
+    altinn_tokens.reset_machine_tokens()
+    peppol_sync.reset_sync_throttle()
+    oidc_providers.reset_clients()
+    idporten_client.reset_client()
+    maskinporten_client.reset_provider()
+    get_storage.cache_clear()
+    get_working_store.cache_clear()
     yield
     agent_keys.forget_counts()
+    feedback_service.forget_rate_limits()
+    client_errors_api.reset_rate_limit()
+    passkeys_api.reset_passkey_login_rate_limits()
+    autopost_api._preview_calls.clear()
+    ki_api._paid_stream_semaphores.clear()
+    faktura_logo._CHILD_SEMAPHORES.clear()
+    loynd._models_cache = None
+    parter_warnings.clear_cache()
+    norgesbank._CACHE.clear()
+    altinn_tokens.reset_machine_tokens()
+    peppol_sync.reset_sync_throttle()
+    oidc_providers.reset_clients()
+    idporten_client.reset_client()
+    maskinporten_client.reset_provider()
+    get_storage.cache_clear()
+    get_working_store.cache_clear()
 
 
 @pytest.fixture(autouse=True)
@@ -446,6 +546,20 @@ def invite_to_company(
     return url.split("token=")[1]
 
 
+def verify_latest_email(client: TestClient, *, email: str | None = None) -> None:
+    """Confirm the latest pending verification email from the test outbox (SEC-08/SEC-24)."""
+    outbox = client.app.dependency_overrides[get_mailer]()  # type: ignore[attr-defined]
+    marker = "/bekreft-epost/#token="
+    for mail in reversed(outbox.sent):
+        if email is not None and mail.to.lower() != email.lower():
+            continue
+        if marker in mail.text:
+            token = mail.text.split(marker, maxsplit=1)[1].split()[0]
+            resp = write(client, "POST", "/api/v1/auth/email/verify", json={"token": token})
+            assert resp.status_code == 204, resp.text
+            return
+
+
 def join_company(
     client: TestClient,
     company_id: int,
@@ -468,6 +582,7 @@ def join_company(
     token = invite_to_company(client, company_id, email=email, role=role)
     write(client, "POST", "/api/v1/auth/logout")
     session = register(client, email, full_name=full_name)
+    verify_latest_email(client, email=email)
     accepted = write(client, "POST", "/api/v1/auth/invitations/accept", json={"token": token})
     assert accepted.status_code == 200, accepted.text
     body: dict[str, Any] = accepted.json()
@@ -1371,4 +1486,48 @@ def insert_skattemelding_validation_job(
     assert portal is not None, (
         "insert_skattemelding_validation_job needs the client inside its with-block"
     )
+    return portal.call(insert)
+
+
+def insert_webhook_delivery(
+    client: TestClient,
+    company_id: int,
+    endpoint_id: int,
+    *,
+    event_type: str = "faktura.utstedt",
+    status: str = "failed",
+) -> int:
+    """A webhook delivery row written directly into the app's DB (offline-safe)."""
+    from myntos.domain.webhooks.models import WebhookDelivery
+
+    override = client.app.dependency_overrides[get_session]  # type: ignore[attr-defined]
+
+    async def insert() -> int:
+        sessions = override()
+        session = await sessions.__anext__()
+        event_id = str(uuid.uuid4())
+        row = WebhookDelivery(
+            company_id=company_id,
+            endpoint_id=endpoint_id,
+            event_type=event_type,
+            event_id=event_id,
+            payload_json=(
+                f'{{"company_id":{company_id},"event_id":"{event_id}",'
+                f'"event_type":"{event_type}","occurred_at":"2026-03-14T12:00:00+00:00",'
+                '"resource_id":"1","resource_type":"invoice"}'
+            ),
+            status=status,
+            attempts=1 if status != "queued" else 0,
+            http_status=502 if status == "failed" else None,
+            error_code="http_502" if status == "failed" else None,
+        )
+        session.add(row)
+        await session.flush()
+        row_id = int(row.id)
+        with contextlib.suppress(StopAsyncIteration):
+            await sessions.__anext__()
+        return row_id
+
+    portal = client.portal
+    assert portal is not None, "insert_webhook_delivery needs the client inside its with-block"
     return portal.call(insert)

@@ -1,0 +1,141 @@
+import { describe, expect, it } from 'vitest';
+import type { EngagementLetter } from './api_byraa_dev';
+import {
+  AML_STATUS_META,
+  base64UrlToBuffer,
+  bufferToBase64Url,
+  buildMcpClientConfigSnippet,
+  buildOAuthCallbackUrl,
+  checklistProgressPercent,
+  describePasskeyAlgorithm,
+  isValidOAuthRedirectUri,
+  normalizeNokInput,
+  parseOAuthQueryParams,
+  parseRedirectUriLines,
+  summarizeEngagementScopes,
+} from './byraa';
+
+describe('byraa helpers', () => {
+  it('computes checklist completion percentage safely', () => {
+    expect(checklistProgressPercent({ completed_count: 0, total_count: 0 })).toBe(0);
+    expect(checklistProgressPercent({ completed_count: 3, total_count: 6 })).toBe(50);
+    expect(checklistProgressPercent({ completed_count: 6, total_count: 6 })).toBe(100);
+  });
+
+  it('normalizes Norwegian NOK inputs and rejects malformed numbers', () => {
+    expect(normalizeNokInput('')).toEqual({ ok: true, value: null });
+    expect(normalizeNokInput('4 500,5')).toEqual({ ok: true, value: '4500.50' });
+    expect(normalizeNokInput('1250')).toEqual({ ok: true, value: '1250.00' });
+    expect(normalizeNokInput('-100').ok).toBe(false);
+    expect(normalizeNokInput('12.345').ok).toBe(false);
+  });
+
+  it('summarizes engagement letter scopes and AML statuses', () => {
+    const letter: EngagementLetter = {
+      id: 1,
+      company_id: 2,
+      firm_name: 'Byrå AS',
+      firm_orgnr: '999000010',
+      accountant_name: 'Per',
+      client_signer_name: 'Kari',
+      scope_bookkeeping: true,
+      scope_vat: true,
+      scope_payroll: false,
+      scope_year_end: true,
+      scope_advisory: false,
+      monthly_fee_nok: '4500.00',
+      hourly_rate_nok: null,
+      effective_from: '2026-01-01',
+      status: 'signert',
+      signed_at: '2026-01-01T10:00:00Z',
+      notes: '',
+      created_by_user_id: 1,
+      created_at: '2026-01-01T09:00:00Z',
+    };
+    expect(summarizeEngagementScopes(letter)).toEqual(['Bokføring', 'Mva', 'Årsoppgjør']);
+    expect(AML_STATUS_META.godkjent.tone).toBe('ok');
+    expect(AML_STATUS_META.utlopt.tone).toBe('danger');
+  });
+});
+
+describe('WebAuthn base64url and algorithm helpers', () => {
+  it('roundtrips bytes through base64url without padding', () => {
+    const original = new Uint8Array([0, 255, 254, 128, 65, 66, 67]);
+    const encoded = bufferToBase64Url(original);
+    expect(encoded).not.toContain('=');
+    expect(encoded).not.toContain('+');
+    expect(encoded).not.toContain('/');
+    const decoded = new Uint8Array(base64UrlToBuffer(encoded));
+    expect(Array.from(decoded)).toEqual(Array.from(original));
+  });
+
+  it('formats COSE algorithm labels', () => {
+    expect(describePasskeyAlgorithm(-7)).toBe('ES256 (P-256)');
+    expect(describePasskeyAlgorithm(-257)).toBe('RS256 (RSA)');
+    expect(describePasskeyAlgorithm(-8)).toBe('COSE -8');
+  });
+});
+
+describe('OAuth 2.1 + PKCE and MCP helpers', () => {
+  it('validates PKCE S256 query parameters and rejects plain', () => {
+    const challenge = 'a'.repeat(43);
+    const bad = parseOAuthQueryParams(
+      `?client_id=myntos_oc_1&redirect_uri=http://localhost:8080/cb&code_challenge=${challenge}&code_challenge_method=plain`,
+    );
+    expect(bad.ok).toBe(false);
+
+    const good = parseOAuthQueryParams(
+      `?client_id=myntos_oc_1&redirect_uri=http://localhost:8080/cb&code_challenge=${challenge}&code_challenge_method=S256&scope=write&state=st42`,
+    );
+    expect(good.ok).toBe(true);
+    if (good.ok) {
+      expect(good.value.requestedScopes).toEqual(['read', 'write']);
+      expect(good.value.state).toBe('st42');
+    }
+  });
+
+  it('builds safe OAuth callback URLs and parses redirect URI lists', () => {
+    expect(
+      buildOAuthCallbackUrl('http://localhost:8765/callback', { code: 'abc', state: 's1' }),
+    ).toBe('http://localhost:8765/callback?code=abc&state=s1');
+
+    expect(
+      parseRedirectUriLines('https://app.example/cb\nhttp://localhost:8765/cb, https://app.example/cb'),
+    ).toEqual(['https://app.example/cb', 'http://localhost:8765/cb']);
+
+    const snippet = buildMcpClientConfigSnippet('https://api.myntos.no/api/v1/mcp');
+    expect(JSON.parse(snippet).mcpServers.myntos.url).toBe('https://api.myntos.no/api/v1/mcp');
+  });
+
+  it('blocks javascript:, non-loopback http:, credentials, fragments, and backslashes in redirect_uri', () => {
+    const challenge = 'a'.repeat(43);
+    const badUris = [
+      'javascript:alert(1)',
+      'JAVASCRIPT:alert(document.domain)',
+      'data:text/html,<script>alert(1)</script>',
+      'http://evil.example/cb',
+      'https://user:pass@app.example/cb',
+      'https://app.example/cb#fragment',
+      'https://app.example\\evil/cb',
+      'https://app.example/cb\r\nX-Injected: 1',
+    ];
+    for (const uri of badUris) {
+      expect(isValidOAuthRedirectUri(uri)).toBe(false);
+      const parsed = parseOAuthQueryParams(
+        `?client_id=myntos_oc_1&redirect_uri=${encodeURIComponent(uri)}&code_challenge=${challenge}&code_challenge_method=S256`,
+      );
+      expect(parsed.ok).toBe(false);
+      expect(() => buildOAuthCallbackUrl(uri, { error: 'access_denied' })).toThrow();
+    }
+
+    const goodUris = [
+      'https://app.example/callback',
+      'http://localhost:8765/callback',
+      'http://127.0.0.1:4321/cb',
+      'http://[::1]:3000/cb',
+    ];
+    for (const uri of goodUris) {
+      expect(isValidOAuthRedirectUri(uri)).toBe(true);
+    }
+  });
+});

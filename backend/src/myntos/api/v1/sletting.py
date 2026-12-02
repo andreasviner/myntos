@@ -133,6 +133,9 @@ async def reopen_company(company_id: int, user: CurrentUser, db: DbSession) -> C
     be confirmed for an orgnr.
     """
     company, membership = await closure.get_closed(db, company_id=company_id, user_id=user.id)
+    from myntos.auth import passkeys as passkey_auth
+
+    await passkey_auth.assert_company_2fa_satisfied(db, company, user)
     await closure.reopen_company(db, company)
     return _company_response(company, membership)
 

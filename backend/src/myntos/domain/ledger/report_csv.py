@@ -32,7 +32,7 @@ from myntos.domain.ledger.statutory import (
 )
 
 _ORE = Decimal("0.01")
-_FORMULA_PREFIXES = ("=", "+", "@", "\t", "\r")
+_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 
 _ACCOUNT_TYPE_LABELS: dict[AccountType, str] = {
     AccountType.EIENDEL: "Eiendel",
@@ -68,7 +68,10 @@ def _safe_text(value: str | None) -> str:
     if not value:
         return ""
     cleaned = value.replace("\r\n", " ").replace("\n", " ").replace("\r", " ")
-    if cleaned and cleaned[0] in _FORMULA_PREFIXES:
+    stripped = cleaned.lstrip(" \t\r\n")
+    if (cleaned and cleaned[0] in _FORMULA_PREFIXES) or (
+        stripped and stripped[0] in _FORMULA_PREFIXES
+    ):
         return "'" + cleaned
     return cleaned
 

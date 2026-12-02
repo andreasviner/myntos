@@ -96,7 +96,13 @@ async def ledger_payroll_totals(
                 Transaction.period <= month_to,
                 Transaction.posted_at.is_not(None),
                 Account.account_number.in_(
-                    (SALARY_EXPENSE_ACCOUNT, WITHHOLDING_TAX_ACCOUNT, AGA_PAYABLE_ACCOUNT)
+                    (
+                        SALARY_EXPENSE_ACCOUNT,
+                        "5300",
+                        "5330",
+                        WITHHOLDING_TAX_ACCOUNT,
+                        AGA_PAYABLE_ACCOUNT,
+                    )
                 ),
             )
             .group_by(Account.account_number)
@@ -106,7 +112,9 @@ async def ledger_payroll_totals(
     by_acc: dict[str, tuple[Decimal, Decimal]] = {
         str(acc): (Decimal(str(dr)), Decimal(str(cr))) for acc, dr, cr in rows
     }
-    dr_5000, cr_5000 = by_acc.get(SALARY_EXPENSE_ACCOUNT, (ZERO, ZERO))
+    gross_accounts = (SALARY_EXPENSE_ACCOUNT, "5300", "5330")
+    dr_5000 = sum((by_acc.get(acc, (ZERO, ZERO))[0] for acc in gross_accounts), ZERO)
+    cr_5000 = sum((by_acc.get(acc, (ZERO, ZERO))[1] for acc in gross_accounts), ZERO)
     dr_2600, cr_2600 = by_acc.get(WITHHOLDING_TAX_ACCOUNT, (ZERO, ZERO))
     dr_2770, cr_2770 = by_acc.get(AGA_PAYABLE_ACCOUNT, (ZERO, ZERO))
 

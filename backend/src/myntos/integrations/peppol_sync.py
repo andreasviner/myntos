@@ -18,14 +18,14 @@ company's supplier invoice in another company's inbox; read back, a forged
 push can at most make Myntos fetch a document Ademico already holds for this
 deployment and file it where Ademico says it belongs.
 
-**The sweep is not optional.** Ademico documents neither the body it pushes,
-nor whether it retries a push that failed, nor whether a pushed event also
-stays in the pull queue, and every restart (``update.sh``) is a window in
+**The sweep is not optional.** Ademico V2 retries a non-2xx webhook delivery
+every 30 minutes for up to 6 hours and keeps unacknowledged notifications in
+the pull queue for 60 days, and every restart (``update.sh``) is a window in
 which a push meets a closed port. So every ``PEPPOL_SWEEP_INTERVAL_SECONDS``,
 and on ``POST …/peppol/synkroniser``, :func:`sync_once`
 
-1. drains the pull queue as the poller did, which finds everything if Ademico
-   keeps a copy there and nothing if it does not, and
+1. drains the pull queue as the poller did, catching any notification whose
+   webhook delivery failed or exhausted retries, and
 2. checks Ademico's document list itself, whatever the queue holds: every
    invoice or credit note received in the last week that Myntos has not
    stored, and every outgoing send still pending.
@@ -34,10 +34,11 @@ A background sweep that finds anything at all is a webhook that did not
 deliver, so once a webhook secret is set it says so at ERROR, where the
 operator sees it (docs/operator.md).
 
-Crash safety is the poller's: every database change is committed before the
-notification is consumed (``DELETE …/notifications/{id}``), and a received
-document is stored at most once per transmissionId, so the push, the queue and
-the sweep may all see the same document.
+Crash safety is the poller's: every database change is committed before a
+polled notification is consumed (``DELETE …/notifications/{id}``) or before a
+webhook answers HTTP 200 (which Ademico treats as acknowledgement of a pushed
+event), and a received document is stored at most once per transmissionId, so
+the push, the queue and the sweep may all see the same document.
 """
 
 from __future__ import annotations
@@ -57,9 +58,11 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from myntos.core.clock import utc_now
 from myntos.core.config import get_settings
+from myntos.domain.ki import service as ki_service
 from myntos.domain.peppol import service as peppol_service
 from myntos.domain.peppol.models import TransmissionStatus
 from myntos.domain.peppol.ubl_reader import InvalidEhfXmlError
+from myntos.domain.webhooks import service as webhook_service
 from myntos.integrations import ademico
 
 logger = logging.getLogger(__name__)
@@ -68,6 +71,14 @@ _PAGE_SIZE = 100
 _MAX_QUEUE_PAGES = 5
 _MAX_RECEIVED_PAGES = 10
 _INCOMING_DOC_TYPES = frozenset({"INVOICE", "CREDIT_NOTE"})
+# V2 ``notificationType`` discriminator values Myntos acts on. Both invoices
+# and orders share ``eventType: DOCUMENT_RECEIVED`` (and ``DOCUMENT_SENT``), so
+# V2 requires checking ``notificationType`` when present; ``None`` stays
+# accepted while V1 webhooks can still arrive during migration.
+_INCOMING_NOTIFICATION_TYPES = frozenset({"INVOICE_RECEIVING"})
+_SENDING_NOTIFICATION_TYPES = frozenset(
+    {"INVOICE_SENDING", "INVOICE_RESPONSE_RECEIVING", "MLR_RECEIVING"}
+)
 _SENDING_EVENTS = frozenset(
     {"DOCUMENT_SENT", "DOCUMENT_SEND_FAILED", "INVOICE_RESPONSE_RECEIVED", "MLR_RECEIVED"}
 )
@@ -185,8 +196,23 @@ class _Incoming:
         )
 
 
+_PENDING_WEBHOOK_TASKS: set[asyncio.Task[None]] = set()
+
+
+def _schedule_webhook_delivery(
+    sessions: async_sessionmaker[AsyncSession], delivery_ids: list[int]
+) -> None:
+    """Dispatch customer webhook deliveries in the background without holding Ademico's HTTP 200."""
+    task = asyncio.create_task(webhook_service.deliver_queued_by_ids(sessions, delivery_ids))
+    _PENDING_WEBHOOK_TASKS.add(task)
+    task.add_done_callback(_PENDING_WEBHOOK_TASKS.discard)
+
+
 async def _store_received(
-    sessions: async_sessionmaker[AsyncSession], incoming: _Incoming
+    sessions: async_sessionmaker[AsyncSession],
+    incoming: _Incoming,
+    *,
+    defer_webhooks: bool = False,
 ) -> tuple[_Received, int | None]:
     """Store one received invoice or credit note; return what happened and for whom."""
     if incoming.document_type not in _INCOMING_DOC_TYPES:
@@ -218,8 +244,9 @@ async def _store_received(
         company = await peppol_service.find_receiving_company(db, orgnr=orgnr)
         if company is None or company.id != company_id:
             return _Received.NO_INBOX, None
+        delivery_ids: list[int] = []
         try:
-            _, created = await peppol_service.store_incoming(
+            doc, created = await peppol_service.store_incoming(
                 db,
                 company=company,
                 transmission_id=incoming.transmission_id,
@@ -228,15 +255,31 @@ async def _store_received(
                 received_at=incoming.received_at or utc_now(),
                 fallback_sender=incoming.sender or "",
             )
+            if created:
+                await ki_service.record_peppol_ehf_usage(db, company_id=company.id)
+                deliveries = await webhook_service.dispatch_event(
+                    db,
+                    company_id=company.id,
+                    event_type="innkommende.mottatt",
+                    resource_type="incoming_document",
+                    resource_id=doc.id,
+                    deliver_now=False,
+                )
+                delivery_ids = [item.id for item in deliveries]
             await db.commit()
         except InvalidEhfXmlError:
-            logger.error("Received Peppol document failed XML parsing")
+            logger.exception("Received Peppol document failed XML parsing")
             return _Received.UNREADABLE, None
         except IntegrityError:
             # A push and the sweep stored the same document at the same moment.
             # The unique constraint kept one copy, which is the one we wanted.
             await db.rollback()
             return _Received.ALREADY, company_id
+    if created and delivery_ids:
+        if defer_webhooks:
+            _schedule_webhook_delivery(sessions, delivery_ids)
+        else:
+            await webhook_service.deliver_queued_by_ids(sessions, delivery_ids)
     return (_Received.STORED if created else _Received.ALREADY), company_id
 
 
@@ -276,6 +319,20 @@ async def _is_our_send(sessions: async_sessionmaker[AsyncSession], transmission_
 # --- The webhook ---------------------------------------------------------------------
 
 
+def _is_incoming_invoice_event(notification: ademico.Notification) -> bool:
+    return notification.event_type == "DOCUMENT_RECEIVED" and (
+        notification.notification_type is None
+        or notification.notification_type in _INCOMING_NOTIFICATION_TYPES
+    )
+
+
+def _is_sending_invoice_event(notification: ademico.Notification) -> bool:
+    return notification.event_type in _SENDING_EVENTS and (
+        notification.notification_type is None
+        or notification.notification_type in _SENDING_NOTIFICATION_TYPES
+    )
+
+
 async def _handle_pushed(
     sessions: async_sessionmaker[AsyncSession], hint: ademico.Notification
 ) -> _Outcome:
@@ -283,17 +340,19 @@ async def _handle_pushed(
     if not hint.transmission_id:
         return _Outcome.DONE
 
-    if hint.event_type == "DOCUMENT_RECEIVED":
+    if _is_incoming_invoice_event(hint):
         record = await ademico.find_document(hint.transmission_id, direction="RECEIVING")
         if record is None:
             # Pushed before Ademico's own list shows it, or no document of this
             # deployment at all. Either way nothing is stored; a second push or
             # the sweep settles which.
             return _Outcome.RETRY
-        received, _ = await _store_received(sessions, _Incoming.from_record(record))
+        received, _ = await _store_received(
+            sessions, _Incoming.from_record(record), defer_webhooks=True
+        )
         return _OUTCOME_OF_RECEIVED[received]
 
-    if hint.event_type in _SENDING_EVENTS:
+    if _is_sending_invoice_event(hint):
         # Our own table first: a push about a send Myntos never made costs no
         # call to Ademico, whoever sent it.
         if not await _is_our_send(sessions, hint.transmission_id):
@@ -313,45 +372,41 @@ async def _handle_pushed(
         return _Outcome.DONE
 
     # Events Myntos does not act on (orders, receive failures, other countries'
-    # reporting). Consumed so they never pile up in the queue.
-    logger.info("Ignoring pushed Ademico event=%s", hint.event_type)
+    # reporting). Returning 200 acknowledges them so they never pile up.
+    logger.info(
+        "Ignoring pushed Ademico event=%s type=%s",
+        hint.event_type,
+        hint.notification_type or "v1",
+    )
     return _Outcome.DONE
-
-
-async def _consume_quietly(notification_id: int) -> None:
-    """Take a handled event off the pull queue, if Ademico keeps one there.
-
-    Whether a pushed event also sits in the queue is not documented. A 404 is
-    the answer that it does not; any other failure leaves it for the sweep,
-    which will find it already stored and consume it then.
-    """
-    try:
-        await ademico.consume_notification(notification_id)
-    except ademico.AdemicoNotFoundError:
-        pass
-    except ademico.AdemicoError:
-        logger.info("Could not consume a pushed Ademico notification; the sweep will")
 
 
 async def handle_push(
     sessions: async_sessionmaker[AsyncSession], notifications: list[ademico.Notification]
 ) -> PushResult:
-    """Handle the notifications in one webhook body."""
+    """Handle the notifications in one webhook body.
+
+    Ademico V2 treats an HTTP 2xx webhook response as acknowledgement of the
+    pushed notification and instructs receivers not to call
+    ``DELETE …/notifications/{id}`` for webhook deliveries. If any event still
+    sits in the pull queue afterwards, the sweep deduplicates it cleanly.
+    """
     handled = 0
     retry = False
     for hint in notifications:
         try:
             outcome = await _handle_pushed(sessions, hint)
-        except ademico.AdemicoError:
-            logger.exception("Ademico could not confirm a pushed event=%s", hint.event_type)
+        except ademico.AdemicoError as error:
+            if error.logged:
+                logger.warning("Ademico could not confirm a pushed event=%s", hint.event_type)
+            else:
+                logger.exception("Ademico could not confirm a pushed event=%s", hint.event_type)
             retry = True
             continue
         if outcome is _Outcome.RETRY:
             retry = True
             continue
         handled += 1
-        if outcome is _Outcome.DONE and hint.notification_id is not None:
-            await _consume_quietly(hint.notification_id)
     return PushResult(handled=handled, retry=retry)
 
 
@@ -370,7 +425,7 @@ async def _handle_queued(
     sessions: async_sessionmaker[AsyncSession], item: ademico.Notification, tally: _Tally
 ) -> bool:
     """Act on one queued notification; whether to consume it."""
-    if item.event_type == "DOCUMENT_RECEIVED":
+    if _is_incoming_invoice_event(item):
         if not item.transmission_id:
             return True
         received, company_id = await _store_received(
@@ -379,7 +434,7 @@ async def _handle_queued(
         if received is _Received.STORED and company_id is not None:
             tally.received[company_id] += 1
         return _OUTCOME_OF_RECEIVED[received] is _Outcome.DONE
-    if item.event_type in _SENDING_EVENTS:
+    if _is_sending_invoice_event(item):
         delivery = ademico.delivery_from_notification(item)
         if delivery is not None and item.transmission_id:
             company_id = await _apply_delivery(sessions, item.transmission_id, delivery)
@@ -388,7 +443,11 @@ async def _handle_queued(
         return True
     # Unrelated or receive-failure events: logged without data and consumed so
     # they never block the queue.
-    logger.info("Consuming unhandled Ademico notification event=%s", item.event_type)
+    logger.info(
+        "Consuming unhandled Ademico notification event=%s type=%s",
+        item.event_type,
+        item.notification_type or "v1",
+    )
     return True
 
 
@@ -412,10 +471,15 @@ async def _drain_queue(sessions: async_sessionmaker[AsyncSession], tally: _Tally
             seen_ids.add(notification_id)
             try:
                 should_consume = await _handle_queued(sessions, item, tally)
-            except ademico.AdemicoError:
-                logger.exception(
-                    "Ademico error while processing notification event=%s", item.event_type
-                )
+            except ademico.AdemicoError as error:
+                if error.logged:
+                    logger.warning(
+                        "Ademico error while processing notification event=%s", item.event_type
+                    )
+                else:
+                    logger.exception(
+                        "Ademico error while processing notification event=%s", item.event_type
+                    )
                 tally.skipped += 1
                 continue
             if not should_consume:
@@ -423,8 +487,15 @@ async def _drain_queue(sessions: async_sessionmaker[AsyncSession], tally: _Tally
                 continue
             try:
                 await ademico.consume_notification(notification_id)
-            except ademico.AdemicoError:
-                logger.exception("Could not consume Ademico notification after commit")
+            except ademico.AdemicoNotFoundError:
+                # Already acknowledged (e.g. concurrently via a webhook push);
+                # the notification is gone from the queue either way.
+                pass
+            except ademico.AdemicoError as error:
+                if error.logged:
+                    logger.warning("Could not consume Ademico notification after commit")
+                else:
+                    logger.exception("Could not consume Ademico notification after commit")
                 tally.skipped += 1
                 continue
             tally.consumed += 1
@@ -449,13 +520,27 @@ async def _sweep_received(sessions: async_sessionmaker[AsyncSession], tally: _Ta
         for record in records:
             if record.document_type not in _INCOMING_DOC_TYPES:
                 continue
-            received, company_id = await _store_received(sessions, _Incoming.from_record(record))
+            try:
+                received, company_id = await _store_received(
+                    sessions, _Incoming.from_record(record)
+                )
+            except ademico.AdemicoError as error:
+                if error.logged:
+                    logger.warning("Ademico error while sweeping received document")
+                else:
+                    logger.exception("Ademico error while sweeping received document")
+                tally.skipped += 1
+                continue
+            except Exception:
+                logger.exception("Unexpected error while sweeping received Peppol document")
+                tally.skipped += 1
+                continue
             if received is _Received.STORED and company_id is not None:
                 tally.received[company_id] += 1
         if not records or (page + 1) * _PAGE_SIZE >= total:
             return
         page += 1
-    logger.warning("Peppol sweep stopped after %d pages of received documents", page + 1)
+    logger.error("Peppol sweep stopped after %d pages of received documents", page + 1)
 
 
 async def _sweep_pending(sessions: async_sessionmaker[AsyncSession], tally: _Tally) -> None:
@@ -469,8 +554,20 @@ async def _sweep_pending(sessions: async_sessionmaker[AsyncSession], tally: _Tal
             limit=_MAX_PENDING_CHECKS,
         )
     for transmission_id in pending:
-        delivery = await ademico.delivery(transmission_id)
-        company_id = await _apply_delivery(sessions, transmission_id, delivery)
+        try:
+            delivery = await ademico.delivery(transmission_id)
+            company_id = await _apply_delivery(sessions, transmission_id, delivery)
+        except ademico.AdemicoError as error:
+            if error.logged:
+                logger.warning("Ademico error while sweeping pending Peppol transmission")
+            else:
+                logger.exception("Ademico error while sweeping pending Peppol transmission")
+            tally.skipped += 1
+            continue
+        except Exception:
+            logger.exception("Unexpected error while sweeping pending Peppol transmission")
+            tally.skipped += 1
+            continue
         if company_id is not None:
             tally.deliveries[company_id] += 1
 
@@ -593,14 +690,16 @@ async def sweep_regularly(sessions: async_sessionmaker[AsyncSession]) -> None:
 
 async def _show() -> int:
     current = await ademico.webhook_settings()
+    print(f"auth:           {ademico.auth_mode() or '-'} ({ademico.api_base_url()})")
     print(f"active:         {current.active}")
     print(f"bulk:           {current.bulk}")
+    print(f"payloadVersion: {current.payload_version or 'V1 (default)'}")
     print(f"url:            {current.url or '-'}")
     print(f"authentication: {current.authentication} (user {current.user or '-'})")
     return 0
 
 
-async def _on() -> int:
+async def _on(*, payload_version: str, skip_verification: bool) -> int:
     settings = get_settings()
     if not settings.ademico_webhook_configured or settings.ademico_webhook_secret is None:
         print("ADEMICO_WEBHOOK_SECRET is not set in .env; nothing was changed at Ademico.")
@@ -608,6 +707,8 @@ async def _on() -> int:
     await ademico.set_webhook(
         url=settings.ademico_webhook_url,
         secret=settings.ademico_webhook_secret.get_secret_value().strip(),
+        payload_version=payload_version,
+        skip_verification=skip_verification,
     )
     return await _show()
 
@@ -623,19 +724,42 @@ def main(argv: list[str] | None = None) -> int:
     Talks to whichever Ademico ``ADEMICO_API_BASE_URL`` names with this
     deployment's credentials: production's, when run from this repository's
     ``backend/`` with its ``.env``. Never prints the secret. The backend must
-    already be running with the same secret, or every push is refused with 401
-    until it is.
+    already be running with the same secret (and V2 verification support for
+    ``payloadVersion: V2``), or Ademico's verification probe fails before the
+    settings are saved.
     """
     parser = argparse.ArgumentParser(
         prog="python -m myntos.integrations.peppol_sync",
         description="Show or set where Ademico pushes Peppol events for this deployment.",
     )
     parser.add_argument("action", choices=("show", "on", "off"))
+    parser.add_argument(
+        "--payload-version",
+        choices=("V2", "V1"),
+        default=ademico.WEBHOOK_PAYLOAD_VERSION,
+        help="Webhook payload version to select with 'on' (default: V2).",
+    )
+    parser.add_argument(
+        "--skip-verification",
+        action="store_true",
+        help="Pass skipVerification=true when saving V2 webhook settings.",
+    )
     args = parser.parse_args(argv)
     if not ademico.is_configured():
-        print("Ademico is not configured (ADEMICO_USER, ADEMICO_PASSWORD, ADEMICO_TOKEN).")
+        print(
+            "Ademico is not configured "
+            "(ADEMICO_CLIENT_ID + ADEMICO_CLIENT_SECRET + ADEMICO_TOKEN, "
+            "or legacy ADEMICO_USER + ADEMICO_PASSWORD + ADEMICO_TOKEN)."
+        )
         return 1
-    action = {"show": _show, "on": _on, "off": _off}[args.action]
+    if args.action == "on":
+        return asyncio.run(
+            _on(
+                payload_version=args.payload_version,
+                skip_verification=args.skip_verification,
+            )
+        )
+    action = {"show": _show, "off": _off}[args.action]
     return asyncio.run(action())
 
 

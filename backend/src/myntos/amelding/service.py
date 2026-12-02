@@ -213,13 +213,13 @@ async def submit(
         row.status = AmeldingStatus.FEILET.value
         row.error_message = "Klarte ikke å hente tilgangstoken fra Maskinporten for a-melding."
         await db.flush()
-        logger.error("Maskinporten token failed for A-melding (company %s)", company.id)
+        logger.exception("Maskinporten token failed for A-melding (company %s)", company.id)
         raise AmeldingRemoteError(row.error_message) from err
     except ske_amelding.SkatteetatenAmeldingError as err:
         row.status = AmeldingStatus.FEILET.value
         row.error_message = err.message[:1000]
         await db.flush()
-        logger.error(
+        logger.exception(
             "Skatteetaten A-melding submit failed for company %s (status=%s code=%s)",
             company.id,
             err.status_code,
@@ -275,12 +275,12 @@ async def poll_a03_feedback(
             token, forsendelses_id=row.forsendelses_id, settings=cfg
         )
     except MaskinportenError as err:
-        logger.error("Maskinporten token failed for A03 poll (company %s)", company.id)
+        logger.exception("Maskinporten token failed for A03 poll (company %s)", company.id)
         raise AmeldingRemoteError(
             "Klarte ikke å hente tilgangstoken fra Maskinporten for A03-tilbakemelding."
         ) from err
     except ske_amelding.SkatteetatenAmeldingError as err:
-        logger.error(
+        logger.exception(
             "Skatteetaten A03 poll failed for company %s (status=%s code=%s)",
             company.id,
             err.status_code,
@@ -333,6 +333,7 @@ async def get_submission_xml(
     try:
         xml_bytes = await storage.load(row.a02_xml_storage_key)
     except ObjectNotFoundError as err:
+        logger.exception("Archived A02 XML missing from storage for amelding %s", row.id)
         raise AmeldingNotFoundError("finner ikke lagret A02 XML i dokumentlageret") from err
     return xml_bytes, f"amelding-{company.orgnr}-{row.period}-id{row.id}.xml"
 
@@ -461,12 +462,12 @@ async def fetch_and_reconcile_a07(
             settings=cfg,
         )
     except MaskinportenError as err:
-        logger.error("Maskinporten token failed for A07 fetch (company %s)", company.id)
+        logger.exception("Maskinporten token failed for A07 fetch (company %s)", company.id)
         raise AmeldingRemoteError(
             "Klarte ikke å hente tilgangstoken fra Maskinporten for A07-avstemming."
         ) from err
     except ske_amelding.SkatteetatenAmeldingError as err:
-        logger.error(
+        logger.exception(
             "Skatteetaten A07 fetch failed for company %s (status=%s code=%s)",
             company.id,
             err.status_code,

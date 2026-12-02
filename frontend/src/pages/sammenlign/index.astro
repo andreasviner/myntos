@@ -1,4 +1,5 @@
 ---
+import Mascot from '../../components/Mascot.astro';
 import BaseLayout from '../../layouts/BaseLayout.astro';
 import { myntosFelles, sammenligninger, SJEKKET } from '../../data/sammenligning';
 
@@ -19,13 +20,18 @@ const sjekketNorsk = new Date(SJEKKET).toLocaleDateString('nb-NO', {
   description="Myntos ved siden av Fiken og Tripletex: hva hvert program koster i året, hva de har som Myntos ikke har ennå, og hva som er annerledes i Myntos."
   width="wide"
 >
-  <div class="head">
-    <p class="pill">Sammenlign</p>
-    <h1>Myntos ved siden av de andre</h1>
-    <p class="lead">
-      Leter du etter et alternativ til regnskapsprogrammet du har? Her er Myntos sammenlignet med
-      Fiken og Tripletex, med prisene fra deres egne sider og det Myntos ikke gjør ennå.
-    </p>
+  <div class="head page-banner">
+    <div class="page-banner-copy">
+      <p class="pill">Sammenlign</p>
+      <h1>Myntos ved siden av de andre</h1>
+      <p class="lead">
+        Leter du etter et alternativ til regnskapsprogrammet du har? Her er Myntos sammenlignet med
+        Fiken og Tripletex, med prisene fra deres egne sider og det Myntos ikke gjør ennå.
+      </p>
+    </div>
+    <div class="page-banner-art">
+      <Mascot pose="bank" width={156} />
+    </div>
   </div>
 
   <div class="grid cards">
@@ -34,7 +40,19 @@ const sjekketNorsk = new Date(SJEKKET).toLocaleDateString('nb-NO', {
         <a class="card compare-card" href={`/sammenlign/${s.slug}/`}>
           <h2 class="card-title">Myntos eller {s.navn}?</h2>
           <p class="card-hint">{s.kortTekst}</p>
-          <span class="go">Se sammenligningen</span>
+          <span class="go" aria-hidden="true">
+            Se sammenligningen
+            <svg viewBox="0 0 16 12" focusable="false">
+              <path
+                d="M1 6h13M9.5 1.5 14 6l-4.5 4.5"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.7"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+          </span>
         </a>
       ))
     }
@@ -49,13 +67,16 @@ const sjekketNorsk = new Date(SJEKKET).toLocaleDateString('nb-NO', {
     Prisene er kontrollert {sjekketNorsk}.
   </p>
 
-  <div class="cta card">
-    <div>
-      <h2 class="cta-title">Ta med deg regnskapet</h2>
-      <p class="card-hint">
-        Alle norske regnskapsprogrammer gir deg regnskapet som SAF-T. Guidene viser hvor knappen er
-        i hvert av dem.
-      </p>
+  <div class="cta cta-banner card">
+    <div class="cta-banner-lead">
+      <Mascot pose="flytting" width={96} />
+      <div class="cta-banner-copy">
+        <h2 class="cta-title">Ta med deg regnskapet</h2>
+        <p class="card-hint">
+          Alle norske regnskapsprogrammer gir deg regnskapet som SAF-T. Guidene viser hvor knappen er
+          i hvert av dem.
+        </p>
+      </div>
     </div>
     <a class="btn btn-primary btn-large" href="/kom-i-gang/">Flytt regnskapet hit</a>
   </div>
@@ -63,8 +84,11 @@ const sjekketNorsk = new Date(SJEKKET).toLocaleDateString('nb-NO', {
 
 <style>
   .head {
+    padding: 1.5rem 0 0.75rem;
+    margin-bottom: 1.25rem;
+  }
+  .head .page-banner-copy {
     max-width: 44rem;
-    padding: 2rem 0 1rem;
   }
   .cards {
     grid-template-columns: repeat(auto-fit, minmax(min(19rem, 100%), 1fr));
@@ -76,23 +100,40 @@ const sjekketNorsk = new Date(SJEKKET).toLocaleDateString('nb-NO', {
   .compare-card {
     display: flex;
     flex-direction: column;
-    gap: 0.4rem;
+    gap: 0.45rem;
     color: inherit;
     text-decoration: none;
-    transition: border-color 150ms ease;
+    transition:
+      border-color 140ms ease,
+      transform 140ms ease,
+      box-shadow 140ms ease;
   }
   .compare-card:hover {
     border-color: var(--accent-line);
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-lifted);
   }
   .compare-card .card-title {
     margin: 0;
     font-size: 1.15rem;
   }
   .go {
-    margin-top: 0.6rem;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    margin-top: auto;
+    padding-top: 0.85rem;
     color: var(--accent);
-    font-weight: 600;
-    font-size: 0.92rem;
+    font-weight: 650;
+    font-size: 0.9rem;
+  }
+  .go svg {
+    width: 0.95rem;
+    height: 0.72rem;
+    transition: transform 140ms ease;
+  }
+  .compare-card:hover .go svg {
+    transform: translateX(3px);
   }
   .ticks {
     list-style: none;

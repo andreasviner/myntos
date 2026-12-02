@@ -24,7 +24,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated
 
-from fastapi import APIRouter, Query, Request, Response, status
+from fastapi import APIRouter, BackgroundTasks, Query, Request, Response, status
 from pydantic import BaseModel, Field
 
 from myntos.api.deps import (
@@ -39,6 +39,7 @@ from myntos.api.deps import (
 from myntos.api.files import file_response
 from myntos.core.config import get_settings
 from myntos.domain.identity.access import Permission, require_permission
+from myntos.domain.identity.errors import NotForAgentKeysError
 from myntos.domain.ledger.service import PaymentMethod
 from myntos.domain.leverandor import service as leverandor_service
 from myntos.domain.mottak import address as address_rules
@@ -56,11 +57,23 @@ from myntos.domain.mottak.models import (
     SenderPolicy,
 )
 from myntos.domain.mottak.service import SenderTrust
+from myntos.domain.webhooks import service as webhook_service
 
 router = APIRouter(tags=["mottak"])
 
 _WEBHOOK_MAX_SKEW_SECONDS = 300
 _HEX_CHARS = frozenset("0123456789abcdefABCDEF")
+
+
+class IncomingCountsResponse(BaseModel):
+    """Unhandled (``ny``) incoming invoice counts waiting in Mottatt."""
+
+    # Total unhandled (``ny``) incoming invoices across EHF and e-mail.
+    total: int
+    # Unhandled (``ny``) EHF invoices and credit notes received over Peppol.
+    ehf: int
+    # Unhandled (``ny``) e-mail invoice attachments received at ``@myntos.no``.
+    epost: int
 
 
 class InboundEmailWebhookResponse(BaseModel):
@@ -310,7 +323,7 @@ async def _read_bounded_body(request: Request, *, max_bytes: int) -> bytes:
 
 @router.post("/webhooks/inbound-email")
 async def inbound_email_webhook(
-    request: Request, db: DbSession, storage: Storage
+    request: Request, background: BackgroundTasks, db: DbSession, storage: Storage
 ) -> InboundEmailWebhookResponse:
     """Ingest a raw RFC 5322 email forwarded by the Cloudflare Email Worker.
 
@@ -357,12 +370,39 @@ async def inbound_email_webhook(
         domain=settings.inbound_email_domain,
         max_per_hour=settings.inbound_email_max_per_hour,
     )
+    if result.company_id is not None:
+        for doc_id in result.document_ids:
+            await webhook_service.schedule_event(
+                db,
+                request,
+                background,
+                company_id=result.company_id,
+                event_type="innkommende.mottatt",
+                resource_type="incoming_document",
+                resource_id=doc_id,
+            )
     return InboundEmailWebhookResponse(
         status=result.outcome,
         stored=result.stored,
         skipped_attachments=result.skipped_attachments,
         reason=result.reason,
     )
+
+
+@router.get("/companies/{company_id}/mottak/antall", openapi_extra=KEY_READ)
+async def get_incoming_counts(context: CurrentCompany, db: DbSession) -> IncomingCountsResponse:
+    """Count unhandled (``ny``) incoming invoices waiting in Mottatt across EHF and e-mail.
+
+    Returns ``total``, ``ehf`` (Peppol EHF invoices and credit notes with
+    ``status=ny``), and ``epost`` (``@myntos.no`` email invoice attachments
+    with ``status=ny``). Counts decrease as soon as an invoice is booked
+    (``bokfort``) or dismissed (``avvist``), and increase again if a dismissed
+    invoice is reopened. Designed for the top-navigation badge and quick agent
+    checks without downloading full invoice lists.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_READ)
+    counts = await mottak_service.count_unbooked_incoming(db, company_id=context.company.id)
+    return IncomingCountsResponse(total=counts.total, ehf=counts.ehf, epost=counts.epost)
 
 
 @router.get("/companies/{company_id}/mottak/epost-innstillinger", openapi_extra=KEY_READ)
@@ -530,6 +570,11 @@ async def book_incoming_mail(
     ``mail_document_invalid``, or any ledger/VAT refusal from booking.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    if context.agent_key is not None and (payload.supplier_bank_account or "").strip():
+        raise NotForAgentKeysError(
+            "en API-nøkkel kan ikke sette leverandørens bankkontonummer ved bokføring (regel 5). "
+            "Utelat supplier_bank_account eller la personen legge inn kontonummer selv."
+        )
     doc, _ = await mottak_service.book_mail_document(
         db,
         storage,

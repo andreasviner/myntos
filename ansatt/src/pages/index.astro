@@ -1,0 +1,208 @@
+---
+import AnsattLayout from '../layouts/AnsattLayout.astro';
+---
+
+<AnsattLayout title="Oversikt | Myntos Ansattportal">
+  <div id="dash-err" class="notice notice-err" hidden></div>
+
+  <section id="no-company" class="card" hidden>
+    <h2>Ingen selskaper knyttet til kontoen din ennå</h2>
+    <p class="muted">Be arbeidsgiveren din sende deg en invitasjon til Myntos Ansattportal.</p>
+  </section>
+
+  <div id="dash-root" hidden>
+    <header class="dash-head">
+      <div>
+        <h1 id="dash-greeting" style="margin:0; font-size:1.5rem;">Hei!</h1>
+        <p id="dash-sub" class="muted-sm" style="margin:0.2rem 0 0;"></p>
+      </div>
+      <a id="dash-tl-btn" class="btn btn-primary" href="https://timelister.myntos.no/">
+        Før timer i Timelister ↗
+      </a>
+    </header>
+
+    <div id="no-emp-banner" class="notice notice-warn" hidden>
+      Kontoen din er ikke koblet til en ansattprofil i lønn ennå. Du kan fortsatt føre timer i
+      Timelister og levere utlegg; be lønnsansvarlig koble kontoen din hvis du skal se lønnsslipper,
+      vakter og feriesaldo her.
+    </div>
+
+    <section class="kpi-grid">
+      <div class="kpi">
+        <div class="kpi-label">Timer denne uken</div>
+        <div id="k-hours" class="kpi-value num">0,00 t</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">Fleksitidssaldo</div>
+        <div id="k-flex" class="kpi-value num">0,00 t</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">Gjenstående feriedager</div>
+        <div id="k-vac" class="kpi-value num">—</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">Ledige vakter / utlegg</div>
+        <div id="k-extra" class="kpi-value num">0 / 0</div>
+      </div>
+    </section>
+
+    <section class="dash-grid">
+      <div class="card">
+        <div class="card-head">
+          <h2>Kommende vakter</h2>
+          <a class="btn btn-ghost btn-sm" href="/vakter/">Åpne vaktplan</a>
+        </div>
+        <div id="dash-shifts" class="muted-sm">Laster …</div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>Siste lønnsslipp</h2>
+          <a class="btn btn-ghost btn-sm" href="/lonn/">Se alle lønnsslipper</a>
+        </div>
+        <div id="dash-payslip" class="muted-sm">Laster …</div>
+      </div>
+    </section>
+
+    <section class="quick-cards">
+      <a class="qcard" href="/lonn/">
+        <strong>Min lønn</strong>
+        <span class="muted-sm">Lønnsslipper, skattekort og sammenstillingsoppgave</span>
+      </a>
+      <a class="qcard" href="/vakter/">
+        <strong>Vakter &amp; bytter</strong>
+        <span class="muted-sm">Egne vakter, ta ledige vakter og be om vaktbytte</span>
+      </a>
+      <a class="qcard" href="/ferie/">
+        <strong>Ferie &amp; fravær</strong>
+        <span class="muted-sm">Feriesaldo, feriesøknad og egenmelding</span>
+      </a>
+      <a class="qcard" href="/utlegg/">
+        <strong>Utlegg &amp; reise</strong>
+        <span class="muted-sm">Send utlegg/reiseregning og les kvittering med KI</span>
+      </a>
+      <a class="qcard" href="/ki/">
+        <strong>Privat ansatt-KI</strong>
+        <span class="muted-sm">Spør om dine egne data — null regnskapsinnsyn</span>
+      </a>
+    </section>
+  </div>
+</AnsattLayout>
+
+<script>
+  import { TIMELISTER_BASE_URL, api } from '../lib/api';
+  import { escapeHtml, fmtDateNo, fmtDays, fmtHours, fmtNok } from '../lib/format';
+  import { withLangParam } from '../lib/i18n';
+  import { requirePortalContext } from '../lib/session';
+
+  const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+
+  async function init() {
+    try {
+      const ctx = await requirePortalContext();
+      if (!ctx) return;
+      if (!ctx.company) {
+        $('no-company').hidden = false;
+        return;
+      }
+      const d = await api.getOversikt(ctx.company.id);
+      $('dash-root').hidden = false;
+      $('dash-greeting').textContent = `Hei, ${d.user_name}!`;
+      $('dash-sub').textContent = `${d.company_name} — din personlige ansattportal`;
+      ($<HTMLAnchorElement>('dash-tl-btn')).href = withLangParam(`${TIMELISTER_BASE_URL}/`);
+      $('no-emp-banner').hidden = d.has_employee_profile;
+
+      $('k-hours').textContent = `${fmtHours(d.current_week_hours)} t`;
+      $('k-flex').textContent = `${fmtHours(d.flexitime_balance_hours)} t`;
+      $('k-vac').textContent =
+        d.vacation_remaining_days !== null ? `${fmtDays(d.vacation_remaining_days)} dager` : '—';
+      $('k-extra').textContent = `${d.open_shifts_count} vakter / ${d.open_claims_count} utlegg`;
+
+      const sBox = $('dash-shifts');
+      if (d.upcoming_shifts.length === 0) {
+        sBox.textContent =
+          d.open_shifts_count > 0
+            ? `Ingen egne kommende vakter, men det ligger ${d.open_shifts_count} ledige vakter du kan ta.`
+            : 'Ingen publiserte vakter de neste fire ukene.';
+      } else {
+        sBox.innerHTML = d.upcoming_shifts
+          .map(
+            (s) =>
+              `<div class="mini-row"><strong class="num">${fmtDateNo(s.shift_date)} ${escapeHtml(s.start_time)}–${escapeHtml(s.end_time)}</strong><span>${escapeHtml(s.role_label)} (${fmtHours(s.planned_hours)} t)</span></div>`,
+          )
+          .join('');
+      }
+
+      const pBox = $('dash-payslip');
+      if (!d.latest_payslip) {
+        pBox.textContent = 'Ingen publiserte lønnsslipper ennå.';
+      } else {
+        const lp = d.latest_payslip;
+        pBox.innerHTML = `
+          <div class="mini-row"><span>Periode</span><strong class="num">${escapeHtml(lp.period)}</strong></div>
+          <div class="mini-row"><span>Utbetalingsdato</span><strong class="num">${fmtDateNo(lp.payday)}</strong></div>
+          <div class="mini-row"><span>Bruttolønn</span><strong class="num">${fmtNok(lp.gross_salary)}</strong></div>
+          <div class="mini-row"><span>Utbetalt netto</span><strong class="num" style="color:var(--accent);">${fmtNok(lp.net_pay)}</strong></div>
+        `;
+      }
+    } catch (err) {
+      const el = $('dash-err');
+      el.textContent = err instanceof Error ? err.message : 'Kunne ikke laste oversikten.';
+      el.hidden = false;
+    }
+  }
+
+  init();
+</script>
+
+<style>
+  .dash-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    margin-bottom: 1rem;
+  }
+  .dash-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    gap: 1rem;
+    margin-bottom: 1rem;
+  }
+  .dash-grid .card + .card {
+    margin-top: 0;
+  }
+  #dash-shifts :global(.mini-row),
+  #dash-payslip :global(.mini-row) {
+    display: flex;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.35rem 0;
+    border-bottom: 1px solid var(--border);
+  }
+  #dash-shifts :global(.mini-row:last-child),
+  #dash-payslip :global(.mini-row:last-child) {
+    border-bottom: none;
+  }
+  .quick-cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: 0.75rem;
+  }
+  .qcard {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+    padding: 0.95rem 1rem;
+    border-radius: var(--radius);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--fg-strong);
+    text-decoration: none !important;
+  }
+  .qcard:hover {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+</style>

@@ -63,11 +63,14 @@ is a parameter so a scratch registration can avoid advertising itself.
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any
 
 import httpx
 
 from myntos.core.config import Settings, get_settings
+
+logger = logging.getLogger(__name__)
 
 # The scope the registration calls check. Both reading and writing a vendor's
 # own systems use the *write* scope; there is no separate read scope, which is
@@ -238,14 +241,25 @@ async def get_system(token: str, settings: Settings | None = None) -> dict[str, 
                 headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
             )
         except httpx.HTTPError as error:
+            logger.error(
+                "Altinn systemregister GET failed: %s", type(error).__name__, exc_info=error
+            )
             raise SystemRegisterError(f"could not reach Altinn at {base}") from error
     if response.status_code == httpx.codes.NOT_FOUND:
         return None
     if response.status_code != httpx.codes.OK:
+        logger.error("Altinn systemregister GET answered HTTP %d", response.status_code)
         raise SystemRegisterError(
             f"Altinn would not return the system ({response.status_code}): {response.text[:300]}"
         )
-    payload: dict[str, Any] = response.json()
+    try:
+        payload: Any = response.json()
+    except ValueError as error:
+        logger.error("Altinn systemregister GET returned unreadable JSON", exc_info=error)
+        raise SystemRegisterError("Altinn systemregister returned unreadable JSON") from error
+    if not isinstance(payload, dict):
+        logger.error("Altinn systemregister GET returned non-object JSON")
+        raise SystemRegisterError("Altinn systemregister returned unexpected JSON shape")
     return payload
 
 
@@ -280,8 +294,12 @@ async def update_system(
                 },
             )
         except httpx.HTTPError as error:
+            logger.error(
+                "Altinn systemregister PUT failed: %s", type(error).__name__, exc_info=error
+            )
             raise SystemRegisterError(f"could not reach Altinn at {base}") from error
     if response.status_code not in (httpx.codes.OK, httpx.codes.NO_CONTENT):
+        logger.error("Altinn systemregister PUT answered HTTP %d", response.status_code)
         raise SystemRegisterError(
             f"Altinn refused the update ({response.status_code}): {response.text[:500]}"
         )
@@ -320,14 +338,22 @@ async def register_system(
                 },
             )
         except httpx.HTTPError as error:
+            logger.error(
+                "Altinn systemregister POST failed: %s", type(error).__name__, exc_info=error
+            )
             raise SystemRegisterError(f"could not reach Altinn at {base}") from error
     if response.status_code not in (httpx.codes.OK, httpx.codes.CREATED):
         # Altinn answers 400 with codes AUTH.VLD-0000x naming the field it
         # objected to, which is the only useful part of the failure.
+        logger.error("Altinn systemregister POST answered HTTP %d", response.status_code)
         raise SystemRegisterError(
             f"Altinn refused the registration ({response.status_code}): {response.text[:500]}"
         )
     if not response.content.strip():
         return None
-    answer = response.json()
+    try:
+        answer = response.json()
+    except ValueError as error:
+        logger.error("Altinn systemregister POST returned unreadable JSON", exc_info=error)
+        raise SystemRegisterError("Altinn systemregister returned unreadable JSON") from error
     return answer if isinstance(answer, str) else json.dumps(answer)

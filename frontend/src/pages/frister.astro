@@ -1,4 +1,6 @@
 ---
+import Loader from '../components/Loader.astro';
+import Mascot from '../components/Mascot.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 ---
 
@@ -32,14 +34,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   </header>
 
   <p class="lead">
-    Fristene selskapet har hos Skatteetaten og Brønnøysundregistrene det neste året, og det Myntos
-    vet er gjort. Myntos regner ut datoene fra loven og innstillingene for selskapet, og kan hente
-    selskapets egne frister direkte fra Skatteetaten når Altinn-systembruker er aktivert.
+    Alle lovpålagte frister hos Skatteetaten og Brønnøysundregistrene det neste året, samlet på ett
+    sted.
   </p>
 
   <p class="status" id="page-status" hidden></p>
   <p class="status" id="ske-frister-status" hidden></p>
-  <div class="empty" id="loading">Henter fristene …</div>
+  <div class="loading-box" id="loading">
+    <Loader variant="screen" label="Henter fristene …" />
+  </div>
 
   <section id="content" hidden>
     {/* Det listen ikke dekker, før listen: en tom liste skal ikke se fullstendig ut. */}
@@ -64,7 +67,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           <tbody id="rows"></tbody>
         </table>
       </div>
-      <p class="empty" id="none" hidden>Ingen frister Myntos kjenner til det neste året.</p>
+      <div class="empty-box empty-box-compact" id="none" hidden>
+        <Mascot pose="kaffe" width={104} />
+        <p>Ingen frister Myntos kjenner til det neste året.</p>
+      </div>
     </div>
 
     <div class="card calendar-card" id="calendar-card">
@@ -177,12 +183,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     font-variant-numeric: tabular-nums;
   }
   #rows :global(.distance),
-  #rows :global(.note) {
+  #rows :global(.frist-note) {
     display: block;
     color: var(--muted);
     font-size: 0.85rem;
   }
-  #rows :global(.note) {
+  #rows :global(.frist-note) {
     margin-top: 0.2rem;
     max-width: 38rem;
   }
@@ -250,8 +256,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     gap: 0.5rem;
   }
   .calendar-url-row input {
-    flex: 1 1 20rem;
-    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    flex: 1 1 14rem;
+    min-width: 0;
+    width: auto;
+    font-family: var(--font-numeric);
     font-size: 0.85rem;
   }
   .calendar-actions {
@@ -316,7 +324,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
     const what = document.createElement('td');
     what.append(frist.label);
-    if (frist.note !== null) what.append(span('note', frist.note));
+    if (frist.note !== null) what.append(span('frist-note', frist.note));
 
     const source = document.createElement('td');
     source.hidden = !showSource;

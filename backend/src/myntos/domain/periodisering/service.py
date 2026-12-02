@@ -1085,6 +1085,11 @@ async def post_installments(
     created_by_user_id: int | None = None,
 ) -> tuple[AccrualSchedule, list[Transaction]]:
     """Post due or explicitly chosen unposted installments for one schedule."""
+    await db.execute(
+        select(AccrualSchedule.id)
+        .where(AccrualSchedule.id == schedule_id, AccrualSchedule.company_id == company.id)
+        .with_for_update()
+    )
     schedule = await get_schedule_row(db, company=company, schedule_id=schedule_id)
     by_id = {item.id: item for item in schedule.installments}
 
@@ -1146,6 +1151,11 @@ async def cancel_schedule(
     reason: str | None = None,
 ) -> AccrualSchedule:
     """Cancel all remaining unposted installments without touching posted vouchers."""
+    await db.execute(
+        select(AccrualSchedule.id)
+        .where(AccrualSchedule.id == schedule_id, AccrualSchedule.company_id == company.id)
+        .with_for_update()
+    )
     schedule = await get_schedule_row(db, company=company, schedule_id=schedule_id)
     cleaned_reason = (reason or "").strip() or None
     if cleaned_reason is not None and len(cleaned_reason) > MAX_CANCEL_REASON:
@@ -1183,6 +1193,11 @@ async def reverse_schedule(
     When ``installment_ids`` is given, reverses only those posted installments
     (plus the reclassification voucher if ``include_reclassification=True``).
     """
+    await db.execute(
+        select(AccrualSchedule.id)
+        .where(AccrualSchedule.id == schedule_id, AccrualSchedule.company_id == company.id)
+        .with_for_update()
+    )
     schedule = await get_schedule_row(db, company=company, schedule_id=schedule_id)
     text = explanation.strip()
     if len(text) < MIN_EXPLANATION:

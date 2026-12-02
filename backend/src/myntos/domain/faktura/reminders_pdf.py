@@ -10,6 +10,7 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal
 
+from myntos.core.i18n import Language, normalize_language
 from myntos.domain.faktura.compliance import describe_markings
 from myntos.domain.faktura.models import ReminderKind, SalesDocument
 from myntos.domain.faktura.pdf import (
@@ -29,11 +30,20 @@ INKASSOVARSEL_STATUTORY_TEXT = (
     "Dersom beløpet ikke betales innen fristen, kan kravet bli sendt til inkasso, "
     "noe som vil medføre ytterligere kostnader."
 )
+INKASSOVARSEL_STATUTORY_TEXT_EN = (
+    "If the amount is not paid by the due date, the claim may be referred to debt collection, "
+    "which will incur additional costs (Norwegian Debt Collection Act / inkassoloven § 9)."
+)
 
 _TITLES: dict[ReminderKind, str] = {
     ReminderKind.BETALINGSPAMINNELSE: "BETALINGSPÅMINNELSE",
     ReminderKind.PURRING: "PURRING",
     ReminderKind.INKASSOVARSEL: "INKASSOVARSEL",
+}
+_TITLES_EN: dict[ReminderKind, str] = {
+    ReminderKind.BETALINGSPAMINNELSE: "PAYMENT REMINDER",
+    ReminderKind.PURRING: "OVERDUE NOTICE",
+    ReminderKind.INKASSOVARSEL: "DEBT COLLECTION NOTICE",
 }
 
 
@@ -43,8 +53,25 @@ def filename_for_reminder(document: SalesDocument, kind: ReminderKind, sequence_
     return f"{kind.value}-faktura-{number}-{sequence_no}.pdf"
 
 
-def _intro_text(document: SalesDocument, kind: ReminderKind) -> str:
+def _intro_text(document: SalesDocument, kind: ReminderKind, *, language: Language = "nb") -> str:
     number = document.document_number or str(document.id)
+    if language == "en":
+        due = document.due_date.isoformat() if document.due_date is not None else "the due date"
+        if kind is ReminderKind.BETALINGSPAMINNELSE:
+            return (
+                f"We have not yet received payment for invoice {number}, which was due on {due}. "
+                "If you have already made the payment, please disregard this reminder."
+            )
+        if kind is ReminderKind.PURRING:
+            return (
+                f"Invoice {number} with due date {due} remains unpaid. "
+                "Please pay the outstanding amount by the new due date."
+            )
+        return (
+            f"Invoice {number} with due date {due} remains unpaid. "
+            "This is a statutory debt collection notice pursuant to the Norwegian Debt Collection "
+            "Act (inkassoloven § 9)."
+        )
     due = document.due_date.isoformat() if document.due_date is not None else "forfallsdato"
     if kind is ReminderKind.BETALINGSPAMINNELSE:
         return (
@@ -62,9 +89,10 @@ def _intro_text(document: SalesDocument, kind: ReminderKind) -> str:
     )
 
 
-def _format_rate_pct(rate: Decimal) -> str:
-    """Format an annual interest fraction (e.g. 0.122500) as Norwegian percentage text."""
-    return str(percent(rate)).replace(".", ",")
+def _format_rate_pct(rate: Decimal, *, language: Language = "nb") -> str:
+    """Format an annual interest fraction (e.g. 0.122500) as percentage text."""
+    raw = str(percent(rate))
+    return raw if language == "en" else raw.replace(".", ",")
 
 
 def render_reminder(
@@ -84,15 +112,18 @@ def render_reminder(
     interest_days: int,
     total_amount: Decimal,
     note: str | None = None,
+    language: Language | None = None,
 ) -> bytes:
-    """Render one Norwegian payment reminder, purring, or inkassovarsel as A4 PDF."""
+    """Render one payment reminder, purring, or inkassovarsel as A4 PDF (nb or en)."""
+    lang: Language = language or normalize_language(getattr(document, "language", "nb"))
+    en = lang == "en"
     page = _Page()
     top = PAGE_HEIGHT - MARGIN
     right = PAGE_WIDTH - MARGIN
     content_width = PAGE_WIDTH - 2 * MARGIN
 
     # Seller block (left) and document title (right).
-    title = _TITLES[kind]
+    title = (_TITLES_EN if en else _TITLES)[kind]
     page.text(MARGIN, top - 4, document.seller_name, size=14, bold=True)
     page.right(right, top - 4, title, size=14, bold=True)
 
@@ -106,7 +137,8 @@ def render_reminder(
             y -= 11
 
     suffix = " MVA" if document.seller_vat_registered else ""
-    page.text(MARGIN, y, f"Org.nr. {document.seller_orgnr}{suffix}", size=8.5)
+    org_lbl = "Org. No." if en else "Org.nr."
+    page.text(MARGIN, y, f"{org_lbl} {document.seller_orgnr}{suffix}", size=8.5)
     y -= 11
     for marking in describe_markings(document):
         if marking != "Kreditnota":
@@ -115,15 +147,23 @@ def render_reminder(
 
     # Right metadata block referencing the original invoice and new deadline.
     meta: list[tuple[str, str, bool]] = [
-        ("Oppr. faktura", document.document_number or str(document.id), True),
-        ("Varsel nr.", str(sequence_no), False),
+        (
+            "Orig. invoice" if en else "Oppr. faktura",
+            document.document_number or str(document.id),
+            True,
+        ),
+        ("Notice No." if en else "Varsel nr.", str(sequence_no), False),
     ]
     if document.issue_date is not None:
-        meta.append(("Fakturadato", document.issue_date.isoformat(), False))
+        meta.append(
+            ("Invoice date" if en else "Fakturadato", document.issue_date.isoformat(), False)
+        )
     if document.due_date is not None:
-        meta.append(("Oppr. forfall", document.due_date.isoformat(), False))
-    meta.append(("Utstedt", sent_date.isoformat(), False))
-    meta.append(("Ny forfallsdato", new_due_date.isoformat(), True))
+        meta.append(
+            ("Orig. due date" if en else "Oppr. forfall", document.due_date.isoformat(), False)
+        )
+    meta.append(("Issued" if en else "Utstedt", sent_date.isoformat(), False))
+    meta.append(("New due date" if en else "Ny forfallsdato", new_due_date.isoformat(), True))
 
     meta_y: float = top - 24
     for label, value, is_bold in meta:
@@ -133,7 +173,7 @@ def render_reminder(
 
     # Buyer block.
     y = min(y, meta_y) - 14
-    page.text(MARGIN, y, "Til", size=7.5)
+    page.text(MARGIN, y, "To" if en else "Til", size=7.5)
     y -= 13
     buyer_y = y
     page.text(MARGIN, y, document.buyer_name, size=10, bold=True)
@@ -141,7 +181,7 @@ def render_reminder(
     for value in (
         document.buyer_address_line,
         " ".join(filter(None, (document.buyer_postal_code, document.buyer_city))),
-        f"Org.nr. {document.buyer_orgnr}" if document.buyer_orgnr else None,
+        f"{org_lbl} {document.buyer_orgnr}" if document.buyer_orgnr else None,
     ):
         if value:
             page.text(MARGIN, y, value, size=8.5)
@@ -149,9 +189,9 @@ def render_reminder(
 
     details = []
     if document.buyer_reference:
-        details.append(("Deres referanse", document.buyer_reference))
+        details.append(("Your reference" if en else "Deres referanse", document.buyer_reference))
     if document.order_reference:
-        details.append(("Ordrenummer", document.order_reference))
+        details.append(("Order number" if en else "Ordrenummer", document.order_reference))
     detail_y = buyer_y
     for label, value in details:
         wrapped = wrap(value, 8.5, 130)
@@ -166,42 +206,69 @@ def render_reminder(
 
     # Intro text.
     y = min(y, detail_y) - 18
-    for line in wrap(_intro_text(document, kind), 9, content_width):
+    for line in wrap(_intro_text(document, kind, language=lang), 9, content_width):
         page.text(MARGIN, y, line, size=9)
         y -= 13
 
     # Breakdown table.
     y -= 10
     vat_col_x = right - 95
-    page.text(MARGIN, y, "Spesifikasjon", size=8, bold=True)
-    page.right(vat_col_x, y, "Mva", size=8, bold=True)
-    page.right(right, y, "Beløp NOK", size=8, bold=True)
+    page.text(MARGIN, y, "Specification" if en else "Spesifikasjon", size=8, bold=True)
+    page.right(vat_col_x, y, "VAT" if en else "Mva", size=8, bold=True)
+    page.right(right, y, "Amount NOK" if en else "Beløp NOK", size=8, bold=True)
     page.line(MARGIN, y - 5, right)
     y -= 18
 
     doc_no = document.document_number or str(document.id)
     rows: list[tuple[str, str, Decimal, bool]] = [
-        (f"Opprinnelig fakturabeløp (faktura {doc_no})", "", invoice_total, False),
+        (
+            f"Original invoice amount (invoice {doc_no})"
+            if en
+            else f"Opprinnelig fakturabeløp (faktura {doc_no})",
+            "",
+            invoice_total,
+            False,
+        ),
     ]
     if previously_paid > ZERO:
-        rows.append(("Tidligere innbetalt", "", -previously_paid, False))
+        rows.append(
+            ("Previously paid" if en else "Tidligere innbetalt", "", -previously_paid, False)
+        )
     if prior_charges > ZERO:
-        rows.append(("Tidligere påløpte purregebyr og renter", "0 %", prior_charges, False))
-    if previously_paid > ZERO or prior_charges > ZERO:
-        rows.append(("Gjenstående hovedstol", "", principal_amount, False))
-    if fee_amount > ZERO:
-        rows.append(("Purregebyr (inkassoforskriften § 1-2)", "0 %", fee_amount, False))
-    if interest_amount > ZERO:
-        rate_text = _format_rate_pct(interest_rate)
-        day_word = "dag" if interest_days == 1 else "dager"
         rows.append(
             (
-                f"Forsinkelsesrente ({interest_days} {day_word}, {rate_text} % p.a.)",
+                "Previously accrued reminder fees and interest"
+                if en
+                else "Tidligere påløpte purregebyr og renter",
                 "0 %",
-                interest_amount,
+                prior_charges,
                 False,
             )
         )
+    if previously_paid > ZERO or prior_charges > ZERO:
+        rows.append(
+            ("Remaining principal" if en else "Gjenstående hovedstol", "", principal_amount, False)
+        )
+    if fee_amount > ZERO:
+        rows.append(
+            (
+                "Reminder fee (inkassoforskriften § 1-2)"
+                if en
+                else "Purregebyr (inkassoforskriften § 1-2)",
+                "0 %",
+                fee_amount,
+                False,
+            )
+        )
+    if interest_amount > ZERO:
+        rate_text = _format_rate_pct(interest_rate, language=lang)
+        if en:
+            day_word = "day" if interest_days == 1 else "days"
+            int_label = f"Late payment interest ({interest_days} {day_word}, {rate_text}% p.a.)"
+        else:
+            day_word = "dag" if interest_days == 1 else "dager"
+            int_label = f"Forsinkelsesrente ({interest_days} {day_word}, {rate_text} % p.a.)"
+        rows.append((int_label, "0 %", interest_amount, False))
 
     for label, vat_label, amount, is_bold in rows:
         page.text(MARGIN, y, label, size=9, bold=is_bold)
@@ -213,15 +280,20 @@ def render_reminder(
     # Total line.
     y -= 4
     page.line(MARGIN, y + 10, right, width=0.75, grey=0.4)
-    page.text(MARGIN, y - 5, "Totalt å betale", size=11, bold=True)
-    page.right(right, y - 5, f"{_kroner(total_amount)} kr", size=11, bold=True)
+    page.text(MARGIN, y - 5, "Total due" if en else "Totalt å betale", size=11, bold=True)
+    total_str = f"NOK {_kroner(total_amount)}" if en else f"{_kroner(total_amount)} kr"
+    page.right(right, y - 5, total_str, size=11, bold=True)
     y -= 28
 
     if fee_amount > ZERO or interest_amount > ZERO or prior_charges > ZERO:
         page.text(
             MARGIN,
             y,
-            "Purregebyr og forsinkelsesrente er unntatt merverdiavgift (mval. § 3-6).",
+            (
+                "Reminder fees and late payment interest are exempt from VAT (mval. § 3-6)."
+                if en
+                else "Purregebyr og forsinkelsesrente er unntatt merverdiavgift (mval. § 3-6)."
+            ),
             size=8,
         )
         y -= 18
@@ -230,9 +302,18 @@ def render_reminder(
     if kind is ReminderKind.INKASSOVARSEL:
         page.line(MARGIN, y + 6, right, width=0.75, grey=0.5)
         y -= 8
-        page.text(MARGIN, y, "Inkassovarsel (inkassoloven § 9)", size=9.5, bold=True)
+        page.text(
+            MARGIN,
+            y,
+            "Debt collection notice (inkassoloven § 9)"
+            if en
+            else "Inkassovarsel (inkassoloven § 9)",
+            size=9.5,
+            bold=True,
+        )
         y -= 14
-        for line in wrap(INKASSOVARSEL_STATUTORY_TEXT, 9, content_width):
+        statutory = INKASSOVARSEL_STATUTORY_TEXT_EN if en else INKASSOVARSEL_STATUTORY_TEXT
+        for line in wrap(statutory, 9, content_width):
             page.text(MARGIN, y, line, size=9, bold=True)
             y -= 13
         y -= 4
@@ -248,10 +329,12 @@ def render_reminder(
     # Payment details block.
     payment_parts = []
     if document.seller_bank_account:
-        payment_parts.append(f"Kontonummer {document.seller_bank_account}")
+        acct_lbl = "Bank account" if en else "Kontonummer"
+        payment_parts.append(f"{acct_lbl} {document.seller_bank_account}")
     if document.payment_reference:
         payment_parts.append(f"KID {document.payment_reference}")
-    payment_parts.append(f"Ny forfallsdato {new_due_date.isoformat()}")
+    due_lbl = "New due date" if en else "Ny forfallsdato"
+    payment_parts.append(f"{due_lbl} {new_due_date.isoformat()}")
     page.text(MARGIN, y, "   ".join(payment_parts), size=9.5, bold=True)
 
     return _build_pdf([page])

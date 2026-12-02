@@ -32,6 +32,10 @@ whoever is on that device may know it.
    stays signed in.
 5. To sign out the device they are on, press «Logg ut» at the top right of
    any page.
+6. To revoke a phone or tablet that uses Face ID or Android Biometrics in the
+   Myntos mobile app, scroll to «Mobilenheter med biometri» and press «Fjern»
+   on its row (or «Fjern alle mobilenheter» to revoke every enrolled mobile
+   device at once).
 
 ## If something stops them
 

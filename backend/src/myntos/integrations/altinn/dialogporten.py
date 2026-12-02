@@ -24,6 +24,7 @@ Security & privacy invariants:
 
 from __future__ import annotations
 
+import logging
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
@@ -33,6 +34,8 @@ import httpx
 
 from myntos.core.config import Settings, get_settings
 from myntos.core.urls import safe_https_url
+
+logger = logging.getLogger(__name__)
 
 SCOPE = "digdir:dialogporten"
 _ENDUSER_PATH = "/dialogporten/api/v1/enduser/dialogs"
@@ -440,7 +443,8 @@ def parse_dialog_list(payload: Any, *, settings: Settings | None = None) -> Dial
     """Parse ``GET /dialogporten/api/v1/enduser/dialogs`` response."""
     cfg = settings or get_settings()
     if not isinstance(payload, dict):
-        return DialogListPage(items=(), has_next_page=False, continuation_token=None)
+        logger.error("Altinn Dialogporten returned non-object JSON for dialog list")
+        raise DialogportenError("Uventet svar fra Altinn Dialogporten.")
     raw_items = payload.get("items")
     items: list[DialogSummary] = []
     if isinstance(raw_items, list):
@@ -459,7 +463,8 @@ def parse_dialog_detail(payload: Any, *, settings: Settings | None = None) -> Di
     """Parse ``GET /dialogporten/api/v1/enduser/dialogs/{dialogId}`` response."""
     cfg = settings or get_settings()
     if not isinstance(payload, dict):
-        return None
+        logger.error("Altinn Dialogporten returned non-object JSON for dialog detail")
+        raise DialogportenError("Uventet svar fra Altinn Dialogporten.")
     summary = _parse_summary_fields(payload, cfg)
     if summary is None:
         return None
@@ -528,9 +533,14 @@ async def list_dialogs(
         async with _client() as client:
             response = await client.get(url, params=params, headers=headers)
     except httpx.HTTPError as err:
+        logger.error("Altinn Dialogporten list failed: %s", type(err).__name__, exc_info=err)
         raise DialogportenError("Klarte ikke å nå Altinn Dialogporten.") from err
 
     if response.status_code >= 400:
+        if response.status_code in (401, 403, 404):
+            logger.warning("Altinn Dialogporten list answered HTTP %d", response.status_code)
+        else:
+            logger.error("Altinn Dialogporten list answered HTTP %d", response.status_code)
         raise DialogportenError(
             f"Altinn Dialogporten svarte HTTP {response.status_code}.",
             status_code=response.status_code,
@@ -539,6 +549,7 @@ async def list_dialogs(
     try:
         body: Any = response.json()
     except ValueError as err:
+        logger.error("Altinn Dialogporten list returned unreadable JSON", exc_info=err)
         raise DialogportenError(
             "Uventet svar fra Altinn Dialogporten.",
             status_code=response.status_code,
@@ -571,11 +582,16 @@ async def get_dialog(
         async with _client() as client:
             response = await client.get(url, headers=headers)
     except httpx.HTTPError as err:
+        logger.error("Altinn Dialogporten detail failed: %s", type(err).__name__, exc_info=err)
         raise DialogportenError("Klarte ikke å nå Altinn Dialogporten.") from err
 
     if response.status_code == httpx.codes.NOT_FOUND:
         return None
     if response.status_code >= 400:
+        if response.status_code in (401, 403):
+            logger.warning("Altinn Dialogporten detail answered HTTP %d", response.status_code)
+        else:
+            logger.error("Altinn Dialogporten detail answered HTTP %d", response.status_code)
         raise DialogportenError(
             f"Altinn Dialogporten svarte HTTP {response.status_code}.",
             status_code=response.status_code,
@@ -584,6 +600,7 @@ async def get_dialog(
     try:
         body: Any = response.json()
     except ValueError as err:
+        logger.error("Altinn Dialogporten detail returned unreadable JSON", exc_info=err)
         raise DialogportenError(
             "Uventet svar fra Altinn Dialogporten.",
             status_code=response.status_code,

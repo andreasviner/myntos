@@ -1,12 +1,10 @@
 """Sending, reading back, withdrawing and handling feedback.
 
-The sender's half (:func:`submit`, :func:`find`, :func:`withdraw`,
-:func:`published`) is what the public routes call. The operator's half, from
-:func:`for_operator` down, is called by ``python -m myntos.domain.feedback.triage``
-on the machine, and the reading and the status by the operator's page
-(``/drift/``, :mod:`myntos.api.v1.operator`), which only the operator key
-opens. Replying, publishing and deleting stay on the machine: docs/feedback.md
-and docs/operator.md say why.
+The sender's half (:func:`submit`, :func:`find`, :func:`withdraw`) is what the
+public routes call. There is no public listing of feedback; only the operator
+reads submissions, on ``/drift/`` (:mod:`myntos.api.v1.operator`) or through
+``python -m myntos.domain.feedback.triage`` on the machine. Replying and
+deleting stay on the machine: docs/feedback.md and docs/operator.md say why.
 """
 
 from __future__ import annotations
@@ -14,9 +12,12 @@ from __future__ import annotations
 import hashlib
 import re
 import secrets
+import threading
+from collections import deque
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
+from pydantic import EmailStr, TypeAdapter, ValidationError
 from sqlalchemy import ColumnElement, delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -30,8 +31,8 @@ from myntos.domain.feedback.errors import (
 from myntos.domain.feedback.models import (
     AGENT_NAME_LENGTH,
     CLOSED_STATUSES,
+    CONTACT_EMAIL_LENGTH,
     PAGE_LENGTH,
-    SUMMARY_LENGTH,
     Feedback,
     FeedbackKind,
     FeedbackSource,
@@ -52,12 +53,62 @@ _REFERENCE_BYTES = 15
 
 _WINDOW = timedelta(hours=1)
 
-# Every C0 control except tab and newline, and DEL. Pasted text carries them
-# (a carriage return from Windows, an escape sequence from a terminal), and the
-# operator reads this in a terminal.
-_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+# Every C0 control except tab and newline, DEL, C1 controls (0x80-0x9f, which
+# include 8-bit CSI 0x9b), and Unicode bidirectional overrides/isolates/marks
+# (SEC-42). The operator reads feedback in a terminal.
+_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")
 _BLANK_LINES = re.compile(r"\n{3,}")
 _WHITESPACE = re.compile(r"\s+")
+_EMAIL_ADAPTER: TypeAdapter[EmailStr] = TypeAdapter(EmailStr)
+
+# Monotonic process-level anti-abuse trackers that survive POST+DELETE cycling
+# (SEC-29). No sender identity or IP is stored — only submission timestamps.
+_rate_lock = threading.Lock()
+_recent_submissions: deque[datetime] = deque()
+_last_notice_sent_at: datetime | None = None
+_MAX_TRACKED_SUBMISSIONS = 4096
+
+
+def forget_rate_limits() -> None:
+    """Reset process-level feedback submission & notification throttles (tests)."""
+    global _last_notice_sent_at
+    with _rate_lock:
+        _recent_submissions.clear()
+        _last_notice_sent_at = None
+
+
+def strip_terminal_controls(value: str) -> str:
+    """Remove C0/C1 control characters and Unicode bidi overrides for safe display (SEC-42)."""
+    return _CONTROL.sub("", value)
+
+
+def _recent_memory_count(now: datetime) -> int:
+    cutoff = now - _WINDOW
+    with _rate_lock:
+        while _recent_submissions and _recent_submissions[0] <= cutoff:
+            _recent_submissions.popleft()
+        return sum(1 for ts in _recent_submissions if cutoff < ts <= now)
+
+
+def _record_submission(now: datetime) -> None:
+    cutoff = now - _WINDOW
+    with _rate_lock:
+        while _recent_submissions and _recent_submissions[0] <= cutoff:
+            _recent_submissions.popleft()
+        if len(_recent_submissions) >= _MAX_TRACKED_SUBMISSIONS:
+            _recent_submissions.popleft()
+        _recent_submissions.append(now)
+
+
+def claim_notice_slot(*, now: datetime | None = None) -> bool:
+    """Return True at most once per quiet hour, unaffected by feedback withdrawals (SEC-29)."""
+    global _last_notice_sent_at
+    ts = now or utc_now()
+    with _rate_lock:
+        if _last_notice_sent_at is not None and ts - _last_notice_sent_at < _WINDOW:
+            return False
+        _last_notice_sent_at = ts
+        return True
 
 
 @dataclass(frozen=True)
@@ -69,6 +120,7 @@ class Submission:
     page: str | None = None
     source: FeedbackSource = FeedbackSource.PERSON
     agent_name: str | None = None
+    contact_email: str | None = None
 
 
 def hash_reference(reference: str) -> str:
@@ -93,7 +145,32 @@ def _clean_line(value: str | None, *, label: str, limit: int) -> str | None:
     return line
 
 
-def _checked(submission: Submission) -> tuple[str, str | None, str | None]:
+def _clean_contact_email(value: str | None) -> str | None:
+    """Validate an optional contact e-mail address, returning ``None`` when blank.
+
+    Validated in the domain with Pydantic's ``EmailStr`` adapter rather than on
+    the request schema so malformed input fails with ``invalid_feedback`` and a
+    clear bokmål message, matching the other feedback fields.
+    """
+    if value is None:
+        return None
+    cleaned = _CONTROL.sub("", value).strip()
+    if not cleaned:
+        return None
+    if len(cleaned) > CONTACT_EMAIL_LENGTH:
+        raise InvalidFeedbackError(f"E-postadressen kan være høyst {CONTACT_EMAIL_LENGTH} tegn.")
+    try:
+        validated = str(_EMAIL_ADAPTER.validate_python(cleaned))
+    except ValidationError as error:
+        raise InvalidFeedbackError(
+            "Skriv en gyldig e-postadresse, eller la feltet stå tomt."
+        ) from error
+    if len(validated) > CONTACT_EMAIL_LENGTH:
+        raise InvalidFeedbackError(f"E-postadressen kan være høyst {CONTACT_EMAIL_LENGTH} tegn.")
+    return validated
+
+
+def _checked(submission: Submission) -> tuple[str, str | None, str | None, str | None]:
     text = _clean_text(submission.text)
     if len(text) < TEXT_MIN_LENGTH:
         raise InvalidFeedbackError(
@@ -108,12 +185,13 @@ def _checked(submission: Submission) -> tuple[str, str | None, str | None]:
     agent_name = _clean_line(
         submission.agent_name, label="Navnet på agenten", limit=AGENT_NAME_LENGTH
     )
+    contact_email = _clean_contact_email(submission.contact_email)
     if submission.source is FeedbackSource.PERSON:
         # A name for a program, on something a person sent, would be a field
         # nobody can explain later. Dropped rather than refused: the person
         # did nothing wrong, the client did.
         agent_name = None
-    return text, page, agent_name
+    return text, page, agent_name, contact_email
 
 
 async def _count(db: AsyncSession, *conditions: ColumnElement[bool]) -> int:
@@ -136,9 +214,10 @@ async def submit(
     cap on unread items is reached, which is about everybody's feedback
     together and never about this sender (docs/feedback.md, the cap).
     """
-    text, page, agent_name = _checked(submission)
+    text, page, agent_name, contact_email = _checked(submission)
     now = now or utc_now()
-    if await _count(db, Feedback.created_at > now - _WINDOW) >= max_per_hour:
+    db_hour_count = await _count(db, Feedback.created_at > now - _WINDOW)
+    if max(db_hour_count, _recent_memory_count(now)) >= max_per_hour:
         raise FeedbackBusyError(
             "Det har kommet mange tilbakemeldinger den siste timen. Prøv igjen om en time."
         )
@@ -155,11 +234,13 @@ async def submit(
         agent_name=agent_name,
         text=text,
         page=page,
+        contact_email=contact_email,
         status=FeedbackStatus.NEW,
         created_at=now,
     )
     db.add(item)
     await db.flush()
+    _record_submission(now)
     return item, reference
 
 
@@ -177,26 +258,13 @@ async def find(db: AsyncSession, reference: str) -> Feedback:
 
 
 async def withdraw(db: AsyncSession, reference: str) -> None:
-    """Delete what the holder of ``reference`` sent, published summary and all.
+    """Delete what the holder of ``reference`` sent.
 
     The only way a sender can take back what they wrote, and therefore the
     whole of their right to erasure: nothing else ties the row to them.
     """
     await db.delete(await find(db, reference))
     await db.flush()
-
-
-async def published(db: AsyncSession, *, limit: int = 200) -> list[Feedback]:
-    """What the operator chose to show, most recently changed first."""
-    rows = await db.scalars(
-        select(Feedback)
-        .where(Feedback.summary.is_not(None))
-        .order_by(
-            func.coalesce(Feedback.changed_at, Feedback.created_at).desc(), Feedback.id.desc()
-        )
-        .limit(limit)
-    )
-    return list(rows)
 
 
 async def arrived_since(db: AsyncSession, since: datetime, *, before_id: int) -> int:
@@ -263,26 +331,6 @@ def set_reply(item: Feedback, reply: str | None, *, now: datetime | None = None)
     item.reply = cleaned or None
     if item.status is FeedbackStatus.NEW:
         item.status = FeedbackStatus.READ
-    item.changed_at = now or utc_now()
-
-
-def publish(item: Feedback, summary: str, *, now: datetime | None = None) -> None:
-    """Show the item on the public list, under the operator's own words.
-
-    The sender's text is never published, because it is the one part nobody
-    but the sender has read for what it might contain (the models docstring).
-    """
-    line = _clean_line(summary, label="Sammendraget", limit=SUMMARY_LENGTH)
-    if line is None:
-        raise InvalidFeedbackError("Et sammendrag trengs for å vise den offentlig.")
-    item.summary = line
-    if item.status is FeedbackStatus.NEW:
-        item.status = FeedbackStatus.READ
-    item.changed_at = now or utc_now()
-
-
-def unpublish(item: Feedback, *, now: datetime | None = None) -> None:
-    item.summary = None
     item.changed_at = now or utc_now()
 
 

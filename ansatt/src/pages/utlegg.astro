@@ -1,0 +1,279 @@
+---
+import AnsattLayout from '../layouts/AnsattLayout.astro';
+---
+
+<AnsattLayout title="Utlegg & reise | Myntos Ansattportal">
+  <div id="utlegg-banner" class="notice" hidden></div>
+
+  <section class="card">
+    <div class="card-head">
+      <h2>Nytt utlegg eller reiseregning</h2>
+      <span id="rates-pill" class="badge">Henter satser …</span>
+    </div>
+
+    <div id="ocr-box" class="ocr-box" hidden>
+      <label class="btn btn-ghost btn-sm" for="ocr-file" style="cursor:pointer;">
+        Les kvittering med KI (bilde/PDF)
+      </label>
+      <input id="ocr-file" type="file" accept="image/*,.pdf" hidden />
+      <span id="ocr-status" class="muted-sm"></span>
+      <pre id="ocr-output" class="ocr-output" hidden></pre>
+    </div>
+
+    <form id="claim-form" class="claim-grid">
+      <div class="field">
+        <label for="cl-type">Type</label>
+        <select id="cl-type" class="input">
+          <option value="utlegg">Utlegg (kvittering)</option>
+          <option value="reiseregning">Reiseregning (bil / diett / reise)</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="cl-title">Tittel</label>
+        <input id="cl-title" class="input" type="text" required maxlength="200" placeholder="F.eks. Kundemøte Bergen" />
+      </div>
+      <div class="field">
+        <label for="cl-kind">Linjetype</label>
+        <select id="cl-kind" class="input">
+          <option value="utlegg">Kontant/kort-utlegg (NOK)</option>
+          <option value="bilgodtgjorelse">Bilgodtgjørelse (km)</option>
+          <option value="diett">Diett (Statens / trekkfri sats)</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="cl-date">Dato</label>
+        <input id="cl-date" class="input" type="date" required />
+      </div>
+      <div class="field" id="f-amount">
+        <label for="cl-amount">Beløp (kr)</label>
+        <input id="cl-amount" class="input num" type="text" inputmode="decimal" placeholder="450,00" />
+      </div>
+      <div class="field" id="f-km" hidden>
+        <label for="cl-km">Kilometer (km)</label>
+        <input id="cl-km" class="input num" type="text" inputmode="decimal" placeholder="120" />
+      </div>
+      <div class="field" id="f-diett" hidden>
+        <label for="cl-diett">Diettype</label>
+        <select id="cl-diett" class="input"></select>
+      </div>
+      <div class="field">
+        <label for="cl-desc">Beskrivelse</label>
+        <input id="cl-desc" class="input" type="text" required maxlength="255" placeholder="F.eks. Togbillett / parkering" />
+      </div>
+      <div class="field" style="justify-content:flex-end;">
+        <button class="btn btn-primary" type="submit">Send inn som utkast</button>
+      </div>
+    </form>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <h2>Mine utlegg og reiseregninger</h2>
+    </div>
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>Tittel</th>
+            <th>Type</th>
+            <th class="num">Totalt</th>
+            <th>Status</th>
+            <th style="text-align:right;">Handling</th>
+          </tr>
+        </thead>
+        <tbody id="claims-body"></tbody>
+      </table>
+    </div>
+  </section>
+</AnsattLayout>
+
+<script>
+  import { api, type Company } from '../lib/api';
+  import { CLAIM_STATUS_LABELS, escapeHtml, fmtNok, isoDate } from '../lib/format';
+  import { requirePortalContext } from '../lib/session';
+
+  let company: Company | null = null;
+  const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+
+  function showBanner(msg: string, kind: 'ok' | 'err' = 'ok') {
+    const el = $('utlegg-banner');
+    el.className = `notice notice-${kind}`;
+    el.textContent = msg;
+    el.hidden = false;
+  }
+
+  function syncLineFields() {
+    const kind = $<HTMLSelectElement>('cl-kind').value;
+    $('f-amount').hidden = kind !== 'utlegg';
+    $('f-km').hidden = kind !== 'bilgodtgjorelse';
+    $('f-diett').hidden = kind !== 'diett';
+  }
+
+  async function refreshClaims() {
+    if (!company) return;
+    const cid = company.id;
+    const list = await api.listClaims(cid);
+    const body = $('claims-body');
+    if (list.length === 0) {
+      body.innerHTML = '<tr><td colspan="6" class="muted">Du har ikke sendt inn noen utlegg eller reiseregninger ennå.</td></tr>';
+      return;
+    }
+    body.innerHTML = list
+      .map(
+        (c) => `
+        <tr>
+          <td class="num">#${c.claim_number}</td>
+          <td><strong>${escapeHtml(c.title)}</strong><div class="muted-sm">${c.items.length} linje(r)${c.attachments.length ? ` · ${c.attachments.length} vedlegg` : ''}</div></td>
+          <td>${escapeHtml(c.claim_type === 'reiseregning' ? 'Reiseregning' : 'Utlegg')}</td>
+          <td class="num"><strong>${fmtNok(c.total_amount)}</strong></td>
+          <td><span class="badge ${c.status === 'utbetalt' || c.status === 'bokfort' ? 'badge-ok' : 'badge-warn'}">${escapeHtml(CLAIM_STATUS_LABELS[c.status] ?? c.status)}</span></td>
+          <td style="text-align:right;">
+            ${c.can_delete ? `<button class="btn btn-ghost btn-sm" type="button" data-del="${c.id}">Slett utkast</button>` : ''}
+            ${c.can_attach_receipt ? `<label class="btn btn-ghost btn-sm" style="cursor:pointer;">Legg ved kvittering<input type="file" data-attach="${c.id}" accept="image/*,.pdf" hidden /></label>` : ''}
+          </td>
+        </tr>`,
+      )
+      .join('');
+
+    body.querySelectorAll<HTMLButtonElement>('[data-del]').forEach((btn) => {
+      btn.onclick = async () => {
+        try {
+          await api.deleteClaim(cid, Number(btn.dataset.del));
+          showBanner('Utkastet ble slettet.');
+          await refreshClaims();
+        } catch (err) {
+          showBanner(err instanceof Error ? err.message : 'Kunne ikke slette.', 'err');
+        }
+      };
+    });
+    body.querySelectorAll<HTMLInputElement>('[data-attach]').forEach((inp) => {
+      inp.onchange = async () => {
+        const file = inp.files?.[0];
+        if (!file) return;
+        try {
+          await api.attachReceipt(cid, Number(inp.dataset.attach), file);
+          showBanner('Kvittering vedlagt!');
+          await refreshClaims();
+        } catch (err) {
+          showBanner(err instanceof Error ? err.message : 'Kunne ikke laste opp vedlegg.', 'err');
+        }
+      };
+    });
+  }
+
+  async function init() {
+    try {
+      const ctx = await requirePortalContext();
+      if (!ctx || !ctx.company) return;
+      company = ctx.company;
+      const cid = company.id;
+
+      $<HTMLInputElement>('cl-date').value = isoDate(new Date());
+      $('cl-kind').onchange = syncLineFields;
+      syncLineFields();
+
+      if (company.ki_enabled) {
+        $('ocr-box').hidden = false;
+        $<HTMLInputElement>('ocr-file').onchange = async (ev) => {
+          const file = (ev.target as HTMLInputElement).files?.[0];
+          if (!file) return;
+          $('ocr-status').textContent = 'Leser kvittering med KI …';
+          try {
+            const res = await api.readReceiptOcr(cid, file);
+            $('ocr-status').textContent = res.empty ? 'Fant ingen tekst på bildet.' : 'Kvittering lest:';
+            const out = $('ocr-output');
+            out.textContent = res.text;
+            out.hidden = res.empty;
+          } catch (err) {
+            $('ocr-status').textContent =
+              err instanceof Error ? err.message : 'Kunne ikke lese kvitteringen.';
+          }
+        };
+      }
+
+      const rates = await api.getTravelRates(cid);
+      $('rates-pill').textContent = `Km-sats ${rates.year}: ${rates.km_tax_free.replace('.', ',')} kr/km`;
+      const diettSel = $<HTMLSelectElement>('cl-diett');
+      for (const d of rates.diett) {
+        const opt = document.createElement('option');
+        opt.value = d.code;
+        opt.textContent = `${d.label} (${d.tax_free} kr)`;
+        diettSel.appendChild(opt);
+      }
+
+      $('claim-form').onsubmit = async (ev) => {
+        ev.preventDefault();
+        if (!company) return;
+        const claim_type = $<HTMLSelectElement>('cl-type').value;
+        const title = $<HTMLInputElement>('cl-title').value.trim();
+        const item_kind = $<HTMLSelectElement>('cl-kind').value;
+        const occurred_on = $<HTMLInputElement>('cl-date').value;
+        const description = $<HTMLInputElement>('cl-desc').value.trim();
+
+        const item: Record<string, unknown> = { item_kind, occurred_on, description };
+        if (item_kind === 'utlegg') {
+          const amt = $<HTMLInputElement>('cl-amount').value.trim().replace(',', '.');
+          if (!amt || Number(amt) <= 0) return showBanner('Oppgi gyldig beløp.', 'err');
+          item.gross_amount = amt;
+        } else if (item_kind === 'bilgodtgjorelse') {
+          const km = $<HTMLInputElement>('cl-km').value.trim().replace(',', '.');
+          if (!km || Number(km) <= 0) return showBanner('Oppgi antall kilometer.', 'err');
+          item.km = km;
+        } else if (item_kind === 'diett') {
+          item.diett_type = diettSel.value;
+          item.quantity = 1;
+        }
+
+        try {
+          await api.createClaim(cid, { claim_type, title, items: [item] });
+          $<HTMLInputElement>('cl-title').value = '';
+          $<HTMLInputElement>('cl-desc').value = '';
+          $<HTMLInputElement>('cl-amount').value = '';
+          $<HTMLInputElement>('cl-km').value = '';
+          showBanner('Utlegg/reiseregning sendt inn som utkast til godkjenning.');
+          await refreshClaims();
+        } catch (err) {
+          showBanner(err instanceof Error ? err.message : 'Kunne ikke lagre utlegget.', 'err');
+        }
+      };
+
+      await refreshClaims();
+    } catch (err) {
+      showBanner(err instanceof Error ? err.message : 'Kunne ikke laste utlegg og satser.', 'err');
+    }
+  }
+
+  init();
+</script>
+
+<style>
+  .ocr-box {
+    margin-bottom: 0.9rem;
+    padding: 0.7rem 0.85rem;
+    border-radius: var(--radius-small);
+    border: 1px dashed var(--accent-line);
+    background: var(--surface-2);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.6rem;
+  }
+  .ocr-output {
+    width: 100%;
+    margin: 0.4rem 0 0;
+    padding: 0.55rem;
+    border-radius: 6px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    white-space: pre-wrap;
+    font-size: 0.8rem;
+    max-height: 160px;
+    overflow-y: auto;
+  }
+  .claim-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 0.75rem;
+  }
+</style>

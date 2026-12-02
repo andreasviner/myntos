@@ -1,4 +1,6 @@
 ---
+import Loader from '../components/Loader.astro';
+import Mascot from '../components/Mascot.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 ---
 
@@ -19,23 +21,42 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       <p class="muted orgnr" id="orgnr"></p>
     </div>
     <div class="head-actions">
-      <a class="btn btn-ghost" href="#forskudd">Forskuddsbetalinger</a>
-      <a class="btn btn-ghost" href="/attestering/">Attestering</a>
-      <a class="btn btn-ghost" href="/innkommende/">Mottatt</a>
-      <a class="btn btn-ghost" href="/bank/">Bankavstemming</a>
-      <a class="btn btn-ghost" href="/parter/">Leverandører</a>
+      <button
+        type="button"
+        class="btn btn-primary"
+        id="toggle-form-btn"
+        aria-expanded="false"
+        aria-controls="form-card"
+        hidden
+      >
+        + Registrer leverandørfaktura
+      </button>
     </div>
   </header>
 
   <p class="lead">
-    Bokfør mottatte leverandørfakturaer og kreditnotaer mot konto 2400 (Leverandørgjeld), så
-    kostnad og inngående mva lander i riktig periode mens bankkontoen venter til pengene faktisk
-    går ut. Betaling kan registreres rett her eller fra en utbetalingslinje under
+    Bokfør leverandørfakturaer og kreditnotaer mot konto 2400, og registrer betalinger her eller fra
     <a href="/bank/">Bankavstemming</a>.
   </p>
 
+  <nav class="utility-bar" aria-label="Seksjoner og relaterte sider">
+    <div class="utility-group">
+      <a class="utility-link" href="#forskudd">Forskuddsbetalinger</a>
+      <a class="utility-link" href="#valutavurdering">Valutavurdering</a>
+    </div>
+    <span class="utility-sep" aria-hidden="true"></span>
+    <div class="utility-group">
+      <a class="utility-link" href="/attestering/">Attestering</a>
+      <a class="utility-link" href="/innkommende/">Mottatt</a>
+      <a class="utility-link" href="/bank/">Bankavstemming</a>
+      <a class="utility-link" href="/parter/">Leverandører</a>
+    </div>
+  </nav>
+
   <p class="status" id="page-status" role="status" hidden></p>
-  <div class="empty" id="loading">Henter leverandørfakturaer …</div>
+  <div class="loading-box" id="loading">
+    <Loader variant="screen" label="Henter leverandørfakturaer …" />
+  </div>
 
   <div id="content" hidden>
     <div class="summary-grid">
@@ -64,13 +85,47 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       </p>
     </div>
 
+    <section class="card list-card" id="list-card">
+      <div class="list-head">
+        <h2 class="card-title">Leverandørfakturaer</h2>
+      </div>
+      <div class="list-toolbar">
+        <div class="filter-tabs" role="tablist" aria-label="Filtrer leverandørfakturaer etter status">
+          <button type="button" class="btn btn-small btn-primary" data-status-tab="ubetalt">
+            Ubetalte
+          </button>
+          <button type="button" class="btn btn-small btn-ghost" data-status-tab="forfalt">
+            Forfalte
+          </button>
+          <button type="button" class="btn btn-small btn-ghost" data-status-tab="betalt">
+            Betalte
+          </button>
+          <button type="button" class="btn btn-small btn-ghost" data-status-tab="alle">Alle</button>
+        </div>
+        <label class="supplier-filter">
+          <span class="muted">Leverandør</span>
+          <select id="supplier-filter"></select>
+        </label>
+      </div>
+
+      <p class="status" id="list-status" role="status" hidden></p>
+      <div id="invoice-list"></div>
+      <div class="empty-box empty-box-compact" id="invoice-empty" hidden>
+        <Mascot pose="bilag" width={104} />
+        <p>Ingen leverandørfakturaer å vise i denne visningen.</p>
+      </div>
+    </section>
+
     <section class="card form-card" id="form-card" hidden>
       <div class="form-head">
         <h2 class="card-title" id="form-title">Registrer leverandørfaktura</h2>
-        <label class="check">
-          <input type="checkbox" id="is-credit-note" />
-          <span>Dette er en leverandørkreditnota</span>
-        </label>
+        <div class="form-head-controls">
+          <label class="check">
+            <input type="checkbox" id="is-credit-note" />
+            <span>Dette er en leverandørkreditnota</span>
+          </label>
+          <button type="button" class="btn btn-ghost btn-small" id="close-form-btn">Skjul</button>
+        </div>
       </div>
       <p class="card-hint" id="credit-note-hint" hidden>
         En leverandørkreditnota reduserer kostnad og inngående mva og debiterer konto 2400
@@ -80,6 +135,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       <p class="status" id="form-status" role="status" hidden></p>
 
       <form id="supplier-invoice-form" novalidate>
+        <p class="field-hint no-suppliers-hint" id="no-suppliers-hint" hidden>
+          Ingen leverandører er registrert ennå. Bruk «Ny leverandør» under eller legg til under
+          <a href="/parter/">Parter</a>.
+        </p>
         <div class="form-grid">
           <div class="field supplier-field">
             <label for="party-select">Leverandør</label>
@@ -89,10 +148,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
                 Ny leverandør
               </button>
             </div>
-            <span class="field-hint" id="no-suppliers-hint" hidden>
-              Ingen leverandører er registrert ennå. Bruk «Ny leverandør» over eller legg til under
-              <a href="/parter/">Parter</a>.
-            </span>
           </div>
 
           <label class="field" for="invoice-number">
@@ -126,6 +181,55 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               autocomplete="off"
             />
           </label>
+
+          <label class="field" for="invoice-currency">
+            <span>Valuta</span>
+            <select id="invoice-currency">
+              <option value="NOK" selected>NOK (norske kroner)</option>
+              <option value="EUR">EUR (euro)</option>
+              <option value="USD">USD (amerikanske dollar)</option>
+              <option value="GBP">GBP (britiske pund)</option>
+              <option value="SEK">SEK (svenske kroner)</option>
+              <option value="DKK">DKK (danske kroner)</option>
+              <option value="CHF">CHF (sveitsiske franc)</option>
+              <option value="CAD">CAD (kanadiske dollar)</option>
+              <option value="AUD">AUD (australske dollar)</option>
+              <option value="JPY">JPY (japanske yen)</option>
+              <option value="PLN">PLN (polske zloty)</option>
+              <option value="ISK">ISK (islandske kroner)</option>
+            </select>
+          </label>
+        </div>
+
+        {/* Vises bare for utenlandsk valuta slik at NOK-fakturaer holdes enkle. */}
+        <div class="fx-rate-box" id="fx-rate-box" hidden>
+          <div class="form-grid">
+            <div class="field fx-rate-field">
+              <label for="exchange-rate">
+                Valutakurs (NOK per 1 <span id="fx-currency-unit">EUR</span>)
+              </label>
+              <div class="supplier-row">
+                <input
+                  type="text"
+                  id="exchange-rate"
+                  inputmode="decimal"
+                  autocomplete="off"
+                  placeholder="Hentes automatisk fra Norges Bank"
+                />
+                <button type="button" class="btn btn-ghost btn-small" id="fx-fetch-rate">
+                  Hent kurs fra Norges Bank
+                </button>
+              </div>
+            </div>
+            <label class="field" for="exchange-rate-date">
+              <span>Kursdato</span>
+              <input type="date" id="exchange-rate-date" />
+            </label>
+          </div>
+          <p class="field-hint" id="fx-rate-hint">
+            La valutakurs stå tom for å hente Norges Banks midkurs automatisk på fakturadatoen,
+            eller oppgi kursen manuelt. Bilaget bokføres i NOK med valutainformasjon for SAF-T.
+          </p>
         </div>
 
         {/* Hurtigoppretting av leverandør uten å forlate registreringsskjemaet. */}
@@ -176,7 +280,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             </button>
           </div>
           <div id="invoice-lines"></div>
-          <p class="field-hint">
+          <p class="field-hint" id="lines-currency-hint">
             Oppgi brutto beløp i NOK (inkl. mva) på hver linje. Myntos beregner netto og inngående
             mva ut fra mva-koden på fakturadatoen.
           </p>
@@ -193,31 +297,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           </button>
         </div>
       </form>
-    </section>
-
-    <section class="card list-card">
-      <div class="list-toolbar">
-        <div class="filter-tabs" role="tablist" aria-label="Filtrer leverandørfakturaer etter status">
-          <button type="button" class="btn btn-small btn-primary" data-status-tab="ubetalt">
-            Ubetalte
-          </button>
-          <button type="button" class="btn btn-small btn-ghost" data-status-tab="forfalt">
-            Forfalte
-          </button>
-          <button type="button" class="btn btn-small btn-ghost" data-status-tab="betalt">
-            Betalte
-          </button>
-          <button type="button" class="btn btn-small btn-ghost" data-status-tab="alle">Alle</button>
-        </div>
-        <label class="supplier-filter">
-          <span class="muted">Leverandør</span>
-          <select id="supplier-filter"></select>
-        </label>
-      </div>
-
-      <p class="status" id="list-status" role="status" hidden></p>
-      <div id="invoice-list"></div>
-      <p class="empty" id="invoice-empty" hidden>Ingen leverandørfakturaer å vise i denne visningen.</p>
     </section>
 
     {/* Forskuddsbetalinger til leverandører (konto 1480 / 1570) og avregning mot 2400 */}
@@ -250,8 +329,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           <label class="field" for="prep-account">
             <span>Forskuddskonto</span>
             <select id="prep-account">
-              <option value="1480">1480 Forskuddsbetaling til leverandører</option>
-              <option value="1570">1570 Andre kortsiktige fordringer / forskudd leverandører</option>
+              <option value="1480">1480 Forskudd leverandør</option>
+              <option value="1570">1570 Andre fordringer / forskudd</option>
             </select>
           </label>
           <label class="field" for="prep-bank">
@@ -282,9 +361,125 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
       <p class="status" id="prep-list-status" role="status" hidden></p>
       <div id="prepayment-list"></div>
-      <p class="empty" id="prepayment-empty" hidden>
-        Ingen forskuddsbetalinger registrert for valgt filter.
-      </p>
+      <div class="empty-box empty-box-compact" id="prepayment-empty" hidden>
+        <Mascot pose="tom" width={92} />
+        <p>Ingen forskuddsbetalinger registrert for valgt filter.</p>
+      </div>
+    </section>
+
+    {/* Årsavslutning: urealisert valutavurdering (regnskapsloven § 5-9) */}
+    <section class="card list-card" id="valutavurdering">
+      <div class="form-head">
+        <div>
+          <h2 class="card-title">Årsavslutning: valutavurdering</h2>
+          <p class="card-hint">
+            Vurder åpne kundefordringer (1500) og leverandørgjeld (2400) i utenlandsk valuta til
+            Norges Banks sluttkurs per balansedato (regnskapsloven § 5-9). Urealisert valutagevinst
+            føres kredit 8060 og urealisert valutatap føres debet 8160, uten mva.
+          </p>
+        </div>
+      </div>
+
+      <div class="reval-controls">
+        <label class="field" for="reval-date">
+          <span>Balansedato</span>
+          <input type="date" id="reval-date" required />
+        </label>
+        <button type="button" class="btn btn-primary btn-small" id="reval-preview-btn">
+          Forhåndsvis valutavurdering
+        </button>
+      </div>
+
+      <p class="status" id="reval-status" role="status" hidden></p>
+
+      <div class="reval-receipt" id="reval-receipt" role="status" hidden>
+        <p class="reval-receipt-title" id="reval-receipt-title"></p>
+        <p class="muted" id="reval-receipt-meta"></p>
+        <p><a id="reval-receipt-link" href="/bilag/">Åpne bilaget i bilagsregisteret</a></p>
+      </div>
+
+      <div id="reval-preview" hidden>
+        <p class="muted reval-rates-line" id="reval-rates"></p>
+        <div class="reval-kpi-grid">
+          <div class="reval-kpi">
+            <span class="summary-label">Urealisert valutagevinst (8060)</span>
+            <strong class="reval-kpi-val num" id="reval-gain">0,00 kr</strong>
+          </div>
+          <div class="reval-kpi">
+            <span class="summary-label">Urealisert valutatap (8160)</span>
+            <strong class="reval-kpi-val num" id="reval-loss">0,00 kr</strong>
+          </div>
+          <div class="reval-kpi">
+            <span class="summary-label">Netto valutaeffekt</span>
+            <strong class="reval-kpi-val num" id="reval-net">0,00 kr</strong>
+          </div>
+        </div>
+
+        <div class="reval-warnings" id="reval-warnings" hidden></div>
+
+        <div id="reval-empty" class="muted" hidden>
+          Ingen åpne kundefordringer eller leverandørfakturaer i utenlandsk valuta per valgt dato.
+        </div>
+
+        <div id="reval-tables" hidden>
+          <h3 class="reval-sub">Åpne valutaposter</h3>
+          <div class="table-scroll">
+            <table class="reval-table">
+              <thead>
+                <tr>
+                  <th>Konto</th>
+                  <th>Dokument</th>
+                  <th>Part</th>
+                  <th class="num">Åpent beløp</th>
+                  <th class="num">Bokført NOK</th>
+                  <th class="num">Sluttkurs</th>
+                  <th class="num">Vurdert NOK</th>
+                  <th class="num">Gevinst / tap</th>
+                </tr>
+              </thead>
+              <tbody id="reval-items-body"></tbody>
+            </table>
+          </div>
+
+          <h3 class="reval-sub">Bilagsforslag (debet = kredit, uten mva)</h3>
+          <div class="table-scroll">
+            <table class="reval-table">
+              <thead>
+                <tr>
+                  <th>Konto</th>
+                  <th>Part</th>
+                  <th>Tekst</th>
+                  <th class="num">Debet</th>
+                  <th class="num">Kredit</th>
+                </tr>
+              </thead>
+              <tbody id="reval-lines-body"></tbody>
+              <tfoot>
+                <tr class="reval-sum-row">
+                  <td colspan="3">Sum bilag</td>
+                  <td class="num" id="reval-sum-debit">0,00 kr</td>
+                  <td class="num" id="reval-sum-credit">0,00 kr</td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+
+          <div class="reval-post-row" id="reval-post-wrap" hidden>
+            <label class="field reval-desc-field" for="reval-desc">
+              <span>Valgfri bilagstekst</span>
+              <input
+                type="text"
+                id="reval-desc"
+                maxlength="255"
+                placeholder="Valutavurdering av åpne poster per 31.12"
+              />
+            </label>
+            <button type="button" class="btn btn-primary" id="reval-post-btn">
+              Bokfør valutavurdering
+            </button>
+          </div>
+        </div>
+      </div>
     </section>
   </div>
 </BaseLayout>
@@ -308,16 +503,69 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   .head-actions {
     display: flex;
     flex-wrap: wrap;
+    align-items: center;
     gap: 0.5rem;
+  }
+  .utility-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem 0.75rem;
+    margin: -0.35rem 0 1.25rem;
+    padding: 0.45rem 0;
+    border-top: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
+  }
+  .utility-group {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 0.75rem;
+  }
+  .utility-sep {
+    width: 1px;
+    height: 0.95rem;
+    background: var(--border-strong);
+  }
+  .utility-link {
+    font-size: 0.85rem;
+    font-weight: 550;
+    color: var(--muted);
+    text-decoration: none;
+    padding: 0.15rem 0.3rem;
+    margin-inline: -0.3rem;
+    border-radius: 6px;
+    transition:
+      color 120ms ease,
+      background-color 120ms ease;
+  }
+  .utility-link:hover {
+    color: var(--accent);
+    background: var(--surface-2);
+  }
+  #content {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1.25rem;
+  }
+  #content[hidden] {
+    display: none;
+  }
+  #content > .card,
+  #content > section {
+    margin-top: 0;
   }
   .summary-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
     gap: 1rem;
-    margin-bottom: 1.25rem;
-  }
-  .summary-card {
     margin: 0;
+  }
+  .summary-grid > .card,
+  .summary-grid > .summary-card,
+  .summary-grid > .card + .card {
+    margin-top: 0;
+    margin-bottom: 0;
   }
   .summary-label {
     margin: 0;
@@ -336,9 +584,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     margin: 0;
     font-size: 0.88rem;
   }
-  .card + .card,
-  .card + section {
-    margin-top: 1.25rem;
+  .list-head {
+    margin-bottom: 0.85rem;
+  }
+  .list-head .card-title {
+    margin: 0;
   }
   .form-head {
     display: flex;
@@ -351,6 +601,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   .form-head .card-title {
     margin: 0;
   }
+  .form-head-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem;
+  }
   .check {
     display: inline-flex;
     align-items: center;
@@ -358,11 +614,21 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     font-size: 0.92rem;
     cursor: pointer;
   }
+  .no-suppliers-hint {
+    margin: 0 0 0.75rem;
+  }
   .form-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
     gap: 0.75rem 1rem;
-    margin-bottom: 0.75rem;
+    align-items: end;
+    margin-bottom: 0.9rem;
+  }
+  .form-grid .field {
+    margin-bottom: 0;
+  }
+  #prepayment-form .form-grid {
+    grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr));
   }
   .supplier-field {
     grid-column: span 2;
@@ -411,14 +677,31 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
   #invoice-lines :global(.line-row) {
     display: grid;
-    grid-template-columns: minmax(11rem, 1.4fr) minmax(8rem, 0.9fr) minmax(7rem, 0.7fr) minmax(10rem, 1.2fr) auto;
+    grid-template-columns: minmax(12rem, 1.35fr) minmax(16.5rem, 1.75fr) minmax(7.5rem, 0.7fr) minmax(9rem, 1fr) auto;
     gap: 0.5rem;
     align-items: end;
     margin-bottom: 0.6rem;
   }
-  @media (max-width: 860px) {
+  #invoice-lines :global(.line-row .field),
+  #invoice-list :global(.pay-form .field),
+  #prepayment-list :global(.pay-form .field) {
+    margin-bottom: 0;
+  }
+  .supplier-field > label {
+    display: block;
+    font-weight: 600;
+    font-size: 0.9rem;
+    margin-bottom: 0.35rem;
+    color: var(--fg);
+  }
+  @media (max-width: 58rem) {
     #invoice-lines :global(.line-row) {
-      grid-template-columns: 1fr 1fr;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  @media (max-width: 34rem) {
+    #invoice-lines :global(.line-row) {
+      grid-template-columns: minmax(0, 1fr);
     }
   }
   .form-actions {
@@ -442,8 +725,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
   .supplier-filter {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 0.5rem;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .supplier-filter select {
+    width: auto;
+    max-width: 100%;
   }
   .num {
     font-variant-numeric: tabular-nums;
@@ -512,9 +802,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     background: var(--gold-soft);
   }
   #invoice-list :global(.badge[data-tone='danger']) {
-    color: var(--negative);
-    border-color: var(--negative);
-    background: rgba(196, 45, 45, 0.08);
+    color: var(--danger);
+    border-color: var(--danger-line);
+    background: var(--danger-bg);
   }
   #invoice-list :global(.badge[data-tone='muted']) {
     color: var(--muted);
@@ -565,7 +855,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     cursor: pointer;
   }
   #invoice-list :global(.attach-input) {
-    display: none;
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  #invoice-list :global(.attach-label:has(.attach-input:focus-visible)) {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
   }
   .prepayment-form {
     margin: 0.75rem 0 1rem;
@@ -676,6 +977,142 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     grid-column: 1 / -1;
     margin: 0;
   }
+  .fx-rate-box {
+    margin: 0.75rem 0 1rem;
+    padding: 0.85rem 1rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--bg);
+  }
+  .fx-rate-field {
+    grid-column: span 2;
+  }
+  .fx-rate-field > label {
+    display: block;
+    font-weight: 600;
+    font-size: 0.9rem;
+    margin-bottom: 0.35rem;
+    color: var(--fg);
+  }
+  @media (max-width: 720px) {
+    .fx-rate-field {
+      grid-column: span 1;
+    }
+  }
+  #invoice-list :global(.pay-fx-hint) {
+    grid-column: 1 / -1;
+    margin: 0;
+    font-size: 0.86rem;
+    color: var(--muted);
+  }
+  .reval-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 0.75rem;
+    margin-bottom: 0.9rem;
+  }
+  .reval-controls .field {
+    margin-bottom: 0;
+    max-width: 14rem;
+  }
+  .reval-rates-line {
+    margin: 0 0 0.75rem;
+    font-size: 0.9rem;
+  }
+  .reval-kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+    gap: 0.75rem;
+    margin-bottom: 1rem;
+  }
+  .reval-kpi {
+    padding: 0.75rem 0.9rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--bg);
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+  }
+  .reval-kpi-val {
+    font-size: 1.15rem;
+    font-weight: 700;
+  }
+  .reval-warnings {
+    margin: 0 0 1rem;
+    padding: 0.75rem 1rem;
+    border-radius: var(--radius-small);
+    border: 1px solid var(--gold, #b58900);
+    background: var(--gold-soft);
+    font-size: 0.9rem;
+  }
+  .reval-warnings :global(ul) {
+    margin: 0.35rem 0 0;
+    padding-left: 1.2rem;
+  }
+  .reval-sub {
+    margin: 1rem 0 0.5rem;
+    font-size: 1rem;
+  }
+  .table-scroll {
+    overflow-x: auto;
+  }
+  .reval-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.9rem;
+  }
+  .reval-table th,
+  .reval-table :global(td) {
+    padding: 0.5rem 0.65rem;
+    border-bottom: 1px solid var(--border);
+    text-align: left;
+  }
+  .reval-table th.num,
+  .reval-table :global(td.num) {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .reval-table :global(.fx-gain-text) {
+    color: var(--accent);
+    font-weight: 600;
+  }
+  .reval-table :global(.fx-loss-text) {
+    color: var(--negative);
+    font-weight: 600;
+  }
+  .reval-sum-row td {
+    font-weight: 700;
+    border-top: 2px solid var(--border);
+    border-bottom: 0;
+  }
+  .reval-post-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 0.75rem;
+    margin-top: 1rem;
+  }
+  .reval-desc-field {
+    flex: 1 1 18rem;
+    margin-bottom: 0;
+  }
+  .reval-receipt {
+    margin: 0.75rem 0 1rem;
+    padding: 0.85rem 1rem;
+    border-radius: var(--radius-small);
+    border: 1px solid var(--accent-line, var(--accent));
+    background: var(--accent-soft);
+  }
+  .reval-receipt-title {
+    margin: 0 0 0.25rem;
+    font-weight: 600;
+  }
+  .reval-receipt p {
+    margin: 0.2rem 0 0;
+  }
 </style>
 
 <script>
@@ -684,15 +1121,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     applySupplierPrepayment,
     attachSupplierInvoiceDocument,
     createParty,
-    createSupplierInvoice,
     createSupplierPrepayment,
     documentUrl,
     getCompanyCatalogue,
     listAttesteringRequests,
     listParties,
-    listSupplierInvoices,
     listSupplierPrepayments,
-    registerSupplierPayment,
     reverseSupplierInvoice,
     reverseSupplierPrepayment,
     reverseSupplierPrepaymentApplication,
@@ -701,11 +1135,20 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type Company,
     type CompanyCatalogue,
     type Party,
-    type SupplierInvoice,
     type SupplierInvoiceFilter,
     type SupplierInvoiceLinePayload,
     type SupplierPrepayment,
   } from '../lib/api';
+  import {
+    createSupplierInvoiceFx,
+    getSupplierExchangeRate,
+    listSupplierInvoicesFx,
+    postFxRevaluation,
+    previewFxRevaluation,
+    registerSupplierPaymentFx,
+    type FxRevaluationPreview,
+    type SupplierInvoiceFx,
+  } from '../lib/api_valuta_oppgjor';
   import {
     attesteringProgressLabel,
     attesteringStatusLabel,
@@ -721,10 +1164,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     canPaySupplierInvoice,
     canReversePrepayment,
     canReverseSupplierInvoice,
+    estimateNokFromForeign,
+    estimateSupplierPaymentFxDiff,
+    formatCurrencyAmount,
+    formatExchangeRate,
     matchingOpenInvoicesForPrepayment,
     prepaymentStatusLabel,
     prepaymentStatusTone,
     purchaseCategories,
+    revaluationKindLabel,
     supplierStateLabel,
     supplierStateTone,
   } from '../lib/leverandorfaktura';
@@ -736,18 +1184,26 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const listStatus = el<HTMLParagraphElement>('#list-status');
   const prepFormStatus = el<HTMLParagraphElement>('#prep-form-status');
   const prepListStatus = el<HTMLParagraphElement>('#prep-list-status');
+  const revalStatus = el<HTMLParagraphElement>('#reval-status');
   const partySelect = el<HTMLSelectElement>('#party-select');
   const prepPartySelect = el<HTMLSelectElement>('#prep-party');
   const supplierFilter = el<HTMLSelectElement>('#supplier-filter');
   const linesContainer = el<HTMLDivElement>('#invoice-lines');
   const creditNoteCheck = el<HTMLInputElement>('#is-credit-note');
+  const currencySelect = el<HTMLSelectElement>('#invoice-currency');
+  const exchangeRateInput = el<HTMLInputElement>('#exchange-rate');
+  const exchangeRateDateInput = el<HTMLInputElement>('#exchange-rate-date');
+  const fxRateBox = el<HTMLDivElement>('#fx-rate-box');
+  const fxRateHint = el<HTMLParagraphElement>('#fx-rate-hint');
+  const linesCurrencyHint = el<HTMLParagraphElement>('#lines-currency-hint');
 
   let selskap: Company;
   let catalogue: CompanyCatalogue | null = null;
   let suppliers: Party[] = [];
-  let openInvoicesCache: SupplierInvoice[] = [];
+  let openInvoicesCache: SupplierInvoiceFx[] = [];
   let activeFilter: SupplierInvoiceFilter = 'ubetalt';
   let approvalsByInvoice = new Map<number, AttesteringRequest>();
+  let lastRevaluationPreview: FxRevaluationPreview | null = null;
 
   const mayWrite = (): boolean => canInCompany(selskap, 'ledger:write');
 
@@ -873,7 +1329,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     amountInput.className = 'line-amount';
     amountInput.placeholder = '0,00';
     amountInput.required = true;
-    amountField.append(node('span', 'Beløp (inkl. mva)'), amountInput);
+    const cur = currencySelect.value || 'NOK';
+    const amountLabel = node('span', cur === 'NOK' ? 'Beløp (inkl. mva)' : `Beløp i ${cur}`);
+    amountLabel.className = 'line-amount-label';
+    amountField.append(amountLabel, amountInput);
 
     const descField = node('label', undefined, 'field');
     const descInput = node('input');
@@ -895,15 +1354,40 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     refreshRemoveButtons();
   }
 
+  function syncCurrencyMode(): void {
+    const cur = (currencySelect.value || 'NOK').toUpperCase();
+    const isForeign = cur !== 'NOK';
+    show(fxRateBox, isForeign);
+    el('#fx-currency-unit').textContent = cur;
+    for (const label of linesContainer.querySelectorAll<HTMLSpanElement>('.line-amount-label')) {
+      label.textContent = isForeign ? `Beløp i ${cur}` : 'Beløp (inkl. mva)';
+    }
+    if (isForeign) {
+      linesCurrencyHint.textContent =
+        `Oppgi brutto beløp i ${cur} på hver linje. Myntos regner om til NOK med valgt kurs og bokfører ` +
+        'bilaget i NOK med valutainformasjon for SAF-T.';
+    } else {
+      exchangeRateInput.value = '';
+      exchangeRateDateInput.value = '';
+      linesCurrencyHint.textContent =
+        'Oppgi brutto beløp i NOK (inkl. mva) på hver linje. Myntos beregner netto og inngående ' +
+        'mva ut fra mva-koden på fakturadatoen.';
+    }
+  }
+
   function resetForm(): void {
     el<HTMLFormElement>('#supplier-invoice-form').reset();
     creditNoteCheck.checked = false;
+    currencySelect.value = 'NOK';
+    exchangeRateInput.value = '';
+    exchangeRateDateInput.value = '';
     updateCreditNoteMode();
     const today = todayIso();
     el<HTMLInputElement>('#invoice-date').value = today;
     el<HTMLInputElement>('#due-date').value = today;
     linesContainer.replaceChildren();
     addLineRow();
+    syncCurrencyMode();
   }
 
   function updateCreditNoteMode(): void {
@@ -923,8 +1407,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     }
   }
 
-  function renderInvoiceCard(invoice: SupplierInvoice): HTMLElement {
+  function renderInvoiceCard(invoice: SupplierInvoiceFx): HTMLElement {
     const card = node('article', undefined, 'inv-card');
+    const isForeign = invoice.currency !== 'NOK';
 
     const top = node('div', undefined, 'inv-top');
     const left = node('div');
@@ -933,6 +1418,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const stateBadge = node('span', supplierStateLabel(invoice.payment_state), 'badge');
     stateBadge.dataset.tone = supplierStateTone(invoice.payment_state);
     titleRow.append(title, stateBadge);
+    if (isForeign) {
+      const fxBadge = node(
+        'span',
+        `${invoice.currency} · kurs ${formatExchangeRate(invoice.exchange_rate)}`,
+        'badge',
+      );
+      fxBadge.dataset.tone = 'muted';
+      titleRow.append(fxBadge);
+    }
     if (invoice.is_credit_note) {
       const cnBadge = node('span', 'Kreditnota', 'badge');
       cnBadge.dataset.tone = 'muted';
@@ -954,6 +1448,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       `Forfall ${isoDate(invoice.due_date)}`,
       `Bilag ${invoice.voucher_no}`,
     ];
+    if (isForeign && invoice.exchange_rate_date) {
+      metaParts.push(`Kursdato ${isoDate(invoice.exchange_rate_date)}`);
+    }
     if (invoice.payment_reference) metaParts.push(`KID ${invoice.payment_reference}`);
     if (invoice.supplier_bank_account) {
       metaParts.push(`Konto ${kontonummer(invoice.supplier_bank_account)}`);
@@ -964,22 +1461,29 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const signPrefix = invoice.is_credit_note ? '−' : '';
     const mainAmount =
       invoice.payment_state === 'reversert'
-        ? kroner('0.00')
-        : `${signPrefix}${kroner(invoice.outstanding)}`;
+        ? formatCurrencyAmount('0.00', invoice.currency)
+        : `${signPrefix}${formatCurrencyAmount(invoice.outstanding, invoice.currency)}`;
     const mainLabel =
       invoice.payment_state === 'betalt'
-        ? `Betalt ${signPrefix}${kroner(invoice.gross_amount)}`
+        ? `Betalt ${signPrefix}${formatCurrencyAmount(invoice.gross_amount, invoice.currency)}`
         : invoice.payment_state === 'reversert'
           ? 'Reversert'
           : `Gjenstår ${mainAmount}`;
+    const subParts = [
+      `Fakturabeløp ${signPrefix}${formatCurrencyAmount(invoice.gross_amount, invoice.currency)}`,
+    ];
+    if (isForeign) {
+      subParts.push(`Bokført ${signPrefix}${kroner(invoice.nok_gross_total)}`);
+      if (invoice.payment_state !== 'betalt' && invoice.payment_state !== 'reversert') {
+        subParts.push(`Åpent i NOK ${kroner(invoice.outstanding_nok)}`);
+      }
+    }
+    if (invoice.paid_amount !== '0.00') {
+      subParts.push(`Betalt ${formatCurrencyAmount(invoice.paid_amount, invoice.currency)}`);
+    }
     right.append(
       node('div', mainLabel, 'inv-outstanding'),
-      node(
-        'div',
-        `Fakturabeløp ${signPrefix}${kroner(invoice.gross_amount)}` +
-          (invoice.paid_amount !== '0.00' ? ` · Betalt ${kroner(invoice.paid_amount)}` : ''),
-        'inv-sub-amount',
-      ),
+      node('div', subParts.join(' · '), 'inv-sub-amount'),
     );
     top.append(left, right);
     card.append(top);
@@ -1004,11 +1508,24 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     if (invoice.payments.length > 0) {
       const payList = node('ul', undefined, 'inv-payments-list');
       for (const pay of invoice.payments) {
+        const fxDiffNum = Number(pay.fx_gain_loss);
+        let fxNote = '';
+        if (isForeign) {
+          const nokText = `betalt ${kroner(pay.paid_nok)}`;
+          if (fxDiffNum > 0) {
+            fxNote = `, ${nokText}, valutagevinst ${kroner(pay.fx_gain_loss)} på 8060`;
+          } else if (fxDiffNum < 0) {
+            fxNote = `, ${nokText}, valutatap ${kroner(String(Math.abs(fxDiffNum).toFixed(2)))} på 8160`;
+          } else {
+            fxNote = `, ${nokText}`;
+          }
+        }
         payList.append(
           node(
             'li',
             `${invoice.is_credit_note ? 'Tilbakebetalt' : 'Betalt'} ${isoDate(pay.paid_on)}: ` +
-              `${kroner(pay.amount)} (bilag ${pay.voucher_no}, konto ${pay.payment_account})`,
+              `${formatCurrencyAmount(pay.amount, invoice.currency)}${fxNote} ` +
+              `(bilag ${pay.voucher_no}, konto ${pay.payment_account})`,
           ),
         );
       }
@@ -1059,7 +1576,49 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         amountInput.inputMode = 'decimal';
         amountInput.value = invoice.outstanding.replace('.', ',');
         amountInput.required = true;
-        amountField.append(node('span', 'Beløp (NOK)'), amountInput);
+        amountField.append(
+          node('span', isForeign ? `Beløp i ${invoice.currency}` : 'Beløp (NOK)'),
+          amountInput,
+        );
+
+        let nokPaidInput: HTMLInputElement | null = null;
+        let payFxHint: HTMLParagraphElement | null = null;
+        let nokField: HTMLLabelElement | null = null;
+        if (isForeign) {
+          nokField = node('label', undefined, 'field');
+          nokPaidInput = node('input');
+          nokPaidInput.type = 'text';
+          nokPaidInput.inputMode = 'decimal';
+          nokPaidInput.value = invoice.outstanding_nok.replace('.', ',');
+          nokPaidInput.placeholder = invoice.outstanding_nok.replace('.', ',');
+          nokField.append(node('span', 'Betalt beløp i NOK (fra bank)'), nokPaidInput);
+
+          payFxHint = node('p', undefined, 'pay-fx-hint');
+          const updatePayFxPreview = (): void => {
+            if (payFxHint === null || nokPaidInput === null) return;
+            const rawForeign = amountInput.value.trim().replace(/\s+/g, '').replace(',', '.');
+            const rawNok = nokPaidInput.value.trim().replace(/\s+/g, '').replace(',', '.');
+            const isFull = Number(rawForeign) === Number(invoice.outstanding);
+            const carryingNok = isFull
+              ? invoice.outstanding_nok
+              : (estimateNokFromForeign(rawForeign, invoice.exchange_rate) ?? invoice.outstanding_nok);
+            if (!rawNok) {
+              payFxHint.textContent = `Bokført verdi på 2400: ${kroner(carryingNok)}. La feltet stå tomt for 0,00 kr i valutadifferanse.`;
+              return;
+            }
+            const diff = estimateSupplierPaymentFxDiff(carryingNok, rawNok, invoice.is_credit_note);
+            if (diff.kind === 'gain') {
+              payFxHint.textContent = `Valutagevinst ${kroner(diff.amount)} føres kredit konto 8060 (mva-fritt).`;
+            } else if (diff.kind === 'loss') {
+              payFxHint.textContent = `Valutatap ${kroner(diff.amount)} føres debet konto 8160 (mva-fritt).`;
+            } else {
+              payFxHint.textContent = `Ingen valutadifferanse (bokført verdi ${kroner(carryingNok)}).`;
+            }
+          };
+          amountInput.addEventListener('input', updatePayFxPreview);
+          nokPaidInput.addEventListener('input', updatePayFxPreview);
+          updatePayFxPreview();
+        }
 
         const methodField = node('label', undefined, 'field');
         const methodSelect = node('select');
@@ -1075,7 +1634,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         const payStatus = node('p', undefined, 'status');
         payStatus.hidden = true;
 
-        payForm.append(dateField, amountField, methodField, paySubmit, payStatus);
+        payForm.append(dateField, amountField);
+        if (nokField !== null) payForm.append(nokField);
+        payForm.append(methodField, paySubmit);
+        if (payFxHint !== null) payForm.append(payFxHint);
+        payForm.append(payStatus);
 
         payToggle.addEventListener('click', () => {
           if (payForm !== null) payForm.hidden = !payForm.hidden;
@@ -1084,16 +1647,21 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         payForm.addEventListener('submit', (event) => {
           event.preventDefault();
           const cleaned = amountInput.value.trim().replace(/\s+/g, '').replace(',', '.');
+          const cleanedNok =
+            nokPaidInput !== null
+              ? nokPaidInput.value.trim().replace(/\s+/g, '').replace(',', '.')
+              : '';
           if (!dateInput.value || !cleaned) {
             setStatus(payStatus, 'Oppgi både betalingsdato og beløp.');
             return;
           }
           paySubmit.disabled = true;
           clearStatus(payStatus);
-          void registerSupplierPayment(selskap.id, invoice.id, {
+          void registerSupplierPaymentFx(selskap.id, invoice.id, {
             paid_on: dateInput.value,
             amount: cleaned,
             payment_method: methodSelect.value as 'bank' | 'kontant',
+            nok_paid_amount: isForeign && cleanedNok ? cleanedNok : null,
           })
             .then(async () => {
               await refreshList();
@@ -1455,12 +2023,136 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     return card;
   }
 
+  async function fetchExchangeRateForForm(): Promise<void> {
+    const currency = (currencySelect.value || 'NOK').toUpperCase();
+    if (currency === 'NOK') return;
+    const invoiceDate = el<HTMLInputElement>('#invoice-date').value || todayIso();
+    const fetchBtn = el<HTMLButtonElement>('#fx-fetch-rate');
+    fetchBtn.disabled = true;
+    fxRateHint.textContent = `Henter Norges Banks midkurs for ${currency} per ${isoDate(invoiceDate)} …`;
+    try {
+      const quoted = await getSupplierExchangeRate(selskap.id, currency, invoiceDate);
+      exchangeRateInput.value = formatExchangeRate(quoted.exchange_rate);
+      exchangeRateDateInput.value = quoted.quoted_on;
+      fxRateHint.textContent =
+        `Norges Banks midkurs per ${isoDate(quoted.quoted_on)}: ` +
+        `1 ${quoted.currency_code} = ${formatExchangeRate(quoted.exchange_rate)} NOK. ` +
+        'Du kan overstyre kursen manuelt ved behov.';
+    } catch (error: unknown) {
+      fxRateHint.textContent =
+        error instanceof ApiError
+          ? error.message
+          : 'Kunne ikke hente valutakurs fra Norges Bank. Du kan oppgi kursen manuelt.';
+    } finally {
+      fetchBtn.disabled = false;
+    }
+  }
+
+  function renderRevaluationPreview(preview: FxRevaluationPreview): void {
+    lastRevaluationPreview = preview;
+    show(el('#reval-preview'), true);
+
+    const ratesLine = el('#reval-rates');
+    if (preview.closing_rates.length > 0) {
+      const rateParts = preview.closing_rates.map((r) => {
+        const src = r.source === 'manuell' ? 'manuell' : `Norges Bank ${isoDate(r.quoted_on)}`;
+        return `1 ${r.currency} = ${formatExchangeRate(r.closing_rate)} NOK (${src})`;
+      });
+      ratesLine.textContent = `Sluttkurser per ${isoDate(preview.as_of_date)}: ${rateParts.join(' · ')}`;
+    } else {
+      ratesLine.textContent = `Ingen utenlandske valutaer med åpne poster per ${isoDate(preview.as_of_date)}.`;
+    }
+
+    el('#reval-gain').textContent = kroner(preview.total_unrealized_gain);
+    el('#reval-loss').textContent = kroner(preview.total_unrealized_loss);
+    const netNum = Number(preview.net_fx_effect);
+    el('#reval-net').textContent = `${netNum > 0 ? '+' : ''}${kroner(preview.net_fx_effect)}`;
+
+    const warningsBox = el('#reval-warnings');
+    if (preview.warnings.length > 0) {
+      const ul = node('ul');
+      for (const warning of preview.warnings) {
+        ul.append(node('li', warning));
+      }
+      warningsBox.replaceChildren(node('strong', 'Merknader før bokføring'), ul);
+      show(warningsBox, true);
+    } else {
+      warningsBox.replaceChildren();
+      show(warningsBox, false);
+    }
+
+    if (preview.items.length === 0) {
+      show(el('#reval-empty'), true);
+      show(el('#reval-tables'), false);
+      show(el('#reval-post-wrap'), false);
+      return;
+    }
+
+    show(el('#reval-empty'), false);
+    show(el('#reval-tables'), true);
+
+    const itemsBody = el('#reval-items-body');
+    const itemRows: HTMLElement[] = [];
+    for (const item of preview.items) {
+      const tr = node('tr');
+      const gainNum = Number(item.unrealized_gain);
+      const lossNum = Number(item.unrealized_loss);
+      const diffCell = node('td', '0,00 kr', 'num');
+      if (gainNum > 0) {
+        diffCell.textContent = `+${kroner(item.unrealized_gain)} (8060)`;
+        diffCell.classList.add('fx-gain-text');
+      } else if (lossNum > 0) {
+        diffCell.textContent = `-${kroner(item.unrealized_loss)} (8160)`;
+        diffCell.classList.add('fx-loss-text');
+      }
+      tr.append(
+        node('td', revaluationKindLabel(item.kind)),
+        node('td', `${item.document_number} (${isoDate(item.document_date)})`),
+        node('td', item.party_name),
+        node('td', formatCurrencyAmount(item.open_foreign_amount, item.currency), 'num'),
+        node('td', kroner(item.carrying_nok), 'num'),
+        node('td', formatExchangeRate(item.closing_rate), 'num'),
+        node('td', kroner(item.closing_nok), 'num'),
+        diffCell,
+      );
+      itemRows.push(tr);
+    }
+    itemsBody.replaceChildren(...itemRows);
+
+    const linesBody = el('#reval-lines-body');
+    const lineRows: HTMLElement[] = [];
+    if (preview.lines.length === 0) {
+      const tr = node('tr');
+      const td = node('td', 'Ingen urealisert kursdifferanse å bokføre per valgt dato.', 'muted');
+      td.colSpan = 5;
+      tr.append(td);
+      lineRows.push(tr);
+    } else {
+      for (const line of preview.lines) {
+        const tr = node('tr');
+        tr.append(
+          node('td', `${line.account_number} ${line.account_description}`),
+          node('td', line.party_name ?? '–'),
+          node('td', line.description),
+          node('td', line.debit !== '0.00' ? kroner(line.debit) : '', 'num'),
+          node('td', line.credit !== '0.00' ? kroner(line.credit) : '', 'num'),
+        );
+        lineRows.push(tr);
+      }
+    }
+    linesBody.replaceChildren(...lineRows);
+
+    el('#reval-sum-debit').textContent = kroner(preview.total_debit);
+    el('#reval-sum-credit').textContent = kroner(preview.total_credit);
+    show(el('#reval-post-wrap'), mayWrite() && preview.lines.length > 0);
+  }
+
   async function refreshList(): Promise<void> {
     const selectedParty = supplierFilter.value ? Number(supplierFilter.value) : null;
     try {
       const [data, openData, approvalItems, prepData] = await Promise.all([
-        listSupplierInvoices(selskap.id, activeFilter, selectedParty),
-        listSupplierInvoices(selskap.id, 'ubetalt', null),
+        listSupplierInvoicesFx(selskap.id, activeFilter, selectedParty),
+        listSupplierInvoicesFx(selskap.id, 'ubetalt', null),
         listAttesteringRequests(selskap.id, { document_kind: 'leverandorfaktura' }),
         listSupplierPrepayments(selskap.id, selectedParty),
       ]);
@@ -1491,9 +2183,41 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     }
   }
 
+  function setFormOpen(open: boolean, scroll = false): void {
+    const canOpen = open && mayWrite();
+    const formCard = el('#form-card');
+    show(formCard, canOpen);
+    const toggleBtn = el<HTMLButtonElement>('#toggle-form-btn');
+    toggleBtn.setAttribute('aria-expanded', String(canOpen));
+    toggleBtn.textContent = canOpen ? 'Skjul skjema' : '+ Registrer leverandørfaktura';
+    toggleBtn.classList.toggle('btn-primary', !canOpen);
+    toggleBtn.classList.toggle('btn-ghost', canOpen);
+    if (canOpen && scroll) {
+      formCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }
+
   function wireControls(): void {
+    el<HTMLButtonElement>('#toggle-form-btn').addEventListener('click', () => {
+      const opening = el('#form-card').hidden;
+      setFormOpen(opening, opening);
+    });
+    el<HTMLButtonElement>('#close-form-btn').addEventListener('click', () => {
+      setFormOpen(false);
+    });
     creditNoteCheck.addEventListener('change', updateCreditNoteMode);
     el<HTMLButtonElement>('#add-line-btn').addEventListener('click', addLineRow);
+    currencySelect.addEventListener('change', () => {
+      syncCurrencyMode();
+      if (currencySelect.value !== 'NOK') {
+        exchangeRateInput.value = '';
+        exchangeRateDateInput.value = '';
+        void fetchExchangeRateForForm();
+      }
+    });
+    el<HTMLButtonElement>('#fx-fetch-rate').addEventListener('click', () => {
+      void fetchExchangeRateForForm();
+    });
 
     const quickPanel = el('#new-supplier-panel');
     const quickStatus = el<HTMLParagraphElement>('#quick-supplier-status');
@@ -1582,14 +2306,23 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
       submitBtn.disabled = true;
       const files = Array.from(el<HTMLInputElement>('#bilag-files').files ?? []);
+      const currency = (currencySelect.value || 'NOK').toUpperCase();
+      const rawExchangeRate = exchangeRateInput.value
+        .trim()
+        .replace(/\s+/g, '')
+        .replace(',', '.');
+      const exchangeRateDate = exchangeRateDateInput.value || null;
 
-      void createSupplierInvoice(selskap.id, {
+      void createSupplierInvoiceFx(selskap.id, {
         party_id: Number(partyRaw),
         invoice_number: invoiceNumber,
         invoice_date: invoiceDate,
         due_date: dueDate,
         payment_reference: el<HTMLInputElement>('#payment-reference').value.trim() || null,
         supplier_bank_account: el<HTMLInputElement>('#supplier-bank-account').value.trim() || null,
+        currency,
+        exchange_rate: currency !== 'NOK' && rawExchangeRate ? rawExchangeRate : null,
+        exchange_rate_date: currency !== 'NOK' ? exchangeRateDate : null,
         is_credit_note: creditNoteCheck.checked,
         description: el<HTMLInputElement>('#invoice-description').value.trim() || null,
         lines: linePayloads,
@@ -1599,9 +2332,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             await attachSupplierInvoiceDocument(selskap.id, created.id, file);
           }
           resetForm();
+          const fxNote =
+            created.currency !== 'NOK'
+              ? ` (${formatCurrencyAmount(created.gross_amount, created.currency)} = ${kroner(created.nok_gross_total)}, kurs ${formatExchangeRate(created.exchange_rate)})`
+              : '';
           setStatus(
             formStatus,
-            `Registrerte ${created.is_credit_note ? 'leverandørkreditnota' : 'leverandørfaktura'} nr. ${created.invoice_number} (bilag ${created.voucher_no}).`,
+            `Registrerte ${created.is_credit_note ? 'leverandørkreditnota' : 'leverandørfaktura'} nr. ${created.invoice_number}${fxNote} (bilag ${created.voucher_no}).`,
             'ok',
           );
           await refreshList();
@@ -1682,6 +2419,85 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           prepSubmit.disabled = false;
         });
     });
+
+    const revalPreviewBtn = el<HTMLButtonElement>('#reval-preview-btn');
+    const revalPostBtn = el<HTMLButtonElement>('#reval-post-btn');
+
+    revalPreviewBtn.addEventListener('click', () => {
+      const asOf = el<HTMLInputElement>('#reval-date').value;
+      if (!asOf) {
+        setStatus(revalStatus, 'Velg en balansedato før du forhåndsviser valutavurderingen.');
+        return;
+      }
+      clearStatus(revalStatus);
+      show(el('#reval-receipt'), false);
+      revalPreviewBtn.disabled = true;
+      void previewFxRevaluation(selskap.id, asOf)
+        .then((preview) => {
+          renderRevaluationPreview(preview);
+        })
+        .catch((error: unknown) => {
+          setStatus(
+            revalStatus,
+            error instanceof ApiError
+              ? error.message
+              : 'Vi fikk ikke beregnet valutavurderingen.',
+          );
+        })
+        .finally(() => {
+          revalPreviewBtn.disabled = false;
+        });
+    });
+
+    revalPostBtn.addEventListener('click', () => {
+      if (lastRevaluationPreview === null || lastRevaluationPreview.lines.length === 0) return;
+      const preview = lastRevaluationPreview;
+      const ok = window.confirm(
+        `Bokføre urealisert valutavurdering per ${isoDate(preview.as_of_date)}?\n\n` +
+          `Urealisert valutagevinst (8060): ${kroner(preview.total_unrealized_gain)}\n` +
+          `Urealisert valutatap (8160): ${kroner(preview.total_unrealized_loss)}\n` +
+          `Sum bilag (debet = kredit): ${kroner(preview.total_debit)}\n\n` +
+          'Bilaget bokføres uten mva i journal BILAG og kan reverseres som vanlig bilag ved behov.',
+      );
+      if (!ok) return;
+      revalPostBtn.disabled = true;
+      clearStatus(revalStatus);
+      const rates: Record<string, string> = {};
+      for (const r of preview.closing_rates) {
+        rates[r.currency] = r.closing_rate;
+      }
+      const desc = el<HTMLInputElement>('#reval-desc').value.trim() || null;
+      void postFxRevaluation(selskap.id, {
+        as_of_date: preview.as_of_date,
+        rates: Object.keys(rates).length > 0 ? rates : null,
+        description: desc,
+      })
+        .then((booked) => {
+          el('#reval-receipt-title').textContent =
+            `Valutavurdering bokført som bilag ${booked.voucher_no} (${isoDate(booked.as_of_date)})`;
+          el('#reval-receipt-meta').textContent =
+            `Gevinst 8060: ${kroner(booked.total_unrealized_gain)} · ` +
+            `Tap 8160: ${kroner(booked.total_unrealized_loss)} · ` +
+            `Sum bilag: ${kroner(booked.total_debit)}`;
+          const link = el<HTMLAnchorElement>('#reval-receipt-link');
+          link.href = `/bilag/?q=${encodeURIComponent(booked.voucher_no)}`;
+          show(el('#reval-receipt'), true);
+          show(el('#reval-post-wrap'), false);
+          el<HTMLInputElement>('#reval-desc').value = '';
+          lastRevaluationPreview = null;
+        })
+        .catch((error: unknown) => {
+          setStatus(
+            revalStatus,
+            error instanceof ApiError
+              ? error.message
+              : 'Vi fikk ikke bokført valutavurderingen.',
+          );
+        })
+        .finally(() => {
+          revalPostBtn.disabled = false;
+        });
+    });
   }
 
   async function init(): Promise<void> {
@@ -1712,8 +2528,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
       populateSupplierSelects();
       show(el('#readonly'), !mayWrite());
-      show(el('#form-card'), mayWrite());
+      show(el('#toggle-form-btn'), mayWrite());
       show(el('#prepayment-form'), mayWrite());
+      el<HTMLInputElement>('#reval-date').value = `${new Date().getFullYear()}-12-31`;
       if (mayWrite()) {
         resetForm();
         el<HTMLInputElement>('#prep-date').value = todayIso();
@@ -1721,7 +2538,22 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       wireControls();
       updateTabButtons();
       await refreshList();
+      let hasAnyBills = openInvoicesCache.length > 0;
+      if (!hasAnyBills) {
+        try {
+          const allBills = await listSupplierInvoicesFx(selskap.id, 'alle', null);
+          hasAnyBills = allBills.items.length > 0;
+        } catch {
+          // If the extra check fails, fall back to keeping the form accessible.
+        }
+      }
+      const params = new URLSearchParams(window.location.search);
+      const wantsNew = params.get('ny') === '1' || window.location.hash === '#ny';
+      setFormOpen(mayWrite() && (!hasAnyBills || wantsNew), false);
       show(el('#content'), true);
+      if (wantsNew && mayWrite()) {
+        el('#form-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
     } catch (error: unknown) {
       setStatus(
         pageStatus,

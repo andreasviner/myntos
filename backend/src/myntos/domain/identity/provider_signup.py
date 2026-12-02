@@ -143,6 +143,7 @@ async def complete_signup(
     token: str,
     email: str,
     organization_name: str | None = None,
+    preferred_language: str = "nb",
 ) -> User:
     """Create the account a held identity was waiting for.
 
@@ -185,6 +186,7 @@ async def complete_signup(
     user = User(
         email=normalised,
         full_name=row.full_name.strip(),
+        preferred_language="en" if preferred_language == "en" else "nb",
         # No password, and an address nobody has confirmed. Both are honest:
         # BankID is the way in, and the address is only what was typed.
         password_hash=None,

@@ -1,0 +1,652 @@
+---
+import PortalLayout from '../layouts/PortalLayout.astro';
+---
+
+<PortalLayout title="KI-assistent | Myntos Timelister">
+  <div class="privacy-banner">
+    <strong>Privat timeliste-KI (null regnskapsinnsyn):</strong>
+    Assistenten bruker selskapets felles KI-kvote og modeller, men ser <em>utelukkende</em> dine
+    egne timer, tildelte prosjekter (uten timesatser eller budsjett) og egne data. Den har ingen
+    tilgang til regnskap, fakturaer, bank eller kollegers lønn og timer.
+  </div>
+
+  <div id="ki-error" class="notice notice-err" hidden></div>
+  <div id="ki-off" class="card" hidden>
+    <h2>KI er slått av for selskapet</h2>
+    <p class="muted">
+      En administrator eller eier må aktivere KI i selskapsinnstillingene før KI-assistenten kan
+      brukes.
+    </p>
+  </div>
+
+  <div id="ki-shell" class="ki-shell" hidden>
+    <aside class="card ki-sidebar">
+      <div class="card-head">
+        <h2>Mine samtaler</h2>
+        <button id="btn-new-thread" class="btn btn-primary btn-sm" type="button">+ Ny</button>
+      </div>
+      <div id="quota-box" class="quota-box" hidden>
+        <div class="quota-row">
+          <span>Selskapets ukekvote</span>
+          <strong id="quota-pct" class="num">100 %</strong>
+        </div>
+        <div class="quota-bar"><div id="quota-fill" class="quota-fill"></div></div>
+      </div>
+      <div id="thread-list" class="thread-list"></div>
+    </aside>
+
+    <section class="card ki-main">
+      <div class="ki-header">
+        <strong id="active-thread-title">Ny samtale</strong>
+        <div id="level-picker" class="chip-row" role="radiogroup" aria-label="Velg KI-nivå"></div>
+      </div>
+
+      <div id="messages-box" class="messages-box">
+        <div class="empty-chat">
+          <p><strong>Spør om dine egne timer, fleksitid eller be meg foreslå en timeregistrering.</strong></p>
+          <div class="chip-row" style="justify-content:center; margin-top: 0.75rem;">
+            <button class="chip prompt-chip" type="button">Oppsummer timene mine denne uken</button>
+            <button class="chip prompt-chip" type="button">Hvor mye fleksitid har jeg nå?</button>
+            <button class="chip prompt-chip" type="button">Hvilke prosjekter kan jeg føre timer på?</button>
+            <button class="chip prompt-chip" type="button">Registrer 7,5 timer i dag som normaltid</button>
+          </div>
+        </div>
+      </div>
+
+      <form id="chat-form" class="chat-form">
+        <textarea
+          id="chat-input"
+          class="input"
+          rows="2"
+          maxlength="4000"
+          placeholder="Skriv en melding … (f.eks. «Før 4 timer utvikling på prosjekt X i dag»)"
+          required
+        ></textarea>
+        <button id="btn-send" class="btn btn-primary" type="submit">Send</button>
+      </form>
+    </section>
+  </div>
+</PortalLayout>
+
+<script>
+  import {
+    ApiError,
+    api,
+    streamEmployeeChat,
+    type Company,
+    type EmployeeChatMessage,
+    type EmployeeChatThreadSummary,
+    type EmployeeKiStatus,
+    type KiLevel,
+    type ProposedTimerAction,
+  } from '../lib/api';
+  import { reportUnexpectedError } from '../lib/clienterrors';
+  import { escapeHtml, renderMarkdownSimple } from '../lib/format';
+  import { LANG_EVENT, isEnglish, t, translateText } from '../lib/i18n';
+  import { requirePortalContext, safeNext } from '../lib/session';
+
+  let company: Company | null = null;
+  let kiStatus: EmployeeKiStatus | null = null;
+  let threads: EmployeeChatThreadSummary[] = [];
+  let activeThreadId: number | null = null;
+  let selectedLevel: KiLevel = 'free';
+  let sending = false;
+  let activeStreamController: AbortController | null = null;
+  let openThreadGen = 0;
+
+  function abortActiveStream() {
+    if (activeStreamController !== null) {
+      activeStreamController.abort();
+      activeStreamController = null;
+    }
+  }
+
+  const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+
+  function showErr(msg: string) {
+    const el = $('ki-error');
+    el.textContent = msg;
+    el.hidden = false;
+  }
+
+  function renderLevels() {
+    if (!kiStatus) return;
+    const box = $('level-picker');
+    box.innerHTML = '';
+    for (const lv of kiStatus.levels) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `chip${lv.level === selectedLevel ? ' active' : ''}${lv.level === 'ultra' ? ' chip-ultra' : ''}`;
+      const label = isEnglish() ? translateText(lv.name) : lv.name;
+      btn.textContent = label;
+      btn.disabled = !lv.available;
+      btn.title = lv.available
+        ? t(`Bruk ${label}`, `Use ${label}`)
+        : t(
+            `${label} er ikke tilgjengelig på nåværende plan`,
+            `${label} is not available on the current plan`,
+          );
+      btn.onclick = () => {
+        selectedLevel = lv.level;
+        renderLevels();
+      };
+      box.appendChild(btn);
+    }
+
+    const qBox = $('quota-box');
+    if (kiStatus.weekly) {
+      qBox.hidden = false;
+      $('quota-pct').textContent = `${kiStatus.weekly.remaining_percent}${isEnglish() ? '%' : ' %'}`;
+      $('quota-fill').style.width = `${kiStatus.weekly.remaining_percent}%`;
+    } else {
+      qBox.hidden = true;
+    }
+  }
+
+  function renderThreads() {
+    const list = $('thread-list');
+    list.innerHTML = '';
+    if (threads.length === 0) {
+      list.innerHTML = `<p class="muted-sm">${escapeHtml(t('Ingen lagrede samtaler ennå.', 'No saved conversations yet.'))}</p>`;
+      return;
+    }
+    const delLabel = t('Slett samtale', 'Delete conversation');
+    for (const thread of threads) {
+      const row = document.createElement('div');
+      row.className = `thread-item${thread.id === activeThreadId ? ' active' : ''}`;
+      row.innerHTML = `
+        <button class="thread-open" type="button">
+          <div class="thread-title" data-no-translate>${escapeHtml(thread.title)}</div>
+          <div class="thread-prev" data-no-translate>${escapeHtml(thread.preview ?? '')}</div>
+        </button>
+        <button class="thread-del" type="button" title="${escapeHtml(delLabel)}" aria-label="${escapeHtml(delLabel)}">×</button>
+      `;
+      row.querySelector<HTMLButtonElement>('.thread-open')!.onclick = () => {
+        void openThread(thread.id);
+      };
+      row.querySelector<HTMLButtonElement>('.thread-del')!.onclick = async () => {
+        if (!company) return;
+        if (activeThreadId === thread.id) abortActiveStream();
+        try {
+          await api.deleteEmployeeThread(company.id, thread.id);
+          if (activeThreadId === thread.id) {
+            openThreadGen += 1;
+            activeThreadId = null;
+            const titleEl = $('active-thread-title');
+            titleEl.removeAttribute('data-no-translate');
+            titleEl.textContent = t('Ny samtale', 'New conversation');
+            $('messages-box').innerHTML = '';
+          }
+          await refreshThreads();
+        } catch (err) {
+          showErr(
+            err instanceof Error
+              ? err.message
+              : t('Kunne ikke slette samtalen.', 'Could not delete conversation.'),
+          );
+        }
+      };
+      list.appendChild(row);
+    }
+  }
+
+  function buildActionCard(action: ProposedTimerAction, threadId: number): HTMLElement {
+    const card = document.createElement('div');
+    card.className = 'action-card';
+    const warns = action.warnings
+      .map((w) => `<div class="muted-sm" style="color:var(--gold-ink);">⚠ ${escapeHtml(w)}</div>`)
+      .join('');
+    const resultHref = safeNext(action.result_url, '/');
+    card.innerHTML = `
+      <div class="action-title" data-no-translate>${escapeHtml(action.title)}</div>
+      <div class="muted-sm" data-no-translate>${escapeHtml(action.summary)}</div>
+      ${warns}
+      <div class="action-footer">
+        ${
+          action.executed
+            ? `<span class="badge badge-ok">${escapeHtml(t('Registrert', 'Logged'))}</span> <a href="${escapeHtml(resultHref)}">${escapeHtml(action.result_label ?? t('Åpne i ukeoversikten', 'Open in weekly overview'))}</a>`
+            : `<button class="btn btn-primary btn-sm" type="button">${escapeHtml(t('Bekreft og registrer timer', 'Confirm and log hours'))}</button>`
+        }
+      </div>
+    `;
+    const btn = card.querySelector<HTMLButtonElement>('button');
+    if (btn && action.action_id !== null) {
+      const aid = action.action_id;
+      btn.onclick = async () => {
+        if (!company) return;
+        btn.disabled = true;
+        btn.textContent = t('Registrerer …', 'Logging …');
+        try {
+          const res = await api.executeEmployeeProposal(company.id, threadId, aid);
+          const safeUrl = safeNext(res.result_url, '/');
+          card.querySelector('.action-footer')!.innerHTML =
+            `<span class="badge badge-ok">${escapeHtml(t('Registrert', 'Logged'))}</span> <a href="${escapeHtml(safeUrl)}">${escapeHtml(res.result_label)}</a>`;
+        } catch (err) {
+          btn.disabled = false;
+          btn.textContent = t('Bekreft og registrer timer', 'Confirm and log hours');
+          showErr(
+            err instanceof Error
+              ? err.message
+              : t('Kunne ikke registrere timene.', 'Could not log the hours.'),
+          );
+        }
+      };
+    }
+    return card;
+  }
+
+  function appendMessageEl(msg: EmployeeChatMessage, threadId: number) {
+    const box = $('messages-box');
+    const empty = box.querySelector('.empty-chat');
+    if (empty) empty.remove();
+
+    const wrap = document.createElement('div');
+    wrap.className = `msg msg-${msg.role}`;
+    wrap.innerHTML = `
+      <div class="msg-body" data-no-translate>${msg.role === 'assistant' ? renderMarkdownSimple(msg.content) : escapeHtml(msg.content)}</div>
+      ${
+        msg.notices.length > 0
+          ? `<div class="msg-notices">${msg.notices.map((n) => `<span>ℹ ${escapeHtml(n)}</span>`).join('')}</div>`
+          : ''
+      }
+    `;
+    for (const act of msg.proposed_actions ?? []) {
+      wrap.appendChild(buildActionCard(act, threadId));
+    }
+    box.appendChild(wrap);
+    box.scrollTop = box.scrollHeight;
+  }
+
+  async function openThread(threadId: number) {
+    if (!company) return;
+    abortActiveStream();
+    const gen = ++openThreadGen;
+    try {
+      activeThreadId = threadId;
+      renderThreads();
+      const detail = await api.getEmployeeThread(company.id, threadId);
+      if (gen !== openThreadGen) return;
+      const titleEl = $('active-thread-title');
+      titleEl.setAttribute('data-no-translate', '');
+      titleEl.textContent = detail.title;
+      const box = $('messages-box');
+      box.innerHTML = '';
+      for (const m of detail.messages) {
+        appendMessageEl(m, detail.id);
+      }
+    } catch (err) {
+      if (gen !== openThreadGen) return;
+      showErr(
+        err instanceof Error
+          ? err.message
+          : t('Kunne ikke åpne samtalen.', 'Could not open conversation.'),
+      );
+    }
+  }
+
+  async function refreshThreads() {
+    if (!company) return;
+    threads = await api.listEmployeeThreads(company.id);
+    renderThreads();
+  }
+
+  async function sendQuestion(text: string) {
+    if (!company || sending) return;
+    const content = text.trim();
+    if (!content) return;
+    sending = true;
+    $('ki-error').hidden = true;
+    const sendBtn = $<HTMLButtonElement>('btn-send');
+    sendBtn.disabled = true;
+
+    try {
+      if (activeThreadId === null) {
+        const created = await api.createEmployeeThread(company.id);
+        activeThreadId = created.id;
+      }
+      const tid = activeThreadId;
+      const box = $('messages-box');
+      const empty = box.querySelector('.empty-chat');
+      if (empty) empty.remove();
+
+      const userDiv = document.createElement('div');
+      userDiv.className = 'msg msg-user';
+      userDiv.innerHTML = `<div class="msg-body" data-no-translate>${escapeHtml(content)}</div>`;
+      box.appendChild(userDiv);
+
+      const assistDiv = document.createElement('div');
+      assistDiv.className = 'msg msg-assistant';
+      const assistBody = document.createElement('div');
+      assistBody.className = 'msg-body';
+      assistBody.textContent = t('Tenker …', 'Thinking …');
+      assistDiv.appendChild(assistBody);
+      box.appendChild(assistDiv);
+      box.scrollTop = box.scrollHeight;
+
+      let streamed = '';
+      const controller = new AbortController();
+      activeStreamController = controller;
+      try {
+        await streamEmployeeChat(
+          company.id,
+          tid,
+          { content, level: selectedLevel, surface: 'timelister' },
+          {
+            onDelta: (piece) => {
+              if (controller.signal.aborted) return;
+              streamed += piece;
+              assistBody.setAttribute('data-no-translate', '');
+              assistBody.innerHTML = renderMarkdownSimple(streamed);
+              box.scrollTop = box.scrollHeight;
+            },
+            onDone: (turn) => {
+              if (controller.signal.aborted) return;
+              assistBody.setAttribute('data-no-translate', '');
+              assistBody.innerHTML = renderMarkdownSimple(turn.assistant_message.content);
+              for (const act of turn.assistant_message.proposed_actions) {
+                assistDiv.appendChild(buildActionCard(act, tid));
+              }
+              if (turn.notices.length > 0) {
+                const nDiv = document.createElement('div');
+                nDiv.className = 'msg-notices';
+                nDiv.innerHTML = turn.notices.map((n) => `<span>ℹ ${escapeHtml(n)}</span>`).join('');
+                assistDiv.appendChild(nDiv);
+              }
+              const titleEl = $('active-thread-title');
+              titleEl.setAttribute('data-no-translate', '');
+              titleEl.textContent = turn.thread.title;
+              box.scrollTop = box.scrollHeight;
+            },
+            onError: (msg) => {
+              if (streamed === '') assistDiv.remove();
+              showErr(msg);
+            },
+          },
+          controller.signal,
+        );
+      } catch (streamErr) {
+        if (streamed === '') assistDiv.remove();
+        throw streamErr;
+      } finally {
+        if (activeStreamController === controller) activeStreamController = null;
+      }
+      if (controller.signal.aborted) return;
+      await Promise.all([
+        refreshThreads(),
+        api.getEmployeeKiStatus(company.id).then((st) => {
+          kiStatus = st;
+          renderLevels();
+        }),
+      ]);
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      showErr(
+        err instanceof Error
+          ? err.message
+          : t('Noe gikk galt under svaret.', 'Something went wrong while generating the reply.'),
+      );
+    } finally {
+      sending = false;
+      sendBtn.disabled = false;
+    }
+  }
+
+  async function init() {
+    try {
+      const ctx = await requirePortalContext();
+      if (!ctx || !ctx.company) return;
+      company = ctx.company;
+
+      kiStatus = await api.getEmployeeKiStatus(company.id);
+      if (!kiStatus.ki_enabled) {
+        $('ki-off').hidden = false;
+        return;
+      }
+      const defaultLevel = kiStatus.levels.find((l) => l.available)?.level ?? 'free';
+      selectedLevel = defaultLevel;
+      $('ki-shell').hidden = false;
+      renderLevels();
+      await refreshThreads();
+
+      document.addEventListener(LANG_EVENT, () => {
+        renderLevels();
+        renderThreads();
+        if (activeThreadId === null) {
+          const titleEl = $('active-thread-title');
+          titleEl.removeAttribute('data-no-translate');
+          titleEl.textContent = t('Ny samtale', 'New conversation');
+        }
+      });
+
+      $('btn-new-thread').onclick = () => {
+        abortActiveStream();
+        openThreadGen += 1;
+        activeThreadId = null;
+        const titleEl = $('active-thread-title');
+        titleEl.removeAttribute('data-no-translate');
+        titleEl.textContent = t('Ny samtale', 'New conversation');
+        $('messages-box').innerHTML = '';
+        renderThreads();
+      };
+
+      document.querySelectorAll<HTMLButtonElement>('.prompt-chip').forEach((btn) => {
+        btn.onclick = () => {
+          if (sending) return;
+          const txt = btn.textContent ?? '';
+          $<HTMLTextAreaElement>('chat-input').value = '';
+          void sendQuestion(txt);
+        };
+      });
+
+      $('chat-form').onsubmit = (ev) => {
+        ev.preventDefault();
+        if (sending) return;
+        const input = $<HTMLTextAreaElement>('chat-input');
+        const val = input.value;
+        if (!val.trim()) return;
+        input.value = '';
+        void sendQuestion(val);
+      };
+    } catch (err) {
+      if (!(err instanceof ApiError && err.isUnauthenticated)) {
+        reportUnexpectedError(err);
+        showErr(
+          err instanceof Error
+            ? err.message
+            : t('Kunne ikke laste KI-assistenten.', 'Could not load AI assistant.'),
+        );
+      }
+    }
+  }
+
+  init();
+</script>
+
+<style>
+  .privacy-banner {
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-line);
+    color: var(--fg-strong);
+    border-radius: var(--radius);
+    padding: 0.8rem 1rem;
+    font-size: 0.88rem;
+    margin-bottom: 1rem;
+  }
+  .ki-shell {
+    display: grid;
+    grid-template-columns: 270px minmax(0, 1fr);
+    gap: 1rem;
+    align-items: start;
+  }
+  @media (max-width: 820px) {
+    .ki-shell {
+      grid-template-columns: 1fr;
+    }
+  }
+  .ki-sidebar {
+    max-height: 75vh;
+    overflow-y: auto;
+  }
+  .quota-box {
+    margin-bottom: 0.75rem;
+    padding: 0.55rem 0.7rem;
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+    font-size: 0.8rem;
+  }
+  .quota-row {
+    display: flex;
+    justify-content: space-between;
+    margin-bottom: 0.3rem;
+  }
+  .quota-bar {
+    height: 6px;
+    border-radius: 999px;
+    background: var(--border);
+    overflow: hidden;
+  }
+  .quota-fill {
+    height: 100%;
+    background: var(--accent);
+    width: 100%;
+  }
+  .thread-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+  }
+  .thread-list :global(.thread-item) {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    padding: 0.35rem 0.45rem;
+  }
+  .thread-list :global(.thread-item.active) {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .thread-list :global(.thread-open) {
+    flex: 1;
+    border: none;
+    background: transparent;
+    text-align: left;
+    cursor: pointer;
+    color: inherit;
+    font-family: inherit;
+    min-width: 0;
+  }
+  .thread-list :global(.thread-title) {
+    font-size: 0.85rem;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .thread-list :global(.thread-prev) {
+    font-size: 0.75rem;
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .thread-list :global(.thread-del) {
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+    font-size: 1.05rem;
+    padding: 0.1rem 0.35rem;
+  }
+
+  .ki-main {
+    display: flex;
+    flex-direction: column;
+    min-height: 68vh;
+  }
+  .ki-header {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.6rem;
+    padding-bottom: 0.75rem;
+    border-bottom: 1px solid var(--border);
+  }
+  .ki-header :global(.chip-ultra.active) {
+    background: var(--ultra-soft);
+    border-color: var(--ultra);
+    color: var(--ultra-ink);
+  }
+  .messages-box {
+    flex: 1;
+    overflow-y: auto;
+    padding: 1rem 0.25rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    max-height: 55vh;
+  }
+  .empty-chat {
+    text-align: center;
+    padding: 2rem 1rem;
+    color: var(--muted);
+  }
+  .messages-box :global(.msg) {
+    max-width: 85%;
+    padding: 0.7rem 0.95rem;
+    border-radius: var(--radius);
+    font-size: 0.92rem;
+  }
+  .messages-box :global(.msg-user) {
+    align-self: flex-end;
+    background: var(--accent);
+    color: var(--accent-fg);
+  }
+  .messages-box :global(.msg-assistant) {
+    align-self: flex-start;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    color: var(--fg);
+  }
+  .messages-box :global(.msg-body p) {
+    margin: 0 0 0.45rem;
+  }
+  .messages-box :global(.msg-body p:last-child) {
+    margin-bottom: 0;
+  }
+  .messages-box :global(.msg-notices) {
+    margin-top: 0.45rem;
+    font-size: 0.78rem;
+    color: var(--muted);
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+  }
+  .messages-box :global(.action-card) {
+    margin-top: 0.65rem;
+    padding: 0.7rem 0.85rem;
+    border-radius: var(--radius-small);
+    border: 1px solid var(--accent-line);
+    background: var(--surface);
+  }
+  .messages-box :global(.action-title) {
+    font-weight: 700;
+    color: var(--fg-strong);
+    margin-bottom: 0.2rem;
+  }
+  .messages-box :global(.action-footer) {
+    margin-top: 0.55rem;
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+  }
+  .chat-form {
+    display: flex;
+    gap: 0.6rem;
+    align-items: flex-end;
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--border);
+  }
+</style>

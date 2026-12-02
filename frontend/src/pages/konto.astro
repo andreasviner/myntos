@@ -1,4 +1,5 @@
 ---
+import Loader from '../components/Loader.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 ---
 
@@ -10,13 +11,52 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   description="Se hvordan og hvor du er logget inn, bytt mellom BankID og e-post, logg ut enheter, og slett kontoen din."
 >
   <header class="page-head">
-    <p class="eyebrow">Din konto</p>
-    <h1 data-session-name></h1>
-    <p class="muted" id="epost"></p>
+    <div>
+      <p class="eyebrow">Din konto</p>
+      <h1 data-session-name></h1>
+      <p class="muted" id="epost"></p>
+    </div>
   </header>
 
   <p class="status" id="page-status" hidden></p>
 
+  <nav class="konto-tabs" id="konto-tabs" role="tablist" aria-label="Seksjoner for din konto">
+    <a
+      href="#sikkerhet"
+      role="tab"
+      class="konto-tab"
+      id="tab-sikkerhet"
+      data-konto-tab="sikkerhet"
+      aria-controls="panel-sikkerhet"
+      aria-selected="true"
+    >
+      Sikkerhet og innlogging
+    </a>
+    <a
+      href="#enheter"
+      role="tab"
+      class="konto-tab"
+      id="tab-enheter"
+      data-konto-tab="enheter"
+      aria-controls="panel-enheter"
+      aria-selected="false"
+    >
+      Enheter og økter
+    </a>
+    <a
+      href="#slett"
+      role="tab"
+      class="konto-tab"
+      id="tab-slett"
+      data-konto-tab="slett"
+      aria-controls="panel-slett"
+      aria-selected="false"
+    >
+      Konto og sletting
+    </a>
+  </nav>
+
+  <div class="konto-panel" id="panel-sikkerhet" role="tabpanel" aria-labelledby="tab-sikkerhet">
   {/* Hvordan du kommer inn, ikke hvor du er logget inn (det er kortet under).
       Om en innlogging kan fjernes, avgjør backend: den siste veien inn skal
       aldri kunne fjernes, og knappen vises bare når svaret er ja.
@@ -101,6 +141,55 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         <button type="button" class="btn btn-ghost" id="til-epost-avbryt">Avbryt</button>
       </div>
     </form>
+
+    <dialog id="koble-bekreft-dialog" class="koble-dialog" aria-labelledby="koble-dialog-tittel">
+      <form id="koble-bekreft-form" method="dialog" novalidate>
+        <h3 id="koble-dialog-tittel" class="card-title">Bekreft kobling</h3>
+        <p class="card-hint" id="koble-dialog-tekst"></p>
+        <p class="status" id="koble-dialog-status" hidden></p>
+        <label class="field" id="koble-passord-felt" hidden>
+          <span>Passordet ditt</span>
+          <input
+            type="password"
+            id="koble-passord-input"
+            name="link-password"
+            autocomplete="current-password"
+          />
+        </label>
+        <label class="field" id="koble-totp-felt" hidden>
+          <span>Engangskode (2FA)</span>
+          <input
+            type="text"
+            id="koble-totp-input"
+            name="link-totp"
+            inputmode="numeric"
+            autocomplete="one-time-code"
+            maxlength="32"
+            placeholder="6 siffer"
+          />
+        </label>
+        <div class="handlinger">
+          <button type="submit" class="btn btn-primary" id="koble-dialog-bekreft">Fortsett</button>
+          <button type="button" class="btn btn-ghost" id="koble-dialog-avbryt">Avbryt</button>
+        </div>
+      </form>
+    </dialog>
+  </section>
+
+  <section class="card" id="sprak-kort" aria-labelledby="sprak-tittel">
+    <h2 class="card-title" id="sprak-tittel">Språk</h2>
+    <p class="card-hint">
+      Velg hvilket språk Myntos skal bruke i grensesnittet, e-poster, feilmeldinger og KI-chat.
+      Valget lagres på kontoen din og følger deg på tvers av enheter og portaler.
+    </p>
+    <p class="status" id="sprak-status" hidden></p>
+    <label class="field" style="max-width: 18rem; margin-top: 0.75rem;">
+      <span>Språk i Myntos</span>
+      <select id="sprak-velger" data-lang-select data-no-translate>
+        <option value="nb">Norsk (bokmål)</option>
+        <option value="en">English</option>
+      </select>
+    </label>
   </section>
 
   {/* Tofaktorautentisering (TOTP + gjenopprettingskoder) gjelder bare kontoer
@@ -111,7 +200,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   <section class="card" id="tofaktor" aria-labelledby="tofaktor-tittel">
     <h2 class="card-title" id="tofaktor-tittel">Tofaktorautentisering (2FA)</h2>
     <p class="status" id="totp-status" hidden></p>
-    <p class="empty" id="totp-laster">Henter …</p>
+    <div class="loading-box" id="totp-laster">
+      <Loader variant="inline" size={32} shadow={false} label="Henter tofaktorstatus …" />
+    </div>
 
     <p class="card-hint" id="totp-bankid" hidden>
       Kontoen logger inn med BankID, som allerede krever tofaktorinnlogging. Tofaktorautentisering
@@ -233,6 +324,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           <span>Passordet ditt</span>
           <input type="password" name="totp-regen-password" autocomplete="current-password" />
         </label>
+        <label class="field">
+          <span>Engangskode fra appen eller gjenopprettingskode</span>
+          <input
+            type="text"
+            name="totp-regen-code"
+            inputmode="numeric"
+            autocomplete="one-time-code"
+            maxlength="32"
+            placeholder="6 siffer eller gjenopprettingskode"
+          />
+        </label>
         <div class="handlinger">
           <button type="submit" class="btn btn-primary" id="totp-regen-submit" disabled>
             Lag nye koder
@@ -249,6 +351,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           <span>Passordet ditt</span>
           <input type="password" name="totp-disable-password" autocomplete="current-password" />
         </label>
+        <label class="field">
+          <span>Engangskode fra appen eller gjenopprettingskode</span>
+          <input
+            type="text"
+            name="totp-disable-code"
+            inputmode="numeric"
+            autocomplete="one-time-code"
+            maxlength="32"
+            placeholder="6 siffer eller gjenopprettingskode"
+          />
+        </label>
         <label class="avkrysning">
           <input type="checkbox" id="totp-disable-forstar" />
           <span>Jeg forstår at kontoen bare vil være beskyttet med passord etterpå.</span>
@@ -263,19 +376,102 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     </div>
   </section>
 
+  {/* Passnøkler (WebAuthn / FIDO2) gir passordløs og fiskesikker innlogging med
+      Face ID, Touch ID, Windows Hello eller fysisk sikkerhetsnøkkel. Gjelder ikke
+      BankID-kontoer (BankIDs vilkår forbyr ID-veksling). */}
+  <section class="card" id="passnokler" aria-labelledby="passnokler-tittel">
+    <h2 class="card-title" id="passnokler-tittel">Passnøkler (WebAuthn / Face ID / Touch ID)</h2>
+    <p class="card-hint">
+      Logg inn raskt og fiskesikkert med Face ID, Touch ID, Windows Hello, passordbehandler eller
+      fysisk sikkerhetsnøkkel. En registrert passnøkkel teller også som godkjent tofaktorautentisering
+      for selskaper med 2FA-krav.
+    </p>
+    <p class="status" id="passkey-status" hidden></p>
+    <div class="loading-box" id="passkey-laster">
+      <Loader variant="inline" size={32} shadow={false} label="Henter passnøkler …" />
+    </div>
+    <p class="card-hint" id="passkey-bankid" hidden>
+      Kontoen logger inn med BankID og kan ikke legge til passnøkler.
+    </p>
+    <p class="card-hint" id="passkey-ikke-stottet" hidden>
+      Nettleseren din støtter ikke WebAuthn-passnøkler (PublicKeyCredential).
+    </p>
+    <form class="bytte" id="passkey-form" novalidate hidden>
+      <label class="field">
+        <span>Navn på passnøkkel</span>
+        <input
+          type="text"
+          id="passkey-navn"
+          maxlength="120"
+          placeholder="F.eks. MacBook Pro Touch ID eller iPhone Face ID"
+        />
+      </label>
+      <label class="field" id="passkey-passord-felt" hidden>
+        <span>Bekreft passordet ditt</span>
+        <input type="password" id="passkey-passord" autocomplete="current-password" />
+      </label>
+      <label class="field" id="passkey-totp-felt" hidden>
+        <span>Engangskode (2FA)</span>
+        <input
+          type="text"
+          id="passkey-totp"
+          inputmode="numeric"
+          autocomplete="one-time-code"
+          maxlength="32"
+          placeholder="6 siffer eller gjenopprettingskode"
+        />
+      </label>
+      <div class="handlinger">
+        <button type="submit" class="btn btn-primary btn-small" id="passkey-legg-til">
+          Registrer ny passnøkkel
+        </button>
+      </div>
+    </form>
+    <p class="card-hint" id="passkey-tom" hidden>
+      Ingen passnøkler er registrert på kontoen ennå.
+    </p>
+    <ul class="sesjoner" id="passkey-liste"></ul>
+  </section>
+  </div>
+
+  <div class="konto-panel" id="panel-enheter" role="tabpanel" aria-labelledby="tab-enheter" hidden>
   <section class="card" id="innlogginger" aria-labelledby="innlogginger-tittel">
     <h2 class="card-title" id="innlogginger-tittel">Innloggingene dine</h2>
     <p class="card-hint" id="innlogginger-hint">
       Her er du logget inn nå. Kjenner du ikke igjen en av dem, logg den ut og bytt passord.
     </p>
     <p class="status" id="innlogging-status" hidden></p>
-    <p class="empty" id="innlogging-laster">Henter …</p>
+    <div class="loading-box" id="innlogging-laster">
+      <Loader variant="inline" size={32} shadow={false} label="Henter innlogginger …" />
+    </div>
     <ul class="sesjoner" id="sesjoner"></ul>
     <button type="button" class="btn btn-ghost btn-small" id="logg-ut-andre" hidden>
       Logg ut alle andre enheter
     </button>
   </section>
 
+  <section class="card" id="mobilenheter" aria-labelledby="mobilenheter-tittel">
+    <h2 class="card-title" id="mobilenheter-tittel">Mobilenheter med biometri</h2>
+    <p class="card-hint" id="mobilenheter-hint">
+      Telefoner og nettbrett du har aktivert Face ID eller biometrisk innlogging på i Myntos-appen.
+      Mister du en enhet, fjern den her med en gang.
+    </p>
+    <p class="status" id="mobilenhet-status" hidden></p>
+    <div class="loading-box" id="mobilenhet-laster">
+      <Loader variant="inline" size={32} shadow={false} label="Henter mobilenheter …" />
+    </div>
+    <p class="card-hint" id="mobilenhet-tom" hidden>
+      Ingen mobilenheter er koblet til ennå. Slå på Face ID eller biometri inne i Myntos-appen på
+      iOS eller Android.
+    </p>
+    <ul class="sesjoner" id="mobilenhet-liste"></ul>
+    <button type="button" class="btn btn-ghost btn-small" id="fjern-alle-mobilenheter" hidden>
+      Fjern alle mobilenheter
+    </button>
+  </section>
+  </div>
+
+  <div class="konto-panel" id="panel-slett" role="tabpanel" aria-labelledby="tab-slett" hidden>
   {/* Selskaper du har slettet, så lenge regnskapet oppbevares. Her og ikke på
       selskapets side, fordi et slettet selskap ikke har noen side: det er i
       ingen liste og kan ikke velges. Bare eiere ser dem, og bare til
@@ -303,6 +499,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         <ul>
           <li>E-postadressen og passordet ditt</li>
           <li>Tofaktorautentisering og gjenopprettingskoder</li>
+          <li>Registrerte passnøkler (WebAuthn)</li>
+          <li>Mobilenheter registrert med Face ID eller biometri</li>
           <li>Innlogging med Google, Microsoft eller BankID</li>
           <li>Koblingen til ID-porten, med fødselsnummeret</li>
           <li>Alle innloggingene dine, med IP-adresse og nettleser</li>
@@ -327,7 +525,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       tilgang.
     </p>
 
-    <p class="empty" id="plan-laster">Henter …</p>
+    <div class="loading-box" id="plan-laster">
+      <Loader variant="inline" size={32} shadow={false} label="Sjekker tilknyttede regnskap …" />
+    </div>
     <ul class="selskaper" id="selskaper" hidden></ul>
 
     {/* Sperren. Den står i stedet for knappen, ikke ved siden av en knapp som
@@ -374,6 +574,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       </div>
     </form>
   </section>
+  </div>
 
   <section class="card" id="slettet" hidden>
     <h2 class="card-title">Kontoen er slettet</h2>
@@ -395,6 +596,54 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
   .page-head p {
     margin: 0.2rem 0 0;
+  }
+  .konto-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    margin: 0 0 1.4rem;
+    padding-bottom: 0.85rem;
+    border-bottom: 1px solid var(--border);
+  }
+  .konto-tab {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.45rem 0.95rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-pill);
+    background: var(--surface);
+    color: var(--muted);
+    font-size: 0.88rem;
+    font-weight: 600;
+    text-decoration: none;
+    transition:
+      border-color 120ms ease,
+      background-color 120ms ease,
+      color 120ms ease;
+  }
+  .konto-tab:hover {
+    border-color: var(--accent-line);
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  .konto-tab[aria-selected='true'] {
+    border-color: var(--accent);
+    background: var(--accent);
+    color: var(--accent-fg);
+  }
+  .konto-tab[aria-selected='true']:hover {
+    border-color: var(--accent);
+    background: var(--accent);
+    color: var(--accent-fg);
+  }
+  .konto-tab:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .card-hint + .btn,
+  .card-hint + .handlinger,
+  .metode + .btn {
+    margin-top: 0.85rem;
   }
   .sesjoner,
   .selskaper {
@@ -475,6 +724,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     margin-top: 1rem;
     padding-top: 1rem;
     border-top: 1px solid var(--border);
+  }
+  #passkey-tom {
+    margin-top: 0.75rem;
   }
   /* Gul, ikke rød: et bytte kan gjøres om, bare ikke med den innloggingen det
      tar bort. Rødt er for slettingen, som ikke kan gjøres om i det hele tatt. */
@@ -563,6 +815,24 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     padding: 0.45rem 0.6rem;
     letter-spacing: 0.05em;
   }
+  .koble-dialog {
+    margin: auto;
+    padding: 1.25rem;
+    width: min(28rem, calc(100vw - 1.5rem));
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+    color: var(--fg);
+    box-shadow: var(--shadow);
+  }
+  .koble-dialog::backdrop {
+    background: rgb(6 19 16 / 42%);
+    backdrop-filter: blur(3px);
+  }
+  .koble-dialog form {
+    display: grid;
+    gap: 0.75rem;
+  }
 </style>
 
 <script>
@@ -578,38 +848,54 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     getTotpStatus,
     listAccountIdentities,
     listAccountSessions,
+    listBiometricDevices,
     listClosedCompanies,
     providerStartUrl,
     regenerateTotpRecoveryCodes,
     reopenCompany,
     requestSwitchToEmail,
+    revokeAllBiometricDevices,
+    revokeBiometricDevice,
     startBankidLink,
+    startProviderLink,
     startTotpSetup,
     unlinkAccountIdentity,
     type AccountIdentity,
     type AccountSession,
+    type BiometricDevice,
     type ClosedCompany,
     type ErasurePlan,
     type ProviderSummary,
     type Session,
     type TotpStatus,
   } from '../lib/api';
+  import {
+    beginPasskeyRegistration,
+    finishPasskeyRegistration,
+    listPasskeys,
+    revokePasskey,
+    type PasskeyInfo,
+  } from '../lib/api_byraa_dev';
+  import {
+    base64UrlToBuffer,
+    bufferToBase64Url,
+    describePasskeyAlgorithm,
+  } from '../lib/byraa';
   import { dayInWords } from '../lib/closure';
   import { loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
   import { orgnummer } from '../lib/format';
-  import { CALLBACK_ERRORS } from '../lib/providers';
+  import { currentLanguage, LANG_EVENT, setLanguage, t, type AppLanguage } from '../lib/i18n';
+  import { safeExternalHttpsUrl } from '../lib/links';
+  import { callbackErrorMessage } from '../lib/providers';
   import { renderQrSvg } from '../lib/qrcode';
   import {
-    forgetChrome,
+    clearClientSessionState,
     loadSession,
     redirectToLogin,
-    rememberAuth,
     setActiveCompany,
-    setAuthState,
   } from '../lib/session';
   import { describeSignIn, isBankidAccount } from '../lib/signin';
-  import { clearActiveCompany } from '../lib/tenant';
 
   const TIME = new Intl.DateTimeFormat('nb-NO', { dateStyle: 'medium', timeStyle: 'short' });
   const PROVIDERS: Record<string, string> = {
@@ -619,8 +905,122 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   };
 
   const pageStatus = el<HTMLParagraphElement>('#page-status');
+
+  // --- Faner (URL-hash-synkronisert) -------------------------------------------
+
+  type KontoTab = 'sikkerhet' | 'enheter' | 'slett';
+
+  const kontoTabLinks = Array.from(document.querySelectorAll<HTMLAnchorElement>('[data-konto-tab]'));
+  const kontoPanels: Record<KontoTab, HTMLElement> = {
+    sikkerhet: el<HTMLElement>('#panel-sikkerhet'),
+    enheter: el<HTMLElement>('#panel-enheter'),
+    slett: el<HTMLElement>('#panel-slett'),
+  };
+
+  function kontoTabForHash(rawHash: string): KontoTab | null {
+    const key = rawHash.replace(/^#/, '').toLowerCase();
+    switch (key) {
+      case 'sikkerhet':
+      case 'innloggingsmater':
+      case 'tofaktor':
+      case 'passnokler':
+        return 'sikkerhet';
+      case 'enheter':
+      case 'innlogginger':
+      case 'mobilenheter':
+        return 'enheter';
+      case 'slett':
+      case 'sletting':
+      case 'slettede':
+      case 'konto':
+        return 'slett';
+      default:
+        return null;
+    }
+  }
+
+  function setKontoTab(
+    tab: KontoTab,
+    options: { updateHash?: boolean; focusTab?: boolean; scrollTarget?: string } = {},
+  ): void {
+    for (const link of kontoTabLinks) {
+      const selected = link.dataset.kontoTab === tab;
+      link.setAttribute('aria-selected', String(selected));
+      link.tabIndex = selected ? 0 : -1;
+    }
+    show(kontoPanels.sikkerhet, tab === 'sikkerhet');
+    show(kontoPanels.enheter, tab === 'enheter');
+    show(kontoPanels.slett, tab === 'slett');
+
+    if (options.updateHash === true) {
+      const nextHash = `#${tab}`;
+      if (window.location.hash !== nextHash) {
+        window.history.replaceState(
+          null,
+          '',
+          `${window.location.pathname}${window.location.search}${nextHash}`,
+        );
+      }
+    }
+    if (options.focusTab === true) {
+      kontoTabLinks.find((link) => link.dataset.kontoTab === tab)?.focus();
+    }
+    if (options.scrollTarget !== undefined) {
+      const key = options.scrollTarget.replace(/^#/, '').toLowerCase();
+      if (
+        key === 'tofaktor' ||
+        key === 'passnokler' ||
+        key === 'mobilenheter' ||
+        key === 'slettede'
+      ) {
+        const node = document.getElementById(key);
+        if (node !== null && !node.hidden) {
+          node.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      }
+    }
+  }
+
+  for (const link of kontoTabLinks) {
+    link.addEventListener('click', (event) => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
+        return;
+      }
+      event.preventDefault();
+      const tab = link.dataset.kontoTab as KontoTab | undefined;
+      if (tab !== undefined) setKontoTab(tab, { updateHash: true });
+    });
+
+    link.addEventListener('keydown', (event) => {
+      const index = kontoTabLinks.indexOf(link);
+      if (index === -1) return;
+      let nextIndex: number | null = null;
+      if (event.key === 'ArrowRight') nextIndex = (index + 1) % kontoTabLinks.length;
+      else if (event.key === 'ArrowLeft')
+        nextIndex = (index - 1 + kontoTabLinks.length) % kontoTabLinks.length;
+      else if (event.key === 'Home') nextIndex = 0;
+      else if (event.key === 'End') nextIndex = kontoTabLinks.length - 1;
+      if (nextIndex === null) return;
+      event.preventDefault();
+      const targetTab = kontoTabLinks[nextIndex]?.dataset.kontoTab as KontoTab | undefined;
+      if (targetTab !== undefined) setKontoTab(targetTab, { updateHash: true, focusTab: true });
+    });
+  }
+
+  window.addEventListener('hashchange', () => {
+    const next = kontoTabForHash(window.location.hash);
+    if (next !== null) setKontoTab(next, { scrollTarget: window.location.hash });
+  });
+
+  setKontoTab(kontoTabForHash(window.location.hash) ?? 'sikkerhet', {
+    scrollTarget: window.location.hash,
+  });
   const sessionStatus = el<HTMLParagraphElement>('#innlogging-status');
   const sessionList = el<HTMLUListElement>('#sesjoner');
+  const biometricStatus = el<HTMLParagraphElement>('#mobilenhet-status');
+  const biometricList = el<HTMLUListElement>('#mobilenhet-liste');
+  const biometricEmpty = el<HTMLParagraphElement>('#mobilenhet-tom');
+  const revokeAllDevicesBtn = el<HTMLButtonElement>('#fjern-alle-mobilenheter');
   const endOthers = el<HTMLButtonElement>('#logg-ut-andre');
   const eraseStatus = el<HTMLParagraphElement>('#slett-status');
   const eraseStep = el<HTMLFormElement>('#slett-steg');
@@ -693,21 +1093,115 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     return wayRow(identity.label, detail, button);
   }
 
-  /** «Koble til …». BankID er en knapp som åpner byttet, de andre en lenke. */
+  const linkDialog = el<HTMLDialogElement>('#koble-bekreft-dialog');
+  const linkForm = el<HTMLFormElement>('#koble-bekreft-form');
+  const linkDialogTitle = el('#koble-dialog-tittel');
+  const linkDialogText = el('#koble-dialog-tekst');
+  const linkDialogStatus = el<HTMLParagraphElement>('#koble-dialog-status');
+  const linkPasswordField = el('#koble-passord-felt');
+  const linkPasswordInput = el<HTMLInputElement>('#koble-passord-input');
+  const linkTotpField = el('#koble-totp-felt');
+  const linkTotpInput = el<HTMLInputElement>('#koble-totp-input');
+  const linkConfirmBtn = el<HTMLButtonElement>('#koble-dialog-bekreft');
+  let pendingLinkProvider: ProviderSummary | null = null;
+
+  function closeLinkDialog(): void {
+    pendingLinkProvider = null;
+    linkForm.reset();
+    clearStatusOf(linkDialogStatus);
+    linkConfirmBtn.disabled = false;
+    if (linkDialog.open) linkDialog.close();
+  }
+
+  el('#koble-dialog-avbryt').addEventListener('click', closeLinkDialog);
+  linkDialog.addEventListener('click', (event) => {
+    if (event.target === linkDialog) closeLinkDialog();
+  });
+  linkDialog.addEventListener('close', () => {
+    linkForm.reset();
+    clearStatusOf(linkDialogStatus);
+    linkConfirmBtn.disabled = false;
+    pendingLinkProvider = null;
+  });
+
+  function startVerifiedProviderLink(
+    provider: ProviderSummary,
+    password: string | null,
+    totpCode: string | null,
+    triggerButton?: HTMLButtonElement,
+  ): void {
+    if (triggerButton) triggerButton.disabled = true;
+    linkConfirmBtn.disabled = true;
+    void startProviderLink(provider.code, password, '/konto/#innloggingsmater', totpCode)
+      .then(({ authorization_url: url }) => {
+        const safeUrl = safeExternalHttpsUrl(url);
+        if (safeUrl === null) {
+          throw new Error('Ugyldig videresendingslenke fra serveren.');
+        }
+        closeLinkDialog();
+        window.location.assign(safeUrl);
+      })
+      .catch((error: unknown) => {
+        const msg = message(error, `Vi fikk ikke startet kobling til ${provider.label}.`);
+        if (linkDialog.open) {
+          setStatus(linkDialogStatus, msg);
+          linkConfirmBtn.disabled = false;
+        } else {
+          setStatus(waysStatus, msg);
+        }
+        if (triggerButton) triggerButton.disabled = false;
+      });
+  }
+
+  linkForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (pendingLinkProvider === null) return;
+    clearStatusOf(linkDialogStatus);
+    const password = session.user.has_password ? linkPasswordInput.value : null;
+    if (session.user.has_password && (password === null || password === '')) {
+      setStatus(linkDialogStatus, 'Skriv inn passordet ditt for å fortsette.');
+      linkPasswordInput.focus();
+      return;
+    }
+    const totpCode = session.user.totp_enabled ? linkTotpInput.value.trim() : null;
+    if (session.user.totp_enabled && (totpCode === null || totpCode === '')) {
+      setStatus(linkDialogStatus, 'Skriv inn engangskoden din for å fortsette.');
+      linkTotpInput.focus();
+      return;
+    }
+    startVerifiedProviderLink(pendingLinkProvider, password, totpCode);
+  });
+
+  /** «Koble til …». Alle leverandører bruker POST etter bekreftet identitet (SEC-06). */
   function connectButton(provider: ProviderSummary): HTMLElement {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'btn btn-ghost btn-small';
+    button.textContent = `Koble til ${provider.label}`;
     if (provider.code === 'bankid') {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'btn btn-ghost btn-small';
-      button.textContent = `Koble til ${provider.label}`;
       button.addEventListener('click', openToBankid);
       return button;
     }
-    const link = document.createElement('a');
-    link.className = 'btn btn-ghost btn-small';
-    link.href = providerStartUrl(provider.code, '/konto/#innloggingsmater', 'link');
-    link.textContent = `Koble til ${provider.label}`;
-    return link;
+    button.addEventListener('click', () => {
+      clearStatusOf(waysStatus);
+      if (!session.user.has_password && !session.user.totp_enabled) {
+        startVerifiedProviderLink(provider, null, null, button);
+        return;
+      }
+      pendingLinkProvider = provider;
+      linkForm.reset();
+      clearStatusOf(linkDialogStatus);
+      linkDialogTitle.textContent = `Koble til ${provider.label}`;
+      linkDialogText.textContent =
+        `Bekreft identiteten din for å koble ${provider.label} til Myntos-kontoen.`;
+      show(linkPasswordField, Boolean(session.user.has_password));
+      show(linkTotpField, Boolean(session.user.totp_enabled));
+      linkConfirmBtn.disabled = false;
+      if (!linkDialog.open) linkDialog.showModal();
+      if (session.user.has_password) linkPasswordInput.focus();
+      else if (session.user.totp_enabled) linkTotpInput.focus();
+    });
+    return button;
   }
 
   async function refreshWays(): Promise<void> {
@@ -753,7 +1247,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const pageParams = new URLSearchParams(window.location.search);
   const linkError = pageParams.get('error');
   if (linkError !== null) {
-    setStatus(waysStatus, CALLBACK_ERRORS[linkError] ?? 'Koblingen feilet. Prøv en gang til.');
+    setStatus(waysStatus, callbackErrorMessage(linkError) ?? 'Koblingen feilet. Prøv en gang til.');
   }
   const switched = pageParams.get('byttet');
 
@@ -810,7 +1304,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       '/konto/?byttet=bankid#innloggingsmater',
     )
       .then(({ authorization_url: url }) => {
-        window.location.assign(url);
+        const safeUrl = safeExternalHttpsUrl(url);
+        if (safeUrl === null) {
+          throw new Error('Ugyldig videresendingslenke fra serveren.');
+        }
+        window.location.assign(safeUrl);
       })
       .catch((error: unknown) => {
         setStatus(toBankidStatus, message(error, 'Vi fikk ikke startet byttet til BankID.'));
@@ -893,7 +1391,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   // --- Tofaktorautentisering (2FA) --------------------------------------------------
 
   const totpStatusEl = el<HTMLParagraphElement>('#totp-status');
-  const totpLoading = el<HTMLParagraphElement>('#totp-laster');
+  const totpLoading = el<HTMLDivElement>('#totp-laster');
   const totpOff = el<HTMLDivElement>('#totp-av');
   const totpOn = el<HTMLDivElement>('#totp-pa');
   const totpStartBtn = el<HTMLButtonElement>('#totp-start');
@@ -910,10 +1408,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const totpRegenStart = el<HTMLButtonElement>('#totp-regen-start');
   const totpRegenForm = el<HTMLFormElement>('#totp-regen-form');
   const totpRegenPass = el<HTMLInputElement>('input[name="totp-regen-password"]');
+  const totpRegenCode = el<HTMLInputElement>('input[name="totp-regen-code"]');
   const totpRegenSubmit = el<HTMLButtonElement>('#totp-regen-submit');
   const totpDisableStart = el<HTMLButtonElement>('#totp-disable-start');
   const totpDisableForm = el<HTMLFormElement>('#totp-disable-form');
   const totpDisablePass = el<HTMLInputElement>('input[name="totp-disable-password"]');
+  const totpDisableCode = el<HTMLInputElement>('input[name="totp-disable-code"]');
   const totpDisableUnderstood = el<HTMLInputElement>('#totp-disable-forstar');
   const totpDisableSubmit = el<HTMLButtonElement>('#totp-disable-submit');
 
@@ -1098,7 +1598,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     document.body.append(link);
     link.click();
     link.remove();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   });
 
   el('#totp-dismiss-codes').addEventListener('click', () => {
@@ -1117,9 +1617,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     totpRegenPass.focus();
   });
 
-  totpRegenPass.addEventListener('input', () => {
-    totpRegenSubmit.disabled = totpRegenPass.value === '';
-  });
+  function updateRegenTotp(): void {
+    totpRegenSubmit.disabled = totpRegenPass.value === '' || totpRegenCode.value.trim() === '';
+  }
+
+  totpRegenPass.addEventListener('input', updateRegenTotp);
+  totpRegenCode.addEventListener('input', updateRegenTotp);
 
   el('#totp-regen-cancel').addEventListener('click', () => {
     totpRegenForm.reset();
@@ -1133,7 +1636,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     if (totpRegenSubmit.disabled) return;
     totpRegenSubmit.disabled = true;
     clearStatusOf(totpStatusEl);
-    void regenerateTotpRecoveryCodes(totpRegenPass.value)
+    void regenerateTotpRecoveryCodes(totpRegenPass.value, totpRegenCode.value.trim())
       .then(async ({ recovery_codes: codes }) => {
         totpRegenForm.reset();
         show(totpRegenForm, false);
@@ -1148,12 +1651,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       })
       .catch((error: unknown) => {
         setStatus(totpStatusEl, message(error, 'Vi fikk ikke laget nye gjenopprettingskoder.'));
-        totpRegenSubmit.disabled = totpRegenPass.value === '';
+        updateRegenTotp();
       });
   });
 
   function updateDisableTotp(): void {
-    totpDisableSubmit.disabled = !totpDisableUnderstood.checked || totpDisablePass.value === '';
+    totpDisableSubmit.disabled =
+      !totpDisableUnderstood.checked ||
+      totpDisablePass.value === '' ||
+      totpDisableCode.value.trim() === '';
   }
 
   totpDisableStart.addEventListener('click', () => {
@@ -1168,6 +1674,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   });
 
   totpDisablePass.addEventListener('input', updateDisableTotp);
+  totpDisableCode.addEventListener('input', updateDisableTotp);
   totpDisableUnderstood.addEventListener('change', updateDisableTotp);
 
   el('#totp-disable-cancel').addEventListener('click', () => {
@@ -1182,7 +1689,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     if (totpDisableSubmit.disabled) return;
     totpDisableSubmit.disabled = true;
     clearStatusOf(totpStatusEl);
-    void disableTotp(totpDisablePass.value)
+    void disableTotp(totpDisablePass.value, totpDisableCode.value.trim())
       .then(async () => {
         totpDisableForm.reset();
         show(totpDisableForm, false);
@@ -1271,6 +1778,215 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       });
   });
 
+  // --- Mobilenheter med biometri -----------------------------------------------
+
+  function biometricDeviceRow(row: BiometricDevice): HTMLLIElement {
+    const item = document.createElement('li');
+    const text = document.createElement('div');
+    const name = document.createElement('span');
+    name.className = 'enhet';
+    name.textContent = row.device_name;
+    text.append(name);
+
+    const badge = document.createElement('span');
+    badge.className = 'her';
+    badge.textContent = row.platform === 'ios' ? 'iOS · Face ID' : 'Android · Biometri';
+    text.append(badge);
+
+    const times = document.createElement('span');
+    times.className = 'tider';
+    const lastUsed =
+      row.last_used_at !== null
+        ? `, sist brukt ${TIME.format(new Date(row.last_used_at))}`
+        : ', ikke brukt ennå';
+    times.textContent = `Aktivert ${TIME.format(new Date(row.created_at))}${lastUsed}`;
+    text.append(times);
+    item.append(text);
+
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'btn btn-ghost btn-small';
+    button.textContent = 'Fjern';
+    button.addEventListener('click', () => {
+      button.disabled = true;
+      void revokeBiometricDevice(row.id)
+        .then(refreshBiometricDevices)
+        .then(() => {
+          setStatus(biometricStatus, `«${row.device_name}» er fjernet.`, 'ok');
+        })
+        .catch((error: unknown) => {
+          setStatus(biometricStatus, message(error, 'Vi fikk ikke fjernet mobilenheten.'));
+          button.disabled = false;
+        });
+    });
+    item.append(button);
+    return item;
+  }
+
+  async function refreshBiometricDevices(): Promise<void> {
+    clearStatusOf(biometricStatus);
+    try {
+      const rows = await listBiometricDevices();
+      biometricList.replaceChildren(...rows.map(biometricDeviceRow));
+      show(biometricEmpty, rows.length === 0);
+      show(revokeAllDevicesBtn, rows.length > 1);
+    } catch (error: unknown) {
+      setStatus(biometricStatus, message(error, 'Vi fikk ikke hentet mobilenhetene.'));
+    } finally {
+      el('#mobilenhet-laster').hidden = true;
+    }
+  }
+
+  revokeAllDevicesBtn.addEventListener('click', () => {
+    revokeAllDevicesBtn.disabled = true;
+    void revokeAllBiometricDevices()
+      .then(refreshBiometricDevices)
+      .then(() => {
+        setStatus(biometricStatus, 'Alle mobilenheter med biometri er fjernet.', 'ok');
+      })
+      .catch((error: unknown) => {
+        setStatus(biometricStatus, message(error, 'Vi fikk ikke fjernet mobilenhetene.'));
+      })
+      .finally(() => {
+        revokeAllDevicesBtn.disabled = false;
+      });
+  });
+
+  // --- Passnøkler (WebAuthn / FIDO2) ------------------------------------------
+
+  const passkeyStatus = el<HTMLParagraphElement>('#passkey-status');
+  const passkeyLoading = el<HTMLDivElement>('#passkey-laster');
+  const passkeyBankid = el<HTMLParagraphElement>('#passkey-bankid');
+  const passkeyUnsupported = el<HTMLParagraphElement>('#passkey-ikke-stottet');
+  const passkeyForm = el<HTMLFormElement>('#passkey-form');
+  const passkeyNameInput = el<HTMLInputElement>('#passkey-navn');
+  const passkeyPassField = el<HTMLLabelElement>('#passkey-passord-felt');
+  const passkeyPassInput = el<HTMLInputElement>('#passkey-passord');
+  const passkeyTotpField = el<HTMLLabelElement>('#passkey-totp-felt');
+  const passkeyTotpInput = el<HTMLInputElement>('#passkey-totp');
+  const passkeyAddBtn = el<HTMLButtonElement>('#passkey-legg-til');
+  const passkeyEmpty = el<HTMLParagraphElement>('#passkey-tom');
+  const passkeyList = el<HTMLUListElement>('#passkey-liste');
+
+  function passkeyRow(pk: PasskeyInfo): HTMLLIElement {
+    const item = document.createElement('li');
+    const text = document.createElement('div');
+    const title = document.createElement('strong');
+    title.textContent = pk.device_name;
+    const meta = document.createElement('span');
+    meta.className = 'tider';
+    const lastUsed = pk.last_used_at ? ` · Sist brukt ${TIME.format(new Date(pk.last_used_at))}` : '';
+    meta.textContent =
+      `${describePasskeyAlgorithm(pk.algorithm)} · Lagt til ${TIME.format(new Date(pk.created_at))}${lastUsed}`;
+    text.append(title, meta);
+
+    const removeBtn = document.createElement('button');
+    removeBtn.type = 'button';
+    removeBtn.className = 'btn btn-ghost btn-small';
+    removeBtn.textContent = 'Fjern';
+    removeBtn.addEventListener('click', () => {
+      removeBtn.disabled = true;
+      clearStatusOf(passkeyStatus);
+      void revokePasskey(pk.id)
+        .then(() => refreshPasskeys())
+        .then(() => {
+          setStatus(passkeyStatus, `Passnøkkelen «${pk.device_name}» er fjernet.`, 'ok');
+        })
+        .catch((error: unknown) => {
+          setStatus(passkeyStatus, message(error, 'Vi fikk ikke fjernet passnøkkelen.'));
+          removeBtn.disabled = false;
+        });
+    });
+
+    item.append(text, removeBtn);
+    return item;
+  }
+
+  async function refreshPasskeys(): Promise<void> {
+    const bankid = isBankidAccount(session.user);
+    const webauthnSupported =
+      typeof window !== 'undefined' &&
+      typeof window.PublicKeyCredential !== 'undefined' &&
+      typeof navigator.credentials?.create === 'function';
+
+    show(passkeyBankid, bankid);
+    show(passkeyUnsupported, !bankid && !webauthnSupported);
+    show(passkeyForm, !bankid && webauthnSupported);
+    show(passkeyPassField, !bankid && session.user.has_password);
+    show(passkeyTotpField, !bankid && Boolean(session.user.totp_enabled));
+
+    try {
+      const items = await listPasskeys();
+      passkeyList.replaceChildren(...items.map(passkeyRow));
+      show(passkeyEmpty, !bankid && items.length === 0);
+    } catch (error: unknown) {
+      setStatus(passkeyStatus, message(error, 'Vi fikk ikke hentet passnøklene dine.'));
+    } finally {
+      passkeyLoading.hidden = true;
+    }
+  }
+
+  passkeyForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    clearStatusOf(passkeyStatus);
+    const name = passkeyNameInput.value.trim() || 'Min passnøkkel';
+    passkeyAddBtn.disabled = true;
+    passkeyAddBtn.textContent = 'Venter på enheten …';
+
+    try {
+      const opts = await beginPasskeyRegistration({
+        password: session.user.has_password ? passkeyPassInput.value : null,
+        totp_code: session.user.totp_enabled ? passkeyTotpInput.value.trim() : null,
+      });
+      const publicKey: PublicKeyCredentialCreationOptions = {
+        challenge: base64UrlToBuffer(opts.challenge),
+        rp: opts.rp,
+        user: {
+          id: base64UrlToBuffer(opts.user.id),
+          name: opts.user.name,
+          displayName: opts.user.displayName,
+        },
+        pubKeyCredParams: opts.pubKeyCredParams,
+        timeout: opts.timeout,
+        attestation: opts.attestation,
+        excludeCredentials: opts.excludeCredentials.map((c) => ({
+          type: c.type,
+          id: base64UrlToBuffer(c.id),
+        })),
+        authenticatorSelection: opts.authenticatorSelection,
+      };
+      const created = await navigator.credentials.create({ publicKey });
+      if (created === null || !(created instanceof PublicKeyCredential)) {
+        throw new Error('Registreringen ble avbrutt.');
+      }
+      const response = created.response as AuthenticatorAttestationResponse;
+      const transports =
+        typeof response.getTransports === 'function' ? response.getTransports() : [];
+      await finishPasskeyRegistration({
+        credential_id: bufferToBase64Url(created.rawId),
+        client_data_json: bufferToBase64Url(response.clientDataJSON),
+        attestation_object: bufferToBase64Url(response.attestationObject),
+        device_name: name,
+        transports,
+      });
+      passkeyNameInput.value = '';
+      passkeyPassInput.value = '';
+      passkeyTotpInput.value = '';
+      await refreshPasskeys();
+      setStatus(passkeyStatus, `Passnøkkelen «${name}» er registrert og klar til bruk.`, 'ok');
+    } catch (error: unknown) {
+      setStatus(
+        passkeyStatus,
+        error instanceof ApiError
+          ? error.message
+          : 'Registrering av passnøkkel ble avbrutt eller feilet.',
+      );
+    } finally {
+      passkeyAddBtn.disabled = false;
+      passkeyAddBtn.textContent = 'Registrer ny passnøkkel';
+    }
+  });
+
   // --- Sletting -----------------------------------------------------------------
 
   const FATE_TEXT: Record<string, string> = {
@@ -1305,6 +2021,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     text.append(name, fate);
     item.append(text);
     if (blocks) {
+      const actions = document.createElement('div');
+      actions.className = 'handlinger';
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'btn btn-ghost btn-small';
@@ -1314,19 +2032,20 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           setStatus(pageStatus, message(error, 'Vi fikk ikke åpnet selskapet.'));
         });
       });
-      item.append(button);
-    }
-    if (outcome.fate === 'blocks_books') {
-      const remove = document.createElement('button');
-      remove.type = 'button';
-      remove.className = 'btn btn-ghost btn-small';
-      remove.textContent = 'Slett selskapet …';
-      remove.addEventListener('click', () => {
-        void openCompany(outcome.company_id, '/slett-selskap/').catch((error: unknown) => {
-          setStatus(pageStatus, message(error, 'Vi fikk ikke åpnet selskapet.'));
+      actions.append(button);
+      if (outcome.fate === 'blocks_books') {
+        const remove = document.createElement('button');
+        remove.type = 'button';
+        remove.className = 'btn btn-ghost btn-small';
+        remove.textContent = 'Slett selskapet …';
+        remove.addEventListener('click', () => {
+          void openCompany(outcome.company_id, '/slett-selskap/').catch((error: unknown) => {
+            setStatus(pageStatus, message(error, 'Vi fikk ikke åpnet selskapet.'));
+          });
         });
-      });
-      item.append(remove);
+        actions.append(remove);
+      }
+      item.append(actions);
     }
     return item;
   }
@@ -1456,14 +2175,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   function leave(): void {
     // Det lokale må bort også: hintet om innlogging, selskapsvalget og navnet
     // i toppen hører til en konto som ikke finnes lenger.
-    rememberAuth('ut');
-    setAuthState('ut');
-    clearActiveCompany();
-    forgetChrome();
+    clearClientSessionState();
     for (const id of [
+      '#konto-tabs',
+      '#panel-sikkerhet',
+      '#panel-enheter',
+      '#panel-slett',
       '#innloggingsmater',
+      '#sprak-kort',
       '#tofaktor',
+      '#passnokler',
       '#innlogginger',
+      '#mobilenheter',
       '#slettede',
       '#slett',
       '#page-status',
@@ -1487,12 +2210,30 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       });
   });
 
+  const sprakSelect = el<HTMLSelectElement>('#sprak-velger');
+  const sprakStatus = el('#sprak-status');
+  sprakSelect.value = currentLanguage();
+  document.addEventListener(LANG_EVENT, () => {
+    sprakSelect.value = currentLanguage();
+  });
+  sprakSelect.addEventListener('change', () => {
+    const next: AppLanguage = sprakSelect.value === 'en' ? 'en' : 'nb';
+    void setLanguage(next, { persist: true, syncAccount: true }).then(() => {
+      setStatus(
+        sprakStatus,
+        t('Språkinnstillingen er lagret.', 'Language preference saved.'),
+        'ok',
+      );
+    });
+  });
+
   void loadSession().then((current) => {
     if (current === null) {
       redirectToLogin();
       return;
     }
     session = current;
+    sprakSelect.value = currentLanguage();
     el('#epost').textContent = current.user.email;
     if (switched !== null || linkError !== null) forgetQuery();
     if (switched === 'bankid' && isBankidAccount(current.user)) {
@@ -1505,7 +2246,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     }
     void refreshWays();
     void refreshTotp();
+    void refreshPasskeys();
     void refreshSessions();
+    void refreshBiometricDevices();
     void refreshPlan();
     void refreshClosed();
   });

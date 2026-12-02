@@ -8,6 +8,7 @@ import type { EhfSending, PeppolStanding } from './api';
 import {
   delivery,
   deliverySentence,
+  ehfQuotaSentence,
   incomingStatusLabel,
   needsSetupGate,
   receivingSentence,
@@ -171,8 +172,88 @@ describe('standingSentence and receivingSentence', () => {
     expect(standingSentence(READY)).toContain('sendes som EHF når de utstedes');
   });
 
-  it('explains ELMA takeover before receiving is enabled and links the inbox once on', () => {
-    expect(receivingSentence(READY)).toContain('ELMA');
-    expect(receivingSentence({ ...READY, can_receive: true })).toContain('Innkommende e-faktura');
+  it('explains inbox routing before receiving is enabled and points to Mottatt once on', () => {
+    const off = receivingSentence(READY);
+    const on = receivingSentence({ ...READY, can_receive: true });
+    expect(off).toContain('annet regnskapsprogram');
+    expect(on).toContain('Mottatt');
+    expect(on).toContain('innen et kvarter');
+  });
+
+  it('avoids Peppol and ELMA transport jargon in user-facing sentences', () => {
+    const unconfirmed = {
+      ...READY,
+      company_confirmed: false,
+      registered: false,
+      verified: false,
+      can_send: false,
+    };
+    const unregistered = { ...unconfirmed, company_confirmed: true };
+    const sentences = [
+      sendingSentence(sending('pending')),
+      sendingSentence(sending('delivered')),
+      sendingSentence(sending('failed', 'rejected')),
+      deliverySentence('ehf', BUSINESS, '2027-01-01'),
+      deliverySentence('not-on-peppol', BUSINESS, '2027-01-01'),
+      deliverySentence('not-registered', BUSINESS, '2027-01-01'),
+      standingSentence(unconfirmed),
+      standingSentence(unregistered),
+      standingSentence(READY),
+      receivingSentence(READY),
+      receivingSentence({ ...READY, can_receive: true }),
+    ].filter((s): s is string => s !== null);
+
+    for (const sentence of sentences) {
+      expect(sentence).not.toMatch(/peppol|elma/i);
+    }
+  });
+});
+
+describe('ehfQuotaSentence', () => {
+  it('returns null when Peppol is unavailable or uncapped', () => {
+    expect(ehfQuotaSentence({ ...READY, available: false })).toBeNull();
+    expect(ehfQuotaSentence(READY)).toBeNull();
+    expect(
+      ehfQuotaSentence({
+        ...READY,
+        monthly_usage: {
+          used: 5,
+          sent: 3,
+          received: 2,
+          limit: null,
+          remaining: null,
+          resets_at: '2026-12-01T00:00:00Z',
+        },
+      }),
+    ).toBeNull();
+  });
+
+  it('shows monthly usage below the cap and points to KI-planer once reached', () => {
+    const ok = ehfQuotaSentence({
+      ...READY,
+      monthly_usage: {
+        used: 12,
+        sent: 7,
+        received: 5,
+        limit: 100,
+        remaining: 88,
+        resets_at: '2026-12-01T00:00:00Z',
+      },
+    });
+    expect(ok).toContain('12 av 100 EHF');
+
+    const capped = ehfQuotaSentence({
+      ...READY,
+      monthly_usage: {
+        used: 100,
+        sent: 60,
+        received: 40,
+        limit: 100,
+        remaining: 0,
+        resets_at: '2026-12-01T00:00:00Z',
+      },
+    });
+    expect(capped).toContain('Månedsgrensen for EHF er nådd');
+    expect(capped).toContain('KI-planer');
   });
 });

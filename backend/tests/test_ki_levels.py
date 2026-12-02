@@ -2,7 +2,7 @@
 
 The promise the pages make is narrow and easy to break from either side: a
 paid level answers while the company has a plan with weekly or period quota
-left, «Gratis» answers otherwise and the answer says why, and the plan deducts
+left, «Lite» answers otherwise and the answer says why, and the plan deducts
 the live NOK value from Løynd's ``/v1/models?currency=NOK`` pricing while
 exposing only remaining percentage (0 to 100 %) externally.
 """
@@ -332,9 +332,10 @@ def test_without_a_plan_a_paid_level_is_answered_free_and_says_why(
     assert wire.models() == [FREE_MODEL]
     month = _month(client, company["id"])
     assert [(row["level"], row["name"], row["available"]) for row in month["levels"]] == [
-        ("free", "Gratis", True),
+        ("free", "Lite", True),
         ("medium", "Medium", False),
         ("thinking", "Smart", False),
+        ("ultra", "Ultra", False),
     ]
 
 
@@ -383,7 +384,7 @@ def test_a_month_with_no_quota_left_answers_free_and_charges_nothing(
     month = _month(client, company["id"])
     assert month["current"]["remaining_percent"] == 0
     assert month["current"]["used_percent"] == 100
-    assert [level["available"] for level in month["levels"]] == [True, False, False]
+    assert [level["available"] for level in month["levels"]] == [True, False, False, False]
 
 
 def test_a_refused_paid_model_answers_free_and_charges_nothing(

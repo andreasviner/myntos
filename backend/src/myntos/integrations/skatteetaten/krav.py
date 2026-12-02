@@ -17,6 +17,7 @@ are logged.
 from __future__ import annotations
 
 import json
+import logging
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
@@ -27,6 +28,8 @@ import httpx
 from myntos.core.clock import utc_now
 from myntos.core.config import Settings, get_settings
 from myntos.integrations.altinn import systemregister
+
+logger = logging.getLogger(__name__)
 
 SCOPE = "skatteetaten:kravogbetalinger"
 RESOURCE = systemregister.KRAV_OG_BETALINGER_RESOURCE
@@ -150,21 +153,37 @@ def _parse_decimal(value: Any, *, default: Decimal = _ZERO) -> Decimal:
     if value is None or isinstance(value, bool):
         return default
     if isinstance(value, Decimal):
-        return value.quantize(_TWO_PLACES)
+        if not value.is_finite() or abs(value.adjusted()) > 15:
+            return default
+        try:
+            return value.quantize(_TWO_PLACES)
+        except InvalidOperation:
+            return default
     if isinstance(value, int):
-        return Decimal(value).quantize(_TWO_PLACES)
+        try:
+            dec = Decimal(value)
+            if abs(dec.adjusted()) > 15:
+                return default
+            return dec.quantize(_TWO_PLACES)
+        except InvalidOperation:
+            return default
     if isinstance(value, str):
         cleaned = value.strip().replace(" ", "").replace(",", ".")
         if not cleaned:
             return default
         try:
-            return Decimal(cleaned).quantize(_TWO_PLACES)
+            dec = Decimal(cleaned)
+            if not dec.is_finite() or abs(dec.adjusted()) > 15:
+                return default
+            return dec.quantize(_TWO_PLACES)
         except InvalidOperation:
             return default
     return default
 
 
 def _parse_date(value: Any) -> date | None:
+    if isinstance(value, datetime):
+        return value.date()
     if isinstance(value, date):
         return value
     if not isinstance(value, str):
@@ -398,8 +417,9 @@ def parse_krav_response(orgnr: str, payload: Any) -> KravOgBetalingerSnapshot:
     """Parse a Krav og betalinger JSON body into exact ``Decimal`` models."""
     now = utc_now()
     if not isinstance(payload, dict):
-        return KravOgBetalingerSnapshot(
-            orgnr=orgnr, hentet_tidspunkt=now, krav=(), betalinger=(), tilgode=()
+        logger.error("Skatteetaten Krav og betalinger API returned non-object JSON")
+        raise SkatteetatenKravError(
+            "Uventet svar fra Skatteetatens tjeneste for krav og betalinger."
         )
 
     krav_items: list[KravItem] = []
@@ -488,6 +508,9 @@ async def fetch_krav_og_betalinger(
         async with _client() as client:
             response = await client.get(url, params=params or None, headers=headers)
     except httpx.HTTPError as err:
+        logger.error(
+            "Skatteetaten Krav og betalinger request failed: %s", type(err).__name__, exc_info=err
+        )
         raise SkatteetatenKravError(
             "Klarte ikke å nå Skatteetatens tjeneste for krav og betalinger."
         ) from err
@@ -497,12 +520,17 @@ async def fetch_krav_og_betalinger(
             orgnr=orgnr, hentet_tidspunkt=utc_now(), krav=(), betalinger=(), tilgode=()
         )
     if response.status_code >= 400:
+        if response.status_code in (401, 403):
+            logger.warning("Skatteetaten Krav og betalinger answered HTTP %d", response.status_code)
+        else:
+            logger.error("Skatteetaten Krav og betalinger answered HTTP %d", response.status_code)
         raise _parse_error(response)
 
     try:
         # Parse JSON numbers directly into Decimal so floats never touch money.
         body: Any = json.loads(response.content.decode("utf-8"), parse_float=Decimal)
     except (UnicodeDecodeError, ValueError) as err:
+        logger.error("Skatteetaten Krav og betalinger returned unreadable JSON", exc_info=err)
         raise SkatteetatenKravError(
             "Uventet svar fra Skatteetatens tjeneste for krav og betalinger.",
             status_code=response.status_code,

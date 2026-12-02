@@ -134,3 +134,78 @@ export function parseSourceFilter(raw: string | null | undefined): SourceFilter 
   if (raw === 'ehf' || raw === 'epost' || raw === 'alle') return raw;
   return 'alle';
 }
+
+export interface DetailQueryTarget {
+  source: 'ehf' | 'epost';
+  id: number;
+}
+
+/** Parse `?ehf=<id>` or `?epost=<id>` from URL search params for direct fullscreen opening. */
+export function parseDetailTarget(params: URLSearchParams): DetailQueryTarget | null {
+  const ehfRaw = params.get('ehf');
+  if (ehfRaw !== null && /^\d+$/.test(ehfRaw)) {
+    const id = Number(ehfRaw);
+    if (Number.isSafeInteger(id) && id > 0) return { source: 'ehf', id };
+  }
+  const mailRaw = params.get('epost');
+  if (mailRaw !== null && /^\d+$/.test(mailRaw)) {
+    const id = Number(mailRaw);
+    if (Number.isSafeInteger(id) && id > 0) return { source: 'epost', id };
+  }
+  return null;
+}
+
+/**
+ * Pick the next unhandled (`ny`) invoice to step to from the current item.
+ *
+ * - If the current item is still in `unreadItems`, advance to the item right
+ *   after it, wrapping around to the start if it is the last item.
+ * - If the current item is no longer in `unreadItems` (e.g. just booked or
+ *   dismissed, or viewing a previously booked/dismissed invoice), pick the item
+ *   at `preferredIndex` (clamped/wrapped) so stepping continues smoothly in order.
+ * - Never returns the item already open (`currentKey`).
+ */
+export function findNextUnreadItem(
+  unreadItems: readonly UnifiedInboxItem[],
+  currentKey: string | null,
+  preferredIndex = 0,
+): UnifiedInboxItem | null {
+  if (unreadItems.length === 0) return null;
+
+  if (currentKey !== null) {
+    const currentIdx = unreadItems.findIndex((item) => item.key === currentKey);
+    if (currentIdx !== -1) {
+      if (unreadItems.length <= 1) return null;
+      return unreadItems[(currentIdx + 1) % unreadItems.length] ?? null;
+    }
+  }
+
+  const startIdx =
+    preferredIndex >= 0 && preferredIndex < unreadItems.length ? preferredIndex : 0;
+  return unreadItems[startIdx] ?? null;
+}
+
+/** Number of unread (`ny`) invoices other than the currently open item. */
+export function countOtherUnreadItems(
+  unreadItems: readonly UnifiedInboxItem[],
+  currentKey: string | null,
+): number {
+  if (currentKey === null) return unreadItems.length;
+  return unreadItems.reduce((acc, item) => (item.key === currentKey ? acc : acc + 1), 0);
+}
+
+/** Count pill beside «Mottatt» in the menu. Empty at 0 so the badge hides. */
+export function incomingBadge(count: number): string {
+  if (!Number.isFinite(count) || count <= 0) return '';
+  const whole = Math.floor(count);
+  return whole > 99 ? '99+' : String(whole);
+}
+
+/** Accessible label / tooltip for the «Mottatt» count badge. */
+export function incomingBadgeTitle(count: number): string {
+  if (!Number.isFinite(count) || count <= 0) return '';
+  const whole = Math.floor(count);
+  return whole === 1
+    ? '1 ubehandlet faktura i Mottatt'
+    : `${whole} ubehandlede fakturaer i Mottatt`;
+}

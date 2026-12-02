@@ -793,3 +793,43 @@ avdeling adding up to the year's, and Myntos's file valid against the XSD.
 The cash-flow register may book a category to another active account of the
 **same type** (`account_number` on the entry), which is how an added account is
 used; a type mismatch, a locked account or a deactivated one is refused.
+
+## Multi-program import & auto-detection (built 2026-11-30)
+
+Every Norwegian accounting program exports SAF-T Financial, and several also
+offer program-specific dumps, Nordic SIE4, Norwegian GBAT10, or spreadsheet
+exports. Myntos now supports importing all of these through the same
+preview-then-post pipeline (`saft.move` / `saft.jobs`), converting every
+non-SAF-T ledger export into canonical `SaftEntries` objects so all balance,
+account, party, VAT, and immutability invariants apply identically.
+
+| Module | Does |
+| --- | --- |
+| `saft.xlsx_reader` | Zero-dependency, DTD-safe Expat OOXML `.xlsx` reader (`read_xlsx`, `read_xlsx_sheet_names`, `is_xlsx`); handles `sharedStrings.xml`, inline strings, Excel serial dates (1900 & 1904 systems), and zip-bomb caps |
+| `saft.formats.common` | Canonical registry of 18 accounting programs (`PROGRAMS`, `identify_program`), CP1252/UTF-8 decoding, CSV delimiter sniffing, Norwegian/international amount & date parsing, VAT code normalization |
+| `saft.formats.tripletex_csv` | Parses Tripletex `Årsregnskap (YYYY) - Åpent.zip` (and loose `Kontospesifikasjon` + `Bilagsoversikt` + `Saldobalanse` CSVs uploaded together and auto-bundled into a ZIP), cross-joining voucher headers, parties, dimensions, VAT codes, and opening/closing balances |
+| `saft.formats.sie4` | Parses Nordic SIE types 1-4 (`.se`/`.si`, CP437/PC8 and UTF-8): `#ORGNR`, `#RAR`, `#KONTO`, `#IB`/`#UB`, `#DIM`/`#OBJEKT`, `#VER`/`#TRANS`/`#RTRANS` (skips `#BTRANS`) |
+| `saft.formats.gbat10` | Parses Norwegian `GBAT10` voucher batches (multi-year splitting, parties, dimensions, VAT) |
+| `saft.formats.journal_tabular` | Parses Hovedbok/General Ledger CSV and `.xlsx` exports from PowerOffice Go, Fiken (with companion `Saldobalanse` sheet), Conta, Visma, Uni/DNB/SB1, 24SevenOffice, Duett, Xledger, Luca, Systima, Xero, QuickBooks, and generic layouts |
+| `saft.detect` & `api.v1.import_detect` | Pure content-based auto-detector across 19 `export_type` values and 9 `target_route` values, exposed via `POST /companies/{id}/import/gjenkjenn` (`KEY_PREVIEW`, auth-first) and `GET /companies/{id}/import/formater` (`KEY_READ`) |
+
+**SAF-T & migration upgrades:**
+- **1-level nested SAF-T ZIP extraction** (`saft.reader.nested_saft_members`)
+  handles Visma eAccounting complete exports that wrap each year's SAF-T XML
+  inside an inner `.zip`.
+- **Software identification** (`SaftBalances.software_id` from
+  `Header/SoftwareID`) distinguishes platforms that share a vendor name (Visma
+  eAccounting vs Business/Global/Net; Uni Economy vs DNB vs SpareBank 1).
+- **Multi-journal colliding `TransactionID` disambiguation**
+  (`saft.voucher_import`): only when two `<Journal>` blocks share the same
+  `(period_year, transaction_id)` are voucher numbers prefixed with
+  `JournalID` (`2025-K-1`, `2025-L-1`); non-colliding exports (Tripletex, Fiken)
+  keep `2026-240`.
+- **Zero-padded `StandardTaxCode` & 5-digit leading-zero accounts** (`"03"` →
+  `"3"`, `"01920"` → `"1920"`).
+- **Excel `.xlsx` + banner-row skipping** added to `saldobalanse`, `parter-csv`,
+  and `produkter-csv`, plus `Bilag-240-2026.pdf` and date-split voucher matching
+  in `bilag-zip`.
+- **`POST /companies/{id}/saft/innlesing`** accepts optional `format` (`auto`,
+  `saft`, `tripletex_csv`, `sie4`, `gbat10`, `journal_csv`, `journal_xlsx`) and
+  `program` fields alongside up to 200 uploaded files.

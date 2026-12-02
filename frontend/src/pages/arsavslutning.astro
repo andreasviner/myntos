@@ -1,4 +1,5 @@
 ---
+import Loader from '../components/Loader.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 ---
 
@@ -23,28 +24,38 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   </header>
 
   <p class="lead">
-    Når et år er over, føres resultatet over på egenkapitalen og året låses, så neste år starter med
-    riktig balanse. Et aksjeselskap og et enkeltpersonforetak gjør dette ulikt, og Myntos velger
-    ut fra organisasjonsformen i Enhetsregisteret. Du ser alt som blir ført før du bekrefter.
+    Disponér årets resultat mot egenkapitalen og lås regnskapsåret med full forhåndsvisning før du
+    bekrefter.
   </p>
-  {/* Årsoppgjørsføringene (varelager, periodiseringer, avskrivninger) må stå
-      før året låses. Avskrivningene kommer fra anleggsregisteret, så de har sin
-      egen side; resten føres som manuelt bilag. */}
-  <p class="card-hint">
-    Årets avskrivninger fører du først, under <a href="/anlegg/">Anlegg og avskrivning</a>.
-    Forskuddsbetalte kostnader og forskuddsfakturert inntekt fordeler du over måneder under
-    <a href="/periodisering/">Periodisering</a>, og endring i varelager eller enkeltjusteringer
-    fører du som <a href="/manuelt-bilag/">manuelt bilag</a> datert 31. desember.
-  </p>
+  <details class="page-guide">
+    <summary>Før du avslutter året (AS og enkeltpersonforetak)</summary>
+    <div class="page-guide-body">
+      <p>
+        Et aksjeselskap og et enkeltpersonforetak avslutter året ulikt, og Myntos velger riktig
+        oppsett automatisk ut fra organisasjonsformen i Enhetsregisteret.
+      </p>
+      {/* Årsoppgjørsføringene (varelager, periodiseringer, avskrivninger) må stå
+          før året låses. Avskrivningene kommer fra anleggsregisteret, så de har sin
+          egen side; resten føres som manuelt bilag. */}
+      <p>
+        Årets avskrivninger fører du først, under <a href="/anlegg/">Anlegg og avskrivning</a>.
+        Forskuddsbetalte kostnader og forskuddsfakturert inntekt fordeler du over måneder under
+        <a href="/periodisering/">Periodisering</a>, og endring i varelager eller enkeltjusteringer
+        fører du som <a href="/manuelt-bilag/">manuelt bilag</a> datert 31. desember.
+      </p>
+    </div>
+  </details>
   {/* Bare for selskaper med landbrukstillegget: tellingen av dyr og fôr har
       sin egen side, og andre skal ikke se den. */}
-  <p class="card-hint" id="farm-hint" hidden>
+  <p class="note" id="farm-hint" hidden>
     Gården teller buskap, fôr og korn under <a href="/buskap/">Buskap og lager</a>, og fører private
     uttak under <a href="/private-uttak/">Private uttak</a>, før året avsluttes.
   </p>
 
   <p class="status" id="page-status" hidden></p>
-  <div class="empty" id="loading">Henter …</div>
+  <div class="loading-box" id="loading">
+    <Loader variant="screen" label="Henter årsavslutning …" />
+  </div>
 
   <section class="card" id="plan" hidden aria-live="polite">
     <h2 class="card-title" id="plan-title"></h2>
@@ -275,11 +286,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   .lines :global(td) {
     text-align: left;
     padding: 0.35rem 0.5rem;
-    border-bottom: 1px solid var(--border, #ddd);
+    border-bottom: 1px solid var(--border);
   }
   .lines .num,
   .lines :global(td.num) {
     text-align: right;
+    white-space: nowrap;
   }
   .findings {
     margin: 0.75rem 0;

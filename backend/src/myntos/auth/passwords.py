@@ -36,6 +36,9 @@ _HASHER = PasswordHasher()
 # to make the server do expensive work. bcrypt's 72-byte truncation does not
 # apply here, so the cap only exists to bound that.
 MAX_PASSWORD_LENGTH = 256
+# Hard cap applied BEFORE NFKC normalisation so multi-megabyte login payloads
+# can never tie up the 4-worker Argon2 pool or NFKC expansion.
+MAX_RAW_PASSWORD_LENGTH = 1024
 
 
 def normalise(password: str) -> str:
@@ -50,6 +53,8 @@ def validate_password(password: str) -> None:
     predictable substitutions without adding entropy — NIST SP 800-63B advises
     against them and recommends length instead.
     """
+    if len(password) > MAX_RAW_PASSWORD_LENGTH:
+        raise WeakPasswordError(f"passordet kan ikke være lengre enn {MAX_PASSWORD_LENGTH} tegn")
     normalised = normalise(password)
     minimum = get_settings().password_min_length
     if len(normalised) < minimum:
@@ -82,14 +87,19 @@ def verify_password(password: str, password_hash: str | None) -> bool:
     does not reveal whether an address has an account or has a password — then
     return ``False``.
     """
-    if password_hash is None:
+    if password_hash is None or len(password) > MAX_RAW_PASSWORD_LENGTH:
         # The mismatch is the expected outcome; the decoy exists only to spend
         # the same amount of time a real verification would have.
         with suppress(VerificationError):
             _HASHER.verify(_decoy_hash(), "wrong")
         return False
+    normalised = normalise(password)
+    if len(normalised) > MAX_PASSWORD_LENGTH:
+        with suppress(VerificationError):
+            _HASHER.verify(_decoy_hash(), "wrong")
+        return False
     try:
-        return _HASHER.verify(password_hash, normalise(password))
+        return _HASHER.verify(password_hash, normalised)
     except (VerifyMismatchError, VerificationError, InvalidHashError):
         return False
 

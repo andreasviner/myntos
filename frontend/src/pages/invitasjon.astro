@@ -1,4 +1,6 @@
 ---
+import Loader from '../components/Loader.astro';
+import Mascot from '../components/Mascot.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 ---
 
@@ -19,7 +21,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   description="Du er invitert til å bli med i en organisasjon på Myntos."
 >
   <div class="velkommen">
-    <div class="empty" id="laster">Henter invitasjonen …</div>
+    <div class="loading-box" id="laster">
+      <Loader variant="screen" label="Henter invitasjonen …" />
+    </div>
 
     {/* --- Invitasjonen holder ----------------------------------------------
 
@@ -29,10 +33,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         siden lastemeldingen og viste aldri noe mer, og feilsiden under skrudde
         av hele <main> og tok seg selv med: begge veier endte i et hvitt ark. */}
     <div id="invitasjonen" hidden>
-      <header class="velkommen-head">
-        <p class="eyebrow">Invitasjon</p>
-        <h1 id="tittel">Velkommen til Myntos</h1>
-        <p class="velkommen-ingress" id="ingress"></p>
+      <header class="velkommen-head page-banner">
+        <div class="page-banner-copy">
+          <p class="eyebrow">Invitasjon</p>
+          <h1 id="tittel">Velkommen til Myntos</h1>
+          <p class="velkommen-ingress" id="ingress"></p>
+        </div>
+        <div class="page-banner-art">
+          <Mascot pose="velkommen" width={128} />
+        </div>
       </header>
 
       <p class="status" id="status" hidden></p>
@@ -87,8 +96,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             sendt til.
           </li>
           <li>
-            <strong>Du får bare det rollen din gir.</strong> En leser kan ikke endre noe, og du
-            kan når som helst gå ut igjen.
+            <strong>Du får bare det rollen din gir.</strong> En leser eller revisor kan ikke endre
+            noe, og du kan når som helst gå ut igjen.
           </li>
           <li>
             <strong>Du kan lese kildekoden.</strong> Se hva programmet gjør med tallene dine,
@@ -104,10 +113,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         som er brukt opp, utløpt eller feilskrevet er ikke noe leseren kan rette
         selv, så det eneste ærlige er å si det og peke på den som kan. */}
     <div id="stopp" hidden>
-      <header class="velkommen-head">
-        <p class="eyebrow">Invitasjon</p>
-        <h1 id="stopp-tittel">Denne lenken virker ikke lenger</h1>
-        <p class="velkommen-ingress" id="stopp-tekst"></p>
+      <header class="velkommen-head page-banner">
+        <div class="page-banner-copy">
+          <p class="eyebrow">Invitasjon</p>
+          <h1 id="stopp-tittel">Denne lenken virker ikke lenger</h1>
+          <p class="velkommen-ingress" id="stopp-tekst"></p>
+        </div>
+        <div class="page-banner-art">
+          <Mascot pose="feil" width={124} />
+        </div>
       </header>
       <div class="velkommen-knapper">
         <a class="btn btn-ghost" href="/">Til forsiden</a>
@@ -139,7 +153,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
      og ingen av dem er felter noen skal fylle ut. */
   .velkommen-felt {
     display: grid;
-    grid-template-columns: minmax(7rem, auto) 1fr;
+    grid-template-columns: minmax(7rem, auto) minmax(0, 1fr);
     gap: 0.5rem 1.2rem;
     margin: 0;
   }
@@ -151,6 +165,19 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     margin: 0;
     color: var(--fg-strong);
     font-weight: 550;
+    overflow-wrap: anywhere;
+  }
+  @media (max-width: 30rem) {
+    .velkommen-felt {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 0.15rem;
+    }
+    .velkommen-felt dd {
+      margin-bottom: 0.5rem;
+    }
+    .velkommen-felt dd:last-child {
+      margin-bottom: 0;
+    }
   }
 
   .velkommen-knapper {
@@ -187,7 +214,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 </style>
 
 <script>
-  import { acceptInvitation, ApiError, lookupInvitation, type InvitationLookup } from '../lib/api';
+  import {
+    TIMELISTER_BASE_URL,
+    acceptInvitation,
+    ApiError,
+    lookupInvitation,
+    type InvitationLookup,
+  } from '../lib/api';
   import { el, setStatus, show } from '../lib/dom';
   import { isoDate } from '../lib/format';
   import { ROLE_DESCRIPTIONS } from '../lib/klienter';
@@ -203,7 +236,39 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const primary = el<HTMLAnchorElement>('#primary');
   const secondary = el<HTMLAnchorElement>('#secondary');
 
-  const token = new URLSearchParams(window.location.search).get('token');
+  const INVITE_STORAGE_KEY = 'myntos.pending-invite';
+
+  function readInviteToken(): string | null {
+    const hashToken = new URLSearchParams(window.location.hash.replace(/^#/, '')).get('token');
+    const queryToken = new URLSearchParams(window.location.search).get('token');
+    const raw = (hashToken ?? queryToken ?? '').trim();
+    if (raw !== '') {
+      try {
+        window.sessionStorage.setItem(INVITE_STORAGE_KEY, JSON.stringify({ token: raw }));
+      } catch {
+        // Storage disabled; keep token in memory.
+      }
+      // Scrub token from query string and fragment immediately (SEC-24).
+      if (window.location.search.includes('token=') || window.location.hash.includes('token=')) {
+        window.history.replaceState(null, '', window.location.pathname);
+      }
+      return raw;
+    }
+    try {
+      const saved = window.sessionStorage.getItem(INVITE_STORAGE_KEY);
+      if (saved !== null) {
+        const parsed = JSON.parse(saved) as { token?: unknown };
+        if (typeof parsed.token === 'string' && parsed.token.trim() !== '') {
+          return parsed.token.trim();
+        }
+      }
+    } catch {
+      // Ignore malformed storage.
+    }
+    return null;
+  }
+
+  const token = readInviteToken();
 
   /** The dead end: a link that cannot be used, and why. */
   function stopp(message: string, title = 'Denne lenken virker ikke lenger'): void {
@@ -214,13 +279,32 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     show(el('#stopp'), true);
   }
 
+  /** Describe the invited action accurately for each role (read/audit vs. bookkeeping vs. employee). */
+  function rolleHandling(role: string): string {
+    const normalized = role.toLowerCase();
+    if (normalized === 'ansatt') {
+      return 'føre egne timer og bruke ansattportalen';
+    }
+    if (normalized === 'revisor' || normalized === 'auditor') {
+      return 'se og gjennomgå regnskapet';
+    }
+    if (normalized === 'viewer' || normalized === 'leser') {
+      return 'se regnskapet';
+    }
+    if (normalized === 'admin' || normalized === 'owner') {
+      return 'administrere og føre regnskapet';
+    }
+    return 'føre regnskapet';
+  }
+
   /** Fill in what the invitation says, whoever is reading it. */
   function beskriv(invitation: InvitationLookup): void {
     const who = invitation.inviter_name;
+    const handling = rolleHandling(invitation.role);
     el('#tittel').textContent =
       who === null
-        ? `Du er invitert til å føre regnskapet for ${invitation.company_name}`
-        : `${who} har invitert deg til å føre regnskapet for ${invitation.company_name}`;
+        ? `Du er invitert til å ${handling} for ${invitation.company_name}`
+        : `${who} har invitert deg til å ${handling} for ${invitation.company_name}`;
     el('#ingress').textContent =
       'Myntos er et norsk regnskapsprogram. Slik får du tilgang til dette regnskapet.';
     el('#felt-selskap').textContent = invitation.company_name;
@@ -249,22 +333,23 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         beskriv(invitation);
 
         if (session === null) {
-          // Not signed in: the account has to exist first, and it must use the
-          // invited address or the acceptance is refused. "Opprett konto" is
-          // the primary action because most people opening an invitation have
-          // no account yet.
-          const back = `/invitasjon/?token=${encodeURIComponent(token)}`;
-          // The address rides along: it is the only one the acceptance will
-          // take, and a signup form that lets you type another is a form with a
-          // trap in it.
-          primary.href =
-            `/registrer/?neste=${encodeURIComponent(back)}` +
-            `&epost=${encodeURIComponent(invitation.email)}` +
-            // The name only when there is one; an empty parameter would clear
-            // a field the signup form is right to leave alone.
-            (invitation.full_name === null
-              ? ''
-              : `&navn=${encodeURIComponent(invitation.full_name)}`);
+          // Not signed in: stash invitation metadata in sessionStorage so the
+          // secret token, email, and name never travel in query strings or
+          // OAuth redirect_to server logs (SEC-24).
+          try {
+            window.sessionStorage.setItem(
+              INVITE_STORAGE_KEY,
+              JSON.stringify({
+                token,
+                email: invitation.email,
+                full_name: invitation.full_name,
+              }),
+            );
+          } catch {
+            // Best-effort storage.
+          }
+          const back = '/invitasjon/';
+          primary.href = `/registrer/?neste=${encodeURIComponent(back)}`;
           secondary.href = `/logg-inn/?neste=${encodeURIComponent(back)}`;
           show(knapper, true);
           show(el('#knapper-hjelp'), true);
@@ -286,13 +371,28 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           return;
         }
 
-        setStatus(status, 'Gir deg tilgang til regnskapet …', 'ok');
+        setStatus(
+          status,
+          invitation.role === 'ansatt'
+            ? 'Gir deg tilgang til Timelister og Ansattportalen …'
+            : 'Gir deg tilgang til regnskapet …',
+          'ok',
+        );
         try {
           await acceptInvitation(token);
+          try {
+            window.sessionStorage.removeItem(INVITE_STORAGE_KEY);
+          } catch {
+            // Ignore storage errors.
+          }
           setStatus(status, `Du har nå tilgang til ${invitation.company_name}.`, 'ok');
-          el('#ingress').textContent = 'Sender deg til oversikten …';
+          const dest = invitation.role === 'ansatt' ? `${TIMELISTER_BASE_URL}/` : '/';
+          el('#ingress').textContent =
+            invitation.role === 'ansatt'
+              ? 'Sender deg til timelister.myntos.no …'
+              : 'Sender deg til oversikten …';
           window.setTimeout(() => {
-            window.location.href = '/';
+            window.location.href = dest;
           }, 1200);
         } catch (error: unknown) {
           setStatus(
@@ -308,6 +408,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         }
       })
       .catch((error: unknown) => {
+        if (error instanceof ApiError && (error.status === 400 || error.status === 404)) {
+          try {
+            window.sessionStorage.removeItem(INVITE_STORAGE_KEY);
+          } catch {
+            // Ignore storage errors.
+          }
+        }
         // One refusal covers unknown, spent and expired, deliberately: the
         // backend will not confirm to a stranger that a guessed token was real.
         stopp(

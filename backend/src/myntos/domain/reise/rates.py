@@ -106,6 +106,43 @@ class TravelRateTable:
 
 
 @dataclass(frozen=True)
+class ForeignDiettRate:
+    """One 2026 Norwegian Statens utenlandsdiett destination rate (in NOK/døgn).
+
+    For overnight hotel business travel abroad (``over_hotell``), Skatteetaten's
+    tax-free rate equals Statens særavtale's published country/city rate
+    (``daily_rate``). For day trips abroad (``dag_6_12`` / ``dag_over_12``) and
+    lodging without cooking facilities (``over_hybel_uten_kok``), Skatteetaten's
+    trekkfrie caps (``200 kr`` / ``400 kr``) remain fixed while Statens
+    reiseregulativ pays up to the destination rate, creating a taxable/AGA
+    excess when paying ``statens_sats``.
+    """
+
+    code: str
+    country: str
+    city: str | None
+    label: str
+    daily_rate: Decimal
+
+    def rate_for_diett_type(
+        self, diett_type: DiettType, domestic_rates: TravelRateTable
+    ) -> tuple[Decimal, Decimal]:
+        """Return ``(tax_free_per_day, statens_per_day)`` in NOK for ``diett_type``."""
+        domestic = domestic_rates.diett[diett_type]
+        if diett_type is DiettType.OVER_HOTELL:
+            return self.daily_rate, self.daily_rate
+        if diett_type is DiettType.DAG_6_12:
+            two_thirds = quantize_money((self.daily_rate * Decimal("2")) / Decimal("3"))
+            return domestic.tax_free, max(domestic.statens, two_thirds)
+        if diett_type is DiettType.DAG_OVER_12:
+            return domestic.tax_free, max(domestic.statens, self.daily_rate)
+        if diett_type is DiettType.OVER_HYBEL_UTEN_KOK:
+            return domestic.tax_free, max(domestic.statens, self.daily_rate)
+        # OVER_HYBEL_MED_KOK and LANGTRANSPORT keep statutory fixed rates.
+        return domestic.tax_free, domestic.statens
+
+
+@dataclass(frozen=True)
 class AllowanceSplit:
     """Exact Decimal split of an allowance into total, tax-free, and taxable parts."""
 
@@ -170,6 +207,169 @@ RATES_2026 = TravelRateTable(
 RATES_BY_YEAR: dict[int, TravelRateTable] = {
     2026: RATES_2026,
 }
+
+#: 2026 Norwegian Statens utenlandsdietter (særavtale for reiser utenlands, NOK/døgn).
+#: Covers 60+ major international destinations plus fallback ``UTLAND_STANDARD``.
+FOREIGN_DIETT_2026: tuple[ForeignDiettRate, ...] = (
+    # Norden
+    ForeignDiettRate(
+        "SE_STOCKHOLM", "Sverige", "Stockholm", "Sverige - Stockholm", Decimal("972.00")
+    ),
+    ForeignDiettRate("SE", "Sverige", None, "Sverige (øvrige steder)", Decimal("885.00")),
+    ForeignDiettRate(
+        "DK_KOBENHAVN", "Danmark", "København", "Danmark - København", Decimal("1095.00")
+    ),
+    ForeignDiettRate("DK", "Danmark", None, "Danmark (øvrige steder)", Decimal("955.00")),
+    ForeignDiettRate("FI_HELSINKI", "Finland", "Helsinki", "Finland - Helsinki", Decimal("985.00")),
+    ForeignDiettRate("FI", "Finland", None, "Finland (øvrige steder)", Decimal("920.00")),
+    ForeignDiettRate(
+        "IS_REYKJAVIK", "Island", "Reykjavik", "Island - Reykjavik", Decimal("1210.00")
+    ),
+    ForeignDiettRate("IS", "Island", None, "Island (øvrige steder)", Decimal("1150.00")),
+    # Vest- og Sentral-Europa
+    ForeignDiettRate(
+        "GB_LONDON", "Storbritannia", "London", "Storbritannia - London", Decimal("1120.00")
+    ),
+    ForeignDiettRate(
+        "GB", "Storbritannia", None, "Storbritannia (øvrige steder)", Decimal("940.00")
+    ),
+    ForeignDiettRate("DE_BERLIN", "Tyskland", "Berlin", "Tyskland - Berlin", Decimal("910.00")),
+    ForeignDiettRate("DE_MUNCHEN", "Tyskland", "München", "Tyskland - München", Decimal("970.00")),
+    ForeignDiettRate("DE", "Tyskland", None, "Tyskland (øvrige steder)", Decimal("890.00")),
+    ForeignDiettRate("FR_PARIS", "Frankrike", "Paris", "Frankrike - Paris", Decimal("1130.00")),
+    ForeignDiettRate("FR", "Frankrike", None, "Frankrike (øvrige steder)", Decimal("940.00")),
+    ForeignDiettRate("CH_ZURICH", "Sveits", "Zürich", "Sveits - Zürich", Decimal("1310.00")),
+    ForeignDiettRate("CH_GENEVE", "Sveits", "Genève", "Sveits - Genève", Decimal("1310.00")),
+    ForeignDiettRate("CH", "Sveits", None, "Sveits (øvrige steder)", Decimal("1190.00")),
+    ForeignDiettRate(
+        "NL_AMSTERDAM", "Nederland", "Amsterdam", "Nederland - Amsterdam", Decimal("990.00")
+    ),
+    ForeignDiettRate("NL", "Nederland", None, "Nederland (øvrige steder)", Decimal("920.00")),
+    ForeignDiettRate("BE_BRUSSEL", "Belgia", "Brussel", "Belgia - Brussel", Decimal("975.00")),
+    ForeignDiettRate("BE", "Belgia", None, "Belgia (øvrige steder)", Decimal("910.00")),
+    ForeignDiettRate("LU_LUXEMBOURG", "Luxembourg", "Luxembourg", "Luxembourg", Decimal("1070.00")),
+    ForeignDiettRate("IE_DUBLIN", "Irland", "Dublin", "Irland - Dublin", Decimal("1045.00")),
+    ForeignDiettRate("IE", "Irland", None, "Irland (øvrige steder)", Decimal("950.00")),
+    ForeignDiettRate("AT_WIEN", "Østerrike", "Wien", "Østerrike - Wien", Decimal("930.00")),
+    ForeignDiettRate("AT", "Østerrike", None, "Østerrike (øvrige steder)", Decimal("880.00")),
+    # Sør-Europa
+    ForeignDiettRate("ES_MADRID", "Spania", "Madrid", "Spania - Madrid", Decimal("895.00")),
+    ForeignDiettRate(
+        "ES_BARCELONA", "Spania", "Barcelona", "Spania - Barcelona", Decimal("915.00")
+    ),
+    ForeignDiettRate("ES", "Spania", None, "Spania (øvrige steder)", Decimal("850.00")),
+    ForeignDiettRate("IT_ROMA", "Italia", "Roma", "Italia - Roma", Decimal("920.00")),
+    ForeignDiettRate("IT_MILANO", "Italia", "Milano", "Italia - Milano", Decimal("950.00")),
+    ForeignDiettRate("IT", "Italia", None, "Italia (øvrige steder)", Decimal("865.00")),
+    ForeignDiettRate("PT_LISBOA", "Portugal", "Lisboa", "Portugal - Lisboa", Decimal("825.00")),
+    ForeignDiettRate("PT", "Portugal", None, "Portugal (øvrige steder)", Decimal("780.00")),
+    ForeignDiettRate("GR_ATHEN", "Hellas", "Athen", "Hellas - Athen", Decimal("780.00")),
+    ForeignDiettRate("HR_ZAGREB", "Kroatia", "Zagreb", "Kroatia - Zagreb", Decimal("740.00")),
+    ForeignDiettRate("TR_ISTANBUL", "Tyrkia", "Istanbul", "Tyrkia - Istanbul", Decimal("760.00")),
+    # Øst- og Baltikum-Europa
+    ForeignDiettRate("PL_WARSZAWA", "Polen", "Warszawa", "Polen - Warszawa", Decimal("735.00")),
+    ForeignDiettRate("PL", "Polen", None, "Polen (øvrige steder)", Decimal("695.00")),
+    ForeignDiettRate("CZ_PRAHA", "Tsjekkia", "Praha", "Tsjekkia - Praha", Decimal("760.00")),
+    ForeignDiettRate("HU_BUDAPEST", "Ungarn", "Budapest", "Ungarn - Budapest", Decimal("715.00")),
+    ForeignDiettRate("EE_TALLINN", "Estland", "Tallinn", "Estland - Tallinn", Decimal("775.00")),
+    ForeignDiettRate("LV_RIGA", "Latvia", "Riga", "Latvia - Riga", Decimal("745.00")),
+    ForeignDiettRate("LT_VILNIUS", "Litauen", "Vilnius", "Litauen - Vilnius", Decimal("730.00")),
+    ForeignDiettRate(
+        "SK_BRATISLAVA", "Slovakia", "Bratislava", "Slovakia - Bratislava", Decimal("735.00")
+    ),
+    ForeignDiettRate(
+        "SI_LJUBLJANA", "Slovenia", "Ljubljana", "Slovenia - Ljubljana", Decimal("765.00")
+    ),
+    ForeignDiettRate(
+        "RO_BUCURESTI", "Romania", "Bucuresti", "Romania - Bucuresti", Decimal("710.00")
+    ),
+    ForeignDiettRate("BG_SOFIA", "Bulgaria", "Sofia", "Bulgaria - Sofia", Decimal("675.00")),
+    # Nord-Amerika
+    ForeignDiettRate("US_NEW_YORK", "USA", "New York", "USA - New York", Decimal("1280.00")),
+    ForeignDiettRate(
+        "US_SAN_FRANCISCO", "USA", "San Francisco", "USA - San Francisco", Decimal("1220.00")
+    ),
+    ForeignDiettRate(
+        "US_WASHINGTON", "USA", "Washington D.C.", "USA - Washington D.C.", Decimal("1180.00")
+    ),
+    ForeignDiettRate("US", "USA", None, "USA (øvrige steder)", Decimal("1050.00")),
+    ForeignDiettRate("CA_TORONTO", "Canada", "Toronto", "Canada - Toronto", Decimal("965.00")),
+    ForeignDiettRate("CA", "Canada", None, "Canada (øvrige steder)", Decimal("910.00")),
+    # Asia, Midtøsten, Oseania, Afrika, Sør-Amerika
+    ForeignDiettRate("JP_TOKYO", "Japan", "Tokyo", "Japan - Tokyo", Decimal("930.00")),
+    ForeignDiettRate("JP", "Japan", None, "Japan (øvrige steder)", Decimal("870.00")),
+    ForeignDiettRate("SG_SINGAPORE", "Singapore", "Singapore", "Singapore", Decimal("1090.00")),
+    ForeignDiettRate("AU_SYDNEY", "Australia", "Sydney", "Australia - Sydney", Decimal("980.00")),
+    ForeignDiettRate("AU", "Australia", None, "Australia (øvrige steder)", Decimal("920.00")),
+    ForeignDiettRate(
+        "NZ_AUCKLAND", "New Zealand", "Auckland", "New Zealand - Auckland", Decimal("890.00")
+    ),
+    ForeignDiettRate("KR_SEOUL", "Sør-Korea", "Seoul", "Sør-Korea - Seoul", Decimal("920.00")),
+    ForeignDiettRate("HK_HONG_KONG", "Hong Kong", "Hong Kong", "Hong Kong", Decimal("1085.00")),
+    ForeignDiettRate(
+        "AE_DUBAI", "De forente arabiske emirater", "Dubai", "UAE - Dubai", Decimal("1095.00")
+    ),
+    ForeignDiettRate("CN_BEIJING", "Kina", "Beijing", "Kina - Beijing", Decimal("860.00")),
+    ForeignDiettRate("CN_SHANGHAI", "Kina", "Shanghai", "Kina - Shanghai", Decimal("890.00")),
+    ForeignDiettRate("IN_NEW_DELHI", "India", "New Delhi", "India - New Delhi", Decimal("665.00")),
+    ForeignDiettRate("TH_BANGKOK", "Thailand", "Bangkok", "Thailand - Bangkok", Decimal("695.00")),
+    ForeignDiettRate(
+        "MY_KUALA_LUMPUR", "Malaysia", "Kuala Lumpur", "Malaysia - Kuala Lumpur", Decimal("655.00")
+    ),
+    ForeignDiettRate(
+        "BR_SAO_PAULO", "Brasil", "São Paulo", "Brasil - São Paulo", Decimal("745.00")
+    ),
+    ForeignDiettRate(
+        "MX_MEXICO_CITY", "Mexico", "Mexico City", "Mexico - Mexico City", Decimal("780.00")
+    ),
+    ForeignDiettRate(
+        "ZA_CAPE_TOWN", "Sør-Afrika", "Cape Town", "Sør-Afrika - Cape Town", Decimal("640.00")
+    ),
+    # Fallback for any unlisted country
+    ForeignDiettRate(
+        "UTLAND_STANDARD",
+        "Øvrige land",
+        None,
+        "Utland - standardsats (øvrige land)",
+        Decimal("680.00"),
+    ),
+)
+
+FOREIGN_DIETT_BY_CODE: dict[str, ForeignDiettRate] = {
+    entry.code: entry for entry in FOREIGN_DIETT_2026
+}
+
+
+def foreign_diett_rate(code: str) -> ForeignDiettRate:
+    """Resolve one foreign per-diem destination code or raise ``InvalidTravelClaimError``."""
+    cleaned = code.strip().upper()
+    entry = FOREIGN_DIETT_BY_CODE.get(cleaned)
+    if entry is None:
+        raise InvalidTravelClaimError(
+            f"ukjent utenlandsdestinasjon «{code}». Bruk en gyldig kode fra "
+            "GET /reise/utenlandsdietter (for eksempel SE_STOCKHOLM, GB_LONDON eller "
+            "UTLAND_STANDARD)"
+        )
+    return entry
+
+
+def list_foreign_diett_rates(
+    year: int, *, search: str | None = None
+) -> tuple[TravelRateTable, list[ForeignDiettRate]]:
+    """Return the statutory rate table for ``year`` and matching foreign per-diem entries."""
+    table = rates_for_year(year)
+    query = (search or "").strip().casefold()
+    if not query:
+        return table, list(FOREIGN_DIETT_2026)
+    matched = [
+        entry
+        for entry in FOREIGN_DIETT_2026
+        if query in entry.code.casefold()
+        or query in entry.country.casefold()
+        or (entry.city is not None and query in entry.city.casefold())
+        or query in entry.label.casefold()
+    ]
+    return table, matched
 
 
 def rates_for_year(year: int) -> TravelRateTable:
@@ -239,18 +439,28 @@ def calculate_diett(
     breakfast_covered: bool = False,
     lunch_covered: bool = False,
     dinner_covered: bool = False,
+    country_code: str | None = None,
 ) -> AllowanceSplit:
-    """Calculate subsistence allowance (diett) after statutory meal deductions.
+    """Calculate domestic or foreign subsistence allowance (diett) after meal deductions.
 
     Meal deductions (måltidstrekk) reduce the applicable daily rate by 20 % for
-    breakfast, 30 % for lunch, and 50 % for dinner. When paying Statens sats,
-    both the total rate and the tax-free limit are reduced by the same meal
-    deduction fraction, and the difference is the taxable excess.
+    breakfast, 30 % for lunch, and 50 % for dinner. When ``country_code`` is
+    provided, Statens utenlandsdietter (2026) determines the daily NOK rate for
+    that destination; otherwise domestic Norwegian rates apply. When paying
+    Statens sats, both the total rate and the tax-free limit are reduced by the
+    same meal deduction fraction, and the difference is the taxable excess.
     """
     if days < 1 or days > 365:
         raise InvalidTravelClaimError("antall døgn/dager må være mellom 1 og 365")
 
-    entry = rates.diett[diett_type]
+    if country_code is not None and country_code.strip():
+        foreign_entry = foreign_diett_rate(country_code)
+        base_tax_free, base_statens = foreign_entry.rate_for_diett_type(diett_type, rates)
+    else:
+        entry = rates.diett[diett_type]
+        base_tax_free = entry.tax_free
+        base_statens = entry.statens
+
     deduction = (
         (rates.meal_deduction_breakfast if breakfast_covered else ZERO)
         + (rates.meal_deduction_lunch if lunch_covered else ZERO)
@@ -262,12 +472,12 @@ def calculate_diett(
             "alle tre måltider er dekket (100 % måltidstrekk gir 0,00 kr i diett)"
         )
 
-    day_tax_free = quantize_money(entry.tax_free * remaining)
+    day_tax_free = quantize_money(base_tax_free * remaining)
     tax_free = day_tax_free * Decimal(days)
     if scheme is RateScheme.SKATTEETATEN_TREKKFRI:
         return AllowanceSplit(total=tax_free, tax_free=tax_free, taxable=ZERO)
 
-    day_total = quantize_money(entry.statens * remaining)
+    day_total = quantize_money(base_statens * remaining)
     total = day_total * Decimal(days)
     taxable = max(ZERO, total - tax_free)
     return AllowanceSplit(total=total, tax_free=tax_free, taxable=taxable)

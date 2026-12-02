@@ -476,6 +476,14 @@ async def review(
             )
             continue
         value = posting.quantize_money(line.quantity * unit_value)
+        if value <= ZERO:
+            findings.append(
+                feil(
+                    "ugyldig_verdi",
+                    f"{where}: samlet verdi må være større enn 0,00 kr etter avrunding.",
+                )
+            )
+            continue
         tax_code: str | None = None
         rate: Decimal | None = None
         vat = ZERO

@@ -54,10 +54,10 @@ role, and not anything a person or a company has:
 - **A leaked key can do little.** The routes read, set a feedback item's
   status and mark a failure resolved, and nothing else
   (`test_a_leaked_key_can_change_a_status_and_nothing_else`). Replying reaches
-  the sender, publishing reaches the public list and deleting is for good, so
-  all three stay in the shell (`python -m myntos.domain.feedback.triage`).
-  A route that does any of them must not go under `/drift`.
-- **Never for agents.** All five routes are in `_NOT_FOR_AGENTS`
+  the sender and deleting is for good, so both stay in the shell
+  (`python -m myntos.domain.feedback.triage`). A route that does either must
+  not go under `/drift`. Feedback is never shown publicly.
+- **Never for agents.** All six routes are in `_NOT_FOR_AGENTS`
   (tests/test_agent_surface.py) and the page in `_PAGES_WITHOUT_HELP`. An agent
   in the operator's terminal can use the triage command like the operator.
 - The key stays in the tab's `sessionStorage` until the tab closes or «Lås» is
@@ -73,6 +73,14 @@ operator's overview questions across the deployment:
   Altinn-confirmed, how many have posted vouchers, closed companies held for
   five-year statutory retention, and active user accounts (excluding deleted
   tombstones).
+- **Companies over time (`companies_over_time`):** one entry per calendar day
+  (`Europe/Oslo`) from the earliest `company.created_at` (migration
+  `c3d4e5f6a703`) through today, carrying end-of-day `active` and Altinn-confirmed
+  `verified` open counts plus daily `created` and `closed` counts. Empty when no
+  companies exist; the final day reconciles with `companies.active` and
+  `companies.verified`. Rendered on `/drift/` with `lib/charts.ts` as a
+  cumulative line chart or a newly-created column chart over the full history,
+  last 90 days, or last 30 days.
 - **KI tiers:** every open company grouped across `free` («Gratis») and the
   active KI plans (`start`, `pluss`, `pro`, plus any retired code still active),
   summing to `companies.active`. An active monthly `KiSubscription` outranks a
@@ -118,20 +126,27 @@ What the row keeps:
   from the file. `traceback.extract_tb` without locals, so no value from the
   time is in it;
 - the logger and the log line's **template**, before its arguments were put in;
-- the route as its **template**, `POST /api/v1/companies/{company_id}/…`, set
-  by `unhandled_error_middleware`, `domain_error_handler` (for handled 5xx
-  integration/infrastructure errors such as 502/503 from Ademico, Skatteetaten,
-  Løynd or Brønnøysund), `http_error_handler` (for explicit 5xx FastAPI/Starlette
-  `HTTPException`s), and `validation_error_handler` (for FastAPI 422
-  `RequestValidationError`, kept without any request input values) through
-  `extra`, or none for background work. External integration failures that
-  degrade gracefully (Løynd not replying or refusing a paid level, failed KI
-  analysis runs, Brreg, Mollie, Ademico, Norges Bank, Peppol SMP, OIDC/ID-porten
-  token exchanges, image derivation and thumbnail storage) are also logged at
-  ERROR (without user content, prompts or secrets) so they always appear in the
-  journal and on `/drift/`. Handled 4xx refusals are logged at WARNING in the
-  journal (status, code and route template only) so they stay traceable without
-  cluttering `/drift/`.
+- the route as its **template**, `POST /api/v1/companies/{company_id}/…`, or the
+  normalized browser page path (`/faktura/`, `/companies/{id}/bilag/`) for
+  frontend runtime errors. `UnhandledErrorMiddleware` (pure ASGI, so post-header
+  `DbSession` commit, `BackgroundTasks`, and `StreamingResponse` crashes are
+  captured too) binds the active request scope via `recorder.bind_request_scope`
+  so *any* `logger.error` / `logger.exception` anywhere in the request call stack
+  automatically inherits the route template without having to pass `extra`.
+  `OuterErrorLoggingMiddleware` sits outermost as a safety net for crashes in
+  outer middlewares, `domain_error_handler` logs handled 5xx errors,
+  `http_error_handler` logs explicit 5xx `HTTPException`s, and
+  `validation_error_handler` logs FastAPI 422 `RequestValidationError`s without
+  request input values. Lifespan background tasks carry done-callbacks
+  (`_supervise_task`) and the event loop installs an unhandled exception handler
+  so orphaned `asyncio.Task` crashes also reach `/drift/`. External integration
+  failures that degrade gracefully (Løynd, Vertex AI EU, failed KI analysis runs,
+  Brreg, Mollie, Ademico, Norges Bank, Peppol SMP, Open Banking, Altinn,
+  Skatteetaten, Maskinporten, ID-porten, OIDC, outgoing mail, and missing R2
+  archive blobs) are logged at ERROR with tracebacks and zero customer content,
+  prompts, or secrets. Handled 4xx refusals and customer-owned custom KI backend
+  / outbound webhook failures stay at WARNING so they remain traceable in the
+  journal without cluttering `/drift/`.
 
 What it does not keep, by design, and `test_the_table_has_no_column_that_could_name_anybody`
 lists the columns so that adding one sends you here:
@@ -148,10 +163,37 @@ lists the columns so that adding one sends you here:
 - **not the path asked for**, which names the company. The template does not.
 
 Two failures are the same kind when the logger, the template, the route, the
-types and the (file, function) of Myntos's own frames match. Line numbers are
-left out of that, so a deploy that moves code does not split a failure in two;
-the stored frames are the latest occurrence's, so the line numbers shown are
-the running code's.
+types and the (file, function) of Myntos's own frames match (including
+`/_astro/` frontend assets with Vite's 8-character build hash stripped inside
+the fingerprint so one frontend bug stays on one row across deploys). Line
+numbers are left out of that, so a deploy that moves code does not split a
+failure in two; the stored frames are the latest occurrence's, so the line
+numbers shown are the running code's.
+
+### Browser runtime errors (`POST /api/v1/klientfeil`)
+
+All three static frontends (`myntos.no`, `timelister.myntos.no`, and
+`ansatt.myntos.no`) install an early inline head buffer plus `lib/clienterrors.ts`
+to capture unhandled JavaScript exceptions, unhandled promise rejections,
+corrupt SSE frames, non-JSON 5xx proxy responses, `WrongCompanyError` tenant-wall
+triggers, and unexpected non-`ApiError` runtime exceptions inside guarded
+`catch` blocks.
+
+- **Same zero-PII boundary as server errors:** the browser strips error messages,
+  query strings, URL hashes, numeric/UUID/token path segments, and all
+  extension/third-party stack frames before sending, with `credentials: 'omit'`
+  so session cookies never leave the browser.
+- **Strict server allowlisting & anti-amplification:** `api/v1/client_errors.py`
+  checks `Origin` against `settings.all_cors_origins`, reads the body manually
+  with a 16 KiB ceiling (so malformed bot traffic never trips
+  `validation_error_handler` and never pollutes `/drift/`), maps an allowlisted
+  `kind` enum to a server-owned static `template`, forces `code=None` on every
+  frame, applies a global in-memory rate limit (zero IP addresses stored), and
+  suppresses `/api/v1/klientfeil` from `uvicorn.access`.
+- **Stored in the same `server_error` table** under `myntos.frontend.web`,
+  `myntos.frontend.timelister`, or `myntos.frontend.ansatt`, displayed on
+  `/drift/` with a browser source badge and source filter (and without the
+  backend `journalctl` command).
 
 The journal still has the whole of it: the message, the values, the request
 line with the client's address. Each failure on the page carries the
@@ -166,11 +208,14 @@ name in its frame, and the tests raise from a variable for that reason.
 
 Only `myntos.*` loggers: a library that logs an error it then handled has not
 failed, and a request it broke is caught anyway, by the middleware. Below
-ERROR is not caught. The recorder's own complaint, when the database is down,
-is a WARNING for that reason: an ERROR there would be recorded, fail to be
-stored, and be recorded again. Meanwhile the counts are put back and tried
-with the next write, at most 200 kinds held at once; past that the journal has
-them.
+ERROR is not caught, and `_log_our_own` keeps the `myntos` logger at most at
+ERROR even if `LOG_LEVEL=CRITICAL` (applying `LOG_LEVEL` on the stderr stream
+handler) so `RECORDER` never drops errors. The recorder's own complaint, when
+the database is down or the flush loop hits an unexpected error, is a WARNING
+for that reason, and `_notify` wraps mail delivery in `suppress_recording()` so
+a mail failure logged by `myntos.core.mail` at ERROR cannot recurse back into
+the recorder. Meanwhile the counts are put back and tried with the next write,
+at most 200 kinds held at once; past that the journal has them.
 
 A failure the operator marked resolved opens again by itself when it happens
 again after that moment. Kinds not seen for `SERVER_ERROR_RETENTION_DAYS` (90)
@@ -204,6 +249,36 @@ again** after being marked resolved. A kind already open does not mail again.
 Mail to any `@myntos.no` address reaches the owner on the hosted deployment,
 so `drift@myntos.no` needs no setup there.
 
+## Anonymous AI questions (`GET /api/v1/drift/ki-sporsmal`)
+
+To understand what users actually ask Myntos's AIs and where answers or
+workflows fall short, `ki_question_log` (`domain/ki_questions/`, migration
+`a7b8c9d0e107`) records user prompts centrally inside `KiRequest.finish()` in
+`api/v1/ki.py` (plus the deterministic no-model fallback in the same route).
+Every interactive AI surface (`frontpage`, `chat`, `help`, `faktura`, `bilag`,
+`timelister`, `ansatt`) attaches a lightweight `KiQuestionMeta` to `ki_request()`
+so logging lives in one place alongside weekly quota accounting; automated
+background `analyse` jobs do not use `ki_request()` and are never logged here.
+
+- **Strict anonymity & PII redaction:** `ki_question_log` has **no**
+  `company_id`, `user_id`, `ip`, `thread_id`, or foreign key
+  (`test_the_table_has_no_column_that_could_name_anybody`). Before insert,
+  `domain/ki_questions/redact.py` deterministically scrubs company names, user
+  names, party names, email addresses, external URLs, IBANs, Norwegian VAT/bare
+  orgnrs, 11-digit bank accounts and fødselsnumre, long digit strings, phone
+  numbers, monetary amounts, and unknown `<Name> AS/ASA/NUF/ANS/DA` strings,
+  while keeping 4-digit NS 4102 accounts, calendar years/dates, and internal
+  `/frister/`-style routes readable.
+- **Best-effort savepoint:** `ki_question_log.record()` runs inside
+  `db.begin_nested()` and logs any storage error at WARNING only, so logging can
+  never fail or roll back a user's AI response.
+- **30-day retention:** rows older than `KI_QUESTION_LOG_RETENTION_DAYS` (30 by
+  default) are purged automatically by the daily purge loop in `main.py`.
+- **Read-only on `/drift/`:** `GET /api/v1/drift/ki-sporsmal` accepts optional
+  `surface`, `outcome`, `q`, and `limit` query parameters and returns 7d/30d
+  counts plus matching redacted rows, rendered strictly with `textContent` on
+  `/drift/`.
+
 What goes wrong in the filings is logged at ERROR since 2026-11-02 (a check
 or a submission that failed at Skatteetaten or Altinn, for both the
 MVA-melding and the skattemelding), so it lands here and in the mail.
@@ -220,9 +295,8 @@ written into the next test's database by its lifespan.
 
 ## Gaps
 
-- **The frontend's own failures are not here.** A page that throws in the
-  browser leaves nothing on the server. Sending those would need the same
-  boiling down in the browser, and a public route that takes them without
-  becoming a way to fill the table.
 - **One key, one person.** There is no second operator and no record of who
   looked, because there is nobody else to tell apart.
+- **Opaque third-party browser errors.** Cross-origin `"Script error."` events
+  and failures originating solely inside browser extensions or blocked
+  third-party scripts are intentionally dropped to keep `/drift/` actionable.

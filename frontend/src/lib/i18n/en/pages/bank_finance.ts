@@ -1,0 +1,1661 @@
+/**
+ * English translations for bank, payments, corporate cards, payment settlements &
+ * Z-reports, budgets, cash flow forecast, loans & dividends, and securities & wealth.
+ *
+ * Routes: `/bank/`, `/betalinger/`, `/firmakort/`, `/oppgjor/`, `/budsjett/`,
+ * `/likviditet/`, `/laan/`, `/verdipapirer/`.
+ */
+
+import type { PatternRule, TranslationBundle } from '../../types';
+
+const NB_MONTH_LOWER_TO_EN: Record<string, string> = {
+  januar: 'January',
+  februar: 'February',
+  mars: 'March',
+  april: 'April',
+  mai: 'May',
+  juni: 'June',
+  juli: 'July',
+  august: 'August',
+  september: 'September',
+  oktober: 'October',
+  november: 'November',
+  desember: 'December',
+};
+
+const NB_DIVIDEND_KIND_TO_EN: Record<string, string> = {
+  'Ordinært utbytte': 'Ordinary dividend',
+  Tilleggsutbytte: 'Additional dividend',
+  'Ekstraordinært utbytte': 'Extraordinary dividend',
+};
+
+const NB_REPAYMENT_TO_EN: Record<string, string> = {
+  Annuitetslån: 'Annuity loan',
+  Serielån: 'Serial loan',
+  Avdragsfritt: 'Interest-only',
+};
+
+const NB_BUDGET_KIND_TO_EN: Record<string, string> = {
+  Resultat: 'Income statement',
+  Balanse: 'Balance sheet',
+  Likviditet: 'Cash flow',
+};
+
+const EXACT: Record<string, string> = {
+  // --- Context-specific overrides for bank & finance pages ---
+  Inngående: 'Opening',
+  Utgående: 'Closing',
+  Termin: 'Instalment',
+
+  // --- /bank/ (static markup & attributes) ---
+  'Bank | Myntos': 'Bank reconciliation | Myntos',
+  'Last opp kontoutskrift (camt.053) fra nettbanken og avstem bevegelsene mot bilag og fakturaer.':
+    'Upload a bank statement (camt.053) from online banking and reconcile transactions against vouchers and invoices.',
+  'Slik fungerer bankavstemmingen': 'How bank reconciliation works',
+  'Hver bevegelse på kontoen settes ved siden av bilagene som allerede er ført, så du ser hva som er forklart og hva som mangler. Ingenting bokføres automatisk uten at du bekrefter det.':
+    'Each bank account transaction is placed alongside existing vouchers so you can see what is accounted for and what is missing. Nothing is posted automatically without your confirmation.',
+  'Henter bankavstemming …': 'Loading bank reconciliation …',
+  'Importer kontoutskrift': 'Import bank statement',
+  'Fil fra nettbanken (camt.053)': 'Online banking file (camt.053)',
+  'Velg camt.053-fil fra nettbanken, eller dra den hit':
+    'Choose a camt.053 file from online banking, or drag it here',
+  'XML-fil (.xml) fra nettbanken · Klikk for å velge fil':
+    'XML file (.xml) from online banking · Click to choose a file',
+  'Samme fil to ganger blir ikke importert to ganger, og en utskrift som overlapper en du alt har lastet opp, legger bare til det som er nytt. En fil som ikke går opp mot sin egen saldo, blir avvist.':
+    'Uploading the same file twice will not create duplicates, and a statement overlapping one you already uploaded only adds new transactions. A file that does not reconcile with its own balance is rejected.',
+  'Legg til kontoen under Selskapet': 'Add the account under Company',
+  'Bevegelser på kontoen': 'Account transactions',
+  'Ikke avstemt': 'Unreconciled',
+  'Bokfør alle forslag': 'Post all suggestions',
+  Bankregler: 'Bank rules',
+  'Regler foreslår kategori, mva-kode og tekst for uavstemte banklinjer som ikke alt har et bilags- eller fakturatreff. Ingenting bokføres før du godkjenner forslaget.':
+    'Rules suggest a category, VAT code, and description for unreconciled bank lines that do not already match a voucher or invoice. Nothing is posted until you approve the suggestion.',
+  'Legg til standardregler': 'Add default rules',
+  'Ny bankregel': 'New bank rule',
+  'F.eks. Bankgebyr': 'E.g. Bank fee',
+  'Lavest tall prøves først.': 'Lowest number is evaluated first.',
+  'Ut fra konto': 'Out of account',
+  'Inn på konto': 'Into account',
+  'Tekst inneholder': 'Text contains',
+  'F.eks. gebyr': 'E.g. fee',
+  'Sjekkes mot melding, motpart og tilleggstekst.':
+    'Checked against remittance info, counterparty, and additional text.',
+  'Motpart inneholder': 'Counterparty contains',
+  'F.eks. DNB': 'E.g. DNB',
+  'Minstebeløp (kr, valgfritt)': 'Minimum amount (NOK, optional)',
+  'Maksbeløp (kr, valgfritt)': 'Maximum amount (NOK, optional)',
+  'Mva-kode (valgfritt)': 'VAT code (optional)',
+  'Motpart (valgfritt)': 'Counterparty (optional)',
+  'Beskrivelsesmal (valgfritt)': 'Description template (optional)',
+  'F.eks. Bankgebyr {motpart}': 'E.g. Bank fee {motpart}',
+  'Valgfrie plassholdere:': 'Optional placeholders:',
+  'Aktiv regel (foreslås på uavstemte linjer)': 'Active rule (suggested on unreconciled lines)',
+  'Lagre bankregel': 'Save bank rule',
+  'Ingen bankregler ennå. Bruk «Legg til standardregler» for å komme raskt i gang med bankgebyr og renter, eller opprett din egen regel.':
+    'No bank rules yet. Use "Add default rules" to get started quickly with bank fees and interest, or create your own rule.',
+  'Importerte kontoutskrifter': 'Imported bank statements',
+  'Nye linjer': 'New lines',
+  'Fordel på flere fakturaer': 'Allocate across multiple invoices',
+  'Hva skal gjøres opp?': 'What should be settled?',
+  'Kundefakturaer (konto 1500)': 'Customer invoices (account 1500)',
+  'Leverandørkreditnotaer (konto 2400)': 'Supplier credit notes (account 2400)',
+  'Henter åpne fakturaer …': 'Loading open invoices …',
+  'Banklinje:': 'Bank line:',
+  'Fordelt:': 'Allocated:',
+  'Gjenstår:': 'Remaining:',
+  'Standardtekst brukes hvis tomt': 'Default description used if blank',
+  'Bokfør fordeling': 'Post allocation',
+  'Del opp i sammensatt bilag': 'Split into compound voucher',
+  'Passer for oppgjør som blander inntekter og trekk på samme overføring, som melke- eller slakteoppgjør (Tine, Fatland, Felleskjøpet) eller utbetalinger fra Vipps og Stripe etter gebyr. Netto av linjene må stemme med banklinjen på øret.':
+    'Suitable for settlements combining income and deductions in one transfer, such as milk or slaughter settlements (Tine, Fatland, Felleskjøpet) or payouts from Vipps and Stripe after fees. The net total of the lines must match the bank line to the exact øre.',
+  'Motpart for hele bilaget (valgfritt)': 'Counterparty for the entire voucher (optional)',
+  'Netto av linjene:': 'Net of lines:',
+  'Differanse:': 'Difference:',
+  'Bokfør sammensatt bilag': 'Post compound voucher',
+  'Koble til flere bilag': 'Link to multiple vouchers',
+  'Velg to eller flere uavstemte bilag som til sammen forklarer denne bankbevegelsen. Summen av bankbevegelsene på bilagene må stemme med banklinjen på øret.':
+    'Select two or more unreconciled vouchers that together explain this bank transaction. The sum of the bank amounts on the vouchers must match the bank line to the exact øre.',
+  'Henter uavstemte bankbilag …': 'Loading unreconciled bank vouchers …',
+  'Ingen uavstemte bankbilag i samme retning er tilgjengelige.':
+    'No unreconciled bank vouchers in the same direction are available.',
+  'Valgte bilag:': 'Selected vouchers:',
+  'Koble bilagene': 'Link vouchers',
+
+  // --- /bank/ (dynamic script UI & validation strings) ---
+  'Uten tekst fra banken': 'No description from bank',
+  'Inn på konto (inntekt og innbetaling)': 'Into account (income and incoming payment)',
+  'Ut fra konto (kostnad og trekk)': 'Out of account (expense and deduction)',
+  'Hva var dette?': 'What was this?',
+  'Før bilaget': 'Post voucher',
+  'Før som nytt bilag': 'Post as new voucher',
+  'Ført fra denne linjen som bilag': 'Posted from this line as voucher',
+  'Fjern avstemmingen': 'Remove reconciliation',
+  'Vi fikk ikke fjernet avstemmingen.': 'Could not remove the reconciliation.',
+  'Vi fikk ikke avstemt linjen.': 'Could not reconcile the line.',
+  Regelforslag: 'Rule suggestion',
+  'Bokfør forslag': 'Post suggestion',
+  'Vi fikk ikke bokført forslaget.': 'Could not post the suggestion.',
+  'Vi fikk ikke bokført forslagene.': 'Could not post the suggestions.',
+  'Vi fikk ikke ført bilaget.': 'Could not post the voucher.',
+  'Vi fikk ikke ført innbetalingen.': 'Could not post the incoming payment.',
+  'Vi fikk ikke ført betalingen.': 'Could not post the payment.',
+  'Ingen ført betaling har samme beløp i nærheten av datoen.':
+    'No posted payment has the same amount near this date.',
+  '1 uavstemt linje har regelforslag klar til bekreftelse.':
+    '1 unreconciled line has a rule suggestion ready for confirmation.',
+  'Alt som er importert, er avstemt.': 'Everything imported has been reconciled.',
+  'Ingen bevegelser å vise. Importer en kontoutskrift først.':
+    'No transactions to display. Import a bank statement first.',
+  'Vi fikk ikke hentet bevegelsene.': 'Could not load the transactions.',
+  'Oppdater bankregel': 'Update bank rule',
+  'Standard for kategorien': 'Default for category',
+  'Ingen fast motpart': 'No fixed counterparty',
+  'Alle standardreglene finnes allerede for dette selskapet.':
+    'All default rules already exist for this company.',
+  'Vi fikk ikke lagt til standardreglene.': 'Could not add default rules.',
+  'Prioritet må være et heltall mellom 0 og 10 000.':
+    'Priority must be an integer between 0 and 10,000.',
+  'Vi fikk ikke lagret bankregelen.': 'Could not save the bank rule.',
+  Pauset: 'Paused',
+  Paus: 'Pause',
+  'Vi fikk ikke endret bankregelen.': 'Could not update the bank rule.',
+  'Vi fikk ikke slettet bankregelen.': 'Could not delete the bank rule.',
+  'Vi fikk ikke hentet bankreglene.': 'Could not load bank rules.',
+  'Ett eller flere beløp er høyere enn utestående på fakturaen.':
+    'One or more amounts exceed the outstanding balance on the invoice.',
+  'Ingen ubetalte kundefakturaer å fordele på.': 'No unpaid customer invoices to allocate to.',
+  'Ingen åpne leverandørkreditnotaer å fordele på.':
+    'No open supplier credit notes to allocate to.',
+  'Ingen ubetalte leverandørfakturaer å fordele på.':
+    'No unpaid supplier invoices to allocate to.',
+  'Vi fikk ikke hentet åpne fakturaer.': 'Could not load open invoices.',
+  'Fordelingen ble bokført som ett samlet betalingsbilag.':
+    'The allocation was posted as a single combined payment voucher.',
+  'Vi fikk ikke bokført fordelingen.': 'Could not post the allocation.',
+  '0,00 kr (går opp)': 'NOK 0.00 (balanced)',
+  'Brutto beløp (kr)': 'Gross amount (NOK)',
+  'Valgfri linjetekst': 'Optional line description',
+  'Linjetekst (valgfritt)': 'Line description (optional)',
+  'Fjern linje': 'Remove line',
+  'Sammensatt bilag': 'Compound voucher',
+  'Skriv en beskrivelse for det sammensatte bilaget.':
+    'Enter a description for the compound voucher.',
+  'Hver linje må ha en gyldig kategori og et positivt beløp.':
+    'Each line must have a valid category and a positive amount.',
+  'Det sammensatte bilaget ble bokført og avstemt mot banklinjen.':
+    'The compound voucher was posted and reconciled against the bank line.',
+  'Vi fikk ikke bokført det sammensatte bilaget.': 'Could not post the compound voucher.',
+  'Velg minst to bilag her. Ett enkelt bilag kan bekreftes direkte på banklinjen.':
+    'Select at least two vouchers here. A single voucher can be confirmed directly on the bank line.',
+  'Vi fikk ikke hentet uavstemte bilag.': 'Could not load unreconciled vouchers.',
+  'Vi fikk ikke koblet bilagene.': 'Could not link the vouchers.',
+  'Fil klar for import': 'File ready for import',
+  'Klikk eller dra en ny fil hit for å bytte': 'Click or drag a new file here to replace',
+  'Velg filen du lastet ned fra nettbanken.': 'Choose the file you downloaded from online banking.',
+  'Denne filen er importert fra før. Ingenting nytt ble lagret.':
+    'This file has already been imported. Nothing new was saved.',
+  'Vi fikk ikke importert filen.': 'Could not import the file.',
+  'Vi fikk ikke hentet selskapet.': 'Could not load the company.',
+  'Minst ett av bilagene er reversert, så bevegelsen er ikke forklart lenger.':
+    'At least one of the vouchers has been reversed, so the transaction is no longer explained.',
+  'Bilaget er reversert, så bevegelsen er ikke forklart lenger.':
+    'The voucher has been reversed, so the transaction is no longer explained.',
+  'Gi bankregelen et navn.': 'Give the bank rule a name.',
+  'Fyll inn minst tekstfilter eller motpart, så regelen ikke treffer alle linjer.':
+    'Enter at least a text filter or counterparty so the rule does not match every line.',
+  'Velg hvilken kategori regelen skal foreslå.': 'Choose which category the rule should suggest.',
+  'Kategorien går motsatt vei av retningen på regelen.':
+    'The category direction is opposite to the rule direction.',
+  'Minstebeløpet må være et gyldig tall (0 eller høyere).':
+    'Minimum amount must be a valid number (0 or higher).',
+  'Maksbeløpet må være et gyldig tall (0 eller høyere).':
+    'Maximum amount must be a valid number (0 or higher).',
+  'Minstebeløpet kan ikke være større enn maksbeløpet.':
+    'Minimum amount cannot exceed maximum amount.',
+  'Mulig leverandørfaktura': 'Possible supplier invoice',
+  'Trolig leverandørfaktura': 'Likely supplier invoice',
+  leverandør: 'supplier',
+  'Bilag som allerede er ført fra denne regelen, blir ikke påvirket.':
+    'Vouchers already posted from this rule will not be affected.',
+  'Det føres et bilag på bankens dato og beløp, og linjen blir avstemt mot det.':
+    'A voucher is posted with the bank date and amount, and the line is reconciled against it.',
+  'Det føres et bilag på datoen og beløpet fra banken, og linjen blir avstemt mot det.':
+    'A voucher is posted with the bank date and amount, and the line is reconciled against it.',
+  'Hver linje føres som eget bilag på bankens dato og beløp, og avstemmes automatisk.':
+    'Each line is posted as a separate voucher with the bank date and amount, and reconciled automatically.',
+
+  // --- /betalinger/ (static markup & attributes) ---
+  'Betalinger | Myntos': 'Payments | Myntos',
+  'Betalinger og bankintegrasjon': 'Payments & bank integration',
+  'Eksporter ISO 20022 pain.001-betalingsfiler til nettbanken, bokfør innbetalinger med KID fra Nets OCR Giro og camt.054, avstem hver bankkonto mot hovedboken og følg status for PSD2-bankkobling.':
+    'Export ISO 20022 pain.001 remittance files to online banking, post incoming KID payments from Nets OCR Giro and camt.054, reconcile each bank account against the general ledger, and track PSD2 bank connection status.',
+  'Henter betalinger og bankstatus …': 'Loading payments and bank status …',
+  'Seksjoner for betalinger': 'Payment sections',
+  'Remittering (pain.001)': 'Remittance (pain.001)',
+  'OCR og camt.054': 'OCR & camt.054',
+  Kontoavstemming: 'Account reconciliation',
+  'Bankkobling (PSD2)': 'Bank connection (PSD2)',
+  'Opprett betalingsbunt': 'Create payment batch',
+  'Samle åpne leverandørfakturaer, bokført lønn med forskuddstrekk eller manuelle skatte- og MVA-betalinger i en godkjent ISO 20022 pain.001.001.03-fil som kan lastes opp i nettbanken.':
+    'Combine open supplier invoices, posted payroll with withholding tax, or manual tax and VAT payments into an approved ISO 20022 pain.001.001.03 file ready to upload to online banking.',
+  'Selskapet har ingen registrert bankkonto ennå.':
+    'The company has no registered bank account yet.',
+  'Legg til kontonummer under Selskapet': 'Add an account number under Company',
+  'før du oppretter en betalingsbunt.': 'before creating a payment batch.',
+  'Betales fra bankkonto': 'Pay from bank account',
+  'Utførelsesdato (forfall i bank)': 'Execution date (bank due date)',
+  'F.eks. Leverandørbetaling mars': 'E.g. Supplier payments March',
+  'Leverandørfakturaer (konto 2400)': 'Supplier invoices (account 2400)',
+  'Ingen åpne leverandørfakturaer med gjenstående beløp akkurat nå.':
+    'No open supplier invoices with an outstanding balance right now.',
+  'Lønnskjøring (nettolønn og forskuddstrekk)': 'Payroll run (net pay and withholding tax)',
+  'Bokført lønnskjøring (valgfritt)': 'Posted payroll run (optional)',
+  'Ingen lønnskjøring valgt': 'No payroll run selected',
+  'KID til Skatteetaten (valgfritt)': 'KID for Skatteetaten (optional)',
+  'Oppgi KID fra A-melding hvis du har den': 'Enter KID from A-melding if available',
+  'Ta med forskuddstrekk til Skatteetaten (7694.05.24802)':
+    'Include withholding tax to Skatteetaten (7694.05.24802)',
+  'Manuell betaling (skatt, MVA eller annet)': 'Manual payment (tax, VAT, or other)',
+  'Annen betaling': 'Other payment',
+  'Mottakers navn': 'Recipient name',
+  'F.eks. Skatteetaten': 'E.g. Skatteetaten',
+  'Kontonummer eller IBAN': 'Account number or IBAN',
+  'Beløp (kr)': 'Amount (NOK)',
+  'Brukes i stedet for melding': 'Used instead of payment message',
+  'Melding (hvis uten KID)': 'Message (if without KID)',
+  'F.eks. MVA 1. termin': 'E.g. VAT period 1',
+  'Legg til manuell linje': 'Add manual line',
+  'Krev to-personers godkjenning (anbefalt: en annen bruker må godkjenne før eksport)':
+    'Require two-person approval (recommended: another user must approve before export)',
+  Betalingsbunter: 'Payment batches',
+  'Ingen betalingsbunter ennå. Opprett en bunt over, godkjenn den og last ned pain.001-filen til nettbanken.':
+    'No payment batches yet. Create a batch above, approve it, and download the pain.001 file for online banking.',
+  'Importer OCR eller camt.054': 'Import OCR or camt.054',
+  'Betalingsfil fra banken (Nets OCR Giro eller ISO 20022 camt.054)':
+    'Payment file from bank (Nets OCR Giro or ISO 20022 camt.054)',
+  'Filen arkiveres og dedupliseres med SHA-256. Hver KID sjekkes mot åpne kundefakturaer (konto 1500), og ingenting bokføres før du trykker «Bokfør alle treff».':
+    'The file is archived and deduplicated with SHA-256. Each KID is checked against open customer invoices (account 1500), and nothing is posted until you click "Post all matches".',
+  'Importer fil': 'Import file',
+  'Importerte KID-filer': 'Imported KID files',
+  'Ingen importerte OCR- eller camt.054-filer ennå. Last opp en fil fra banken for å matche KID-innbetalinger automatisk.':
+    'No imported OCR or camt.054 files yet. Upload a file from your bank to match KID payments automatically.',
+  'Bankkonto mot hovedbok': 'Bank account vs. general ledger',
+  'Sammenligner siste importerte camt.053-saldo på hver bankkonto mot tilhørende hovedbokskonto (standard 1920, eller f.eks. 1921, 1925 og 2390 driftskreditt).':
+    'Compares the latest imported camt.053 balance on each bank account against its general ledger account (default 1920, or e.g. 1921, 1925, and 2390 overdraft facility).',
+  Hovedbokskonto: 'GL account',
+  Hovedboksaldo: 'GL balance',
+  Banksaldo: 'Bank balance',
+  Uavstemte: 'Unreconciled',
+  Kobling: 'Mapping',
+  'Ingen bankkontoer er registrert på dette selskapet ennå.':
+    'No bank accounts are registered on this company yet.',
+  'Legg til bankkonto under Selskapet': 'Add a bank account under Company',
+  'Fordel ett bilag på flere banklinjer': 'Split one voucher across multiple bank lines',
+  'Bruk dette når ett bokført bankbilag kom inn eller gikk ut som to eller flere separate banklinjer som summerer til bilagsbeløpet på øret.':
+    'Use this when a single posted bank voucher arrived or was paid out as two or more separate bank lines summing to the voucher amount to the exact øre.',
+  'Uavstemt bankbilag': 'Unreconciled bank voucher',
+  'Avstem valgte linjer': 'Reconcile selected lines',
+  'Automatisk bankkobling (Open Banking / PSD2)':
+    'Automatic bank connection (Open Banking / PSD2)',
+  'Myntos er klargjort for norske PSD2-leverandører (ZTL Payment, Aritma og Neonomics) med 90- og 180-dagers fornyelsespåminnelse. Når API-nøkler er lagt inn i miljøet, hentes transaksjoner direkte inn i bankavstemmingen.':
+    'Myntos is ready for Norwegian PSD2 providers (ZTL Payment, Aritma, and Neonomics) with 90- and 180-day renewal reminders. Once API keys are configured in the environment, transactions are fetched directly into bank reconciliation.',
+  'Nytt PSD2-samtykke': 'New PSD2 consent',
+  'ZTL Payment': 'ZTL Payment',
+  Aritma: 'Aritma',
+  Neonomics: 'Neonomics',
+  'Bankkonto (valgfritt)': 'Bank account (optional)',
+  'Alle registrerte kontoer': 'All registered accounts',
+  Gyldighetstid: 'Validity period',
+  '180 dager (anbefalt PSD2 RTS)': '180 days (recommended PSD2 RTS)',
+  '90 dager': '90 days',
+  'Start bankkobling': 'Start bank connection',
+  'Registrerte samtykker': 'Registered consents',
+  'Ingen aktive bankkoblinger ennå. I mellomtiden kan du importere':
+    'No active bank connections yet. In the meantime, you can import',
+  'camt.053-kontoutskrifter': 'camt.053 bank statements',
+  'og OCR/camt.054-filer manuelt.': 'and OCR/camt.054 files manually.',
+
+  // --- /betalinger/ (dynamic script UI, badges & validation strings) ---
+  Mottaker: 'Recipient',
+  'KID / Melding': 'KID / Message',
+  Betaler: 'Payer',
+  'Matchet faktura': 'Matched invoice',
+  'Fyll inn mottakers navn, kontonummer og beløp for å legge til linjen.':
+    'Enter recipient name, account number, and amount to add the line.',
+  'Beløpet må være et gyldig tall større enn null.':
+    'Amount must be a valid number greater than zero.',
+  'Kontonummeret har ugyldig mod-11 kontrollsiffer.':
+    'The account number has an invalid mod-11 check digit.',
+  'KID-nummeret har feil kontrollsiffer (MOD10/MOD11).':
+    'The KID number has an invalid check digit (MOD10/MOD11).',
+  'Velg utførelsesdato for betalingsbunten.': 'Choose an execution date for the payment batch.',
+  'Oppretter betalingsbunt …': 'Creating payment batch …',
+  'Fikk ikke opprettet betalingsbunten.': 'Could not create the payment batch.',
+  'Godkjenn bunt': 'Approve batch',
+  'Godkjenner …': 'Approving …',
+  'Fikk ikke godkjent betalingsbunten.': 'Could not approve the payment batch.',
+  'Last ned pain.001.xml': 'Download pain.001.xml',
+  'Genererer XML …': 'Generating XML …',
+  'Fikk ikke lastet ned pain.001-filen.': 'Could not download the pain.001 file.',
+  'Last opp pain.002-status': 'Upload pain.002 status',
+  'Leser pain.002 …': 'Reading pain.002 …',
+  'Fikk ikke lest pain.002-filen.': 'Could not read the pain.002 file.',
+  'Velg en Nets OCR Giro- eller camt.054-fil først.':
+    'Choose a Nets OCR Giro or camt.054 file first.',
+  'Importerer …': 'Importing …',
+  'Denne filen er allerede importert tidligere (deduplisert med SHA-256).':
+    'This file has already been imported previously (deduplicated with SHA-256).',
+  'Fikk ikke importert filen.': 'Could not import the file.',
+  'Fikk ikke bokført innbetalingene.': 'Could not post the incoming payments.',
+  'Ingen åpne treff': 'No open matches',
+  'Lagre kobling': 'Save mapping',
+  'Fikk ikke lagret koblingen.': 'Could not save the mapping.',
+  'Fikk ikke oppdatert kontoavstemmingen.': 'Could not refresh account reconciliation.',
+  'Velg minst to banklinjer som summerer til bilagsbeløpet.':
+    'Select at least two bank lines summing to the voucher amount.',
+  'Avstemmer …': 'Reconciling …',
+  'Fikk ikke fordelt bilaget på banklinjene.':
+    'Could not split the voucher across the bank lines.',
+  'Klar for kobling': 'Ready to connect',
+  'Ikke aktivert ennå': 'Not enabled yet',
+  'Starter samtykke …': 'Starting consent …',
+  'Samtykke opprettet.': 'Consent created.',
+  'Fikk ikke startet bankkobling.': 'Could not start bank connection.',
+  'Ingen selskaper funnet på denne brukeren ennå.': 'No companies found for this user yet.',
+  'Fikk ikke hentet betalingsoversikten.': 'Could not load the payments overview.',
+  'Eksportert (pain.001)': 'Exported (pain.001)',
+  'Sendt til bank': 'Sent to bank',
+  'Delvis betalt': 'Partially paid',
+  'Avvist av bank': 'Rejected by bank',
+  Akseptert: 'Accepted',
+  Avvist: 'Rejected',
+  'Treff på faktura': 'Invoice match',
+  Overbetaling: 'Overpayment',
+  'Allerede betalt': 'Already paid',
+  'Ukjent KID': 'Unknown KID',
+  'Utgående / retur': 'Outgoing / return',
+  Avvik: 'Variance',
+  'Mangler kontoutskrift': 'Missing statement',
+  'Venter på BankID': 'Awaiting BankID',
+  'Utløper snart': 'Expiring soon',
+  Utløpt: 'Expired',
+  Tilbakekalt: 'Revoked',
+  'Lønn og skattetrekk': 'Payroll & withholding tax',
+  'Skatt og MVA': 'Tax & VAT',
+  'Blandet bunt': 'Mixed batch',
+  'Forskuddstrekk (Skatteetaten)': 'Withholding tax (Skatteetaten)',
+  'Manuell betaling': 'Manual payment',
+  'Du har bare lesetilgang i dette selskapet.': 'You only have read-only access in this company.',
+  'To-personers godkjenning krever at en annen kollega godkjenner bunten.':
+    'Two-person approval requires another colleague to approve the batch.',
+
+  // --- /budsjett/ (static markup & attributes) ---
+  Budsjettår: 'Budget year',
+  Budsjettype: 'Budget type',
+  'Resultat (3000–8299)': 'Income statement (3000–8299)',
+  'Balanse (1000–2999)': 'Balance sheet (1000–2999)',
+  'Likviditet (1000–8299)': 'Cash flow (1000–8299)',
+  Scenario: 'Scenario',
+  '+ Nytt scenario': '+ New scenario',
+  'Avdeling / prosjekt': 'Department / project',
+  'Hele selskapet': 'Entire company',
+  'Sett opp resultat-, balanse- eller likviditetsbudsjett for ett eller flere scenarier, eventuelt avgrenset til avdeling eller prosjekt, og følg avviket mot bokført regnskap fortløpende.':
+    'Set up an income statement, balance sheet, or cash flow budget for one or more scenarios, optionally scoped to a department or project, and track variance against actuals continuously.',
+  'Henter budsjettet …': 'Loading budget …',
+  'Navn på budsjettet': 'Budget name',
+  'Budsjett 2026': 'Budget 2026',
+  'Forutsetninger, prisjustering eller planlagte investeringer':
+    'Assumptions, price adjustments, or planned investments',
+  'Justering (%)': 'Adjustment (%)',
+  'Justering i prosent': 'Percentage adjustment',
+  'Kopier fra fjoråret (± %)': 'Copy from prior year (± %)',
+  'Slett budsjett': 'Delete budget',
+  'Lagrede budsjetter:': 'Saved budgets:',
+  Scenariosammenligning: 'Scenario comparison',
+  'Sammenlign alle lagrede scenarier for valgt år mot bokført regnskap.':
+    'Compare all saved scenarios for the selected year against posted actuals.',
+  'Budsjett innt./tilg.': 'Budget rev./inflow',
+  'Budsjett kost./avg.': 'Budget exp./outflow',
+  'Budsjett netto': 'Budget net',
+  'Avvik hittil (netto)': 'YTD variance (net)',
+  'Budsjett mot regnskap': 'Budget vs. actuals',
+  'Hittil i år t.o.m.': 'Year-to-date through',
+  'Avvik per kontogruppe og konto': 'Variance by account group and account',
+  'Positivt avvik på inntekter og resultat er gunstig. Positivt avvik på kostnader betyr høyere kostnad enn budsjettert. Skatt og årsavslutning (konto 8300-8999) holdes utenfor.':
+    'Positive variance on revenue and net income is favourable. Positive variance on expenses means higher cost than budgeted. Tax and year-end closing (accounts 8300–8999) are excluded.',
+  'Kontogruppe / konto': 'Account group / account',
+  'Budsjett (hittil)': 'Budget (YTD)',
+  'Regnskap (hittil)': 'Actuals (YTD)',
+  'Avvik (kr)': 'Variance (NOK)',
+  'Avvik (%)': 'Variance (%)',
+  'Budsjett (år)': 'Budget (year)',
+  'Regnskap (år)': 'Actuals (year)',
+  Budsjettlinjer: 'Budget lines',
+  'Fyll inn årsbeløp for lik fordeling på 12 måneder (med eventuelle restører i desember), eller rediger enkeltmåneder direkte. Både inntekter og kostnader oppgis som positive tall.':
+    'Enter an annual amount to split evenly across 12 months (with any rounding remainder in December), or edit individual months directly. Enter both revenue and expenses as positive numbers.',
+  'Eller kontogruppe': 'Or account group',
+  'Legg til gruppe': 'Add group',
+  'Ingen budsjettlinjer for dette året ennå. Legg til en konto over eller klikk «Kopier fra fjoråret (± %)».':
+    'No budget lines for this year yet. Add an account above or click "Copy from prior year (± %)".',
+  Årsbeløp: 'Annual amount',
+  Jan: 'Jan',
+  Feb: 'Feb',
+  Mar: 'Mar',
+  Apr: 'Apr',
+  Jun: 'Jun',
+  Jul: 'Jul',
+  Aug: 'Aug',
+  Sep: 'Sep',
+  Okt: 'Oct',
+  Nov: 'Nov',
+  Des: 'Dec',
+  'Lagre budsjett': 'Save budget',
+
+  // --- /budsjett/ (dynamic script UI) ---
+  Hovedbudsjett: 'Main budget',
+  Likviditet: 'Cash flow',
+  'Eiendeler (1000–1999)': 'Assets (1000–1999)',
+  'Egenkapital og gjeld (2000–2999)': 'Equity & liabilities (2000–2999)',
+  'Sum egenkapital og gjeld': 'Total equity & liabilities',
+  'Differanse (eiendeler − EK/gjeld)': 'Difference (assets − equity/liabilities)',
+  'Utgående 31.12': 'Closing 31 Dec',
+  'Innbetalinger og finansieringstilgang': 'Inflows & financing inflows',
+  'Utbetalinger og kapitalbinding': 'Outflows & capital commitments',
+  'Sum innbetalinger / tilgang': 'Total inflows',
+  'Sum utbetalinger / binding': 'Total outflows',
+  'Netto likviditetsendring': 'Net cash change',
+  'Sum inntekter': 'Total revenue',
+  'Sum kostnader': 'Total expenses',
+  Januar: 'January',
+  Februar: 'February',
+  Mars: 'March',
+  April: 'April',
+  Juni: 'June',
+  Juli: 'July',
+  August: 'August',
+  September: 'September',
+  Oktober: 'October',
+  November: 'November',
+  Desember: 'December',
+  'Vi fikk ikke hentet budsjettet.': 'Could not load the budget.',
+  'Navn på nytt scenario (for eksempel Optimistisk, Konservativt eller Prognose Q3):':
+    'Name of new scenario (e.g. Optimistic, Conservative, or Q3 Forecast):',
+  'Scenarionavn må være 1–64 tegn og kan ikke inneholde «:».':
+    'Scenario name must be 1–64 characters and cannot contain ":".',
+  'Vi fikk ikke hentet avvikstallene.': 'Could not load variance figures.',
+  'Justering i prosent må være et tall, for eksempel 5 eller -10.':
+    'Percentage adjustment must be a number, e.g. 5 or -10.',
+  'Vi fikk ikke kopiert fra fjoråret.': 'Could not copy from prior year.',
+  'Vi fikk ikke lagret budsjettet.': 'Could not save the budget.',
+  'Vi fikk ikke slettet budsjettet.': 'Could not delete the budget.',
+  'Vi fikk ikke lastet budsjettsiden.': 'Could not load the budget page.',
+  måneden: 'the month',
+
+  // --- /firmakort/ (static markup & attributes) ---
+  'Firmakort og kortavstemming | Myntos': 'Corporate cards & reconciliation | Myntos',
+  'Firmakort og kortavstemming': 'Corporate cards & reconciliation',
+  'Hold oversikt over bedriftens kreditt- og utleggskort, importer kortutskrifter som CSV med automatisk duplikatsjekk, følg opp manglende kvitteringer per kortholder og bokfør kjøp og månedlig kortoppgjør (konto':
+    "Keep track of the company's credit and expense cards, import card statements as CSV with automatic duplicate detection, follow up on missing receipts per cardholder, and post purchases and monthly card settlements (account",
+  ') i journal': ') in journal',
+  'Henter firmakort og korttransaksjoner …': 'Loading corporate cards and card transactions …',
+  'Oversikt og kvitteringskontroll': 'Overview & receipt control',
+  'Status per kortholder': 'Status by cardholder',
+  Kort: 'Card',
+  Kortholder: 'Cardholder',
+  Gjeldskonto: 'Liability account',
+  'Mangler kvittering': 'Missing receipt',
+  'Kortgjeld (hovedbok)': 'Card liability (GL)',
+  Firmakortregister: 'Corporate card register',
+  '+ Registrer firmakort': '+ Register corporate card',
+  'Du har lesetilgang til dette regnskapet. Medlemmer med skrivetilgang kan registrere kort, importere CSV-utskrifter, matche, bokføre og gjøre opp firmakort.':
+    'You have read-only access to these books. Members with write access can register cards, import CSV statements, match, post, and settle corporate cards.',
+  'Nytt firmakort': 'New corporate card',
+  'Lagre bare de siste fire sifrene for gjenkjenning – aldri fullt kortnummer eller CVC. Standard gjeldskonto':
+    'Store only the last four digits for identification – never the full card number or CVC. Default liability account',
+  'opprettes automatisk ved behov.': 'is created automatically if needed.',
+  Kortnavn: 'Card name',
+  'For eksempel Eurocard Daglig leder': 'E.g. Eurocard Managing Director',
+  'Siste 4 siffer': 'Last 4 digits',
+  Utsteder: 'Issuer',
+  Eurocard: 'Eurocard',
+  Mastercard: 'Mastercard',
+  Visa: 'Visa',
+  Pleo: 'Pleo',
+  Mynt: 'Mynt',
+  'Annet firmakort': 'Other corporate card',
+  'Navn på ansatt eller leder': 'Name of employee or manager',
+  'Koblet ansatt (valgfritt)': 'Linked employee (optional)',
+  'Gjeldskonto (NS 4102)': 'Liability account (NS 4102)',
+  'Lagre firmakort': 'Save corporate card',
+  'Ingen firmakort registrert ennå. Klikk «+ Registrer firmakort» for å legge til bedriftens første kort.':
+    'No corporate cards registered yet. Click "+ Register corporate card" to add the company\'s first card.',
+  'Importer kortutskrift (CSV)': 'Import card statement (CSV)',
+  'Gjenkjenner automatisk Eurocard, Mastercard, Visa, Pleo, Mynt og norske kortutskrifter (UTF-8 og Windows-1252, semikolon og komma). Duplikatlinjer hoppes over automatisk.':
+    'Automatically recognises Eurocard, Mastercard, Visa, Pleo, Mynt, and Norwegian card statements (UTF-8 and Windows-1252, semicolon and comma). Duplicate rows are skipped automatically.',
+  'Velg firmakort': 'Select corporate card',
+  'Velg eller slipp CSV-fil': 'Choose or drop CSV file',
+  'Slipp CSV-fil her eller klikk for å velge fil': 'Drop CSV file here or click to choose a file',
+  'Maks 5 MB. Støtter beløp i NOK og originalvaluta.':
+    'Max 5 MB. Supports amounts in NOK and original currency.',
+  'Inverter fortegn (bruk hvis banken eksporterer kortkjøp som negative tall)':
+    'Invert sign (use if the bank exports card purchases as negative numbers)',
+  'Importer transaksjoner': 'Import transactions',
+  'Månedlig kortoppgjør (2385 mot 1920)': 'Monthly card settlement (2385 against 1920)',
+  'Når månedens kortfaktura betales fra driftskonto, fører du oppgjøret her: Debet':
+    'When the monthly card invoice is paid from the operating bank account, post the settlement here: Debit',
+  '/ Kredit': '/ Credit',
+  '(mva-fritt).': '(no VAT).',
+  'Kortfaktura mars 2026': 'Card invoice March 2026',
+  'Bokfør kortoppgjør': 'Post card settlement',
+  Korttransaksjoner: 'Card transactions',
+  'Alle kort': 'All cards',
+  'Vis bare manglende kvittering': 'Show missing receipts only',
+  Uavstemt: 'Unreconciled',
+  Matchet: 'Matched',
+  Ignorert: 'Ignored',
+  'Ingen korttransaksjoner funnet for valgt filter.':
+    'No card transactions found for the selected filter.',
+
+  // --- /firmakort/ (dynamic script UI & VAT options) ---
+  'Uavstemte transaksjoner': 'Unreconciled transactions',
+  'Bokførte / matchede': 'Posted / matched',
+  'Samlet kortgjeld (hovedbok)': 'Total card liability (GL)',
+  'Konto 2385': 'Account 2385',
+  Aktivt: 'Active',
+  Deaktivert: 'Disabled',
+  'Totalt linjer': 'Total lines',
+  'Vis transaksjoner': 'View transactions',
+  'Kunne ikke oppdatere kortet.': 'Could not update the card.',
+  'Kunne ikke slette kortet.': 'Could not delete the card.',
+  Kontorrekvisita: 'Office supplies',
+  'Datakostnad og programvare': 'IT & software expenses',
+  'Telefon og internett': 'Phone & internet',
+  'Drivstoff og bilkostnad': 'Fuel & vehicle expenses',
+  Reisekostnad: 'Travel expenses',
+  'Reklame og markedsføring': 'Advertising & marketing',
+  'Annen driftskostnad': 'Other operating expenses',
+  'Kvittering er mottatt og kontrollert': 'Receipt received and verified',
+  'Bekreft bokføring': 'Confirm posting',
+  'Kunne ikke bokføre korttransaksjonen.': 'Could not post the card transaction.',
+  'Kostnads-/eiendelskonto': 'Expense / asset account',
+  Bokføringsdato: 'Posting date',
+  Bilagstekst: 'Voucher description',
+  'Bilags-ID fra bilagsregisteret': 'Voucher ID from voucher register',
+  'Marker kvittering som mottatt': 'Mark receipt as received',
+  'Match mot bilag': 'Match to voucher',
+  'Oppgi en gyldig bilags-ID.': 'Enter a valid voucher ID.',
+  'Korttransaksjonen er matchet mot eksisterende bilag.':
+    'The card transaction has been matched to an existing voucher.',
+  'Kunne ikke matche mot bilaget.': 'Could not match to the voucher.',
+  'Begrunnelse for reversering (minst 10 tegn, bokføringsforskriften § 5-12)':
+    'Reason for reversal (at least 10 characters, Bookkeeping Regulation § 5-12)',
+  'Bekreft reversering': 'Confirm reversal',
+  'Begrunnelsen må være minst 10 tegn.': 'The reason must be at least 10 characters.',
+  'Kunne ikke reversere bilaget.': 'Could not reverse the voucher.',
+  'Begrunnelse for reversering': 'Reason for reversal',
+  'Match bilag': 'Match voucher',
+  Ignorer: 'Ignore',
+  'Kunne ikke ignorere.': 'Could not ignore.',
+  Avkoble: 'Unmatch',
+  'Kunne ikke avkoble.': 'Could not unmatch.',
+  Gjenåpne: 'Reopen',
+  'Kunne ikke gjenåpne.': 'Could not reopen.',
+  'Marker kvittering mottatt': 'Mark receipt received',
+  'Marker mangler kvittering': 'Mark receipt missing',
+  'Kunne ikke oppdatere kvitteringsstatus.': 'Could not update receipt status.',
+  'Fyll ut både kortnavn og kortholder.': 'Fill in both card name and cardholder.',
+  'Oppgi nøyaktig 4 siffer for siste fire siffer på kortet.':
+    'Enter exactly 4 digits for the last four digits of the card.',
+  'Kunne ikke lagre firmakortet.': 'Could not save the corporate card.',
+  'Velg et firmakort først.': 'Select a corporate card first.',
+  'Velg eller slipp en CSV-fil først.': 'Choose or drop a CSV file first.',
+  'Kunne ikke importere CSV-filen.': 'Could not import the CSV file.',
+  'Oppgi firmakort, oppgjørsdato og et gyldig beløp over 0 kr.':
+    'Enter corporate card, settlement date, and a valid amount greater than NOK 0.',
+  'Kunne ikke bokføre kortoppgjøret.': 'Could not post the card settlement.',
+  'Opprett et selskap før du bruker firmakort og kortavstemming.':
+    'Create a company before using corporate cards and reconciliation.',
+  'Kunne ikke hente firmakort og transaksjoner.':
+    'Could not load corporate cards and transactions.',
+  '0 - Ingen mva (bompenger, mat, utland uten omvendt avgift)':
+    '0 - No VAT (tolls, meals, foreign without reverse charge)',
+  '1 - Inngående mva 25 % (ordinære kjøp i Norge)':
+    '1 - Input VAT 25% (standard purchases in Norway)',
+  '13 - Inngående mva 12 % (hotell, persontransport)':
+    '13 - Input VAT 12% (hotels, passenger transport)',
+  '11 - Inngående mva 15 % (næringsmidler)': '11 - Input VAT 15% (foodstuffs)',
+  '86 - Tjenester fra utlandet 25 %, med fradragsrett (SaaS m.m.)':
+    '86 - Imported services 25%, deductible (SaaS etc.)',
+  '87 - Tjenester fra utlandet 25 %, uten fradragsrett':
+    '87 - Imported services 25%, non-deductible',
+  '88 - Tjenester fra utlandet 12 %, med fradragsrett':
+    '88 - Imported services 12%, deductible',
+
+  // --- /laan/ (static markup & attributes) ---
+  'Registrer bedriftslån med nedbetalingsplan i':
+    'Register business loans with an amortisation schedule in',
+  ', og bokfør utbytteavsetning og utbetaling for AS.':
+    ', and post dividend provisions and payouts for AS companies.',
+  'Støttede lånetyper og utbytteposteringer': 'Supported loan types & dividend entries',
+  'Støtter annuitetslån, serielån og avdragsfrie lån med automatisk fordeling av avdrag, renter og termingebyr. For aksjeselskap kan du også føre avsetning til utbytte (':
+    'Supports annuity, serial, and interest-only loans with automatic allocation of principal, interest, and instalment fees. For limited companies (AS), you can also post dividend provisions (',
+  ') og utbetaling (': ') and payouts (',
+  ') med full reverseringsstøtte.': ') with full reversal support.',
+  'Henter lån og utbytte …': 'Loading loans and dividends …',
+  'Velg seksjon': 'Select section',
+  'Lån og nedbetaling': 'Loans & repayment',
+  'Utbytte (AS)': 'Dividends (AS)',
+  'Registrerte lån': 'Registered loans',
+  '+ Registrer nytt lån': '+ Register new loan',
+  'Ingen lån registrert ennå.': 'No loans registered yet.',
+  'Registrer nytt lån': 'Register new loan',
+  'Du har lesetilgang til dette regnskapet. Medlemmer med skrivetilgang kan registrere lån og bokføre utbetalinger og terminer.':
+    'You have read-only access to these books. Members with write access can register loans and post drawdowns and instalments.',
+  'Navn på lån': 'Loan name',
+  'For eksempel Driftslån bank eller Aksjonærlån 2026':
+    'E.g. Operating bank loan or Shareholder loan 2026',
+  Långiver: 'Lender',
+  'For eksempel DNB, SpareBank 1 eller eier': 'E.g. DNB, SpareBank 1, or owner',
+  Lånetype: 'Loan type',
+  Banklån: 'Bank loan',
+  Aksjonærlån: 'Shareholder loan',
+  'Annet lån': 'Other loan',
+  'Standardkonto (2220, 2240, 2255, 2290 eller 2380) opprettes automatisk ved behov.':
+    'Default accounts (2220, 2240, 2255, 2290, or 2380) are created automatically if needed.',
+  Nedbetalingstype: 'Repayment type',
+  'Annuitetslån (fast terminbeløp)': 'Annuity loan (fixed instalment)',
+  'Serielån (fast avdrag)': 'Serial loan (fixed principal)',
+  'Avdragsfritt (kun renter til forfall)': 'Interest-only (interest until maturity)',
+  'Hovedstol (kr)': 'Principal (NOK)',
+  'Nominell årsrente (%)': 'Nominal annual interest rate (%)',
+  'Løpetid (måneder)': 'Term (months)',
+  'Termingebyr (kr per mnd)': 'Instalment fee (NOK per month)',
+  'Første forfallsdato': 'First due date',
+  'Ingen motpart valgt': 'No counterparty selected',
+  'Notat / lånenummer (valgfritt)': 'Note / loan number (optional)',
+  'Avtalenummer, sikkerhet eller betingelser': 'Agreement number, collateral, or terms',
+  'Registreringen lager ingen bilag ennå. Etter opprettelse kan du trykke «Bokfør utbetaling» for nye lån, eller gå rett på «Bokfør neste termin» hvis lånet allerede ligger i inngående balanse.':
+    'Registration does not create any vouchers yet. After creating the loan, click "Post drawdown" for new loans, or go straight to "Post next instalment" if the loan is already in the opening balance.',
+  'Registrer lån': 'Register loan',
+  'Utbytte gjelder aksjeselskap (AS)': 'Dividends apply to limited companies (AS)',
+  'Dette regnskapet er registrert som enkeltpersonforetak (ENK). Et enkeltpersonforetak deler ikke ut aksjeutbytte over konto':
+    'These books are registered as a sole proprietorship (ENK). A sole proprietorship does not distribute share dividends via accounts',
+  '. I stedet fører du penger du tar ut til deg selv som privatuttak mot konto':
+    '. Instead, record money you withdraw for yourself as private drawings against account',
+  'Før privatuttak under Betaling': 'Record private drawings under Payments',
+  'Uttak av egne gårdsprodukter (landbruk)': 'Withdrawals of own farm produce (agriculture)',
+  'Nytt utbyttevedtak (AS)': 'New dividend resolution (AS)',
+  'Registrer generalforsamlingens vedtak om ordinært utbytte, tilleggsutbytte eller ekstraordinært utbytte. Deretter bokfører du avsetningen (':
+    "Record the general meeting's resolution for ordinary, additional, or extraordinary dividends. Then post the provision (",
+  ') og registrerer full eller delvis utbetaling (': ') and record full or partial payout (',
+  'Du har lesetilgang til dette regnskapet. Medlemmer med skrivetilgang kan registrere og bokføre utbytte.':
+    'You have read-only access to these books. Members with write access can register and post dividends.',
+  Vedtaksdato: 'Resolution date',
+  'Type utbytte': 'Dividend type',
+  'Ordinært utbytte': 'Ordinary dividend',
+  Tilleggsutbytte: 'Additional dividend',
+  'Ekstraordinært utbytte': 'Extraordinary dividend',
+  'Samlet utbyttebeløp (kr)': 'Total dividend amount (NOK)',
+  'Notat / generalforsamlingsprotokoll (valgfritt)': 'Note / general meeting minutes (optional)',
+  'For eksempel Generalforsamling 15.05.2026 sak 4':
+    'E.g. Annual general meeting 15.05.2026 item 4',
+  'Registrer utbyttevedtak': 'Register dividend resolution',
+  'Utbyttevedtak og utbetalinger': 'Dividend resolutions & payouts',
+  'Ingen utbyttevedtak registrert ennå.': 'No dividend resolutions registered yet.',
+
+  // --- /laan/ (dynamic script UI & helper labels) ---
+  Avdrag: 'Principal',
+  Renter: 'Interest',
+  'Sum termin': 'Total instalment',
+  Restgjeld: 'Remaining balance',
+  'Opprinnelig hovedstol': 'Original principal',
+  'Gjenstående hovedstol': 'Remaining principal',
+  'Nedbetalt avdrag': 'Principal repaid',
+  'Betalte renter': 'Interest paid',
+  'Betalte gebyrer': 'Fees paid',
+  'Bokfør utbetaling': 'Post drawdown',
+  'Bokfør neste termin': 'Post next instalment',
+  'Skjul nedbetalingsplan': 'Hide amortisation schedule',
+  'Vis nedbetalingsplan': 'Show amortisation schedule',
+  'Beregner plan …': 'Calculating schedule …',
+  'Kunne ikke hente nedbetalingsplanen.': 'Could not load the amortisation schedule.',
+  'Slett lån': 'Delete loan',
+  'Kunne ikke slette lånet.': 'Could not delete the loan.',
+  'Bokførte hendelser': 'Posted events',
+  Utbetalingsdato: 'Disbursement date',
+  'Bekreft utbetaling': 'Confirm payout',
+  'Bokfører utbetaling …': 'Posting payout …',
+  'Kunne ikke bokføre utbetalingen.': 'Could not post the payout.',
+  'Bokfør terminbetaling eller ekstra avdrag': 'Post instalment payment or extra repayment',
+  'Ordinær termin': 'Regular instalment',
+  'Ekstra avdrag': 'Extra principal repayment',
+  'Renter (konto 8150)': 'Interest (account 8150)',
+  'Gebyr (konto 7770)': 'Fee (account 7770)',
+  Betalingskonto: 'Payment account',
+  'Bokfør betaling': 'Post payment',
+  'Sjekk at avdrag, renter og gebyr er gyldige beløp med maks to desimaler.':
+    'Check that principal, interest, and fee are valid amounts with at most two decimal places.',
+  'Bokfører termin …': 'Posting instalment …',
+  'Kunne ikke bokføre terminbetalingen.': 'Could not post the instalment payment.',
+  Hendelse: 'Event',
+  'Forklar kort hvorfor bilaget må reverseres': 'Briefly explain why the voucher must be reversed',
+  'Reverserer …': 'Reversing …',
+  'Vedtatt utbytte': 'Resolved dividend',
+  Utbetalt: 'Paid out',
+  'Gjenstående ubetalt': 'Remaining unpaid',
+  'Bokfør avsetning (8920/2800)': 'Post provision (8920/2800)',
+  'Bokfør utbetaling (2800/1920)': 'Post payout (2800/1920)',
+  'Reverser avsetning': 'Reverse provision',
+  'Slett utkast': 'Delete draft',
+  'Utkastet til utbyttevedtak ble slettet.': 'The draft dividend resolution was deleted.',
+  'Kunne ikke slette utkastet.': 'Could not delete the draft.',
+  Utbetalingshistorikk: 'Payout history',
+  'Bekreft avsetning': 'Confirm provision',
+  'Bokfører avsetning …': 'Posting provision …',
+  'Kunne ikke bokføre avsetningen.': 'Could not post the provision.',
+  'Oppgi et gyldig utbetalingsbeløp større enn null.':
+    'Enter a valid payout amount greater than zero.',
+  'Utbetalt dato': 'Paid date',
+  'Reverser utbetaling': 'Reverse payout',
+  'Oppgi både lånenavn og långiver.': 'Enter both loan name and lender.',
+  'Oppgi en gyldig hovedstol større enn null.': 'Enter a valid principal greater than zero.',
+  'Oppgi en gyldig nominell årsrente (for eksempel 5,75).':
+    'Enter a valid nominal annual interest rate (e.g. 5.75).',
+  'Oppgi et gyldig termingebyr (0 eller høyere).': 'Enter a valid instalment fee (0 or higher).',
+  'Løpetiden må være mellom 1 og 600 måneder.': 'Term must be between 1 and 600 months.',
+  'Lagrer lån …': 'Saving loan …',
+  'Lånet er registrert i oversikten.': 'The loan has been registered.',
+  'Kunne ikke registrere lånet.': 'Could not register the loan.',
+  'Oppgi et gyldig regnskapsår.': 'Enter a valid financial year.',
+  'Oppgi et gyldig utbyttebeløp større enn null.':
+    'Enter a valid dividend amount greater than zero.',
+  'Lagrer vedtak …': 'Saving resolution …',
+  'Utbyttevedtaket er registrert som utkast.': 'The dividend resolution has been saved as a draft.',
+  'Kunne ikke registrere utbyttevedtaket.': 'Could not register the dividend resolution.',
+  'Kunne ikke laste lån og utbytte.': 'Could not load loans and dividends.',
+  Annuitetslån: 'Annuity loan',
+  Serielån: 'Serial loan',
+  Avdragsfritt: 'Interest-only',
+  Nedbetalt: 'Paid off',
+  Avsatt: 'Provisioned',
+  'Delvis utbetalt': 'Partially paid out',
+
+  // --- /likviditet/ (static markup & attributes) ---
+  'Se forventet banksaldo fremover beregnet direkte fra bokført saldo, åpne fakturaer, mva og lønnsforpliktelser.':
+    'View your projected bank balance calculated directly from posted balances, open invoices, VAT, and payroll obligations.',
+  'Henter likviditetsprognose …': 'Loading cash flow forecast …',
+  Horisont: 'Horizon',
+  'Velg prognosehorisont': 'Select forecast horizon',
+  '30 dager': '30 days',
+  '60 dager': '60 days',
+  '180 dager': '180 days',
+  'Inkluder i prognosen': 'Include in forecast',
+  'Lønn, skattetrekk og AGA': "Payroll, withholding tax & employer's NIC",
+  Diagramvisning: 'Chart view',
+  'Velg tidsoppløsning': 'Select time granularity',
+  'Per uke': 'Weekly',
+  'Per måned': 'Monthly',
+  'Viktig om likviditeten': 'Important cash flow notice',
+  'Nøkkeltall for likviditet': 'Key cash flow metrics',
+  'Diagrammer for likviditetsprognose': 'Cash flow forecast charts',
+  'Forfalte poster': 'Overdue items',
+  'Forfalte poster ligger før dagens dato og er holdt utenfor åpningssaldoen og tidslinjen over, slik at prognosen ikke antar automatisk betaling i dag. Følg dem opp direkte under kilden.':
+    'Overdue items precede today and are excluded from the opening balance and timeline above so the forecast does not assume automatic payment today. Follow them up directly at the source.',
+  'Forventede bevegelser': 'Expected cash movements',
+  'Filtrer kategori': 'Filter category',
+  Kundefordring: 'Accounts receivable',
+  Leverandørgjeld: 'Accounts payable',
+  'Fast faktura': 'Recurring invoice',
+  'Ingen forventede inn- eller utbetalinger i denne perioden. Prognosen oppdateres automatisk når du utsteder fakturaer, registrerer leverandørfakturaer, legger inn faste fakturaer, bokfører mva eller registrerer ansatte under Lønn.':
+    'No expected inflows or outflows in this period. The forecast updates automatically when you issue invoices, record supplier invoices, set up recurring invoices, post VAT, or register employees under Payroll.',
+  'Forventet saldo': 'Projected balance',
+  'Åpningssaldoen henter bokført saldo per i dag fra bank- og kontantkontoer (1920, 1900, andre 19xx-kontoer og kontoer merket som bankkonto). Forskuddstrekk legges på første norske virkedag etter lønningsdag (2026-reglene), arbeidsgiveravgift på 15. i oddetallsmåneder og mva på lovpålagt terminfrist justert for helg og norske helligdager.':
+    "The opening balance takes today's posted balance from bank and cash accounts (1920, 1900, other 19xx accounts, and accounts marked as bank accounts). Withholding tax is placed on the first Norwegian business day after payday (2026 rules), employer's NIC on the 15th of odd-numbered months, and VAT on statutory filing deadlines adjusted for weekends and Norwegian public holidays.",
+
+  // --- /likviditet/ (dynamic script UI & chart specs) ---
+  'Varsel: forventet banksaldo går i minus': 'Warning: projected bank balance turns negative',
+  'Merknader til likviditeten': 'Cash flow notices',
+  'Nåværende banksaldo': 'Current bank balance',
+  'Forventet sluttsaldo': 'Projected closing balance',
+  'Laveste saldo': 'Lowest balance',
+  'Inn / ut i perioden': 'Inflows / outflows in period',
+  Beregnet: 'Projected',
+  'Vi fikk ikke beregnet likviditetsprognosen akkurat nå.':
+    'Could not calculate the cash flow forecast right now.',
+  'Du må sette opp et selskap før du kan se likviditetsprognosen.':
+    'You must set up a company before viewing the cash flow forecast.',
+  'Vi fikk ikke lastet siden.': 'Could not load the page.',
+  'Forventet banksaldo per måned': 'Projected bank balance by month',
+  'Forventet banksaldo per uke': 'Projected bank balance by week',
+  'Inn- og utbetalinger per måned': 'Inflows and outflows by month',
+  'Inn- og utbetalinger per uke': 'Inflows and outflows by week',
+  'Forventede innbetalinger (inn) og utbetalinger (ut) innenfor prognoseperioden.':
+    'Expected inflows (in) and outflows (out) within the forecast period.',
+
+  // --- /oppgjor/ (static markup & attributes) ---
+  'Betalingsoppgjør og dagsoppgjør': 'Payment settlements & Z-reports',
+  'Importer oppgjørsfiler fra Vipps, Stripe, Klarna, Zettle, SumUp eller Shopify, eller registrer dagsoppgjør (Z-rapport).':
+    'Import settlement files from Vipps, Stripe, Klarna, Zettle, SumUp, or Shopify, or record daily cash settlements (Z-reports).',
+  'Slik bokføres oppgjør og Z-rapporter': 'How settlements and Z-reports are posted',
+  'Salg, refusjoner, gebyrer, flere mva-satser og eventuell kassedifferanse bokføres samlet og uforanderlig i journalen':
+    'Sales, refunds, fees, multiple VAT rates, and any cash register variance are posted together and immutably in journal',
+  'og fanges automatisk opp i mva-meldingen.':
+    'and are automatically included in the VAT return.',
+  'Henter oppgjør og Z-rapport …': 'Loading settlements and Z-report …',
+  'Velg oppgjørstype': 'Select settlement type',
+  'Betalingsoppgjør (CSV)': 'Payment settlement (CSV)',
+  'Dagsoppgjør (Z-rapport)': 'Daily settlement (Z-report)',
+  'Importer betalingsoppgjør (CSV)': 'Import payment settlement (CSV)',
+  'Last opp oppgjørsrapport i CSV-format fra Vipps MobilePay, Stripe, Klarna, Zettle (PayPal), SumUp eller Shopify Payments (NOK). Gebyrer føres mva-fritt (kode 0) på konto 7770, og salget splittes automatisk etter valgt mva-kode før du godkjenner og bokfører bilaget.':
+    'Upload a settlement report in CSV format from Vipps MobilePay, Stripe, Klarna, Zettle (PayPal), SumUp, or Shopify Payments (NOK). Fees are posted VAT-free (code 0) to account 7770, and sales are automatically split by the selected VAT code before you approve and post the voucher.',
+  'Du har lesetilgang til dette regnskapet. Du kan lese og forhåndsvise oppgjørsfiler, men ikke bokføre bilag.':
+    'You have read-only access to these books. You can read and preview settlement files, but not post vouchers.',
+  'Åpne i bilagsregisteret': 'Open in voucher register',
+  'Slipp CSV-fil her eller velg fil fra datamaskinen':
+    'Drop CSV file here or choose a file from your computer',
+  'Støtter Vipps MobilePay, Stripe, Klarna, Zettle, SumUp og Shopify Payments (UTF-8 eller Windows-1252, komma eller semikolon, inntil 5 MB)':
+    'Supports Vipps MobilePay, Stripe, Klarna, Zettle, SumUp, and Shopify Payments (UTF-8 or Windows-1252, comma or semicolon, up to 5 MB)',
+  'Automatisk gjenkjenning (Vipps / Stripe / Klarna / Zettle / SumUp / Shopify)':
+    'Auto-detect (Vipps / Stripe / Klarna / Zettle / SumUp / Shopify)',
+  'Vipps MobilePay': 'Vipps MobilePay',
+  'Zettle (PayPal)': 'Zettle (PayPal)',
+  'Shopify Payments': 'Shopify Payments',
+  'MVA-kode for salg': 'Sales VAT code',
+  'Gebyrkonto (mva-fritt, kode 0)': 'Fee account (VAT-free, code 0)',
+  'La stå tom for automatisk tekst med leverandør og oppgjørsreferanse':
+    'Leave blank for automatic text with provider and settlement reference',
+  'Før netto til gode mot oppgjørskonto 1580 (fordring på betalingsformidler) i stedet for 1920 Bankinnskudd':
+    'Post net receivable to clearing account 1580 (payment provider receivable) instead of 1920 Bank deposit',
+  'Les fil og forhåndsvis': 'Read file & preview',
+  'Forhåndsvisning av betalingsoppgjør': 'Payment settlement preview',
+  Bruttosalg: 'Gross sales',
+  Refusjoner: 'Refunds',
+  'Gebyrer (7770, kode 0)': 'Fees (7770, code 0)',
+  'Netto utbetaling': 'Net payout',
+  'Bilagslinjer (debet = kredit)': 'Voucher lines (debit = credit)',
+  'Vis leste transaksjonslinjer fra CSV': 'Show parsed CSV transaction rows',
+  Rad: 'Row',
+  'Bokfør oppgjør': 'Post settlement',
+  'Registrer dagens salg per mva-sats og opptalte betalinger fra kassasystemets Z-rapport. Netto omsetning og utgående mva (konto 2700) beregnes automatisk, og en mindre kassedifferanse føres mot konto 7790 (manko) eller 3900 (overskudd).':
+    "Record the day's sales by VAT rate and counted payments from your POS Z-report. Net turnover and output VAT (account 2700) are calculated automatically, and minor cash variance is posted to account 7790 (shortage) or 3900 (overage).",
+  'Du har lesetilgang til dette regnskapet. Du kan forhåndsvise dagsoppgjør, men ikke bokføre bilag.':
+    'You have read-only access to these books. You can preview daily settlements, but not post vouchers.',
+  'Z-rapportnummer': 'Z-report number',
+  'Z-0042': 'Z-0042',
+  'Dagsoppgjør kasse 1': 'Daily settlement register 1',
+  'Salg per mva-sats (brutto inkl. mva)': 'Sales by VAT rate (gross incl. VAT)',
+  'Oppgi brutto salgstall direkte fra Z-rapporten for hver mva-sats.':
+    'Enter gross sales figures directly from the Z-report for each VAT rate.',
+  'Legg til salgslinje': 'Add sales line',
+  Betalingsmåter: 'Payment methods',
+  'Kontant føres på 1900, bankkort og Vipps på 1580 eller 1920, gavekort på 2900.':
+    'Cash is posted to 1900, card and Vipps to 1580 or 1920, and gift cards to 2900.',
+  'Legg til betalingsmåte': 'Add payment method',
+  'Sum salg (brutto):': 'Total sales (gross):',
+  'Sum betalinger:': 'Total payments:',
+  'Ikke utfylt': 'Not filled in',
+  'Fyll inn salg og betalingsmåter for å kontrollere balansen.':
+    'Enter sales and payment methods to check the balance.',
+  'Tillat kassedifferanse (manko på konto 7790 / overskudd på konto 3900)':
+    'Allow cash register variance (shortage to account 7790 / overage to account 3900)',
+  'Begrunnelse for kassedifferanse (påkrevd ved avvik over 100 kr)':
+    'Reason for cash variance (required for variance over NOK 100)',
+  'For eksempel tellefeil i kasse ved skiftbytte': 'E.g. cash counting error at shift handover',
+  'Nullstill skjema': 'Reset form',
+  'Forhåndsvisning av dagsoppgjør': 'Daily settlement preview',
+  'I balanse': 'Balanced',
+  'Brutto salg': 'Gross sales',
+  'Netto salg eks. mva': 'Net sales excl. VAT',
+  'Utgående mva (2700)': 'Output VAT (2700)',
+  'Sum betalinger': 'Total payments',
+  Kassedifferanse: 'Cash variance',
+  'Bokfør dagsoppgjør': 'Post daily settlement',
+
+  // --- /oppgjor/ (dynamic script UI & helper labels) ---
+  'Standard for mva-koden (3000 / 3100)': 'Default for VAT code (3000 / 3100)',
+  'Merknader fra innlesingen': 'Import notices',
+  Merknader: 'Notices',
+  'Leser fil …': 'Reading file …',
+  'Velg en CSV-fil fra Vipps, Stripe, Klarna, Zettle, SumUp eller Shopify Payments først.':
+    'Choose a CSV file from Vipps, Stripe, Klarna, Zettle, SumUp, or Shopify Payments first.',
+  'Kunne ikke lese oppgjørsfilen.': 'Could not read the settlement file.',
+  'Du har ikke tilgang til å bokføre bilag i dette selskapet.':
+    'You do not have permission to post vouchers in this company.',
+  'Les og forhåndsvis en oppgjørsfil før du bokfører.':
+    'Read and preview a settlement file before posting.',
+  'Betalingsoppgjøret er': 'The payment settlement has been',
+  'Dagsoppgjøret er': 'The daily settlement has been',
+  'Kunne ikke bokføre betalingsoppgjøret.': 'Could not post the payment settlement.',
+  'MVA-kode': 'VAT code',
+  'Brutto beløp (inkl. mva)': 'Gross amount (incl. VAT)',
+  Betalingsmåte: 'Payment method',
+  'Salg og betalinger stemmer på øret.': 'Sales and payments match to the exact øre.',
+  Kassamanko: 'Cash shortage',
+  Kassaoverskudd: 'Cash overage',
+  'Ugyldig tall': 'Invalid number',
+  'Kontroller beløpene: bruk positive tall med inntil to desimaler.':
+    'Check the amounts: use positive numbers with up to two decimal places.',
+  'Velg en gyldig oppgjørsdato.': 'Choose a valid settlement date.',
+  'Alle salgslinjer må ha et gyldig bruttobeløp større enn null.':
+    'All sales lines must have a valid gross amount greater than zero.',
+  'Alle betalingslinjer må ha et gyldig beløp større enn null.':
+    'All payment lines must have a valid amount greater than zero.',
+  'Beregner bilag …': 'Calculating voucher …',
+  'Kunne ikke forhåndsvise dagsoppgjøret.': 'Could not preview the daily settlement.',
+  'Forhåndsvis dagsoppgjøret før du bokfører.': 'Preview the daily settlement before posting.',
+  'Kunne ikke bokføre dagsoppgjøret.': 'Could not post the daily settlement.',
+  'Opprett et selskap før du bruker oppgjør og Z-rapport.':
+    'Create a company before using settlements and Z-reports.',
+  'Kunne ikke laste kontoplan for oppgjør.':
+    'Could not load the chart of accounts for settlements.',
+  'Kode 3: Utgående mva 25 % (høy sats)': 'Code 3: Output VAT 25% (standard rate)',
+  'Kode 31: Utgående mva 15 % (næringsmidler)': 'Code 31: Output VAT 15% (foodstuffs)',
+  'Kode 33: Utgående mva 12 % (lav sats)': 'Code 33: Output VAT 12% (low rate)',
+  'Kode 5: Fritatt for mva (0 %)': 'Code 5: Zero-rated VAT (0%)',
+  'Kode 6: Unntatt fra mva-loven (0 %)': 'Code 6: Exempt from VAT Act (0%)',
+  'Kode 0: Ingen mva (ikke mva-registrert)': 'Code 0: No VAT (not VAT-registered)',
+  'Automatisk gjenkjenning (Vipps / Stripe / Klarna)': 'Auto-detect (Vipps / Stripe / Klarna)',
+  Salg: 'Sale',
+  Refusjon: 'Refund',
+  Justering: 'Adjustment',
+  Kontant: 'Cash',
+  'Bankkort / terminal': 'Debit/credit card / terminal',
+  'Gavekort / tilgodelapp': 'Gift card / store credit',
+  'Annet betalingsmiddel': 'Other payment method',
+  '1900 Kontanter': '1900 Cash',
+  '1580 Fordringer på kortselskap og betalingsformidlere':
+    '1580 Receivables from card issuers & payment providers',
+  '1920 Bankinnskudd': '1920 Bank deposit',
+  '2900 Forskudd fra kunder / gavekort': '2900 Customer prepayments / gift cards',
+
+  // --- /verdipapirer/ (static markup & attributes) ---
+  'Inntektsår for formuesverdier': 'Income year for wealth valuations',
+  'Til Skattemelding': 'To Tax return',
+  'Registrer eide aksjer, fond og skattemessige formuesverdier for direkte bruk i':
+    'Register owned shares, funds, and tax wealth values for direct use in',
+  skattemeldingen: 'the tax return',
+  'Slik brukes tallene i skattemeldingen': 'How the figures are used in the tax return',
+  'Verdipapirene og skattemessige formuesverdier for fast eiendom og aksjer (når de skiller seg fra bokført verdi) brukes direkte i beregningen av permanente forskjeller etter fritaksmetoden og i formuesberegningen.':
+    'Owned securities and tax wealth valuations for real estate and shares (when they differ from book value) are used directly when calculating permanent differences under the participation exemption (fritaksmetoden) and taxable wealth.',
+  'Henter verdipapirer og formue …': 'Loading securities and wealth valuations …',
+  'Kostpris verdipapirer': 'Securities cost basis',
+  'Utbytte (fritaksmetoden)': 'Dividends (participation exemption)',
+  '3 %-regel: 0,00 kr': '3% rule: NOK 0.00',
+  'Bokført verdi (formueposter)': 'Book value (wealth items)',
+  'Skattemessig formuesverdi (': 'Tax wealth value (',
+  'Forskjell: 0,00 kr': 'Difference: NOK 0.00',
+  'Eide verdipapirer': 'Owned securities',
+  'For aksjeselskap gir aksjer innenfor fritaksmetoden (skatteloven § 2-38) skattefritt utbytte (med 3 % sjablonginntekt) og skattefri gevinst ved realisasjon.':
+    'For limited companies (AS), shares covered by the participation exemption (Tax Act § 2-38) receive tax-exempt dividends (subject to the 3% taxable inclusion rule) and tax-exempt capital gains on realisation.',
+  'Realisert gevinst/tap': 'Realised gain/loss',
+  Fritaksmetoden: 'Participation exemption',
+  'Ingen eide verdipapirer er registrert ennå.': 'No owned securities registered yet.',
+  'Legg til verdipapir': 'Add security',
+  'f.eks. Equinor ASA': 'e.g. Equinor ASA',
+  'Norsk aksje': 'Norwegian share',
+  'Utenlandsk aksje': 'Foreign share',
+  Aksjefond: 'Equity fund',
+  Rentefond: 'Fixed-income fund',
+  Obligasjon: 'Bond',
+  'Annet verdipapir': 'Other security',
+  ISIN: 'ISIN',
+  'f.eks. NO0010096985': 'e.g. NO0010096985',
+  Landkode: 'Country code',
+  Regnskapskonto: 'Ledger account',
+  'Kostpris (inngangsverdi)': 'Cost basis (acquisition cost)',
+  'Mottatt utbytte i året': 'Dividends received during the year',
+  'Realisert gevinst / tap (-)': 'Realised gain / loss (-)',
+  'Anskaffet dato': 'Acquisition date',
+  'Realisert dato': 'Disposal date',
+  'Omfattet av fritaksmetoden (skatteloven § 2-38, gjelder aksjeselskap)':
+    'Covered by the participation exemption (Tax Act § 2-38, applies to AS companies)',
+  'Lagre verdipapir': 'Save security',
+  'Skattemessige formuesverdier for': 'Tax wealth valuations for',
+  'For fast eiendom og aksjer brukes skattemessig formuesverdi i stedet for bokført verdi i skattemeldingen. Når en verdi er registrert her, tas den automatisk inn i formuespostene for inntektsåret.':
+    'For real estate and shares, the tax wealth value is used instead of book value in the tax return. Once recorded here, it is automatically included in the wealth items for the income year.',
+  'Kommune / gnr/bnr': 'Municipality / title no.',
+  'Ingen skattemessige formuesverdier er registrert for dette inntektsåret.':
+    'No tax wealth valuations are registered for this income year.',
+  'Registrer formuesverdi': 'Register wealth valuation',
+  'Type eiendel': 'Asset type',
+  'Fast eiendom': 'Real estate',
+  'Verdipapir / aksje': 'Security / share',
+  'Annen eiendel': 'Other asset',
+  'f.eks. Næringseiendom Storgata 10 eller Equinor ASA':
+    'e.g. Commercial property Storgata 10 or Equinor ASA',
+  'Knytt til verdipapir': 'Link to security',
+  Kommunenummer: 'Municipality code',
+  '(eiendom, 4 sifre)': '(property, 4 digits)',
+  'Gnr/bnr': 'Title / parcel no. (gnr/bnr)',
+  '(eiendom)': '(property)',
+  'f.eks. 12/34': 'e.g. 12/34',
+  'Bokført verdi i balansen': 'Book value on balance sheet',
+  'Skattemessig formuesverdi': 'Tax wealth value',
+  'Lagre formuesverdi': 'Save wealth valuation',
+
+  // --- /verdipapirer/ (dynamic script UI & validation) ---
+  'Oppdater verdipapir': 'Update security',
+  'Verdipapiret er slettet.': 'The security has been deleted.',
+  'Klarte ikke å slette verdipapiret.': 'Could not delete the security.',
+  'Oppdater formuesverdi': 'Update wealth valuation',
+  'Formuesverdien er slettet.': 'The wealth valuation has been deleted.',
+  'Klarte ikke å slette formuesverdien.': 'Could not delete the wealth valuation.',
+  'Oppgi navn på verdipapiret.': 'Enter the name of the security.',
+  'Kontroller at antall og beløp er gyldige tall.':
+    'Check that quantity and amounts are valid numbers.',
+  'Verdipapiret er lagret.': 'The security has been saved.',
+  'Klarte ikke å lagre verdipapiret.': 'Could not save the security.',
+  'Oppgi beskrivelse av eiendelen.': 'Enter a description of the asset.',
+  'Oppgi gyldige beløp for bokført verdi og skattemessig formuesverdi.':
+    'Enter valid amounts for book value and tax wealth value.',
+  'Formuesverdien er lagret.': 'The wealth valuation has been saved.',
+  'Klarte ikke å lagre formuesverdien.': 'Could not save the wealth valuation.',
+  'Vi fikk ikke hentet året.': 'Could not load the year.',
+  'Vi fikk ikke hentet verdipapirer og formue.':
+    'Could not load securities and wealth valuations.',
+  'Kommunenummer må være 4 sifre (for eksempel 0301).':
+    'Municipality code must be 4 digits (e.g. 0301).',
+  'Organisasjonsnummer må være 9 sifre.': 'Organisation number must be 9 digits.',
+};
+
+const PATTERNS: readonly PatternRule[] = [
+  // --- /bank/ dynamic patterns ---
+  {
+    pattern: /^Avstemt mot (\d+) bilag: (.+)$/,
+    replace: 'Reconciled against $1 vouchers: $2',
+  },
+  {
+    pattern: /^Ført fra denne linjen som bilag (.+)$/,
+    replace: 'Posted from this line as voucher $1',
+  },
+  {
+    pattern: /^Avstemt mot bilag (.+)$/,
+    replace: 'Reconciled against voucher $1',
+  },
+  {
+    pattern: /^(Trolig|Mulig): bilag ([^,]+), ([^,]+), (.+)$/,
+    replace: (_m, conf, no, date, desc) =>
+      `${conf === 'Trolig' ? 'Likely' : 'Possible'}: voucher ${no}, ${date}, ${desc}`,
+  },
+  {
+    pattern: /^Beløp, dato og retning kommer fra banken: (.+), (.+)\.$/,
+    replace: 'Amount, date, and direction come from the bank: $1, $2.',
+  },
+  {
+    pattern: /^Før som innbetaling på faktura (.+)$/,
+    replace: 'Post as incoming payment for invoice $1',
+  },
+  {
+    pattern: /^(Trolig|Mulig) leverandørfaktura: nr\. (.+) fra (.+), forfall (.+), utestående (.+)$/,
+    replace: (_m, conf, no, supplier, due, out) =>
+      `${conf === 'Trolig' ? 'Likely' : 'Possible'} supplier invoice: no. ${no} from ${supplier}, due ${due}, outstanding ${out}`,
+  },
+  {
+    pattern: /^Før som betaling av leverandørfaktura (.+)$/,
+    replace: 'Post as payment of supplier invoice $1',
+  },
+  {
+    pattern: /^KID-en hører til faktura (.*?) til (.+?)\.(.*)$/,
+    replace: (_m, no, buyer, rest) => {
+      const base = `The KID belongs to invoice ${no} for ${buyer}.`;
+      const tail = rest.trim();
+      if (!tail) return base;
+      if (tail === 'Den er ikke betalt.') return `${base} It is unpaid.`;
+      const partial = /^Den er delvis betalt, og det står (.+) igjen\.$/.exec(tail);
+      if (partial) return `${base} It is partially paid, with ${partial[1]} remaining.`;
+      if (tail.startsWith('Den er betalt fra før.')) {
+        return `${base} It is already paid. If this is that payment, confirm the voucher it was posted to.`;
+      }
+      if (tail.startsWith('Den er kreditert,')) {
+        return `${base} It has been credited, so the customer owes nothing on it.`;
+      }
+      if (tail.startsWith('Den er tapsført')) {
+        return `${base} It was written off as a bad debt. Reverse the write-off if the customer paid anyway.`;
+      }
+      return `${base} ${tail}`;
+    },
+  },
+  {
+    pattern: /^(\d+) uavstemte linjer har regelforslag klare til bekreftelse\.$/,
+    replace: '$1 unreconciled lines have rule suggestions ready for confirmation.',
+  },
+  {
+    pattern: /^Bokførte (\d+) banklinjer etter bankreglene\.$/,
+    replace: 'Posted $1 bank lines using bank rules.',
+  },
+  {
+    pattern: /^Rediger «(.+)»$/,
+    replace: 'Edit "$1"',
+  },
+  {
+    pattern: /^La til (\d+) standardregler(?: \((\d+) fantes fra før\))?\.$/,
+    replace: (_m, added, skipped) =>
+      skipped ? `Added ${added} default rules (${skipped} already existed).` : `Added ${added} default rules.`,
+  },
+  {
+    pattern: /^(Opprettet|Oppdaterte) bankregelen «(.+)»\.$/,
+    replace: (_m, verb, name) => `${verb === 'Opprettet' ? 'Created' : 'Updated'} bank rule "${name}".`,
+  },
+  {
+    pattern: /^Prioritet (\d+)$/,
+    replace: 'Priority $1',
+  },
+  {
+    pattern: /^Foreslår: (.+)$/,
+    replace: 'Suggests: $1',
+  },
+  {
+    pattern: /^Banklinjen ble koblet til (\d+) bilag\.$/,
+    replace: 'The bank line was linked to $1 vouchers.',
+  },
+  {
+    pattern: /^Bilag ([^:]+): (.+)$/,
+    replace: 'Voucher $1: $2',
+  },
+  {
+    pattern: /^(.+) \((\d+) stk\.\)$/,
+    replace: '$1 ($2 pcs)',
+  },
+  {
+    pattern:
+      /^Importert: (\d+) nye bevegelser(?:, (\d+) fantes fra før)?\.(?: (\d+) som banken ikke har bokført ennå, ble utelatt\.)?$/,
+    replace: (_m, added, known, unbooked) => {
+      let out = `Imported: ${added} new transactions`;
+      out += known ? `, ${known} already existed.` : '.';
+      if (unbooked) out += ` ${unbooked} not yet booked by the bank were skipped.`;
+      return out;
+    },
+  },
+  {
+    pattern: /^Utestående (.+?) · forfall (.+)$/,
+    replace: 'Outstanding $1 · due $2',
+  },
+  {
+    pattern: /^Utestående (.+?) · dato (.+)$/,
+    replace: 'Outstanding $1 · date $2',
+  },
+  {
+    pattern: /^Utestående (.+)$/,
+    replace: 'Outstanding $1',
+  },
+  {
+    pattern: /^Faktura (.+) – (.+)$/,
+    replace: 'Invoice $1 – $2',
+  },
+  {
+    pattern: /^Kreditnota (.+) – (.+)$/,
+    replace: 'Credit note $1 – $2',
+  },
+  {
+    pattern: /^Leverandørfaktura (.+) – (.+)$/,
+    replace: 'Supplier invoice $1 – $2',
+  },
+
+  // --- /betalinger/ dynamic patterns ---
+  {
+    pattern: /^(\d+) valgte leverandørfakturaer: (.+)$/,
+    replace: '$1 selected supplier invoices: $2',
+  },
+  {
+    pattern: /^(\d+) valgte banklinjer: (.+)$/,
+    replace: '$1 selected bank lines: $2',
+  },
+  {
+    pattern: /^Betalingsbunt (.+) opprettet med (\d+) betalinger \((.+)\)\.$/,
+    replace: 'Payment batch $1 created with $2 payments ($3).',
+  },
+  {
+    pattern: /^Betalingsbunt (.+) er godkjent\.$/,
+    replace: 'Payment batch $1 has been approved.',
+  },
+  {
+    pattern: /^pain\.001-fil for (.+) lastet ned\.$/,
+    replace: 'pain.001 file for $1 downloaded.',
+  },
+  {
+    pattern: /^Bankstatus \(pain\.002\) oppdatert for (.+)\.$/,
+    replace: 'Bank status (pain.002) updated for $1.',
+  },
+  {
+    pattern: /^Bankmelding \(([^)]*)\): (.+)$/,
+    replace: 'Bank message ($1): $2',
+  },
+  {
+    pattern: /^Vis (\d+) betalingslinjer$/,
+    replace: 'Show $1 payment lines',
+  },
+  {
+    pattern: /^Fra konto (.+) · Forfall (.+) · (\d+) linjer · Sum (.+)$/,
+    replace: 'From account $1 · Due $2 · $3 lines · Total $4',
+  },
+  {
+    pattern: /^Importerte (\d+) betalinger \((\d+) treff på åpne fakturaer\)\.$/,
+    replace: 'Imported $1 payments ($2 matches on open invoices).',
+  },
+  {
+    pattern: /^(\d+) linjer · (\d+) fakturatreff · (\d+) bokført · Sum (.+)$/,
+    replace: '$1 lines · $2 invoice matches · $3 posted · Total $4',
+  },
+  {
+    pattern: /^Bokfør alle treff \((\d+)\)$/,
+    replace: 'Post all matches ($1)',
+  },
+  {
+    pattern: /^Bokførte (\d+) fakturainnbetalinger \((.+)\)\.$/,
+    replace: 'Posted $1 invoice payments ($2).',
+  },
+  {
+    pattern: /^Oppdaterte kobling for (.+) til konto (.+) \((.+)\)\.$/,
+    replace: 'Updated mapping for $1 to account $2 ($3).',
+  },
+  {
+    pattern: /^Hovedbokskonto for (.+)$/,
+    replace: 'GL account for $1',
+  },
+  {
+    pattern: /^Valuta for (.+)$/,
+    replace: 'Currency for $1',
+  },
+  {
+    pattern: /^Bilag (.+) \((.+)\) er avstemt mot (\d+) banklinjer\.$/,
+    replace: 'Voucher $1 ($2) has been reconciled against $3 bank lines.',
+  },
+  {
+    pattern: /^Miljøvariabler: (.+)$/,
+    replace: 'Environment variables: $1',
+  },
+  {
+    pattern: /^Gyldighet (\d+) dager · (\d+) dager igjen$/,
+    replace: 'Valid for $1 days · $2 days left',
+  },
+  {
+    pattern: /^Gyldighet (\d+) dager$/,
+    replace: 'Valid for $1 days',
+  },
+  {
+    pattern: /^Samtykke opprettet\. Fortsett i nettbanken via (.+)\.$/,
+    replace: 'Consent created. Continue in online banking via $1.',
+  },
+  {
+    pattern: /^Bilag (.+)$/,
+    replace: 'Voucher $1',
+  },
+
+  // --- /budsjett/ dynamic patterns ---
+  {
+    pattern: /^(\d{4}) \(lagret\)$/,
+    replace: '$1 (saved)',
+  },
+  {
+    pattern: /^Budsjett (\d{4})$/,
+    replace: 'Budget $1',
+  },
+  {
+    pattern: /^Budsjettlinjer for (\d{4}) \((.+)\)$/,
+    replace: 'Budget lines for $1 ($2)',
+  },
+  {
+    pattern: /^Budsjettlinjer for (\d{4})$/,
+    replace: 'Budget lines for $1',
+  },
+  {
+    pattern: /^Årsbeløp for konto (.+)$/,
+    replace: 'Annual amount for account $1',
+  },
+  {
+    pattern: /^Fjern konto (.+)$/,
+    replace: 'Remove account $1',
+  },
+  {
+    pattern: /^Ugyldig saldo på konto (.+)\. Bruk tall, for eksempel 250 000\.$/,
+    replace: 'Invalid balance on account $1. Use numbers, e.g. 250,000.',
+  },
+  {
+    pattern: /^Ugyldig årsbeløp på konto (.+)\. Bruk tall, for eksempel 120 000\.$/,
+    replace: 'Invalid annual amount on account $1. Use numbers, e.g. 120,000.',
+  },
+  {
+    pattern: /^Ugyldig beløp i (.+) på konto (.+)\.$/,
+    replace: (_m, mon, acc) => {
+      const enMon = NB_MONTH_LOWER_TO_EN[mon.toLowerCase()] ?? (mon === 'måneden' ? 'the month' : mon);
+      return `Invalid amount in ${enMon} on account ${acc}.`;
+    },
+  },
+  {
+    pattern: /^Avvik hittil: (.+)$/,
+    replace: 'YTD variance: $1',
+  },
+  {
+    pattern: /^Budsjett hittil: (.+) · Årsbudsjett: (.+)$/,
+    replace: 'YTD budget: $1 · Annual budget: $2',
+  },
+  {
+    pattern: /^(.+) \((Resultat|Balanse|Likviditet)(.*?)\) – tall hittil i år gjelder januar til og med (\S+) (\d{4})\.$/,
+    replace: (_m, scen, kind, rest, mon, yr) => {
+      const enScen = scen === 'Hovedbudsjett' ? 'Main budget' : scen;
+      const enKind = NB_BUDGET_KIND_TO_EN[kind] ?? kind;
+      const enMon = NB_MONTH_LOWER_TO_EN[mon.toLowerCase()] ?? mon;
+      return `${enScen} (${enKind}${rest}) – year-to-date figures cover January through ${enMon} ${yr}.`;
+    },
+  },
+  {
+    pattern: /^Standardkontoen (.+) ligger allerede i budsjettet\.$/,
+    replace: 'Default account $1 is already in the budget.',
+  },
+  {
+    pattern: /^Budsjettet for (\d{4}) \((.+)\) er fylt ut fra (\d{4}) \((.+)\)\.$/,
+    replace: (_m, yr, scen, prior, pct) =>
+      `Budget for ${yr} (${scen === 'Hovedbudsjett' ? 'Main budget' : scen}) has been populated from ${prior} (${pct}).`,
+  },
+  {
+    pattern: /^Budsjettet for (\d{4}) \((.+)\) er lagret\.$/,
+    replace: (_m, yr, scen) =>
+      `Budget for ${yr} (${scen === 'Hovedbudsjett' ? 'Main budget' : scen}) has been saved.`,
+  },
+  {
+    pattern: /^Budsjettet «(.+)» for (\d{4}) er slettet\.$/,
+    replace: (_m, scen, yr) =>
+      `Budget "${scen === 'Hovedbudsjett' ? 'Main budget' : scen}" for ${yr} has been deleted.`,
+  },
+
+  // --- /firmakort/ dynamic patterns ---
+  {
+    pattern: /^(\d+) av (\d+) kort aktive$/,
+    replace: '$1 of $2 cards active',
+  },
+  {
+    pattern: /^Transaksjonen er bokført som bilag (.+) i journal (.+)\.$/,
+    replace: 'The transaction was posted as voucher $1 in journal $2.',
+  },
+  {
+    pattern: /^Bilaget er reversert \((.+)\) og transaksjonen er tilbake i uavstemt\.$/,
+    replace: 'Voucher reversed ($1) and transaction returned to unreconciled.',
+  },
+  {
+    pattern: /^Firmakort «(.+)» er registrert\.$/,
+    replace: 'Corporate card "$1" has been registered.',
+  },
+  {
+    pattern: /^Valgt fil: (.+)$/,
+    replace: 'Selected file: $1',
+  },
+  {
+    pattern: /^Importerte (\d+) nye transaksjoner \((\d+) duplikater hoppet over, gjenkjent som (.+)\)\.$/,
+    replace: 'Imported $1 new transactions ($2 duplicates skipped, detected as $3).',
+  },
+  {
+    pattern:
+      /^Kortoppgjør bokført som bilag (.+) \(Debet (.+) \/ Kredit (.+)\)\. Gjenstående kortgjeld: (.+)\.$/,
+    replace: 'Card settlement posted as voucher $1 (Debit $2 / Credit $3). Remaining card liability: $4.',
+  },
+
+  // --- /laan/ dynamic patterns ---
+  {
+    pattern: /^Nedbetalingsplan \((.+), (\d+) terminer\)$/,
+    replace: (_m, rep, count) =>
+      `Amortisation schedule (${NB_REPAYMENT_TO_EN[rep] ?? rep}, ${count} instalments)`,
+  },
+  {
+    pattern: /^Sum avdrag: (.+)$/,
+    replace: 'Total principal: $1',
+  },
+  {
+    pattern: /^Sum renter: (.+)$/,
+    replace: 'Total interest: $1',
+  },
+  {
+    pattern: /^Sum gebyr: (.+)$/,
+    replace: 'Total fees: $1',
+  },
+  {
+    pattern: /^Totalt å betale: (.+)$/,
+    replace: 'Total payable: $1',
+  },
+  {
+    pattern: /^Konto (\d+)$/,
+    replace: 'Account $1',
+  },
+  {
+    pattern: /^(.+) \/ (\d+) mnd$/,
+    replace: '$1 / $2 mos',
+  },
+  {
+    pattern: /^Lånet «(.+)» ble slettet\.$/,
+    replace: 'Loan "$1" was deleted.',
+  },
+  {
+    pattern: /^Bokfør låneutbetaling \((.+) mot konto (.+)\)$/,
+    replace: 'Post loan drawdown ($1 against account $2)',
+  },
+  {
+    pattern: /^Låneutbetaling bokført som bilag (.+) i journalen LAAN\.$/,
+    replace: 'Loan drawdown posted as voucher $1 in journal LAAN.',
+  },
+  {
+    pattern: /^Bokfør termin nr\. (\d+) \(forhåndsutfylt fra nedbetalingsplanen\)$/,
+    replace: 'Post instalment no. $1 (pre-filled from amortisation schedule)',
+  },
+  {
+    pattern: /^Avdrag \(konto (.+)\)$/,
+    replace: 'Principal (account $1)',
+  },
+  {
+    pattern: /^Terminbetaling bokført som bilag (.+) i journalen LAAN\.$/,
+    replace: 'Instalment payment posted as voucher $1 in journal LAAN.',
+  },
+  {
+    pattern: /^Reverser utbytteavsetning \((Ordinært utbytte|Tilleggsutbytte|Ekstraordinært utbytte) (\d{4})\)$/,
+    replace: (_m, kind, yr) =>
+      `Reverse dividend provision (${NB_DIVIDEND_KIND_TO_EN[kind] ?? kind} ${yr})`,
+  },
+  {
+    pattern: /^Reverser utbytteutbetaling \((.+)\)$/,
+    replace: 'Reverse dividend payout ($1)',
+  },
+  {
+    pattern: /^Reverser (.+) \((.+)\)$/,
+    replace: 'Reverse $1 ($2)',
+  },
+  {
+    pattern: /^Hendelsen ble reversert med bilag (.+)\.$/,
+    replace: 'The event was reversed with voucher $1.',
+  },
+  {
+    pattern: /^Vedtatt (.+)$/,
+    replace: 'Resolved $1',
+  },
+  {
+    pattern: /^Avsetning: (.+)$/,
+    replace: 'Provision: $1',
+  },
+  {
+    pattern: /^Utbytteavsetningen ble reversert med bilag (.+)\.$/,
+    replace: 'The dividend provision was reversed with voucher $1.',
+  },
+  {
+    pattern: /^Bokfør avsetning til utbytte \((.+): Debet 8920 \/ Kredit 2800\)$/,
+    replace: 'Post dividend provision ($1: Debit 8920 / Credit 2800)',
+  },
+  {
+    pattern: /^Utbytteavsetning bokført som bilag (.+) i journalen LAAN\.$/,
+    replace: 'Dividend provision posted as voucher $1 in journal LAAN.',
+  },
+  {
+    pattern: /^Bokfør utbetaling av utbytte \(gjenstående (.+)\)$/,
+    replace: 'Post dividend payout (remaining $1)',
+  },
+  {
+    pattern: /^Utbytteutbetaling bokført som bilag (.+) i journalen LAAN\.$/,
+    replace: 'Dividend payout posted as voucher $1 in journal LAAN.',
+  },
+  {
+    pattern: /^Utbytteutbetalingen ble reversert med bilag (.+)\.$/,
+    replace: 'The dividend payout was reversed with voucher $1.',
+  },
+  {
+    pattern: /^(Ordinært utbytte|Tilleggsutbytte|Ekstraordinært utbytte) (\d{4})$/,
+    replace: (_m, kind, yr) => `${NB_DIVIDEND_KIND_TO_EN[kind] ?? kind} ${yr}`,
+  },
+  {
+    pattern: /^(.+) \(opprettes automatisk\)$/,
+    replace: '$1 (created automatically)',
+  },
+
+  // --- /likviditet/ dynamic patterns ---
+  {
+    pattern: /^Per (.+) \(netto (.+)\)$/,
+    replace: 'As of $1 (net $2)',
+  },
+  {
+    pattern: /^Per (\d{2}\.\d{2}\.\d{4}|\d{4}-\d{2}-\d{2})$/,
+    replace: 'As of $1',
+  },
+  {
+    pattern: /^Forventet (\d{2}\.\d{2}\.\d{4}|\d{4}-\d{2}-\d{2})$/,
+    replace: 'Expected $1',
+  },
+  {
+    pattern: /^Ut: (.+) · (\d+) bevegelse(r?)$/,
+    replace: (_m, out, count) =>
+      `Out: ${out} · ${count} ${count === '1' ? 'movement' : 'movements'}`,
+  },
+  {
+    pattern: /^Forfalte poster \((\d+)\)$/,
+    replace: 'Overdue items ($1)',
+  },
+  {
+    pattern: /^Inn til gode: (.+) · Ut å betale: (.+)$/,
+    replace: 'Overdue receivables: $1 · Overdue payables: $2',
+  },
+  {
+    pattern: /^Inn til gode: (.+)$/,
+    replace: 'Overdue receivables: $1',
+  },
+  {
+    pattern: /^Ut å betale: (.+)$/,
+    replace: 'Overdue payables: $1',
+  },
+  {
+    pattern: /^(\d+) forventede bevegelse(r?) mellom (.+) og (.+)\.$/,
+    replace: (_m, count, _r, d1, d2) =>
+      `${count} expected ${count === '1' ? 'movement' : 'movements'} between ${d1} and ${d2}.`,
+  },
+  {
+    pattern: /^Viser (\d+) av (\d+) bevegelser for valgt kategori\.$/,
+    replace: 'Showing $1 of $2 movements for the selected category.',
+  },
+  {
+    pattern: /^Periode: (.+) til (.+) \((\d+) dager\)\.$/,
+    replace: 'Period: $1 to $2 ($3 days).',
+  },
+  {
+    pattern: /^Utgående saldo fra (.+) til (.+), med utgangspunkt i (.+)\.$/,
+    replace: 'Closing balance from $1 to $2, starting from $3.',
+  },
+  {
+    pattern: /^Laveste saldo: (.+) \((.+)\)$/,
+    replace: 'Lowest balance: $1 ($2)',
+  },
+  {
+    pattern: /^Forventet sluttsaldo: (.+)$/,
+    replace: 'Projected closing balance: $1',
+  },
+  {
+    pattern: /^Forventet sluttsaldo (.+): (.+)\.$/,
+    replace: 'Projected closing balance $1: $2.',
+  },
+
+  // --- /oppgjor/ dynamic patterns ---
+  {
+    pattern: /^Kode (\d+) \((.+)\)$/,
+    replace: 'Code $1 ($2)',
+  },
+  {
+    pattern: /^Kode (\d+)$/,
+    replace: 'Code $1',
+  },
+  {
+    pattern: /^Forhåndsvisning: (.+)$/,
+    replace: 'Preview: $1',
+  },
+  {
+    pattern: /^Oppgjørsdato (.+) \| Referanse (.+) \| (\d+) transaksjonsrader \((.+)\)$/,
+    replace: 'Settlement date $1 | Reference $2 | $3 transaction rows ($4)',
+  },
+  {
+    pattern:
+      /^Avvik mellom beregnet netto utbetaling og rapportert beløp i filen: (.+)\. Kontroller filen før bokføring\.$/,
+    replace:
+      'Discrepancy between calculated net payout and reported amount in the file: $1. Review the file before posting.',
+  },
+  {
+    pattern: /^Konto (\d+) opprettes automatisk i kontoplanen ved bokføring\.$/,
+    replace: 'Account $1 will be created automatically in the chart of accounts on posting.',
+  },
+  {
+    pattern: /^Vis leste transaksjonslinjer fra CSV \((\d+) rader\)$/,
+    replace: 'Show parsed CSV transaction rows ($1 rows)',
+  },
+  {
+    pattern: /^(Betalingsoppgjøret|Dagsoppgjøret) er bokført som bilag (.+)$/,
+    replace: (_m, kind, no) =>
+      `${kind === 'Betalingsoppgjøret' ? 'The payment settlement' : 'The daily settlement'} has been posted as voucher ${no}`,
+  },
+  {
+    pattern: /^Dato (.+) \| Journal (.+) \| Sum (.+) \((\d+) linjer\)$/,
+    replace: 'Date $1 | Journal $2 | Total $3 ($4 lines)',
+  },
+  {
+    pattern: /^Standard \((\d+)\)$/,
+    replace: 'Default ($1)',
+  },
+  {
+    pattern: /^Manko (.+) føres til debet på konto 7790 \(mva-kode 0\)\.$/,
+    replace: 'Shortage of $1 is posted to debit on account 7790 (VAT code 0).',
+  },
+  {
+    pattern: /^Overskudd (.+) føres til kredit på konto 3900 \(mva-kode 0\)\.$/,
+    replace: 'Overage of $1 is posted to credit on account 3900 (VAT code 0).',
+  },
+  {
+    pattern: /^Oppgjørsdato (.+) \| Z-nr (.+) \| Journal BILAG$/,
+    replace: 'Settlement date $1 | Z-no. $2 | Journal BILAG',
+  },
+  {
+    pattern: /^Oppgjørsdato (.+) \| Journal BILAG$/,
+    replace: 'Settlement date $1 | Journal BILAG',
+  },
+  {
+    pattern: /^Kassamanko \((\d+)\)$/,
+    replace: 'Cash shortage ($1)',
+  },
+  {
+    pattern: /^Kassaoverskudd \((\d+)\)$/,
+    replace: 'Cash overage ($1)',
+  },
+
+  // --- /verdipapirer/ dynamic patterns ---
+  {
+    pattern: /^3 %-regel: (.+)$/,
+    replace: '3% rule: $1',
+  },
+  {
+    pattern: /^Forskjell: (.+)$/,
+    replace: 'Difference: $1',
+  },
+  {
+    pattern: /^Rediger (.+)$/,
+    replace: 'Edit $1',
+  },
+  {
+    pattern: /^Org\.nr\. (.+)$/,
+    replace: 'Org. no. $1',
+  },
+];
+
+const bundle: TranslationBundle = {
+  exact: EXACT,
+  patterns: PATTERNS,
+};
+
+export default bundle;

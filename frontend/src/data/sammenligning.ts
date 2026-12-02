@@ -18,10 +18,11 @@
 
 /**
  * ISO-dato for når konkurrentenes priser sist ble kontrollert mot programmenes
- * egne prissider. Myntos-kolonnen og gap-listene ble oppdatert 2026-11-28 etter
- * at innbetaling mot faktura, aksjonærregisteroppgave (RF-1086), årsregnskap
- * (RR-0002) og ENK-skattemelding ble bygget; konkurrentenes priser er uendret
- * fra datoen under.
+ * egne prissider. Myntos-kolonnen og gap-listene ble oppdatert 2026-11-30 etter
+ * at lønn med a-melding, timelister, prosjekter, reiseregninger, HR, lager,
+ * attestering, innbetaling mot faktura, aksjonærregisteroppgave (RF-1086),
+ * årsregnskap (RR-0002) og ENK-skattemelding ble bygget; konkurrentenes priser
+ * er uendret fra datoen under.
  */
 export const SJEKKET = '2026-10-22';
 
@@ -67,7 +68,7 @@ export interface Sammenligning {
 
 /** Det som skiller Myntos fra alle programmene her, samlet på ett sted. */
 export const myntosFelles: string[] = [
-  'Regnskapet er gratis for alltid, også skattemelding (AS og ENK), aksjonærregisteroppgave, årsregnskap og alt som kommer senere',
+  'Regnskapet er gratis for alltid, også lønn med a-melding, timer, prosjekter, reiseregning, skattemelding (AS og ENK), aksjonærregisteroppgave, årsregnskap og alt som kommer senere',
   'Offentlig kildekode: du kan lese hvordan tallene blir til, og drifte Myntos selv',
   'KI-en som leser bilagene, er med uten tillegg, kjører i EØS, lagrer ingenting og kan slås av for hele selskapet',
   'Hele API-et uten tillegg i prisen, også for ChatGPT, Claude eller en modell du kjører selv',
@@ -105,33 +106,34 @@ export const sammenligninger: Sammenligning[] = [
         dem: '1 590 kr/år, med årsregnskap og aksjonærregisteroppgave',
       },
       { hva: 'Skattemelding for enkeltpersonforetak', myntos: '0 kr', dem: '1 290 kr/år' },
-      { hva: 'Bank', myntos: 'Kontoutskrift som fil (camt.053), 0 kr', dem: 'Bankkobling, 69 kr/mnd' },
+      { hva: 'Bank', myntos: 'Kontoutskrift (camt.053) og betalingsfil (pain.001), 0 kr', dem: 'Bankkobling, 69 kr/mnd' },
       { hva: 'KID på fakturaen', myntos: '0 kr', dem: '69 kr/mnd' },
-      { hva: 'EHF (sende og motta)', myntos: 'Over Peppol, 0 kr', dem: 'Inkludert' },
-      { hva: 'Lønn', myntos: 'Ikke i Myntos ennå', dem: '69 kr per bruker/mnd' },
+      { hva: 'EHF (sende og motta)', myntos: 'Inkludert, 0 kr', dem: 'Inkludert' },
+      { hva: 'Lønn og a-melding', myntos: 'Inkludert, 0 kr (uansett antall ansatte)', dem: '69 kr per bruker/mnd' },
       { hva: 'API og egne integrasjoner', myntos: '0 kr, også for KI-assistenter', dem: '99 kr/mnd' },
     ],
     regnestykke: {
-      dem: 'Et aksjeselskap uten ansatte som leverer skattemeldingen fra Fiken, betaler 4 218 kr i året (219 kr × 12 + 1 590 kr), og 5 046 kr med bankkobling. Alle Fikens priser er uten mva.',
+      dem: 'Et aksjeselskap uten ansatte som leverer skattemeldingen fra Fiken, betaler 4 218 kr i året (219 kr × 12 + 1 590 kr), og 5 046 kr med bankkobling. Med en ansatt på lønn kommer 828 kr i året i tillegg. Alle Fikens priser er uten mva.',
       myntos:
-        'I Myntos koster det samme 0 kr, inkludert skattemelding for AS og ENK, aksjonærregisteroppgaven (RF-1086) og årsregnskapet (RR-0002) til Regnskapsregisteret.',
+        'I Myntos koster det samme 0 kr, inkludert lønn med a-melding, timelister, prosjekter, reiseregninger, HR, skattemelding for AS og ENK, aksjonærregisteroppgaven (RF-1086) og årsregnskapet (RR-0002) til Regnskapsregisteret.',
     },
     demForan: [
-      'Lønn og a-melding',
-      'Bankkobling som henter transaksjonene selv',
-      'Prosjektregnskap, timeføring og reiseregning',
+      'Direkte bankkobling som henter transaksjoner og betaler regninger uten filopplasting',
+      'Egen mobilapp for bilag og timeføring (Myntos er en nettapp som virker i mobilnettleseren)',
+      'Lengre fartstid i markedet og større utvalg ferdige tredjepartsintegrasjoner',
     ],
-    myntosAnnerledes: [],
+    myntosAnnerledes: [
+      'Lønn med a-melding, timelister, prosjekter, reiseregninger, HR og KID på faktura er inkludert til 0 kr, uten månedspris per ansatt eller tilleggspakker',
+    ],
     velgMyntos: [
-      'du driver et aksjeselskap eller enkeltpersonforetak uten ansatte, eller kjører lønnen i et annet program',
+      'du driver aksjeselskap eller enkeltpersonforetak og vil ha regnskap, lønn med a-melding, timer, prosjekter og reiseregning til 0 kr',
       'du vil levere skattemelding (AS eller ENK), aksjonærregisteroppgave og årsregnskap uten å betale for det',
       'du vil kunne lese koden som fører regnskapet ditt, eller drifte det selv',
-      'du vil bruke din egen KI-assistent i regnskapet uten et tillegg i prisen',
+      'du vil bruke hele API-et eller din egen KI-assistent i regnskapet uten et tillegg i prisen',
     ],
     velgDem: [
-      'du har ansatte eller tar ut lønn',
-      'du vil at banken skal være koblet til programmet',
-      'du trenger prosjektregnskap, timeføring eller reiseregning',
+      'du vil ha direkte bankkobling som henter transaksjonene automatisk uten kontoutskrift som fil',
+      'du foretrekker en egen mobilapp og et etablert økosystem av tredjepartsintegrasjoner',
     ],
     flytteguide: '/kom-i-gang/fiken/',
     kilder: [{ tekst: 'Fiken: priser', href: 'https://fiken.no/priser' }],
@@ -168,14 +170,14 @@ export const sammenligninger: Sammenligning[] = [
       },
       {
         hva: 'Bank',
-        myntos: 'Kontoutskrift som fil (camt.053), 0 kr',
+        myntos: 'Kontoutskrift (camt.053) og betalingsfil (pain.001), 0 kr',
         dem: 'Bankintegrasjon 49 kr/mnd, og 4 kr per betaling fra programmet',
       },
       { hva: 'Innbetaling med KID', myntos: 'KID på fakturaen, 0 kr', dem: '4 kr per innbetaling' },
-      { hva: 'EHF (sende og motta)', myntos: 'Over Peppol, 0 kr', dem: '4 kr per EHF, sendt eller mottatt' },
+      { hva: 'EHF (sende og motta)', myntos: 'Inkludert, 0 kr', dem: '4 kr per EHF, sendt eller mottatt' },
       {
-        hva: 'Lønn',
-        myntos: 'Ikke i Myntos ennå',
+        hva: 'Lønn og a-melding',
+        myntos: 'Inkludert, 0 kr (uansett antall ansatte)',
         dem: 'En bruker med i Pro og Komplett, ellers 65 kr per bruker/mnd',
       },
       {
@@ -185,26 +187,29 @@ export const sammenligninger: Sammenligning[] = [
       },
     ],
     regnestykke: {
-      dem: 'Et aksjeselskap uten ansatte på Basis, med årsoppgjøret, betaler 3 378 kr i året (199 kr × 12 + 990 kr), og 3 966 kr med bankintegrasjon, før transaksjonspriser og bilag utover 500. Alle Tripletex sine priser er uten mva.',
+      dem: 'Et aksjeselskap uten ansatte på Basis, med årsoppgjøret, betaler 3 378 kr i året (199 kr × 12 + 990 kr), og 3 966 kr med bankintegrasjon, før transaksjonspriser, lønn (65 kr per bruker/mnd) og bilag utover 500. Alle Tripletex sine priser er uten mva.',
       myntos:
-        'I Myntos koster det samme 0 kr, inkludert skattemelding for AS og ENK, aksjonærregisteroppgaven (RF-1086) og årsregnskapet (RR-0002) til Regnskapsregisteret.',
+        'I Myntos koster det samme 0 kr, inkludert lønn med a-melding, timer, prosjekter, reiseregninger, lager, attestering, skattemelding for AS og ENK, aksjonærregisteroppgaven (RF-1086) og årsregnskapet (RR-0002) til Regnskapsregisteret.',
     },
     demForan: [
-      'Lønn, a-melding og reiseregning',
-      'Bankintegrasjon, med betaling av regninger fra programmet',
-      'Prosjekt, timeregistrering, lager og attestering',
+      'Direkte bankintegrasjon, med automatisk betaling av regninger rett fra programmet uten betalingsfil',
+      'Egen mobilapp for timeføring, utlegg og godkjenning',
+      'Spesialiserte bransjeløsninger (f.eks. elektro og VVS) og et stort økosystem av ferdige partnerintegrasjoner',
     ],
-    myntosAnnerledes: ['Ingen grense for antall bilag, og ingen pris per transaksjon'],
+    myntosAnnerledes: [
+      'Ingen grense for antall bilag, ingen pris per transaksjon og ingen tillegg per ansatt på lønn',
+      'Lønn med a-melding, timelister, prosjekter, reiseregninger, lager og attestering er med i samme 0 kr-løsning',
+    ],
     velgMyntos: [
-      'du driver et aksjeselskap eller enkeltpersonforetak uten ansatte, eller kjører lønnen i et annet program',
+      'du vil ha regnskap, lønn med a-melding, timer, prosjekter, reiseregning, lager og attestering samlet til 0 kr',
       'du vil levere skattemelding (AS eller ENK), aksjonærregisteroppgave og årsregnskap uten å betale for årsoppgjøret',
-      'du vil slippe å følge med på bilagsgrenser og transaksjonspriser',
+      'du vil slippe å følge med på bilagsgrenser, pakkenivåer og transaksjonspriser',
       'du vil kunne lese koden som fører regnskapet ditt, eller drifte det selv',
     ],
     velgDem: [
-      'du har ansatte eller tar ut lønn',
-      'du fører prosjekter, timer eller lager',
-      'du vil betale regningene rett fra regnskapsprogrammet',
+      'du vil betale regningene direkte fra regnskapsprogrammet via automatisk bankintegrasjon uten betalingsfil',
+      'du trenger bransjespesifikke moduler for eksempelvis elektro eller VVS',
+      'du er avhengig av ferdige partnerintegrasjoner eller en egen mobilapp fra Tripletex',
     ],
     flytteguide: '/kom-i-gang/tripletex/',
     kilder: [

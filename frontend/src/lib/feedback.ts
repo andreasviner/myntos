@@ -99,3 +99,34 @@ export function pageFromReferrer(referrer: string, origin: string): string | nul
   if (url.origin !== origin || url.pathname.startsWith('/tilbakemelding')) return null;
   return url.pathname;
 }
+
+/**
+ * Whether the floating bottom-right feedback button should be shown on a page.
+ *
+ * Suppressed on `/tilbakemelding/` (the full feedback form is already the whole
+ * page) and on `/drift/` (the operator console). Shown everywhere else so both
+ * signed-in users and visitors can give feedback in one click without leaving
+ * what they are doing.
+ */
+export function shouldShowFeedbackFab(pathname: string): boolean {
+  const clean = pathname.trim();
+  if (clean.startsWith('/tilbakemelding')) return false;
+  if (clean.startsWith('/drift')) return false;
+  return true;
+}
+
+/**
+ * Clean page label captured from the current browser path for the feedback modal.
+ *
+ * Keeps only the pathname (never query parameters or fragments, which may carry
+ * ids or tokens) and returns null for `/tilbakemelding/` or `/drift/`. When a
+ * separate portal host prefix is passed (for example `ansatt.myntos.no`), it is
+ * prepended so the operator can tell which site the feedback came from.
+ */
+export function currentFeedbackPage(pathname: string, hostPrefix?: string): string | null {
+  const pathOnly = (pathname.split(/[?#]/)[0] ?? '').trim();
+  if (pathOnly === '') return hostPrefix ? `${hostPrefix}/` : null;
+  const normalised = pathOnly.startsWith('/') ? pathOnly : `/${pathOnly}`;
+  if (!hostPrefix && !shouldShowFeedbackFab(normalised)) return null;
+  return hostPrefix ? `${hostPrefix.replace(/\/+$/, '')}${normalised}` : normalised;
+}

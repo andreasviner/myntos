@@ -42,18 +42,77 @@ export const ALL_HELP_ARTICLES: readonly HelpArticleMeta[] = Object.entries(rawA
   })
   .sort((a, b) => a.area.localeCompare(b.area) || a.title.localeCompare(b.title, 'en'));
 
+/** Primary help area for routes whose articles span multiple areas (so niche areas like agriculture rank after core workflows). */
+const PRIMARY_AREA_FOR_ROUTE: Readonly<Record<string, string>> = {
+  '/kontantstrom/': 'payments',
+  '/faktura/': 'invoices',
+  '/tilbud/': 'invoices',
+  '/timer/': 'invoices',
+  '/produkter/': 'invoices',
+  '/leverandorfaktura/': 'invoices',
+  '/innkommende/': 'payments',
+  '/bilag/': 'vouchers',
+  '/manuelt-bilag/': 'vouchers',
+  '/bank/': 'bank',
+  '/mva/': 'vat',
+  '/mva-justeringer/': 'vat',
+  '/lonn/': 'payroll',
+  '/amelding/': 'payroll',
+  '/reise/': 'travel',
+  '/aksjonaer/': 'shareholders',
+  '/aarsregnskap/': 'annual-accounts',
+  '/skattemelding/': 'tax-return',
+  '/arsavslutning/': 'opening-balance-and-year-end',
+  '/inngaende-balanse/': 'opening-balance-and-year-end',
+  '/periodisering/': 'opening-balance-and-year-end',
+  '/anlegg/': 'opening-balance-and-year-end',
+  '/avstemming/': 'opening-balance-and-year-end',
+  '/perioder/': 'opening-balance-and-year-end',
+  '/regnskap/': 'reports',
+  '/budsjett/': 'reports',
+  '/likviditet/': 'reports',
+  '/analyse/': 'analysis',
+  '/ki/': 'ai',
+  '/godkjenning/': 'ai',
+  '/kontoplan/': 'chart-of-accounts',
+  '/avdelinger/': 'departments',
+  '/parter/': 'customers-and-suppliers',
+  '/saft/': 'saf-t',
+  '/tidligere-program/': 'getting-started',
+  '/organisasjon/': 'company-and-access',
+  '/konto/': 'your-account',
+  '/frister/': 'overview',
+  '/meldinger/': 'overview',
+  '/oppgjor/': 'payments',
+  '/buskap/': 'farming',
+  '/private-uttak/': 'farming',
+};
+
+function sortForRoute(articles: readonly HelpArticleMeta[], normRoute: string): HelpArticleMeta[] {
+  const primaryArea = PRIMARY_AREA_FOR_ROUTE[normRoute];
+  if (primaryArea === undefined) return [...articles];
+  return [...articles].sort((a, b) => {
+    const rank = (art: HelpArticleMeta): number => {
+      if (art.area === primaryArea) return 0;
+      if (art.area === 'farming') return 2;
+      return 1;
+    };
+    return rank(a) - rank(b) || a.area.localeCompare(b.area) || a.title.localeCompare(b.title, 'en');
+  });
+}
+
 /** Every help article whose `pages:` frontmatter names `routePath`. */
 export function helpArticlesForRoute(routePath: string): HelpArticleMeta[] {
   const norm = normalizeRoutePath(routePath);
   const direct = ALL_HELP_ARTICLES.filter((article) => article.pages.includes(norm));
-  if (direct.length > 0) return direct;
+  if (direct.length > 0) return sortForRoute(direct, norm);
   // Sub-pages (e.g. /kom-i-gang/fiken/) fall back to their parent section if any.
   const segments = norm.split('/').filter(Boolean);
   while (segments.length > 0) {
     segments.pop();
     const candidate = segments.length === 0 ? '/' : `/${segments.join('/')}/`;
     const parentMatches = ALL_HELP_ARTICLES.filter((article) => article.pages.includes(candidate));
-    if (parentMatches.length > 0) return parentMatches;
+    if (parentMatches.length > 0) return sortForRoute(parentMatches, candidate);
   }
   return [];
 }

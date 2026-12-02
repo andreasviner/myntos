@@ -15,6 +15,10 @@ import type {
   SettlementRowKind,
   ZReportPaymentMethod,
 } from './api';
+import type {
+  ExtendedPaymentProvider,
+  ExtendedProviderChoice,
+} from './api_valuta_oppgjor';
 
 export interface TaxCodeOption {
   code: string;
@@ -73,6 +77,25 @@ export const PROVIDER_LABELS: Record<PaymentProvider, string> = {
   vipps: 'Vipps MobilePay',
   stripe: 'Stripe',
   klarna: 'Klarna',
+};
+
+export const ALL_PROVIDER_CHOICE_LABELS: Record<ExtendedProviderChoice, string> = {
+  auto: 'Automatisk gjenkjenning (Vipps / Stripe / Klarna / Zettle / SumUp / Shopify)',
+  vipps: 'Vipps MobilePay',
+  stripe: 'Stripe',
+  klarna: 'Klarna',
+  zettle: 'Zettle (PayPal)',
+  sumup: 'SumUp',
+  shopify: 'Shopify Payments',
+};
+
+export const ALL_PROVIDER_LABELS: Record<ExtendedPaymentProvider, string> = {
+  vipps: 'Vipps MobilePay',
+  stripe: 'Stripe',
+  klarna: 'Klarna',
+  zettle: 'Zettle (PayPal)',
+  sumup: 'SumUp',
+  shopify: 'Shopify Payments',
 };
 
 export const ROW_KIND_LABELS: Record<SettlementRowKind, string> = {

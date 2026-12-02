@@ -115,16 +115,29 @@ export function formatPeriodLabel(year: number, month: number): string {
 }
 
 export const VARIABLE_LINE_KIND_OPTIONS: ReadonlyArray<{
-  code: 'timelonn' | 'overtid' | 'bonus' | 'provisjon' | 'tillegg' | 'trekk';
+  code:
+    | 'timelonn'
+    | 'overtid'
+    | 'bonus'
+    | 'provisjon'
+    | 'tillegg'
+    | 'trekk'
+    | 'styrehonorar'
+    | 'frilanser'
+    | 'kaar';
   label: string;
   usesHoursRate: boolean;
+  defaultFeriepenger: boolean;
 }> = [
-  { code: 'timelonn', label: 'Timelønn', usesHoursRate: true },
-  { code: 'overtid', label: 'Overtid', usesHoursRate: true },
-  { code: 'bonus', label: 'Bonus / gratiale', usesHoursRate: false },
-  { code: 'provisjon', label: 'Provisjon', usesHoursRate: false },
-  { code: 'tillegg', label: 'Tillegg (f.eks. ulempetillegg)', usesHoursRate: false },
-  { code: 'trekk', label: 'Trekk i lønn', usesHoursRate: false },
+  { code: 'timelonn', label: 'Timelønn', usesHoursRate: true, defaultFeriepenger: true },
+  { code: 'overtid', label: 'Overtid', usesHoursRate: true, defaultFeriepenger: true },
+  { code: 'bonus', label: 'Bonus / gratiale', usesHoursRate: false, defaultFeriepenger: true },
+  { code: 'provisjon', label: 'Provisjon', usesHoursRate: false, defaultFeriepenger: true },
+  { code: 'tillegg', label: 'Tillegg (f.eks. ulempetillegg)', usesHoursRate: false, defaultFeriepenger: true },
+  { code: 'styrehonorar', label: 'Styrehonorar (konto 5330, uten feriepenger)', usesHoursRate: false, defaultFeriepenger: false },
+  { code: 'frilanser', label: 'Frilanser / oppdragstaker (konto 5300, uten feriepenger)', usesHoursRate: false, defaultFeriepenger: false },
+  { code: 'kaar', label: 'Kår / føderåd (uten AGA og feriepenger)', usesHoursRate: false, defaultFeriepenger: false },
+  { code: 'trekk', label: 'Trekk i lønn', usesHoursRate: false, defaultFeriepenger: true },
 ];
 
 export function variableLineKindLabel(kind: string): string {

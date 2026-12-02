@@ -53,6 +53,7 @@ import html
 from datetime import datetime
 
 from myntos.core.brand import INK, LOGO_CID, LOGO_WIDTH, logo_png
+from myntos.core.i18n import Language
 from myntos.core.mail import InlineImage, Mail
 from myntos.domain.identity.models import OrganizationRole
 
@@ -69,6 +70,33 @@ ROLE_WORDS: dict[OrganizationRole, tuple[str, str]] = {
     OrganizationRole.REVISOR: (
         "revisor",
         "kan gjennomgå regnskapet, eksportere SAF-T og lese hendelsesloggen, men ikke endre noe",
+    ),
+    OrganizationRole.EMPLOYEE: (
+        "ansatt",
+        "kan føre egne timer i timelister og bruke ansattportalen (egne lønnsslipper, vakter, "
+        "ferie og utlegg) — uten innsyn i regnskapet eller andre ansatte",
+    ),
+}
+
+ROLE_WORDS_EN: dict[OrganizationRole, tuple[str, str]] = {
+    OrganizationRole.OWNER: (
+        "owner",
+        "can do everything: bookkeeping, companies, members, and subscription",
+    ),
+    OrganizationRole.ADMIN: (
+        "administrator",
+        "can keep the books and manage company settings and members",
+    ),
+    OrganizationRole.MEMBER: ("member", "can record vouchers and issue invoices"),
+    OrganizationRole.VIEWER: ("viewer", "can view the books, but cannot make changes"),
+    OrganizationRole.REVISOR: (
+        "auditor",
+        "can review the books, export SAF-T, and read the event log, without making changes",
+    ),
+    OrganizationRole.EMPLOYEE: (
+        "employee",
+        "can log your own hours in Timesheets and use the Employee Portal (your own payslips, "
+        "shifts, leave, and expenses) — with no access to the company books or other employees",
     ),
 }
 
@@ -98,10 +126,32 @@ _MONTHS = (
     "desember",
 )
 
+_MONTHS_EN = (
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+)
+
 
 def _norwegian_date(moment: datetime) -> str:
     """``3. september 2026``. Read by a person, so not ISO 8601."""
     return f"{moment.day}. {_MONTHS[moment.month - 1]} {moment.year}"
+
+
+def _format_date(moment: datetime, *, language: Language = "nb") -> str:
+    """Human-readable date in Norwegian (``3. september 2026``) or English."""
+    if language == "en":
+        return f"{moment.day} {_MONTHS_EN[moment.month - 1]} {moment.year}"
+    return _norwegian_date(moment)
 
 
 def _first_name(full_name: str | None) -> str | None:
@@ -135,14 +185,46 @@ def _detail_row(label: str, value: str, *, last: bool = False) -> str:
     )
 
 
-def _ask_clause(inviter: str | None, address: str) -> str:
+def _ask_clause(inviter: str | None, address: str, *, language: Language = "nb") -> str:
     """Whom to ask whether this is genuine, by name when there is one."""
+    if language == "en":
+        who = "the sender" if inviter is None or inviter.strip() == "" else inviter.strip()
+        return f"If you are unsure whether this invitation is genuine, ask {who} at {address}."
     who = "avsenderen" if inviter is None or inviter.strip() == "" else inviter.strip()
     return f"Er du usikker på om invitasjonen er ekte, kan du spørre {who} på {address}."
 
 
-def _inviter_clause(inviter: str | None, company: str) -> str:
+def _inviter_clause(
+    inviter: str | None,
+    company: str,
+    *,
+    role: OrganizationRole = OrganizationRole.MEMBER,
+    language: Language = "nb",
+) -> str:
     """Who is asking, when we know, and an honest sentence when we do not."""
+    if language == "en":
+        if role is OrganizationRole.EMPLOYEE:
+            if inviter is None or inviter.strip() == "":
+                return (
+                    f"You have been invited to log hours and use the Employee Portal "
+                    f"for {company} on Myntos."
+                )
+            return (
+                f"{inviter.strip()} has invited you to log hours and use the Employee Portal "
+                f"for {company} on Myntos."
+            )
+        if inviter is None or inviter.strip() == "":
+            return f"You have been invited to keep the books for {company} on Myntos."
+        return f"{inviter.strip()} has invited you to keep the books for {company} on Myntos."
+    if role is OrganizationRole.EMPLOYEE:
+        if inviter is None or inviter.strip() == "":
+            return (
+                f"Du er invitert til å føre timer og bruke ansattportalen for {company} på Myntos."
+            )
+        return (
+            f"{inviter.strip()} har invitert deg til å føre timer og bruke ansattportalen for "
+            f"{company} på Myntos."
+        )
     if inviter is None or inviter.strip() == "":
         return f"Du er invitert til å føre regnskapet for {company} på Myntos."
     return f"{inviter.strip()} har invitert deg til å føre regnskapet for {company} på Myntos."
@@ -159,8 +241,9 @@ def invitation_mail(
     inviter_email: str | None = None,
     recipient_name: str | None = None,
     resent: bool = False,
+    language: Language = "nb",
 ) -> Mail:
-    """Compose the invitation.
+    """Compose the invitation in Norwegian (default) or English.
 
     ``inviter_email`` is named in the text as the address to ask, when the
     inviter has confirmed it; never as the Reply-To (see the module docstring).
@@ -169,35 +252,89 @@ def invitation_mail(
     inviter named one. ``resent`` says so in one line rather than letting a
     second identical message look like a system that lost the first.
     """
-    role_word, role_blurb = ROLE_WORDS[role]
-    opening = _inviter_clause(inviter_name, company)
-    deadline = _norwegian_date(expires_at)
+    en = language == "en"
+    role_word, role_blurb = (ROLE_WORDS_EN if en else ROLE_WORDS)[role]
+    opening = _inviter_clause(inviter_name, company, role=role, language=language)
+    if en:
+        cta_label = (
+            f"Open Timesheets for {company}"
+            if role is OrganizationRole.EMPLOYEE
+            else f"Open the books for {company}"
+        )
+    else:
+        cta_label = (
+            f"Åpne timelister for {company}"
+            if role is OrganizationRole.EMPLOYEE
+            else f"Åpne regnskapet for {company}"
+        )
+    deadline = _format_date(expires_at, language=language)
     greeting = _first_name(recipient_name)
-    ask = None if inviter_email is None else _ask_clause(inviter_name, inviter_email)
-    # A resend is the same invitation with a new link, and saying so is what
-    # keeps the second copy from reading as a duplicate somebody should worry
-    # about. The old link stopped working when this one was made, which the
-    # recipient needs to know if they still have the first message open.
-    reminder = (
-        "Dette er invitasjonen sendt på nytt. Den forrige lenken virker ikke lenger, så bruk denne."
-        if resent
-        else None
+    ask = (
+        None
+        if inviter_email is None
+        else _ask_clause(inviter_name, inviter_email, language=language)
     )
+    if en:
+        reminder = (
+            "This is a resent invitation. The previous link no longer works, so use this one."
+            if resent
+            else None
+        )
+        subject = (
+            f"Reminder: you are invited to {company} on Myntos"
+            if resent
+            else f"You are invited to {company} on Myntos"
+        )
+        greet_line = f"Hi {greeting},\n\n" if greeting is not None else ""
+        text = "".join(
+            part
+            for part in (
+                greet_line,
+                f"{opening}\n\n",
+                f"{reminder}\n\n" if reminder is not None else "",
+                f"""Myntos is Norwegian accounting software. Your role will be {role_word}, which \
+means you {role_blurb}.
 
-    subject = (
-        f"Påminnelse: du er invitert til {company} på Myntos"
-        if resent
-        else f"Du er invitert til {company} på Myntos"
-    )
+To join:
 
-    text = "".join(
-        part
-        for part in (
-            f"Hei {greeting},\n\n" if greeting is not None else "",
-            f"{opening}\n\n",
-            f"{reminder}\n\n" if reminder is not None else "",
-            f"""Myntos er et norsk regnskapsprogram. Rollen din blir {role_word}, som betyr at du
-{role_blurb}.
+{invite_url}
+
+This link is personal and valid until {deadline}. You need a Myntos account with
+this email address ({to}) to accept it. If you do not have an account yet, you can
+create one when you follow the link.
+
+If this was unexpected, you do not need to do anything. The invitation expires on
+its own, and no one gets access until you accept.
+
+""",
+                f"{ask}\n\n" if ask is not None else "",
+                "Best regards,\nMyntos\n",
+            )
+        )
+    else:
+        # A resend is the same invitation with a new link, and saying so is what
+        # keeps the second copy from reading as a duplicate somebody should worry
+        # about. The old link stopped working when this one was made, which the
+        # recipient needs to know if they still have the first message open.
+        reminder = (
+            "Dette er invitasjonen sendt på nytt. Den forrige lenken virker ikke lenger, "
+            "så bruk denne."
+            if resent
+            else None
+        )
+        subject = (
+            f"Påminnelse: du er invitert til {company} på Myntos"
+            if resent
+            else f"Du er invitert til {company} på Myntos"
+        )
+        text = "".join(
+            part
+            for part in (
+                f"Hei {greeting},\n\n" if greeting is not None else "",
+                f"{opening}\n\n",
+                f"{reminder}\n\n" if reminder is not None else "",
+                f"""Myntos er et norsk regnskapsprogram. Rollen din blir {role_word}, som betyr \
+at du {role_blurb}.
 
 Slik blir du med:
 
@@ -211,10 +348,10 @@ Var dette uventet, trenger du ikke gjøre noe. Invitasjonen går ut av seg selv,
 og ingen får tilgang til noe før du takker ja.
 
 """,
-            f"{ask}\n\n" if ask is not None else "",
-            "Hilsen Myntos\n",
+                f"{ask}\n\n" if ask is not None else "",
+                "Hilsen Myntos\n",
+            )
         )
-    )
 
     # Everything interpolated is escaped: a company is named by whoever
     # created it, and a name containing a tag would otherwise be markup.
@@ -224,15 +361,19 @@ og ingen får tilgang til noe før du takker ja.
     safe_url = html.escape(invite_url, quote=True)
     safe_to = html.escape(to)
     safe_deadline = html.escape(deadline)
-    safe_company = html.escape(company)
+    safe_cta_label = html.escape(cta_label)
     safe_greeting = None if greeting is None else html.escape(greeting)
     safe_reminder = None if reminder is None else html.escape(reminder)
     safe_ask = None if ask is None else html.escape(ask)
 
+    hi_word = "Hi" if en else "Hei"
     greeting_markup = (
         ""
         if safe_greeting is None
-        else f'<p style="margin:0 0 8px;font-size:0.95rem;color:{_QUIET};">Hei {safe_greeting},</p>'
+        else (
+            f'<p style="margin:0 0 8px;font-size:0.95rem;color:{_QUIET};">'
+            f"{hi_word} {safe_greeting},</p>"
+        )
     )
     # Amber and left-ruled rather than the wash used below it: a resend is a
     # notice about the message itself, and it has to read as different from the
@@ -259,20 +400,45 @@ og ingen får tilgang til noe før du takker ja.
     # time" by scanning, and prose makes them read to find out.
     details = "".join(
         (
-            _detail_row("Gjelder til", safe_deadline),
-            _detail_row("Din e-post", safe_to, last=True),
+            _detail_row("Valid until" if en else "Gjelder til", safe_deadline),
+            _detail_row("Your email" if en else "Din e-post", safe_to, last=True),
         )
     )
 
-    # Inline styles and a single column: an email client is not a browser, and
-    # anything cleverer than this renders differently in each one. Tables do the
-    # layout, because a table cell is the one box every client places correctly.
-    #
-    # The mark is `cid:`, never a URL, and it carries alt text that is the brand
-    # name, so a blocked image reads as "Myntos" twice rather than as a grey box
-    # next to a stranger's link.
+    if en:
+        role_html = (
+            f'Your role will be <strong style="color:{INK};font-weight:600;">'
+            f"{safe_role_word}</strong>, which means you {safe_role_blurb}."
+        )
+        about_html = (
+            "Myntos is Norwegian accounting software. This link is personal and requires an "
+            "account with this email address. If you do not have one yet, you can create one "
+            "when you follow the link."
+        )
+        ignore_html = (
+            "If this was unexpected, you do not need to do anything. The invitation expires on "
+            "its own, and no one gets access until you accept."
+        )
+        fallback_html = "If the button does not work, copy this link into your browser:"
+        html_lang = "en"
+    else:
+        role_html = (
+            f'Rollen din blir <strong style="color:{INK};font-weight:600;">'
+            f"{safe_role_word}</strong>, som betyr at du {safe_role_blurb}."
+        )
+        about_html = (
+            "Myntos er et norsk regnskapsprogram. Lenken gjelder bare deg, og krever en konto på "
+            "denne e-postadressen. Har du ingen, oppretter du en når du følger lenken."
+        )
+        ignore_html = (
+            "Var dette uventet, trenger du ikke gjøre noe. Invitasjonen går ut av seg selv, og "
+            "ingen får tilgang til noe før du takker ja."
+        )
+        fallback_html = "Virker ikke knappen, kopier denne lenken inn i nettleseren:"
+        html_lang = "nb"
+
     html_body = f"""<!doctype html>
-<html lang="nb">
+<html lang="{html_lang}">
   <head>
     <meta charset="utf-8" />
     <!-- Declared light so a client in dark mode restyles the card instead of
@@ -301,15 +467,14 @@ og ingen får tilgang til noe før du takker ja.
       <p style="margin:0 0 10px;font-size:1.1rem;font-weight:600;line-height:1.4;
                 letter-spacing:-0.01em;color:{INK};">{safe_opening}</p>
       <p style="margin:0 0 22px;font-size:0.95rem;color:{_QUIET};">
-        Rollen din blir <strong style="color:{INK};font-weight:600;">{safe_role_word}</strong>, som
-        betyr at du {safe_role_blurb}.
+        {role_html}
       </p>
       {reminder_markup}
       <p style="margin:0 0 22px;">
         <a href="{safe_url}"
            style="display:inline-block;background:#1b6b4a;color:#fff;text-decoration:none;
                   padding:13px 22px;border-radius:8px;font-weight:600;font-size:1rem;"
-           >Åpne regnskapet for {safe_company}</a>
+           >{safe_cta_label}</a>
       </p>
       <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%"
              bgcolor="{_WASH}"
@@ -325,18 +490,16 @@ og ingen får tilgang til noe før du takker ja.
         </tr>
       </table>
       <p style="margin:0 0 10px;font-size:0.85rem;color:{_QUIET};">
-        Myntos er et norsk regnskapsprogram. Lenken gjelder bare deg, og krever en konto på
-        denne e-postadressen. Har du ingen, oppretter du en når du følger lenken.
+        {about_html}
       </p>
       <p style="margin:0 0 {"10px" if safe_ask is not None else "22px"};font-size:0.85rem;
                 color:{_QUIET};">
-        Var dette uventet, trenger du ikke gjøre noe. Invitasjonen går ut av seg selv, og ingen
-        får tilgang til noe før du takker ja.
+        {ignore_html}
       </p>
       {ask_markup}
       <p style="margin:0;padding-top:15px;border-top:1px solid {_RULE};
                 font-size:0.78rem;color:{_FAINT};">
-        Virker ikke knappen, kopier denne lenken inn i nettleseren:<br />
+        {fallback_html}<br />
         <a href="{safe_url}"
            style="color:{_FAINT};word-break:break-all;">{safe_url}</a>
       </p>

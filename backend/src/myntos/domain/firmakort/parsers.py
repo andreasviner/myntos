@@ -1,0 +1,571 @@
+"""Deterministic CSV parser for Norwegian & international corporate card statements.
+
+Auto-detects exports from Eurocard, Mastercard, Visa, Pleo, Mynt, and generic
+Norwegian bank/credit card CSV statements using pure Python standard library
+modules (``csv``, ``decimal``, ``datetime``, ``hashlib``):
+
+- Decodes UTF-8 (with or without BOM), Windows-1252, and Latin-1 cleanly.
+- Auto-detects ``;``, ``,``, or tab delimiters and skips leading metadata lines.
+- Parses both Norwegian (``1 234,50``, ``1.234,50``, Unicode minus U+2212) and
+  English (``1234.50``, ``1,234.50``) decimal numbers into exact :class:`Decimal`.
+- Parses ISO (``2026-03-14``, ISO timestamps) and Norwegian (``14.03.2026``,
+  ``14/03/2026``) dates.
+- Computes deterministic SHA-256 ``dedup_hash`` values with intra-statement
+  occurrence indexing so two identical real purchases on the same day both
+  import cleanly while re-uploading the same statement skips duplicates 100 %.
+"""
+
+from __future__ import annotations
+
+import csv
+import hashlib
+import io
+import re
+from collections import Counter
+from dataclasses import dataclass
+from datetime import date, datetime
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+
+from myntos.domain.firmakort.errors import InvalidCardStatementError
+from myntos.domain.firmakort.models import CardIssuer
+
+ZERO = Decimal("0.00")
+ORE = Decimal("0.01")
+MAX_CARD_CSV_BYTES = 5 * 1024 * 1024
+
+_SPACE_CHARS = re.compile(r"[\s\u00a0\u2009\u202f]+")
+_CURRENCY_WRAP = re.compile(r"^(?:NOK|KR\.?)\s*|\s*(?:NOK|KR\.?)$", re.IGNORECASE)
+_ISO_DATE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})(?:[T\s].*)?$")
+_NO_DATE = re.compile(r"^(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})(?:\s+.*)?$")
+_ISO_CURRENCY = re.compile(r"^[A-Z]{3}$")
+
+
+@dataclass(frozen=True)
+class ParsedCardRow:
+    """One normalized transaction row extracted from a corporate card CSV."""
+
+    row_number: int
+    tx_date: date
+    merchant: str
+    description: str
+    amount: Decimal
+    currency: str
+    foreign_amount: Decimal | None
+    receipt_missing: bool
+    dedup_hash: str
+
+
+@dataclass(frozen=True)
+class ParsedCardStatement:
+    """Result of parsing a corporate card CSV statement."""
+
+    detected_issuer: CardIssuer
+    rows: tuple[ParsedCardRow, ...]
+    warnings: tuple[str, ...]
+
+
+# --- Header normalization & column candidates -----------------------------------
+
+
+def _normalise_header(name: str) -> str:
+    cleaned = name.strip().lstrip("\ufeff").lower()
+    cleaned = (
+        cleaned.replace("ø", "o")
+        .replace("æ", "ae")
+        .replace("å", "aa")
+        .replace("ö", "o")
+        .replace("ä", "a")
+        .replace("-", "_")
+        .replace("/", "_")
+        .replace(".", "_")
+        .replace("(", "")
+        .replace(")", "")
+    )
+    cleaned = re.sub(r"\s+", "_", cleaned)
+    cleaned = re.sub(r"_+", "_", cleaned).strip("_")
+    return cleaned
+
+
+_DATE_HEADERS = (
+    "kjopsdato",
+    "kjoepdato",
+    "transaksjonsdato",
+    "transaction_date",
+    "purchased_at",
+    "purchase_date",
+    "bokforingsdato",
+    "bokforing_dato",
+    "posting_date",
+    "rentedato",
+    "dato",
+    "date",
+)
+
+_MERCHANT_HEADERS = (
+    "brukersted",
+    "merchant",
+    "merchant_name",
+    "supplier",
+    "leverandor",
+    "salgssted",
+    "utsalgssted",
+    "sted",
+    "spesifikasjon",
+    "beskrivelse",
+    "forklaring",
+    "tekst",
+    "description",
+    "name",
+)
+
+_DESC_HEADERS = (
+    "beskrivelse",
+    "forklaring",
+    "tekst",
+    "description",
+    "note",
+    "notes",
+    "kommentar",
+    "spesifikasjon",
+    "category",
+    "kategori",
+    "melding",
+    "detaljer",
+)
+
+_AMOUNT_HEADERS = (
+    "belop_nok",
+    "belop_i_nok",
+    "belop_kr",
+    "amount_nok",
+    "billing_amount",
+    "settled_amount",
+    "accounting_amount",
+    "belop",
+    "amount",
+    "sum",
+    "belastet",
+    "nok",
+)
+
+_DEBIT_HEADERS = (
+    "ut_fra_konto",
+    "ut",
+    "debet",
+    "debit",
+    "belastet",
+    "utgift",
+    "kjop",
+)
+
+_CREDIT_HEADERS = (
+    "inn_pa_konto",
+    "inn_paa_konto",
+    "inn",
+    "kredit",
+    "credit",
+    "kreditert",
+    "refusjon",
+)
+
+_FOREIGN_AMOUNT_HEADERS = (
+    "utenlandsk_belop",
+    "originalt_belop",
+    "original_amount",
+    "foreign_amount",
+    "valutabelop",
+    "belop_i_valuta",
+    "transaksjonsbelop",
+)
+
+_CURRENCY_HEADERS = (
+    "valuta",
+    "currency",
+    "original_currency",
+    "valutakode",
+    "currency_code",
+    "orig_currency",
+)
+
+_RECEIPT_HEADERS = (
+    "kvittering",
+    "receipt",
+    "has_receipt",
+    "receipt_attached",
+    "vedlegg",
+)
+
+_CARD_NO_HEADERS = (
+    "kortnummer",
+    "card_number",
+    "card",
+    "kort",
+)
+
+
+def _decode_bytes(content: bytes) -> str:
+    if not content or not content.strip():
+        raise InvalidCardStatementError("CSV-filen er tom")
+    if len(content) > MAX_CARD_CSV_BYTES:
+        raise InvalidCardStatementError("CSV-filen er for stor (maks 5 MB)")
+    for encoding in ("utf-8-sig", "cp1252", "latin-1"):
+        try:
+            return content.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    raise InvalidCardStatementError("Kunne ikke lese tegnsettet i CSV-filen (bruk UTF-8 eller CSV)")
+
+
+def _detect_delimiter(line: str) -> str:
+    candidates = [";", ",", "\t"]
+    counts = {sep: line.count(sep) for sep in candidates}
+    best = max(candidates, key=lambda sep: counts[sep])
+    return best if counts[best] > 0 else ";"
+
+
+def _looks_like_header(cells: list[str]) -> bool:
+    norm = {_normalise_header(c) for c in cells if c.strip()}
+    has_date = any(h in norm for h in _DATE_HEADERS)
+    has_money = any(h in norm for h in (*_AMOUNT_HEADERS, *_DEBIT_HEADERS, *_CREDIT_HEADERS))
+    return has_date and has_money
+
+
+def _find_header_and_rows(text: str) -> tuple[list[str], list[list[str]]]:
+    raw_lines = [ln for ln in text.splitlines() if ln.strip()]
+    if len(raw_lines) < 2:
+        raise InvalidCardStatementError(
+            "CSV-filen må inneholde overskriftsrad og minst en transaksjonslinje"
+        )
+    # Inspect up to the first 12 lines so issuer preamble headers (e.g. Eurocard / DNB)
+    # are skipped deterministically.
+    for idx in range(min(12, len(raw_lines))):
+        sep = _detect_delimiter(raw_lines[idx])
+        reader = csv.reader(io.StringIO("\n".join(raw_lines[idx:])), delimiter=sep)
+        parsed_rows = list(reader)
+        if not parsed_rows:
+            continue
+        header = parsed_rows[0]
+        if _looks_like_header(header):
+            return header, parsed_rows[1:]
+    raise InvalidCardStatementError(
+        "Fant ikke gjenkjennbare kolonner for dato og beløp i CSV-filen. "
+        "Støtter blant annet Eurocard, Mastercard, Visa, Pleo, Mynt og norske kortutskrifter."
+    )
+
+
+def _detect_issuer(norm_headers: set[str], raw_text_head: str) -> CardIssuer:
+    head_lower = raw_text_head.lower()
+    if "pleo" in head_lower or (
+        {"purchased_at", "supplier"} <= norm_headers
+        or {"merchant", "receipt", "note"} <= norm_headers
+    ):
+        return CardIssuer.PLEO
+    if "mynt" in head_lower or {"transaction_date", "billing_amount"} <= norm_headers:
+        return CardIssuer.MYNT
+    if "eurocard" in head_lower or (
+        "kjopsdato" in norm_headers
+        and ("brukersted" in norm_headers or "spesifikasjon" in norm_headers)
+    ):
+        return CardIssuer.EUROCARD
+    if "mastercard" in head_lower:
+        return CardIssuer.MASTERCARD
+    if "visa" in head_lower:
+        return CardIssuer.VISA
+    if "ut_fra_konto" in norm_headers or "bokforingsdato" in norm_headers:
+        return CardIssuer.VISA
+    return CardIssuer.ANNET
+
+
+def _parse_date(raw: str) -> date | None:
+    text = raw.strip()
+    if not text:
+        return None
+    m_iso = _ISO_DATE.match(text)
+    if m_iso:
+        try:
+            return date(int(m_iso.group(1)), int(m_iso.group(2)), int(m_iso.group(3)))
+        except ValueError:
+            return None
+    m_no = _NO_DATE.match(text)
+    if m_no:
+        day = int(m_no.group(1))
+        month = int(m_no.group(2))
+        year = int(m_no.group(3))
+        if year < 100:
+            year += 2000
+        try:
+            return date(year, month, day)
+        except ValueError:
+            return None
+    for fmt in ("%d %b %Y", "%b %d, %Y", "%Y/%m/%d"):
+        try:
+            return datetime.strptime(text, fmt).date()
+        except ValueError:
+            continue
+    return None
+
+
+def parse_decimal_amount(raw: str) -> Decimal | None:
+    """Parse Norwegian or English formatted decimal string into quantized :class:`Decimal`."""
+    text = raw.strip()
+    if not text or text in ("-", "--", "N/A", "null"):
+        return None
+    text = text.replace("\u2212", "-").replace("\u2013", "-")
+    negative = False
+    if text.startswith("(") and text.endswith(")"):
+        negative = True
+        text = text[1:-1].strip()
+    text = _CURRENCY_WRAP.sub("", text).strip()
+    text = _SPACE_CHARS.sub("", text)
+    if not text:
+        return None
+    if text.startswith("-"):
+        negative = not negative
+        text = text[1:]
+    elif text.startswith("+"):
+        text = text[1:]
+
+    # Determine decimal separator:
+    # - Both ',' and '.' present: whichever comes last is the decimal separator.
+    # - Only ',' present: comma is decimal separator (Norwegian standard) unless
+    #   it's clearly a 3-digit English thousands separator like "1,250" with >1 commas
+    #   or exactly 3 trailing digits after single comma when no decimals? In Norwegian
+    #   CSV "1,50" / "100,00" has 1-2 digits after comma; "1,234" could be English 1234.
+    if "," in text and "." in text:
+        if text.rfind(",") > text.rfind("."):
+            text = text.replace(".", "").replace(",", ".")
+        else:
+            text = text.replace(",", "")
+    elif "," in text:
+        parts = text.split(",")
+        if len(parts) == 2 and len(parts[1]) in (1, 2):
+            text = f"{parts[0]}.{parts[1]}"
+        elif len(parts) == 2 and len(parts[1]) == 3 and len(parts[0]) >= 1:
+            # Ambiguous e.g. "1,250" vs "1,250": card amounts in NOK/EUR/USD have at most 2
+            # decimal places, so 3 digits after comma is an English thousands separator.
+            text = f"{parts[0]}{parts[1]}"
+        else:
+            text = "".join(parts)
+
+    try:
+        value = Decimal(text)
+    except InvalidOperation:
+        return None
+    if not value.is_finite():
+        return None
+    if negative:
+        value = -value
+    return value.quantize(ORE, rounding=ROUND_HALF_UP)
+
+
+def _pick_col(header_index: dict[str, int], candidates: tuple[str, ...]) -> int | None:
+    for name in candidates:
+        if name in header_index:
+            return header_index[name]
+    return None
+
+
+def _cell(row: list[str], idx: int | None) -> str:
+    if idx is None or idx >= len(row):
+        return ""
+    return row[idx].strip()
+
+
+def _parse_receipt_present(raw: str) -> bool:
+    val = raw.strip().lower()
+    if not val:
+        return False
+    if val in ("ja", "yes", "true", "1", "ok", "attached", "vedlagt", "mottatt", "uploaded"):
+        return True
+    return val.startswith(("http://", "https://")) or val.endswith(
+        (".pdf", ".jpg", ".jpeg", ".png")
+    )
+
+
+def compute_dedup_hash(
+    *,
+    tx_date: date,
+    merchant: str,
+    description: str,
+    amount: Decimal,
+    currency: str,
+    occurrence: int = 1,
+) -> str:
+    """Compute a stable SHA-256 deduplication digest for one card transaction."""
+    key = "|".join(
+        (
+            tx_date.isoformat(),
+            _SPACE_CHARS.sub(" ", merchant.strip().lower()),
+            _SPACE_CHARS.sub(" ", description.strip().lower()),
+            f"{amount.quantize(ORE):.2f}",
+            currency.strip().upper(),
+            str(occurrence),
+        )
+    )
+    return hashlib.sha256(key.encode("utf-8")).hexdigest()
+
+
+def parse_card_csv(
+    content: bytes,
+    *,
+    invert_signs: bool = False,
+    issuer_hint: CardIssuer | None = None,
+) -> ParsedCardStatement:
+    """Parse a corporate credit card CSV export into normalized transactions.
+
+    Sign convention for returned ``amount``:
+    - Positive (``> 0``) = purchase / charge on the card (increases card liability).
+    - Negative (``< 0``) = refund / credit memo on the card (reduces card liability).
+
+    Pass ``invert_signs=True`` when uploading a bank-style card CSV where
+    purchases are exported as negative numbers.
+    """
+    text = _decode_bytes(content)
+    header, raw_rows = _find_header_and_rows(text)
+    header_index: dict[str, int] = {}
+    for idx, raw_col in enumerate(header):
+        norm = _normalise_header(raw_col)
+        if norm and norm not in header_index:
+            header_index[norm] = idx
+
+    detected = issuer_hint or _detect_issuer(set(header_index), text[:1000])
+
+    date_idx = _pick_col(header_index, _DATE_HEADERS)
+    merchant_idx = _pick_col(header_index, _MERCHANT_HEADERS)
+    desc_idx = _pick_col(header_index, _DESC_HEADERS)
+    amount_idx = _pick_col(header_index, _AMOUNT_HEADERS)
+    debit_idx = _pick_col(header_index, _DEBIT_HEADERS)
+    credit_idx = _pick_col(header_index, _CREDIT_HEADERS)
+    fx_amount_idx = _pick_col(header_index, _FOREIGN_AMOUNT_HEADERS)
+    currency_idx = _pick_col(header_index, _CURRENCY_HEADERS)
+    receipt_idx = _pick_col(header_index, _RECEIPT_HEADERS)
+    # Keep _CARD_NO_HEADERS referenced for diagnostic enrichment if needed
+    card_no_idx = _pick_col(header_index, _CARD_NO_HEADERS)
+
+    if date_idx is None or (amount_idx is None and debit_idx is None and credit_idx is None):
+        raise InvalidCardStatementError("CSV-filen mangler påkrevde kolonner for dato og beløp")
+
+    warnings: list[str] = []
+    parsed_pre: list[tuple[int, date, str, str, Decimal, str, Decimal | None, bool]] = []
+
+    for row_no, row in enumerate(raw_rows, start=2):
+        if not row or not any(cell.strip() for cell in row):
+            continue
+        raw_date = _cell(row, date_idx)
+        tx_date = _parse_date(raw_date)
+        if tx_date is None:
+            warnings.append(f"Linje {row_no}: hoppet over (ugyldig dato «{raw_date[:32]}»)")
+            continue
+
+        amount: Decimal | None = None
+        if debit_idx is not None or credit_idx is not None:
+            raw_ut = _cell(row, debit_idx)
+            raw_inn = _cell(row, credit_idx)
+            ut_val = parse_decimal_amount(raw_ut)
+            inn_val = parse_decimal_amount(raw_inn)
+            if ut_val is not None and ut_val != ZERO:
+                amount = abs(ut_val)
+            elif inn_val is not None and inn_val != ZERO:
+                amount = -abs(inn_val)
+            elif amount_idx is not None:
+                amount = parse_decimal_amount(_cell(row, amount_idx))
+        elif amount_idx is not None:
+            amount = parse_decimal_amount(_cell(row, amount_idx))
+
+        if amount is None or amount == ZERO:
+            warnings.append(f"Linje {row_no}: hoppet over (beløp mangler eller er 0,00)")
+            continue
+
+        if invert_signs:
+            amount = -amount
+
+        merchant = _cell(row, merchant_idx)
+        description = _cell(row, desc_idx)
+        if not merchant and description:
+            merchant = description
+        if not merchant:
+            merchant = "Ukjent brukersted"
+        if not description:
+            description = merchant
+        if card_no_idx is not None:
+            card_hint = _cell(row, card_no_idx)
+            if card_hint and card_hint not in description:
+                description = f"{description} ({card_hint})"
+
+        raw_currency = _cell(row, currency_idx).upper()
+        currency = raw_currency if _ISO_CURRENCY.match(raw_currency) else "NOK"
+
+        foreign_amount: Decimal | None = None
+        if fx_amount_idx is not None:
+            fx_raw = parse_decimal_amount(_cell(row, fx_amount_idx))
+            if fx_raw is not None and fx_raw != ZERO and currency != "NOK":
+                foreign_amount = abs(fx_raw) if amount > ZERO else -abs(fx_raw)
+
+        receipt_present = _parse_receipt_present(_cell(row, receipt_idx))
+        parsed_pre.append(
+            (
+                row_no,
+                tx_date,
+                merchant[:255],
+                description[:500],
+                amount.quantize(ORE),
+                currency,
+                foreign_amount,
+                not receipt_present,
+            )
+        )
+
+    if not parsed_pre:
+        raise InvalidCardStatementError(
+            "Fant ingen gyldige transaksjoner med dato og beløp i CSV-filen"
+        )
+
+    # Occurrence counter keeps duplicate-looking legitimate lines within the same
+    # statement distinct while guaranteeing identical re-uploads deduplicate 100 %.
+    seen_counts: Counter[tuple[date, str, str, Decimal, str]] = Counter()
+    final_rows: list[ParsedCardRow] = []
+    for (
+        row_no,
+        tx_date,
+        merchant,
+        description,
+        amount,
+        currency,
+        foreign_amount,
+        receipt_missing,
+    ) in parsed_pre:
+        base_key = (
+            tx_date,
+            _SPACE_CHARS.sub(" ", merchant.strip().lower()),
+            _SPACE_CHARS.sub(" ", description.strip().lower()),
+            amount,
+            currency,
+        )
+        seen_counts[base_key] += 1
+        dedup_hash = compute_dedup_hash(
+            tx_date=tx_date,
+            merchant=merchant,
+            description=description,
+            amount=amount,
+            currency=currency,
+            occurrence=seen_counts[base_key],
+        )
+        final_rows.append(
+            ParsedCardRow(
+                row_number=row_no,
+                tx_date=tx_date,
+                merchant=merchant,
+                description=description,
+                amount=amount,
+                currency=currency,
+                foreign_amount=foreign_amount,
+                receipt_missing=receipt_missing,
+                dedup_hash=dedup_hash,
+            )
+        )
+
+    return ParsedCardStatement(
+        detected_issuer=detected,
+        rows=tuple(final_rows),
+        warnings=tuple(warnings),
+    )

@@ -687,13 +687,18 @@ def _build_dividend_view(
 # --- Loan lookup helpers (used by API and approval_targets) ----------------------
 
 
-async def get_loan_row(db: AsyncSession, *, company: Company, loan_id: int) -> CompanyLoan:
-    loan = await db.scalar(
+async def get_loan_row(
+    db: AsyncSession, *, company: Company, loan_id: int, for_update: bool = False
+) -> CompanyLoan:
+    stmt = (
         select(CompanyLoan)
         .options(selectinload(CompanyLoan.events))
         .execution_options(populate_existing=True)
         .where(CompanyLoan.id == loan_id, CompanyLoan.company_id == company.id)
     )
+    if for_update:
+        stmt = stmt.with_for_update()
+    loan = await db.scalar(stmt)
     if loan is None:
         raise LoanNotFoundError("finner ikke lånet i dette regnskapet")
     return loan
@@ -715,14 +720,17 @@ async def get_loan_event_row(
 
 
 async def get_dividend_row(
-    db: AsyncSession, *, company: Company, dividend_id: int
+    db: AsyncSession, *, company: Company, dividend_id: int, for_update: bool = False
 ) -> DividendDecision:
-    decision = await db.scalar(
+    stmt = (
         select(DividendDecision)
         .options(selectinload(DividendDecision.payouts))
         .execution_options(populate_existing=True)
         .where(DividendDecision.id == dividend_id, DividendDecision.company_id == company.id)
     )
+    if for_update:
+        stmt = stmt.with_for_update()
+    decision = await db.scalar(stmt)
     if decision is None:
         raise DividendNotFoundError("finner ikke utbyttevedtaket i dette regnskapet")
     return decision
@@ -914,7 +922,7 @@ async def book_drawdown(
     description: str | None = None,
     booked_by_user_id: int | None = None,
 ) -> tuple[CompanyLoan, CompanyLoanEvent, Transaction]:
-    loan = await get_loan_row(db, company=company, loan_id=loan_id)
+    loan = await get_loan_row(db, company=company, loan_id=loan_id, for_update=True)
     if loan.status == LoanStatus.AVSLUTTET.value:
         raise LoanStateError("lånet er avsluttet og kan ikke motta ny utbetaling")
     active_drawdown = loan.drawdown_transaction_pk is not None or any(
@@ -1018,7 +1026,7 @@ async def book_instalment(
     description: str | None = None,
     booked_by_user_id: int | None = None,
 ) -> tuple[CompanyLoan, CompanyLoanEvent, Transaction]:
-    loan = await get_loan_row(db, company=company, loan_id=loan_id)
+    loan = await get_loan_row(db, company=company, loan_id=loan_id, for_update=True)
     if loan.status == LoanStatus.AVSLUTTET.value:
         raise LoanStateError("lånet er avsluttet og kan ikke bokføre flere betalinger")
     if event_type not in (LoanEventType.TERMIN, LoanEventType.EKSTRA_AVDRAG):
@@ -1171,7 +1179,7 @@ async def reverse_loan_event(
 ) -> tuple[CompanyLoan, CompanyLoanEvent, Transaction]:
     # Resolve both IDs under company_id before judging state so sibling-company
     # probes always receive 404 regardless of state.
-    loan = await get_loan_row(db, company=company, loan_id=loan_id)
+    loan = await get_loan_row(db, company=company, loan_id=loan_id, for_update=True)
     event = await get_loan_event_row(
         db, company=company, loan_event_id=loan_event_id, loan_id=loan.id
     )
@@ -1305,7 +1313,7 @@ async def create_dividend(
 
 
 async def delete_dividend(db: AsyncSession, *, company: Company, dividend_id: int) -> None:
-    decision = await get_dividend_row(db, company=company, dividend_id=dividend_id)
+    decision = await get_dividend_row(db, company=company, dividend_id=dividend_id, for_update=True)
     if (
         decision.status != DividendStatus.UTKAST.value
         or decision.provision_transaction_pk is not None
@@ -1327,7 +1335,7 @@ async def book_dividend_provision(
     posting_date: date | None = None,
     booked_by_user_id: int | None = None,
 ) -> tuple[DividendDecision, Transaction]:
-    decision = await get_dividend_row(db, company=company, dividend_id=dividend_id)
+    decision = await get_dividend_row(db, company=company, dividend_id=dividend_id, for_update=True)
     _require_as_for_dividend(company)
     if (
         decision.status != DividendStatus.UTKAST.value
@@ -1416,7 +1424,7 @@ async def book_dividend_payout(
     payment_account: str = BANK_ACCOUNT,
     booked_by_user_id: int | None = None,
 ) -> tuple[DividendDecision, DividendPayout, Transaction]:
-    decision = await get_dividend_row(db, company=company, dividend_id=dividend_id)
+    decision = await get_dividend_row(db, company=company, dividend_id=dividend_id, for_update=True)
     _require_as_for_dividend(company)
     if (
         decision.provision_transaction_pk is None
@@ -1520,7 +1528,7 @@ async def reverse_dividend_payout(
 ) -> tuple[DividendDecision, DividendPayout, Transaction]:
     # Resolve both IDs under company_id before judging state so sibling-company
     # probes always receive 404.
-    decision = await get_dividend_row(db, company=company, dividend_id=dividend_id)
+    decision = await get_dividend_row(db, company=company, dividend_id=dividend_id, for_update=True)
     payout = await get_dividend_payout_row(
         db,
         company=company,
@@ -1574,7 +1582,7 @@ async def reverse_dividend_provision(
     explanation: str,
     reversed_by_user_id: int | None = None,
 ) -> tuple[DividendDecision, Transaction]:
-    decision = await get_dividend_row(db, company=company, dividend_id=dividend_id)
+    decision = await get_dividend_row(db, company=company, dividend_id=dividend_id, for_update=True)
     cleaned = _check_explanation(explanation)
     if decision.provision_transaction_pk is None or decision.provision_reversal_pk is not None:
         raise DividendStateError("utbytteavsetningen er ikke bokført eller er allerede reversert")

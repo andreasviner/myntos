@@ -55,6 +55,10 @@ class RecipientNotOnPeppolError(PeppolError):
     """The customer cannot receive EHF over Peppol. Nothing was sent."""
 
 
+class EhfMonthlyLimitError(PeppolError):
+    """The company has reached its monthly Peppol EHF fair-use limit."""
+
+
 class AccessPointRefusedError(PeppolError):
     """The access point refused the EHF or the registration, and said why.
 

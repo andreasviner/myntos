@@ -1,0 +1,1412 @@
+---
+import Mascot from '../components/Mascot.astro';
+import UltraBadge from '../components/UltraBadge.astro';
+import {
+  formatPlanCount,
+  FREE_EHF_MONTHLY_LIMIT,
+  KI_PLANS,
+  KI_PLANS_FROM,
+  planPrice,
+} from '../data/kiplaner';
+import BaseLayout from '../layouts/BaseLayout.astro';
+
+/**
+ * Egen side for KI-planene (/planer/).
+ *
+ * Samler betalingsnivåene («KI Start», «KI Pluss», «KI Pro», «KI Ekspert») og
+ * abonnementsstyringen på en ren, oversiktlig flate, mens /ki/about/ forklarer
+ * hvordan KI-en og personvernet virker. Prisene kommer fra data/kiplaner.ts, som
+ * en backend-test holder lik plans.py.
+ */
+---
+
+<BaseLayout
+  title="KI-planer: Start, Pluss, Pro og Ekspert | Myntos"
+  description={`Velg valgfri KI-plan i Myntos fra ${KI_PLANS_FROM}/md eks. mva. Fokus på personvern og sikker KI i Norge og EU/EØS, uten modelltrening og uten bindingstid.`}
+  width="wide"
+>
+  <header class="page-banner planer-hero">
+    <div class="page-banner-copy">
+      <p class="pill">Valgfrie KI-planer</p>
+      <h1>Velg riktig KI-plan for selskapet</h1>
+      <p class="lead">
+        Myntos er bygget med fokus på <strong>personvern og sikker KI</strong> i Norge og EU/EØS.
+        Planene gir sterkere KI-modeller og større ukekvote, mens hele regnskapsprogrammet og
+        nivået «Lite» alltid koster <strong>0 kr</strong>. Du kan også selvhoste egne modeller
+        uten plan.
+      </p>
+    </div>
+    <div class="page-banner-art">
+      <Mascot pose="ki" width={136} />
+    </div>
+  </header>
+
+  <div class="plan-company" id="plan-company" hidden>
+    <p class="plan-month" id="plan-month"></p>
+    <meter id="plan-meter" min="0" max="1" value="0" hidden></meter>
+    <p class="plan-next" id="plan-next" hidden></p>
+    <p class="plan-note" id="plan-note"></p>
+    <div class="plan-manage" id="plan-manage" hidden>
+      <div class="plan-manage-actions">
+        <button type="button" class="btn btn-ghost btn-small" id="plan-cancel" hidden>
+          Avslutt abonnement
+        </button>
+      </div>
+    </div>
+  </div>
+  <p class="status" id="plan-status" role="status" hidden></p>
+
+  <section class="plans-grid" id="planer" aria-label="KI-planer">
+    {
+      KI_PLANS.map((plan) => (
+        <article
+          class="plan"
+          data-plan-card={plan.code}
+          data-ultra={plan.includesUltra ? 'true' : undefined}
+        >
+          <div class="plan-top">
+            <div class="plan-head">
+              <h2 class="plan-name">{plan.name}</h2>
+              <div class="plan-head-tags">
+                <span class="plan-badge" data-plan-badge={plan.code} hidden>Aktiv</span>
+                <span class="plan-diff-badge" data-plan-diff-badge={plan.code} hidden />
+              </div>
+            </div>
+
+            {plan.includesUltra ? (
+              <div class="plan-ultra-row">
+                <UltraBadge />
+              </div>
+            ) : (
+              <div class="plan-standard-row">
+                <span class="plan-standard-tag">Medium &amp; Smart</span>
+              </div>
+            )}
+          </div>
+
+          <div class="plan-pricing">
+            <p class="plan-price">
+              <span class="plan-amount">{planPrice(plan.priceExclVat)}</span>
+              <span class="plan-unit">/ md eks. mva</span>
+            </p>
+            <p class="plan-incl">{planPrice(plan.priceInclVat)} inkl. mva</p>
+            <p class="plan-diff-note" data-plan-diff-note={plan.code} hidden />
+          </div>
+
+          <div class="plan-quota-box">
+            <span class="plan-quota-label">{plan.quotaLabel}</span>
+            <span class="plan-quota-reset">Nullstilles hver mandag</span>
+          </div>
+
+          <p class="plan-summary">{plan.summary}</p>
+
+          <ul class="plan-features">
+            <li>
+              {plan.includesUltra
+                ? 'Tilgang til «Medium», «Smart» og lukket toppmodell «Ultra» i EU'
+                : 'Tilgang til «Medium» og «Smart» i Norge og EU'}
+            </li>
+            <li>Inntil {formatPlanCount(plan.ehfMonthlyLimit)} EHF over Peppol i måneden</li>
+            <li>«Lite» svarer automatisk videre hvis ukekvoten når 0 %</li>
+          </ul>
+
+          <div class="plan-cta">
+            <button
+              type="button"
+              class:list={['btn', 'btn-block', plan.includesUltra ? 'btn-ultra' : 'btn-primary']}
+              data-choose={plan.code}
+              hidden
+            >
+              Velg {plan.name}
+            </button>
+            <a
+              class:list={['btn', 'btn-block', plan.includesUltra ? 'btn-ultra' : 'btn-primary']}
+              href="/logg-inn/?neste=/planer/"
+              data-auth-only="ut"
+            >
+              Logg inn for å velge
+            </a>
+          </div>
+        </article>
+      ))
+    }
+  </section>
+
+  {/* Avtaledialog for KI-plan (ehandelsloven §§ 11-12): kompakt oversikt
+      som får plass på skjermen uten rulling, med pris, selger, oppsigelse,
+      redigerbar faktura-e-post og eksplisitt avkrysningsboks for vilkår. */}
+  <dialog
+    class="plan-dialog"
+    id="plan-confirm-dialog"
+    aria-labelledby="plan-confirm-title"
+  >
+    <div class="plan-dialog-head">
+      <h2 id="plan-confirm-title">Bekreft KI-plan</h2>
+      <button type="button" class="plan-dialog-close" id="plan-confirm-close" aria-label="Lukk">
+        ×
+      </button>
+    </div>
+    <p class="plan-dialog-lead" id="plan-confirm-lead" hidden></p>
+
+    <dl class="plan-confirm-summary">
+      <div>
+        <dt>Selskap</dt>
+        <dd id="plan-confirm-buyer"></dd>
+      </div>
+      <div>
+        <dt>Plan</dt>
+        <dd id="plan-confirm-plan"></dd>
+      </div>
+      <div>
+        <dt>Nå</dt>
+        <dd id="plan-confirm-now" class="plan-confirm-strong"></dd>
+      </div>
+      <div>
+        <dt>Videre</dt>
+        <dd id="plan-confirm-monthly"></dd>
+      </div>
+      <div>
+        <dt>Vilkår</dt>
+        <dd id="plan-confirm-terms"></dd>
+      </div>
+    </dl>
+
+    <form id="plan-confirm-form" novalidate>
+      <label class="plan-email-field plan-confirm-email" id="plan-confirm-email-wrap">
+        <span>Faktura-e-post (PDF)</span>
+        <input
+          type="email"
+          id="plan-confirm-email-input"
+          placeholder="faktura@selskap.no"
+          autocomplete="email"
+        />
+      </label>
+
+      <label class="plan-confirm-consent">
+        <input type="checkbox" id="plan-confirm-accept" />
+        <span>
+          Jeg bekrefter fullmakt for <strong id="plan-confirm-company-inline"></strong> og godtar
+          <a href="/vilkar/#ki-planer" target="_blank" rel="noopener">vilkårene for KI-planer</a>
+          og
+          <a href="/personvern/#ki-planer" target="_blank" rel="noopener">personvernerklæringen</a>.
+        </span>
+      </label>
+
+      <p class="status" id="plan-confirm-status" role="status" hidden></p>
+
+      <div class="plan-dialog-actions">
+        <button type="submit" class="btn btn-primary" id="plan-confirm-submit" disabled>
+          Bekreft bestilling
+        </button>
+        <button type="button" class="btn btn-ghost" id="plan-confirm-cancel">Avbryt</button>
+      </div>
+    </form>
+  </dialog>
+
+  <section class="card plan-invoices" id="plan-invoices" hidden>
+    <h2>Fakturaer for KI-plan</h2>
+    <div class="invoice-table-wrap">
+      <table class="invoice-table">
+        <thead>
+          <tr>
+            <th>Fakturanr.</th>
+            <th>Plan og periode</th>
+            <th>Beløp inkl. mva</th>
+            <th>Forfall</th>
+            <th>Levering</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody id="plan-invoices-body"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card planer-trust" aria-label="Personvern, sikker KI og felles vilkår">
+    <div class="planer-trust-head">
+      <p class="pill">Personvern og sikker KI</p>
+      <h2>Inkludert i alle planer: sikkert personvern, ingen modelltrening og ingen bindingstid</h2>
+    </div>
+    <ul class="planer-trust-list">
+      <li>
+        <strong>Alltid i Norge og EU/EØS.</strong> Bilder og OCR leses alltid på norske servere, og
+        større modeller kjører utelukkende innenfor Norge og EU/EØS.
+      </li>
+      <li>
+        <strong>Ingen modelltrening eller lagring.</strong> Regnskapstallene og bilagene dine brukes
+        aldri til å trene modeller og lagres ikke på disk hos KI-leverandørene.
+      </li>
+      <li>
+        <strong>Trygg KI under din kontroll.</strong> Myntos regner ut alle beløp selv, ingenting
+        bokføres uten ditt ja, og KI kan slås helt av for selskapet når som helst.
+      </li>
+      <li>
+        <strong>Ingen bindingstid.</strong> Bytt plan eller avslutt abonnementet når du vil, med
+        månedlig norsk faktura og uten lagrede kortopplysninger.
+      </li>
+    </ul>
+  </section>
+
+  <section class="planer-clarity" aria-label="Slik fungerer KI-planene">
+    <article class="clarity-card">
+      <p class="clarity-tag">Full funksjonalitet uten plan</p>
+      <h2>Hele regnskapsprogrammet virker uten plan</h2>
+      <p>
+        Ingen regnskapsfunksjoner, innleveringer eller KI-verktøy er låst bak en plan. Alt i Myntos
+        — inkludert KI-chat, bilagslesing, Analyse, KI-revisor, fullt API og inntil
+        {formatPlanCount(FREE_EHF_MONTHLY_LIMIT)} EHF/md — virker på nivået «Lite» i Norge.
+      </p>
+    </article>
+
+    <article class="clarity-card">
+      <p class="clarity-tag">Slik beregnes ukekvoten</p>
+      <h2>Kvoten dekker løpende driftskostnader</h2>
+      <p>
+        Ukekvoten reflekterer løpende kostnader for selskapet — først og fremst betalt KI-bruk
+        (inkludert «Ultra» i EU på <strong>KI Pro</strong> og <strong>KI Ekspert</strong>), samt
+        direkte integrasjoner som bank og EHF over Peppol.
+      </p>
+    </article>
+
+    <article class="clarity-card">
+      <p class="clarity-tag">0 kr hos Myntos</p>
+      <h2>Du kan selvhoste egne modeller</h2>
+      <p>
+        Vil du kjøre egne åpne modeller uten KI-plan? Koble til en selvhostet server (Ollama, vLLM
+        m.fl.) under <a href="/utvikler/#ki-backend">Utviklerinnstillinger</a> eller følg
+        <a href="/ki/selvhosting/">guiden for selvhosting</a>.
+      </p>
+    </article>
+  </section>
+
+  <footer class="card planer-foot">
+    <div class="planer-foot-copy">
+      <p>
+        <strong>Månedlig norsk faktura, uten kort og uten bindingstid.</strong> KI-planer faktureres
+        månedlig fra Lindeman Technologies AS etter bokføringsforskriften § 5-1, som e-faktura (EHF)
+        når selskapet kan motta EHF og som PDF på e-post.
+      </p>
+    </div>
+    <div class="planer-foot-links">
+      <a class="btn btn-soft btn-small" href="/ki/about/">Om KI, nivåer og personvern</a>
+      <a class="btn btn-ghost btn-small" href="/ki/selvhosting/">Selvhost egen modell</a>
+      <a class="btn btn-ghost btn-small" href="/priser/">0 kr for regnskapsprogrammet</a>
+    </div>
+  </footer>
+</BaseLayout>
+
+<style>
+  .planer-hero {
+    padding: 1.25rem 0 0.5rem;
+    margin-bottom: 1.75rem;
+  }
+
+  .planer-hero h1 {
+    margin-top: 0;
+  }
+
+  .planer-hero .lead {
+    max-width: 46ch;
+    margin-bottom: 0;
+  }
+
+  .plans-grid {
+    display: grid;
+    gap: 1.15rem;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    align-items: stretch;
+    margin: 0 0 1.75rem;
+  }
+
+  @media (max-width: 64rem) {
+    .plans-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  @media (max-width: 36rem) {
+    .plans-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  .plan {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 0.9rem;
+    padding: 1.4rem 1.35rem 1.35rem;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius);
+    background: var(--surface);
+    box-shadow: var(--shadow);
+    overflow: hidden;
+    transition:
+      border-color 150ms ease,
+      box-shadow 150ms ease,
+      transform 150ms ease;
+  }
+
+  .plan:hover {
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-lifted);
+  }
+
+  /* Eksklusivt løft for «KI Pro» og «KI Ekspert» som inkluderer toppnivået Ultra. */
+  .plan[data-ultra='true'] {
+    border-color: var(--ultra-line);
+    background: linear-gradient(
+      175deg,
+      color-mix(in srgb, var(--ultra-soft) 68%, var(--surface)) 0%,
+      var(--surface) 44%
+    );
+  }
+
+  .plan[data-ultra='true']::before {
+    content: '';
+    position: absolute;
+    inset: 0 0 auto 0;
+    height: 3px;
+    background: var(--ultra);
+  }
+
+  .plan[data-active='true'] {
+    border-color: var(--accent);
+    box-shadow:
+      0 0 0 2px color-mix(in srgb, var(--accent) 24%, transparent),
+      var(--shadow);
+  }
+
+  .plan[data-ultra='true'][data-active='true'] {
+    border-color: var(--ultra);
+    box-shadow:
+      0 0 0 2px color-mix(in srgb, var(--ultra) 26%, transparent),
+      var(--shadow);
+  }
+
+  .plan p,
+  .plan h2 {
+    margin: 0;
+  }
+
+  .plan-top {
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+  }
+
+  .plan-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+  }
+
+  .plan-head-tags {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+  }
+
+  .plan-name {
+    font-size: 1.2rem;
+    font-weight: 760;
+    letter-spacing: -0.02em;
+  }
+
+  .plan-ultra-row,
+  .plan-standard-row {
+    min-height: 1.75rem;
+    display: flex;
+    align-items: center;
+  }
+
+  .plan-standard-tag {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.22rem 0.68rem;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--muted);
+    font-size: 0.76rem;
+    font-weight: 640;
+    line-height: 1.2;
+  }
+
+  .plan-badge {
+    font-size: 0.74rem;
+    font-weight: 720;
+    padding: 0.16rem 0.58rem;
+    border-radius: var(--radius-pill);
+    background: var(--accent);
+    color: var(--accent-fg);
+  }
+
+  .plan-diff-badge {
+    font-size: 0.74rem;
+    font-weight: 700;
+    padding: 0.16rem 0.56rem;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--accent-line);
+    background: var(--accent-soft);
+    color: var(--fg-strong);
+    white-space: nowrap;
+  }
+
+  .plan[data-ultra='true'] .plan-diff-badge:not([data-direction='downgrade']) {
+    border-color: var(--ultra-line);
+    background: var(--ultra-soft);
+    color: var(--ultra-ink);
+  }
+
+  .plan-diff-badge[data-direction='downgrade'] {
+    border-color: var(--border-strong);
+    background: var(--bg);
+    color: var(--muted);
+  }
+
+  .plan-pricing {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+  }
+
+  .plan-price {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+  }
+
+  .plan-amount {
+    font-size: 1.9rem;
+    font-weight: 820;
+    letter-spacing: -0.03em;
+    color: var(--fg-strong);
+    line-height: 1.05;
+  }
+
+  .plan-unit,
+  .plan-incl {
+    color: var(--muted);
+    font-size: 0.85rem;
+  }
+
+  .plan-diff-note {
+    margin-top: 0.35rem;
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: var(--fg-strong);
+    padding: 0.35rem 0.55rem;
+    border-radius: var(--radius-small);
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-line);
+  }
+
+  .plan[data-ultra='true'] .plan-diff-note:not([data-direction='downgrade']) {
+    background: var(--ultra-soft);
+    border-color: var(--ultra-line);
+    color: var(--ultra-ink);
+  }
+
+  .plan-diff-note[data-direction='downgrade'] {
+    font-weight: 500;
+    color: var(--muted);
+    background: var(--bg);
+    border-color: var(--border);
+  }
+
+  .plan-quota-box {
+    display: flex;
+    flex-direction: column;
+    gap: 0.1rem;
+    padding: 0.6rem 0.78rem;
+    border-radius: var(--radius-small);
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+  }
+
+  .plan[data-ultra='true'] .plan-quota-box {
+    border-color: var(--ultra-line);
+    background: color-mix(in srgb, var(--ultra-soft) 72%, var(--surface));
+  }
+
+  .plan-quota-label {
+    font-weight: 720;
+    font-size: 0.94rem;
+    color: var(--fg-strong);
+  }
+
+  .plan[data-ultra='true'] .plan-quota-label {
+    color: var(--ultra-ink);
+  }
+
+  .plan-quota-reset {
+    font-size: 0.78rem;
+    color: var(--muted);
+  }
+
+  .plan-summary {
+    font-size: 0.91rem;
+    color: var(--muted);
+    line-height: 1.5;
+  }
+
+  .plan-features {
+    list-style: none;
+    padding: 0.85rem 0 0;
+    margin: 0;
+    border-top: 1px solid var(--border);
+    display: grid;
+    gap: 0.5rem;
+    flex: 1;
+    align-content: start;
+    font-size: 0.86rem;
+    line-height: 1.45;
+    color: var(--fg);
+  }
+
+  .plan-features li {
+    position: relative;
+    padding-left: 1.35rem;
+  }
+
+  .plan-features li::before {
+    content: '✓';
+    position: absolute;
+    left: 0;
+    color: var(--accent);
+    font-weight: 700;
+  }
+
+  .plan[data-ultra='true'] .plan-features li::before {
+    color: var(--ultra);
+  }
+
+  .plan-cta {
+    margin-top: 0.25rem;
+  }
+
+  .plan-cta .btn {
+    white-space: normal;
+    text-align: center;
+    padding: 0.65rem 0.9rem;
+    font-size: 0.93rem;
+    line-height: 1.3;
+  }
+
+  .btn-ultra {
+    background: var(--ultra);
+    color: var(--ultra-fg);
+  }
+
+  .btn-ultra:hover:not(:disabled) {
+    background: var(--ultra-hover);
+  }
+
+  /* Innlogget abonnementsstatus og ukekvote-bar over planene. */
+  .plan-company {
+    padding: 1.1rem 1.25rem;
+    border: 1px solid var(--accent-line);
+    border-radius: var(--radius);
+    background: linear-gradient(150deg, var(--accent-soft), var(--surface) 65%);
+    margin-bottom: 1.4rem;
+    box-shadow: var(--shadow);
+  }
+
+  .plan-company p {
+    margin: 0;
+  }
+
+  .plan-company p + p,
+  .plan-company meter + p {
+    margin-top: 0.45rem;
+  }
+
+  .plan-month {
+    font-weight: 680;
+    color: var(--fg-strong);
+  }
+
+  .plan-company meter {
+    display: block;
+    width: 100%;
+    height: 0.65rem;
+    margin-top: 0.55rem;
+  }
+
+  .plan-note {
+    font-size: 0.88rem;
+    color: var(--muted);
+  }
+
+  .plan-manage {
+    margin-top: 0.9rem;
+    padding-top: 0.8rem;
+    border-top: 1px solid var(--border);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 0.75rem;
+  }
+
+  .plan-email-field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    font-size: 0.85rem;
+    color: var(--muted);
+    min-width: min(15rem, 100%);
+    flex: 1;
+  }
+
+  .plan-email-field input {
+    max-width: 22rem;
+  }
+
+  .plan-manage-actions {
+    display: flex;
+    gap: 0.5rem;
+  }
+
+  /* Avtaledialog (ehandelsloven §§ 11-12). */
+  .plan-dialog {
+    width: min(34rem, calc(100vw - 2rem));
+    max-height: calc(100vh - 2rem);
+    padding: 1.25rem 1.35rem 1.35rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+    color: inherit;
+    overflow-y: auto;
+  }
+
+  .plan-dialog::backdrop {
+    background: rgb(0 0 0 / 0.45);
+  }
+
+  .plan-dialog-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-bottom: 0.75rem;
+  }
+
+  .plan-dialog-head h2 {
+    margin: 0;
+    font-size: 1.22rem;
+  }
+
+  .plan-dialog-close {
+    flex: none;
+    border: 0;
+    background: none;
+    color: var(--muted);
+    font-size: 1.5rem;
+    line-height: 1;
+    cursor: pointer;
+    padding: 0 0.25rem;
+  }
+
+  .plan-dialog-lead {
+    margin: 0 0 0.85rem;
+    font-size: 0.88rem;
+    color: var(--muted);
+  }
+
+  .plan-confirm-summary {
+    margin: 0 0 0.95rem;
+    padding: 0.75rem 0.9rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+    display: grid;
+    gap: 0.45rem;
+    font-size: 0.88rem;
+  }
+
+  .plan-confirm-summary > div {
+    display: grid;
+    grid-template-columns: 5.5rem minmax(0, 1fr);
+    gap: 0.2rem 0.75rem;
+    padding-top: 0.4rem;
+    border-top: 1px solid var(--border);
+  }
+
+  .plan-confirm-summary > div:first-child {
+    padding-top: 0;
+    border-top: 0;
+  }
+
+  .plan-confirm-summary dt {
+    color: var(--muted);
+    font-weight: 600;
+  }
+
+  .plan-confirm-summary dd {
+    margin: 0;
+    line-height: 1.45;
+  }
+
+  .plan-confirm-strong {
+    font-weight: 700;
+    color: var(--fg-strong);
+  }
+
+  .plan-confirm-email {
+    margin-bottom: 0.85rem;
+  }
+
+  .plan-confirm-email input {
+    max-width: 100%;
+  }
+
+  .plan-confirm-consent {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.6rem;
+    padding: 0.7rem 0.85rem;
+    margin-bottom: 0.85rem;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-small);
+    background: var(--bg);
+    font-size: 0.88rem;
+    line-height: 1.45;
+    cursor: pointer;
+  }
+
+  .plan-confirm-consent input[type='checkbox'] {
+    flex: none;
+    margin-top: 0.18rem;
+    width: 1rem;
+    height: 1rem;
+  }
+
+  .plan-confirm-consent:has(input:focus-visible) {
+    border-color: var(--accent);
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  .plan-dialog-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.65rem;
+    margin-top: 0.85rem;
+  }
+
+  .plan-dialog-actions .btn {
+    white-space: normal;
+    text-align: center;
+  }
+
+  @media (max-width: 34rem) {
+    .plan-confirm-summary > div {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  /* Fakturatabell for KI-planer (innlogget). */
+  .plan-invoices {
+    margin-top: 1.5rem;
+  }
+
+  .plan-invoices h2 {
+    margin: 0 0 0.75rem;
+    font-size: 1.15rem;
+  }
+
+  .invoice-table-wrap {
+    overflow-x: auto;
+  }
+
+  .invoice-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.88rem;
+  }
+
+  .invoice-table th,
+  .invoice-table :global(td) {
+    text-align: left;
+    padding: 0.55rem 0.65rem;
+    border-bottom: 1px solid var(--border);
+    white-space: nowrap;
+  }
+
+  .invoice-table th {
+    color: var(--muted);
+    font-weight: 600;
+  }
+
+  /* Felles garanti-kort for personvern, sikker KI og ingen bindingstid. */
+  .planer-trust {
+    margin: 1.5rem 0 0;
+    border-color: var(--accent-line);
+    background: linear-gradient(155deg, var(--accent-soft), var(--surface) 62%);
+  }
+
+  .planer-trust-head {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.45rem;
+    margin-bottom: 1rem;
+  }
+
+  .planer-trust-head h2 {
+    margin: 0;
+    font-size: 1.12rem;
+  }
+
+  .planer-trust-list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.75rem 1.75rem;
+    font-size: 0.89rem;
+    line-height: 1.5;
+    color: var(--muted);
+  }
+
+  @media (max-width: 52rem) {
+    .planer-trust-list {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  .planer-trust-list li {
+    position: relative;
+    padding-left: 1.4rem;
+  }
+
+  .planer-trust-list li::before {
+    content: '✓';
+    position: absolute;
+    left: 0;
+    color: var(--accent);
+    font-weight: 700;
+  }
+
+  .planer-trust-list strong {
+    color: var(--fg-strong);
+  }
+
+  /* Tre tydelige avklaringskort under planene: full funksjonalitet uten plan,
+     hva ukekvoten dekker og muligheten til selvhosting. */
+  .planer-clarity {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 1.05rem;
+    margin: 1.5rem 0 0;
+  }
+
+  @media (max-width: 58rem) {
+    .planer-clarity {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  .clarity-card {
+    padding: 1.25rem 1.35rem;
+    border-radius: var(--radius);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    box-shadow: var(--shadow);
+  }
+
+  .clarity-tag {
+    margin: 0 0 0.35rem;
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--accent);
+  }
+
+  .clarity-card h2 {
+    margin: 0 0 0.45rem;
+    font-size: 1.02rem;
+  }
+
+  .clarity-card p:last-child {
+    margin: 0;
+    font-size: 0.89rem;
+    line-height: 1.52;
+    color: var(--muted);
+  }
+
+  /* Bunnkort med fakturainfo og lenke tilbake til Om KI og Priser. */
+  .planer-foot {
+    margin-top: 1.5rem;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1.15rem 2rem;
+    background: var(--surface-2);
+  }
+
+  .planer-foot-copy {
+    flex: 1 1 24rem;
+    max-width: 58ch;
+  }
+
+  .planer-foot-copy p {
+    margin: 0;
+    font-size: 0.9rem;
+    color: var(--fg);
+  }
+
+  .planer-foot-sub {
+    margin-top: 0.45rem !important;
+    color: var(--muted) !important;
+  }
+
+  .planer-foot-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.55rem;
+  }
+</style>
+
+<script>
+  import { reportUnexpectedError } from '../lib/clienterrors';
+  import { KI_PLANS, type PrintedKiPlan } from '../data/kiplaner';
+  import {
+    ApiError,
+    cancelKiSubscription,
+    getKiPurchase,
+    getKiStatus,
+    kiInvoicePdfUrl,
+    listKiInvoices,
+    setKiSubscription,
+    startKiPurchase,
+    type Company,
+    type KiBillingInvoice,
+    type KiStatus,
+  } from '../lib/api';
+  import { currentCompany, loadCompanies } from '../lib/company';
+  import { el, setStatus, show } from '../lib/dom';
+  import { formatDay } from '../lib/kiinput';
+  import { safeExternalHttpsUrl } from '../lib/links';
+  import {
+    buyNote,
+    deliveryLabel,
+    mayBuy,
+    mayManageSubscription,
+    monthLine,
+    nextLine,
+    planChangeQuote,
+    purchaseOutcome,
+    returnedReference,
+    STILL_OPEN,
+  } from '../lib/kiplan';
+  import { loadSession } from '../lib/session';
+
+  const planStatus = el<HTMLParagraphElement>('#plan-status');
+  const chooseButtons = [...document.querySelectorAll<HTMLButtonElement>('[data-choose]')];
+  const cancelBtn = el<HTMLButtonElement>('#plan-cancel');
+
+  const confirmDialog = el<HTMLDialogElement>('#plan-confirm-dialog');
+  const confirmForm = el<HTMLFormElement>('#plan-confirm-form');
+  const confirmCloseBtn = el<HTMLButtonElement>('#plan-confirm-close');
+  const confirmCancelBtn = el<HTMLButtonElement>('#plan-confirm-cancel');
+  const confirmAccept = el<HTMLInputElement>('#plan-confirm-accept');
+  const confirmSubmit = el<HTMLButtonElement>('#plan-confirm-submit');
+  const confirmStatus = el<HTMLParagraphElement>('#plan-confirm-status');
+  const confirmEmailWrap = el<HTMLLabelElement>('#plan-confirm-email-wrap');
+  const confirmEmailInput = el<HTMLInputElement>('#plan-confirm-email-input');
+
+  const PLANS_BY_CODE = new Map<string, PrintedKiPlan>(KI_PLANS.map((p) => [p.code, p]));
+
+  let activeKiStatus: KiStatus | null = null;
+  let activeCompany: Company | null = null;
+  let pendingPlanCode: string | null = null;
+  let defaultBillingEmail = '';
+
+  function formatIsoDate(iso: string): string {
+    const parts = iso.split('-');
+    if (parts.length !== 3) return iso;
+    return `${parts[2]}.${parts[1]}.${parts[0]}`;
+  }
+
+  function formatAmount(value: string): string {
+    const num = Number(value);
+    if (Number.isNaN(num)) return `${value} kr`;
+    return `${new Intl.NumberFormat('nb-NO', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(num)} kr`;
+  }
+
+  function drawInvoices(companyId: number, invoices: KiBillingInvoice[]): void {
+    const box = el('#plan-invoices');
+    const tbody = el('#plan-invoices-body');
+    tbody.replaceChildren();
+    show(box, invoices.length > 0);
+    for (const inv of invoices) {
+      const tr = document.createElement('tr');
+      const cells: string[] = [
+        inv.invoice_number ?? `#${inv.id}`,
+        `${inv.plan_name} (${formatIsoDate(inv.period_start)}–${formatIsoDate(inv.period_end)})`,
+        formatAmount(inv.amount_incl_vat),
+        formatIsoDate(inv.due_date),
+        deliveryLabel(inv),
+      ];
+      for (const value of cells) {
+        const td = document.createElement('td');
+        td.textContent = value;
+        tr.append(td);
+      }
+      const actionTd = document.createElement('td');
+      if (inv.has_pdf) {
+        const link = document.createElement('a');
+        link.href = kiInvoicePdfUrl(companyId, inv.id);
+        link.target = '_blank';
+        link.rel = 'noopener';
+        link.className = 'btn btn-ghost btn-small';
+        link.textContent = 'Last ned PDF';
+        actionTd.append(link);
+      }
+      tr.append(actionTd);
+      tbody.append(tr);
+    }
+  }
+
+  function drawPlans(company: Company, ki: KiStatus): void {
+    activeKiStatus = ki;
+    activeCompany = company;
+    el('#plan-month').textContent = monthLine(ki);
+    const meter = el<HTMLMeterElement>('#plan-meter');
+    if (ki.weekly !== null) {
+      meter.max = 100;
+      meter.value = Math.max(0, Math.min(100, ki.weekly.remaining_percent));
+      meter.setAttribute('aria-label', 'Kvote igjen denne uken i prosent');
+      show(meter, true);
+    } else if (ki.current !== null) {
+      meter.max = 100;
+      meter.value = Math.max(0, Math.min(100, ki.current.remaining_percent));
+      meter.setAttribute('aria-label', 'Kvote igjen denne måneden i prosent');
+      show(meter, true);
+    } else {
+      show(meter, false);
+    }
+
+    const next = nextLine(ki);
+    el('#plan-next').textContent = next ?? '';
+    show(el('#plan-next'), next !== null);
+    el('#plan-note').textContent = buyNote(ki, company.name);
+    show(el('#plan-company'), true);
+
+    const activeCode = ki.subscription?.plan ?? null;
+    const canSub = mayManageSubscription(ki);
+    const canAny = mayBuy(ki);
+    const canCancel = canSub && ki.subscription !== null && !ki.subscription.cancel_at_period_end;
+
+    if (ki.subscription?.billing_email) {
+      defaultBillingEmail = ki.subscription.billing_email;
+    }
+    show(el('#plan-manage'), canCancel);
+    show(cancelBtn, canCancel);
+
+    for (const card of document.querySelectorAll<HTMLElement>('[data-plan-card]')) {
+      const code = card.dataset.planCard ?? '';
+      const plan = PLANS_BY_CODE.get(code);
+      const isCurrent = activeCode === code;
+      card.dataset.active = isCurrent ? 'true' : 'false';
+      const badge = card.querySelector<HTMLElement>(`[data-plan-badge="${code}"]`);
+      if (badge !== null) {
+        badge.textContent =
+          isCurrent && ki.subscription?.cancel_at_period_end ? 'Avsluttes' : 'Aktiv';
+        show(badge, isCurrent);
+      }
+
+      const quote = plan !== undefined && canSub ? planChangeQuote(plan, ki) : null;
+      const diffBadge = card.querySelector<HTMLElement>(`[data-plan-diff-badge="${code}"]`);
+      if (diffBadge !== null) {
+        const showBadge = quote !== null && quote.cardDeltaBadge !== null && !isCurrent;
+        diffBadge.textContent = showBadge ? (quote.cardDeltaBadge ?? '') : '';
+        diffBadge.dataset.direction = quote?.kind === 'downgrade' ? 'downgrade' : 'upgrade';
+        show(diffBadge, showBadge);
+      }
+      const diffNote = card.querySelector<HTMLElement>(`[data-plan-diff-note="${code}"]`);
+      if (diffNote !== null) {
+        const showNote = quote !== null && quote.cardDeltaNote !== null;
+        diffNote.textContent = showNote ? (quote.cardDeltaNote ?? '') : '';
+        diffNote.dataset.direction = quote?.kind === 'downgrade' ? 'downgrade' : 'upgrade';
+        show(diffNote, showNote);
+      }
+    }
+
+    for (const button of chooseButtons) {
+      const code = button.dataset.choose ?? '';
+      const plan = PLANS_BY_CODE.get(code);
+      const isCurrent = activeCode === code;
+      if (canSub && plan !== undefined) {
+        if (isCurrent && !ki.subscription?.cancel_at_period_end) {
+          show(button, false);
+        } else {
+          const quote = planChangeQuote(plan, ki);
+          button.textContent = quote.buttonLabel;
+          show(button, true);
+        }
+      } else if (canAny) {
+        button.textContent = `Kjøp ${button.closest('.plan')?.querySelector('.plan-name')?.textContent ?? code}`;
+        show(button, true);
+      } else {
+        show(button, false);
+      }
+    }
+  }
+
+  function formatOrgnr(orgnr: string): string {
+    const digits = orgnr.replace(/\s+/g, '');
+    return digits.length === 9
+      ? `${digits.slice(0, 3)} ${digits.slice(3, 6)} ${digits.slice(6)}`
+      : orgnr;
+  }
+
+  function openConfirmDialog(company: Company, ki: KiStatus, plan: PrintedKiPlan): void {
+    const quote = planChangeQuote(plan, ki);
+    pendingPlanCode = plan.code;
+
+    el('#plan-confirm-title').textContent = quote.dialogTitle;
+    const lead = el('#plan-confirm-lead');
+    lead.textContent = quote.isBillingCompany
+      ? 'Eget faktureringsselskap: ingen faktura eller EHF sendes.'
+      : '';
+    show(lead, quote.isBillingCompany);
+
+    el('#plan-confirm-buyer').textContent = company.orgnr
+      ? `${company.name} (org.nr. ${formatOrgnr(company.orgnr)})`
+      : company.name;
+    el('#plan-confirm-plan').textContent = plan.includesUltra
+      ? `${plan.name}: ${plan.quotaLabel} (inkluderer Ultra)`
+      : `${plan.name}: ${plan.quotaLabel}`;
+    el('#plan-confirm-now').textContent = quote.dueNowLine;
+    el('#plan-confirm-monthly').textContent = quote.monthlyLine;
+    el('#plan-confirm-terms').textContent = quote.isBillingCompany
+      ? 'Ingen bindingstid. Avsluttes når som helst uten fakturering.'
+      : 'Månedlig forskuddsfaktura (EHF/PDF, 14 dagers forfall) fra Lindeman Technologies AS (org.nr. 938 193 045 MVA). Ingen bindingstid; oppsigelse gjelder fra neste periode, og påbegynt periode refunderes ikke.';
+    el('#plan-confirm-company-inline').textContent = company.name;
+
+    show(confirmEmailWrap, !quote.isBillingCompany);
+    confirmEmailInput.value = ki.subscription?.billing_email || defaultBillingEmail;
+
+    confirmAccept.checked = false;
+    confirmSubmit.disabled = true;
+    confirmSubmit.textContent = quote.confirmButtonLabel;
+    show(confirmStatus, false);
+    confirmDialog.showModal();
+  }
+
+  async function refreshPlans(company: Company): Promise<void> {
+    try {
+      const [ki, invoices] = await Promise.all([
+        getKiStatus(company.id),
+        listKiInvoices(company.id).catch((error: unknown) => {
+          reportUnexpectedError(error);
+          return [] as KiBillingInvoice[];
+        }),
+      ]);
+      drawPlans(company, ki);
+      drawInvoices(company.id, invoices);
+    } catch (error) {
+      reportUnexpectedError(error);
+      show(el('#plan-company'), false);
+    }
+  }
+
+  const pause = (ms: number): Promise<void> =>
+    new Promise((resolve) => window.setTimeout(resolve, ms));
+
+  async function settleReturn(company: Company, reference: string): Promise<void> {
+    window.history.replaceState(null, '', window.location.pathname);
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      try {
+        const outcome = purchaseOutcome(await getKiPurchase(company.id, reference));
+        setStatus(planStatus, outcome.text, outcome.tone);
+        if (outcome.settled) return;
+      } catch (error) {
+        setStatus(
+          planStatus,
+          error instanceof ApiError && error.status === 404
+            ? `Fant ingen betaling for ${company.name} med den lenken. Kjøpte du for et annet selskap, bytt til det i toppen av siden.`
+            : 'Fikk ikke sjekket betalingen. Last siden på nytt om litt.',
+        );
+        return;
+      }
+      await pause(2000);
+    }
+    setStatus(planStatus, STILL_OPEN, 'ok');
+  }
+
+  async function mount(): Promise<void> {
+    const session = await loadSession();
+    if (session === null) return;
+    if (defaultBillingEmail === '' && session.user.email) {
+      defaultBillingEmail = session.user.email;
+    }
+
+    const companies = await loadCompanies();
+    const company = currentCompany(companies);
+    if (company === undefined) return;
+
+    confirmAccept.addEventListener('change', () => {
+      confirmSubmit.disabled = !confirmAccept.checked;
+    });
+
+    confirmCloseBtn.addEventListener('click', () => confirmDialog.close());
+    confirmCancelBtn.addEventListener('click', () => confirmDialog.close());
+    confirmDialog.addEventListener('click', (event) => {
+      if (event.target === confirmDialog) confirmDialog.close();
+    });
+    confirmDialog.addEventListener('close', () => {
+      pendingPlanCode = null;
+      confirmAccept.checked = false;
+      confirmSubmit.disabled = true;
+      show(confirmStatus, false);
+    });
+
+    confirmForm.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (pendingPlanCode === null || activeCompany === null || activeKiStatus === null) return;
+      if (!confirmAccept.checked) {
+        setStatus(
+          confirmStatus,
+          'Du må krysse av for at du bekrefter fullmakt og godtar vilkårene før du bestiller.',
+        );
+        return;
+      }
+
+      const planCode = pendingPlanCode;
+      const targetCompany = activeCompany;
+      const email = confirmEmailInput.value.trim() || null;
+      if (email !== null) {
+        defaultBillingEmail = email;
+      }
+
+      confirmSubmit.disabled = true;
+      confirmCancelBtn.disabled = true;
+      for (const other of chooseButtons) other.disabled = true;
+      cancelBtn.disabled = true;
+      setStatus(confirmStatus, 'Bekrefter og aktiverer KI-plan …', 'ok');
+
+      try {
+        const result = await setKiSubscription(targetCompany.id, planCode, email, true);
+        confirmDialog.close();
+        const invNote =
+          result.invoice !== null
+            ? ` Faktura nr. ${result.invoice.invoice_number ?? result.invoice.id} er opprettet (${deliveryLabel(result.invoice).replace(/^[A-ZÆØÅ]/, (c) => c.toLowerCase())}).`
+            : activeKiStatus.is_billing_company === true
+              ? ' Eget faktureringsselskap: ingen faktura eller EHF sendt.'
+              : ' Ny ukekvote gjelder med en gang.';
+        setStatus(
+          planStatus,
+          `${result.subscription.plan_name} er aktiv for ${targetCompany.name}.${invNote}`,
+          'ok',
+        );
+        await refreshPlans(targetCompany);
+      } catch (error) {
+        setStatus(
+          confirmStatus,
+          error instanceof ApiError && error.status === 403
+            ? `Bare eieren av ${targetCompany.name} kan endre KI-plan.`
+            : error instanceof ApiError
+              ? `Kunne ikke oppdatere planen: ${error.message}`
+              : 'Kunne ikke oppdatere planen. Prøv igjen.',
+        );
+        confirmSubmit.disabled = !confirmAccept.checked;
+      } finally {
+        confirmCancelBtn.disabled = false;
+        for (const other of chooseButtons) other.disabled = false;
+        cancelBtn.disabled = false;
+      }
+    });
+
+    for (const button of chooseButtons) {
+      button.addEventListener('click', async () => {
+        const code = button.dataset.choose;
+        if (code === undefined || activeKiStatus === null) return;
+
+        if (activeKiStatus.subscription_available) {
+          const plan = PLANS_BY_CODE.get(code);
+          if (plan !== undefined) {
+            openConfirmDialog(company, activeKiStatus, plan);
+          }
+          return;
+        }
+
+        for (const other of chooseButtons) other.disabled = true;
+        cancelBtn.disabled = true;
+        try {
+          setStatus(planStatus, 'Sender deg til Mollie for å betale …', 'ok');
+          const { checkout_url } = await startKiPurchase(company.id, code);
+          const safeCheckoutUrl = safeExternalHttpsUrl(checkout_url);
+          if (safeCheckoutUrl === null) {
+            setStatus(planStatus, 'Ugyldig betalingslenke fra betalingstjenesten.');
+            return;
+          }
+          window.location.assign(safeCheckoutUrl);
+          return;
+        } catch (error) {
+          setStatus(
+            planStatus,
+            error instanceof ApiError && error.status === 403
+              ? `Bare eieren av ${company.name} kan endre KI-plan.`
+              : error instanceof ApiError
+                ? `Kunne ikke oppdatere planen: ${error.message}`
+                : 'Kunne ikke oppdatere planen. Prøv igjen.',
+          );
+        } finally {
+          for (const other of chooseButtons) other.disabled = false;
+          cancelBtn.disabled = false;
+        }
+      });
+    }
+
+    cancelBtn.addEventListener('click', async () => {
+      if (
+        !window.confirm(
+          `Avslutte KI-abonnementet for ${company.name}? Planen fortsetter ut inneværende periode, og det sendes ingen ny faktura etter det.`,
+        )
+      ) {
+        return;
+      }
+      cancelBtn.disabled = true;
+      for (const other of chooseButtons) other.disabled = true;
+      try {
+        const sub = await cancelKiSubscription(company.id);
+        setStatus(
+          planStatus,
+          `Abonnementet er sagt opp og avsluttes ${formatDay(sub.current_period_end)}. Ingen ny faktura blir sendt.`,
+          'ok',
+        );
+        await refreshPlans(company);
+      } catch (error) {
+        setStatus(
+          planStatus,
+          error instanceof ApiError
+            ? `Kunne ikke avslutte abonnementet: ${error.message}`
+            : 'Kunne ikke avslutte abonnementet. Prøv igjen.',
+        );
+      } finally {
+        cancelBtn.disabled = false;
+        for (const other of chooseButtons) other.disabled = false;
+      }
+    });
+
+    const reference = returnedReference(window.location.search);
+    if (reference !== null) await settleReturn(company, reference);
+    await refreshPlans(company);
+  }
+
+  void mount();
+</script>

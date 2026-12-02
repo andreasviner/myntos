@@ -24,6 +24,7 @@ personal national identity numbers never leave this module.
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urljoin, urlparse
@@ -32,6 +33,8 @@ import httpx
 
 from myntos.core.config import get_settings
 from myntos.integrations.altinn.tokens import AltinnAuthError, AltinnError
+
+logger = logging.getLogger(__name__)
 
 SCOPE = "altinn:clientdelegations/myclients.read"
 
@@ -44,7 +47,7 @@ _MAX_PAGES = 20
 
 def _client() -> httpx.AsyncClient:
     """HTTP client factory kept separate so tests can inject a stub transport."""
-    return httpx.AsyncClient(timeout=_HTTP_TIMEOUT)
+    return httpx.AsyncClient(timeout=_HTTP_TIMEOUT, follow_redirects=False)
 
 
 @dataclass(frozen=True)
@@ -61,20 +64,30 @@ class DelegatedClient:
 
 
 def _same_origin_next(base: str, next_url: Any) -> str | None:
-    """Resolve a pagination ``links.next`` value, refusing any different origin.
+    """Resolve a pagination ``links.next`` value, refusing any different origin (SEC-27).
 
-    Prevents forwarding the user's Altinn bearer token to a third-party host if
-    an upstream payload ever contains an unexpected redirect link.
+    Always validates scheme and netloc on the final resolved URL so inputs like
+    ``/https://evil.example/...`` or protocol-relative ``//evil.example/...``
+    can never forward the user's Altinn bearer token to a third-party host.
     """
     if not isinstance(next_url, str) or not next_url.strip():
         return None
     candidate = next_url.strip()
-    if candidate.startswith("/"):
-        return urljoin(f"{base}/", candidate.lstrip("/"))
+    if candidate.startswith("//") or "\\" in candidate:
+        logger.warning("Dropped protocol-relative or backslash pagination link from Altinn")
+        return None
     base_parsed = urlparse(base)
-    cand_parsed = urlparse(candidate)
-    if cand_parsed.scheme == base_parsed.scheme and cand_parsed.netloc == base_parsed.netloc:
-        return candidate
+    resolved = (
+        urljoin(f"{base.rstrip('/')}/", candidate) if candidate.startswith("/") else candidate
+    )
+    cand_parsed = urlparse(resolved)
+    if (
+        cand_parsed.scheme in {"http", "https"}
+        and cand_parsed.scheme == base_parsed.scheme
+        and cand_parsed.netloc == base_parsed.netloc
+    ):
+        return resolved
+    logger.warning("Dropped cross-origin pagination link from Altinn client delegations")
     return None
 
 
@@ -105,12 +118,20 @@ async def fetch_my_clients(
                     },
                 )
             except httpx.HTTPError as error:
+                logger.error(
+                    "Altinn client delegations fetch failed: %s",
+                    type(error).__name__,
+                    exc_info=error,
+                )
                 raise AltinnError(f"could not reach Altinn at {base}") from error
             # Only send explicit query params on the initial request; subsequent
             # ``links.next`` URLs already carry their own query string.
             params = None
 
             if response.status_code in {httpx.codes.UNAUTHORIZED, httpx.codes.FORBIDDEN}:
+                logger.error(
+                    "Altinn client delegations refused token with HTTP %d", response.status_code
+                )
                 raise AltinnAuthError(
                     f"Altinn would not list delegated clients ({response.status_code})"
                     f" - the token needs the {SCOPE} scope, registered on the ID-porten"
@@ -118,6 +139,7 @@ async def fetch_my_clients(
                     " from a person's ID-porten token"
                 )
             if response.status_code != httpx.codes.OK:
+                logger.error("Altinn client delegations answered HTTP %d", response.status_code)
                 raise AltinnError(
                     f"Altinn would not list delegated clients ({response.status_code})"
                 )
@@ -125,6 +147,7 @@ async def fetch_my_clients(
             try:
                 payload: Any = response.json()
             except ValueError as error:
+                logger.error("Altinn client delegations returned unreadable JSON", exc_info=error)
                 raise AltinnError("Altinn's client-delegations answer was not JSON") from error
 
             entries, candidate_next = _entries_and_next(payload)
@@ -144,6 +167,7 @@ def _entries_and_next(payload: Any) -> tuple[list[dict[str, Any]], Any]:
             links = payload.get("links")
             next_link = links.get("next") if isinstance(links, dict) else None
             return [item for item in data if isinstance(item, dict)], next_link
+    logger.error("Altinn client delegations returned unexpected JSON shape")
     raise AltinnError("Altinn's client-delegations answer was not a list of clients")
 
 

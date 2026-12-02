@@ -359,20 +359,22 @@ async def read_saldobalanse(
     db: DbSession,
     file: Annotated[UploadFile, File()],
 ) -> SaldobalanseResponse:
-    """A saldobalanse read into lines for the form. Nothing is posted or stored.
+    """Read a saldobalanse (CSV or Excel ``.xlsx``) into lines for the form. Posts nothing.
 
     A saldobalanse (trial balance) is the list of every account's balance that
     the previous accounting system exports; taken after its year-end close, it
     is this company's opening balance. Upload it as ``multipart/form-data`` in
-    the field ``file``: CSV, at most 2 MB, first row headings, one of them
-    «Konto» or «Kontonr», and the balance either in one signed column
-    («Utgående saldo», «UB» or «Saldo»; positive is debit) or in a «Debet» and
-    «Kredit» pair. The answer is the same review as ``/kontroll``, with the
-    lines to send on to it, plus ``source_filename`` and ``source_sha256`` so
-    ``POST /inngaende-balanse`` can archive a primary-documentation PDF bilag on
-    the posted ``IB`` voucher. ``party_id`` is never filled, since the file does
-    not say which customer an open item belongs to. 422
-    ``invalid_saldobalanse`` names the line or column it could not read.
+    the field ``file``: CSV or Excel ``.xlsx``, at most 10 MB, with column
+    headings including «Konto»/«Kontonr»/«Account» and the balance either in one
+    signed column («Utgående saldo», «UB», «Saldo», «Ending Balance»; positive
+    is debit) or in a «Debet»/«Kredit» (or «YTD Debit»/«YTD Credit») pair.
+    Banner rows above the header are skipped automatically. The answer is the
+    same review as ``/kontroll``, with the lines to send on to it, plus
+    ``source_filename`` and ``source_sha256`` so ``POST /inngaende-balanse``
+    can archive a primary-documentation PDF bilag on the posted ``IB`` voucher.
+    ``party_id`` is never filled, since the file does not say which customer an
+    open item belongs to. 422 ``invalid_saldobalanse`` names the line or column
+    it could not read.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     content = await file.read(MAX_BYTES + 1)
@@ -439,14 +441,14 @@ async def import_saldobalanse_csv(
     file: Annotated[UploadFile, File()],
     korriger: Annotated[bool, Form()] = False,
 ) -> PostedVoucherResponse | JSONResponse:
-    """Import a saldobalanse CSV, post the ``IB`` opening voucher, and archive a PDF bilag.
+    """Import a saldobalanse (CSV or Excel ``.xlsx``), post the ``IB`` voucher, and archive PDF.
 
-    Parses the uploaded saldobalanse CSV (same format as ``/saldobalanse``),
-    posts the opening-balance voucher into the ``IB`` journal (optionally
-    replacing a standing one when ``korriger=true``), renders a printable A4 PDF
-    copy carrying the original CSV filename and SHA-256 digest, and archives it
-    into the append-only bilag store attached to the posted ``IB`` voucher
-    (bokføringsloven § 13 primary documentation).
+    Parses the uploaded saldobalanse CSV or Excel workbook (same formats as
+    ``/saldobalanse``), posts the opening-balance voucher into the ``IB``
+    journal (optionally replacing a standing one when ``korriger=true``),
+    renders a printable A4 PDF copy carrying the original filename and SHA-256
+    digest, and archives it into the append-only bilag store attached to the
+    posted ``IB`` voucher (bokføringsloven § 13 primary documentation).
 
     Answers 201 with the posted voucher plus ``attachment_id``,
     ``attachment_filename``, and ``attachment_sha256``. Refusals: 422

@@ -78,6 +78,20 @@ def run(database: sa.Engine, statement: str, **params: Any) -> None:
         connection.execute(sa.text(statement), params)
 
 
+def _verify_email_from_outbox(client: TestClient) -> None:
+    """Confirm the latest pending email verification link from the test outbox (SEC-08)."""
+    from myntos.api.deps import get_mailer
+
+    outbox = cast(RecordingMailer, client.app.dependency_overrides[get_mailer]())  # type: ignore[attr-defined]
+    marker = "/bekreft-epost/#token="
+    for mail in reversed(outbox.sent):
+        if marker in mail.text:
+            token = mail.text.split(marker, maxsplit=1)[1].split()[0]
+            resp = write(client, "POST", "/api/v1/auth/email/verify", json={"token": token})
+            assert resp.status_code in (204, 400), resp.text
+            return
+
+
 def _enable_totp(
     client: TestClient,
     *,
@@ -85,6 +99,7 @@ def _enable_totp(
     now: datetime | None = None,
 ) -> tuple[str, list[str]]:
     """Run setup + confirm for the signed-in account and return (secret, recovery_codes)."""
+    _verify_email_from_outbox(client)
     setup = write(client, "POST", "/api/v1/account/totp/setup", json={"password": password})
     assert setup.status_code == 200, setup.text
     secret: str = setup.json()["secret"]
@@ -161,6 +176,7 @@ def test_verify_totp_handles_skew_and_monotonic_replay_protection() -> None:
 
 def test_unconfigured_totp_key_fails_closed(client: TestClient) -> None:
     register(client, KARI)
+    _verify_email_from_outbox(client)
     status_res = client.get("/api/v1/account/totp")
     assert status_res.status_code == 200
     assert status_res.json() == {
@@ -186,6 +202,7 @@ def test_setup_encrypts_secret_and_unconfirmed_setup_does_not_block_login(
     database: sa.Engine,
 ) -> None:
     register(client, KARI)
+    _verify_email_from_outbox(client)
 
     # Setup requires confirming the current password.
     missing_pw = write(client, "POST", "/api/v1/account/totp/setup", json={})
@@ -282,6 +299,7 @@ def test_login_totp_flow_and_replay_rejection(
     monkeypatch.setattr(totp_service, "utc_now", lambda: current_time[0])
 
     register(client, KARI)
+    _verify_email_from_outbox(client)
     with caplog.at_level(logging.DEBUG):
         secret, recovery_codes = _enable_totp(client, now=t0)
         write(client, "POST", "/api/v1/auth/logout")
@@ -375,6 +393,7 @@ def test_wrong_totp_codes_trigger_account_lockout_even_across_challenges(
     monkeypatch.setattr(totp_service, "utc_now", lambda: current_time[0])
 
     register(client, KARI)
+    _verify_email_from_outbox(client)
     secret, _ = _enable_totp(client, now=t0)
     write(client, "POST", "/api/v1/auth/logout")
     client.cookies.clear()
@@ -434,6 +453,7 @@ def test_challenge_expires_after_five_minutes_and_caps_at_five_attempts(
     monkeypatch.setattr(totp_service, "utc_now", lambda: current_time[0])
 
     register(client, KARI)
+    _verify_email_from_outbox(client)
     secret, _ = _enable_totp(client, now=t0)
     write(client, "POST", "/api/v1/auth/logout")
     client.cookies.clear()
@@ -483,6 +503,7 @@ def test_missing_or_wrong_encryption_key_at_login_fails_closed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     register(client, KARI)
+    _verify_email_from_outbox(client)
     secret, _ = _enable_totp(client)
     write(client, "POST", "/api/v1/auth/logout")
     client.cookies.clear()
@@ -513,6 +534,7 @@ def test_recovery_code_is_single_use_and_regeneration_invalidates_old_codes(
     totp_key: str,
 ) -> None:
     register(client, KARI)
+    _verify_email_from_outbox(client)
     _, codes = _enable_totp(client)
     first_code, second_code = codes[0], codes[1]
 
@@ -551,15 +573,24 @@ def test_recovery_code_is_single_use_and_regeneration_invalidates_old_codes(
     assert ok2.status_code == 200
     assert client.get("/api/v1/account/totp").json()["recovery_codes_remaining"] == 6
 
-    # Regenerating requires confirming password.
+    # Regenerating requires confirming password AND a valid 2FA/recovery code (SEC-19).
     bad_pw = write(
         client, "POST", "/api/v1/account/totp/recovery-codes", json={"password": "feil-passord"}
     )
     assert bad_pw.status_code == 403
     assert bad_pw.json()["code"] == "reauthentication_failed"
 
-    regen = write(
+    missing_code = write(
         client, "POST", "/api/v1/account/totp/recovery-codes", json={"password": PASSWORD}
+    )
+    assert missing_code.status_code == 401
+    assert missing_code.json()["code"] == "invalid_totp_code"
+
+    regen = write(
+        client,
+        "POST",
+        "/api/v1/account/totp/recovery-codes",
+        json={"password": PASSWORD, "code": codes[3]},
     )
     assert regen.status_code == 200
     new_codes = regen.json()["recovery_codes"]
@@ -593,7 +624,8 @@ def test_disable_totp_requires_password_and_clears_tables(
     database: sa.Engine,
 ) -> None:
     register(client, KARI)
-    _enable_totp(client)
+    _verify_email_from_outbox(client)
+    _, codes = _enable_totp(client)
 
     missing_pw = write(client, "POST", "/api/v1/account/totp/disable", json={})
     assert missing_pw.status_code == 403
@@ -605,7 +637,18 @@ def test_disable_totp_requires_password_and_clears_tables(
     assert wrong_pw.status_code == 403
     assert wrong_pw.json()["code"] == "reauthentication_failed"
 
-    disabled = write(client, "POST", "/api/v1/account/totp/disable", json={"password": PASSWORD})
+    missing_code = write(
+        client, "POST", "/api/v1/account/totp/disable", json={"password": PASSWORD}
+    )
+    assert missing_code.status_code == 401
+    assert missing_code.json()["code"] == "invalid_totp_code"
+
+    disabled = write(
+        client,
+        "POST",
+        "/api/v1/account/totp/disable",
+        json={"password": PASSWORD, "code": codes[0]},
+    )
     assert disabled.status_code == 204
     assert scalar(database, "SELECT count(*) FROM user_totp") == 0
     assert scalar(database, "SELECT count(*) FROM user_recovery_code") == 0
@@ -628,6 +671,7 @@ def test_passwordless_account_is_refused_totp(
     database: sa.Engine,
 ) -> None:
     register(client, KARI)
+    _verify_email_from_outbox(client)
     run(database, "UPDATE app_user SET password_hash = NULL WHERE email = :e", e=KARI)
 
     status_res = client.get("/api/v1/account/totp").json()
@@ -656,7 +700,7 @@ def test_bankid_account_is_refused_totp_and_switch_to_bankid_clears_totp(
     write(client, "POST", "/api/v1/auth/logout")
     client.cookies.clear()
     register(client, "ola@example.no", full_name="Ola Nordmann")
-    _enable_totp(client)
+    _, ola_codes = _enable_totp(client)
     # Also create an in-flight login challenge for Ola.
     other = TestClient(cast(Any, client.app), base_url=TEST_ORIGIN)
     step1 = write(
@@ -668,7 +712,7 @@ def test_bankid_account_is_refused_totp_and_switch_to_bankid_clears_totp(
     assert scalar(database, "SELECT count(*) FROM totp_login_challenge") == 1
 
     ola_bankid = {**KARI_BANKID, "sub": "{22222222-3333-4444-5555-666666666666}", "name": "Ola"}
-    switched = _link(client, broker, ola_bankid)
+    switched = _link(client, broker, ola_bankid, totp_code=ola_codes[0])
     assert switched.status_code == 303
 
     assert scalar(database, "SELECT count(*) FROM user_totp") == 0
@@ -684,6 +728,7 @@ def test_password_reset_keeps_totp_intact_and_clears_old_challenges(
 ) -> None:
     """Password reset must NOT disable 2FA (otherwise a stolen inbox bypasses 2FA)."""
     register(client, KARI)
+    _verify_email_from_outbox(client)
     _, codes = _enable_totp(client)
 
     # Create a pending login challenge under the old password.
@@ -750,6 +795,7 @@ def test_gdpr_erasure_deletes_totp_for_outright_delete_and_tombstone(
 ) -> None:
     # Case 1: outright deletion (no retained books).
     register(client, KARI)
+    _verify_email_from_outbox(client)
     _enable_totp(client)
     other = TestClient(cast(Any, client.app), base_url=TEST_ORIGIN)
     write(other, "POST", "/api/v1/auth/login", json={"email": KARI, "password": PASSWORD})
@@ -828,5 +874,6 @@ def test_agent_keys_are_refused_on_all_totp_routes(
         headers=headers,
         json={"challenge_token": "does-not-exist", "code": "123456"},
     )
-    assert login_totp_res.status_code in (401, 403)
+    assert login_totp_res.status_code == 401, login_totp_res.text
+    assert login_totp_res.json()["code"] == "invalid_totp_challenge"
     assert client.cookies.get("myntos_session") is not None  # existing cookie unchanged

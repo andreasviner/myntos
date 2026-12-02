@@ -41,6 +41,15 @@ from typing import Any
 import httpx
 
 from myntos.core.config import get_settings
+from myntos.domain.webhooks.errors import InvalidWebhookUrlError
+from myntos.domain.webhooks.ssrf import (
+    HostResolver,
+    build_ssrf_transport,
+    read_bounded_response,
+    validate_webhook_url,
+    verify_host_addresses_async,
+)
+from myntos.integrations import vertex
 
 logger = logging.getLogger(__name__)
 
@@ -95,14 +104,108 @@ class LoyndPaymentRequiredError(LoyndPaidLevelRefusedError):
     """Løynd refused a paid model because Myntos's own balance there is spent."""
 
 
+class _CustomBackendFailedError(LoyndUnavailableError):
+    """Internal marker: a company's custom AI endpoint failed before yielding content."""
+
+
+@dataclass(frozen=True)
+class CustomEndpointConfig:
+    """Resolved OpenAI-compatible target for one level on a company's own AI backend.
+
+    Constructed by :mod:`myntos.domain.ki.backend` from the company's
+    ``ki_custom_backend`` row and attached to :class:`Model` so chat, bilag
+    reading, invoice drafting, deep analysis and KI-revisor route to the
+    company's chosen endpoint transparently without counting against Myntos's
+    weekly KI plan quotas.
+    """
+
+    chat_url: str
+    model: str
+    api_key: str | None = None
+    extra_headers: dict[str, str] = field(default_factory=dict)
+    extra_body: dict[str, Any] = field(default_factory=dict)
+    timeout_seconds: float | None = None
+    provider: str = "custom"
+    # Only Løynd understands ``"search": false``; strict OpenAI-compatible servers
+    # reject unknown top-level parameters with HTTP 400.
+    send_loynd_no_search: bool = False
+    allow_insecure_urls: bool = False
+    transport: httpx.AsyncBaseTransport | None = None
+    resolver: HostResolver | None = None
+
+
+def _build_custom_payload(
+    *,
+    cfg: CustomEndpointConfig,
+    level: Level,
+    system: str,
+    prompt: str,
+    max_tokens: int,
+    history: Sequence[tuple[str, str]],
+    stream_flag: bool,
+) -> dict[str, Any]:
+    """Assemble the OpenAI-compatible ``/chat/completions`` body for a custom endpoint."""
+    payload: dict[str, Any] = {
+        "model": cfg.model,
+        "messages": _messages(system=system, prompt=prompt, history=history),
+        "max_tokens": max_tokens + _REASONING_ROOM[level],
+        "temperature": 0,
+        "stream": stream_flag,
+    }
+    if cfg.send_loynd_no_search:
+        payload.update(_NEVER_SEARCH)
+    if cfg.extra_body:
+        if "max_completion_tokens" in cfg.extra_body and "max_tokens" not in cfg.extra_body:
+            payload.pop("max_tokens", None)
+        for key, value in cfg.extra_body.items():
+            if key in {"messages", "stream"}:
+                continue
+            if value is None:
+                # Explicit JSON null lets users strip parameters rejected by a
+                # model (e.g. ``{"temperature": null}`` for reasoning models).
+                payload.pop(key, None)
+            else:
+                payload[key] = value
+    return payload
+
+
+def _build_custom_headers(cfg: CustomEndpointConfig) -> dict[str, str]:
+    """Assemble HTTP headers for a custom endpoint, preserving Bearer auth unless overridden."""
+    headers: dict[str, str] = {"Content-Type": "application/json"}
+    if cfg.api_key:
+        headers["Authorization"] = f"Bearer {cfg.api_key}"
+    for name, value in cfg.extra_headers.items():
+        headers[name] = value
+    return headers
+
+
+def _extract_message_text(body: dict[str, Any]) -> str | None:
+    """Read assistant text from an OpenAI-compatible chat completion response."""
+    try:
+        content = body["choices"][0]["message"]["content"]
+    except (KeyError, IndexError, TypeError):
+        return None
+    if isinstance(content, str):
+        return content.strip()
+    if isinstance(content, list):
+        parts: list[str] = []
+        for item in content:
+            if isinstance(item, dict) and isinstance(item.get("text"), str):
+                parts.append(item["text"])
+        if parts:
+            return "".join(parts).strip()
+    return None
+
+
 class Level(enum.StrEnum):
     """How much model a question gets: what the person picks beside the text box.
 
-    Three, and the names are the ones the page shows in bokmål («Gratis»,
-    «Medium», «Smart»). Each is a *level* and not a model on purpose: the
-    model behind it is configuration (``LOYND_MODEL``, ``LOYND_MODEL_MEDIUM``,
-    ``LOYND_MODEL_THINKING``), and by default the paid two are Løynd's own live
-    tiers, which follow the best model in their class without a release here.
+    Four levels, named («Lite», «Medium», «Smart», «Ultra»). Each is
+    a *level* and not a hardcoded model on purpose: «Lite», «Medium» and
+    «Smart» route to Løynd (``LOYND_MODEL``, ``LOYND_MODEL_MEDIUM``,
+    ``LOYND_MODEL_THINKING``), while «Ultra» routes text-only prompts to Google
+    Cloud Vertex AI in the EU (``VERTEX_AI_MODEL``) for companies on ``KI Pro``
+    or ``KI Ekspert``.
     """
 
     # Løynd's own model on its own machines. Costs Myntos nothing per token, so
@@ -110,9 +213,10 @@ class Level(enum.StrEnum):
     FREE = "free"
     # A larger model, answering directly. Paid: counted against the plan.
     MEDIUM = "medium"
-    # The largest, which reasons before it answers. Paid, and the reasoning is
-    # tokens too, which is why it is the level a plan runs out of first.
+    # The largest Løynd model, which reasons before it answers. Paid.
     THINKING = "thinking"
+    # Frontier closed model on Google Cloud Vertex AI in the EU (KI Pro / KI Ekspert).
+    ULTRA = "ultra"
 
     @property
     def is_paid(self) -> bool:
@@ -128,6 +232,7 @@ _REASONING_ROOM: dict[Level, int] = {
     Level.FREE: 0,
     Level.MEDIUM: 4096,
     Level.THINKING: 12288,
+    Level.ULTRA: 16384,
 }
 
 # How long one whole answer may take. The free model was measured (the comment
@@ -139,6 +244,7 @@ _READ_TIMEOUT: dict[Level, float] = {
     Level.FREE: 20.0,
     Level.MEDIUM: 120.0,
     Level.THINKING: 300.0,
+    Level.ULTRA: 300.0,
 }
 
 
@@ -177,17 +283,19 @@ _FALLBACK_PRICING: dict[Level, ModelPricing] = {
     Level.FREE: ModelPricing(Decimal("0"), Decimal("0"), free=True),
     Level.MEDIUM: ModelPricing(Decimal("1.38"), Decimal("6.44")),
     Level.THINKING: ModelPricing(Decimal("8.625"), Decimal("50.60")),
+    Level.ULTRA: ModelPricing(Decimal("36.30"), Decimal("181.50")),
 }
 
 
 @dataclass(frozen=True)
 class PaidCall:
-    """One paid completion answered by Løynd, for live NOK cost calculation."""
+    """One paid completion answered by Løynd or Vertex AI EU, for NOK cost calculation."""
 
     level: Level
     model_id: str | None
     prompt_tokens: int
     completion_tokens: int
+    cached_prompt_tokens: int = 0
 
 
 def _extract_tokens(reported: object) -> tuple[int, int]:
@@ -241,12 +349,14 @@ class Usage:
 
 
 def model_name(level: Level) -> str:
-    """The model Løynd is asked for at ``level``."""
+    """The model Myntos asks for at ``level``."""
     settings = get_settings()
     if level is Level.MEDIUM:
         return settings.loynd_model_medium
     if level is Level.THINKING:
         return settings.loynd_model_thinking
+    if level is Level.ULTRA:
+        return vertex.model_name(settings)
     return settings.loynd_model
 
 
@@ -363,17 +473,97 @@ class Model:
     #: (``_READ_TIMEOUT``) is too short: a batch of vouchers answered in one go
     #: is a far longer answer than a bilag's few fields. Never shortens it.
     read_timeout: float | None = None
+    #: Optional company-configured OpenAI-compatible target for ``self.level``.
+    #: When set, completions and streams go to this endpoint instead of Myntos's
+    #: built-in Løynd key and never count against Myntos's weekly KI quota.
+    custom: CustomEndpointConfig | None = None
+    #: Optional custom target configured for ``Level.FREE``. When set, a failed
+    #: custom paid level never falls back silently to Myntos's built-in Løynd.
+    custom_free: CustomEndpointConfig | None = None
+    #: True when a company's custom backend failed and the request fell back to
+    #: Myntos's built-in free model (distinct from ``fell_back`` for Løynd plans).
+    custom_fell_back: bool = False
 
     def _refused(self) -> None:
         self.level = Level.FREE
         self.fell_back = True
 
+    def _custom_refused(self) -> None:
+        self.level = Level.FREE
+        self.custom = None
+        self.custom_fell_back = True
+
+    def _can_fallback_to_builtin_free(self) -> bool:
+        """Whether a failed custom paid call may fall back to built-in Løynd ``free``."""
+        return self.level.is_paid and self.custom_free is None and is_configured()
+
     def _heard(self, response: httpx.Response) -> None:
         """Keep who answered, on this handle and the one asking."""
+        raw_model = (response.headers.get(MODEL_HEADER) or "").strip()
+        raw_location = (response.headers.get(LOCATION_HEADER) or "").strip()
+        model_val = raw_model[:80] if raw_model else None
+        location_val = raw_location[:12] if raw_location else None
         asking = _ON_BEHALF.get()
         for handle in (self,) if asking is None or asking is self else (self, asking):
-            handle.answered_model = response.headers.get(MODEL_HEADER) or None
-            handle.answered_location = response.headers.get(LOCATION_HEADER) or None
+            handle.answered_model = model_val
+            handle.answered_location = location_val
+
+    def _heard_custom(
+        self,
+        cfg: CustomEndpointConfig,
+        response: httpx.Response,
+        *,
+        body_model: object = None,
+    ) -> None:
+        resolved_model = (
+            (response.headers.get(MODEL_HEADER) or "").strip()
+            or (body_model.strip() if isinstance(body_model, str) and body_model.strip() else None)
+            or cfg.model
+        )[:80]
+        resolved_location = (
+            (response.headers.get(LOCATION_HEADER) or "").strip()
+            or ("loynd-custom" if cfg.provider == "loynd" else "custom")
+        )[:12]
+        asking = _ON_BEHALF.get()
+        for handle in (self,) if asking is None or asking is self else (self, asking):
+            handle.answered_model = resolved_model
+            handle.answered_location = resolved_location
+
+    def _count_custom(self, reported: object) -> None:
+        """Record internal token telemetry for a custom call without billing Myntos quota."""
+        asking = _ON_BEHALF.get()
+        for handle in (self,) if asking is None or asking is self else (self, asking):
+            handle.reported.add(reported)
+
+    def _heard_vertex(self, *, body_model: object = None) -> None:
+        resolved_model = (
+            body_model if isinstance(body_model, str) and body_model.strip() else None
+        ) or vertex.model_name()
+        resolved_location = f"vertex-{vertex.location()}"
+        asking = _ON_BEHALF.get()
+        for handle in (self,) if asking is None or asking is self else (self, asking):
+            handle.answered_model = resolved_model
+            handle.answered_location = resolved_location
+
+    def _count_vertex(self, reported: object) -> None:
+        prompt, cached, output = vertex.extract_usage(reported)
+        if prompt <= 0 and output <= 0:
+            return
+        self.usage.prompt_tokens += prompt
+        self.usage.completion_tokens += output
+        self.paid_calls.append(
+            PaidCall(
+                level=Level.ULTRA,
+                model_id=self.answered_model,
+                prompt_tokens=prompt,
+                completion_tokens=output,
+                cached_prompt_tokens=cached,
+            )
+        )
+        asking = _ON_BEHALF.get()
+        for handle in (self,) if asking is None or asking is self else (self, asking):
+            handle.reported.prompt_tokens += prompt
+            handle.reported.completion_tokens += output
 
     async def complete(
         self,
@@ -389,7 +579,27 @@ class Model:
         it is called, so the free path is the one it always was, and whatever
         stands in for it (a test's fake model) stands in for this too.
         """
-        if self.level.is_paid:
+        if self.custom is not None:
+            try:
+                return await self._complete_custom(
+                    self.custom,
+                    system=system,
+                    prompt=prompt,
+                    max_tokens=max_tokens,
+                    history=history,
+                )
+            except _CustomBackendFailedError:
+                if not self._can_fallback_to_builtin_free():
+                    raise
+                self._custom_refused()
+        elif self.level is Level.ULTRA:
+            try:
+                return await self._complete_vertex(
+                    system=system, prompt=prompt, max_tokens=max_tokens, history=history
+                )
+            except LoyndPaidLevelRefusedError:
+                self._refused()
+        elif self.level.is_paid:
             try:
                 return await self._complete(
                     system=system, prompt=prompt, max_tokens=max_tokens, history=history
@@ -423,7 +633,37 @@ class Model:
         A refusal arrives as the status line, before the first piece, so asking
         again at the free level never repeats text the caller already has.
         """
-        if self.level.is_paid:
+        if self.custom is not None:
+            started = False
+            try:
+                async for piece in self._stream_custom(
+                    self.custom,
+                    system=system,
+                    prompt=prompt,
+                    max_tokens=max_tokens,
+                    history=history,
+                ):
+                    started = True
+                    yield piece
+                return
+            except _CustomBackendFailedError:
+                if started or not self._can_fallback_to_builtin_free():
+                    raise
+                self._custom_refused()
+        elif self.level is Level.ULTRA:
+            started = False
+            try:
+                async for piece in self._stream_vertex(
+                    system=system, prompt=prompt, max_tokens=max_tokens, history=history
+                ):
+                    started = True
+                    yield piece
+                return
+            except LoyndPaidLevelRefusedError:
+                if started:
+                    raise
+                self._refused()
+        elif self.level.is_paid:
             started = False
             try:
                 async for piece in self._stream(
@@ -615,6 +855,377 @@ class Model:
             )
             raise _logged(LoyndUnavailableError("fikk ikke svar fra Løynd")) from error
 
+    async def _complete_custom(
+        self,
+        cfg: CustomEndpointConfig,
+        *,
+        system: str,
+        prompt: str,
+        max_tokens: int = 16,
+        history: Sequence[tuple[str, str]] = (),
+    ) -> str:
+        """One completion against a company-configured OpenAI-compatible endpoint."""
+        try:
+            validate_webhook_url(cfg.chat_url, allow_insecure=cfg.allow_insecure_urls)
+            if cfg.resolver is not None and cfg.transport is not None:
+                await verify_host_addresses_async(
+                    cfg.chat_url,
+                    allow_insecure=cfg.allow_insecure_urls,
+                    resolver=cfg.resolver,
+                )
+        except InvalidWebhookUrlError as error:
+            logger.warning("Blocked custom KI backend request (%s): ssrf_blocked", self.level.value)
+            raise _logged(
+                _CustomBackendFailedError("den egne KI-adressen ble blokkert av sikkerhetssjekken")
+            ) from error
+
+        payload = _build_custom_payload(
+            cfg=cfg,
+            level=self.level,
+            system=system,
+            prompt=prompt,
+            max_tokens=max_tokens,
+            history=history,
+            stream_flag=False,
+        )
+        headers = _build_custom_headers(cfg)
+        asking = _ON_BEHALF.get()
+        read = self.read_timeout or (asking.read_timeout if asking is not None else None)
+        base_timeout = (
+            float(cfg.timeout_seconds)
+            if cfg.timeout_seconds is not None
+            else _READ_TIMEOUT[self.level]
+        )
+        timeout = httpx.Timeout(max(read or 0.0, base_timeout), connect=5.0)
+        effective_transport = (
+            cfg.transport
+            if cfg.transport is not None
+            else build_ssrf_transport(
+                allow_insecure=cfg.allow_insecure_urls,
+                resolver=cfg.resolver,
+            )
+        )
+
+        try:
+            async with (
+                httpx.AsyncClient(
+                    timeout=timeout,
+                    follow_redirects=False,
+                    transport=effective_transport,
+                    trust_env=False,
+                ) as client,
+                client.stream("POST", cfg.chat_url, json=payload, headers=headers) as response,
+            ):
+                if 300 <= response.status_code < 400:
+                    logger.warning(
+                        "Custom KI backend redirected request (%s): HTTP %d",
+                        self.level.value,
+                        response.status_code,
+                    )
+                    raise _logged(
+                        _CustomBackendFailedError(
+                            "den egne KI-serveren forsøkte å videresende forespørselen"
+                        )
+                    )
+                response.raise_for_status()
+                raw_body = await read_bounded_response(response, max_bytes=4 * 1024 * 1024)
+                body: dict[str, Any] = json.loads(raw_body)
+        except InvalidWebhookUrlError as error:
+            logger.warning("Blocked custom KI backend request (%s): ssrf_blocked", self.level.value)
+            raise _logged(
+                _CustomBackendFailedError("den egne KI-adressen ble blokkert av sikkerhetssjekken")
+            ) from error
+        except _CustomBackendFailedError:
+            raise
+        except (httpx.HTTPError, ValueError) as error:
+            # Warning rather than error: an outage on a customer's own endpoint
+            # is not a Myntos server failure and should not crowd /drift/.
+            logger.warning(
+                "Custom KI backend did not answer (%s): %s",
+                self.level.value,
+                _error_detail(error),
+            )
+            raise _logged(
+                _CustomBackendFailedError("fikk ikke svar fra den egne KI-modellen")
+            ) from error
+
+        if not isinstance(body, dict):
+            logger.warning("Custom KI backend returned non-object JSON (%s)", self.level.value)
+            raise _logged(_CustomBackendFailedError("uventet svarformat fra den egne KI-modellen"))
+        self._heard_custom(cfg, response, body_model=body.get("model"))
+        self._count_custom(body.get("usage"))
+        content = _extract_message_text(body)
+        if content is None:
+            logger.warning(
+                "Custom KI backend returned unexpected chat response (%s)", self.level.value
+            )
+            raise _logged(_CustomBackendFailedError("uventet svarformat fra den egne KI-modellen"))
+        return content
+
+    async def _stream_custom(
+        self,
+        cfg: CustomEndpointConfig,
+        *,
+        system: str,
+        prompt: str,
+        max_tokens: int = 16,
+        history: Sequence[tuple[str, str]] = (),
+    ) -> AsyncIterator[str]:
+        """Streaming completion against a company-configured OpenAI-compatible endpoint."""
+        try:
+            validate_webhook_url(cfg.chat_url, allow_insecure=cfg.allow_insecure_urls)
+            if cfg.resolver is not None and cfg.transport is not None:
+                await verify_host_addresses_async(
+                    cfg.chat_url,
+                    allow_insecure=cfg.allow_insecure_urls,
+                    resolver=cfg.resolver,
+                )
+        except InvalidWebhookUrlError as error:
+            logger.warning("Blocked custom KI backend stream (%s): ssrf_blocked", self.level.value)
+            raise _logged(
+                _CustomBackendFailedError("den egne KI-adressen ble blokkert av sikkerhetssjekken")
+            ) from error
+
+        payload = _build_custom_payload(
+            cfg=cfg,
+            level=self.level,
+            system=system,
+            prompt=prompt,
+            max_tokens=max_tokens,
+            history=history,
+            stream_flag=True,
+        )
+        headers = _build_custom_headers(cfg)
+        stream_timeout = (
+            httpx.Timeout(float(cfg.timeout_seconds), connect=5.0)
+            if cfg.timeout_seconds is not None
+            else _stream_timeout(self.level)
+        )
+        effective_transport = (
+            cfg.transport
+            if cfg.transport is not None
+            else build_ssrf_transport(
+                allow_insecure=cfg.allow_insecure_urls,
+                resolver=cfg.resolver,
+            )
+        )
+        max_stream_bytes = 4 * 1024 * 1024
+        max_line_bytes = 256 * 1024
+
+        try:
+            async with (
+                httpx.AsyncClient(
+                    timeout=stream_timeout,
+                    follow_redirects=False,
+                    transport=effective_transport,
+                    trust_env=False,
+                ) as client,
+                client.stream("POST", cfg.chat_url, json=payload, headers=headers) as response,
+            ):
+                if 300 <= response.status_code < 400:
+                    logger.warning(
+                        "Custom KI backend redirected stream (%s): HTTP %d",
+                        self.level.value,
+                        response.status_code,
+                    )
+                    raise _logged(
+                        _CustomBackendFailedError(
+                            "den egne KI-serveren forsøkte å videresende forespørselen"
+                        )
+                    )
+                response.raise_for_status()
+                self._heard_custom(cfg, response)
+                # Iterate raw bytes with explicit total and per-line byte caps so
+                # a malicious endpoint cannot OOM the worker with a newline-free stream.
+                total_received = 0
+                buf = bytearray()
+                async for chunk in response.aiter_bytes():
+                    if not chunk:
+                        continue
+                    total_received += len(chunk)
+                    if total_received > max_stream_bytes:
+                        raise ValueError("custom stream exceeded byte limit")
+                    buf.extend(chunk)
+                    while True:
+                        nl = buf.find(b"\n")
+                        if nl == -1:
+                            if len(buf) > max_line_bytes:
+                                raise ValueError("custom stream line exceeded byte limit")
+                            break
+                        raw_line = bytes(buf[:nl]).rstrip(b"\r")
+                        del buf[: nl + 1]
+                        if len(raw_line) > max_line_bytes:
+                            raise ValueError("custom stream line exceeded byte limit")
+                        for piece in _delta(
+                            raw_line.decode("utf-8", errors="replace"),
+                            count=self._count_custom,
+                            provider="custom",
+                        ):
+                            yield piece
+                if buf:
+                    if len(buf) > max_line_bytes:
+                        raise ValueError("custom stream line exceeded byte limit")
+                    for piece in _delta(
+                        bytes(buf).rstrip(b"\r").decode("utf-8", errors="replace"),
+                        count=self._count_custom,
+                        provider="custom",
+                    ):
+                        yield piece
+        except InvalidWebhookUrlError as error:
+            logger.warning("Blocked custom KI backend stream (%s): ssrf_blocked", self.level.value)
+            raise _logged(
+                _CustomBackendFailedError("den egne KI-adressen ble blokkert av sikkerhetssjekken")
+            ) from error
+        except _CustomBackendFailedError:
+            raise
+        except LoyndUnavailableError:
+            # Propagated from _delta when the stream emits an error frame.
+            raise
+        except (httpx.HTTPError, ValueError) as error:
+            logger.warning(
+                "Custom KI backend stream did not finish (%s): %s",
+                self.level.value,
+                _error_detail(error),
+            )
+            raise _logged(
+                _CustomBackendFailedError("fikk ikke svar fra den egne KI-modellen")
+            ) from error
+
+    async def _complete_vertex(
+        self,
+        *,
+        system: str,
+        prompt: str,
+        max_tokens: int = 16,
+        history: Sequence[tuple[str, str]] = (),
+    ) -> str:
+        """One completion against Google Cloud Vertex AI in the EU (``Level.ULTRA``)."""
+        if not vertex.is_configured():
+            logger.error(
+                "Ultra (Vertex AI EU) completion requested but Vertex AI EU is not configured"
+            )
+            raise _logged(LoyndPaidLevelRefusedError("Ultra (Vertex AI EU) er ikke konfigurert"))
+        try:
+            url = vertex.endpoint_url()
+            headers = vertex.auth_headers()
+        except ValueError as error:
+            logger.error("Vertex AI EU misconfigured: %s", _error_detail(error), exc_info=error)
+            raise _logged(
+                LoyndPaidLevelRefusedError("Ultra (Vertex AI EU) er feilkonfigurert")
+            ) from error
+
+        payload = vertex.build_payload(
+            messages=_messages(system=system, prompt=prompt, history=history),
+            max_tokens=max_tokens + _REASONING_ROOM[Level.ULTRA],
+            stream=False,
+        )
+        asking = _ON_BEHALF.get()
+        read = self.read_timeout or (asking.read_timeout if asking is not None else None)
+        timeout = httpx.Timeout(max(read or 0.0, _READ_TIMEOUT[Level.ULTRA]), connect=5.0)
+        try:
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                response = await client.post(url, json=payload, headers=headers)
+                _refuse_vertex_level(response)
+                response.raise_for_status()
+                body: dict[str, Any] = response.json()
+        except LoyndPaidLevelRefusedError:
+            raise
+        except (httpx.HTTPError, ValueError) as error:
+            logger.error(
+                "Vertex AI EU did not answer %s: %s",
+                vertex.model_name(),
+                _error_detail(error),
+                exc_info=error,
+            )
+            raise _logged(LoyndUnavailableError("fikk ikke svar fra Ultra-modellen")) from error
+
+        if not isinstance(body, dict):
+            logger.error("Vertex AI EU returned non-object JSON for %s", vertex.model_name())
+            raise _logged(LoyndUnavailableError("uventet svarformat fra Ultra-modellen"))
+        self._heard_vertex(body_model=body.get("model"))
+        self._count_vertex(body.get("usage"))
+        content = _extract_message_text(body)
+        if content is None:
+            logger.error(
+                "Vertex AI EU returned an unexpected chat response for %s",
+                vertex.model_name(),
+            )
+            raise _logged(LoyndUnavailableError("uventet svarformat fra Ultra-modellen"))
+        return content
+
+    async def _stream_vertex(
+        self,
+        *,
+        system: str,
+        prompt: str,
+        max_tokens: int = 16,
+        history: Sequence[tuple[str, str]] = (),
+    ) -> AsyncIterator[str]:
+        """Streaming completion against Google Cloud Vertex AI in the EU (``Level.ULTRA``)."""
+        if not vertex.is_configured():
+            logger.error(
+                "Ultra (Vertex AI EU) completion requested but Vertex AI EU is not configured"
+            )
+            raise _logged(LoyndPaidLevelRefusedError("Ultra (Vertex AI EU) er ikke konfigurert"))
+        try:
+            url = vertex.endpoint_url()
+            headers = vertex.auth_headers()
+        except ValueError as error:
+            logger.error("Vertex AI EU misconfigured: %s", _error_detail(error), exc_info=error)
+            raise _logged(
+                LoyndPaidLevelRefusedError("Ultra (Vertex AI EU) er feilkonfigurert")
+            ) from error
+
+        payload = vertex.build_payload(
+            messages=_messages(system=system, prompt=prompt, history=history),
+            max_tokens=max_tokens + _REASONING_ROOM[Level.ULTRA],
+            stream=True,
+        )
+        latest_usage: object = None
+
+        def _capture_usage(reported: object) -> None:
+            nonlocal latest_usage
+            if isinstance(reported, dict):
+                latest_usage = reported
+
+        try:
+            async with (
+                httpx.AsyncClient(timeout=_stream_timeout(Level.ULTRA)) as client,
+                client.stream("POST", url, json=payload, headers=headers) as response,
+            ):
+                _refuse_vertex_level(response)
+                response.raise_for_status()
+                self._heard_vertex()
+                async for line in response.aiter_lines():
+                    for piece in _delta(line, count=_capture_usage, provider="vertex"):
+                        yield piece
+        except LoyndPaidLevelRefusedError:
+            raise
+        except LoyndUnavailableError:
+            raise
+        except (httpx.HTTPError, ValueError) as error:
+            logger.error(
+                "Vertex AI EU stream did not finish for %s: %s",
+                vertex.model_name(),
+                _error_detail(error),
+                exc_info=error,
+            )
+            raise _logged(LoyndUnavailableError("fikk ikke svar fra Ultra-modellen")) from error
+        finally:
+            if latest_usage is not None:
+                self._count_vertex(latest_usage)
+
+
+_VERTEX_REFUSALS = frozenset({401, 402, 403, 404, 429})
+
+
+def _refuse_vertex_level(response: httpx.Response) -> None:
+    """Raise a recoverable refusal when Vertex AI rejects or throttles an ``ultra`` call."""
+    status = response.status_code
+    if status in _VERTEX_REFUSALS or status >= 500:
+        logger.error("Vertex AI EU refused %s with HTTP %d", vertex.model_name(), status)
+        raise _logged(LoyndPaidLevelRefusedError("Ultra-modellen svarte ikke akkurat nå"))
+
 
 #: Refusals of a paid model that say nothing about the free one, which runs on
 #: Løynd's own machines in Norway: 403 when the key is one Løynd keeps in Norway
@@ -761,10 +1372,12 @@ def _stream_timeout(level: Level) -> httpx.Timeout:
     The paid levels run on shared capacity in the EU, where a request can wait in
     a queue before its first token, and the free model on Løynd's own cards does
     not. Thirty seconds of silence from those is a dead stream; from these it can
-    be a busy hour.
+    be a busy hour (and ``ultra`` thinks before emitting its first visible token).
     """
     if level is Level.FREE:
         return _STREAM_TIMEOUT
+    if level is Level.ULTRA:
+        return httpx.Timeout(120.0, connect=5.0)
     return httpx.Timeout(90.0, connect=5.0)
 
 
@@ -782,7 +1395,12 @@ async def stream(
         yield piece
 
 
-def _delta(line: str, *, count: Callable[[object], None] | None = None) -> list[str]:
+def _delta(
+    line: str,
+    *,
+    count: Callable[[object], None] | None = None,
+    provider: str = "loynd",
+) -> list[str]:
     """The text in one server-sent line, or nothing.
 
     Everything that is not a content delta is silently nothing: the opening
@@ -798,12 +1416,26 @@ def _delta(line: str, *, count: Callable[[object], None] | None = None) -> list[
         return []
     try:
         frame = json.loads(body)
-    except ValueError:
+    except ValueError as error:
         # A frame we cannot read is not a reason to abandon the ones we can.
+        if provider == "custom":
+            logger.warning("Custom KI backend emitted an unreadable SSE JSON frame")
+        else:
+            logger.error(
+                "%s emitted an unreadable SSE JSON frame",
+                "Vertex AI EU" if provider == "vertex" else "Løynd",
+                exc_info=error,
+            )
         return []
     if not isinstance(frame, dict):
         return []
     if "error" in frame:
+        if provider == "custom":
+            logger.warning("Custom KI backend aborted the stream with an error frame")
+            raise _logged(_CustomBackendFailedError("den egne KI-modellen avbrøt svaret"))
+        if provider == "vertex":
+            logger.error("Vertex AI EU aborted the stream with an error frame")
+            raise _logged(LoyndUnavailableError("Ultra-modellen avbrøt svaret"))
         logger.error("Løynd aborted the stream with an error frame")
         raise _logged(LoyndUnavailableError("Løynd avbrøt svaret"))
     if count is not None and "usage" in frame:
@@ -1012,7 +1644,7 @@ def _parse_pricing(entry: object) -> ModelPricing | None:
         out_price = Decimal(str(raw_out))
     except InvalidOperation:
         return None
-    if in_price < 0 or out_price < 0:
+    if not in_price.is_finite() or not out_price.is_finite() or in_price < 0 or out_price < 0:
         return None
     currency = str(pricing.get("currency") or "").upper()
     if currency == "NOK":
@@ -1027,7 +1659,7 @@ def _parse_pricing(entry: object) -> ModelPricing | None:
             rate = Decimal(str(raw_rate))
         except InvalidOperation:
             return None
-        if rate <= 0:
+        if not rate.is_finite() or rate <= 0:
             return None
     return ModelPricing(
         input_nok_per_million=in_price * rate,
@@ -1080,14 +1712,16 @@ async def current_pricing(*, force: bool = False) -> dict[str, ModelPricing]:
             ).raise_for_status()
             entries = listed.json().get("data")
     except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError) as error:
-        logger.warning(
+        logger.error(
             "Løynd did not return live model pricing: %s",
             _error_detail(error),
+            exc_info=error,
         )
         return dict(_pricing_cache[1]) if _pricing_cache is not None else {}
     parsed = _store_pricing_from_entries(entries)
     if parsed:
         return dict(parsed)
+    logger.error("Løynd returned no parseable live model pricing")
     return dict(_pricing_cache[1]) if _pricing_cache is not None else {}
 
 
@@ -1100,11 +1734,21 @@ async def cost_nok_for_calls(calls: Sequence[PaidCall]) -> Decimal:
     ]
     if not paid:
         return Decimal("0.000000")
-    pricing = await current_pricing()
-    if any(call.model_id and call.model_id not in pricing for call in paid):
-        pricing = await current_pricing(force=True)
+    loynd_paid = [call for call in paid if call.level is not Level.ULTRA]
+    pricing: dict[str, ModelPricing] = {}
+    if loynd_paid:
+        pricing = await current_pricing()
+        if any(call.model_id and call.model_id not in pricing for call in loynd_paid):
+            pricing = await current_pricing(force=True)
     total = Decimal("0.000000")
     for call in paid:
+        if call.level is Level.ULTRA:
+            total += vertex.cost_nok(
+                prompt_tokens=call.prompt_tokens,
+                cached_prompt_tokens=call.cached_prompt_tokens,
+                output_tokens=call.completion_tokens,
+            )
+            continue
         rate = (
             (pricing.get(call.model_id) if call.model_id else None)
             or pricing.get(model_name(call.level))
@@ -1119,8 +1763,9 @@ async def current_models() -> dict[str, Served]:
 
     From ``/v1/models`` (where a tier points) and ``/healthz`` (the checkpoint
     Løynd's own model runs), the way ``regnaskaps_tests/ai_cache.py`` keys its
-    answers. Cached for an hour. Empty when Løynd cannot say, and not cached
-    then: a level missing here is never a reason to read anything again
+    answers, plus Vertex AI EU's configured model for ``ultra``. Cached for an
+    hour. Empty when Løynd cannot say, and not cached then: a level missing here
+    is never a reason to read anything again
     (:func:`myntos.domain.analyse.freshness.verdict`), since not knowing is no
     reason to pay.
     """
@@ -1128,7 +1773,11 @@ async def current_models() -> dict[str, Served]:
     if _models_cache is not None and time.monotonic() - _models_cache[0] < _MODELS_TTL:
         return dict(_models_cache[1])
     if _key() is None:
-        return {}
+        return (
+            {Level.ULTRA.value: Served(model=vertex.model_name(), revision=None)}
+            if vertex.is_configured()
+            else {}
+        )
     try:
         async with httpx.AsyncClient(timeout=_HTTP_TIMEOUT) as client:
             listed = (
@@ -1142,13 +1791,21 @@ async def current_models() -> dict[str, Served]:
             checkpoint = health.json().get("model")
     except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError) as error:
         logger.error("Løynd did not say what it serves: %s", _error_detail(error), exc_info=error)
-        return {}
+        return (
+            {Level.ULTRA.value: Served(model=vertex.model_name(), revision=None)}
+            if vertex.is_configured()
+            else {}
+        )
     _store_pricing_from_entries(entries)
     by_id = {entry["id"]: entry for entry in entries if isinstance(entry, dict) and "id" in entry}
     own = model_name(Level.FREE)
     own = _resolved(by_id.get(own)) or own
     served: dict[str, Served] = {}
     for level in Level:
+        if level is Level.ULTRA:
+            if vertex.is_configured():
+                served[level.value] = Served(model=vertex.model_name(), revision=None)
+            continue
         name = model_name(level)
         resolved = _resolved(by_id.get(name)) or (name if name in by_id else None)
         if resolved is None:

@@ -1,4 +1,5 @@
 ---
+import Loader from '../components/Loader.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 ---
 
@@ -21,13 +22,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   </header>
 
   <p class="lead">
-    Det husholdningen tar fra gården, er inntekt for gården og et uttak for eieren. Før opp hva
-    som er tatt ut i året, så verdsetter Myntos det etter takseringsreglene, finner mva-en og fører
-    det mot privatkontoen.
+    Registrer varer og produkter husholdningen tar ut fra gården, så beregner Myntos verdi og mva
+    etter takseringsreglene.
   </p>
 
   <p class="status" id="page-status" hidden></p>
-  <div class="empty" id="loading">Henter …</div>
+  <div class="loading-box" id="loading">
+    <Loader variant="screen" label="Henter private uttak …" />
+  </div>
 
   <section class="card" id="not-farm" hidden>
     <h2 class="card-title">Landbruk er ikke slått på</h2>
@@ -194,6 +196,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     gap: 0.5rem;
     margin-top: 1rem;
   }
+  #rates {
+    margin-bottom: 1rem;
+  }
+  .table-scroll + .card-hint {
+    margin-top: 0.75rem;
+  }
+  .actions + .card-hint {
+    margin-top: 0.65rem;
+  }
   .history {
     padding-left: 1.2rem;
   }
@@ -280,6 +291,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   function input(className: string, value: string, label: string, numeric = false): HTMLInputElement {
     const node = document.createElement('input');
+    node.type = 'text';
     node.className = className;
     node.value = value;
     node.setAttribute('aria-label', label);

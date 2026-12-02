@@ -36,7 +36,7 @@ _EXTENSIONS = {
 }
 
 # yyyy/<32 hex chars>.<ext> — exactly what new_key produces, and nothing else.
-KEY_PATTERN = re.compile(r"^[0-9]{4}/[0-9a-f]{32}\.[a-z0-9]{1,8}$")
+KEY_PATTERN = re.compile(r"^[0-9]{4}/[0-9a-f]{32}\.[a-z0-9]{1,8}\Z")
 
 # --- Derived copies ---------------------------------------------------------------
 #
@@ -47,7 +47,7 @@ KEY_PATTERN = re.compile(r"^[0-9]{4}/[0-9a-f]{32}\.[a-z0-9]{1,8}$")
 # An original key cannot be written through that path because it cannot match
 # this pattern: the prefix is not four digits.
 THUMBNAIL_PREFIX = "derived/thumbnail/"
-DERIVED_KEY_PATTERN = re.compile(r"^derived/thumbnail/[0-9]{4}/[0-9a-f]{32}\.jpg$")
+DERIVED_KEY_PATTERN = re.compile(r"^derived/thumbnail/[0-9]{4}/[0-9a-f]{32}\.jpg\Z")
 
 
 class UnknownStorageKeyError(ValueError):

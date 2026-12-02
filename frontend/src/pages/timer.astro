@@ -1,4 +1,6 @@
 ---
+import Loader from '../components/Loader.astro';
+import Mascot from '../components/Mascot.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 ---
 
@@ -13,6 +15,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       <h1>Timer og prosjekter</h1>
     </div>
     <div class="head-actions">
+      <a class="btn btn-ghost" href="https://timelister.myntos.no/" target="_blank" rel="noopener">Timelister og stempling ↗</a>
+      <button class="btn btn-ghost" type="button" id="export-csv-btn">Eksporter lønnsomhet (CSV)</button>
       <a class="btn btn-ghost" href="/avdelinger/">Avdelinger</a>
       <a class="btn btn-ghost" href="/faktura/">Til faktura</a>
     </div>
@@ -36,7 +40,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     </div>
   </div>
 
-  <div class="empty" id="loading">Henter …</div>
+  <div class="loading-box" id="loading">
+    <Loader variant="screen" label="Henter timer og prosjekter …" />
+  </div>
 
   <div id="content" hidden>
     <div class="grid stats kpi-grid">
@@ -67,8 +73,20 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     </div>
 
     <div class="forms-grid" id="forms-row">
-      <div class="card">
-        <h2 class="card-title">Registrer timer</h2>
+      <div class="card" id="entry-form-card">
+        <div class="card-head">
+          <h2 class="card-title">Registrer timer</h2>
+          <button
+            class="btn btn-primary btn-small"
+            type="button"
+            id="toggle-project-form"
+            aria-expanded="false"
+            aria-controls="project-form-card"
+            hidden
+          >
+            + Nytt prosjekt
+          </button>
+        </div>
         <p class="status" id="entry-status" hidden></p>
         <form id="entry-form">
           <label class="field">
@@ -126,19 +144,26 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             />
           </label>
 
-          <label class="check-field">
-            <input type="checkbox" name="billable" checked />
-            <span>Fakturerbar tid</span>
-          </label>
+          <div class="entry-form-footer">
+            <label class="check-field">
+              <input type="checkbox" name="billable" checked />
+              <span>Fakturerbar tid</span>
+            </label>
 
-          <div class="form-actions">
-            <button class="btn btn-primary" type="submit" id="entry-submit">Lagre timer</button>
+            <div class="form-actions">
+              <button class="btn btn-primary" type="submit" id="entry-submit">Lagre timer</button>
+            </div>
           </div>
         </form>
       </div>
 
-      <div class="card">
-        <h2 class="card-title" id="project-form-title">Nytt prosjekt</h2>
+      <div class="card" id="project-form-card" hidden>
+        <div class="card-head">
+          <h2 class="card-title" id="project-form-title">Nytt prosjekt</h2>
+          <button class="btn btn-ghost btn-small" type="button" id="close-project-form" hidden>
+            Skjul
+          </button>
+        </div>
         <p class="status" id="project-status" hidden></p>
         <form id="project-form">
           <div class="field-row">
@@ -186,6 +211,40 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               <select name="default_tax_code" id="project-tax"></select>
             </label>
             <label class="field">
+              <span>Faktureringstype</span>
+              <select name="billing_type" id="project-billing-type">
+                <option value="timepris">Timepris</option>
+                <option value="fastpris">Fastpris</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="field-row" id="fixed-price-row" hidden>
+            <label class="field">
+              <span>Fastpris eks. mva (kr)</span>
+              <input
+                type="text"
+                name="fixed_price_amount"
+                id="project-fixed-price"
+                inputmode="decimal"
+                placeholder="F.eks. 150000,00"
+              />
+            </label>
+            <label class="field">
+              <span>Fremdrift (%)</span>
+              <input
+                type="text"
+                name="progress_percent"
+                id="project-progress"
+                inputmode="decimal"
+                value="0"
+                placeholder="0 – 100"
+              />
+            </label>
+          </div>
+
+          <div class="field-row">
+            <label class="field">
               <span>Timebudsjett <span class="muted">(valgfritt)</span></span>
               <input
                 type="text"
@@ -194,7 +253,21 @@ import BaseLayout from '../layouts/BaseLayout.astro';
                 placeholder="F.eks. 80"
               />
             </label>
+            <label class="field">
+              <span>Kostnadsbudsjett (kr) <span class="muted">(valgfritt)</span></span>
+              <input
+                type="text"
+                name="budget_amount_nok"
+                inputmode="decimal"
+                placeholder="F.eks. 90000,00"
+              />
+            </label>
           </div>
+
+          <label class="field">
+            <span>Overordnet prosjekt <span class="muted">(valgfritt)</span></span>
+            <select name="parent_project_id" id="project-parent"></select>
+          </label>
 
           <label class="check-field" id="project-active-row" hidden>
             <input type="checkbox" name="active" checked />
@@ -228,8 +301,46 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       </div>
 
       <div class="projects-grid" id="projects-grid"></div>
-      <div class="card" id="projects-empty" hidden>
-        <p class="empty">Ingen prosjekter funnet. Opprett ditt første prosjekt i skjemaet over.</p>
+      <div class="card empty-box empty-box-compact" id="projects-empty" hidden>
+        <Mascot pose="kaffe" width={96} />
+        <p>Ingen prosjekter funnet. Opprett ditt første prosjekt i skjemaet over.</p>
+      </div>
+
+      {/* Live lønnsomhetspanel (prosjektregnskap, WIP og dekningsbidrag) */}
+      <div class="card profitability-card" id="profitability-panel" hidden>
+        <div class="section-head">
+          <div>
+            <p class="eyebrow">Prosjektregnskap</p>
+            <h3 class="card-title" id="prof-title">Prosjektlønnsomhet og WIP</h3>
+            <p class="card-hint" id="prof-subtitle"></p>
+          </div>
+          <div class="banner-actions">
+            <label class="check-inline" id="prof-sub-wrap" hidden>
+              <input type="checkbox" id="prof-include-sub" />
+              <span>Inkluder underprosjekter</span>
+            </label>
+            <button class="btn btn-ghost btn-small" type="button" id="prof-close">Lukk</button>
+          </div>
+        </div>
+        <p class="status" id="prof-status" hidden></p>
+        <div class="prof-grid" id="prof-metrics"></div>
+        <div id="prof-milestones-wrap" class="prof-milestones" hidden>
+          <h4>A-konto fakturaer (fastpris)</h4>
+          <div class="table-scroll">
+            <table class="data" id="prof-milestones-table">
+              <thead>
+                <tr>
+                  <th>Faktura</th>
+                  <th>Beskrivelse</th>
+                  <th class="num">Andel</th>
+                  <th class="num">Beløp eks. mva</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody id="prof-milestones-body"></tbody>
+            </table>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -263,7 +374,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             <tbody id="entries-body"></tbody>
           </table>
         </div>
-        <p class="empty" id="entries-empty" hidden>Ingen timeregistreringer å vise.</p>
+        <div class="empty-box empty-box-compact" id="entries-empty" hidden>
+          <Mascot pose="tom" width={88} />
+          <p>Ingen timeregistreringer å vise.</p>
+        </div>
       </div>
     </section>
 
@@ -361,13 +475,81 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               <tbody id="expenses-body"></tbody>
             </table>
           </div>
-          <p class="empty" id="expenses-empty" hidden>
-            Ingen utlegg registrert for viderefakturering ennå.
-          </p>
+          <div class="empty-box empty-box-compact" id="expenses-empty" hidden>
+            <Mascot pose="tom" width={88} />
+            <p>Ingen utlegg registrert for viderefakturering ennå.</p>
+          </div>
         </div>
       </div>
     </section>
   </div>
+
+  {/* Dialog for a-konto fakturering av fastprisprosjekt */}
+  <dialog id="milestone-dialog" class="modal-dialog">
+    <form id="milestone-form" novalidate>
+      <h2 class="card-title">Fakturer a-konto (fastpris)</h2>
+      <p class="card-hint" id="milestone-dialog-desc"></p>
+      <p class="status" id="milestone-status" hidden></p>
+
+      <label class="field">
+        <span>Beregn ut fra</span>
+        <select name="mode" id="milestone-mode">
+          <option value="percent">Prosentandel av fastpris (%)</option>
+          <option value="amount">Eksakt beløp eks. mva (kr)</option>
+        </select>
+      </label>
+
+      <label class="field" id="milestone-percent-field">
+        <span>Prosentandel (%)</span>
+        <input
+          type="text"
+          name="percent"
+          id="milestone-percent"
+          inputmode="decimal"
+          placeholder="F.eks. 30"
+        />
+      </label>
+
+      <label class="field" id="milestone-amount-field" hidden>
+        <span>Beløp eks. mva (kr)</span>
+        <input
+          type="text"
+          name="amount_nok"
+          id="milestone-amount"
+          inputmode="decimal"
+          placeholder="F.eks. 50000,00"
+        />
+      </label>
+
+      <label class="field">
+        <span>Beskrivelse <span class="muted">(valgfritt)</span></span>
+        <input
+          type="text"
+          name="description"
+          id="milestone-description"
+          maxlength="500"
+          placeholder="F.eks. Milepæl 1 – leveranse"
+        />
+      </label>
+
+      <label class="check-field">
+        <input type="checkbox" name="update_progress" id="milestone-update-progress" checked />
+        <span>Oppdater fremdrift (%) automatisk</span>
+      </label>
+
+      <label class="check-field">
+        <input type="checkbox" name="allow_exceed_contract" id="milestone-allow-exceed" />
+        <span>Tillat å overstige gjenstående kontraktsverdi</span>
+      </label>
+
+      <div class="form-actions">
+        <button class="btn btn-primary" type="submit" id="milestone-submit">
+          Opprett a-konto fakturautkast →
+        </button>
+        <button class="btn btn-ghost" type="button" id="milestone-cancel">Avbryt</button>
+      </div>
+    </form>
+  </dialog>
 </BaseLayout>
 
 <style>
@@ -400,6 +582,37 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   .kpi-grid {
     margin: 1.25rem 0 1.5rem;
   }
+  .kpi-grid > .card,
+  .kpi-grid > .card + .card,
+  .forms-grid > .card,
+  .forms-grid > .card + .card,
+  .split-rebill > .card,
+  .split-rebill > .card + .card {
+    margin-top: 0;
+  }
+  .card-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.6rem 0.85rem;
+    margin-bottom: 0.85rem;
+  }
+  .card-head .card-title {
+    margin: 0;
+  }
+  .entry-form-footer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem 1rem;
+    margin-top: 0.85rem;
+  }
+  .entry-form-footer .check-field,
+  .entry-form-footer .form-actions {
+    margin: 0;
+  }
   .invoice-banner {
     display: flex;
     flex-wrap: wrap;
@@ -421,7 +634,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     gap: 1.5rem;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     align-items: start;
-    margin-bottom: 2rem;
+    margin-bottom: 1.5rem;
+  }
+  .forms-grid:has(#project-form-card[hidden]) {
+    grid-template-columns: minmax(0, 1fr);
   }
   @media (max-width: 60rem) {
     .forms-grid {
@@ -433,6 +649,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     gap: 1.5rem;
     grid-template-columns: minmax(19rem, 24rem) minmax(0, 1fr);
     align-items: start;
+  }
+  .split-rebill:has(#expense-form-card[hidden]) {
+    grid-template-columns: minmax(0, 1fr);
   }
   @media (max-width: 62rem) {
     .split-rebill {
@@ -459,8 +678,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     align-items: center;
     gap: 0.75rem;
   }
-  .search-input {
-    min-width: 14rem;
+  .filter-bar .search-input,
+  .filter-bar select {
+    width: auto;
+    flex: 1 1 14rem;
+    min-width: min(100%, 14rem);
+    max-width: 100%;
   }
   .check-field {
     display: flex;
@@ -496,7 +719,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   .projects-grid {
     display: grid;
     gap: 1rem;
-    grid-template-columns: repeat(auto-fill, minmax(21rem, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 21rem), 1fr));
   }
 
   /* Kort og rader bygges i skriptet og trenger :global for å arve stilene. */
@@ -550,7 +773,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     color: var(--muted);
   }
   #projects-grid :global(.budget-row.over) {
-    color: var(--danger-fg);
+    color: var(--danger);
     font-weight: 600;
   }
   #projects-grid :global(.budget-track) {
@@ -627,6 +850,80 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     color: var(--muted);
     margin-top: 0.15rem;
   }
+  #projects-grid :global(.proj-badges) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    justify-content: flex-end;
+  }
+  #projects-grid :global(.badge-fastpris) {
+    background: var(--gold-soft);
+    color: var(--gold);
+  }
+  .profitability-card {
+    margin-top: 1.25rem;
+    border-color: var(--accent-line);
+  }
+  .prof-grid {
+    display: grid;
+    gap: 0.75rem;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 11.5rem), 1fr));
+  }
+  #prof-metrics :global(.prof-tile) {
+    padding: 0.8rem 0.9rem;
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+  }
+  #prof-metrics :global(.prof-tile.prof-highlight) {
+    background: var(--accent-soft);
+    border-color: var(--accent-line);
+  }
+  #prof-metrics :global(.prof-label) {
+    display: block;
+    font-size: 0.78rem;
+    color: var(--muted);
+  }
+  #prof-metrics :global(.prof-val) {
+    display: block;
+    margin-top: 0.2rem;
+    font-size: 1.05rem;
+    font-weight: 700;
+    color: var(--fg-strong);
+    font-variant-numeric: tabular-nums;
+  }
+  #prof-metrics :global(.prof-val.neg) {
+    color: var(--danger);
+  }
+  #prof-metrics :global(.prof-val.pos) {
+    color: var(--positive);
+  }
+  #prof-metrics :global(.prof-sub) {
+    display: block;
+    margin-top: 0.15rem;
+    font-size: 0.76rem;
+    color: var(--muted);
+  }
+  .prof-milestones {
+    margin-top: 1.25rem;
+  }
+  .prof-milestones h4 {
+    margin: 0 0 0.6rem;
+    font-size: 0.95rem;
+  }
+  .modal-dialog {
+    max-width: 30rem;
+    width: calc(100% - 2rem);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+    color: var(--fg);
+    padding: 1.5rem;
+    box-shadow: var(--shadow-lifted);
+  }
+  .modal-dialog::backdrop {
+    background: rgb(6 19 16 / 45%);
+  }
 </style>
 
 <script>
@@ -635,7 +932,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     billTimeProject,
     createRebillExpense,
     createTimeEntry,
-    createTimeProject,
     deleteRebillExpense,
     deleteTimeEntry,
     deleteTimeProject,
@@ -644,8 +940,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     listParties,
     listRebillExpenses,
     listTimeEntries,
-    listTimeProjects,
-    updateTimeProject,
     type Company,
     type Dimension,
     type FakturaCatalogue,
@@ -654,8 +948,19 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type RebillExpense,
     type TimeEntry,
     type TimeInvoiceGroupBy,
-    type TimeProject,
   } from '../lib/api';
+  import {
+    billFixedPriceMilestone,
+    createExtendedTimeProject,
+    downloadProjectProfitabilityCsv,
+    getProjectProfitability,
+    listExtendedTimeProjects,
+    updateExtendedTimeProject,
+    type BillMilestoneResult,
+    type ExtendedTimeProject,
+    type ProjectBillingType,
+    type ProjectProfitability,
+  } from '../lib/api_timelister';
   import { normaliseAmount } from '../lib/amount';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
@@ -669,6 +974,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     formatHours,
     summarizePortfolio,
   } from '../lib/timer';
+  import { billingTypeLabel, formatMarginPercent } from '../lib/timelister';
 
   const pageStatus = el<HTMLParagraphElement>('#page-status');
   const invoiceBanner = el<HTMLDivElement>('#invoice-banner');
@@ -687,25 +993,56 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const entryRateInput = el<HTMLInputElement>('#entry-rate');
   const entrySubmit = el<HTMLButtonElement>('#entry-submit');
 
+  const projectFormCard = el<HTMLDivElement>('#project-form-card');
+  const toggleProjectFormBtn = el<HTMLButtonElement>('#toggle-project-form');
+  const closeProjectFormBtn = el<HTMLButtonElement>('#close-project-form');
   const projectForm = el<HTMLFormElement>('#project-form');
   const projectFormTitle = el<HTMLHeadingElement>('#project-form-title');
   const projectStatus = el<HTMLParagraphElement>('#project-status');
   const projectPartySelect = el<HTMLSelectElement>('#project-party');
   const projectDimensionSelect = el<HTMLSelectElement>('#project-dimension');
   const projectTaxSelect = el<HTMLSelectElement>('#project-tax');
+  const projectBillingTypeSelect = el<HTMLSelectElement>('#project-billing-type');
+  const fixedPriceRow = el<HTMLDivElement>('#fixed-price-row');
+  const projectParentSelect = el<HTMLSelectElement>('#project-parent');
   const projectActiveRow = el<HTMLLabelElement>('#project-active-row');
   const projectSubmit = el<HTMLButtonElement>('#project-submit');
   const projectCancel = el<HTMLButtonElement>('#project-cancel');
 
+  const exportCsvBtn = el<HTMLButtonElement>('#export-csv-btn');
   const projectSearch = el<HTMLInputElement>('#project-search');
   const showInactiveBox = el<HTMLInputElement>('#show-inactive');
   const projectsGrid = el<HTMLDivElement>('#projects-grid');
   const projectsEmpty = el<HTMLDivElement>('#projects-empty');
 
+  const profitabilityPanel = el<HTMLDivElement>('#profitability-panel');
+  const profTitle = el<HTMLHeadingElement>('#prof-title');
+  const profSubtitle = el<HTMLParagraphElement>('#prof-subtitle');
+  const profSubWrap = el<HTMLLabelElement>('#prof-sub-wrap');
+  const profIncludeSub = el<HTMLInputElement>('#prof-include-sub');
+  const profStatus = el<HTMLParagraphElement>('#prof-status');
+  const profMetrics = el<HTMLDivElement>('#prof-metrics');
+  const profMilestonesWrap = el<HTMLDivElement>('#prof-milestones-wrap');
+  const profMilestonesBody = el<HTMLTableSectionElement>('#prof-milestones-body');
+
+  const milestoneDialog = el<HTMLDialogElement>('#milestone-dialog');
+  const milestoneForm = el<HTMLFormElement>('#milestone-form');
+  const milestoneDialogDesc = el<HTMLParagraphElement>('#milestone-dialog-desc');
+  const milestoneStatus = el<HTMLParagraphElement>('#milestone-status');
+  const milestoneModeSelect = el<HTMLSelectElement>('#milestone-mode');
+  const milestonePercentField = el<HTMLLabelElement>('#milestone-percent-field');
+  const milestoneAmountField = el<HTMLLabelElement>('#milestone-amount-field');
+  const milestonePercentInput = el<HTMLInputElement>('#milestone-percent');
+  const milestoneAmountInput = el<HTMLInputElement>('#milestone-amount');
+  const milestoneDescInput = el<HTMLInputElement>('#milestone-description');
+  const milestoneUpdateProgress = el<HTMLInputElement>('#milestone-update-progress');
+  const milestoneAllowExceed = el<HTMLInputElement>('#milestone-allow-exceed');
+  const milestoneSubmit = el<HTMLButtonElement>('#milestone-submit');
+
   const entriesProjectFilter = el<HTMLSelectElement>('#entries-project-filter');
   const entriesUnbilledOnly = el<HTMLInputElement>('#entries-unbilled-only');
   const entriesBody = el<HTMLTableSectionElement>('#entries-body');
-  const entriesEmpty = el<HTMLParagraphElement>('#entries-empty');
+  const entriesEmpty = el<HTMLDivElement>('#entries-empty');
 
   const expenseForm = el<HTMLFormElement>('#expense-form');
   const expenseStatus = el<HTMLParagraphElement>('#expense-status');
@@ -716,16 +1053,19 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const expenseTaxSelect = el<HTMLSelectElement>('#expense-tax');
   const expenseSubmit = el<HTMLButtonElement>('#expense-submit');
   const expensesBody = el<HTMLTableSectionElement>('#expenses-body');
-  const expensesEmpty = el<HTMLParagraphElement>('#expenses-empty');
+  const expensesEmpty = el<HTMLDivElement>('#expenses-empty');
 
   let company: Company;
   let catalogue: FakturaCatalogue;
   let customers: Party[] = [];
   let dimensions: Dimension[] = [];
-  let projects: TimeProject[] = [];
+  let projects: ExtendedTimeProject[] = [];
   let entries: TimeEntry[] = [];
   let expenses: RebillExpense[] = [];
   let editingProjectId: number | null = null;
+  let projectFormOpen: boolean | null = null;
+  let activeProfitabilityProjectId: number | null = null;
+  let milestoneProject: ExtendedTimeProject | null = null;
 
   /** Evalueres ved hver handling så lesetilgang aldri blir hengende i foreldet tilstand. */
   function mayWrite(): boolean {
@@ -846,6 +1186,31 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const disabled = activeProjects.length === 0;
     entrySubmit.disabled = disabled;
     expenseSubmit.disabled = disabled;
+
+    populateParentProjectSelect();
+  }
+
+  function populateParentProjectSelect(): void {
+    const prev = projectParentSelect.value;
+    projectParentSelect.replaceChildren();
+    const empty = document.createElement('option');
+    empty.value = '';
+    empty.textContent = 'Ingen overordnet prosjekt';
+    projectParentSelect.append(empty);
+    for (const proj of projects) {
+      if (editingProjectId !== null && proj.id === editingProjectId) continue;
+      const opt = document.createElement('option');
+      opt.value = String(proj.id);
+      opt.textContent = `${proj.code} - ${proj.name}`;
+      projectParentSelect.append(opt);
+    }
+    if (prev && projects.some((p) => String(p.id) === prev && p.id !== editingProjectId)) {
+      projectParentSelect.value = prev;
+    }
+  }
+
+  function syncBillingTypeFields(): void {
+    show(fixedPriceRow, projectBillingTypeSelect.value === 'fastpris');
   }
 
   function updateExpensePreview(): void {
@@ -858,6 +1223,24 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     show(expensePreview, true);
   }
 
+  function syncProjectFormVisibility(): void {
+    const writable = mayWrite();
+    if (!writable) {
+      show(projectFormCard, false);
+      show(toggleProjectFormBtn, false);
+      show(closeProjectFormBtn, false);
+      return;
+    }
+    const shouldShow =
+      editingProjectId !== null || projects.length === 0 || projectFormOpen === true;
+    show(projectFormCard, shouldShow);
+    show(toggleProjectFormBtn, true);
+    toggleProjectFormBtn.setAttribute('aria-expanded', String(shouldShow));
+    toggleProjectFormBtn.textContent =
+      shouldShow && editingProjectId === null ? 'Skjul prosjektskjema' : '+ Nytt prosjekt';
+    show(closeProjectFormBtn, shouldShow && projects.length > 0);
+  }
+
   function resetProjectForm(): void {
     editingProjectId = null;
     projectForm.reset();
@@ -866,17 +1249,25 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     projectCancel.hidden = true;
     projectActiveRow.hidden = true;
     controlIn(projectForm, 'default_hourly_rate').value = '1250,00';
+    controlIn(projectForm, 'progress_percent').value = '0';
+    projectBillingTypeSelect.value = 'timepris';
     projectTaxSelect.value = company.vat_registered ? '3' : '0';
+    populateParentProjectSelect();
+    projectParentSelect.value = '';
+    syncBillingTypeFields();
     setStatus(projectStatus, '');
   }
 
-  function startEditProject(project: TimeProject): void {
+  function startEditProject(project: ExtendedTimeProject): void {
     editingProjectId = project.id;
+    projectFormOpen = true;
+    syncProjectFormVisibility();
     projectFormTitle.textContent = `Rediger prosjekt ${project.code}`;
     projectSubmit.textContent = 'Oppdater prosjekt';
     projectCancel.hidden = false;
     projectActiveRow.hidden = false;
 
+    populateParentProjectSelect();
     controlIn(projectForm, 'code').value = project.code;
     controlIn(projectForm, 'name').value = project.name;
     projectPartySelect.value = project.party_id ? String(project.party_id) : '';
@@ -888,15 +1279,40 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       ',',
     );
     projectTaxSelect.value = project.default_tax_code;
+    projectBillingTypeSelect.value = project.billing_type;
+    controlIn(projectForm, 'fixed_price_amount').value = project.fixed_price_amount
+      ? project.fixed_price_amount.replace('.', ',')
+      : '';
+    controlIn(projectForm, 'progress_percent').value = project.progress_percent.replace('.', ',');
     controlIn(projectForm, 'budget_hours').value = project.budget_hours
       ? project.budget_hours.replace('.', ',')
+      : '';
+    controlIn(projectForm, 'budget_amount_nok').value = project.budget_amount_nok
+      ? project.budget_amount_nok.replace('.', ',')
+      : '';
+    projectParentSelect.value = project.parent_project_id
+      ? String(project.parent_project_id)
       : '';
     const activeBox = controlIn(projectForm, 'active');
     if (activeBox instanceof HTMLInputElement) {
       activeBox.checked = project.active;
     }
+    syncBillingTypeFields();
     setStatus(projectStatus, '');
     projectForm.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+
+  function showMilestoneBanner(result: BillMilestoneResult): void {
+    invoiceBannerTitle.textContent = `A-konto fakturautkast #${result.document_id} opprettet for ${result.buyer_name}`;
+    const parts = [
+      `${result.project_code} ${result.project_name}`,
+      result.description,
+      `Netto ${kroner(result.net_total)} / inkl. mva ${kroner(result.gross_total)}`,
+      `Gjenstående kontrakt: ${kroner(result.remaining_contract_value_nok)}`,
+    ];
+    invoiceBannerText.textContent = parts.join(' · ');
+    show(invoiceBanner, true);
+    invoiceBanner.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }
 
   function showInvoiceBanner(result: InvoiceProjectResult): void {
@@ -922,8 +1338,152 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     kpiBilledHours.textContent = formatHours(totals.billedHours);
   }
 
+  function renderProfitability(prof: ProjectProfitability): void {
+    profTitle.textContent = `${prof.project_code} ${prof.project_name} – lønnsomhet og WIP`;
+    const subParts = [
+      billingTypeLabel(prof.billing_type),
+      prof.party_name ? `Kunde: ${prof.party_name}` : null,
+      prof.billing_type === 'fastpris' && prof.fixed_price_amount
+        ? `Fastpris: ${kroner(prof.fixed_price_amount)} (${prof.progress_percent.replace('.', ',')} % fremdrift)`
+        : null,
+      prof.parent_project_code ? `Underprosjekt av ${prof.parent_project_code}` : null,
+    ].filter((part): part is string => Boolean(part));
+    profSubtitle.textContent = subParts.join(' · ');
+    show(profSubWrap, prof.sub_project_count > 0);
+
+    profMetrics.replaceChildren();
+    const marginVal = Number(prof.gross_margin_nok);
+    const tiles: Array<{ label: string; value: string; sub?: string; highlight?: boolean; tone?: 'pos' | 'neg' }> = [
+      {
+        label: 'Fakturert inntekt (utstedt)',
+        value: kroner(prof.billed_revenue_nok),
+        sub: prof.draft_billed_nok !== '0.00' ? `Utkast: ${kroner(prof.draft_billed_nok)}` : undefined,
+      },
+      {
+        label: 'Opptjent ikke fakturert (WIP)',
+        value: kroner(prof.unbilled_wip_nok),
+        sub: `Total inntekt: ${kroner(prof.total_revenue_nok)}`,
+      },
+      {
+        label: 'Intern lønnskostnad',
+        value: kroner(prof.internal_labor_cost_nok),
+        sub: `${formatHours(prof.total_hours)} totalt`,
+      },
+      {
+        label: 'Direkte kostnader',
+        value: kroner(prof.direct_expenses_nok),
+        sub: `Utlegg ${kroner(prof.rebill_expenses_cost_nok)} · Hovedbok ${kroner(prof.gl_dimension_expenses_nok)}`,
+      },
+      {
+        label: 'Dekningsbidrag',
+        value: kroner(prof.gross_margin_nok),
+        sub: `Dekningsgrad: ${formatMarginPercent(prof.gross_margin_percent)}`,
+        highlight: true,
+        tone: marginVal > 0 ? 'pos' : marginVal < 0 ? 'neg' : undefined,
+      },
+    ];
+    if (prof.budget_amount_nok !== null && prof.budget_nok_remaining !== null) {
+      const rem = Number(prof.budget_nok_remaining);
+      tiles.push({
+        label: 'Gjenstående kostnadsbudsjett',
+        value: kroner(prof.budget_nok_remaining),
+        sub: `Budsjett: ${kroner(prof.budget_amount_nok)}`,
+        tone: rem < 0 ? 'neg' : undefined,
+      });
+    }
+    if (prof.remaining_contract_value_nok !== null) {
+      tiles.push({
+        label: 'Gjenstående kontraktsverdi',
+        value: kroner(prof.remaining_contract_value_nok),
+        sub: prof.fixed_price_amount ? `Kontrakt: ${kroner(prof.fixed_price_amount)}` : undefined,
+      });
+    }
+
+    for (const tile of tiles) {
+      const box = document.createElement('div');
+      box.className = tile.highlight ? 'prof-tile prof-highlight' : 'prof-tile';
+      const lbl = document.createElement('span');
+      lbl.className = 'prof-label';
+      lbl.textContent = tile.label;
+      const val = document.createElement('span');
+      val.className = tile.tone ? `prof-val ${tile.tone}` : 'prof-val';
+      val.textContent = tile.value;
+      box.append(lbl, val);
+      if (tile.sub) {
+        const sub = document.createElement('span');
+        sub.className = 'prof-sub';
+        sub.textContent = tile.sub;
+        box.append(sub);
+      }
+      profMetrics.append(box);
+    }
+
+    profMilestonesBody.replaceChildren();
+    for (const ms of prof.milestone_invoices) {
+      const tr = document.createElement('tr');
+      const docTd = document.createElement('td');
+      docTd.textContent = ms.document_number ? `Faktura ${ms.document_number}` : `Utkast #${ms.sales_document_id}`;
+      const descTd = document.createElement('td');
+      descTd.textContent = ms.description;
+      const pctTd = document.createElement('td');
+      pctTd.className = 'num';
+      pctTd.textContent = ms.percent_billed ? `${ms.percent_billed.replace('.', ',')} %` : '—';
+      const amtTd = document.createElement('td');
+      amtTd.className = 'num';
+      amtTd.textContent = kroner(ms.amount_nok);
+      const stTd = document.createElement('td');
+      stTd.textContent = ms.status === 'utstedt' ? 'Utstedt' : 'Utkast';
+      tr.append(docTd, descTd, pctTd, amtTd, stTd);
+      profMilestonesBody.append(tr);
+    }
+    show(profMilestonesWrap, prof.milestone_invoices.length > 0);
+  }
+
+  async function openProfitability(projectId: number): Promise<void> {
+    activeProfitabilityProjectId = projectId;
+    setStatus(profStatus, '');
+    show(profitabilityPanel, true);
+    try {
+      const prof = await getProjectProfitability(company.id, projectId, {
+        includeSubprojects: profIncludeSub.checked,
+      });
+      renderProfitability(prof);
+      profitabilityPanel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    } catch (error: unknown) {
+      setStatus(
+        profStatus,
+        error instanceof ApiError ? error.message : 'Kunne ikke hente prosjektlønnsomhet.',
+      );
+    }
+  }
+
+  function syncMilestoneModeFields(): void {
+    const isPercent = milestoneModeSelect.value === 'percent';
+    show(milestonePercentField, isPercent);
+    show(milestoneAmountField, !isPercent);
+  }
+
+  function openMilestoneDialog(proj: ExtendedTimeProject): void {
+    milestoneProject = proj;
+    milestoneForm.reset();
+    milestoneModeSelect.value = 'percent';
+    milestoneUpdateProgress.checked = true;
+    milestoneAllowExceed.checked = false;
+    syncMilestoneModeFields();
+    setStatus(milestoneStatus, '');
+    const contractText = proj.fixed_price_amount
+      ? `Fastpris ${kroner(proj.fixed_price_amount)} · Fremdrift ${proj.progress_percent.replace('.', ',')} %`
+      : 'Mangler fastprisbeløp';
+    milestoneDialogDesc.textContent = `${proj.code} ${proj.name} · ${contractText}`;
+    milestoneDialog.showModal();
+  }
+
   function renderProjects(): void {
-    const visible = filterProjects(projects, projectSearch.value, showInactiveBox.checked);
+    const visible = filterProjects(
+      projects,
+      projectSearch.value,
+      showInactiveBox.checked,
+    ) as ExtendedTimeProject[];
     projectsGrid.replaceChildren();
 
     for (const proj of visible) {
@@ -936,23 +1496,37 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const titleWrap = document.createElement('div');
       const codeEl = document.createElement('span');
       codeEl.className = 'proj-code';
-      codeEl.textContent = proj.code;
+      codeEl.textContent = proj.parent_project_code
+        ? `${proj.code} (under ${proj.parent_project_code})`
+        : proj.code;
       const nameEl = document.createElement('h3');
       nameEl.className = 'proj-name';
       nameEl.textContent = proj.name;
       titleWrap.append(codeEl, nameEl);
 
+      const badges = document.createElement('div');
+      badges.className = 'proj-badges';
+      if (proj.billing_type === 'fastpris') {
+        const typeBadge = document.createElement('span');
+        typeBadge.className = 'badge badge-fastpris';
+        typeBadge.textContent = `Fastpris · ${proj.progress_percent.replace('.', ',')} %`;
+        badges.append(typeBadge);
+      }
       const statusBadge = document.createElement('span');
       statusBadge.className = proj.active ? 'badge' : 'badge badge-muted';
       statusBadge.textContent = proj.active ? 'Aktiv' : 'Deaktivert';
-      head.append(titleWrap, statusBadge);
+      badges.append(statusBadge);
+      head.append(titleWrap, badges);
 
       const meta = document.createElement('p');
       meta.className = 'proj-meta';
       const custSpan = document.createElement('span');
       custSpan.textContent = proj.party_name ? `Kunde: ${proj.party_name}` : 'Ingen kunde valgt';
       const rateSpan = document.createElement('span');
-      rateSpan.textContent = `${kroner(proj.default_hourly_rate)}/t`;
+      rateSpan.textContent =
+        proj.billing_type === 'fastpris' && proj.fixed_price_amount
+          ? `Fastpris ${kroner(proj.fixed_price_amount)}`
+          : `${kroner(proj.default_hourly_rate)}/t`;
       meta.append(custSpan, rateSpan);
       if (proj.dimension_label) {
         const dimSpan = document.createElement('span');
@@ -1010,6 +1584,19 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       card.append(metrics);
 
       if (mayWrite()) {
+        if (proj.billing_type === 'fastpris') {
+          const msRow = document.createElement('div');
+          msRow.className = 'proj-bill-row';
+          const msBtn = document.createElement('button');
+          msBtn.type = 'button';
+          msBtn.className = 'btn btn-primary btn-small';
+          msBtn.textContent = 'Fakturer a-konto →';
+          msBtn.disabled = proj.party_id === null || !proj.fixed_price_amount;
+          msBtn.addEventListener('click', () => openMilestoneDialog(proj));
+          msRow.append(msBtn);
+          card.append(msRow);
+        }
+
         const hasUnbilled =
           proj.summary.unbilled_entry_count > 0 || proj.summary.unbilled_expense_count > 0;
         const canBill = hasUnbilled && proj.party_id !== null;
@@ -1046,10 +1633,22 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           hint.textContent = 'Velg kunde på prosjektet for å opprette fakturautkast.';
           card.append(hint);
         }
+      }
 
-        const actions = document.createElement('div');
-        actions.className = 'proj-actions';
+      const actions = document.createElement('div');
+      actions.className = 'proj-actions';
 
+      const profBtn = document.createElement('button');
+      profBtn.type = 'button';
+      profBtn.className = 'btn-link';
+      profBtn.textContent = 'Lønnsomhet';
+      profBtn.addEventListener('click', () => {
+        profIncludeSub.checked = false;
+        void openProfitability(proj.id);
+      });
+      actions.append(profBtn);
+
+      if (mayWrite()) {
         const editBtn = document.createElement('button');
         editBtn.type = 'button';
         editBtn.className = 'btn-link';
@@ -1073,8 +1672,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         });
 
         actions.append(editBtn, toggleBtn, delBtn);
-        card.append(actions);
       }
+      card.append(actions);
 
       projectsGrid.append(card);
     }
@@ -1225,22 +1824,31 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   async function refreshAll(): Promise<void> {
     const [nextProjects, nextEntries, nextExpenses] = await Promise.all([
-      listTimeProjects(company.id),
+      listExtendedTimeProjects(company.id),
       listTimeEntries(company.id),
       listRebillExpenses(company.id),
     ]);
     projects = nextProjects;
     entries = nextEntries;
     expenses = nextExpenses;
+    syncProjectFormVisibility();
     populateProjectSelects();
     renderKpis();
     renderProjects();
     renderEntries();
     renderExpenses();
+    if (activeProfitabilityProjectId !== null) {
+      if (projects.some((p) => p.id === activeProfitabilityProjectId)) {
+        await openProfitability(activeProfitabilityProjectId);
+      } else {
+        activeProfitabilityProjectId = null;
+        show(profitabilityPanel, false);
+      }
+    }
   }
 
   async function handleBillProject(
-    proj: TimeProject,
+    proj: ExtendedTimeProject,
     groupBy: TimeInvoiceGroupBy,
     button: HTMLButtonElement,
   ): Promise<void> {
@@ -1262,10 +1870,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     }
   }
 
-  async function handleToggleProject(proj: TimeProject): Promise<void> {
+  async function handleToggleProject(proj: ExtendedTimeProject): Promise<void> {
     setStatus(pageStatus, '');
     try {
-      await updateTimeProject(company.id, proj.id, { active: !proj.active });
+      await updateExtendedTimeProject(company.id, proj.id, { active: !proj.active });
       await refreshAll();
     } catch (error: unknown) {
       setStatus(
@@ -1275,7 +1883,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     }
   }
 
-  async function handleDeleteProject(proj: TimeProject): Promise<void> {
+  async function handleDeleteProject(proj: ExtendedTimeProject): Promise<void> {
     if (!window.confirm(`Slette prosjektet «${proj.name}» (${proj.code})?`)) return;
     setStatus(pageStatus, '');
     try {
@@ -1322,7 +1930,36 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     show(invoiceBanner, false);
   });
 
-  projectCancel.addEventListener('click', resetProjectForm);
+  toggleProjectFormBtn.addEventListener('click', () => {
+    if (editingProjectId !== null) {
+      resetProjectForm();
+      projectFormOpen = true;
+      syncProjectFormVisibility();
+      projectFormCard.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      controlIn(projectForm, 'name').focus();
+      return;
+    }
+    const nextOpen = projectFormCard.hidden;
+    projectFormOpen = nextOpen;
+    syncProjectFormVisibility();
+    if (nextOpen) {
+      projectFormCard.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      controlIn(projectForm, 'name').focus();
+    }
+  });
+
+  closeProjectFormBtn.addEventListener('click', () => {
+    if (editingProjectId !== null) resetProjectForm();
+    projectFormOpen = false;
+    syncProjectFormVisibility();
+  });
+
+  projectCancel.addEventListener('click', () => {
+    resetProjectForm();
+    projectFormOpen = false;
+    syncProjectFormVisibility();
+  });
+  projectBillingTypeSelect.addEventListener('change', syncBillingTypeFields);
   entryProjectSelect.addEventListener('change', syncEntryRatePlaceholder);
   projectSearch.addEventListener('input', renderProjects);
   showInactiveBox.addEventListener('change', renderProjects);
@@ -1330,6 +1967,93 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   entriesUnbilledOnly.addEventListener('change', renderEntries);
   expenseCostInput.addEventListener('input', updateExpensePreview);
   expenseMarkupInput.addEventListener('input', updateExpensePreview);
+
+  el<HTMLButtonElement>('#prof-close').addEventListener('click', () => {
+    activeProfitabilityProjectId = null;
+    show(profitabilityPanel, false);
+  });
+  profIncludeSub.addEventListener('change', () => {
+    if (activeProfitabilityProjectId !== null) {
+      void openProfitability(activeProfitabilityProjectId);
+    }
+  });
+
+  exportCsvBtn.addEventListener('click', () => {
+    setStatus(pageStatus, '');
+    exportCsvBtn.disabled = true;
+    void downloadProjectProfitabilityCsv(company.id)
+      .then((blob) => {
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = 'prosjektlonnsomhet.csv';
+        document.body.append(link);
+        link.click();
+        link.remove();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      })
+      .catch((error: unknown) => {
+        setStatus(
+          pageStatus,
+          error instanceof ApiError ? error.message : 'Kunne ikke eksportere prosjektlønnsomhet.',
+        );
+      })
+      .finally(() => {
+        exportCsvBtn.disabled = false;
+      });
+  });
+
+  milestoneModeSelect.addEventListener('change', syncMilestoneModeFields);
+  el<HTMLButtonElement>('#milestone-cancel').addEventListener('click', () => {
+    milestoneDialog.close();
+  });
+  milestoneDialog.addEventListener('close', () => {
+    milestoneProject = null;
+  });
+  milestoneForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (!milestoneProject) return;
+    setStatus(milestoneStatus, '');
+    const isPercent = milestoneModeSelect.value === 'percent';
+    let percent: string | null = null;
+    let amountNok: string | null = null;
+    if (isPercent) {
+      percent = normaliseAmount(milestonePercentInput.value.trim());
+      if (percent === null || percent.startsWith('-') || Number(percent) <= 0 || Number(percent) > 100) {
+        setStatus(milestoneStatus, 'Skriv en gyldig prosentandel mellom 0 og 100.');
+        return;
+      }
+    } else {
+      amountNok = normaliseAmount(milestoneAmountInput.value.trim());
+      if (amountNok === null || amountNok.startsWith('-') || Number(amountNok) <= 0) {
+        setStatus(milestoneStatus, 'Skriv et gyldig beløp eks. mva større enn 0.');
+        return;
+      }
+    }
+    const targetId = milestoneProject.id;
+    milestoneSubmit.disabled = true;
+    void billFixedPriceMilestone(company.id, targetId, {
+      percent,
+      amount_nok: amountNok,
+      description: milestoneDescInput.value.trim() || null,
+      update_progress: milestoneUpdateProgress.checked,
+      allow_exceed_contract: milestoneAllowExceed.checked,
+    })
+      .then(async (res) => {
+        milestoneDialog.close();
+        showMilestoneBanner(res);
+        await refreshAll();
+      })
+      .catch((error: unknown) => {
+        setStatus(
+          milestoneStatus,
+          error instanceof ApiError ? error.message : 'Kunne ikke opprette a-konto fakturautkast.',
+        );
+      })
+      .finally(() => {
+        milestoneSubmit.disabled = false;
+      });
+  });
 
   entryForm.addEventListener('submit', (event) => {
     event.preventDefault();
@@ -1414,6 +2138,37 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         return;
       }
     }
+    const rawBudgetNok = String(data.get('budget_amount_nok') ?? '').trim();
+    let parsedBudgetNok: string | null = null;
+    if (rawBudgetNok !== '') {
+      parsedBudgetNok = normaliseAmount(rawBudgetNok);
+      if (parsedBudgetNok === null || parsedBudgetNok.startsWith('-') || Number(parsedBudgetNok) <= 0) {
+        setStatus(projectStatus, 'Kostnadsbudsjett (kr) må være et tall større enn 0, eller tomt.');
+        return;
+      }
+    }
+    const billingType = String(data.get('billing_type') ?? 'timepris') as ProjectBillingType;
+    const rawFixedPrice = String(data.get('fixed_price_amount') ?? '').trim();
+    let parsedFixedPrice: string | null = null;
+    if (billingType === 'fastpris' && rawFixedPrice !== '') {
+      parsedFixedPrice = normaliseAmount(rawFixedPrice);
+      if (parsedFixedPrice === null || parsedFixedPrice.startsWith('-')) {
+        setStatus(projectStatus, 'Fastpris eks. mva må være 0 eller høyere.');
+        return;
+      }
+    }
+    const rawProgress = String(data.get('progress_percent') ?? '0').trim() || '0';
+    const parsedProgress = normaliseAmount(rawProgress);
+    if (
+      parsedProgress === null ||
+      parsedProgress.startsWith('-') ||
+      Number(parsedProgress) > 100
+    ) {
+      setStatus(projectStatus, 'Fremdrift (%) må være mellom 0 og 100.');
+      return;
+    }
+    const parentRaw = String(data.get('parent_project_id') ?? '').trim();
+    const parentProjectId = parentRaw ? Number(parentRaw) : null;
     const partyRaw = String(data.get('party_id') ?? '').trim();
     const partyId = partyRaw ? Number(partyRaw) : null;
     const dimRaw = String(data.get('dimension_value_id') ?? '').trim();
@@ -1425,7 +2180,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     projectSubmit.disabled = true;
     const action =
       editingProjectId === null
-        ? createTimeProject(company.id, {
+        ? createExtendedTimeProject(company.id, {
             code: code || null,
             name,
             party_id: partyId,
@@ -1433,8 +2188,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             default_hourly_rate: parsedRate,
             default_tax_code: taxCode,
             budget_hours: parsedBudget,
+            billing_type: billingType,
+            fixed_price_amount: parsedFixedPrice,
+            budget_amount_nok: parsedBudgetNok,
+            parent_project_id: parentProjectId,
+            progress_percent: parsedProgress,
           })
-        : updateTimeProject(company.id, editingProjectId, {
+        : updateExtendedTimeProject(company.id, editingProjectId, {
             code: code || undefined,
             name,
             party_id: partyId,
@@ -1442,6 +2202,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             default_hourly_rate: parsedRate,
             default_tax_code: taxCode,
             budget_hours: parsedBudget,
+            billing_type: billingType,
+            fixed_price_amount: parsedFixedPrice,
+            budget_amount_nok: parsedBudgetNok,
+            parent_project_id: parentProjectId,
+            progress_percent: parsedProgress,
             active,
           });
 
@@ -1449,8 +2214,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       .then(async (saved) => {
         const wasEdit = editingProjectId !== null;
         resetProjectForm();
+        projectFormOpen = false;
         setStatus(
-          projectStatus,
+          pageStatus,
           wasEdit
             ? `Oppdaterte prosjekt ${saved.code} (${saved.name}).`
             : `Opprettet prosjekt ${saved.code} (${saved.name}).`,

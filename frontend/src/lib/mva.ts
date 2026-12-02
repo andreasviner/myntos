@@ -4,10 +4,41 @@
  */
 
 import type {
+  MvaPeriodRow,
   MvaReconciliationCheck,
   MvaReconciliationFinding,
   MvaReconciliationSeverity,
 } from './api';
+
+const ZERO_DECIMAL_RE = /^-?0(?:\.0+)?$/;
+
+export type MvaPeriodVisibilityRow = Pick<
+  MvaPeriodRow,
+  'fastsatt_merverdiavgift' | 'is_overdue' | 'status' | 'elsewhere_proposal'
+> & {
+  line_count?: number;
+};
+
+/**
+ * Whether an MVA period row is an unfiled, overdue empty zero-krone term that
+ * should be omitted from the `/mva/` overview table. Periods that carry actual
+ * reportable lines (such as VAT-exempt exports or reverse-charge purchases
+ * netting to 0 kr) stay visible so they are not silently hidden.
+ */
+export function isZeroOverduePeriod(row: MvaPeriodVisibilityRow): boolean {
+  return (
+    row.is_overdue &&
+    row.status === null &&
+    row.elsewhere_proposal === null &&
+    (row.line_count ?? 0) === 0 &&
+    ZERO_DECIMAL_RE.test(row.fastsatt_merverdiavgift.trim())
+  );
+}
+
+/** Filters out unfiled overdue 0 kr periods from the `/mva/` period overview. */
+export function visibleMvaPeriods<T extends MvaPeriodVisibilityRow>(periods: readonly T[]): T[] {
+  return periods.filter((row) => !isZeroOverduePeriod(row));
+}
 
 export interface ReconciliationActionLink {
   href: string;

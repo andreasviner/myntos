@@ -1,4 +1,6 @@
-"""Preview and booking of payment-service settlements (Vipps, Stripe, Klarna).
+"""Preview and booking of payment-service settlements.
+
+Supports Vipps MobilePay, Stripe, Klarna, Zettle, SumUp, and Shopify Payments.
 
 Converts a normalized :class:`~myntos.domain.oppgjor.parsers.ParsedSettlement`
 (or reviewed settlement summary) into an immutable balanced double-entry voucher

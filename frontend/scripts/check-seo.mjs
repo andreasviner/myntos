@@ -40,7 +40,13 @@ const MAX_TITLE = 70;
 const MAX_DESCRIPTION = 170;
 
 /** Text the signed-in overview carries, which must never reach a crawler. */
-const DASHBOARD_TEXT = ['Henter oversikten', 'Siste bevegelser', 'Ingen regnskap ennå', 'Hei, der'];
+const DASHBOARD_TEXT = [
+  'Henter oversikten',
+  'Siste bevegelser',
+  'Ingen regnskap ennå',
+  'Hei, der',
+  'Hva kan jeg hjelpe med?',
+];
 
 const failures = [];
 const fail = (where, message) => failures.push(`${where}: ${message}`);

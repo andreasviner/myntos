@@ -35,7 +35,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Literal
 
-from sqlalchemy import and_, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -196,6 +196,20 @@ async def issue_integration_key(
         raise BankidAccountError(
             "en konto som logger inn med BankID kan ikke lage nøkler ennå. Vi har spurt BankID "
             "om vilkårene deres tillater det, og slår det på hvis svaret er ja."
+        )
+    active_count = await db.scalar(
+        select(func.count())
+        .select_from(AgentKey)
+        .where(
+            AgentKey.company_id == company.id,
+            AgentKey.kind == AgentKeyKind.INTEGRATION,
+            AgentKey.revoked_at.is_(None),
+        )
+    )
+    if (active_count or 0) >= 20:
+        raise InvalidIntegrationAddressError(
+            "selskapet har allerede maksimalt antall aktive integrasjonsnøkler (20). "
+            "Stopp en gammel nøkkel før du lager en ny."
         )
     secret = INTEGRATION_KEY_PREFIX + generate_token()
     key = AgentKey(

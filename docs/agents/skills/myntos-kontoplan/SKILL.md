@@ -61,7 +61,9 @@ a key back to the person.
 
 ### Read the kontoplan
 
-`GET /api/v1/companies/{company_id}/kontoplan?aar=2026` answers with:
+`GET /api/v1/companies/{company_id}/kontoplan?aar=2026` (optionally narrowed
+with `active_only=true`, `klasse=1..8` for the first NS 4102 digit, and/or
+`sok=<text>` matching account number or name) answers with:
 
 | Field | Means |
 | --- | --- |

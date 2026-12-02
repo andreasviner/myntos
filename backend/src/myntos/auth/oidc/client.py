@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import logging
 import secrets
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -50,10 +51,13 @@ import jwt
 from myntos.auth.signing_keys import SigningKey, client_assertion
 from myntos.core.clock import utc_now
 
+logger = logging.getLogger(__name__)
+
 # Discovery documents and key sets are stable for hours and every provider asks
 # that they be cached. An hour keeps key rotation cheap without hammering them
 # on every login.
 _METADATA_TTL = timedelta(hours=1)
+_JWKS_TTL = timedelta(hours=1)
 
 _HTTP_TIMEOUT = httpx.Timeout(10.0)
 
@@ -193,6 +197,7 @@ class OidcClient:
         self._metadata: dict[str, Any] | None = None
         self._metadata_fetched_at = utc_now() - _METADATA_TTL
         self._jwks: dict[str, Any] | None = None
+        self._jwks_fetched_at = utc_now() - _JWKS_TTL
 
     @property
     def code(self) -> str:
@@ -220,15 +225,39 @@ class OidcClient:
             async with _http() as http:
                 response = await http.get(url)
         except httpx.HTTPError as error:
+            logger.error(
+                "OIDC provider %s fetch failed for %s: %s",
+                self._config.code,
+                what,
+                type(error).__name__,
+                exc_info=error,
+            )
             raise OidcError(f"could not reach {self._config.code} for its {what}") from error
         if response.status_code != httpx.codes.OK:
+            logger.error(
+                "OIDC provider %s answered HTTP %d for %s",
+                self._config.code,
+                response.status_code,
+                what,
+            )
             raise OidcError(
                 f"could not read the {what} for {self._config.code} ({response.status_code})"
             )
         try:
-            document: dict[str, Any] = response.json()
+            document: Any = response.json()
         except ValueError as error:
+            logger.error(
+                "OIDC provider %s returned unreadable JSON for %s",
+                self._config.code,
+                what,
+                exc_info=error,
+            )
             raise OidcError(f"the {what} for {self._config.code} was not JSON") from error
+        if not isinstance(document, dict):
+            logger.error(
+                "OIDC provider %s returned non-object JSON for %s", self._config.code, what
+            )
+            raise OidcError(f"the {what} for {self._config.code} was not a JSON object")
         return document
 
     async def _get_metadata(self) -> dict[str, Any]:
@@ -243,14 +272,23 @@ class OidcClient:
         return metadata
 
     async def _get_jwks(self, *, refresh: bool = False) -> dict[str, Any]:
-        if self._jwks is not None and not refresh:
+        if self._jwks is not None and not refresh and utc_now() - self._jwks_fetched_at < _JWKS_TTL:
             return self._jwks
         metadata = await self._get_metadata()
         jwks = await self._get(str(metadata["jwks_uri"]), "key set")
         self._jwks = jwks
+        self._jwks_fetched_at = utc_now()
         return jwks
 
-    async def authorization_url(self, *, state: str, nonce: str, code_challenge: str) -> str:
+    async def authorization_url(
+        self,
+        *,
+        state: str,
+        nonce: str,
+        code_challenge: str,
+        ui_locales: str | None = None,
+        max_age: int | None = None,
+    ) -> str:
         """The URL to send the browser to."""
         metadata = await self._get_metadata()
         query = {
@@ -266,6 +304,10 @@ class OidcClient:
             "code_challenge_method": "S256",
             **self._config.authorization_params,
         }
+        if ui_locales is not None and "ui_locales" in query:
+            query["ui_locales"] = ui_locales
+        if max_age is not None:
+            query["max_age"] = str(max_age)
         return f"{metadata['authorization_endpoint']}?{urlencode(query)}"
 
     def _client_authentication(self, *, issuer: str) -> dict[str, str]:
@@ -288,7 +330,14 @@ class OidcClient:
         # Only reachable with a secret: ProviderConfig refuses neither.
         return {"client_secret": str(self._config.client_secret)}
 
-    async def exchange_code(self, *, code: str, code_verifier: str, nonce: str) -> OidcProfile:
+    async def exchange_code(
+        self,
+        *,
+        code: str,
+        code_verifier: str,
+        nonce: str,
+        max_age: int | None = None,
+    ) -> OidcProfile:
         """Trade an authorization code for a verified :class:`OidcProfile`."""
         metadata = await self._get_metadata()
         form = {
@@ -307,25 +356,51 @@ class OidcClient:
                     headers={"Accept": "application/json"},
                 )
         except httpx.HTTPError as error:
+            logger.error(
+                "OIDC provider %s token exchange failed: %s",
+                self._config.code,
+                type(error).__name__,
+                exc_info=error,
+            )
             raise OidcError(f"could not reach {self._config.code} to redeem the code") from error
         if response.status_code != httpx.codes.OK:
             # The body carries a machine-readable reason but can echo request
             # parameters; report nothing but the status.
+            logger.error(
+                "OIDC provider %s rejected authorization code with HTTP %d",
+                self._config.code,
+                response.status_code,
+            )
             raise OidcError(
                 f"{self._config.code} rejected the authorization code ({response.status_code})"
             )
 
         try:
-            payload: dict[str, Any] = response.json()
+            payload: Any = response.json()
         except ValueError as error:
+            logger.error(
+                "OIDC provider %s token response was not valid JSON",
+                self._config.code,
+                exc_info=error,
+            )
             raise OidcError(f"{self._config.code}'s token response was not JSON") from error
+        if not isinstance(payload, dict):
+            logger.error("OIDC provider %s token response was not a JSON object", self._config.code)
+            raise OidcError(f"{self._config.code}'s token response was not a JSON object")
         id_token = payload.get("id_token")
         if not isinstance(id_token, str):
+            logger.error("OIDC provider %s token response carried no id_token", self._config.code)
             raise OidcError("token response contained no id_token")
-        claims = await self._verify_id_token(id_token, nonce=nonce)
+        claims = await self._verify_id_token(id_token, nonce=nonce, max_age=max_age)
         return self._config.profile_from(claims)
 
-    async def _verify_id_token(self, id_token: str, *, nonce: str) -> dict[str, Any]:
+    async def _verify_id_token(
+        self,
+        id_token: str,
+        *,
+        nonce: str,
+        max_age: int | None = None,
+    ) -> dict[str, Any]:
         try:
             key_id = jwt.get_unverified_header(id_token).get("kid")
         except jwt.PyJWTError as error:
@@ -366,11 +441,22 @@ class OidcClient:
         # client would be accepted here.
         if claims.get("nonce") != nonce:
             raise OidcError("id_token nonce does not match the sign-in attempt")
+        if max_age is not None:
+            auth_time = claims.get("auth_time")
+            if not isinstance(auth_time, (int, float)) or isinstance(auth_time, bool):
+                raise OidcError("id_token is missing auth_time for fresh re-authentication")
+            age = utc_now().timestamp() - float(auth_time)
+            if age > max_age + 300:
+                raise OidcError("id_token auth_time is too old for fresh re-authentication")
         return claims
 
     @staticmethod
     def _find_key(jwks: dict[str, Any], key_id: str) -> jwt.PyJWK | None:
-        for key in jwt.PyJWKSet.from_dict(jwks).keys:
+        try:
+            key_set = jwt.PyJWKSet.from_dict(jwks)
+        except (jwt.PyJWKSetError, ValueError, TypeError) as error:
+            raise OidcError("OIDC provider's key set is malformed") from error
+        for key in key_set.keys:
             if key.key_id == key_id:
                 return key
         return None

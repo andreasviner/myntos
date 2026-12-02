@@ -1,4 +1,6 @@
 ---
+import Loader from '../components/Loader.astro';
+import Mascot from '../components/Mascot.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 ---
 
@@ -27,12 +29,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   </header>
 
   <p class="lead">
-    Lås ferdige måneder slik at ingen ved uhell fører eller reverserer bilag i en avsluttet periode.
-    Nederst finner du selskapets kronologiske hendelseslogg, som kan filtreres og lastes ned som CSV.
+    Lås avsluttede måneder mot utilsiktede føringer, og gjennomgå eller eksporter selskapets
+    hendelseslogg.
   </p>
 
   <p class="status" id="page-status" hidden></p>
-  <div class="empty" id="loading">Henter periodelås og hendelseslogg …</div>
+  <div class="loading-box" id="loading">
+    <Loader variant="screen" label="Henter periodelås og hendelseslogg …" />
+  </div>
 
   <div id="perioder-view" hidden>
     {/* ------------------------------------------------------------------ */}
@@ -125,9 +129,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             <tbody id="lock-events-rows"></tbody>
           </table>
         </div>
-        <p class="empty" id="lock-events-empty">
-          Ingen låsinger eller opplåsinger registrert for dette regnskapsåret ennå.
-        </p>
+        <div class="empty-box empty-box-compact" id="lock-events-empty">
+          <Mascot pose="skatt" width={88} />
+          <p>Ingen låsinger eller opplåsinger registrert for dette regnskapsåret ennå.</p>
+        </div>
       </div>
     </section>
 
@@ -191,7 +196,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             <tbody id="audit-rows"></tbody>
           </table>
         </div>
-        <p class="empty" id="audit-empty" hidden>Ingen hendelser matcher filteret.</p>
+        <div class="empty-box empty-box-compact" id="audit-empty" hidden>
+          <Mascot pose="tom" width={88} />
+          <p>Ingen hendelser matcher filteret.</p>
+        </div>
         <div class="pager" id="audit-pager" hidden>
           <button type="button" class="btn btn-ghost btn-small" id="pager-prev">Forrige</button>
           <span class="muted" id="pager-info"></span>
@@ -253,12 +261,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
   .year-picker {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 0.5rem;
   }
   .year-picker label {
     font-size: 0.9rem;
     color: var(--muted);
+    white-space: nowrap;
+  }
+  .year-picker select {
+    width: auto;
   }
   .notice {
     margin: 0 0 1rem;
@@ -284,6 +297,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     flex-direction: column;
     gap: 0.3rem;
   }
+  .bulk-form .field,
+  .filter-row .field {
+    margin-bottom: 0;
+  }
+  .filter-row input,
+  .filter-row select {
+    padding: 0.42rem 0.65rem;
+    font-size: 0.9rem;
+    line-height: 1.2;
+  }
   .field label {
     font-size: 0.85rem;
     color: var(--muted);
@@ -296,13 +319,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
   .month-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(15.5rem, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 15.5rem), 1fr));
     gap: 0.85rem;
     margin-bottom: 1.25rem;
   }
   /* Månedskortene og tabellradene bygges av skriptet; :global() trengs for å nå dem. */
   #month-grid :global(.month-card) {
-    background: var(--card);
+    background: var(--surface);
     border: 1px solid var(--border);
     border-radius: var(--radius-small);
     padding: 0.95rem 1rem;
@@ -311,8 +334,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     gap: 0.55rem;
   }
   #month-grid :global(.month-card[data-locked='true']) {
-    border-color: var(--border-strong, var(--border));
-    background: var(--surface, var(--card));
+    border-color: var(--accent-line);
+    background: color-mix(in srgb, var(--accent-soft) 24%, var(--surface));
   }
   #month-grid :global(.month-top) {
     display: flex;
@@ -331,13 +354,27 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     color: var(--muted);
     font-variant-numeric: tabular-nums;
   }
-  #month-grid :global(.badge[data-state='locked']) {
-    background: var(--danger-bg);
-    color: var(--negative);
+  #month-grid :global(.badge) {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    padding: 0.16rem 0.62rem;
+    border: 1px solid transparent;
   }
-  #month-grid :global(.badge[data-state='open']) {
+  #month-grid :global(.lock-icon) {
+    width: 0.78rem;
+    height: 0.78rem;
+    flex-shrink: 0;
+  }
+  #month-grid :global(.badge[data-state='locked']) {
     background: var(--accent-soft);
     color: var(--positive);
+    border-color: var(--accent-line);
+  }
+  #month-grid :global(.badge[data-state='open']) {
+    background: var(--surface-2);
+    color: var(--muted);
+    border-color: var(--border);
   }
   #month-grid :global(.month-meta) {
     margin: 0;
@@ -352,6 +389,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     background: var(--gold-soft);
     padding: 0.4rem 0.55rem;
     border-radius: var(--radius-small);
+  }
+  #month-grid :global(.month-card[data-locked='true'] .month-reason) {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
   }
   #month-grid :global(.month-actions) {
     margin-top: auto;
@@ -511,6 +552,33 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     return node;
   }
 
+  function createLockIcon(): SVGSVGElement {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', '0 0 16 16');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '1.6');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('focusable', 'false');
+    svg.classList.add('lock-icon');
+
+    const body = document.createElementNS(ns, 'rect');
+    body.setAttribute('x', '3');
+    body.setAttribute('y', '7');
+    body.setAttribute('width', '10');
+    body.setAttribute('height', '7');
+    body.setAttribute('rx', '1.5');
+
+    const shackle = document.createElementNS(ns, 'path');
+    shackle.setAttribute('d', 'M5.25 7V5a2.75 2.75 0 0 1 5.5 0v2');
+
+    svg.append(body, shackle);
+    return svg;
+  }
+
   function renderMonthCard(
     item: MonthLockStatus,
     canManage: boolean,
@@ -529,8 +597,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     title.textContent = monthName(item.month);
     titleWrap.append(title, span('month-code', item.period));
 
-    const badge = span('badge', item.locked ? 'Låst' : 'Åpen');
+    const badge = document.createElement('span');
+    badge.className = 'badge';
     badge.dataset.state = item.locked ? 'locked' : 'open';
+    if (item.locked) {
+      badge.append(createLockIcon(), document.createTextNode('Låst'));
+    } else {
+      badge.textContent = 'Åpen';
+    }
     top.append(titleWrap, badge);
     card.append(top);
 

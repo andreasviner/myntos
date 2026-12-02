@@ -46,3 +46,23 @@ class KiPaymentProviderError(KiError):
 
 class KiModelUnavailableError(KiError):
     """Løynd could not answer just now. 502."""
+
+
+class KiBackendNotAvailableError(KiError):
+    """No Fernet encryption key is configured for custom AI backend secrets. 503."""
+
+
+class InvalidKiBackendUrlError(KiError):
+    """The custom AI backend URL failed HTTPS or SSRF validation. 422."""
+
+
+class InvalidKiBackendConfigError(KiError):
+    """The custom AI backend configuration (models, JSON, headers, timeout) is invalid. 422."""
+
+
+class KiBackendPrivacyConsentRequiredError(KiError):
+    """Enabling a custom AI backend requires explicit privacy/EEA acknowledgement. 422."""
+
+
+class KiTermsAcceptanceRequiredError(KiError):
+    """Activating or changing a paid KI subscription requires explicit terms acceptance. 422."""

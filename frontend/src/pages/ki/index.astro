@@ -1,5 +1,7 @@
 ---
 import KiLevelPicker from '../../components/KiLevelPicker.astro';
+import Loader from '../../components/Loader.astro';
+import Mascot from '../../components/Mascot.astro';
 import BaseLayout from '../../layouts/BaseLayout.astro';
 import { CHAT_SUGGESTIONS } from '../../lib/kichat';
 
@@ -20,6 +22,9 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
   width="wide"
 >
   <p class="status" id="chat-page-status" role="status" hidden></p>
+  <div class="loading-box" id="chat-loading">
+    <Loader variant="screen" label="Åpner KI-chat …" />
+  </div>
 
   <div class="chat-shell" id="chat-shell" hidden>
     <aside class="chat-sidebar" id="chat-sidebar" aria-label="Tidligere samtaler">
@@ -32,7 +37,8 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
         <p class="thread-empty" id="thread-empty">Ingen lagrede samtaler ennå.</p>
       </div>
       <div class="sidebar-foot">
-        <a href="/ki/about/">Om KI og KI-planer</a>
+        <a href="/planer/">KI-planer</a>
+        <a href="/ki/about/">Om KI i Myntos</a>
         <a href="/organisasjon/#ki" id="sidebar-settings-link" hidden>KI-innstillinger</a>
       </div>
     </aside>
@@ -49,13 +55,13 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
           Samtaler
         </button>
         <span class="chat-company-label" id="chat-company-label"></span>
-        <a class="chat-about-link" href="/ki/about/#planer">KI-nivå og planer</a>
+        <a class="chat-about-link" href="/planer/">KI-planer</a>
       </header>
 
       <div class="chat-off-banner card" id="chat-off-banner" hidden>
         <h2>KI er slått av for dette selskapet</h2>
         <p id="chat-off-text">
-          Når KI er slått av, sendes ingen regnskapstall eller spørsmål til Løynd.
+          Når KI er slått av, sendes ingen regnskapstall eller spørsmål til noen KI-modell.
         </p>
         <p class="chat-off-actions">
           <a class="btn btn-primary btn-small" href="/organisasjon/#ki" id="chat-turn-on" hidden>
@@ -67,6 +73,9 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
 
       <div class="chat-messages" id="chat-messages" aria-live="polite">
         <div class="chat-welcome" id="chat-welcome">
+          <div class="chat-welcome-art">
+            <Mascot pose="ki" width={132} />
+          </div>
           <p class="pill">Myntos KI</p>
           <h1 class="chat-title" id="chat-heading">
             Jeg har lest hele regnskapet ditt. Spør meg om hva som helst.
@@ -315,6 +324,13 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
     border-bottom: 1px solid var(--border);
   }
 
+  .chat-welcome-art {
+    display: flex;
+    justify-content: center;
+    margin-bottom: 0.65rem;
+  }
+
+  .chat-welcome[data-compact='true'] .chat-welcome-art,
   .chat-welcome[data-compact='true'] .pill,
   .chat-welcome[data-compact='true'] .chat-subtitle,
   .chat-welcome[data-compact='true'] .chat-suggestions {
@@ -344,7 +360,7 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
 
   .chat-suggestions {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
     gap: 0.65rem;
     text-align: left;
   }
@@ -485,6 +501,12 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
     }
   }
 
+  @media (prefers-reduced-motion: reduce) {
+    .message-list :global(.chat-streaming-cursor::after) {
+      animation: none;
+    }
+  }
+
   .message-list :global(.chat-charts) {
     display: grid;
     gap: 0.85rem;
@@ -504,6 +526,147 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
     margin: 0.55rem 0 0;
     font-size: 0.8rem;
     color: var(--muted);
+  }
+
+  .message-list :global(.chat-actions) {
+    display: grid;
+    gap: 0.85rem;
+    width: 100%;
+    margin-top: 0.4rem;
+  }
+
+  .message-list :global(.chat-action-card) {
+    padding: 0.95rem 1.05rem;
+    border: 1px solid var(--accent-line);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+  }
+
+  .message-list :global(.chat-action-head) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+  }
+
+  .message-list :global(.chat-action-tags) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem;
+  }
+
+  .message-list :global(.chat-action-type) {
+    padding: 0.14rem 0.55rem;
+    border-radius: var(--radius-pill);
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-line);
+    color: var(--accent);
+    font-size: 0.78rem;
+    font-weight: 600;
+  }
+
+  .message-list :global(.chat-action-state) {
+    padding: 0.14rem 0.55rem;
+    border-radius: var(--radius-pill);
+    background: var(--gold-soft);
+    border: 1px solid var(--border-strong);
+    color: var(--gold);
+    font-size: 0.78rem;
+    font-weight: 600;
+  }
+
+  .message-list :global(.chat-action-state[data-done='true']) {
+    background: var(--accent-soft);
+    border-color: var(--accent-line);
+    color: var(--accent);
+  }
+
+  .message-list :global(.chat-action-total) {
+    font-family: var(--font-numeric);
+    font-weight: 700;
+    font-size: 0.92rem;
+    color: var(--fg-strong);
+  }
+
+  .message-list :global(.chat-action-title) {
+    margin: 0;
+    font-size: 1rem;
+    font-weight: 700;
+    color: var(--fg-strong);
+  }
+
+  .message-list :global(.chat-action-summary) {
+    margin: 0;
+    font-size: 0.88rem;
+    color: var(--muted);
+    line-height: 1.45;
+  }
+
+  .message-list :global(.chat-action-table) {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.85rem;
+    background: var(--surface);
+    border-radius: var(--radius-small);
+    overflow: hidden;
+  }
+
+  .message-list :global(.chat-action-table td) {
+    border-bottom: 1px solid var(--border);
+    padding: 0.42rem 0.6rem;
+    vertical-align: top;
+  }
+
+  .message-list :global(.chat-action-table tr:last-child td) {
+    border-bottom: 0;
+  }
+
+  .message-list :global(.chat-action-table td.num) {
+    text-align: right;
+    font-family: var(--font-numeric);
+    white-space: nowrap;
+    font-weight: 600;
+  }
+
+  .message-list :global(.chat-action-row-sub) {
+    display: block;
+    font-size: 0.78rem;
+    color: var(--muted);
+  }
+
+  .message-list :global(.chat-action-warnings) {
+    margin: 0;
+    padding-left: 1.1rem;
+    font-size: 0.82rem;
+    color: var(--gold);
+  }
+
+  .message-list :global(.chat-action-err) {
+    margin: 0;
+    padding: 0.45rem 0.65rem;
+    border-radius: var(--radius-small);
+    background: var(--danger-bg);
+    border: 1px solid var(--danger-line);
+    color: var(--danger);
+    font-size: 0.84rem;
+  }
+
+  .message-list :global(.chat-action-foot) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.6rem;
+  }
+
+  .message-list :global(.chat-action-done-note) {
+    font-size: 0.85rem;
+    color: var(--accent);
+    font-weight: 600;
   }
 
   .message-list :global(.chat-msg-meta) {
@@ -560,12 +723,14 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
 
   .composer-box:focus-within {
     border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-soft);
   }
 
   .composer-box textarea {
     width: 100%;
     border: 0;
-    background: transparent;
+    background: transparent !important;
+    box-shadow: none !important;
     color: var(--fg);
     font: inherit;
     font-size: 0.95rem;
@@ -615,6 +780,7 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
 </style>
 
 <script>
+  import { reportUnexpectedError } from '../../lib/clienterrors';
   import {
     ApiError,
     createKiChatThread,
@@ -626,13 +792,28 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
     type Company,
     type KiChatMessage,
     type KiChatThreadSummary,
+    type KiLevel,
   } from '../../lib/api';
+  import {
+    executeKiChatAction,
+    type ChatActionProposal,
+    type KiChatMessageWithActions,
+  } from '../../lib/api_autopost';
+  import {
+    actionConfirmButtonLabel,
+    actionOpenLinkLabel,
+    actionTypeLabel,
+    extractActionPreviewRows,
+  } from '../../lib/autopost';
   import { renderChart } from '../../lib/charts';
   import { currentCompany, loadCompanies } from '../../lib/company';
   import { clearStatus, el, setStatus, show } from '../../lib/dom';
+  import { kroner } from '../../lib/format';
   import { chartPeriodLabel, formatThreadTime, renderMarkdown } from '../../lib/kichat';
   import { KI_LEVEL_NAMES, mountKiInputs, type KiInputs } from '../../lib/kiinput';
-  import { canInCompany, loadSession, redirectToLogin } from '../../lib/session';
+  import { consumeKiHandoff } from '../../lib/kirouter';
+  import { createLoaderElement } from '../../lib/mascot';
+  import { canInCompany, loadSession, redirectToLogin, safeNext } from '../../lib/session';
 
   const pageStatus = el<HTMLParagraphElement>('#chat-page-status');
   const shell = el('#chat-shell');
@@ -735,12 +916,163 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
     return card;
   }
 
+  function renderActionCard(proposal: ChatActionProposal): HTMLElement {
+    const card = document.createElement('div');
+    card.className = 'chat-action-card';
+
+    const head = document.createElement('div');
+    head.className = 'chat-action-head';
+
+    const tags = document.createElement('div');
+    tags.className = 'chat-action-tags';
+    const typePill = document.createElement('span');
+    typePill.className = 'chat-action-type';
+    typePill.textContent = actionTypeLabel(proposal.action_type);
+    const statePill = document.createElement('span');
+    statePill.className = 'chat-action-state';
+    statePill.dataset.done = proposal.executed ? 'true' : 'false';
+    statePill.textContent = proposal.executed ? 'Opprettet' : 'Forslag – krever bekreftelse';
+    tags.append(typePill, statePill);
+    head.append(tags);
+
+    if (proposal.preview_total !== null) {
+      const totalSpan = document.createElement('span');
+      totalSpan.className = 'chat-action-total';
+      totalSpan.textContent = kroner(proposal.preview_total);
+      head.append(totalSpan);
+    }
+
+    const title = document.createElement('h4');
+    title.className = 'chat-action-title';
+    title.textContent = proposal.title;
+
+    const summary = document.createElement('p');
+    summary.className = 'chat-action-summary';
+    summary.textContent = proposal.summary;
+
+    card.append(head, title, summary);
+
+    const previewRows = extractActionPreviewRows(proposal);
+    if (previewRows.length > 0) {
+      const table = document.createElement('table');
+      table.className = 'chat-action-table';
+      const tbody = document.createElement('tbody');
+      for (const row of previewRows) {
+        const tr = document.createElement('tr');
+        const tdLeft = document.createElement('td');
+        const strong = document.createElement('strong');
+        strong.textContent = row.label;
+        tdLeft.append(strong);
+        if (row.detail !== '') {
+          const sub = document.createElement('span');
+          sub.className = 'chat-action-row-sub';
+          sub.textContent = row.detail;
+          tdLeft.append(sub);
+        }
+        const tdRight = document.createElement('td');
+        tdRight.className = 'num';
+        tdRight.textContent = row.amount;
+        tr.append(tdLeft, tdRight);
+        tbody.append(tr);
+      }
+      table.append(tbody);
+      card.append(table);
+    }
+
+    if (proposal.warnings.length > 0) {
+      const warnList = document.createElement('ul');
+      warnList.className = 'chat-action-warnings';
+      for (const warning of proposal.warnings) {
+        const li = document.createElement('li');
+        li.textContent = warning;
+        warnList.append(li);
+      }
+      card.append(warnList);
+    }
+
+    const errBox = document.createElement('p');
+    errBox.className = 'chat-action-err';
+    errBox.hidden = true;
+    card.append(errBox);
+
+    const foot = document.createElement('div');
+    foot.className = 'chat-action-foot';
+
+    const renderExecutedFoot = (resultKind: string | null, resultLabel: string | null, resultUrl: string | null): void => {
+      foot.replaceChildren();
+      statePill.dataset.done = 'true';
+      statePill.textContent = 'Opprettet';
+      const note = document.createElement('span');
+      note.className = 'chat-action-done-note';
+      note.textContent = resultLabel ?? 'Opprettet';
+      foot.append(note);
+      if (resultUrl) {
+        const safeHref = safeNext(resultUrl);
+        if (safeHref !== '/' || resultUrl === '/') {
+          const link = document.createElement('a');
+          link.className = 'btn btn-primary btn-small';
+          link.href = safeHref;
+          link.textContent = `${actionOpenLinkLabel(resultKind)} →`;
+          foot.append(link);
+        }
+      }
+    };
+
+    if (proposal.executed) {
+      renderExecutedFoot(proposal.result_kind, proposal.result_label, proposal.result_url);
+    } else if (company !== undefined && canInCompany(company, 'ledger:write')) {
+      const confirmBtn = document.createElement('button');
+      confirmBtn.type = 'button';
+      confirmBtn.className = 'btn btn-primary btn-small';
+      confirmBtn.textContent = actionConfirmButtonLabel(proposal.action_type);
+      confirmBtn.addEventListener('click', async () => {
+        if (company === undefined || activeThreadId === null) return;
+        errBox.hidden = true;
+        errBox.textContent = '';
+        confirmBtn.disabled = true;
+        confirmBtn.textContent = 'Oppretter …';
+        try {
+          const res = await executeKiChatAction(
+            company.id,
+            activeThreadId,
+            proposal.action_id !== null
+              ? { action_id: proposal.action_id }
+              : { action_type: proposal.action_type, payload: proposal.payload },
+          );
+          proposal.executed = true;
+          proposal.result_kind = res.result_kind;
+          proposal.result_id = res.result_id;
+          proposal.result_label = res.result_label;
+          proposal.result_url = res.result_url;
+          renderExecutedFoot(res.result_kind, res.result_label, res.result_url);
+        } catch (error) {
+          confirmBtn.disabled = false;
+          confirmBtn.textContent = actionConfirmButtonLabel(proposal.action_type);
+          errBox.textContent =
+            error instanceof ApiError
+              ? error.message
+              : 'Fikk ikke utført forslaget akkurat nå. Prøv igjen.';
+          errBox.hidden = false;
+        }
+      });
+      foot.append(confirmBtn);
+    }
+
+    card.append(foot);
+    return card;
+  }
+
   function createMessageElement(msg: KiChatMessage): HTMLElement {
     const wrap = document.createElement('article');
     wrap.className = `chat-msg chat-msg--${msg.role === 'user' ? 'user' : 'assistant'}`;
 
     const charts = msg.charts ?? [];
-    if (msg.role === 'user' || msg.content.trim() !== '' || charts.length === 0) {
+    const actions = (msg as KiChatMessageWithActions).proposed_actions ?? [];
+    if (
+      msg.role === 'user' ||
+      msg.content.trim() !== '' ||
+      (charts.length === 0 && actions.length === 0)
+    ) {
       const bubble = document.createElement('div');
       bubble.className = 'chat-bubble';
       if (msg.role === 'user') {
@@ -760,13 +1092,21 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
         }
         wrap.append(chartsBox);
       }
+      if (actions.length > 0) {
+        const actionsBox = document.createElement('div');
+        actionsBox.className = 'chat-actions';
+        for (const action of actions) {
+          actionsBox.append(renderActionCard(action));
+        }
+        wrap.append(actionsBox);
+      }
       if (msg.notices.length > 0) {
         const noticeBox = document.createElement('div');
         noticeBox.className = 'chat-notices';
         for (const notice of msg.notices) {
           const p = document.createElement('span');
           const link = document.createElement('a');
-          link.href = '/ki/about/#planer';
+          link.href = '/planer/';
           link.textContent = 'Se KI-planene';
           p.append(notice, ' ', link);
           noticeBox.append(p);
@@ -798,7 +1138,19 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
     if (hasMessages) scrollToBottom();
   }
 
+  let activeStreamController: AbortController | null = null;
+  let openThreadGen = 0;
+
+  function abortActiveStream(): void {
+    if (activeStreamController !== null) {
+      activeStreamController.abort();
+      activeStreamController = null;
+    }
+  }
+
   function startFreshView(): void {
+    abortActiveStream();
+    openThreadGen += 1;
     activeThreadId = null;
     clearStatus(chatError);
     showMessages([]);
@@ -808,13 +1160,17 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
 
   async function openThread(threadId: number): Promise<void> {
     if (company === undefined) return;
+    abortActiveStream();
+    const gen = ++openThreadGen;
     clearStatus(chatError);
     try {
       const detail = await getKiChatThread(company.id, threadId);
+      if (gen !== openThreadGen) return;
       activeThreadId = detail.id;
       showMessages(detail.messages);
       renderThreads();
     } catch (error) {
+      if (gen !== openThreadGen) return;
       setStatus(
         chatError,
         error instanceof ApiError ? error.message : 'Fikk ikke åpnet samtalen.',
@@ -825,6 +1181,7 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
   async function removeThread(threadId: number): Promise<void> {
     if (company === undefined) return;
     clearStatus(chatError);
+    if (activeThreadId === threadId) abortActiveStream();
     try {
       await deleteKiChatThread(company.id, threadId);
       threads = threads.filter((t) => t.id !== threadId);
@@ -846,7 +1203,7 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
     renderThreads();
   }
 
-  async function sendQuestion(rawText: string): Promise<void> {
+  async function sendQuestion(rawText: string, explicitLevel?: KiLevel): Promise<void> {
     if (company === undefined || sending) return;
     const text = rawText.trim();
     if (text === '') return;
@@ -899,7 +1256,14 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
     assistantWrap.className = 'chat-msg chat-msg--assistant';
     const liveBubble = document.createElement('div');
     liveBubble.className = 'chat-bubble chat-streaming-cursor';
-    liveBubble.textContent = 'Leser regnskapet …';
+    liveBubble.append(
+      createLoaderElement({
+        variant: 'inline',
+        size: 28,
+        shadow: false,
+        label: 'Leser regnskapet …',
+      }),
+    );
     const liveCharts = document.createElement('div');
     liveCharts.className = 'chat-charts';
     liveCharts.hidden = true;
@@ -909,40 +1273,53 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
 
     let streamedText = '';
     let streamedCharts = 0;
-    const level = kiInputs?.level('ki-chat') ?? 'free';
+    const level = explicitLevel ?? kiInputs?.level('ki-chat') ?? 'free';
+    const controller = new AbortController();
+    activeStreamController = controller;
 
     try {
-      const turn = await streamKiChatMessage(company.id, targetThreadId, text, level, {
-        onStart: (info) => {
-          upsertThreadSummary({
-            id: info.thread_id,
-            title: info.thread_title,
-            message_count: 1,
-            preview: text.slice(0, 120),
-            created_at: info.user_message.created_at,
-            updated_at: info.user_message.created_at,
-          });
+      const turn = await streamKiChatMessage(
+        company.id,
+        targetThreadId,
+        text,
+        level,
+        {
+          onStart: (info) => {
+            upsertThreadSummary({
+              id: info.thread_id,
+              title: info.thread_title,
+              message_count: 1,
+              preview: text.slice(0, 120),
+              created_at: info.user_message.created_at,
+              updated_at: info.user_message.created_at,
+            });
+          },
+          onDelta: (piece) => {
+            if (controller.signal.aborted) return;
+            streamedText += piece;
+            show(liveBubble, true);
+            liveBubble.replaceChildren(renderMarkdown(streamedText));
+            scrollToBottom();
+          },
+          onChart: (chart) => {
+            if (controller.signal.aborted) return;
+            streamedCharts += 1;
+            if (streamedText === '') show(liveBubble, false);
+            show(liveCharts, true);
+            liveCharts.append(renderChartCard(chart));
+            scrollToBottom();
+          },
         },
-        onDelta: (piece) => {
-          streamedText += piece;
-          show(liveBubble, true);
-          liveBubble.replaceChildren(renderMarkdown(streamedText));
-          scrollToBottom();
-        },
-        onChart: (chart) => {
-          streamedCharts += 1;
-          if (streamedText === '') show(liveBubble, false);
-          show(liveCharts, true);
-          liveCharts.append(renderChartCard(chart));
-          scrollToBottom();
-        },
-      });
+        controller.signal,
+      );
+      if (controller.signal.aborted) return;
       assistantWrap.replaceWith(createMessageElement(turn.assistant_message));
       upsertThreadSummary(turn.thread);
       scrollToBottom();
       // Refresh weekly quota percentage and available levels right after a turn.
       void kiInputs?.refresh();
     } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') return;
       liveBubble.classList.remove('chat-streaming-cursor');
       if (streamedText === '' && streamedCharts === 0) {
         assistantWrap.remove();
@@ -952,6 +1329,7 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
         error instanceof ApiError ? error.message : 'KI svarte ikke akkurat nå. Prøv igjen.',
       );
     } finally {
+      if (activeStreamController === controller) activeStreamController = null;
       setBusy(false);
       chatInput.focus();
     }
@@ -1005,12 +1383,14 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
     try {
       companies = await loadCompanies();
     } catch {
+      show(el('#chat-loading'), false);
       setStatus(pageStatus, 'Fikk ikke hentet selskapene. Last siden på nytt.');
       return;
     }
 
     company = currentCompany(companies);
     if (company === undefined) {
+      show(el('#chat-loading'), false);
       setStatus(pageStatus, 'Opprett eller velg et selskap før du bruker KI-chat.');
       return;
     }
@@ -1029,19 +1409,26 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
         `KI er slått av for ${company.name}. Ingen regnskapstall eller spørsmål sendes til Løynd mens bryteren er av.`;
     }
 
+    show(el('#chat-loading'), false);
     show(shell, true);
     setBusy(false);
 
     try {
       threads = await listKiChatThreads(company.id);
       renderThreads();
-    } catch {
+    } catch (error) {
       // Leave sidebar empty rather than blocking chat.
+      reportUnexpectedError(error);
     }
 
     const companyId = company.id;
     kiInputs = mountKiInputs(() => companyId);
     void kiInputs.refresh();
+
+    const handoff = consumeKiHandoff('ki_chat', company.id);
+    if (handoff !== null && kiOn && canInCompany(company, 'ledger:write')) {
+      void sendQuestion(handoff.prompt, handoff.level);
+    }
   }
 
   void mount();

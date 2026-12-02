@@ -1,11 +1,15 @@
-"""Bug reports, improvements and wishes from anybody, kept without a name.
+"""Bug reports, improvements and wishes from anybody, anonymous by default.
 
-Four routes, all public, and none of them asks who is calling: there is no
+Three routes, all public, and none of them asks who is calling: there is no
 ``CurrentUser``, ``CurrentCaller`` or ``CurrentCompany`` anywhere in this
 file, and that is the whole of how a signed-in person stays anonymous here.
 Their browser sends the session cookie with the request like any other, and
 nothing reads it; an agent's bearer token is not looked at either. The table
 has no column that could hold either (``myntos.domain.feedback.models``).
+
+There is no public list of feedback: only the operator reads submissions on
+``/drift/`` (and in ``triage``), and only the holder of the secret reference
+can read or withdraw their own item.
 
 The request itself would still name the sender in one place: uvicorn's access
 log, which records the client's address for every request because Caddy
@@ -16,7 +20,7 @@ routes, and ``create_app`` installs it. See docs/feedback.md.
 from __future__ import annotations
 
 import logging
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, BackgroundTasks, Path, status
@@ -30,6 +34,7 @@ from myntos.domain.feedback import service
 from myntos.domain.feedback.mail import feedback_notice
 from myntos.domain.feedback.models import (
     AGENT_NAME_LENGTH,
+    CONTACT_EMAIL_LENGTH,
     PAGE_LENGTH,
     Feedback,
     FeedbackKind,
@@ -109,6 +114,15 @@ class FeedbackRequest(BaseModel):
         description="The agent's or program's name («Claude», «mitt-skript»), when source is "
         "agent. Ignored otherwise.",
     )
+    contact_email: str | None = Field(
+        default=None,
+        max_length=4 * CONTACT_EMAIL_LENGTH,
+        description="Optional e-mail address if the sender wants a direct reply from Myntos. "
+        "Leave omitted or null to stay completely anonymous. Never populated from a session, "
+        "never shown publicly, and deleted if the item is withdrawn or purged after closing. "
+        "An AI agent must only fill this in when the person explicitly asked to be contacted at "
+        "that address.",
+    )
 
 
 class FeedbackSent(BaseModel):
@@ -130,22 +144,10 @@ class FeedbackItem(BaseModel):
     source: FeedbackSource
     text: str
     page: str | None
+    contact_email: str | None
     status: FeedbackStatus
     reply: str | None
-    published: bool
     created_at: datetime
-    changed_at: datetime | None
-
-
-class PublishedFeedback(BaseModel):
-    """One item on the public list: the operator's words, never the sender's."""
-
-    number: int
-    kind: FeedbackKind
-    summary: str
-    status: FeedbackStatus
-    reply: str | None
-    received_on: date
     changed_at: datetime | None
 
 
@@ -162,9 +164,9 @@ def _as_item(item: Feedback) -> FeedbackItem:
         source=item.source,
         text=item.text,
         page=item.page,
+        contact_email=item.contact_email,
         status=item.status,
         reply=item.reply,
-        published=item.summary is not None,
         created_at=as_utc(item.created_at),
         changed_at=as_utc(item.changed_at) if item.changed_at else None,
     )
@@ -186,32 +188,35 @@ async def _notify(post: Mailer, mail_to: str, item_id: int, item: Feedback, unre
 async def send_feedback(
     body: FeedbackRequest, db: DbSession, post: OutgoingMail, background: BackgroundTasks
 ) -> FeedbackSent:
-    """Send Myntos a bug report, an improvement or a wish («tilbakemelding»), anonymously.
+    """Send Myntos a bug report, improvement or wish («tilbakemelding»), anonymously by default.
 
-    Anybody may call this: a person from the page «Tilbakemelding», an AI
-    agent that met something in Myntos that did not work or was missing, a
-    developer. No credential is needed and none is read. A session cookie or
-    an agent's bearer token sent along is ignored, nothing about the caller is
-    stored (no account, company, IP address or user agent), and the request is
-    kept out of the server's access log. What is stored is the five fields of
-    the body and the time.
+    Anybody may call this: a person from the feedback window or «Tilbakemelding»
+    page, an AI agent that met something in Myntos that did not work or was
+    missing, or a developer. No credential is needed and none is read. A session
+    cookie or an agent's bearer token sent along is ignored, nothing about the
+    caller is collected automatically (no account, company, IP address or user
+    agent), and the request is kept out of the server's access log. What is
+    stored is the fields of the body (including an optional ``contact_email``
+    only when the sender voluntarily provides one for a direct reply) and the
+    time.
 
     The answer holds a ``reference``, shown this once and stored only as a
     digest. It is the only way back to the item: ``GET`` it for the status and
-    the operator's reply, ``DELETE`` it to withdraw what was sent. Lose it and
-    the item can no longer be followed, because nothing else says whose it is.
+    the operator's reply, ``DELETE`` it to withdraw what was sent (which also
+    deletes any ``contact_email``). Lose it and the item can no longer be
+    followed through the site, because nothing else ties the row to a session.
 
     Write in any language, and leave out names, amounts and other content of
-    somebody's books. Only the operator reads the text. Published items show
-    the operator's own one-line summary, never the text
-    (``GET /api/v1/tilbakemeldinger``), so look there first for something
-    already reported.
+    somebody's books. Only the operator reads the text and any ``contact_email``
+    (on ``/drift/`` and in ``triage``); nothing submitted here is ever shown
+    publicly.
 
     Refusals:
 
     - 422 ``invalid_feedback``: the text is under 10 or over 5000 characters
-      after trimming, or ``page`` or ``agent_name`` is too long. The detail
-      says which; fix it and send again.
+      after trimming, ``page`` or ``agent_name`` is too long, or
+      ``contact_email`` is not a valid e-mail address. The detail says which;
+      fix it and send again.
     - 429 ``feedback_busy``: more than the hour's cap has arrived from
       everybody together (not from you: nobody is counted separately). Wait
       for ``Retry-After`` seconds.
@@ -227,16 +232,20 @@ async def send_feedback(
             page=body.page,
             source=body.source,
             agent_name=body.agent_name,
+            contact_email=body.contact_email,
         ),
         max_per_hour=settings.feedback_max_per_hour,
         max_unread=settings.feedback_max_unread,
     )
     # One mail for the first item after a quiet hour, not one per item.
+    # Also gated by process-level claim_notice_slot so POST+DELETE cycling
+    # cannot reset the quiet hour and flood operator e-mail (SEC-29).
     quiet_hour = utc_now() - timedelta(hours=1)
     if (
         settings.feedback_notify_to
         and post.configured
         and await service.arrived_since(db, quiet_hour, before_id=item.id) == 0
+        and service.claim_notice_slot(now=item.created_at)
     ):
         unread = await service.unread_count(db)
         background.add_task(_notify, post, settings.feedback_notify_to, item.id, item, unread)
@@ -249,42 +258,14 @@ async def send_feedback(
     )
 
 
-@router.get("", openapi_extra=NO_KEY_NEEDED)
-async def list_published_feedback(db: DbSession) -> list[PublishedFeedback]:
-    """What the operator has read and chosen to show, newest change first.
-
-    Public, no credential. Each entry is the operator's one-line ``summary``
-    of a report, its ``status`` (``read``, ``planned``, ``done``,
-    ``declined``) and the operator's ``reply``, if any. The sender's own text
-    is never here, and neither is anything about who sent it.
-
-    Read this before sending something: if it is already on the list, the
-    answer is there too, and a second report of the same thing adds nothing.
-    Most feedback is never published; an item missing here may well have been
-    read and acted on. At most 200 entries.
-    """
-    return [
-        PublishedFeedback(
-            number=item.id,
-            kind=item.kind,
-            summary=item.summary or "",
-            status=item.status,
-            reply=item.reply,
-            received_on=as_utc(item.created_at).date(),
-            changed_at=as_utc(item.changed_at) if item.changed_at else None,
-        )
-        for item in await service.published(db)
-    ]
-
-
 @router.get("/{reference}", openapi_extra=NO_KEY_NEEDED)
 async def get_feedback(reference: Reference, db: DbSession) -> FeedbackItem:
     """One item, by the reference its sender was given: the status and the operator's reply.
 
     The reference is the only key, so this answers whoever holds it, with the
     text as it was sent. Poll it now and then, not in a loop: the operator
-    reads feedback by hand. ``changed_at`` moves when the status, the reply or
-    the publishing changes.
+    reads feedback by hand. ``changed_at`` moves when the status or reply
+    changes.
 
     Refusals: 404 ``feedback_not_found`` for a reference that was never given
     out, one that was withdrawn, and one whose item was deleted after it was
@@ -295,7 +276,7 @@ async def get_feedback(reference: Reference, db: DbSession) -> FeedbackItem:
 
 @router.delete("/{reference}", status_code=status.HTTP_204_NO_CONTENT, openapi_extra=NO_KEY_NEEDED)
 async def withdraw_feedback(reference: Reference, db: DbSession) -> None:
-    """Withdraw what was sent: the item is deleted, published summary and all.
+    """Withdraw what was sent: the item is deleted, including any contact e-mail.
 
     For the holder of the reference only, and the only way to erase an item,
     since nothing else ties it to anybody. Cannot be undone. An agent should

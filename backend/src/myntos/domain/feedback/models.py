@@ -1,12 +1,16 @@
 """The one table feedback is kept in, and what it deliberately leaves out.
 
 Anybody may send Myntos a bug report, an improvement or a wish, signed in or
-not, from the page or through the API, and nothing about who sent it is kept.
-That is a property of the table, not of the code that writes to it: there is no
-``user_id``, no ``company_id``, no IP address and no user agent, so no future
-query, export or careless join can recover what was never stored. A sender who
-is signed in sends their session cookie with the request like any other, and
-the route never reads it (``myntos.api.v1.feedback``).
+not, from the page, the in-page feedback window or through the API, and nothing
+about who sent it is collected automatically. That is a property of the table,
+not of the code that writes to it: there is no ``user_id``, no ``company_id``,
+no IP address and no user agent, so no future query, export or careless join
+can recover what was never stored. A sender who is signed in sends their
+session cookie with the request like any other, and the route never reads it
+(``myntos.api.v1.feedback``). If the sender *chooses* to enter an optional
+``contact_email`` so the operator can reply directly, only that typed string is
+stored — never read from an account, never mailed through Cloudflare in the
+operator ping, and never published.
 
 What the sender gets instead of an identity is a **reference**: 120 random
 bits, shown once, that lets whoever holds it read the answer and withdraw what
@@ -14,14 +18,9 @@ they wrote. It is stored as a SHA-256 digest like every other credential in
 Myntos, because it is one: it deletes a row. The owner refers to items by
 ``id``, which is never a way in.
 
-Two texts, kept apart on purpose:
-
-- ``text`` is what the sender wrote. It is read by the operator and nobody
-  else, because people paste what they are looking at, and what they are
-  looking at is somebody's books.
-- ``summary`` is the operator's own one line about it. Writing one is what
-  publishing *is*: the public list (``GET /api/v1/tilbakemeldinger``) shows the
-  summary, the status and the operator's reply, and never the sender's words.
+Feedback is **never** shown publicly: only the operator reads it on ``/drift/``
+(and through ``triage`` on the machine), and only the holder of the secret
+reference can read their own item back.
 """
 
 from __future__ import annotations
@@ -46,8 +45,9 @@ PAGE_LENGTH = 300
 # last_used_client. A label, not an identity: it is whatever the sender typed.
 AGENT_NAME_LENGTH = 80
 
-# The operator's public line. A title, not an essay; the reply is for the rest.
-SUMMARY_LENGTH = 300
+# RFC 5321 maximum email address length. Optional and voluntarily typed by the
+# sender when they want a direct reply; never populated from a session or account.
+CONTACT_EMAIL_LENGTH = 254
 
 
 class FeedbackKind(enum.StrEnum):
@@ -123,15 +123,17 @@ class Feedback(Base):
     # Where the sender was, if they said: a path on the site («/faktura/») or
     # a route («POST /api/v1/…»). Saves a round of «which page?».
     page: Mapped[str | None] = mapped_column(String(PAGE_LENGTH))
+    # Optional e-mail address typed voluntarily by the sender so the operator
+    # can reply directly. Never populated from a session, never sent through
+    # Cloudflare notification mail, and never exposed on the public list.
+    contact_email: Mapped[str | None] = mapped_column(String(CONTACT_EMAIL_LENGTH))
     status: Mapped[FeedbackStatus] = mapped_column(
         _enum(FeedbackStatus, "feedback_status"), default=FeedbackStatus.NEW
     )
-    # The operator's answer, read by whoever holds the reference, and shown on
-    # the public list when the item is published.
+    # The operator's answer, read only by whoever holds the reference (and the
+    # operator on /drift/). Feedback is never shown publicly.
     reply: Mapped[str | None] = mapped_column(Text)
-    # Set means published; see the module docstring.
-    summary: Mapped[str | None] = mapped_column(String(SUMMARY_LENGTH))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
-    # When the status, reply or summary last changed: what the sender polling
-    # their reference is waiting for, and where the retention period starts.
+    # When the status or reply last changed: what the sender polling their
+    # reference is waiting for, and where the retention period starts.
     changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

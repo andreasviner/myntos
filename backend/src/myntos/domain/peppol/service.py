@@ -29,16 +29,20 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from myntos.core.clock import utc_now
+from myntos.core.clock import as_utc, utc_now
+from myntos.core.config import get_settings
 from myntos.domain.bilag import service as bilag_service
 from myntos.domain.faktura.errors import InvoiceNotFoundError
 from myntos.domain.faktura.models import SalesDocument
+from myntos.domain.ki import plans as ki_plans
+from myntos.domain.ki import service as ki_service
 from myntos.domain.ledger import bankkonto
 from myntos.domain.ledger import parties as party_service
 from myntos.domain.ledger import service as ledger_service
@@ -53,6 +57,7 @@ from myntos.domain.peppol.errors import (
     AlreadySentError,
     CompanyAddressMissingError,
     CompanyNotConfirmedError,
+    EhfMonthlyLimitError,
     IncomingInvoiceAlreadyBookedError,
     IncomingInvoiceDismissedError,
     IncomingInvoiceInvalidError,
@@ -287,6 +292,138 @@ def require_verified(registration: PeppolRegistration) -> None:
             "registreringen for e-faktura er ikke fullført. "
             "En administrator fullfører den under Selskap, E-faktura"
         )
+
+
+_OSLO = ZoneInfo("Europe/Oslo")
+
+
+@dataclass(frozen=True)
+class EhfMonthlyQuota:
+    """Monthly Peppol EHF fair-use usage and cap for one company."""
+
+    used: int
+    sent: int
+    received: int
+    limit: int | None
+    resets_at: datetime
+    plan_code: str | None
+
+    @property
+    def remaining(self) -> int | None:
+        if self.limit is None:
+            return None
+        return max(self.limit - self.used, 0)
+
+    @property
+    def exceeded(self) -> bool:
+        return self.limit is not None and self.used >= self.limit
+
+
+def month_bounds(now: datetime | None = None) -> tuple[datetime, datetime]:
+    """Start and end (UTC) of the current Norwegian calendar month."""
+    moment = as_utc(now or utc_now()).astimezone(_OSLO)
+    start_local = datetime(moment.year, moment.month, 1, tzinfo=_OSLO)
+    if moment.month == 12:
+        next_local = datetime(moment.year + 1, 1, 1, tzinfo=_OSLO)
+    else:
+        next_local = datetime(moment.year, moment.month + 1, 1, tzinfo=_OSLO)
+    return start_local.astimezone(UTC), next_local.astimezone(UTC)
+
+
+async def _active_plan_code(db: AsyncSession, company_id: int, *, now: datetime) -> str | None:
+    sub = await ki_service.active_subscription(db, company_id, now=now)
+    if sub is not None:
+        return sub.plan
+    period = await ki_service.current(db, company_id, now=now)
+    if period is not None:
+        return period.plan
+    return None
+
+
+async def monthly_ehf_quota(
+    db: AsyncSession, company_id: int, *, now: datetime | None = None
+) -> EhfMonthlyQuota:
+    """Count sent (non-failed) + received EHFs this Norwegian calendar month against the tier cap.
+
+    Incoming EHFs are always stored (never dropped) and count toward the
+    company's monthly fair-use total; outgoing sends enforce the cap. The
+    deployment's own KI billing company is never capped.
+    """
+    moment = as_utc(now or utc_now())
+    month_start, month_end = month_bounds(moment)
+
+    sent_count = int(
+        (
+            await db.scalar(
+                select(func.count(PeppolTransmission.id)).where(
+                    PeppolTransmission.company_id == company_id,
+                    PeppolTransmission.status != TransmissionStatus.FAILED,
+                    PeppolTransmission.sent_at >= month_start,
+                    PeppolTransmission.sent_at < month_end,
+                )
+            )
+        )
+        or 0
+    )
+    received_count = int(
+        (
+            await db.scalar(
+                select(func.count(PeppolIncomingDocument.id)).where(
+                    PeppolIncomingDocument.company_id == company_id,
+                    PeppolIncomingDocument.created_at >= month_start,
+                    PeppolIncomingDocument.created_at < month_end,
+                )
+            )
+        )
+        or 0
+    )
+
+    plan_code = await _active_plan_code(db, company_id, now=moment)
+    billing_id = get_settings().ki_billing_company_id
+    limit = (
+        None
+        if billing_id is not None and billing_id == company_id
+        else ki_plans.effective_ehf_monthly_limit(plan_code)
+    )
+    return EhfMonthlyQuota(
+        used=sent_count + received_count,
+        sent=sent_count,
+        received=received_count,
+        limit=limit,
+        resets_at=month_end,
+        plan_code=plan_code,
+    )
+
+
+def _format_nb_int(value: int) -> str:
+    return f"{value:,}".replace(",", " ")
+
+
+async def require_ehf_monthly_quota(
+    db: AsyncSession, company_id: int, *, now: datetime | None = None
+) -> EhfMonthlyQuota:
+    """Raise :class:`EhfMonthlyLimitError` if the company has reached its monthly EHF cap."""
+    quota = await monthly_ehf_quota(db, company_id, now=now)
+    if quota.exceeded and quota.limit is not None:
+        reset_day = ki_service.format_norwegian_day(quota.resets_at.astimezone(_OSLO).date())
+        used_txt = _format_nb_int(quota.used)
+        limit_txt = _format_nb_int(quota.limit)
+        if quota.plan_code is None:
+            raise EhfMonthlyLimitError(
+                f"selskapet har nådd månedsgrensen for EHF på gratisnivået ({used_txt} av "
+                f"{limit_txt} sendte og mottatte EHF denne måneden). Grensen nullstilles "
+                f"{reset_day}, eller du kan oppgradere på KI-planer for høyere grense. "
+                "Du kan fortsatt laste ned PDF- og EHF-filen og sende den selv"
+            )
+        plan = ki_plans.by_code(quota.plan_code)
+        plan_label = plan.name if plan is not None else quota.plan_code
+        raise EhfMonthlyLimitError(
+            f"selskapet har nådd månedsgrensen for EHF på {plan_label} ({used_txt} av "
+            f"{limit_txt} sendte og mottatte EHF denne måneden). Grensen nullstilles "
+            f"{reset_day}, eller du kan bytte til en større plan på KI-planer. "
+            "Du kan fortsatt laste ned PDF- og EHF-filen og sende den selv"
+        )
+    return quota
 
 
 async def record_transmission(

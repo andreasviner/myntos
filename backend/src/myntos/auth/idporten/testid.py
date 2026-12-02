@@ -91,7 +91,9 @@ async def headless_login(
         )
 
     issuer = await client.issuer()
-    if not any(issuer.rstrip("/").startswith(host) for host in _TEST_ISSUERS):
+    parsed_issuer = urlparse(issuer.rstrip("/"))
+    issuer_origin = f"{parsed_issuer.scheme.lower()}://{parsed_issuer.netloc.lower()}"
+    if issuer_origin not in _TEST_ISSUERS:
         raise NotATestEnvironmentError(
             f"the configured ID-porten issuer is {issuer}, which is not a test "
             "environment. A headless login is a test-only facility and must "

@@ -1,4 +1,6 @@
 ---
+import Loader from '../components/Loader.astro';
+import Mascot from '../components/Mascot.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 ---
 
@@ -17,10 +19,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   </header>
 
   <p class="lead">
-    Fordel forskuddsbetalte kostnader (som årsforsikring eller husleie betalt på forskudd) og
-    forskuddsfakturert inntekt (som årsabonnementer) jevnt over månedene de gjelder for. Hver
-    månedlig termin blir et eget, balansert bilag datert den 1. i måneden i journalen
-    <code>PERIOD</code>.
+    Fordel forskuddsbetalte kostnader og inntekter jevnt over månedene de gjelder for, som
+    balanserte bilag i <code>PERIOD</code>.
   </p>
 
   {/* Merverdiavgift periodiseres aldri etter norsk lov, så beløpet her er alltid netto. */}
@@ -31,7 +31,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   </p>
 
   <p class="status" id="page-status" hidden></p>
-  <div class="empty" id="loading">Henter …</div>
+  <div class="loading-box" id="loading">
+    <Loader variant="screen" label="Henter periodiseringer …" />
+  </div>
 
   {/* Ny periodiseringsplan: skjema med direkte forhåndsvisning før noe bokføres. */}
   <section class="card" id="create-card" hidden>
@@ -215,7 +217,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     </div>
 
     <p class="status" id="list-status" hidden></p>
-    <p class="empty" id="no-schedules" hidden>Ingen periodiseringsplaner funnet.</p>
+    <div class="empty-box empty-box-compact" id="no-schedules" hidden>
+      <Mascot pose="tom" width={92} />
+      <p>Ingen periodiseringsplaner funnet.</p>
+    </div>
     <div id="schedules-list"></div>
   </section>
 </BaseLayout>
@@ -303,7 +308,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
     margin-top: 0.25rem;
   }
-  .actions {
+  .actions,
+  #schedules-list :global(.actions) {
     display: flex;
     flex-wrap: wrap;
     gap: 0.5rem;
@@ -418,7 +424,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   #schedules-list :global(.badge[data-tone='danger']) {
     border-color: var(--danger-line);
     background: var(--danger-bg);
-    color: var(--danger-fg);
+    color: var(--danger);
   }
   #schedules-list :global(.schedule-meta) {
     display: grid;

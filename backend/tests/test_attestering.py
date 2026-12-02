@@ -30,6 +30,7 @@ from tests.conftest import (
     PASSWORD,
     agent_header,
     register,
+    verify_latest_email,
     write,
 )
 
@@ -199,6 +200,7 @@ def _join(
 
     colleague = TestClient(owner_client.app, base_url=str(owner_client.base_url))
     reg = register(colleague, email, full_name=full_name)
+    verify_latest_email(colleague, email=email)
     accepted = write(colleague, "POST", "/api/v1/auth/invitations/accept", json={"token": token})
     assert accepted.status_code == 200, accepted.text
     return colleague, int(reg["user"]["id"])

@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { safeExternalHttpsUrl, tokenFromFragment } from './links';
+import { safeExternalHttpsUrl, safePortalLinkUrl, tokenFromFragment } from './links';
 
 describe('tokenFromFragment', () => {
   it('reads the token from the fragment', () => {
@@ -47,5 +47,26 @@ describe('safeExternalHttpsUrl', () => {
     expect(safeExternalHttpsUrl('')).toBeNull();
     expect(safeExternalHttpsUrl(null)).toBeNull();
     expect(safeExternalHttpsUrl(undefined)).toBeNull();
+  });
+});
+
+describe('safePortalLinkUrl', () => {
+  it('accepts https, http, and safe site-relative paths', () => {
+    expect(safePortalLinkUrl('https://myntos.no/vis-dokument/abc')).toBe(
+      'https://myntos.no/vis-dokument/abc',
+    );
+    expect(safePortalLinkUrl('http://localhost:4321/vis-dokument/abc')).toBe(
+      'http://localhost:4321/vis-dokument/abc',
+    );
+    expect(safePortalLinkUrl('/tilbakemelding/#ref=123')).toBe('/tilbakemelding/#ref=123');
+  });
+
+  it('rejects javascript, data, credentials, control chars, and protocol-relative origins', () => {
+    expect(safePortalLinkUrl('javascript:alert(1)')).toBeNull();
+    expect(safePortalLinkUrl('data:text/html,hi')).toBeNull();
+    expect(safePortalLinkUrl('https://user:pass@myntos.no/')).toBeNull();
+    expect(safePortalLinkUrl('//evil.example/path')).toBeNull();
+    expect(safePortalLinkUrl('/\\evil.example/path')).toBeNull();
+    expect(safePortalLinkUrl('https://myntos.no/\nfoo')).toBeNull();
   });
 });

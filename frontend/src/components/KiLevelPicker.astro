@@ -1,6 +1,6 @@
 ---
 /**
- * Valg av KI-nivå («Gratis», «Medium», «Smart») med veiledningslinje.
+ * Valg av KI-nivå («Lite», «Medium», «Smart», «Ultra») med veiledningslinje.
  *
  * Eneste sted på nettstedet som tegner radiogruppen for KI-nivå, så hver
  * KI-boks (`KiInput.astro`, med `inline`) og hver flate uten tekstboks
@@ -19,9 +19,11 @@ interface Props {
    * selve radiogruppen.
    */
   inline?: boolean;
+  /** Vis nivåvalget fra start (med «Medium» og «Smart» deaktivert til KI-status er hentet). */
+  visibleByDefault?: boolean;
 }
 
-const { id, inline = false } = Astro.props;
+const { id, inline = false, visibleByDefault = false } = Astro.props;
 const titleId = `${id}-niva-tittel`;
 ---
 
@@ -32,18 +34,23 @@ const titleId = `${id}-niva-tittel`;
       role="radiogroup"
       aria-labelledby={titleId}
       data-ki-levels
-      hidden
+      hidden={!visibleByDefault}
     >
       <span class="ki-level-title" id={titleId}>KI-nivå</span>
       <span class="ki-level-options">
         {
           KI_LEVEL_CHOICES.map((level) => (
-            <label class="ki-level-option" title={level.hint}>
+            <label
+              class="ki-level-option"
+              title={level.hint}
+              data-unavailable={visibleByDefault && level.value !== 'free' ? 'true' : undefined}
+            >
               <input
                 type="radio"
                 name={`${id}-niva`}
                 value={level.value}
                 checked={level.value === 'free'}
+                disabled={visibleByDefault && level.value !== 'free'}
               />
               <span>{level.name}</span>
             </label>
@@ -151,9 +158,24 @@ const titleId = `${id}-niva-tittel`;
     color: var(--accent-fg);
   }
 
+  .ki-level-option input[value='ultra']:checked + span {
+    background: var(--ultra);
+    color: var(--ultra-fg);
+  }
+
   .ki-level-option input:focus-visible + span {
     outline: 2px solid var(--accent);
     outline-offset: -2px;
+  }
+
+  .ki-level-option input:checked:focus-visible + span {
+    outline: 2px solid var(--accent-fg);
+    outline-offset: -3px;
+  }
+
+  .ki-level-options:has(input:focus-visible) {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
   }
 
   /* Et nivå selskapet ikke har nå, står der fortsatt, så man ser at det

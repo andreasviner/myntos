@@ -327,16 +327,17 @@ customer choosing to read their own books with an American model is their
 right, and pretending Myntos can prevent it would be dishonest; saying clearly
 what it means is not.
 
-**Not the other direction.** "Use your own LLM" is easily read as a company
-pasting its OpenAI or Anthropic endpoint into Myntos, so that Myntos's own KI
-(bilag reading, suggestions) runs on the company's model instead of Løynd's.
-That is a different feature and is not built: Myntos would then be the one
-sending bilag and personal data to a provider outside the EEA, on a setting,
-and ARCHITECTURE.md § KI would become a default rather than a promise. The
-agent direction already gives the company every use of its own model without
-Myntos sending anything. Revisiting it starts with § KI, not with a field on a
-settings page. (Asked and answered 2026-10-10: the owner wants people to use
-their own models, local or hosted, through the API; not this.)
+**The other direction (updated 2026-11-29).** Until 2026-11-29 Myntos did not
+allow a company to point Myntos's built-in KI features at its own endpoint. On
+2026-11-29 the owner added an opt-in per-company **custom AI backend**
+(`ki_custom_backend`, `/utvikler/#ki-backend`, guide at `/ki/selvhosting/`): an
+owner or administrator (`organization:manage`) may configure their own Løynd API
+key, Løynd on-prem deployment, or any public HTTPS OpenAI-compatible endpoint
+for «Medium» and «Smart» (and optionally «Lite» in Advanced settings), after
+explicitly accepting privacy and EEA responsibility. Image/PDF OCR remains on
+built-in Løynd in Norway, all four `/companies/{id}/ki/backend*` routes are
+strictly closed to agent and integration keys (rule 5), and built-in Løynd in
+the EEA remains the default for every company. See ARCHITECTURE.md § KI.
 
 ### 9. The walls are the same walls
 
@@ -601,7 +602,10 @@ the same machine, and a key bound to 127.0.0.1 is as safe as the machine.
 | The test that holds every route to rules 2, 5 and 13, and every page to rule 14 | `backend/tests/test_agent_surface.py` |
 | The key tests | `backend/tests/test_agent_keys.py`, `test_agent_approvals.py`, and the key variants in both boundary files |
 | Published | `myntos.no/llms.txt`, `myntos.no/llms/skills/<name>.md`, `myntos.no/llms/help/<area>/<topic>.md` |
-| OpenAPI | `api.myntos.no/api/v1/openapi.json`, its description and `servers` set in `create_app` (`backend/src/myntos/main.py`); held by `backend/tests/test_openapi_published.py` |
+| OpenAPI | `api.myntos.no/api/v1/openapi.json`, customized in `backend/src/myntos/api/openapi.py` (short ASCII `operationId`s, `components.securitySchemes`, `ErrorResponse`/`ApprovalPendingResponse`, 7 `x-tagGroups`, accurate per-operation `security` and `202`/`401`/`403`/`404`/`429` responses); held by `backend/tests/test_openapi_published.py` and `test_api_dx.py` |
+| Developer portal | Public page `/api/` (`frontend/src/pages/api.astro`, pure explorer engine `frontend/src/lib/apiexplorer.ts`): 5-minute quickstarts, live OpenAPI 3.1 endpoint explorer with in-memory tester, live error catalogue (`GET /api/v1/meta/errors`), webhook event catalogue (`GET /api/v1/webhooks/events`), and SDK generation commands |
+| HTTP DX & idempotency | `X-Request-Id` echo/generation and `X-RateLimit-Limit`/`Remaining`/`Reset` headers in `core/security.py`, `Idempotency-Key` (24 h replay across token rotations + 409 conflict detection) in `auth/idempotency.py` (`IdempotencyRecord`, migration `e651f8a3c615`), and CORS `expose_headers` in `main.py` |
+| Outbound webhooks | `domain/webhooks/service.py`, `api/v1/webhooks.py`, `/webhooks/`: 9 live accounting events dispatched post-commit via `schedule_event`, HMAC-SHA256 signing, SSRF checks, delivery log and manual retry (`POST .../leveringer/{delivery_id}/send-pa-nytt`), admin/owner-only |
 | Keys, exchange, refresh, limits, the voucher stamp | `backend/src/myntos/auth/agent_keys.py` |
 | The gate, and `KEY_READ` / `key_write` / `key_post` / `KEY_PREVIEW` | `backend/src/myntos/api/deps.py` |
 | Holding and replaying a request (rule 13) | `backend/src/myntos/auth/approvals.py` |
@@ -610,6 +614,7 @@ the same machine, and a key bound to 127.0.0.1 is as safe as the machine.
 | The mails | `backend/src/myntos/domain/identity/agent_key_mail.py` |
 | Issuing and stopping keys | `/organisasjon/#tilgang`: «Inviter en KI» beside «Inviter en kollega» opens a window (the consent the first time, then the form), and the card «KI-agenter og API-nøkler» under the members lists the keys once keys are on. A key is access to one company's books, like a membership. `/ki/` links to it. Labels in `frontend/src/lib/agentkeys.ts` |
 | Deciding what keys asked | `/godkjenning/`, in the top menu while the company has keys on, with a count of what waits. Labels in `frontend/src/lib/approvals.ts` |
+| Employee & Timelister self-service isolation | `OrganizationRole.EMPLOYEE` (`ansatt`) may issue `read`/`write` keys (never `post`) when `company.agent_access_enabled` is on. Keys are strictly bounded by `ansatt` permissions: every books endpoint returns 403, `GET /api/v1/agent/me` redacts accounting metadata, and `POST /api/v1/mcp` `tools/list` hides all 7 accounting tools and exposes only the 8 self-scoped employee/timelister tools (`myntos-timelister-ansatt`, `myntos-ansattportal`). Verified by `backend/tests/test_employee_isolation.py`. |
 | Integration keys (rule 15) | `backend/src/myntos/auth/integration_keys.py`, the routes in `backend/src/myntos/api/v1/integration_keys.py`, the gate's branch in `deps.py` (`_admit_integration_key`); tests in `backend/tests/test_integration_keys.py`; the page `/organisasjon/#integrasjoner`, labels in `frontend/src/lib/integrationkeys.ts`; the skill `myntos-integrasjon` |
 
 ## Build plan
@@ -627,8 +632,13 @@ the same machine, and a key bound to 127.0.0.1 is as safe as the machine.
    at `/api/v1/openapi.json`, production included (rule 11).
 3. **OAuth 2.1 and an MCP server**, so Claude, ChatGPT and other MCP clients
    connect without anyone pasting a key.
-4. **Developers.** Webhooks for invoice and voucher events, a sandbox company
-   per developer, and a developer page.
+4. **Developers.** Built 2026-11-29 (except sandbox companies): live signed
+   outbound webhooks across 9 accounting events with delivery retry, public
+   developer portal and interactive OpenAPI 3.1 explorer (`/api/`),
+   machine-readable error and webhook event catalogues, universal
+   `Idempotency-Key` support, `X-Request-Id` + `X-RateLimit-*` headers, rich
+   collection filters, direct single-resource lookups, and atomic batch manual
+   voucher posting. Open: sandbox companies per developer.
 
 Every feature after this one ships with its skill and its route
 descriptions (rule 2), and the plan above is how the features that already

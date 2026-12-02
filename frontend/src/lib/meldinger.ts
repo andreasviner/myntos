@@ -27,7 +27,7 @@ const DIALOG_STATUS_LABELS: Record<string, string> = {
 
 /** Bokmal label for an Altinn Dialogporten dialog status. */
 export function dialogStatusLabel(status: string): string {
-  return DIALOG_STATUS_LABELS[status] ?? status;
+  return Object.hasOwn(DIALOG_STATUS_LABELS, status) ? DIALOG_STATUS_LABELS[status] : status;
 }
 
 /** Visual badge tone for a dialog row. */
@@ -139,9 +139,16 @@ export function formatAccountNumber(account: string | null): string {
 /** Defense-in-depth client check: only allow `https:` links from external APIs. */
 export function isSafeExternalUrl(url: string | null): boolean {
   if (url === null) return false;
+  const trimmed = url.trim();
+  if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return false;
   try {
-    const parsed = new URL(url);
-    return parsed.protocol === 'https:';
+    const parsed = new URL(trimmed);
+    return (
+      parsed.protocol === 'https:' &&
+      parsed.hostname !== '' &&
+      parsed.username === '' &&
+      parsed.password === ''
+    );
   } catch {
     return false;
   }

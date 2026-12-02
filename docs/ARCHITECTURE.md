@@ -1027,10 +1027,32 @@ does not invent another:
 
 ## Frontend
 
-Astro, prerendered, no framework. The API lives on its own origin, so every
-page talks to it with `fetch(..., {credentials: 'include'})`; the session cookie
-is httpOnly, so no script on the page can read it — an XSS bug cannot exfiltrate
-a login.
+Myntos ships three separate static Astro 7 + `@astrojs/cloudflare` Worker
+frontends talking to `https://api.myntos.no` with `credentials: 'include'` and
+an httpOnly `SameSite=Lax; Secure` session cookie (scoped to `.myntos.no` in
+production so one sign-in covers all three subdomains while `localStorage` stays
+isolated per origin):
+
+- **`frontend/` (`https://myntos.no`)**: the accounting application and public
+  site. Routes `/timelister/` and `/min-lonn/` redirect to the standalone
+  portals below, and an employee-only (`ansatt`) account visiting accounting
+  working pages on `myntos.no` is redirected to `timelister.myntos.no`.
+- **`timelister/` (`https://timelister.myntos.no`)**: standalone Timelister
+  workspace (live stopwatch with pause/resume, inline editable Mon–Sun weekly
+  grid, Norwegian public holidays, copy previous week, aml. § 10-4 warnings,
+  isolated employee KI chat, plus manager-only approval/team/invite/project-access
+  tab). Talks exclusively to non-financial `/timelister/meg/*` and `/ansatt/ki/*`
+  endpoints for employees.
+- **`ansatt/` (`https://ansatt.myntos.no`)**: standalone Employee Self-Service
+  Portal covering Min lønn, Vakter (own & open shifts + swaps), Ferie & fravær,
+  Utlegg & reise (with Løynd OCR), and isolated employee KI chat.
+
+All three frontends are Astro, prerendered, no framework. The API lives on its
+own origin, so every page talks to it with `fetch(..., {credentials: 'include'})`;
+the session cookie is httpOnly, so no script on the page can read it — an XSS
+bug cannot exfiltrate a login. Passkeys share WebAuthn RP ID `myntos.no` across
+all three subdomains, and federated OAuth/BankID login accepts trusted portal
+origins in `redirect_to`.
 
 The front page is two pages in one file. What ships in the HTML is the
 signed-out one: that is what a search engine indexes and what a visitor without
@@ -1104,7 +1126,8 @@ everywhere is no easier to find than one present where you are.
 | `/parter/` | Customers and suppliers (SAF-T `Party`) for the active company: the register a counterparty is picked from. Reached from `/faktura/` and the register's entry form, not from the menu |
 | `/datadeling/` | What each level of sharing with Myntos shares and keeps, public, drawn from `lib/datasharing.ts` like the choice on `/organisasjon/`. See [data-sharing.md](data-sharing.md) |
 | `/ki/` | Signed-in KI chat over the company's books («Jeg har lest hele regnskapet ditt. Spør meg om hva som helst.»), with saved threads per company, full books snapshot + targeted voucher lookup, streaming replies, and the KI level picker. See [§ KI](#ki-anywhere-in-the-product-one-provider-only) |
-| `/ki/about/` | Public overview of where KI runs in Myntos (Løynd), the three levels, weekly percentage quotas, monthly invoiced KI plans, and downloadable KI invoices. The KI on/off switch (`Company.ki_enabled`) lives under `/organisasjon/#ki`. See [§ KI](#ki-anywhere-in-the-product-one-provider-only) |
+| `/ki/about/` | Public overview of Myntos's built-in KI: privacy guarantees in Norway and the EU (no training, no retention), visual data flow, the four levels (open models via Løynd in Norway/EU plus closed-weights «Ultra» on Vertex AI EU), exact fields sent per feature, and comparison with custom backends/API assistants. The KI on/off switch (`Company.ki_enabled`) lives under `/organisasjon/#ki`. See [§ KI](#ki-løynd-by-default-plus-vertex-ai-eu-for-ultra) |
+| `/planer/` | Dedicated public page for the four optional monthly KI plans (`KI Start`, `KI Pluss`, `KI Pro`, `KI Ekspert`) with the blue «Inkluderer Ultra» badge on Ultra tiers, plus signed-in weekly percentage quota status, ehandelsloven §§ 11–12 confirmation dialog, plan switching/cancellation, and downloadable KI invoices |
 | `/godkjenning/` | What keys for agents and programs asked to do and that waits for the key's person: approve (runs the stored request as the key), decline with a reason the agent reads, or go to the MVA or Skattemelding page for a request to file. A request that sends something out of Myntos (`key_send`: a check or a filing with Skatteetaten) always lands here, and the card asks for the person's ID-porten login before «Godkjenn» when it goes with it. Decided ones below. In the top menu only while the company has keys switched on, with a count of what waits. See [agents-and-api.md](agents-and-api.md) rule 13 |
 | `/nytt-selskap/` | Setting up books for another company: orgnr (pre-fillable via `?orgnr=`, or Altinn's list of companies the person may act for), then the books, then inviting colleagues or a `revisor`. Reached from «Legg til selskap» in the company menu, and only for an account holder with `organization:manage` |
 | `/klienter/` | Multi-client portfolio overview («Klientoversikt») for accountants, auditors (`revisor`) and multi-company owners (`GET /api/v1/klienter`, closed to agent keys): summary tiles, search/filter/sort across every active `CompanyMembership`, next statutory deadline and overdue counts, unbooked incoming Peppol/email bilag, open receivables/payables, latest voucher date, latest locked period month, one-click company switching, and Altinn 3 client delegations (`GET /api/v1/skatt/altinn/klienter`, scope `altinn:clientdelegations/myclients.read`). Reached from «Klientoversikt» in the company menu |
@@ -1138,6 +1161,28 @@ own rule for `hidden` is user-agent origin and loses to any author `display`.
 production the API must sit on the same registrable domain as the site (e.g.
 `api.myntos.no` beside `myntos.no`) so the `SameSite=Lax` cookie is sent, with
 a matching `SESSION_COOKIE_DOMAIN` and the site's origin in `CORS_ORIGINS`.
+
+### Language support (Norwegian Bokmål and English)
+
+Myntos defaults to Norwegian Bokmål (`nb`) across the backend and prerendered
+HTML, and supports opt-in English (`en`) end-to-end:
+
+- **Backend resolution (`core/i18n.py`):** middleware resolves each request's
+  language in precedence order: `X-Myntos-Language` header, RFC 9110
+  `Accept-Language` header, the authenticated user's `app_user.preferred_language`
+  (updated via `PATCH /api/v1/account/preferences`, closed to agent keys), and
+  finally `"nb"`.
+- **Localized backend outputs:** API error details (`core/error_messages_en.py`,
+  keeping every machine-readable error `code` unchanged), session device
+  descriptions (`auth/devices.py`), account / invitation / agent-key / KI-invoice
+  emails, BankID and ID-porten `ui_locales=en`, KI chat / employee KI chat /
+  deep analysis prompts and quota notices, and generated PDFs (invoices, quotes,
+  payment reminders, and payslips).
+- **Frontend & portals (`frontend/`, `ansatt/`, `timelister/`):** client-side
+  `lib/i18n.ts` switches live between `nb` and `en` via code-split per-route
+  English bundles (`frontend/src/lib/i18n/en/`), locale-aware number/date
+  formatting, `Accept-Language: en` on API requests, and `?lang=en` cross-portal
+  links while leaving prerendered crawler HTML and `check:seo` untouched.
 
 ## The two auth planes (this is the part everyone gets wrong)
 
@@ -1200,13 +1245,17 @@ What would break the rule is a domain function that makes a request: a model, a
 register or a bucket called from inside the accounting core. Those are passed
 in (the `ask` callable below) or done by the caller.
 
-### KI: anywhere in the product, one provider only
+### KI: Løynd by default, plus Vertex AI EU for «Ultra»
 
-**The rule: Myntos may use AI wherever it earns its place — but only through
-[Løynd](https://loynd.no).** No other model provider, no other endpoint, no
-"just for this one feature". A new AI feature needs no architectural argument
-about *whether* to use a model; it needs `integrations/loynd.py` and nothing
-else. If a task cannot be done through Løynd, it is not done with AI.
+**The rule: Myntos's default KI — «Lite», «Medium», «Smart», background
+Analyse reading, and all image/PDF OCR — runs only through
+[Løynd](https://loynd.no).** The one deliberate extension for built-in KI is
+**«Ultra»** (`Level.ULTRA`, owner's decision of 2026-11-30), which routes
+text-only prompts to **Google Cloud Vertex AI in the EU** (`integrations/vertex.py`,
+pinned to the `eu` multi-region with `EPHEMERAL` RAM-only caching, no search or
+grounding, and no model training) exclusively for companies on `KI Pro` or
+`KI Ekspert`. No other built-in model provider, no global endpoints, and never
+any raw images or PDFs outside Løynd's Norwegian servers.
 
 That is a single decision doing several jobs at once:
 
@@ -1216,7 +1265,7 @@ That is a single decision doing several jobs at once:
   model is covered by one paragraph in the personvernerklæring instead of a
   transfer basis, an SCC annex and a DPIA per provider. Until 2026-11 every
   page said "in Norway"; the paid levels below ended that, so the promise
-  everywhere is now the EEA, and only «Gratis» and pictures are still
+  everywhere is now the EEA, and only «Lite» and pictures are still
   Norway-only.
 - **One place to audit.** Every prompt this product will ever send leaves
   through one module. Adding a second provider would mean the honest answer to
@@ -1234,55 +1283,83 @@ until 2026-10-17; every chat request now says `"search": false`
 (`integrations/loynd.py`, asserted in `test_loynd_requests.py`), which also
 saves the routing pass's own generation ahead of every answer.
 
-This rule is about the models *Myntos* calls. A company that connects its own
-agent to its books with an API key is a different thing, governed by
-[agents-and-api.md](agents-and-api.md): Myntos sends that agent's provider
-nothing, the agent fetches the data, and the company turned that on itself.
+This rule is about the models *Myntos* calls by default. Two opt-in company
+choices sit beside it:
+
+- A company that connects its own agent to its books with an API key, governed
+  by [agents-and-api.md](agents-and-api.md): Myntos sends that agent's provider
+  nothing, the agent fetches the data, and the company turned that on itself.
+- **Per-company custom AI backend** (owner's decision of 2026-11-29; table
+  `ki_custom_backend`, migration `d540e7f2b504`, `domain/ki/backend.py`,
+  `api/v1/ki_backend.py`, page `/utvikler/#ki-backend`, public self-hosting
+  guide `/ki/selvhosting/`): an owner or administrator (`organization:manage`,
+  closed to every agent and integration key) may explicitly configure their own
+  OpenAI-compatible `/v1/chat/completions` endpoint — either their own Løynd API
+  key / Løynd on-prem (`loynd.no/on-prem/`) or a self-hosted / custom server —
+  for «Medium» and «Smart» (and optionally «Lite» under Advanced settings).
+  Levels covered by an enabled custom backend unlock without a Myntos KI plan
+  and never count against Myntos's weekly quota. Image/PDF OCR (`extract_file`
+  and `ask_about_image`) always stays on built-in Løynd in Norway. Every API key
+  and custom HTTP header is sealed at rest with Fernet (`KI_BACKEND_ENCRYPTION_KEY`,
+  falling back to `WEBHOOK_ENCRYPTION_KEY` / `TOTP_ENCRYPTION_KEY` /
+  `GOVERNMENT_TOKEN_KEY`; fail-closed 503 if unset), every URL passes strict
+  HTTPS + SSRF checks (`domain/webhooks/ssrf.py`) at save time and before every
+  outbound request with redirects disabled, enabling or changing URLs requires
+  explicit privacy/EEA consent (`privacy_acknowledged_at`), and closing a
+  company disables its custom backend automatically.
 
 Two constraints come with the permission, and they are not negotiable per
 feature: a model's answer is **never** posted to the ledger without a person
 confirming it, and a model is never asked for something the software can
 determine itself. What the second one means in practice is below.
 
-### KI levels, and the plans that pay for two of them
+### KI levels, and the plans that pay for three of them
 
-Every KI box offers three levels (`loynd.Level`), and every proposal route
-takes one: `free` («Gratis»), `medium` («Medium») and `thinking`
-(«Smart»). A level is not a model. The model behind each is configuration
-(`LOYND_MODEL`, `LOYND_MODEL_MEDIUM`, `LOYND_MODEL_THINKING`), and by default
-the paid two are Løynd's own live tiers, so a better model in their class
-arrives without a release here.
+Every KI box offers four levels (`loynd.Level`), and every proposal route
+takes one: `free` («Lite»), `medium` («Medium»), `thinking` («Smart») and
+`ultra` («Ultra»). A level is not a hardcoded model. The models behind the
+first three are Løynd configuration (`LOYND_MODEL`, `LOYND_MODEL_MEDIUM`,
+`LOYND_MODEL_THINKING`), and `ultra` is Vertex AI EU configuration
+(`VERTEX_AI_PROJECT_ID`, `VERTEX_AI_LOCATION=eu`, `VERTEX_AI_MODEL`).
 
 | Level | Where it runs | Paid by |
 | --- | --- | --- |
 | `free` | Løynd's own model on its own machines in Norway | Nobody: it costs Myntos nothing per call, so it is counted against nothing and every company has it, for good |
-| `medium`, `thinking` | Løynd's own machines when they are free, otherwise extra KI capacity in the EU that Løynd uses | The company's KI plan, deducted at Løynd's live NOK prices against a weekly NOK value budget (shown as % remaining); Myntos pays Løynd from prepaid credit |
+| `medium`, `thinking` | Løynd's own machines when they are free, otherwise extra KI capacity in the EU that Løynd uses | Any active KI plan (`start`, `pluss`, `pro`, `ekspert`), deducted at Løynd's live NOK prices against a weekly NOK value budget (shown as % remaining) |
+| `ultra` | Google Cloud Vertex AI in the EU (`eu` multi-region, `EPHEMERAL` RAM-only caching, no training, no search/grounding; `integrations/vertex.py` hard-refuses non-EU locations) | Exclusively **`KI Pro`** and **`KI Ekspert`**, deducted from the same weekly NOK value budget including Gemini's reasoning tokens and discounted RAM cache hits |
 
 **Pictures never leave the free model.** `/ki/les` and a bilag's images go to
 `settings.loynd_model` whatever the level, and count against no plan: the
-larger models do not look at pictures, and a picture is the most personal thing
-a box is given. Only the text read from it goes on at the chosen level. That is
-what keeps "pictures are read in Norway" true on the help pages.
+larger models (including `ultra`) do not look at pictures, and a picture is the
+most personal thing a box is given. Only the text read from it goes on at the
+chosen level. That is what keeps "pictures are read in Norway" true on the help
+pages.
 
 **Paid plans have weekly value-based quotas (% for users, NOK in the backend)
 and monthly section 5-1 invoicing** (`domain/ki/plans.py`,
-`domain/ki/service.py`, `domain/ki/invoicing.py`). Because «Medium» and «Smart»
-use different models with very different per-token costs, weekly limits are not
-bound to raw token counts. Start, Pluss and Pro cost 49, 149 and 399 kr/month
-excluding 25 % VAT and grant internal weekly value budgets of 9.00, 28.00 and
-75.00 kr (ex. VAT, ~75 % of weekly price; printed publicly as «Standard
-ukekvote», «3× ukekvote» and «8× ukekvote»), resetting every Monday at 00:00
-`Europe/Oslo`. Each paid completion deducts its live NOK cost fetched from
+`domain/ki/service.py`, `domain/ki/invoicing.py`). Because «Medium», «Smart»
+and «Ultra» use different models with very different per-token costs, weekly
+limits are not bound to raw token counts. Start, Pluss, Pro and Ekspert cost
+49, 149, 399 and 1 999 kr/month excluding 25 % VAT and grant internal weekly
+value budgets of 9.00, 28.00, 75.00 and 375.00 kr (ex. VAT, ~75 % of 4-week
+price; printed publicly as «Standard ukekvote», «3× ukekvote», «8× ukekvote»
+and «40× ukekvote»), resetting every Monday at 00:00 `Europe/Oslo`. Only `pro`
+and `ekspert` unlock `ultra`; asking for `ultra` on `start` or `pluss` falls
+back gracefully to `thinking` («Smart») with a notice rather than refusing. Each paid completion deducts its live NOK cost fetched from
 Løynd's `GET /v1/models?currency=NOK` into `ki_weekly_usage.value_used_nok`
 (micro-krone precision, `Numeric(38, 6)`), and the API and UI expose only
 `remaining_percent` / `used_percent` (0 to 100 %, clamped to >= 1 % while any
-value remains so 0 % iff exhausted). «Gratis» stays unlimited. Owners activate,
-switch, or cancel plans (`ki_subscription`, `billing:manage`, never open to
-agent keys) without needing a card; Myntos issues a real Norwegian section 5-1
-`SalesDocument` each billing month from the configured seller company
-(`KI_BILLING_COMPANY_ID`), delivers it as EHF over Peppol when the buyer can
+value remains so 0 % iff exhausted). «Lite» stays unlimited. Owners activate, switch, or cancel plans (`ki_subscription`, `billing:manage`,
+never open to agent keys) without needing a card, after confirming an agreement
+dialog on `/planer/` (`terms_accepted: true`, recording
+`terms_accepted_at` and `terms_version` on `ki_subscription`, migration
+`f7a3c9e2d418`, refusing with 422 `ki_terms_acceptance_required` otherwise);
+Myntos issues a real Norwegian section 5-1 `SalesDocument` each billing month
+(and an immediate difference invoice on mid-month upgrades) from the configured
+seller company (`KI_BILLING_COMPANY_ID`, never self-invoicing or sending EHF to
+the billing company itself), delivers it as EHF over Peppol when the buyer can
 receive EHF and as PDF by email, and lists downloadable PDFs on
-`/ki/about/#planer`. Legacy one-off Mollie periods (`ki_period`) track NOK
+`/planer/`. Legacy one-off Mollie periods (`ki_period`) track NOK
 value budgets the same way alongside subscriptions; see
 [integrations/mollie.md](integrations/mollie.md).
 

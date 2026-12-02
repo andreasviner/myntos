@@ -1,9 +1,15 @@
 ---
+import KiLevelPicker from '../components/KiLevelPicker.astro';
+import Loader from '../components/Loader.astro';
 import Logo from '../components/Logo.astro';
+import Mascot from '../components/Mascot.astro';
 import { guider } from '../data/flytting';
 import { KI_PLANS } from '../data/kiplaner';
+import { isGoogleAdsConfigured } from '../lib/siteprefs';
+import { shouldShowFeedbackFab } from '../lib/feedback';
 import { helpArticlesForRoute } from '../lib/helpindex';
 import { isIndexable } from '../lib/indexing';
+import { APP_MODULE_GROUPS, isActiveNavPath } from '../lib/quicknav';
 
 interface Props {
   title: string;
@@ -12,6 +18,11 @@ interface Props {
   width?: 'narrow' | 'wide';
   /** `full` removes the page gutter so a marketing page can run edge to edge. */
   bleed?: boolean;
+  /**
+   * `minimal` renders a calm top bar with just the brand mark and a slim legal
+   * footer — for focused auth, onboarding, or consent flows without navigation.
+   */
+  chrome?: 'default' | 'minimal';
   /**
    * The language of what the page says. Only /about/ is English, and it used
    * to say so with a second <main lang="en"> inside this one, which left the
@@ -35,9 +46,19 @@ const {
   description = 'Myntos: gratis norsk regnskapsprogram med offentlig kildekode, bygget for innlevering til Skatteetaten.',
   width = 'narrow',
   bleed = false,
+  chrome = 'default',
   lang = 'nb',
   schema = [],
 } = Astro.props;
+
+const minimalChrome = chrome === 'minimal';
+const showFeedbackWidget = !minimalChrome && shouldShowFeedbackFab(Astro.url.pathname);
+/**
+ * Bare satt på produksjonsbygget for myntos.no (PUBLIC_GOOGLE_ADS_ID i
+ * .env.production). Selvhostede installasjoner får verken samtykkebanner eller
+ * knapp i bunnteksten.
+ */
+const adsConfigured = isGoogleAdsConfigured();
 
 const canonical = new URL(Astro.url.pathname, Astro.site).href;
 /** Kept out of the index, and the sitemap, unless lib/indexing.ts names it. */
@@ -115,7 +136,7 @@ const structuredData = {
       // an assistant that tells somebody Myntos runs their payroll is repeating
       // our words, and they would be wrong. The same list closes /funksjoner/.
       description:
-        `Myntos is free bookkeeping software for Norwegian companies, and will stay free, with public source code. Its AI, run by Løynd inside the EEA, reads receipts and drafts invoices for every company at no cost; optional monthly AI plans from ${(KI_PLANS[0]?.priceExclVat ?? '0').replace(/\.00$/, '')} NOK excluding VAT add larger models. It records payments with their receipts, issues invoices and sends and receives EHF e-invoices over Peppol, runs fixed-salary payroll with electronic tax cards, payslips and A-melding (A02/A03/A07), calculates value-added tax and makes the VAT return for each period, files tax returns (skattemelding with næringsspesifikasjon) for both aksjeselskap (AS) and enkeltpersonforetak (ENK), shareholder register returns (RF-1086), and annual accounts (årsregnskap, RR-0002) through Altinn, reconciles bank statements and exports SAF-T Financial. Not built yet: a direct bank connection.`,
+        `Myntos is free bookkeeping software for Norwegian companies, and will stay free, with public source code. Its built-in AI runs inside the EEA with zero model training and no retention, reading receipts and drafting invoices for every company at no cost; optional monthly AI plans from ${(KI_PLANS[0]?.priceExclVat ?? '0').replace(/\.00$/, '')} NOK excluding VAT add larger models in the EU, including closed-weights «Ultra» on KI Pro and KI Ekspert. It records payments with their receipts, issues invoices and sends and receives EHF e-invoices over Peppol, runs fixed-salary payroll with electronic tax cards, payslips and A-melding (A02/A03/A07), calculates value-added tax and makes the VAT return for each period, files tax returns (skattemelding with næringsspesifikasjon) for both aksjeselskap (AS) and enkeltpersonforetak (ENK), shareholder register returns (RF-1086), and annual accounts (årsregnskap, RR-0002) through Altinn, reconciles bank statements and exports SAF-T Financial. Not built yet: a direct bank connection.`,
       featureList: [
         'Double-entry bookkeeping with a receipt archive',
         'Sales invoices checked against bokføringsforskriften § 5-1, with EHF sending and receiving over Peppol and customer payment tracking',
@@ -160,92 +181,126 @@ const structuredData = {
   ],
 };
 
-/** The Funksjoner menu. One place to edit, used by both the desktop and mobile menu. */
+/** Funksjoner-menyen: åtte balanserte valg med korte stikkord og ikon så menyen puster. */
 const features = [
   {
     href: '/funksjoner/#kontantstrom',
     title: 'Kontantstrøm og bilag',
-    blurb: 'Inn- og utbetalinger med PDF, ført med dobbel bokføring.',
+    blurb: 'Kvitteringer og bokføring',
+    icon: 'M5 4h14v16l-3-2-4 2-4-2-3 2V4Zm3 5h8M8 13h5',
   },
   {
     href: '/funksjoner/#faktura',
-    title: 'Faktura og e-faktura',
-    blurb: 'Salgsdokument etter § 5-1, med EHF klar til kravet i 2027.',
+    title: 'Faktura og EHF',
+    blurb: '§ 5-1, KID og e-faktura',
+    icon: 'M6 3h9l4 4v14H6V3Zm8 1v4h4M9 12h6M9 16h4',
   },
   {
     href: '/funksjoner/#mva',
     title: 'Merverdiavgift',
-    blurb: 'Mva-koder med datostyrte satser, regnet ut per føring.',
-  },
-  {
-    href: '/funksjoner/#saft',
-    title: 'SAF-T-eksport',
-    blurb: 'Lovpålagt eksportformat, innebygd fra første linje.',
+    blurb: 'Satser og mva-melding',
+    icon: 'M19 5 5 19M8 7a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Zm8 7a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Z',
   },
   {
     href: '/funksjoner/#skattemelding',
-    title: 'Skattemelding',
-    blurb: 'Næringsspesifikasjon og innlevering via Altinn.',
+    title: 'Skatt og årsoppgjør',
+    blurb: 'AS, ENK, RF-1086 og RR-0002',
+    icon: 'M4 20h16M6 20V10m4 10V10m4 10V10m4 10V10M3 10l9-6 9 6',
   },
-  // Navnet på menyvalget i «Funksjoner» etter at KI-revisoren er bygget
-  // (docs/analyse.md, WP7).
+  {
+    href: '/funksjoner/#bank',
+    title: 'Bank og SAF-T',
+    blurb: 'Avstemming og eksport',
+    icon: 'M3 7h18v11H3V7Zm0 4h18M7 15h3',
+  },
   {
     href: '/funksjoner/#analyse',
     title: 'Analyse og KI-revisor',
-    blurb: 'Inntekter og kostnader over tid, dyp analyse og KI-gjennomgang av regnskapet.',
+    blurb: 'Tall over tid og kontroll',
+    icon: 'M4 19h16M7 16V9m5 7V5m5 11v-5',
   },
-  {
-    href: '/funksjoner/#samarbeid',
-    title: 'Flere brukere',
-    blurb: 'Tilgang per selskap, med roller og invitasjoner.',
-  },
-  // Den eneste oppføringen som ikke er et anker på /funksjoner/: et
-  // regnskapsprogram som sender bilag til en modell, bør si hvor, hvordan og
-  // hva det koster der folk ser etter hva programmet gjør. Det var også
-  // grunnen til at KI var en egen fane i toppen for den som ikke er logget
-  // inn. Fanen gikk da Analyse tok KI sin plass blant de innloggede fanene,
-  // og grunnen bæres nå av denne oppføringen og lenkene i bunnteksten og på
-  // forsiden. Rett før KI-assistenten, så Myntos sin egen KI og den du tar
-  // med selv står sammen.
   {
     href: '/ki/about/',
     title: 'KI i Myntos',
-    blurb: 'Løynd, nivåene og KI-planene.',
+    blurb: 'Personvern i EØS og fire nivåer',
+    icon: 'M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z',
   },
   {
-    href: '/funksjoner/#ki-agenter',
-    title: 'Din egen KI-assistent',
-    blurb: 'ChatGPT, Claude eller din egen modell, med en nøkkel.',
-  },
-  {
-    href: '/funksjoner/#apen-kildekode',
-    title: 'Offentlig kildekode',
-    blurb: 'Hele programmet er til å ettergå.',
+    href: '/api/',
+    title: 'API og kildekode',
+    blurb: 'OpenAPI 3.1 og KI-agenter',
+    icon: 'M8 9l-3 3 3 3m8-6 3 3-3 3m-5 2 2-10',
   },
 ];
 
 /**
- * Kom i gang-menyen. Oversikten først, deretter én oppføring per flytteguide.
- * De kommer fra data/flytting.ts, som også bygger sidene, slik at menyen
- * ikke kan peke på en guide som ikke finnes.
+ * Kom i gang-menyen: to hovedinnganger øverst og korte lenker til
+ * flytteguidene under, bygget fra data/flytting.ts uten lange brødtekster.
  */
-const gettingStarted = [
+const gettingStartedFeatured = [
   {
     href: '/kom-i-gang/',
     title: 'Flytt regnskapet hit',
-    blurb: 'Hva du henter ut av det gamle programmet, i hvilken rekkefølge.',
+    blurb: 'Sjekkliste for byttet',
+    icon: 'M5 12h14m-5-5 5 5-5 5',
   },
-  ...guider.map((guide) => ({
-    href: `/kom-i-gang/${guide.slug}/`,
-    title: guide.menyTittel,
-    blurb: guide.menyTekst,
-  })),
   {
     href: '/kontohjelp/',
     title: 'Kontohjelp og ordbok',
-    blurb: 'Finn riktig konto etter NS 4102, mva-kode og forklaring på regnskapsord.',
+    blurb: 'NS 4102 og mva-regler',
+    icon: 'M5 4h11a3 3 0 0 1 3 3v13H7a2 2 0 0 0-2 2V4Zm0 16a2 2 0 0 1 2-2h12',
   },
 ];
+
+/**
+ * Selskapsmenyen øverst til høyre: bare selskapsbytte, selskapets oppsett og
+ * brukerens egen konto. Øvrige regnskapsmoduler ligger samlet og søkbare under
+ * «Mer» i toppmenyen, slik at verken firmamenyen eller toppen fylles med tekst.
+ */
+const companyAccountLinks = [
+  {
+    href: '/organisasjon/#selskap',
+    label: 'Innstillinger for selskapet',
+    icon: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm7.4-2a7.5 7.5 0 0 0 .1-1 7.5 7.5 0 0 0-.1-1l2-1.5-2-3.4-2.3.9a7.3 7.3 0 0 0-1.7-1l-.4-2.4H9.1l-.4 2.4a7.3 7.3 0 0 0-1.7 1l-2.3-.9-2 3.4 2 1.5a7.5 7.5 0 0 0-.1 1c0 .3 0 .7.1 1l-2 1.5 2 3.4 2.3-.9a7.3 7.3 0 0 0 1.7 1l.4 2.4h5.8l.4-2.4a7.3 7.3 0 0 0 1.7-1l2.3.9 2-3.4-2-1.5Z',
+  },
+  {
+    href: '/utvikler/',
+    label: 'Utviklerinnstillinger',
+    icon: 'M8 9l-3 3 3 3m8-6 3 3-3 3m-5 2 2-10',
+  },
+  {
+    href: '/webhooks/',
+    label: 'Utgående webhooks',
+    icon: 'M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71',
+  },
+  {
+    href: '/planer/',
+    label: 'KI-planer',
+    icon: 'M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z',
+  },
+  {
+    href: '/ki/about/',
+    label: 'Om KI i Myntos',
+    icon: 'M12 3 5 6v6c0 4.6 3 8.2 7 9.5 4-1.3 7-4.9 7-9.5V6l-7-3Z',
+  },
+  {
+    href: '/kontohjelp/',
+    label: 'Kontohjelp og ordbok',
+    icon: 'M5 4h11a3 3 0 0 1 3 3v13H7a2 2 0 0 0-2 2V4Zm0 16a2 2 0 0 1 2-2h12',
+  },
+  {
+    href: '/konto/',
+    label: 'Din konto',
+    icon: 'M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2m12-12a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z',
+  },
+];
+
+const pathname = Astro.url.pathname;
+const navCurrent = (href: string): 'page' | undefined =>
+  isActiveNavPath(pathname, href) ? 'page' : undefined;
+const inMerMenu = APP_MODULE_GROUPS.some((group) =>
+  group.items.some((item) => isActiveNavPath(pathname, item.href)),
+);
 ---
 
 {/*
@@ -311,6 +366,30 @@ const gettingStarted = [
     <link rel="apple-touch-icon" href="/favicon-192.png" />
     <title>{title}</title>
     <script is:inline>
+      // Buffer any early runtime crash before the deferred module script runs.
+      (function () {
+        var q = (window.__myntosEarlyErrors = window.__myntosEarlyErrors || []);
+        var onErr = function (e) {
+          if (q.length < 10) {
+            q.push({
+              kind: 'unhandled_error',
+              error: e.error,
+              filename: e.filename,
+              lineno: e.lineno,
+              message: e.message,
+            });
+          }
+        };
+        var onRej = function (e) {
+          if (q.length < 10) q.push({ kind: 'unhandled_rejection', error: e.reason });
+        };
+        window.addEventListener('error', onErr);
+        window.addEventListener('unhandledrejection', onRej);
+        window.__myntosEarlyCleanup = function () {
+          window.removeEventListener('error', onErr);
+          window.removeEventListener('unhandledrejection', onRej);
+        };
+      })();
       // Runs before first paint: the auth hint, the theme, and what the header
       // said last time, so a returning visitor never sees the wrong shell, a
       // flash of the wrong palette, or somebody else's company. Light is the
@@ -322,11 +401,25 @@ const gettingStarted = [
       // it the moment the API answers, and disagrees with it freely.
       try {
         const store = window.localStorage;
+        const urlLang = new URLSearchParams(window.location.search).get('lang');
+        if (urlLang === 'en' || urlLang === 'nb') {
+          store.setItem('myntos.lang', urlLang);
+        }
+        const savedLang = store.getItem('myntos.lang');
+        if (savedLang === 'en') {
+          document.documentElement.dataset.lang = 'en';
+          document.documentElement.lang = 'en';
+          window.setTimeout(function () {
+            document.documentElement.dataset.i18nReady = 'true';
+          }, 350);
+        }
         if (store.getItem('myntos.signed-in') === '1') {
           document.documentElement.dataset.auth = 'inn';
         }
         if (store.getItem('myntos.theme') === 'dark') {
           document.documentElement.dataset.theme = 'dark';
+          const tc = document.querySelector('meta[name="theme-color"]');
+          if (tc !== null) tc.setAttribute('content', '#0a100f');
         }
         const raw = store.getItem('myntos.chrome');
         const hint = raw === null ? null : JSON.parse(raw);
@@ -360,25 +453,42 @@ const gettingStarted = [
   <body>
     <a class="skip-link" href="#innhold" lang={chromeLang}>Hopp til innhold</a>
 
-    <header class="site-header" lang={chromeLang}>
+    <header class:list={['site-header', minimalChrome && 'site-header-minimal']} lang={chromeLang}>
       <div class="site-header-inner">
         <a href="/" class="brand">
           <Logo class="brand-logo" />
           <span class="brand-name">Myntos</span>
         </a>
 
-        <button
-          type="button"
-          class="nav-toggle"
-          data-menu-trigger
-          aria-controls="hovedmeny"
-          aria-expanded="false"
-          aria-label="Åpne menyen"
-        >
-          <span class="nav-toggle-bars" aria-hidden="true"></span>
-        </button>
+        {minimalChrome && (
+          <div class="site-header-minimal-actions">
+            <button
+              type="button"
+              class="icon-btn lang-btn"
+              data-lang-toggle
+              data-no-translate
+              aria-label="Switch to English"
+              title="Switch to English"
+            >
+              EN
+            </button>
+          </div>
+        )}
 
-        <nav class="site-nav" id="hovedmeny" data-menu data-collapse aria-label="Hovedmeny">
+        {!minimalChrome && (
+          <>
+            <button
+              type="button"
+              class="nav-toggle"
+              data-menu-trigger
+              aria-controls="hovedmeny"
+              aria-expanded="false"
+              aria-label="Åpne menyen"
+            >
+              <span class="nav-toggle-bars" aria-hidden="true"></span>
+            </button>
+
+            <nav class="site-nav" id="hovedmeny" data-menu data-collapse aria-label="Hovedmeny">
           {/* Signed out: what the product is. */}
           <div class="nav-group nav-primary" data-auth-only="ut">
             <div class="nav-dropdown" data-menu>
@@ -388,6 +498,7 @@ const gettingStarted = [
                 data-menu-trigger
                 aria-controls="meny-funksjoner"
                 aria-expanded="false"
+                data-active={isActiveNavPath(pathname, '/funksjoner/') ? 'true' : undefined}
               >
                 Funksjoner
                 <svg class="chevron" viewBox="0 0 12 8" aria-hidden="true" focusable="false">
@@ -400,15 +511,26 @@ const gettingStarted = [
                     stroke-linejoin="round"></path>
                 </svg>
               </button>
-              <div class="nav-menu" id="meny-funksjoner" hidden>
+              <div class="nav-menu nav-menu-features" id="meny-funksjoner" hidden>
                 {
                   features.map((feature) => (
-                    <a class="nav-menu-item" href={feature.href}>
-                      <span class="nav-menu-title">{feature.title}</span>
-                      <span class="nav-menu-blurb">{feature.blurb}</span>
+                    <a class="nav-menu-item nav-menu-card" href={feature.href}>
+                      <span class="nav-menu-icon" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                          <path d={feature.icon}></path>
+                        </svg>
+                      </span>
+                      <span class="nav-menu-copy">
+                        <span class="nav-menu-title">{feature.title}</span>
+                        <span class="nav-menu-blurb">{feature.blurb}</span>
+                      </span>
                     </a>
                   ))
                 }
+                <div class="nav-menu-footer">
+                  <a href="/funksjoner/">Se alle funksjoner →</a>
+                  <a href="/sammenlign/">Sammenlign med Fiken og Tripletex →</a>
+                </div>
               </div>
             </div>
 
@@ -419,6 +541,7 @@ const gettingStarted = [
                 data-menu-trigger
                 aria-controls="meny-kom-i-gang"
                 aria-expanded="false"
+                data-active={isActiveNavPath(pathname, '/kom-i-gang/') || isActiveNavPath(pathname, '/kontohjelp/') ? 'true' : undefined}
               >
                 Kom i gang
                 <svg class="chevron" viewBox="0 0 12 8" aria-hidden="true" focusable="false">
@@ -431,22 +554,48 @@ const gettingStarted = [
                     stroke-linejoin="round"></path>
                 </svg>
               </button>
-              <div class="nav-menu" id="meny-kom-i-gang" hidden>
-                {
-                  gettingStarted.map((item) => (
-                    <a class="nav-menu-item" href={item.href}>
-                      <span class="nav-menu-title">{item.title}</span>
-                      <span class="nav-menu-blurb">{item.blurb}</span>
+              <div class="nav-menu nav-menu-start" id="meny-kom-i-gang" hidden>
+                <div class="nav-start-featured">
+                  {
+                    gettingStartedFeatured.map((item) => (
+                      <a class="nav-menu-item nav-menu-card" href={item.href}>
+                        <span class="nav-menu-icon" aria-hidden="true">
+                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                            <path d={item.icon}></path>
+                          </svg>
+                        </span>
+                        <span class="nav-menu-copy">
+                          <span class="nav-menu-title">{item.title}</span>
+                          <span class="nav-menu-blurb">{item.blurb}</span>
+                        </span>
+                      </a>
+                    ))
+                  }
+                </div>
+                <div class="nav-start-guides">
+                  <p class="nav-menu-etikett">Flytteguider</p>
+                  <div class="nav-start-guides-grid">
+                    {
+                      guider.map((guide) => (
+                        <a class="nav-guide-pill" href={`/kom-i-gang/${guide.slug}/`}>
+                          <span>{guide.menyTittel}</span>
+                          <span class="nav-guide-arrow" aria-hidden="true">→</span>
+                        </a>
+                      ))
+                    }
+                    <a class="nav-guide-pill" href="/sammenlign/">
+                      <span>Sammenlign programmene</span>
+                      <span class="nav-guide-arrow" aria-hidden="true">→</span>
                     </a>
-                  ))
-                }
+                  </div>
+                </div>
               </div>
             </div>
 
             {/* Bankpriser står ikke her: den sammenligner bankenes priser, ikke
                 noe ved Myntos, og en fane i toppen sier at den er like viktig
                 som Priser. Den nås fra /priser/ og fra bunnteksten. */}
-            <a class="nav-link" href="/priser/">Priser</a>
+            <a class="nav-link" href="/priser/" aria-current={navCurrent('/priser/')}>Priser</a>
             {/* Ingen KI-fane: hvor KI-en kjører og hva den koster står under
                 «KI i Myntos» i Funksjoner-menyen, der folk ser etter hva
                 programmet gjør (se `features`). Og ingen Analyse-fane: uten
@@ -456,35 +605,186 @@ const gettingStarted = [
 
           {/* Signed in: the application.
 
-              Kort med vilje. Toppen er ikke en innholdsfortegnelse over alle
-              sidene, den er de få stedene man går rett til, igjen og igjen:
-              oversikten, Betaling (kontantstrømmen), Faktura, Mottatt, Analyse
-              og KI (samtale med regnskapet). Om KI og KI-planene ligger på
-              /ki/about/ og nås der KI brukes og fra firmamenyen («Om KI og
-              KI-plan»), mens av/på-bryteren for KI står i selskapsinnstillingene
-              (/organisasjon/#ki). */}
-          {/* Rekkefølgen er arbeidsdagen: oversikten først, så det man gjør
-              oftest. En betaling føres når den skjer, en faktura skrives når
-              det passer, og det som er mottatt ses gjennom når det kommer.
-              Analyse og KI står etter hverdagsføringen: dit går man for å se
-              hvordan det går og spørre regnskapet om hva som helst. */}
+              Kort og luftig med vilje. Toppen rommer de seks faste arbeidsflatene
+              man bruker hver dag (pluss «Godkjenning» når nøkler er på), med «Mer»
+              alltid sist for alle regnskapsmodulene med hurtigsøk (og Cmd/Ctrl+K).
+              Selskapsmenyen til høyre holder seg til selskapsbytte, innstillinger
+              og egen konto. */}
           <div class="nav-group nav-primary" data-auth-only="inn">
-            <a class="nav-link" href="/">Oversikt</a>
-            <a class="nav-link" href="/kontantstrom/">Betaling</a>
-            <a class="nav-link" href="/faktura/">Faktura</a>
-            <a class="nav-link" href="/innkommende/">Mottatt</a>
-            <a class="nav-link" href="/analyse/">Analyse</a>
-            <a class="nav-link" href="/ki/">KI</a>
+            <a class="nav-link" href="/" aria-current={navCurrent('/')}>Oversikt</a>
+            <a class="nav-link" href="/kontantstrom/" aria-current={navCurrent('/kontantstrom/')}>Betaling</a>
+            <a class="nav-link" href="/faktura/" aria-current={navCurrent('/faktura/')}>Faktura</a>
+            {/* Rød teller når ubehandlede EHF- eller e-postfakturaer venter i
+                Mottatt (lib/company.ts, mountIncomingBadge). Skjult ved 0 slik
+                at merket bare synes når noe faktisk venter. */}
+            <a class="nav-link" href="/innkommende/" aria-current={navCurrent('/innkommende/')}>
+              Mottatt<span class="nav-count" data-incoming-count hidden></span>
+            </a>
+            <a class="nav-link" href="/analyse/" aria-current={navCurrent('/analyse/')}>Analyse</a>
+            <a class="nav-link" href="/ki/" aria-current={pathname === '/ki/' || pathname === '/ki' ? 'page' : undefined}>KI</a>
+
             {/* Bare for et selskap som har slått på nøkler: uten dem finnes det
                 ingenting å godkjenne, og en lenke til en tom side er støy i
                 menyen alle bruker. Tallet er det som venter på deg, og står
-                bare når det er noe (lib/company.ts, mountApprovalsLink). */}
-            <a class="nav-link" href="/godkjenning/" data-approvals hidden>
+                bare når det er noe (lib/company.ts, mountApprovalsLink).
+                Står foran «Mer» slik at «Mer» alltid er det siste valget i toppen. */}
+            <a
+              class="nav-link"
+              href="/godkjenning/"
+              data-approvals
+              hidden
+              aria-current={navCurrent('/godkjenning/')}
+            >
               Godkjenning<span class="nav-count" data-approvals-count hidden></span>
             </a>
+
+            <div class="nav-dropdown nav-mer" data-menu>
+              <button
+                type="button"
+                class="nav-link nav-trigger"
+                data-menu-trigger
+                aria-controls="meny-mer"
+                aria-expanded="false"
+                data-active={inMerMenu ? 'true' : undefined}
+              >
+                Mer
+                <svg class="chevron" viewBox="0 0 12 8" aria-hidden="true" focusable="false">
+                  <path
+                    d="M1 1.5 6 6.5l5-5"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.6"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"></path>
+                </svg>
+              </button>
+              <div class="nav-menu nav-menu-mer" id="meny-mer" hidden>
+                <div class="nav-mer-sok">
+                  <svg class="nav-mer-sok-ikon" viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+                    <circle cx="9" cy="9" r="5.5" fill="none" stroke="currentColor" stroke-width="1.7"></circle>
+                    <path d="m13.2 13.2 3.3 3.3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"></path>
+                  </svg>
+                  <input
+                    type="search"
+                    class="nav-mer-input"
+                    data-mer-filter
+                    placeholder="Hopp til side … (mva, lønn, bank)"
+                    aria-label="Filtrer sider i menyen"
+                    autocomplete="off"
+                  />
+                  <kbd class="nav-kbd" aria-hidden="true">⌘K</kbd>
+                </div>
+                <div class="nav-mer-grid">
+                  {
+                    APP_MODULE_GROUPS.map((group) => {
+                      const groupActive = group.items.some((item) =>
+                        isActiveNavPath(pathname, item.href),
+                      );
+                      return (
+                        <div
+                          class="nav-menu-gruppe"
+                          data-mer-group
+                          data-mer-default-open={groupActive ? 'true' : 'false'}
+                          data-mer-open={groupActive ? 'true' : 'false'}
+                        >
+                          <p class="nav-menu-etikett nav-mer-desktop-label">
+                            <svg
+                              class="nav-mer-group-icon"
+                              viewBox="0 0 24 24"
+                              fill="none"
+                              stroke="currentColor"
+                              stroke-width="1.8"
+                              stroke-linecap="round"
+                              stroke-linejoin="round"
+                              aria-hidden="true"
+                            >
+                              <path d={group.icon}></path>
+                            </svg>
+                            <span>{group.label}</span>
+                            <span class="nav-mer-desktop-count">{group.items.length}</span>
+                          </p>
+                          <button
+                            type="button"
+                            class="nav-mer-gruppe-knapp"
+                            data-mer-group-toggle
+                            aria-expanded={groupActive ? 'true' : 'false'}
+                            aria-controls={`mer-gruppe-${group.id}`}
+                          >
+                            <span>{group.label}</span>
+                            <span class="nav-mer-gruppe-meta">
+                              <span class="nav-mer-gruppe-antall" data-mer-group-count>
+                                {group.items.length}
+                              </span>
+                              <svg
+                                class="chevron nav-mer-gruppe-pil"
+                                viewBox="0 0 12 8"
+                                aria-hidden="true"
+                                focusable="false"
+                              >
+                                <path
+                                  d="M1 1.5 6 6.5l5-5"
+                                  fill="none"
+                                  stroke="currentColor"
+                                  stroke-width="1.6"
+                                  stroke-linecap="round"
+                                  stroke-linejoin="round"
+                                />
+                              </svg>
+                            </span>
+                          </button>
+                          <div
+                            class="nav-menu-gruppe-liste"
+                            id={`mer-gruppe-${group.id}`}
+                            data-mer-group-list
+                          >
+                            {group.items.map((item) => (
+                              <a
+                                class="nav-menu-handling"
+                                href={item.href}
+                                data-mer-item
+                                data-mer-search={`${item.label} ${item.enLabel ?? ''} ${item.group} ${item.enGroup ?? ''} ${item.keywords} ${item.enKeywords ?? ''}`}
+                                aria-current={navCurrent(item.href)}
+                              >
+                                {item.label}
+                              </a>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    })
+                  }
+                </div>
+                <p class="nav-menu-tom" data-mer-empty hidden>Ingen sider passer med søket.</p>
+              </div>
+            </div>
           </div>
 
           <div class="nav-group nav-actions">
+            <button
+              type="button"
+              class="icon-btn"
+              data-auth-only="inn"
+              data-quicknav-trigger
+              aria-label="Hurtigsøk etter side (Ctrl+K)"
+              title="Hopp til side (Ctrl+K / ⌘K)"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="1.8"></circle>
+                <path d="m16 16 4.2 4.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"></path>
+              </svg>
+            </button>
+
+            <button
+              type="button"
+              class="icon-btn lang-btn"
+              data-lang-toggle
+              data-no-translate
+              aria-label="Switch to English"
+              title="Switch to English"
+            >
+              EN
+            </button>
+
             <button type="button" class="icon-btn" data-theme-toggle aria-label="Bytt tema">
               <svg class="icon-sun" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
                 <circle cx="12" cy="12" r="4.2" fill="currentColor"></circle>
@@ -501,7 +801,7 @@ const gettingStarted = [
               </svg>
             </button>
 
-            <span class="nav-group" data-auth-only="ut">
+            <span class="nav-group nav-auth-ut" data-auth-only="ut">
               <a class="btn btn-ghost btn-small" href="/logg-inn/">Logg inn</a>
               {/* «Opprett konto», ikke «Kom i gang»: den etiketten er nå en
                   meny med flytteguider, og to naboer med samme navn og ulikt
@@ -510,19 +810,8 @@ const gettingStarted = [
             </span>
 
             {/* Selskapet først, personen under.
-
-                Hver side i programmet handler om et regnskap, ikke om en konto:
-                en regnskapsfører som bytter klient må se hvilken klient med ett
-                blikk, mens ens eget navn aldri endrer seg. Derfor er navnet på
-                selskapet det store og innloggingen det lille.
-
-                Navnet er samtidig velgeren. Det man peker på når man tenker
-                «dette selskapet» er det man klikker på for å bytte det, og en
-                regnskapsfører med tolv klienter skal ikke innom en
-                innstillingsside for å komme til den trettende. Innstillingene
-                og «Legg til selskap» ligger nederst i den samme menyen, der de
-                er ett klikk unna uten å ta plassen fra byttet. */}
-            <span class="nav-group" data-auth-only="inn">
+                Menyen her holder seg til selskapsbytte, innstillinger og konto. */}
+            <span class="nav-group nav-auth-inn" data-auth-only="inn">
               <button
                 type="button"
                 class="help-trigger-btn"
@@ -534,27 +823,6 @@ const gettingStarted = [
                 <span class="help-trigger-mark" aria-hidden="true">?</span>
                 <span class="help-trigger-text">Hjelp</span>
               </button>
-
-              <a
-                class="icon-btn"
-                href="/organisasjon/"
-                aria-label="Innstillinger"
-                title="Innstillinger"
-              >
-                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-                  <path
-                    d="M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4Z"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="1.7"></path>
-                  <path
-                    d="M19.4 13.5a7.7 7.7 0 0 0 0-3l1.7-1.3-1.9-3.3-2 .8a7.7 7.7 0 0 0-2.6-1.5L14.3 3h-3.8l-.3 2.2a7.7 7.7 0 0 0-2.6 1.5l-2-.8L3.7 9.2l1.7 1.3a7.7 7.7 0 0 0 0 3l-1.7 1.3 1.9 3.3 2-.8a7.7 7.7 0 0 0 2.6 1.5l.3 2.2h3.8l.3-2.2a7.7 7.7 0 0 0 2.6-1.5l2 .8 1.9-3.3-1.7-1.3Z"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="1.7"
-                    stroke-linejoin="round"></path>
-                </svg>
-              </a>
 
               <div class="nav-dropdown nav-selskap" data-menu>
                 <button
@@ -569,10 +837,14 @@ const gettingStarted = [
                   <span class="nav-identity-tekst">
                     <span class="nav-company">
                       <span class="nav-company-name" data-session-company></span>
-                      {/* En prikk, ikke et ord. At eierskapet ikke er bekreftet
-                          er verdt å vite og ikke verdt å lese hver gang: den
-                          fulle setningen står i det gule varselet på siden
-                          prikken lenker til. */}
+                      <span
+                        class="nav-sandbox-badge"
+                        data-session-sandbox
+                        hidden
+                        title="Sandkasse-selskap for testing og utvikling (orgnr i 999-serien)."
+                      >
+                        Sandkasse
+                      </span>
                       <span
                         class="nav-dot"
                         data-session-unverified
@@ -595,69 +867,83 @@ const gettingStarted = [
                   </svg>
                 </button>
 
-                {/* Selskapene fylles inn av company.ts når kontoen er kjent.
-                    Listen står tom i filen som sendes ut, fordi siden er
-                    forhåndsbygget og ikke vet hvem som spør. «Henter …» er det
-                    sanne svaret i mellomtiden. */}
                 <div class="nav-menu nav-menu-selskap" id="meny-selskap" hidden>
-                  <p class="nav-menu-etikett">Selskaper</p>
-                  <div class="nav-selskap-liste" data-company-list>
-                    <p class="nav-menu-tom">Henter …</p>
+                  <div class="nav-selskap-topp">
+                    <div class="nav-selskap-topp-rad">
+                      <p class="nav-menu-etikett">Selskaper</p>
+                      <div class="nav-selskap-snarveier">
+                        <a class="nav-menu-snarvei" href="/klienter/">Klientoversikt</a>
+                        <a
+                          class="nav-menu-snarvei"
+                          href="/nytt-selskap/"
+                          data-company-add
+                          hidden
+                        >
+                          <span class="nav-menu-pluss" aria-hidden="true">+</span>
+                          Legg til selskap
+                        </a>
+                      </div>
+                    </div>
+                    <div class="nav-selskap-liste" data-company-list>
+                      <div class="nav-menu-tom">
+                        <Loader variant="inline" size={22} shadow={false} label="Henter …" />
+                      </div>
+                    </div>
                   </div>
                   <div class="nav-menu-bunn">
-                    <a class="nav-menu-handling" href="/klienter/">Klientoversikt</a>
-                    {/* «Legg til selskap» og ikke «opprett»: selskapet finnes
-                        allerede i Enhetsregisteret, det er regnskapet som
-                        settes opp. Skjult for den som ikke kan gjøre det:
-                        organization:manage er det samme kravet siden selv
-                        stiller. */}
-                    <a
-                      class="nav-menu-handling"
-                      href="/nytt-selskap/"
-                      data-company-add
-                      hidden
+                    <p class="nav-menu-etikett">Selskap og konto</p>
+                    {
+                      companyAccountLinks.map((item) => (
+                        <a
+                          class="nav-menu-handling"
+                          href={item.href}
+                          aria-current={navCurrent(item.href)}
+                        >
+                          <svg
+                            class="nav-menu-handling-icon"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="1.75"
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                            aria-hidden="true"
+                          >
+                            <path d={item.icon}></path>
+                          </svg>
+                          <span>{item.label}</span>
+                        </a>
+                      ))
+                    }
+                  </div>
+                  <div class="nav-menu-bunn nav-menu-loggut">
+                    <button
+                      type="button"
+                      class="nav-menu-handling nav-menu-handling-loggut"
+                      data-sign-out
                     >
-                      <span class="nav-menu-pluss" aria-hidden="true">+</span>
-                      Legg til selskap
-                    </a>
-                    <a class="nav-menu-handling" href="/lonn/">Lønn</a>
-                    <a class="nav-menu-handling" href="/amelding/">A-melding</a>
-                    <a class="nav-menu-handling" href="/meldinger/">Meldinger og krav</a>
-                    <a class="nav-menu-handling" href="/budsjett/">Budsjett</a>
-                    <a class="nav-menu-handling" href="/likviditet/">Likviditetsprognose</a>
-                    <a class="nav-menu-handling" href="/tilbud/">Tilbud og ordre</a>
-                    <a class="nav-menu-handling" href="/produkter/">Produktregister</a>
-                    <a class="nav-menu-handling" href="/timer/">Timer og prosjekter</a>
-                    <a class="nav-menu-handling" href="/periodisering/">Periodisering</a>
-                    <a class="nav-menu-handling" href="/laan/">Lån og utbytte</a>
-                    <a class="nav-menu-handling" href="/verdipapirer/">Verdipapirer og formue</a>
-                    <a class="nav-menu-handling" href="/oppgjor/">Oppgjør og Z-rapport</a>
-                    <a class="nav-menu-handling" href="/reise/">Reise og kjørebok</a>
-                    <a class="nav-menu-handling" href="/attestering/">Attestering</a>
-                    <a class="nav-menu-handling" href="/organisasjon/#selskap">
-                      Innstillinger for selskapet
-                    </a>
-                    <a class="nav-menu-handling" href="/webhooks/">Utgående webhooks</a>
-                    <a class="nav-menu-handling" href="/avstemming/">Avstemming</a>
-                    <a class="nav-menu-handling" href="/perioder/">
-                      Periodelås og hendelseslogg
-                    </a>
-                    {/* Om KI-siden handler om selskapet: nivåene, ukekvoten og
-                        KI-planene. Ingen rolle skjuler den: siden er offentlig,
-                        og den spør selv hvem som kan administrere abonnement. */}
-                    <a class="nav-menu-handling" href="/ki/about/">Om KI og KI-plan</a>
-                    <a class="nav-menu-handling" href="/kontohjelp/">Kontohjelp og ordbok</a>
-                    {/* Kontoen er personen, ikke selskapet: innloggingene og
-                        slettingen gjelder alle regnskapene på én gang, og hører
-                        derfor ikke hjemme på selskapets side. */}
-                    <a class="nav-menu-handling" href="/konto/">Din konto</a>
+                      <svg
+                        class="nav-menu-handling-icon"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="1.75"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        aria-hidden="true"
+                      >
+                        <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4m7 14 5-5-5-5m5 5H9"></path>
+                      </svg>
+                      <span>Logg ut</span>
+                    </button>
                   </div>
                 </div>
               </div>
-              <button type="button" class="btn btn-ghost btn-small" data-sign-out>Logg ut</button>
             </span>
           </div>
         </nav>
+          </>
+        )}
       </div>
     </header>
 
@@ -676,52 +962,56 @@ const gettingStarted = [
       paints them from `window.myntosHint` and `window.myntosCompany` itself,
       right after its own markup. /index.astro is the one that does.
     */}
-    <script is:inline>
-      (function () {
-        if (document.documentElement.dataset.auth !== 'inn') return;
-        const hint = window.myntosHint;
-        if (hint) {
-          for (const node of document.querySelectorAll('[data-session-name]')) {
-            node.textContent = hint.user;
-          }
-        }
-        // The company and the mark that goes with it come from the company
-        // record and never from the account hint, so a name here always belongs
-        // to the id the page's requests will carry.
-        const company = window.myntosCompany;
-        if (company) {
-          for (const node of document.querySelectorAll('[data-session-company]')) {
-            node.textContent = company.name;
-          }
-          for (const node of document.querySelectorAll('[data-session-unverified]')) {
-            node.hidden = company.name === '' || company.verified === true;
-          }
-        }
-      })();
-    </script>
+    {!minimalChrome && (
+      <>
+        <script is:inline>
+          (function () {
+            if (document.documentElement.dataset.auth !== 'inn') return;
+            const hint = window.myntosHint;
+            if (hint) {
+              for (const node of document.querySelectorAll('[data-session-name]')) {
+                node.textContent = hint.user;
+              }
+            }
+            // The company and the mark that goes with it come from the company
+            // record and never from the account hint, so a name here always belongs
+            // to the id the page's requests will carry.
+            const company = window.myntosCompany;
+            if (company) {
+              for (const node of document.querySelectorAll('[data-session-company]')) {
+                node.textContent = company.name;
+              }
+              for (const node of document.querySelectorAll('[data-session-unverified]')) {
+                node.hidden = company.name === '' || company.verified === true;
+              }
+            }
+          })();
+        </script>
 
-    {/*
-      Den ene tingen to faner kan komme i utakt om.
+        {/*
+          Den ene tingen to faner kan komme i utakt om.
 
-      Bytter man selskap i én fane, flytter valget seg for hele nettleseren.
-      Denne fanen følger *ikke* etter: alt som står på skjermen ble hentet for
-      selskapet den åpnet, og halve siden av ett selskaps tall under et annet
-      selskaps navn er nettopp det som ikke får skje (lib/tenant.ts fryser
-      valget per sidevisning). Men «selskapet du ser på» er ikke lenger «det
-      nettstedet står på», og det er verdt å si i stedet for å skjule.
+          Bytter man selskap i én fane, flytter valget seg for hele nettleseren.
+          Denne fanen følger *ikke* etter: alt som står på skjermen ble hentet for
+          selskapet den åpnet, og halve siden av ett selskaps tall under et annet
+          selskaps navn er nettopp det som ikke får skje (lib/tenant.ts fryser
+          valget per sidevisning). Men «selskapet du ser på» er ikke lenger «det
+          nettstedet står på», og det er verdt å si i stedet for å skjule.
 
-      Skjult til `storage`-hendelsen sier noe annet, og den kommer bare i de
-      *andre* fanene, som er akkurat de som trenger beskjeden.
-    */}
-    <div class="selskap-byttet" data-company-switched hidden role="status" lang={chromeLang}>
-      <p>
-        Du byttet selskap i en annen fane. Denne siden viser fortsatt
-        <strong data-session-company></strong>.
-      </p>
-      <button type="button" class="btn btn-ghost btn-small" data-company-reload>
-        Last siden på nytt
-      </button>
-    </div>
+          Skjult til `storage`-hendelsen sier noe annet, og den kommer bare i de
+          *andre* fanene, som er akkurat de som trenger beskjeden.
+        */}
+        <div class="selskap-byttet" data-company-switched hidden role="status" lang={chromeLang}>
+          <p>
+            Du byttet selskap i en annen fane. Denne siden viser fortsatt
+            <strong data-session-company></strong>.
+          </p>
+          <button type="button" class="btn btn-ghost btn-small" data-company-reload>
+            Last siden på nytt
+          </button>
+        </div>
+      </>
+    )}
 
     <main
       id="innhold"
@@ -730,43 +1020,53 @@ const gettingStarted = [
       <slot />
     </main>
 
-    <footer class="site-footer" lang={chromeLang}>
+    <footer class:list={['site-footer', minimalChrome && 'site-footer-minimal']} lang={chromeLang}>
       <div class="site-footer-inner">
-        <div class="footer-grid">
-          <div class="footer-brand">
-            <Logo class="footer-logo" />
-            <p class="footer-tagline">
-              Regnskap for norske regler, med kildekoden i åpent lende.
-            </p>
+        {!minimalChrome && (
+          <div class="footer-grid">
+            <div class="footer-brand">
+              <Logo class="footer-logo" />
+              <p class="footer-tagline">
+                Regnskap for norske regler, med kildekoden i åpent lende.
+              </p>
+            </div>
+            <nav class="footer-col" aria-label="Produkt">
+              <h2>Produkt</h2>
+              <a href="/funksjoner/">Funksjoner</a>
+              <a href="/priser/">Priser</a>
+              <a href="/planer/">KI-planer</a>
+              <a href="/ki/about/">Om KI i Myntos</a>
+              <a href="/api/">API og utviklere</a>
+            </nav>
+            <nav class="footer-col" aria-label="Kom i gang">
+              <h2>Kom i gang</h2>
+              <a href="/kom-i-gang/">Flytt regnskapet hit</a>
+              <a href="/kom-i-gang/fiken/">Flytte fra Fiken</a>
+              <a href="/kom-i-gang/tripletex/">Flytte fra Tripletex</a>
+              <a href="/sammenlign/">Sammenlign programmene</a>
+              <a href="/kontohjelp/">Kontohjelp og ordbok</a>
+            </nav>
+            <nav class="footer-col" aria-label="Ressurser">
+              <h2>Ressurser</h2>
+              <a href="/bankpriser/">Bankpriser for bedrift</a>
+              <a href="/funksjoner/#apen-kildekode">Offentlig kildekode</a>
+              <a href="/tilbakemelding/">Meld feil eller ønsker</a>
+              <a href="/registrer/">Opprett konto</a>
+            </nav>
+            <nav class="footer-col" aria-label="Juridisk">
+              <h2>Juridisk</h2>
+              <a href="/vilkar/">Bruksvilkår</a>
+              <a href="/personvern/">Personvern</a>
+              <a href="/datadeling/">Datadeling</a>
+              <a href="/ansvar/">Ansvarsfraskrivelse</a>
+              {adsConfigured && (
+                <button type="button" class="footer-col-btn" data-ads-consent-open>
+                  Informasjonskapsler
+                </button>
+              )}
+            </nav>
           </div>
-          <nav class="footer-col" aria-label="Produkt">
-            <h2>Produkt</h2>
-            <a href="/funksjoner/">Funksjoner</a>
-            <a href="/priser/">Priser</a>
-            {/* To spørsmål, en side: her hva KI-en gjør og hva planene
-                koster, under Juridisk («Bruk av KI») hva som sendes. */}
-            <a href="/ki/about/">KI og KI-planer</a>
-            <a href="/registrer/">Opprett konto</a>
-          </nav>
-          <nav class="footer-col" aria-label="Ressurser">
-            <h2>Ressurser</h2>
-            <a href="/kontohjelp/">Kontohjelp og ordbok</a>
-            <a href="/kom-i-gang/">Flytt regnskapet hit</a>
-            <a href="/kom-i-gang/fiken/">Flytte fra Fiken</a>
-            <a href="/kom-i-gang/tripletex/">Flytte fra Tripletex</a>
-            <a href="/sammenlign/">Sammenlign med Fiken og Tripletex</a>
-            <a href="/bankpriser/">Bankpriser for bedrift</a>
-            <a href="/funksjoner/#apen-kildekode">Offentlig kildekode</a>
-            <a href="/tilbakemelding/">Meld feil eller ønsker</a>
-          </nav>
-          <nav class="footer-col" aria-label="Juridisk">
-            <h2>Juridisk</h2>
-            <a href="/vilkar/">Bruksvilkår</a>
-            <a href="/personvern/">Personvern</a>
-            <a href="/ki/about/">Bruk av KI</a>
-            <a href="/ansvar/">Ansvarsfraskrivelse</a>
-          </nav>
-        </div>
+        )}
         <div class="footer-base">
           {/*
             Names the product and the company in one sentence, and says how they
@@ -785,103 +1085,427 @@ const gettingStarted = [
             need to assess what the application does without reading Norwegian.
             Linked from every page because that is where a reviewer looks.
           */}
-          <p class="meta"><a href="/about/" lang="en">About Myntos (in English)</a></p>
+          <p class="meta footer-base-links">
+            {
+              minimalChrome ? (
+                <>
+                  <a href="/vilkar/">Bruksvilkår</a>
+                  <span class="footer-sep" aria-hidden="true">·</span>
+                  <a href="/personvern/">Personvern</a>
+                </>
+              ) : (
+                <>
+                  <span class="footer-auth-link" data-auth-only="inn">
+                    <a href="/tilbakemelding/">Meld feil eller ønsker</a>
+                    <span class="footer-sep" aria-hidden="true">·</span>
+                  </span>
+                  <a href="/about/" lang="en">About Myntos (in English)</a>
+                </>
+              )
+            }
+          </p>
         </div>
       </div>
     </footer>
 
-    {/* Sidehjelp-skuff: viser hjelpeartiklene for siden du står på og hurtigsøk
-        i «Hvilken konto?» uten at du forlater skjemaet. Åpnes fra «? Hjelp» i
-        toppen eller hurtigtasten ? når du er logget inn. */}
-    <dialog
-      id="hjelp-skuff"
-      class="hjelp-skuff"
-      aria-labelledby="hjelp-skuff-overskrift"
-      lang={chromeLang}
-    >
-      <div class="hjelp-skuff-kropp">
-        <header class="hjelp-skuff-hode">
-          <div>
-            <p class="hjelp-skuff-etikett">Hjelp for denne siden</p>
-            <h2 id="hjelp-skuff-overskrift" class="hjelp-skuff-tittel" data-hjelp-sidetittel>
-              Sidehjelp
-            </h2>
+    {!minimalChrome && (
+      <>
+        {/* Sidehjelp-skuff: hurtigsøk øverst, maskoten «Mynt» med tekstfelt for
+            spørsmål i midten, og hjelpeartiklene for siden som korte knapper
+            nederst. Åpnes fra «? Hjelp» i toppen eller hurtigtasten ? når du er
+            logget inn. */}
+        <dialog
+          id="hjelp-skuff"
+          class="hjelp-skuff"
+          aria-labelledby="hjelp-skuff-overskrift"
+          lang={chromeLang}
+        >
+          <div class="hjelp-skuff-kropp">
+            <header class="hjelp-skuff-hode">
+              <div>
+                <p class="hjelp-skuff-etikett">Hjelp for denne siden</p>
+                <h2 id="hjelp-skuff-overskrift" class="hjelp-skuff-tittel" data-hjelp-sidetittel>
+                  Sidehjelp
+                </h2>
+              </div>
+              <button
+                type="button"
+                class="btn btn-ghost btn-small"
+                data-hjelp-lukk
+                aria-label="Lukk sidehjelp"
+              >
+                Lukk
+              </button>
+            </header>
+
+            <div class="hjelp-skuff-sokboks">
+              <label class="visually-hidden" for="hjelp-skuff-sok">
+                Søk konto, regel eller hjelpeartikkel
+              </label>
+              <div class="hjelp-skuff-sok-felt">
+                <svg
+                  class="hjelp-skuff-sok-ikon"
+                  viewBox="0 0 20 20"
+                  aria-hidden="true"
+                  focusable="false"
+                >
+                  <circle cx="9" cy="9" r="5.5" fill="none" stroke="currentColor" stroke-width="1.7"
+                  ></circle>
+                  <path
+                    d="m13.2 13.2 3.3 3.3"
+                    stroke="currentColor"
+                    stroke-width="1.7"
+                    stroke-linecap="round"></path>
+                </svg>
+                <input
+                  type="search"
+                  id="hjelp-skuff-sok"
+                  class="hjelp-skuff-input"
+                  data-hjelp-sok
+                  placeholder="Søk konto, regel eller hjelpeartikkel …"
+                  autocomplete="off"
+                />
+              </div>
+            </div>
+
+            <div class="hjelp-skuff-rull" data-hjelp-rull>
+              <section class="hjelp-skuff-oversikt" data-hjelp-oversikt>
+                <div class="hjelp-skuff-ki" data-hjelp-ki-del>
+                  <div class="hjelp-skuff-maskot" data-hjelp-maskot>
+                    <div class="hjelp-skuff-maskot-ring">
+                      <Mascot pose="ki" width={88} />
+                    </div>
+                    <p class="hjelp-skuff-sporsmal-tittel">Spør meg om hva som helst</p>
+                  </div>
+
+                  <div class="hjelp-ki-samtale" data-hjelp-ki-samtale hidden aria-live="polite">
+                    <div class="hjelp-ki-samtale-hode">
+                      <span class="pill">Myntos KI</span>
+                      <div class="hjelp-ki-samtale-valg">
+                        <a class="hjelp-ki-lenke" href="/ki/">Full KI-chat →</a>
+                        <button type="button" class="btn btn-ghost btn-small" data-hjelp-ki-tom>
+                          Tøm
+                        </button>
+                      </div>
+                    </div>
+                    <div class="hjelp-ki-meldinger" data-hjelp-ki-meldinger></div>
+                  </div>
+
+                  <form class="hjelp-ki-skjema" data-hjelp-ki-skjema novalidate>
+                    <div class="hjelp-ki-wrap" data-ki-input="hjelp-skuff-ki" data-ki-scope="hjelp-skuff">
+                      <div class="hjelp-ki-boks">
+                        <label class="visually-hidden" for="hjelp-skuff-sporsmal">
+                          Still et spørsmål om regnskap eller denne siden
+                        </label>
+                        <textarea
+                          id="hjelp-skuff-sporsmal"
+                          class="hjelp-ki-tekst"
+                          data-hjelp-sporsmal
+                          rows="2"
+                          maxlength="4000"
+                          placeholder="Spør om konto, mva, frister eller denne siden …"></textarea>
+                        <div class="hjelp-ki-linje">
+                          <KiLevelPicker id="hjelp-skuff-ki" inline />
+                          <button
+                            type="submit"
+                            class="btn btn-primary btn-small hjelp-ki-send"
+                            data-hjelp-send
+                          >
+                            Spør
+                          </button>
+                        </div>
+                      </div>
+                      <p class="ki-input-hint hjelp-ki-hint" data-ki-hint hidden></p>
+                    </div>
+                    <p class="hjelp-ki-merknad" data-hjelp-ki-merknad hidden></p>
+                    <p class="status hjelp-ki-feil" data-hjelp-ki-feil role="status" hidden></p>
+                  </form>
+                </div>
+
+                <div class="hjelp-artikler-bunn" data-hjelp-artikler-seksjon>
+                  <div class="hjelp-artikler-hode">
+                    <h3 class="hjelp-seksjon-tittel">Hjelpeartikler</h3>
+                    <button
+                      type="button"
+                      class="hjelp-artikler-flere"
+                      data-hjelp-artikler-flere
+                      hidden
+                    ></button>
+                  </div>
+                  <div class="hjelp-artikkel-knapper" data-hjelp-artikler></div>
+                </div>
+              </section>
+
+              <section class="hjelp-skuff-seksjon" data-hjelp-resultater hidden>
+                <p class="hjelp-skuff-status" data-hjelp-status role="status" aria-live="polite"></p>
+              </section>
+
+              <section class="hjelp-skuff-seksjon" data-hjelp-leser hidden>
+                <button type="button" class="btn btn-ghost btn-small hjelp-tilbake" data-hjelp-tilbake>
+                  ← Tilbake til sidehjelp
+                </button>
+                <h3 class="hjelp-leser-tittel" data-hjelp-leser-tittel></h3>
+                <div class="hjelp-leser-innhold" data-hjelp-leser-innhold></div>
+              </section>
+            </div>
+
+            <footer class="hjelp-skuff-bunn">
+              <div class="hjelp-skuff-bunn-handlinger">
+                <a class="btn btn-ghost btn-small" href="/kontohjelp/">
+                  Kontohjelp og ordbok →
+                </a>
+                {showFeedbackWidget && (
+                  <button type="button" class="btn btn-ghost btn-small" data-feedback-trigger>
+                    Gi tilbakemelding
+                  </button>
+                )}
+              </div>
+              <span class="hjelp-snarvei">Snarvei: <kbd>?</kbd></span>
+            </footer>
           </div>
-          <button
-            type="button"
-            class="btn btn-ghost btn-small"
-            data-hjelp-lukk
-            aria-label="Lukk sidehjelp"
-          >
-            Lukk
-          </button>
-        </header>
+        </dialog>
 
-        <div class="hjelp-skuff-sokboks">
-          <label class="visually-hidden" for="hjelp-skuff-sok">
-            Søk i «Hvilken konto?» og kontoplanen
-          </label>
-          <input
-            type="search"
-            id="hjelp-skuff-sok"
-            class="hjelp-skuff-input"
-            data-hjelp-sok
-            placeholder="Hvilken konto? Søk f.eks. overtidsmat, programvare utland, 7770 …"
-            autocomplete="off"
-          />
-          <div class="hjelp-skuff-forslag" data-hjelp-forslag></div>
-        </div>
+        {/* Hurtigsøk mellom alle sider i programmet (Ctrl+K / Cmd+K). */}
+        <dialog
+          id="hurtigmeny"
+          class="quicknav-dialog"
+          aria-label="Hopp til side"
+          lang={chromeLang}
+        >
+          <div class="quicknav-head">
+            <svg class="quicknav-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+              <circle cx="9" cy="9" r="5.5" fill="none" stroke="currentColor" stroke-width="1.7"></circle>
+              <path d="m13.2 13.2 3.3 3.3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"></path>
+            </svg>
+            <input
+              type="search"
+              class="quicknav-input"
+              data-quicknav-input
+              placeholder="Hopp til side … (f.eks. mva, bank, lønn, skattemelding)"
+              autocomplete="off"
+            />
+            <button type="button" class="btn btn-ghost btn-small" data-quicknav-close>Lukk</button>
+          </div>
+          <div class="quicknav-list" data-quicknav-list></div>
+          <p class="quicknav-empty" data-quicknav-empty hidden>Ingen sider funnet.</p>
+          <div class="quicknav-foot">
+            <span><kbd>↑</kbd><kbd>↓</kbd> velg</span>
+            <span><kbd>↵</kbd> åpne</span>
+            <span><kbd>Esc</kbd> lukk</span>
+            <span class="quicknav-count" data-quicknav-count hidden></span>
+          </div>
+        </dialog>
 
-        <div class="hjelp-skuff-rull">
-          <section class="hjelp-skuff-seksjon" data-hjelp-oversikt>
-            <p class="hjelp-skuff-oppsummering" data-hjelp-oppsummering></p>
+        <script
+          type="application/json"
+          data-page-help-articles
+          is:inline
+          set:html={JSON.stringify(pageHelpArticles).replace(/</g, '\\u003c')}
+        />
+      </>
+    )}
 
-            <div class="hjelp-skuff-gruppe" data-hjelp-sidescenarioer-seksjon hidden>
-              <h3 class="hjelp-seksjon-tittel">Vanlige kontoer her</h3>
-              <div class="hjelp-kort-liste" data-hjelp-sidescenarioer></div>
+    {showFeedbackWidget && (
+      <>
+        {/* Fast tilbakemeldingsknapp nederst til høyre på alle sider utenom
+            /tilbakemelding/ og /drift/, slik at hvem som helst kan melde feil,
+            forbedringer eller ønsker med ett klikk uten å forlate det de holder på med. */}
+        <button
+          type="button"
+          class="feedback-fab"
+          data-feedback-trigger
+          aria-haspopup="dialog"
+          aria-controls="tilbakemelding-dialog"
+          lang={chromeLang}
+        >
+          <svg class="feedback-fab-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path
+              d="M21 12a8 8 0 0 1-8 8H6l-3 2 1-4a8 8 0 1 1 17-6Z"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+            <path
+              d="M8.5 11.5h7M8.5 14.5h4.5"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.7"
+              stroke-linecap="round"
+            />
+          </svg>
+          <span class="feedback-fab-label">Tilbakemelding</span>
+        </button>
+
+        {/* Rask tilbakemeldingsdialog: sender rett til /api/v1/tilbakemeldinger uten
+            å forlate siden. Valgfri e-post bare hvis avsenderen ønsker direkte svar. */}
+        <dialog
+          id="tilbakemelding-dialog"
+          class="feedback-dialog"
+          aria-labelledby="tilbakemelding-dialog-tittel"
+          lang={chromeLang}
+        >
+          <div class="feedback-dialog-head">
+            <div>
+              <p class="feedback-dialog-eyebrow">Tilbakemelding</p>
+              <h2 id="tilbakemelding-dialog-tittel" class="feedback-dialog-title">
+                Hva kan vi gjøre bedre?
+              </h2>
             </div>
-
-            <div class="hjelp-skuff-gruppe">
-              <h3 class="hjelp-seksjon-tittel">Hjelpeartikler for denne siden</h3>
-              <div class="hjelp-artikkel-liste" data-hjelp-artikler></div>
-            </div>
-          </section>
-
-          <section class="hjelp-skuff-seksjon" data-hjelp-resultater hidden>
-            <p class="hjelp-skuff-status" data-hjelp-status role="status" aria-live="polite"></p>
-          </section>
-
-          <section class="hjelp-skuff-seksjon" data-hjelp-leser hidden>
-            <button type="button" class="btn btn-ghost btn-small hjelp-tilbake" data-hjelp-tilbake>
-              ← Tilbake til sidehjelp
+            <button
+              type="button"
+              class="btn btn-ghost btn-small"
+              data-fb-close
+              aria-label="Lukk tilbakemelding"
+            >
+              Lukk
             </button>
-            <h3 class="hjelp-leser-tittel" data-hjelp-leser-tittel></h3>
-            <div class="hjelp-leser-innhold" data-hjelp-leser-innhold></div>
-          </section>
+          </div>
+
+          <div class="feedback-dialog-body">
+            <p class="status" data-fb-status role="status" hidden></p>
+
+            <form class="feedback-dialog-form" data-fb-form novalidate>
+              <div class="feedback-modal-kinds" role="radiogroup" aria-label="Hva gjelder det?">
+                <label>
+                  <input type="radio" name="kind" value="bug" />
+                  <span><strong>Feil</strong><small>Noe virker ikke</small></span>
+                </label>
+                <label>
+                  <input type="radio" name="kind" value="improvement" checked />
+                  <span><strong>Forbedring</strong><small>Kunne vært bedre</small></span>
+                </label>
+                <label>
+                  <input type="radio" name="kind" value="request" />
+                  <span><strong>Ønske</strong><small>Noe du savner</small></span>
+                </label>
+              </div>
+
+              <label class="field" for="tilbakemelding-modal-text">
+                <span>Hva skjedde, eller hva ønsker du deg?</span>
+                <textarea
+                  id="tilbakemelding-modal-text"
+                  name="text"
+                  rows="4"
+                  maxlength="5000"
+                  placeholder="Fortell kort hva du opplevde, savner eller ville hatt annerledes …"
+                  required
+                ></textarea>
+                <span class="field-hint">
+                  Ikke skriv navn, beløp eller annet fra regnskapet. Minst 10 tegn.
+                </span>
+              </label>
+
+              <div class="feedback-modal-row">
+                <label class="field" for="tilbakemelding-modal-email">
+                  <span>E-post for svar (valgfritt)</span>
+                  <input
+                    id="tilbakemelding-modal-email"
+                    type="email"
+                    name="contact_email"
+                    maxlength="254"
+                    autocomplete="email"
+                    placeholder="navn@eksempel.no"
+                  />
+                  <span class="field-hint">La stå tomt for å sende helt anonymt.</span>
+                </label>
+
+                <label class="field" for="tilbakemelding-modal-page">
+                  <span>Side (valgfritt)</span>
+                  <input
+                    id="tilbakemelding-modal-page"
+                    type="text"
+                    name="page"
+                    maxlength="300"
+                    placeholder="/faktura/"
+                  />
+                  <span class="field-hint">Fylles ut automatisk fra siden du er på.</span>
+                </label>
+              </div>
+
+              <div class="feedback-dialog-actions">
+                <button type="submit" class="btn btn-primary" data-fb-send>
+                  Send tilbakemelding
+                </button>
+                <a class="feedback-dialog-more" href="/tilbakemelding/">
+                  Åpne tilbakemeldingssiden →
+                </a>
+              </div>
+            </form>
+
+            <div class="feedback-dialog-sent" data-fb-sent hidden>
+              <Mascot pose="levert" width={82} />
+              <p class="status" data-tone="ok">Takk! Tilbakemeldingen er sendt.</p>
+              <p class="feedback-dialog-note" data-fb-note-anon hidden>
+                Ta vare på lenken under hvis du vil se svaret vårt eller trekke tilbakemeldingen
+                tilbake. Vi vet ikke hvem du er, så vi kan ikke finne den igjen for deg.
+              </p>
+              <p class="feedback-dialog-note" data-fb-note-email hidden>
+                Vi har lagret e-postadressen din slik at vi kan svare deg direkte. Med lenken under
+                kan du også følge status eller slette tilbakemeldingen når som helst.
+              </p>
+              <p class="feedback-dialog-link"><a data-fb-link href="/tilbakemelding/"></a></p>
+              <div class="feedback-dialog-actions">
+                <button type="button" class="btn btn-ghost btn-small" data-fb-copy>
+                  Kopier lenken
+                </button>
+                <button type="button" class="btn-link" data-fb-another>Send en til</button>
+                <button type="button" class="btn btn-ghost btn-small" data-fb-close>Lukk</button>
+              </div>
+            </div>
+          </div>
+        </dialog>
+      </>
+    )}
+
+    {adsConfigured && (
+      /* Samtykkebanner etter ekomloven § 3-15 og Google Consent Mode v2 (Basic).
+         Skjult som standard og vises bare for utloggede besøkende på offentlige
+         sider uten lagret valg (eller når noen åpner valget fra bunnteksten).
+         Teksten holdes kort og gjenkjennelig her så banneret ikke virker mer
+         dramatisk enn det er; fullstendige detaljer om Google-tagg og kapsler
+         står på /personvern/#informasjonskapsler.
+         Knappene «Avvis» og «Godta» har lik størrelse og visuell tyngde. */
+      <aside
+        id="samtykke-banner"
+        class="consent-banner"
+        role="region"
+        aria-labelledby="samtykke-banner-tittel"
+        lang={chromeLang}
+        hidden
+      >
+        <p id="samtykke-banner-tittel" class="consent-banner-title">
+          Vi bruker informasjonskapsler
+        </p>
+        <p class="consent-banner-text">
+          Vi bruker informasjonskapsler for at tjenesten skal fungere, og med ditt samtykke for å
+          måle effekten av egne søkeannonser. Les mer om
+          <a href="/personvern/#informasjonskapsler">informasjonskapsler</a> og
+          <a href="/personvern/">personvern</a>.
+        </p>
+        <div class="consent-banner-actions">
+          <button type="button" class="btn consent-banner-btn" data-ads-consent-reject>
+            Avvis
+          </button>
+          <button type="button" class="btn consent-banner-btn" data-ads-consent-accept>
+            Godta
+          </button>
         </div>
-
-        <footer class="hjelp-skuff-bunn">
-          <a class="btn btn-primary btn-small" href="/kontohjelp/">
-            Åpne full Kontohjelp og ordbok →
-          </a>
-          <span class="hjelp-snarvei">Snarvei: <kbd>?</kbd></span>
-        </footer>
-      </div>
-    </dialog>
-
-    <script
-      type="application/json"
-      data-page-help-articles
-      is:inline
-      set:html={JSON.stringify(pageHelpArticles).replace(/</g, '\\u003c')}
-    />
+      </aside>
+    )}
 
     <script>
+      import { installClientErrorReporting } from '../lib/clienterrors';
       import { initNav, initThemeToggle } from '../lib/chrome';
       import { bootstrapHeaderCompany, prefetchCompanies } from '../lib/company';
+      import { initFeedbackWidget } from '../lib/feedbackwidget';
       import { initHelpDrawer } from '../lib/helpdrawer';
+      import { initI18n } from '../lib/i18n';
       import { bootstrapChrome } from '../lib/session';
 
+      installClientErrorReporting();
+      initI18n();
       // First, and before anything is awaited: /companies needs the session
       // cookie, which the browser attaches by itself, so there is nothing to
       // wait for. Asking after /auth/me answered put two full round trips in
@@ -896,6 +1520,13 @@ const gettingStarted = [
       initThemeToggle();
       initNav();
       initHelpDrawer();
+      initFeedbackWidget();
+      // Lastes dynamisk slik at en annonseblokker eller nettverksfeil i
+      // samtykkemodulen aldri kan hindre toppmenyen, selskapsvelgeren, søket
+      // eller hjelpeskuffen i å kjøre.
+      void import('../lib/siteprefs')
+        .then(({ initAdsConsent }) => initAdsConsent())
+        .catch(() => undefined);
     </script>
   </body>
 </html>
@@ -913,27 +1544,50 @@ const gettingStarted = [
   :root {
     color-scheme: light;
 
-    --bg: #ffffff;
-    --bg-tint: #f5f8f7;
+    --bg: #f6f9f8;
+    --bg-tint: #edf3f1;
     --surface: #ffffff;
-    --surface-2: #f2f6f5;
-    --surface-3: #e8efec;
-    --fg: #0e1a17;
-    --fg-strong: #04100d;
-    --muted: #55665f;
-    --faint: #74857e;
+    --surface-2: #f1f6f4;
+    --surface-3: #e4eeea;
+    --fg: #10201c;
+    --fg-strong: #061310;
+    --muted: #52645d;
+    --faint: #70827b;
 
     /* Deep green reads as "ledger" without the traffic-light green of a
        spreadsheet; it is the same hue the dark theme brightens into mint. */
     --accent: #0b7a61;
-    --accent-hover: #096450;
+    --accent-hover: #08634e;
     --accent-fg: #ffffff;
-    --accent-soft: #e4f3ee;
-    --accent-line: #bfded4;
+    --accent-soft: #e3f3ed;
+    --accent-line: #b7dcd0;
 
     /* Warm counterweight, used for cautionary surfaces. */
     --gold: #9a6c06;
-    --gold-soft: #fbf1d9;
+    --gold-soft: #fbf2db;
+    --gold-line: #ebd194;
+    --gold-ink: #7a5404;
+
+    /* Eksklusiv kongeblå for «Ultra»-nivået og blå avrundede merker på KI Pro og
+       KI Ekspert — har høy kontrast i både lyst og mørkt tema. */
+    --ultra: #1d5fd6;
+    --ultra-hover: #174eb5;
+    --ultra-fg: #ffffff;
+    --ultra-soft: #e8f1ff;
+    --ultra-line: #b4cdfa;
+    --ultra-ink: #124096;
+
+    /* Tilleggsfarger til nivåkort, kategorier og visuelle oversikter (uten rødt,
+       som fortsatt er forbeholdt advarsler og sletting). */
+    --teal: #0b7a8c;
+    --teal-soft: #e2f4f7;
+    --teal-line: #addce4;
+    --teal-ink: #075966;
+
+    --violet: #6545c9;
+    --violet-soft: #f1ecfe;
+    --violet-line: #d4c6fa;
+    --violet-ink: #472c9e;
 
     /* The logo mark has its own two tokens rather than borrowing --accent.
        The ring sits at almost the text colour and only the coin carries
@@ -943,8 +1597,25 @@ const gettingStarted = [
     --logo-ring: #1c1f1e;
     --logo-coin: #0f8a68;
 
-    --border: #dfe7e4;
-    --border-strong: #c2cfcb;
+    /* Maskot- og lasteskjerm-tokens («Mynt» og «Kjerne», lib/mascot.ts).
+       De arver kull-og-mynte-paletten over så et fargebytte fortsatt skjer på
+       ett sted, men har egne nøkler for myntkant, papir og bakkeskygge. */
+    --mascot-coin: var(--logo-coin);
+    --mascot-rim: #1c1f1e;
+    --mascot-notch: #566660;
+    --mascot-mint: #5ee0b4;
+    --mascot-mint-soft: var(--accent-soft);
+    --mascot-ink: var(--logo-ring);
+    --mascot-limb: #1c1f1e;
+    --mascot-eye: #0d1a16;
+    --mascot-glint: #ffffff;
+    --mascot-paper: #ffffff;
+    --mascot-paper-line: #b8ccc5;
+    --mascot-shadow: #d7e8e1;
+    --mascot-gold: #e5a91a;
+
+    --border: #dfe8e4;
+    --border-strong: #c4d3cd;
     --danger: #a4201f;
     --danger-bg: #fdeceb;
     --danger-line: #f0c4c2;
@@ -970,12 +1641,12 @@ const gettingStarted = [
     --chart-6: #7454d6;
     --chart-compare: #9fafa9;
 
-    --shadow: 0 1px 2px rgb(16 32 28 / 6%), 0 10px 28px -14px rgb(16 32 28 / 20%);
-    --shadow-lifted: 0 2px 6px rgb(16 32 28 / 8%), 0 24px 48px -22px rgb(16 32 28 / 28%);
-    --glow: radial-gradient(60rem 30rem at 50% -12rem, rgb(11 122 97 / 8%), transparent 70%);
+    --shadow: 0 1px 2px rgb(10 26 22 / 4%), 0 8px 24px -16px rgb(10 26 22 / 14%);
+    --shadow-lifted: 0 4px 12px rgb(10 26 22 / 6%), 0 24px 48px -20px rgb(10 26 22 / 22%);
+    --glow: radial-gradient(64rem 30rem at 50% -14rem, rgb(11 122 97 / 6%), transparent 72%);
 
-    --radius: 14px;
-    --radius-small: 9px;
+    --radius: 16px;
+    --radius-small: 10px;
     --radius-pill: 999px;
 
     --font: 'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', sans-serif;
@@ -985,15 +1656,15 @@ const gettingStarted = [
   :root[data-theme='dark'] {
     color-scheme: dark;
 
-    --bg: #0a0f0e;
-    --bg-tint: #0d1413;
-    --surface: #121b19;
-    --surface-2: #182320;
-    --surface-3: #1f2c28;
+    --bg: #0a100f;
+    --bg-tint: #0e1614;
+    --surface: #121c19;
+    --surface-2: #182521;
+    --surface-3: #20302b;
     --fg: #e8efec;
     --fg-strong: #ffffff;
-    --muted: #91a29c;
-    --faint: #6b7c77;
+    --muted: #93a59f;
+    --faint: #6d7f79;
 
     --accent: #2ed3a5;
     --accent-hover: #58e0ba;
@@ -1003,12 +1674,48 @@ const gettingStarted = [
 
     --gold: #f0b429;
     --gold-soft: #2c2310;
+    --gold-line: #574318;
+    --gold-ink: #f7c95c;
+
+    --ultra: #5c9bff;
+    --ultra-hover: #7db0ff;
+    --ultra-fg: #061838;
+    --ultra-soft: #112442;
+    --ultra-line: #274c86;
+    --ultra-ink: #9bc4ff;
+
+    --teal: #3ec7dc;
+    --teal-soft: #0e2c33;
+    --teal-line: #1d5360;
+    --teal-ink: #8ce4f2;
+
+    --violet: #a18cf5;
+    --violet-soft: #211a3b;
+    --violet-line: #3f3173;
+    --violet-ink: #cabdff;
 
     --logo-ring: #eceeed;
     --logo-coin: #5ee0b4;
 
-    --border: #23302c;
-    --border-strong: #33443f;
+    /* I mørkt tema er myntflaten hakket dypere enn --logo-coin (#5ee0b4) så
+       mørke øyne beholder over 7:1 kontrast mot ansiktet, mens lemmer og
+       omriss snur lyst mot --bg. */
+    --mascot-coin: #24b58b;
+    --mascot-rim: #115442;
+    --mascot-notch: #5ee0b4;
+    --mascot-mint: #88f3cf;
+    --mascot-mint-soft: var(--accent-soft);
+    --mascot-ink: var(--logo-ring);
+    --mascot-limb: #dce7e3;
+    --mascot-eye: #071a14;
+    --mascot-glint: #ffffff;
+    --mascot-paper: #182622;
+    --mascot-paper-line: #4a6e63;
+    --mascot-shadow: #050908;
+    --mascot-gold: var(--gold);
+
+    --border: #21302b;
+    --border-strong: #32443e;
     --danger: #ff8f8a;
     --danger-bg: #2c1615;
     --danger-line: #55231f;
@@ -1027,8 +1734,8 @@ const gettingStarted = [
     --chart-compare: #586762;
 
     --shadow: 0 1px 2px rgb(0 0 0 / 40%), 0 12px 32px -16px rgb(0 0 0 / 70%);
-    --shadow-lifted: 0 2px 4px rgb(0 0 0 / 40%), 0 24px 48px -20px rgb(0 0 0 / 80%);
-    --glow: radial-gradient(60rem 30rem at 50% -12rem, rgb(46 211 165 / 12%), transparent 70%);
+    --shadow-lifted: 0 4px 12px rgb(0 0 0 / 45%), 0 24px 48px -20px rgb(0 0 0 / 82%);
+    --glow: radial-gradient(64rem 30rem at 50% -14rem, rgb(46 211 165 / 11%), transparent 72%);
   }
 
   * {
@@ -1080,18 +1787,61 @@ const gettingStarted = [
   }
 
   h1 {
-    font-size: clamp(2.1rem, 1.4rem + 2.8vw, 3.4rem);
+    font-size: clamp(2.1rem, 1.45rem + 2.4vw, 3.25rem);
     font-weight: 800;
+    letter-spacing: -0.03em;
   }
 
   h2 {
-    font-size: clamp(1.4rem, 1.1rem + 1.1vw, 1.95rem);
+    font-size: clamp(1.38rem, 1.12rem + 0.95vw, 1.85rem);
     font-weight: 700;
-    margin-top: 3rem;
+    margin-top: 2.85rem;
+  }
+
+  /* På arbeidssider med .page-head dempes h1 og seksjonsoverskrifter slik at
+     tall, tabeller og handlinger får hovedrollen i stedet for store plakattitler. */
+  .page-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 0.9rem 1.5rem;
+    margin-bottom: 1.35rem;
+  }
+
+  .page-head h1 {
+    font-size: clamp(1.6rem, 1.25rem + 1vw, 2.15rem);
+    font-weight: 760;
+    margin: 0;
+  }
+
+  .page-head .eyebrow {
+    margin-bottom: 0.35rem;
+  }
+
+  .head-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.55rem;
+  }
+
+  .page-head + .lead {
+    font-size: 0.96rem;
+    line-height: 1.58;
+    max-width: 50rem;
+    margin: -0.35rem 0 1.65rem;
+  }
+
+  html[data-auth='inn'] #overview > h2,
+  .page-head ~ h2 {
+    font-size: clamp(1.16rem, 1.05rem + 0.4vw, 1.36rem);
+    margin-top: 2.25rem;
+    margin-bottom: 0.85rem;
   }
 
   h3 {
-    font-size: 1.06rem;
+    font-size: 1.04rem;
     font-weight: 650;
   }
 
@@ -1150,8 +1900,8 @@ const gettingStarted = [
     top: 0;
     z-index: 30;
     border-bottom: 1px solid var(--border);
-    background: color-mix(in srgb, var(--bg) 88%, transparent);
-    backdrop-filter: blur(12px);
+    background: color-mix(in srgb, var(--surface) 88%, transparent);
+    backdrop-filter: blur(14px);
   }
 
   .site-header-inner,
@@ -1160,116 +1910,182 @@ const gettingStarted = [
     width: 100%;
     max-width: 52rem;
     margin: 0 auto;
-    padding-inline: 1.25rem;
+    padding-inline: 1.35rem;
   }
 
   .page-wide,
   body:has(.page-wide) .site-header-inner,
   body:has(.page-wide) .site-footer-inner,
   .site-footer-inner {
-    max-width: 72rem;
+    max-width: 74rem;
   }
 
   .site-header-inner {
-    max-width: 72rem;
+    position: relative;
+    max-width: 74rem;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 1rem;
-    padding-block: 0.8rem;
+    padding-block: 0.68rem;
+  }
+
+  html[data-auth='inn'] .site-header-inner {
+    gap: 0.7rem;
   }
 
   .brand {
     display: inline-flex;
     align-items: center;
-    gap: 0.55rem;
+    gap: 0.52rem;
     color: var(--fg-strong);
     text-decoration: none;
     flex-shrink: 0;
   }
 
   .brand-logo {
-    height: 1.85rem;
+    height: 1.8rem;
     width: auto;
     display: block;
   }
 
   .brand-name {
-    font-size: 1.22rem;
-    font-weight: 750;
-    letter-spacing: -0.02em;
+    font-size: 1.18rem;
+    font-weight: 760;
+    letter-spacing: -0.025em;
   }
 
   .site-nav {
     display: flex;
     align-items: center;
-    gap: 0.35rem 1.4rem;
-    font-size: 0.94rem;
+    gap: 0.35rem 1.15rem;
+    font-size: 0.92rem;
     flex: 1;
+    min-width: 0;
     justify-content: space-between;
+  }
+
+  html[data-auth='inn'] .site-nav {
+    gap: 0.35rem 0.65rem;
   }
 
   .nav-group {
     display: inline-flex;
     align-items: center;
-    gap: 0.35rem 1.1rem;
+    gap: 0.2rem 0.35rem;
+    min-width: 0;
   }
 
   .nav-primary {
-    margin-inline-start: 1.5rem;
+    margin-inline-start: 1.1rem;
+  }
+
+  html[data-auth='inn'] .nav-primary {
+    margin-inline-start: 0.45rem;
+    gap: 0.1rem;
+    flex-shrink: 0;
   }
 
   .nav-actions {
     margin-inline-start: auto;
-    gap: 0.5rem;
+    gap: 0.45rem;
+    flex-shrink: 0;
+  }
+
+  html[data-auth='inn'] .nav-actions {
+    gap: 0.32rem;
+    min-width: 0;
+    flex: 0 1 auto;
+  }
+
+  html[data-auth='inn'] .nav-auth-inn {
+    min-width: 0;
+    flex: 0 1 auto;
+  }
+
+  html[data-auth='inn'] .nav-actions > .icon-btn,
+  html[data-auth='inn'] .help-trigger-btn {
+    flex-shrink: 0;
+  }
+
+  html[data-auth='inn'] .nav-actions .btn-small {
+    height: 2.1rem;
+    padding: 0 0.74rem;
+    font-size: 0.85rem;
   }
 
   .nav-link {
+    display: inline-flex;
+    align-items: center;
     color: var(--muted);
     text-decoration: none;
-    font-weight: 550;
-    padding: 0.35rem 0;
-    transition: color 120ms ease;
+    font-weight: 560;
+    padding: 0.38rem 0.68rem;
+    border-radius: var(--radius-small);
+    transition:
+      color 120ms ease,
+      background-color 120ms ease;
     white-space: nowrap;
+  }
+
+  html[data-auth='inn'] .nav-link {
+    padding: 0.35rem 0.5rem;
+    font-size: 0.89rem;
   }
 
   .nav-link:hover {
     color: var(--fg-strong);
+    background: var(--surface-2);
   }
 
+  .nav-link[aria-current='page'],
+  .nav-trigger[data-active='true'] {
+    color: var(--accent);
+    background: var(--accent-soft);
+    font-weight: 620;
+  }
+
+  /* Rød teller ved «Mottatt» og «Godkjenning» når noe venter på brukeren. */
   .nav-count {
     display: inline-block;
-    min-width: 1.3rem;
+    min-width: 1.25rem;
     margin-left: 0.35rem;
     padding: 0 0.35rem;
     border-radius: var(--radius-pill);
-    background: var(--accent);
-    color: var(--accent-fg);
-    font-size: 0.75rem;
+    background: var(--danger);
+    color: var(--danger-fg);
+    font-size: 0.72rem;
     font-weight: 700;
-    line-height: 1.3rem;
+    line-height: 1.25rem;
+    font-variant-numeric: tabular-nums;
     text-align: center;
   }
 
-  /* Selskapet over, personen under: to linjer i én kolonne, slik at høyden
-     holder seg innenfor headeren og navnet ikke dytter knappene. Chevronen
-     står ved siden av begge linjene, ikke under den ene, så knappen leses som
-     én ting man kan åpne. */
+  /* Selskapet over, personen under: to linjer i én kolonne som en rolig pille
+     til høyre i toppfeltet. */
   .nav-identity {
     display: inline-flex;
     align-items: center;
     gap: 0.45rem;
-    padding: 0.15rem 0;
+    padding: 0.25rem 0.6rem;
+    border-radius: var(--radius-small);
     min-width: 0;
+    max-width: 100%;
     text-decoration: none;
+    transition: background-color 120ms ease;
+  }
+
+  .nav-identity:hover,
+  .nav-identity[aria-expanded='true'] {
+    background: var(--surface-2);
   }
 
   .nav-identity-tekst {
     display: flex;
     flex-direction: column;
     align-items: flex-end;
-    gap: 0.05rem;
-    line-height: 1.25;
+    gap: 0.04rem;
+    line-height: 1.2;
     min-width: 0;
   }
 
@@ -1278,26 +2094,44 @@ const gettingStarted = [
     align-items: center;
     gap: 0.4rem;
     min-width: 0;
+    max-width: 100%;
   }
 
   .nav-company-name {
     color: var(--fg-strong);
     font-weight: 650;
-    max-width: 13rem;
+    font-size: 0.86rem;
+    max-width: 11rem;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
-  .nav-identity:hover .nav-company-name,
-  .nav-identity[aria-expanded='true'] .nav-company-name {
-    text-decoration: underline;
-    text-underline-offset: 0.2rem;
+  /* Sandkasse-merke for syntetiske testselskaper i 999-serien slik at
+     testregnskap aldri forveksles med ekte drift. */
+  .nav-sandbox-badge {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    padding: 0.08rem 0.42rem;
+    border-radius: var(--radius-pill);
+    border: 1px solid color-mix(in srgb, var(--gold) 38%, transparent);
+    background: var(--gold-soft);
+    color: color-mix(in srgb, var(--gold) 84%, var(--fg-strong));
+    font-size: 0.65rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    line-height: 1.35;
+    text-transform: uppercase;
+    white-space: nowrap;
   }
 
-  /* En prikk holder fordi den bare betyr «se her». Rød fordi den skal fanges
-     opp i et sideblikk, liten fordi ingenting er i stykker: regnskapet føres
-     som før, og det som mangler er et bevis ingen har lagt fram ennå. */
+  :root[data-theme='dark'] .nav-sandbox-badge {
+    color: var(--gold);
+    border-color: color-mix(in srgb, var(--gold) 42%, transparent);
+  }
+
+  /* En prikk holder fordi den bare betyr «se her». */
   .nav-dot {
     flex: none;
     width: 0.45rem;
@@ -1308,9 +2142,9 @@ const gettingStarted = [
 
   .nav-user {
     color: var(--muted);
-    font-size: 0.8rem;
+    font-size: 0.75rem;
     font-weight: 500;
-    max-width: 13rem;
+    max-width: 11rem;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -1325,23 +2159,30 @@ const gettingStarted = [
   .nav-trigger {
     display: inline-flex;
     align-items: center;
-    gap: 0.3rem;
+    gap: 0.32rem;
     background: none;
     border: none;
     font: inherit;
-    font-weight: 550;
+    font-weight: 560;
     cursor: pointer;
     color: var(--muted);
   }
 
   .nav-trigger .chevron {
-    width: 0.65rem;
-    height: 0.45rem;
+    width: 0.62rem;
+    height: 0.42rem;
+    opacity: 0.8;
     transition: transform 160ms ease;
   }
 
   .nav-trigger[aria-expanded='true'] {
     color: var(--fg-strong);
+    background: var(--surface-2);
+  }
+
+  .nav-trigger[data-active='true'][aria-expanded='true'] {
+    color: var(--accent);
+    background: var(--accent-soft);
   }
 
   .nav-trigger[aria-expanded='true'] .chevron {
@@ -1350,13 +2191,13 @@ const gettingStarted = [
 
   .nav-menu {
     position: absolute;
-    top: calc(100% + 0.7rem);
-    left: -0.75rem;
-    width: min(30rem, calc(100vw - 2.5rem));
+    top: calc(100% + 0.55rem);
+    left: 0;
+    width: min(37rem, calc(100vw - 2.5rem));
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 0.15rem;
-    padding: 0.5rem;
+    gap: 0.25rem 0.45rem;
+    padding: 0.85rem;
     background: var(--surface);
     border: 1px solid var(--border);
     border-radius: var(--radius);
@@ -1365,61 +2206,370 @@ const gettingStarted = [
 
   .nav-menu-item {
     display: block;
-    padding: 0.6rem 0.7rem;
+    padding: 0.58rem 0.72rem;
     border-radius: var(--radius-small);
     text-decoration: none;
     color: var(--fg);
     transition: background-color 120ms ease;
   }
 
+  .nav-menu-card {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.7rem;
+  }
+
+  .nav-menu-icon {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2rem;
+    height: 2rem;
+    margin-top: 0.08rem;
+    border-radius: 8px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    transition:
+      background-color 120ms ease,
+      color 120ms ease;
+  }
+
+  .nav-menu-icon svg {
+    width: 1.05rem;
+    height: 1.05rem;
+  }
+
+  .nav-menu-copy {
+    min-width: 0;
+    display: block;
+  }
+
   .nav-menu-item:hover {
     background: var(--surface-2);
   }
 
+  .nav-menu-item:hover .nav-menu-icon {
+    background: var(--accent);
+    color: var(--accent-fg);
+  }
+
   .nav-menu-title {
     display: block;
-    font-weight: 600;
-    font-size: 0.92rem;
+    font-weight: 620;
+    font-size: 0.9rem;
     color: var(--fg-strong);
+    line-height: 1.3;
   }
 
   .nav-menu-blurb {
     display: block;
-    font-size: 0.82rem;
+    font-size: 0.79rem;
     color: var(--muted);
-    line-height: 1.45;
+    line-height: 1.35;
     margin-top: 0.1rem;
   }
 
-  /* --- Selskapsmenyen ---------------------------------------------------------
+  .nav-menu-footer {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0.5rem 1.25rem;
+    margin-top: 0.45rem;
+    padding: 0.7rem 0.72rem 0.15rem;
+    border-top: 1px solid var(--border);
+    font-size: 0.84rem;
+    font-weight: 600;
+  }
 
-     Den generelle .nav-menu er to spalter og henger fra venstre kant, fordi
-     Funksjoner har korte oppføringer med undertekst. Selskapslisten er én
-     smal spalte i høyre ytterkant: navnene er lange, de leses nedover, og en
-     meny som hang fra venstre her ville stukket ut av vinduet. */
+  .nav-menu-footer a {
+    text-decoration: none;
+  }
 
-  .nav-menu-selskap {
-    left: auto;
-    right: -0.5rem;
-    width: min(20rem, calc(100vw - 2.5rem));
+  .nav-menu-footer a:hover {
+    text-decoration: underline;
+  }
+
+  /* Kom i gang-menyen: to hovedkort øverst og rene snarveier til flytteguidene under. */
+  .nav-menu-start {
     grid-template-columns: 1fr;
-    max-height: min(28rem, calc(100vh - 6rem));
+    width: min(32rem, calc(100vw - 2.5rem));
+    gap: 0.75rem;
+    padding: 0.9rem;
+  }
+
+  .nav-start-featured {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.35rem;
+  }
+
+  .nav-start-guides {
+    padding-top: 0.7rem;
+    border-top: 1px solid var(--border);
+  }
+
+  .nav-start-guides-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.25rem 0.4rem;
+    margin-top: 0.35rem;
+  }
+
+  .nav-guide-pill {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.45rem 0.68rem;
+    border-radius: var(--radius-small);
+    text-decoration: none;
+    font-size: 0.86rem;
+    font-weight: 560;
+    color: var(--fg);
+    transition:
+      background-color 120ms ease,
+      color 120ms ease;
+  }
+
+  .nav-guide-pill:hover {
+    background: var(--surface-2);
+    color: var(--accent);
+  }
+
+  .nav-guide-arrow {
+    color: var(--faint);
+    font-size: 0.82rem;
+    transition: transform 120ms ease, color 120ms ease;
+  }
+
+  .nav-guide-pill:hover .nav-guide-arrow {
+    color: var(--accent);
+    transform: translateX(2px);
+  }
+
+  /* --- Mer-menyen (innloggede moduler med hurtigsøk) -------------------------
+     Forankres sentrert i .site-header-inner på bred skjerm slik at menyen aldri
+     klippes mot høyre kant selv når «Mer» står sist etter «Godkjenning». */
+
+  .nav-mer {
+    position: static;
+  }
+
+  .nav-menu-mer {
+    left: 50%;
+    transform: translateX(-50%);
+    top: calc(100% + 0.15rem);
+    width: min(56rem, calc(100vw - 2.5rem));
+    grid-template-columns: 1fr;
+    gap: 0.6rem;
+    padding: 0.75rem 0.9rem 0.85rem;
+    max-height: calc(100vh - 4.75rem);
     overflow-y: auto;
     overscroll-behavior: contain;
   }
 
+  .nav-mer-sok {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    padding: 0.45rem 0.75rem;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-small);
+    background: var(--bg);
+    transition:
+      border-color 120ms ease,
+      box-shadow 120ms ease;
+  }
+
+  .nav-mer-sok:focus-within {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-soft);
+    background: var(--surface);
+  }
+
+  .nav-mer-sok-ikon {
+    width: 1rem;
+    height: 1rem;
+    color: var(--faint);
+    flex: none;
+  }
+
+  .nav-mer-input {
+    border: none !important;
+    background: transparent !important;
+    padding: 0.1rem 0 !important;
+    box-shadow: none !important;
+    outline: none !important;
+    font-size: 0.9rem;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .nav-kbd {
+    flex: none;
+    padding: 0.12rem 0.42rem;
+    border: 1px solid var(--border-strong);
+    border-radius: 6px;
+    background: var(--surface);
+    color: var(--muted);
+    font-family: var(--font-numeric);
+    font-size: 0.74rem;
+    font-weight: 600;
+  }
+
+  .nav-mer-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.6rem;
+  }
+
+  .nav-menu-mer .nav-menu-gruppe {
+    padding: 0.55rem 0.55rem 0.5rem;
+    border-radius: var(--radius-small);
+    border: 1px solid var(--border);
+    background: var(--bg);
+  }
+
+  .nav-mer-gruppe-knapp {
+    display: none;
+  }
+
+  .nav-mer-desktop-label {
+    display: flex;
+    align-items: center;
+    gap: 0.42rem;
+    margin: 0 0.35rem 0.3rem;
+    padding-bottom: 0.32rem;
+    border-bottom: 1px solid var(--border);
+    color: var(--muted);
+  }
+
+  .nav-mer-group-icon {
+    width: 0.92rem;
+    height: 0.92rem;
+    color: var(--accent);
+    flex: none;
+  }
+
+  .nav-mer-desktop-count {
+    margin-left: auto;
+    font-size: 0.68rem;
+    font-weight: 650;
+    font-variant-numeric: tabular-nums;
+    color: var(--faint);
+  }
+
+  .nav-menu-mer .nav-menu-handling {
+    padding: 0.22rem 0.4rem;
+    font-size: 0.83rem;
+    line-height: 1.28;
+  }
+
+  .nav-menu-handling-icon {
+    width: 0.98rem;
+    height: 0.98rem;
+    color: var(--muted);
+    flex: none;
+  }
+
+  .nav-menu-handling:hover .nav-menu-handling-icon,
+  .nav-menu-handling[aria-current='page'] .nav-menu-handling-icon {
+    color: var(--accent);
+  }
+
+  /* --- Selskapsmenyen ---------------------------------------------------------
+     Slank og rolig: bare selskapsvelgeren øverst og seks faste konto- og
+     oppsettslenker under. */
+
+  .nav-menu-selskap {
+    left: auto;
+    right: -0.25rem;
+    width: min(23.5rem, calc(100vw - 2.5rem));
+    grid-template-columns: 1fr;
+    gap: 0;
+    padding: 0.85rem 0.9rem;
+    max-height: calc(100vh - 5rem);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .nav-selskap-topp {
+    display: grid;
+    gap: 0.35rem;
+  }
+
+  .nav-selskap-topp-rad {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    padding: 0 0.35rem;
+  }
+
+  .nav-selskap-snarveier {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+  }
+
+  .nav-menu-snarvei {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.25rem 0.55rem;
+    border-radius: var(--radius-small);
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--accent);
+    text-decoration: none;
+    transition: background-color 120ms ease;
+  }
+
+  .nav-menu-snarvei:hover {
+    background: var(--accent-soft);
+  }
+
   .nav-menu-etikett {
-    margin: 0.15rem 0.7rem 0.35rem;
-    font-size: 0.72rem;
+    margin: 0.15rem 0.55rem 0.3rem;
+    font-size: 0.7rem;
     text-transform: uppercase;
-    letter-spacing: 0.07em;
+    letter-spacing: 0.08em;
     color: var(--faint);
     font-weight: 700;
   }
 
+  .nav-selskap-topp-rad .nav-menu-etikett {
+    margin: 0;
+  }
+
   .nav-selskap-liste {
     display: grid;
+    gap: 0.15rem;
+    max-height: 11rem;
+    overflow-y: auto;
+  }
+
+  .nav-menu-grupper {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.8rem 1.25rem;
+    margin-top: 0.65rem;
+    padding-top: 0.7rem;
+    border-top: 1px solid var(--border);
+  }
+
+  .nav-menu-gruppe {
+    display: grid;
+    align-content: start;
     gap: 0.1rem;
+  }
+
+  .nav-menu-gruppe-liste {
+    display: grid;
+    gap: 0.05rem;
   }
 
   /* Hele raden er knappen, og den fyller menyens bredde: et treffområde man
@@ -1516,16 +2666,41 @@ const gettingStarted = [
     display: flex;
     align-items: center;
     gap: 0.5rem;
-    padding: 0.5rem 0.7rem;
+    padding: 0.4rem 0.6rem;
     border-radius: var(--radius-small);
-    font-size: 0.9rem;
-    font-weight: 550;
+    font-size: 0.87rem;
+    font-weight: 520;
     color: var(--fg);
     text-decoration: none;
-    transition: background-color 120ms ease;
+    transition:
+      background-color 120ms ease,
+      color 120ms ease;
   }
 
   .nav-menu-handling:hover {
+    background: var(--surface-2);
+    color: var(--fg-strong);
+  }
+
+  .nav-menu-handling[aria-current='page'] {
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-weight: 620;
+  }
+
+  .nav-menu-handling-loggut {
+    width: 100%;
+    border: none;
+    background: none;
+    font: inherit;
+    font-size: 0.87rem;
+    font-weight: 560;
+    text-align: start;
+    color: var(--muted);
+    cursor: pointer;
+  }
+
+  .nav-menu-handling-loggut:hover {
     background: var(--surface-2);
     color: var(--fg-strong);
   }
@@ -1581,6 +2756,28 @@ const gettingStarted = [
     height: 1.05rem;
   }
 
+  .lang-btn {
+    width: auto;
+    min-width: 2.25rem;
+    padding-inline: 0.45rem;
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    line-height: 1;
+  }
+
+  .site-header-minimal-actions {
+    margin-inline-start: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+  }
+
+  /* Prevent a brief flash of Norwegian text before the English bundle applies. */
+  :root[data-lang='en']:not([data-i18n-ready='true']) body {
+    opacity: 0;
+  }
+
   /* Show the icon for the theme you would switch *to*. */
   .icon-sun {
     display: none;
@@ -1598,24 +2795,85 @@ const gettingStarted = [
     display: none;
   }
 
-  /* Med «Godkjenning» har toppen seks faner, og like over grensen der menyen
-     felles sammen (62rem) skjøv de «Logg ut» ut av skjermen: et langt
-     selskapsnavn og telleren ga opptil 100 px for mye. Bare da, og bare i det
-     smale beltet, står fanene tettere og navnet kortes inn tidligere. Navnet
-     står i sin helhet i firmamenyen. */
-  @media (62rem <= width < 72rem) {
-    .site-header-inner:has([data-approvals]:not([hidden])) .nav-primary {
-      margin-inline-start: 0.75rem;
-      gap: 0.35rem 0.8rem;
+  /* Skiller verktøyknappene (søk, tema, hjelp) visuelt fra selskap og konto
+     på bred skjerm. */
+  @media (width >= 62rem) {
+    .nav-selskap {
+      margin-inline-start: 0.25rem;
+      padding-inline-start: 0.45rem;
+      border-left: 1px solid var(--border);
+      min-width: 0;
+      flex: 0 1 auto;
+    }
+  }
+
+  /* I overgangsbeltet mellom mobilmeny og full bredde holder vi god luft rundt
+     knappene ved å komprimere «? Hjelp» til ikon og stramme mellomrommene varsomt. */
+  @media (62rem <= width < 78rem) {
+    html[data-auth='inn'] .site-header-inner {
+      padding-inline: 0.9rem;
+      gap: 0.45rem;
     }
 
-    .site-header-inner:has([data-approvals]:not([hidden])) .site-nav {
-      gap: 0.35rem 1rem;
+    html[data-auth='inn'] .brand-name {
+      font-size: 1.05rem;
     }
 
-    .site-header-inner:has([data-approvals]:not([hidden])) .nav-company-name,
-    .site-header-inner:has([data-approvals]:not([hidden])) .nav-user {
-      max-width: 7.5rem;
+    html[data-auth='inn'] .nav-primary {
+      margin-inline-start: 0.2rem;
+      gap: 0.05rem;
+    }
+
+    html[data-auth='inn'] .nav-link {
+      padding: 0.32rem 0.4rem;
+      font-size: 0.84rem;
+    }
+
+    html[data-auth='inn'] .site-nav {
+      gap: 0.25rem 0.45rem;
+    }
+
+    html[data-auth='inn'] .nav-actions {
+      gap: 0.25rem;
+    }
+
+    html[data-auth='inn'] .nav-actions .btn-small {
+      padding: 0 0.6rem;
+    }
+
+    .nav-selskap {
+      margin-inline-start: 0.15rem;
+      padding-inline-start: 0.35rem;
+    }
+
+    .nav-identity {
+      padding: 0.22rem 0.42rem;
+      gap: 0.3rem;
+    }
+
+    .nav-company-name,
+    .nav-user {
+      max-width: 8rem;
+    }
+
+    .help-trigger-text {
+      display: none;
+    }
+
+    .help-trigger-btn {
+      width: 2.1rem;
+      padding: 0;
+      justify-content: center;
+    }
+  }
+
+  @media (62rem <= width < 70rem) {
+    .nav-menu-mer {
+      width: min(44rem, calc(100vw - 2rem));
+    }
+
+    .nav-mer-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
     }
   }
 
@@ -1629,7 +2887,7 @@ const gettingStarted = [
     justify-content: center;
     border: 1px solid var(--border);
     border-radius: var(--radius-small);
-    background: transparent;
+    background: var(--surface);
     cursor: pointer;
     color: var(--fg);
   }
@@ -1672,9 +2930,11 @@ const gettingStarted = [
       right: 0;
       flex-direction: column;
       align-items: stretch;
-      gap: 0.25rem;
-      padding: 1rem 1.25rem 1.4rem;
-      background: var(--bg);
+      gap: 0.35rem;
+      padding: 1rem 1.25rem 1.35rem;
+      max-height: calc(100dvh - 4rem);
+      overflow-y: auto;
+      background: var(--surface);
       border-bottom: 1px solid var(--border);
       box-shadow: var(--shadow-lifted);
     }
@@ -1702,45 +2962,155 @@ const gettingStarted = [
     .nav-actions {
       flex-direction: row;
       flex-wrap: wrap;
+      align-items: center;
       gap: 0.5rem;
-      margin-top: 0.9rem;
+      margin-top: 0.75rem;
       padding-top: 0.9rem;
       border-top: 1px solid var(--border);
     }
 
-    .nav-actions .nav-group {
-      flex-direction: row;
-      flex-wrap: wrap;
-      gap: 0.5rem;
+    /* Flater ut de to hjelpegruppene på mobil så selskapet alltid kan løftes
+       øverst mens verktøyknappene (søk, tema, hjelp) står pent på én samlet
+       linje uten løs måneknapp over. */
+    .nav-actions .nav-auth-inn,
+    .nav-actions .nav-auth-ut {
+      display: contents;
     }
 
     .nav-link,
     .nav-trigger {
-      padding: 0.55rem 0;
-      font-size: 1rem;
+      padding: 0.6rem 0.75rem;
+      font-size: 0.98rem;
+      justify-content: space-between;
     }
 
     .nav-dropdown {
       position: static;
     }
 
-    .nav-menu {
+    .nav-menu,
+    .nav-menu-start,
+    .nav-menu-mer {
       position: static;
+      left: auto;
+      transform: none;
       width: auto;
       grid-template-columns: 1fr;
       box-shadow: none;
       background: var(--surface-2);
-      margin-bottom: 0.4rem;
+      margin: 0.25rem 0 0.5rem;
+      max-height: none;
     }
 
-    /* I mobilpanelet står selskapet på en linje for seg øverst, med
-       tannhjulet og «Logg ut» under: selskapsnavn er det lengste i menyen, og
-       klemt inntil to knapper ville det blitt kuttet til ordet «Nordmann».
-       `order` og ikke ny rekkefølge i malen, fordi det bare er her det
-       gjelder. */
+    .nav-kbd {
+      display: none;
+    }
+
+    .nav-start-featured,
+    .nav-start-guides-grid,
+    .nav-mer-grid {
+      grid-template-columns: 1fr;
+      gap: 0.45rem;
+    }
+
+    /* På mobil foldes Mer-gruppene som trekkspill så brukeren slipper 50+
+       lenker i én lang vegg; gruppen for aktiv side åpnes automatisk, og alle
+       treff åpnes når man søker i filteret. */
+    .nav-mer-desktop-label {
+      display: none;
+    }
+
+    .nav-menu-mer .nav-menu-gruppe {
+      padding: 0;
+      border: 0;
+      background: transparent;
+    }
+
+    .nav-mer-gruppe-knapp {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      width: 100%;
+      padding: 0.55rem 0.72rem;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-small);
+      background: var(--surface);
+      color: var(--fg-strong);
+      font: inherit;
+      font-size: 0.88rem;
+      font-weight: 640;
+      text-align: left;
+      cursor: pointer;
+      transition:
+        background-color 120ms ease,
+        border-color 120ms ease,
+        color 120ms ease;
+    }
+
+    .nav-mer-gruppe-knapp:hover {
+      border-color: var(--border-strong);
+    }
+
+    .nav-mer-gruppe-knapp[aria-expanded='true'] {
+      border-color: var(--accent-line);
+      background: color-mix(in srgb, var(--accent-soft) 55%, var(--surface));
+      color: var(--accent);
+    }
+
+    .nav-mer-gruppe-meta {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+      flex: none;
+      color: var(--muted);
+    }
+
+    .nav-mer-gruppe-antall {
+      font-size: 0.74rem;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      padding: 0.06rem 0.44rem;
+      border-radius: var(--radius-pill);
+      background: var(--surface-2);
+      color: var(--muted);
+    }
+
+    .nav-mer-gruppe-knapp[aria-expanded='true'] .nav-mer-gruppe-antall {
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+
+    .nav-mer-gruppe-pil {
+      width: 0.62rem;
+      height: 0.42rem;
+      transition: transform 160ms ease;
+    }
+
+    .nav-mer-gruppe-knapp[aria-expanded='true'] .nav-mer-gruppe-pil {
+      transform: rotate(180deg);
+    }
+
+    .nav-menu-gruppe[data-mer-open='false'] > .nav-menu-gruppe-liste {
+      display: none;
+    }
+
+    .nav-menu-gruppe[data-mer-open='true'] > .nav-menu-gruppe-liste {
+      display: grid;
+      padding: 0.25rem 0 0.15rem;
+    }
+
+    .nav-menu-mer .nav-menu-handling {
+      padding: 0.46rem 0.65rem;
+      font-size: 0.9rem;
+    }
+
+    /* I mobilpanelet står selskapet som et tydelig kort øverst i verktøyfeltet,
+       og knappene under står på linje uten å klemme firmanavnet. */
     .nav-selskap {
       order: -1;
       flex: 1 0 100%;
+      margin-bottom: 0.35rem;
     }
 
     .nav-identity,
@@ -1751,6 +3121,14 @@ const gettingStarted = [
     .nav-identity {
       justify-content: space-between;
       width: 100%;
+      padding: 0.55rem 0.75rem;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+    }
+
+    .nav-company-name,
+    .nav-user {
+      max-width: none;
     }
 
     .nav-menu-selskap {
@@ -1767,7 +3145,7 @@ const gettingStarted = [
     align-items: center;
     justify-content: space-between;
     gap: 0.75rem;
-    max-width: 72rem;
+    width: min(71.3rem, calc(100% - 2.7rem));
     margin: 1rem auto 0;
     padding: 0.7rem 1rem;
     border: 1px solid var(--gold);
@@ -1784,7 +3162,11 @@ const gettingStarted = [
 
   main.page {
     flex: 1;
-    padding-block: 3rem 5rem;
+    padding-block: 2.85rem 5rem;
+  }
+
+  html[data-auth='inn'] main.page {
+    padding-block: 2.15rem 4rem;
   }
 
   main.page-bleed {
@@ -1795,32 +3177,71 @@ const gettingStarted = [
   .site-footer {
     border-top: 1px solid var(--border);
     background: var(--bg-tint);
-    font-size: 0.9rem;
+    font-size: 0.89rem;
     color: var(--muted);
   }
 
   .site-footer-inner {
-    padding-block: 2.5rem 2rem;
+    padding-block: 2.75rem 2.15rem;
+  }
+
+  /* Innloggede arbeidssider trenger ikke full markedsføringsbunn under tabellene;
+     bunnteksten slankes til en rolig linje, mens besøkende og søkemotorer ser
+     alle fire kolonnene. */
+  html[data-auth='inn'] .site-footer-inner,
+  .site-footer-minimal .site-footer-inner {
+    padding-block: 1.2rem;
+  }
+
+  html[data-auth='inn'] .footer-grid {
+    display: none;
+  }
+
+  html[data-auth='inn'] .footer-base,
+  .site-footer-minimal .footer-base {
+    margin-top: 0;
+    padding-top: 0;
+    border-top: none;
+  }
+
+  .footer-base-links {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem;
+  }
+
+  .footer-auth-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+  }
+
+  .footer-sep {
+    color: var(--border-strong);
   }
 
   .footer-grid {
     display: grid;
-    gap: 2rem;
-    grid-template-columns: minmax(12rem, 1.5fr) repeat(auto-fit, minmax(8rem, 1fr));
+    gap: 2rem 2.25rem;
+    grid-template-columns: minmax(13rem, 1.45fr) repeat(4, minmax(8.5rem, 1fr));
   }
 
-  /* På en telefon er 12rem + 2rem + 8rem bredere enn de 328 px som er igjen
-     innenfor margene på en 360 px skjerm, så hele siden kunne skyves sidelengs
-     og «Ansvarsfraskrivelse» ble kuttet. To like kolonner og merket på en egen
-     rad får plass. */
-  @media (max-width: 30rem) {
+  @media (max-width: 56rem) {
     .footer-grid {
       grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 1.75rem 1rem;
+      gap: 1.75rem 1.5rem;
     }
 
     .footer-brand {
       grid-column: 1 / -1;
+    }
+  }
+
+  @media (max-width: 30rem) {
+    .footer-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 1.6rem 1rem;
     }
 
     .footer-col a {
@@ -1854,14 +3275,33 @@ const gettingStarted = [
     font-weight: 700;
   }
 
-  .footer-col a {
+  .footer-col a,
+  .footer-col-btn {
     color: var(--muted);
     text-decoration: none;
     font-size: 0.9rem;
   }
 
-  .footer-col a:hover {
+  .footer-col-btn {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    font-family: inherit;
+    line-height: inherit;
+    text-align: left;
+    cursor: pointer;
+    align-self: flex-start;
+  }
+
+  .footer-col a:hover,
+  .footer-col-btn:hover {
     color: var(--fg-strong);
+  }
+
+  .footer-col-btn:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+    border-radius: 3px;
   }
 
   .footer-base {
@@ -1929,14 +3369,26 @@ const gettingStarted = [
   .btn-primary {
     background: var(--accent);
     color: var(--accent-fg);
+    box-shadow: 0 1px 2px rgb(10 26 22 / 14%);
   }
 
   .btn-primary:hover:not(:disabled) {
     background: var(--accent-hover);
   }
 
+  .btn-soft {
+    background: var(--accent-soft);
+    border-color: var(--accent-line);
+    color: var(--accent);
+  }
+
+  .btn-soft:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--accent-soft) 72%, var(--accent) 12%);
+    border-color: var(--accent);
+  }
+
   .btn-ghost {
-    background: transparent;
+    background: var(--surface);
     border-color: var(--border-strong);
     color: var(--fg);
   }
@@ -1968,8 +3420,45 @@ const gettingStarted = [
     cursor: pointer;
   }
 
+  /* Dempet rød teksthandling for sletting/fjerning i tabeller og kort, uten
+     tung fyllflate. */
+  .btn-danger-link,
+  .link-danger {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    background: none;
+    border: none;
+    padding: 0.2rem 0.35rem;
+    margin: -0.2rem -0.35rem;
+    border-radius: var(--radius-small);
+    font: inherit;
+    font-weight: 560;
+    color: var(--danger);
+    text-decoration: none;
+    cursor: pointer;
+    transition:
+      background-color 120ms ease,
+      color 120ms ease;
+  }
+
+  .btn-danger-link:hover:not(:disabled),
+  .link-danger:hover {
+    background: var(--danger-bg);
+    text-decoration: underline;
+  }
+
+  .btn-danger-link:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
   .btn-block {
     width: 100%;
+  }
+
+  .prose-measure {
+    max-width: 65ch;
   }
 
   /* --- Cards and surfaces -------------------------------------------------- */
@@ -1978,29 +3467,203 @@ const gettingStarted = [
     background: var(--surface);
     border: 1px solid var(--border);
     border-radius: var(--radius);
-    padding: 1.35rem 1.45rem;
+    padding: 1.6rem 1.8rem;
     box-shadow: var(--shadow);
   }
 
+  @media (max-width: 36rem) {
+    .card {
+      padding: 1.25rem 1.25rem;
+    }
+  }
+
   .card + .card {
-    margin-top: 1rem;
+    margin-top: 1.35rem;
+  }
+
+  /* Kort i CSS-rutenett styres av `gap`, ikke vertikal søskenmargin, slik at
+     kort 2, 3 og 4 ikke synker ned i trappetrinn i forhold til kort 1. */
+  :where(
+    [class*='grid'],
+    .kpi-grid,
+    .kpis,
+    .summary-grid,
+    .two-col,
+    .cols-2,
+    .cols-3,
+    .columns,
+    .cards-grid,
+    .stats-grid,
+    .stat-grid,
+    .stats,
+    .stats-detail,
+    .split,
+    [class*='split-'],
+    .tiers,
+    .compare-row,
+    .info-pair,
+    .klienter-fliser
+  ) > .card + .card {
+    margin-top: 0;
+  }
+
+  /* Overskrift først inne i et kort skal ikke arve seksjonsluft over seg. */
+  .card > h2:first-child,
+  .card > h3:first-child {
+    margin-top: 0;
+  }
+
+  /* Foldbare veiledninger og FAQ-spørsmål: lar lange forklaringer puste uten
+     å gjøre siden til en tekstvegg, samtidig som all tekst ligger i HTML-en. */
+  details.page-guide {
+    margin: -0.75rem 0 1.6rem;
+    max-width: 52rem;
+    font-size: 0.92rem;
+    color: var(--muted);
+  }
+
+  details.page-guide > summary {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    color: var(--accent);
+    font-weight: 600;
+    cursor: pointer;
+    list-style: none;
+  }
+
+  details.page-guide > summary::-webkit-details-marker {
+    display: none;
+  }
+
+  details.page-guide > summary::after {
+    content: '▾';
+    font-size: 0.8em;
+    transition: transform 150ms ease;
+  }
+
+  details.page-guide[open] > summary::after {
+    transform: rotate(180deg);
+  }
+
+  details.page-guide > .page-guide-body {
+    margin-top: 0.6rem;
+    padding: 0.9rem 1.1rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+    line-height: 1.58;
+  }
+
+  details.page-guide > .page-guide-body p {
+    margin: 0;
+  }
+
+  details.page-guide > .page-guide-body p + p {
+    margin-top: 0.55rem;
+  }
+
+  .faq-accordion {
+    display: grid;
+    gap: 0.7rem;
+    margin-top: 1.25rem;
+  }
+
+  .faq-accordion details {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 0;
+    box-shadow: var(--shadow);
+    transition: border-color 140ms ease;
+  }
+
+  .faq-accordion details:hover,
+  .faq-accordion details[open] {
+    border-color: var(--border-strong);
+  }
+
+  .faq-accordion summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 1.1rem 1.35rem;
+    font-weight: 650;
+    font-size: 1rem;
+    color: var(--fg-strong);
+    cursor: pointer;
+    list-style: none;
+  }
+
+  .faq-accordion summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .faq-accordion summary::after {
+    content: '+';
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.6rem;
+    height: 1.6rem;
+    border-radius: var(--radius-pill);
+    background: var(--surface-2);
+    color: var(--muted);
+    font-size: 1.05rem;
+    font-weight: 500;
+    line-height: 1;
+    transition:
+      background-color 140ms ease,
+      color 140ms ease,
+      transform 160ms ease;
+  }
+
+  .faq-accordion details[open] summary::after {
+    content: '−';
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+
+  .faq-accordion .faq-answer {
+    padding: 0 1.35rem 1.2rem;
+    color: var(--muted);
+    font-size: 0.94rem;
+    line-height: 1.62;
+  }
+
+  .faq-accordion .faq-answer p {
+    margin: 0;
+    max-width: 64ch;
+  }
+
+  .faq-accordion .faq-answer .faq-link {
+    margin-top: 0.65rem;
+    font-size: 0.89rem;
+    font-weight: 600;
   }
 
   .card-title {
-    margin: 0 0 0.4rem;
-    font-size: 1.05rem;
+    margin: 0 0 0.45rem;
+    font-size: 1.06rem;
   }
 
   .card-hint {
     color: var(--muted);
-    font-size: 0.93rem;
+    font-size: 0.94rem;
+    line-height: 1.55;
     margin: 0;
   }
 
   .grid {
     display: grid;
-    gap: 1rem;
+    gap: 1.2rem;
     grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+  }
+
+  .grid > .card {
+    margin-top: 0;
   }
 
   /* Tallkortene: et lite navn, et stort tall og en linje under. Her og ikke i
@@ -2065,6 +3728,59 @@ const gettingStarted = [
     text-transform: uppercase;
   }
 
+  /* Piller som står som <p class="pill"> øverst i en hero eller et kort skal
+     ikke arve nettleserens standard 1em toppmargin og dytte overskriften ned. */
+  p.pill {
+    margin: 0 0 0.85rem;
+  }
+
+  /* Eksklusivt blått avrundet merke for planer som inkluderer toppnivået «Ultra»
+     (KI Pro og KI Ekspert). Brukes likt på /planer/, /priser/ og /ki/about/. */
+  .ultra-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.36rem;
+    padding: 0.26rem 0.72rem;
+    border-radius: var(--radius-pill);
+    background: var(--ultra);
+    color: var(--ultra-fg);
+    font-size: 0.76rem;
+    font-weight: 720;
+    letter-spacing: 0.015em;
+    line-height: 1.2;
+    white-space: nowrap;
+  }
+
+  .ultra-badge-icon {
+    width: 0.85rem;
+    height: 0.85rem;
+    flex: none;
+  }
+
+  .pill-blue {
+    border-color: var(--ultra-line);
+    background: var(--ultra-soft);
+    color: var(--ultra-ink);
+  }
+
+  .pill-violet {
+    border-color: var(--violet-line);
+    background: var(--violet-soft);
+    color: var(--violet-ink);
+  }
+
+  .pill-teal {
+    border-color: var(--teal-line);
+    background: var(--teal-soft);
+    color: var(--teal-ink);
+  }
+
+  .pill-gold {
+    border-color: var(--gold-line);
+    background: var(--gold-soft);
+    color: var(--gold-ink);
+  }
+
   /* A quiet aside. The loud version is gone on purpose: the full terms live
      on /ansvar, and shouting on every page just teaches people not to read. */
   .note {
@@ -2126,8 +3842,13 @@ const gettingStarted = [
 
   input[type='text'],
   input[type='email'],
+  input[type='url'],
+  input[type='tel'],
   input[type='password'],
   input[type='date'],
+  input[type='datetime-local'],
+  input[type='month'],
+  input[type='time'],
   input[type='number'],
   input[type='file'],
   input[type='search'],
@@ -2136,13 +3857,31 @@ const gettingStarted = [
     width: 100%;
     font: inherit;
     color: var(--fg);
-    background: var(--surface-2);
+    background: var(--surface);
     border: 1px solid var(--border-strong);
     border-radius: var(--radius-small);
-    padding: 0.6rem 0.75rem;
+    padding: 0.62rem 0.82rem;
     transition:
-      border-color 120ms ease,
-      background-color 120ms ease;
+      border-color 130ms ease,
+      background-color 130ms ease,
+      box-shadow 130ms ease;
+  }
+
+  :root[data-theme='dark'] input[type='text'],
+  :root[data-theme='dark'] input[type='email'],
+  :root[data-theme='dark'] input[type='url'],
+  :root[data-theme='dark'] input[type='tel'],
+  :root[data-theme='dark'] input[type='password'],
+  :root[data-theme='dark'] input[type='date'],
+  :root[data-theme='dark'] input[type='datetime-local'],
+  :root[data-theme='dark'] input[type='month'],
+  :root[data-theme='dark'] input[type='time'],
+  :root[data-theme='dark'] input[type='number'],
+  :root[data-theme='dark'] input[type='file'],
+  :root[data-theme='dark'] input[type='search'],
+  :root[data-theme='dark'] select,
+  :root[data-theme='dark'] textarea {
+    background: var(--bg);
   }
 
   input:hover:not(:disabled),
@@ -2153,7 +3892,22 @@ const gettingStarted = [
 
   input:focus-visible,
   select:focus-visible,
-  textarea:focus-visible,
+  textarea:focus-visible {
+    outline: none;
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-soft);
+  }
+
+  input[type='checkbox']:focus-visible,
+  input[type='radio']:focus-visible,
+  summary:focus-visible,
+  label.btn-link:has(input:focus-visible),
+  label.btn:has(input:focus-visible) {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+    box-shadow: none;
+  }
+
   button:focus-visible,
   .btn:focus-visible,
   a:focus-visible {
@@ -2201,9 +3955,13 @@ const gettingStarted = [
   table.data th,
   table.data td {
     text-align: left;
-    padding: 0.65rem 0.8rem;
+    padding: 0.76rem 0.9rem;
     border-bottom: 1px solid var(--border);
     vertical-align: top;
+  }
+
+  table.data tbody tr:not(.detail-row):hover > td {
+    background: color-mix(in srgb, var(--surface-2) 65%, transparent);
   }
 
   table.data tbody tr:last-child td {
@@ -2211,9 +3969,9 @@ const gettingStarted = [
   }
 
   table.data th {
-    font-size: 0.75rem;
+    font-size: 0.73rem;
     text-transform: uppercase;
-    letter-spacing: 0.06em;
+    letter-spacing: 0.065em;
     color: var(--faint);
     font-weight: 700;
   }
@@ -2905,8 +4663,12 @@ const gettingStarted = [
 
   .visually-hidden {
     position: absolute;
-    width: 1px;
-    height: 1px;
+    inset-inline-start: 0;
+    width: 1px !important;
+    height: 1px !important;
+    padding: 0 !important;
+    margin: -1px !important;
+    border: 0 !important;
     overflow: hidden;
     clip-path: inset(50%);
     white-space: nowrap;
@@ -2954,18 +4716,6 @@ const gettingStarted = [
     font-weight: 750;
   }
 
-  @media (62rem <= width < 72rem) {
-    .site-header-inner:has([data-approvals]:not([hidden])) .help-trigger-text {
-      display: none;
-    }
-
-    .site-header-inner:has([data-approvals]:not([hidden])) .help-trigger-btn {
-      width: 2.1rem;
-      padding: 0;
-      justify-content: center;
-    }
-  }
-
   dialog.hjelp-skuff {
     margin: 0 0 0 auto;
     padding: 0;
@@ -3003,7 +4753,7 @@ const gettingStarted = [
     align-items: flex-start;
     justify-content: space-between;
     gap: 1rem;
-    padding: 1rem 1.25rem 0.85rem;
+    padding: 0.85rem 1.25rem 0.75rem;
     border-bottom: 1px solid var(--border);
     background: var(--bg-tint);
   }
@@ -3024,34 +4774,35 @@ const gettingStarted = [
   }
 
   .hjelp-skuff-sokboks {
-    display: grid;
-    gap: 0.5rem;
-    padding: 0.85rem 1.25rem;
+    padding: 0.65rem 1.25rem;
     border-bottom: 1px solid var(--border);
     background: var(--surface);
   }
 
-  .hjelp-skuff-input {
+  .hjelp-skuff-sok-felt {
+    position: relative;
+    display: flex;
+    align-items: center;
+  }
+
+  .hjelp-skuff-sok-ikon {
+    position: absolute;
+    left: 0.75rem;
+    width: 1rem;
+    height: 1rem;
+    color: var(--faint);
+    pointer-events: none;
+  }
+
+  input.hjelp-skuff-input {
     width: 100%;
-    padding: 0.58rem 0.8rem;
+    padding: 0.56rem 0.8rem 0.56rem 2.35rem;
     border: 1px solid var(--border-strong);
     border-radius: var(--radius-small);
     background: var(--bg);
     color: var(--fg);
     font: inherit;
     font-size: 0.92rem;
-  }
-
-  .hjelp-skuff-input:focus {
-    outline: 2px solid var(--accent);
-    outline-offset: 1px;
-    border-color: var(--accent);
-  }
-
-  .hjelp-skuff-forslag {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.35rem;
   }
 
   .hjelp-chip {
@@ -3078,19 +4829,406 @@ const gettingStarted = [
 
   .hjelp-skuff-rull {
     flex: 1;
+    min-height: 0;
     overflow-y: auto;
-    padding: 1rem 1.25rem 1.5rem;
+    padding: 0.9rem 1.25rem 1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.8rem;
+  }
+
+  .hjelp-skuff-oversikt {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.95rem;
+  }
+
+  .hjelp-skuff-ki {
+    padding: 0.65rem 0 0.25rem;
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.65rem;
+  }
+
+  .hjelp-skuff-ki[data-has-messages='true'] {
+    margin: 0;
+    align-items: stretch;
+  }
+
+  .hjelp-skuff-maskot {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.3rem;
+    text-align: center;
+  }
+
+  .hjelp-skuff-maskot-ring {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0.25rem 0.85rem;
+    border-radius: var(--radius-pill);
+    background: radial-gradient(circle at 50% 55%, var(--accent-soft) 0%, transparent 72%);
+  }
+
+  .hjelp-skuff-sporsmal-tittel {
+    margin: 0;
+    font-size: 1rem;
+    font-weight: 700;
+    letter-spacing: -0.015em;
+    color: var(--fg-strong);
+  }
+
+  .hjelp-ki-skjema {
+    width: 100%;
     display: grid;
-    align-content: start;
-    gap: 1rem;
+    gap: 0.4rem;
+  }
+
+  .hjelp-ki-wrap {
+    margin: 0;
+  }
+
+  .hjelp-ki-boks {
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius);
+    background: var(--surface);
+    box-shadow: var(--shadow);
+    transition:
+      border-color 120ms ease,
+      box-shadow 120ms ease;
+  }
+
+  .hjelp-ki-boks:hover {
+    border-color: var(--faint);
+  }
+
+  .hjelp-ki-boks:focus-within {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-soft);
+  }
+
+  textarea.hjelp-ki-tekst {
+    display: block;
+    width: 100%;
+    min-height: 3.6rem;
+    max-height: 11rem;
+    padding: 0.68rem 0.88rem 0.45rem;
+    border: 0;
+    border-radius: var(--radius) var(--radius) 0 0;
+    background: transparent !important;
+    box-shadow: none !important;
+    outline: none;
+    resize: none;
+    font: inherit;
+    font-size: 0.94rem;
+    line-height: 1.48;
+    color: var(--fg);
+  }
+
+  textarea.hjelp-ki-tekst:hover:not(:disabled),
+  textarea.hjelp-ki-tekst:focus-visible {
+    border: 0;
+    box-shadow: none !important;
+    outline: none;
+  }
+
+  .hjelp-ki-linje {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem 0.6rem;
+    padding: 0.45rem 0.6rem 0.55rem;
+    border-top: 1px solid var(--border);
+  }
+
+  .hjelp-ki-send {
+    margin-left: auto;
+  }
+
+  .hjelp-ki-hint,
+  .hjelp-ki-merknad {
+    margin: 0.35rem 0.1rem 0;
+    font-size: 0.8rem;
+    line-height: 1.45;
+    color: var(--muted);
+  }
+
+  .hjelp-ki-feil {
+    margin: 0.25rem 0 0;
+  }
+
+  .hjelp-ki-samtale {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+
+  .hjelp-ki-samtale-hode {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding-bottom: 0.5rem;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .hjelp-ki-samtale-valg {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  .hjelp-ki-lenke {
+    font-size: 0.82rem;
+    font-weight: 600;
+    text-decoration: none;
+  }
+
+  .hjelp-ki-lenke:hover {
+    text-decoration: underline;
+  }
+
+  .hjelp-ki-meldinger {
+    display: flex;
+    flex-direction: column;
+    gap: 0.85rem;
+  }
+
+  .hjelp-ki-msg {
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+  }
+
+  .hjelp-ki-msg--user {
+    align-items: flex-end;
+  }
+
+  .hjelp-ki-msg--user .hjelp-ki-boble {
+    max-width: 90%;
+    padding: 0.55rem 0.85rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface-2);
+    font-size: 0.9rem;
+    line-height: 1.48;
+    white-space: pre-wrap;
+  }
+
+  .hjelp-ki-msg--assistant .hjelp-ki-boble {
+    width: 100%;
+    font-size: 0.9rem;
+    line-height: 1.58;
+    color: var(--fg);
+  }
+
+  .hjelp-ki-boble > :first-child {
+    margin-top: 0;
+  }
+
+  .hjelp-ki-boble > :last-child {
+    margin-bottom: 0;
+  }
+
+  .hjelp-ki-boble p,
+  .hjelp-ki-boble ul,
+  .hjelp-ki-boble ol {
+    margin: 0.45rem 0;
+  }
+
+  .hjelp-ki-boble ul,
+  .hjelp-ki-boble ol {
+    padding-left: 1.2rem;
+  }
+
+  .hjelp-ki-boble h3,
+  .hjelp-ki-boble h4,
+  .hjelp-ki-boble h5 {
+    margin: 0.65rem 0 0.25rem;
+    font-size: 0.94rem;
+    color: var(--fg-strong);
+  }
+
+  .hjelp-ki-boble code {
+    font-family: var(--font-numeric);
+    font-size: 0.84em;
+    padding: 0.08rem 0.3rem;
+    border-radius: 5px;
+    background: var(--surface-2);
+  }
+
+  .hjelp-ki-boble .chat-table-wrap {
+    overflow-x: auto;
+    min-width: 0;
+    margin: 0.5rem 0;
+  }
+
+  .hjelp-ki-boble table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.82rem;
+  }
+
+  .hjelp-ki-boble th,
+  .hjelp-ki-boble td {
+    padding: 0.35rem 0.5rem;
+    border-bottom: 1px solid var(--border);
+    text-align: left;
+  }
+
+  .hjelp-ki-boble th {
+    font-weight: 700;
+    background: var(--surface-2);
+    color: var(--fg-strong);
+  }
+
+  .hjelp-ki-charts {
+    display: grid;
+    gap: 0.6rem;
+  }
+
+  .hjelp-ki-chart-card {
+    padding: 0.65rem 0.75rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+  }
+
+  .hjelp-ki-chart-period {
+    margin: 0.35rem 0 0;
+    font-size: 0.78rem;
+    color: var(--muted);
+  }
+
+  .hjelp-ki-msg-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem;
+  }
+
+  .hjelp-ki-level-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.1rem 0.48rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-pill);
+    background: var(--surface-2);
+    font-size: 0.74rem;
+    font-weight: 600;
+    color: var(--muted);
+  }
+
+  .hjelp-ki-notices {
+    display: grid;
+    gap: 0.25rem;
+    padding: 0.45rem 0.65rem;
+    border: 1px solid var(--gold);
+    border-radius: var(--radius-small);
+    background: var(--gold-soft);
+    font-size: 0.8rem;
+    color: var(--fg);
+  }
+
+  .hjelp-ki-forslag-merknad {
+    margin: 0.25rem 0 0;
+    font-size: 0.82rem;
+    color: var(--muted);
+  }
+
+  .hjelp-artikler-bunn {
+    margin-top: 0.35rem;
+    padding-top: 0.95rem;
+    border-top: 1px solid var(--border);
+    display: grid;
+    gap: 0.55rem;
+  }
+
+  .hjelp-artikler-hode {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+  }
+
+  .hjelp-artikler-flere {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--accent);
+    font: inherit;
+    font-size: 0.8rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .hjelp-artikler-flere:hover {
+    text-decoration: underline;
+  }
+
+  .hjelp-artikkel-knapper {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.45rem;
+  }
+
+  @media (max-width: 24rem) {
+    .hjelp-artikkel-knapper {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+
+  .hjelp-artikkel-chip {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.4rem;
+    width: 100%;
+    min-width: 0;
+    padding: 0.5rem 0.72rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+    color: var(--fg);
+    font: inherit;
+    font-size: 0.82rem;
+    font-weight: 560;
+    line-height: 1.32;
+    text-align: left;
+    cursor: pointer;
+    box-shadow: 0 1px 2px rgb(10 26 22 / 3%);
+    transition:
+      border-color 120ms ease,
+      background-color 120ms ease,
+      color 120ms ease;
+  }
+
+  .hjelp-artikkel-chip > span {
+    white-space: normal;
+    overflow-wrap: break-word;
+    text-wrap: pretty;
+  }
+
+  .hjelp-artikkel-chip:hover {
+    border-color: var(--accent-line);
+    background: var(--accent-soft);
+    color: var(--accent);
   }
 
   .hjelp-skuff-seksjon {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
     gap: 0.85rem;
   }
 
-  .hjelp-skuff-oppsummering,
   .hjelp-skuff-status,
   .hjelp-tom {
     margin: 0;
@@ -3098,24 +5236,13 @@ const gettingStarted = [
     color: var(--muted);
   }
 
-  .hjelp-skuff-gruppe {
-    display: grid;
-    gap: 0.55rem;
-  }
-
   .hjelp-seksjon-tittel {
-    margin: 0.2rem 0 0;
-    font-size: 0.84rem;
+    margin: 0;
+    font-size: 0.78rem;
     font-weight: 700;
     text-transform: uppercase;
-    letter-spacing: 0.04em;
+    letter-spacing: 0.045em;
     color: var(--muted);
-  }
-
-  .hjelp-kort-liste,
-  .hjelp-artikkel-liste {
-    display: grid;
-    gap: 0.6rem;
   }
 
   .hjelp-kort {
@@ -3291,40 +5418,6 @@ const gettingStarted = [
     color: var(--muted);
   }
 
-  .hjelp-artikkel-knapp {
-    display: grid;
-    gap: 0.2rem;
-    width: 100%;
-    text-align: left;
-    padding: 0.7rem 0.85rem;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-small);
-    background: var(--surface);
-    color: var(--fg);
-    font: inherit;
-    cursor: pointer;
-    transition:
-      border-color 120ms ease,
-      background-color 120ms ease;
-  }
-
-  .hjelp-artikkel-knapp:hover {
-    border-color: var(--accent-line);
-    background: var(--surface-2);
-  }
-
-  .hjelp-artikkel-tittel {
-    font-size: 0.9rem;
-    font-weight: 650;
-    color: var(--fg-strong);
-  }
-
-  .hjelp-artikkel-tekst {
-    font-size: 0.82rem;
-    color: var(--muted);
-    line-height: 1.4;
-  }
-
   .hjelp-tilbake {
     justify-self: start;
   }
@@ -3336,6 +5429,7 @@ const gettingStarted = [
 
   .hjelp-leser-innhold {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 0.65rem;
     font-size: 0.9rem;
     line-height: 1.55;
@@ -3355,9 +5449,12 @@ const gettingStarted = [
 
   .hjelp-md-h1,
   .hjelp-md-h2,
-  .hjelp-md-h3 {
+  .hjelp-md-h3,
+  .hjelp-md-h4 {
     margin: 0.55rem 0 0;
     font-size: 0.98rem;
+    line-height: 1.25;
+    color: var(--fg-strong);
   }
 
   .hjelp-leser-innhold code {
@@ -3370,6 +5467,8 @@ const gettingStarted = [
 
   .hjelp-md-table-wrap {
     overflow-x: auto;
+    min-width: 0;
+    max-width: 100%;
   }
 
   .hjelp-md-table {
@@ -3394,17 +5493,31 @@ const gettingStarted = [
 
   .hjelp-skuff-bunn {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 0.75rem;
+    gap: 0.5rem 0.75rem;
     padding: 0.8rem 1.25rem;
     border-top: 1px solid var(--border);
     background: var(--bg-tint);
   }
 
+  .hjelp-skuff-bunn-handlinger {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem;
+  }
+
   .hjelp-snarvei {
     font-size: 0.8rem;
     color: var(--muted);
+  }
+
+  @media (max-width: 32rem), (hover: none) {
+    .hjelp-snarvei {
+      display: none;
+    }
   }
 
   .hjelp-snarvei kbd {
@@ -3414,5 +5527,853 @@ const gettingStarted = [
     background: var(--surface);
     font-family: var(--font-numeric);
     font-size: 0.78rem;
+  }
+
+  /* --- Hurtigsøk-dialog (Ctrl+K / Cmd+K) ----------------------------------- */
+
+  dialog.quicknav-dialog {
+    margin: min(14vh, 6.5rem) auto auto;
+    padding: 0;
+    width: min(35rem, calc(100vw - 2rem));
+    max-width: 100%;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+    color: var(--fg);
+    box-shadow: var(--shadow-lifted);
+    overflow: hidden;
+  }
+
+  dialog.quicknav-dialog::backdrop {
+    background: rgb(6 19 16 / 42%);
+    backdrop-filter: blur(3px);
+  }
+
+  .quicknav-head {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    padding: 0.75rem 0.9rem 0.75rem 1rem;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .quicknav-head:focus-within {
+    border-bottom-color: var(--accent);
+    box-shadow: inset 0 -1px 0 var(--accent);
+  }
+
+  .quicknav-icon {
+    width: 1.1rem;
+    height: 1.1rem;
+    color: var(--faint);
+    flex: none;
+  }
+
+  .quicknav-input {
+    border: none !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    outline: none !important;
+    padding: 0.25rem 0 !important;
+    font-size: 0.98rem;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .quicknav-list {
+    display: grid;
+    gap: 0.12rem;
+    padding: 0.45rem 0.5rem;
+    max-height: min(52vh, 22.85rem);
+    overflow-y: auto;
+    scroll-padding: 0.45rem;
+  }
+
+  .quicknav-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0.58rem 0.8rem;
+    border-radius: var(--radius-small);
+    text-decoration: none;
+    color: var(--fg);
+    transition: background-color 100ms ease;
+  }
+
+  .quicknav-row:hover,
+  .quicknav-row[data-selected='true'] {
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+
+  .quicknav-label {
+    font-weight: 600;
+    font-size: 0.92rem;
+  }
+
+  .quicknav-group {
+    font-size: 0.78rem;
+    color: var(--muted);
+  }
+
+  .quicknav-row[data-selected='true'] .quicknav-group {
+    color: var(--accent);
+  }
+
+  .quicknav-empty {
+    margin: 0;
+    padding: 1.25rem 1rem;
+    text-align: center;
+    font-size: 0.9rem;
+    color: var(--muted);
+  }
+
+  .quicknav-foot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem 1rem;
+    padding: 0.55rem 1rem;
+    border-top: 1px solid var(--border);
+    background: var(--bg-tint);
+    font-size: 0.78rem;
+    color: var(--muted);
+  }
+
+  .quicknav-count {
+    margin-inline-start: auto;
+    font-variant-numeric: tabular-nums;
+    color: var(--muted);
+  }
+
+  .quicknav-foot kbd {
+    padding: 0.08rem 0.34rem;
+    margin-right: 0.2rem;
+    border: 1px solid var(--border-strong);
+    border-radius: 5px;
+    background: var(--surface);
+    font-family: var(--font-numeric);
+    font-size: 0.74rem;
+  }
+
+  /* --------------------------------------------------------------------------
+     Maskot («Mynt») og lasteskjerm («Kjerne», lib/mascot.ts).
+
+     Ligger globalt i BaseLayout så både forhåndsbygde Astro-komponenter
+     (<Mascot />, <Loader />) og noder bygget i klientskript (createMascotElement,
+     createLoaderElement) får samme uttrykk og animasjon uten duplisert CSS.
+     ----------------------------------------------------------------------- */
+
+  .myntos-mascot,
+  .myntos-loader {
+    display: block;
+    max-width: 100%;
+    height: auto;
+    flex-shrink: 0;
+  }
+
+  .myntos-loader-wrap {
+    display: flex;
+    color: var(--fg);
+  }
+
+  .myntos-loader-screen {
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    gap: 0.85rem;
+    padding: 3rem 1.5rem;
+  }
+
+  .myntos-loader-inline {
+    flex-direction: row;
+    align-items: center;
+    gap: 0.9rem;
+  }
+
+  .myntos-loader-mark {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .myntos-loader-copy {
+    display: grid;
+    gap: 0.25rem;
+  }
+
+  .myntos-loader-text {
+    margin: 0;
+    font-size: 0.95rem;
+    font-weight: 600;
+    color: var(--fg-strong);
+  }
+
+  .myntos-loader-hint {
+    margin: 0;
+    font-size: 0.85rem;
+    color: var(--muted);
+    max-width: 34ch;
+  }
+
+  .myntos-loader-bar {
+    width: min(12rem, 100%);
+    height: 5px;
+    border-radius: var(--radius-pill);
+    background: var(--accent-soft);
+    overflow: hidden;
+  }
+
+  .myntos-loader-bar-fill {
+    height: 100%;
+    border-radius: var(--radius-pill);
+    background: var(--mascot-coin);
+    animation: myntos-progress 1.9s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  }
+
+  .myntos-loader-ring {
+    transform-origin: 100px 95px;
+    animation: myntos-orbit 2.1s cubic-bezier(0.55, 0.08, 0.45, 0.92) infinite;
+  }
+
+  .myntos-loader-body {
+    animation: myntos-float 2.4s ease-in-out infinite;
+  }
+
+  .myntos-loader-shadow {
+    transform-origin: 100px 168px;
+    animation: myntos-shadow 2.4s ease-in-out infinite;
+  }
+
+  .myntos-loader-eyes {
+    transform-origin: 104px 92px;
+    animation: myntos-blink 4.2s ease-in-out infinite;
+  }
+
+  .myntos-loader-face {
+    animation: myntos-glance 5.2s ease-in-out infinite;
+  }
+
+  .myntos-loader-spark {
+    transform-origin: 153px 46.5px;
+    animation: myntos-sparkle 2.1s ease-in-out infinite;
+  }
+
+  @keyframes myntos-orbit {
+    0% {
+      transform: rotate(0deg);
+    }
+    45% {
+      transform: rotate(210deg);
+    }
+    100% {
+      transform: rotate(360deg);
+    }
+  }
+
+  @keyframes myntos-float {
+    0%,
+    100% {
+      transform: translateY(0);
+    }
+    50% {
+      transform: translateY(-5px);
+    }
+  }
+
+  @keyframes myntos-shadow {
+    0%,
+    100% {
+      transform: scaleX(1);
+      opacity: 0.9;
+    }
+    50% {
+      transform: scaleX(0.84);
+      opacity: 0.55;
+    }
+  }
+
+  @keyframes myntos-blink {
+    0%,
+    44%,
+    50%,
+    92%,
+    100% {
+      transform: scaleY(1);
+    }
+    47%,
+    95% {
+      transform: scaleY(0.1);
+    }
+  }
+
+  @keyframes myntos-glance {
+    0%,
+    18%,
+    100% {
+      transform: translateX(0);
+    }
+    30%,
+    48% {
+      transform: translateX(2.5px);
+    }
+    65%,
+    82% {
+      transform: translateX(-2.5px);
+    }
+  }
+
+  @keyframes myntos-sparkle {
+    0%,
+    100% {
+      transform: scale(0.75) rotate(0deg);
+      opacity: 0.45;
+    }
+    50% {
+      transform: scale(1.12) rotate(22deg);
+      opacity: 1;
+    }
+  }
+
+  @keyframes myntos-progress {
+    0% {
+      transform: translateX(-100%);
+      width: 42%;
+    }
+    55% {
+      transform: translateX(95%);
+      width: 55%;
+    }
+    100% {
+      transform: translateX(250%);
+      width: 42%;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .myntos-loader-ring,
+    .myntos-loader-body,
+    .myntos-loader-shadow,
+    .myntos-loader-eyes,
+    .myntos-loader-face,
+    .myntos-loader-spark,
+    .myntos-loader-bar-fill {
+      animation: none;
+    }
+  }
+
+  /* --------------------------------------------------------------------------
+     Felles luft- og illustrasjonsmønstre for sider med «Mynt» og «Kjerne».
+
+     Står globalt så både offentlige landingssider og app-sider (inkludert
+     tomme tilstander og lastebokser laget fra klientskript) puster med samme
+     rytme og kollapser pent på mobil.
+     ----------------------------------------------------------------------- */
+
+  .hero-split {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 2rem 3rem;
+    padding: 2.25rem 0 3.75rem;
+  }
+
+  .hero-split-art {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .page-banner {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 1.5rem 2.5rem;
+    margin-bottom: 2.5rem;
+  }
+
+  .page-banner-copy {
+    min-width: 0;
+  }
+
+  .page-banner-copy > p:last-child {
+    margin-bottom: 0;
+  }
+
+  .page-banner-art {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .section-split {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 1.5rem 2.75rem;
+    margin-top: 3.5rem;
+  }
+
+  .section-split-flip {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .section-split h2 {
+    margin-top: 0;
+  }
+
+  .cta-banner {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1.25rem 2rem;
+    margin-top: 3.5rem;
+    padding: 1.75rem 1.85rem;
+  }
+
+  .cta-banner-lead {
+    display: flex;
+    align-items: center;
+    gap: 1.35rem;
+    flex: 1 1 20rem;
+    min-width: 0;
+  }
+
+  .cta-banner-copy {
+    min-width: 0;
+  }
+
+  .cta-banner-copy h2,
+  .cta-banner-copy h3 {
+    margin: 0 0 0.35rem;
+  }
+
+  .empty-box {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    gap: 0.75rem;
+    padding: 2.75rem 1.5rem;
+  }
+
+  .empty-box-compact {
+    padding: 1.85rem 1.15rem;
+    gap: 0.55rem;
+  }
+
+  .empty-box h1 {
+    margin: 0.2rem 0 0;
+    font-size: clamp(1.45rem, 1.2rem + 0.9vw, 1.85rem);
+    line-height: 1.2;
+  }
+
+  .empty-box h2,
+  .empty-box h3 {
+    margin: 0.2rem 0 0;
+    font-size: 1.12rem;
+  }
+
+  .empty-box p {
+    margin: 0;
+    color: var(--muted);
+    max-width: 44ch;
+    font-size: 0.94rem;
+  }
+
+  .empty-box-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.65rem;
+    margin-top: 0.45rem;
+  }
+
+  .loading-box {
+    display: flex;
+    justify-content: center;
+    padding: 2.5rem 1rem;
+  }
+
+  .auth-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1.25rem;
+    margin-bottom: 1.5rem;
+  }
+
+  .auth-head > div {
+    min-width: 0;
+  }
+
+  .auth-head h1 {
+    margin-bottom: 0.4rem;
+    font-size: clamp(1.65rem, 1.3rem + 1vw, 2.1rem);
+    line-height: 1.15;
+    overflow-wrap: break-word;
+  }
+
+  .auth-head p {
+    margin: 0;
+    color: var(--muted);
+  }
+
+  @media (max-width: 46rem) {
+    .hero-split,
+    .page-banner,
+    .section-split,
+    .section-split-flip {
+      grid-template-columns: 1fr;
+      gap: 1.5rem;
+    }
+
+    .hero-split {
+      padding: 1.25rem 0 2.5rem;
+    }
+
+    .hero-split-art,
+    .page-banner-art {
+      justify-content: flex-start;
+    }
+
+    .section-split-flip .page-banner-art {
+      order: 2;
+    }
+
+    .cta-banner-lead {
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 0.9rem;
+    }
+
+    .auth-head {
+      flex-direction: column-reverse;
+      align-items: flex-start;
+      gap: 0.75rem;
+    }
+  }
+
+  /* --- Flytende tilbakemeldingsknapp og hurtigdialog ----------------------- */
+
+  /* Gir bunnteksten plass nederst slik at den flytende knappen ikke dekker lenkene
+     når man blar helt ned. */
+  body:has(.feedback-fab) .site-footer-inner {
+    padding-bottom: 4.5rem;
+  }
+
+  .feedback-fab {
+    position: fixed;
+    right: 1.2rem;
+    bottom: 1.2rem;
+    z-index: 25;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.48rem;
+    padding: 0.58rem 0.98rem 0.58rem 0.82rem;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-pill);
+    background: var(--surface);
+    color: var(--fg-strong);
+    font: inherit;
+    font-size: 0.88rem;
+    font-weight: 620;
+    line-height: 1.2;
+    cursor: pointer;
+    box-shadow: var(--shadow-lifted);
+    transition:
+      border-color 140ms ease,
+      background-color 140ms ease,
+      color 140ms ease,
+      transform 140ms ease;
+  }
+
+  .feedback-fab:hover {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    color: var(--accent);
+    transform: translateY(-1px);
+  }
+
+  .feedback-fab:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  .feedback-fab-icon {
+    width: 1.12rem;
+    height: 1.12rem;
+    color: var(--accent);
+    flex-shrink: 0;
+  }
+
+  dialog.feedback-dialog {
+    margin: auto;
+    padding: 0;
+    width: min(34rem, calc(100vw - 1.5rem));
+    max-width: 100%;
+    max-height: calc(100dvh - 1.5rem);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+    color: var(--fg);
+    box-shadow: var(--shadow-lifted);
+    overflow: hidden;
+  }
+
+  dialog.feedback-dialog::backdrop {
+    background: rgb(6 19 16 / 42%);
+    backdrop-filter: blur(3px);
+  }
+
+  dialog.feedback-dialog[open] {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .feedback-dialog-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 1rem 1.25rem 0.85rem;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-tint);
+  }
+
+  .feedback-dialog-eyebrow {
+    margin: 0 0 0.15rem;
+    font-size: 0.75rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--accent);
+  }
+
+  .feedback-dialog-title {
+    margin: 0;
+    font-size: 1.18rem;
+    font-weight: 750;
+  }
+
+  .feedback-dialog-body {
+    padding: 1.1rem 1.25rem 1.25rem;
+    overflow-y: auto;
+    min-height: 0;
+  }
+
+  .feedback-dialog-body > .status {
+    margin-top: 0;
+  }
+
+  .feedback-modal-kinds {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.45rem;
+    margin-bottom: 0.95rem;
+  }
+
+  .feedback-modal-kinds label {
+    position: relative;
+    margin: 0;
+  }
+
+  .feedback-modal-kinds input {
+    position: absolute;
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .feedback-modal-kinds span {
+    display: flex;
+    flex-direction: column;
+    gap: 0.1rem;
+    height: 100%;
+    padding: 0.55rem 0.68rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+    cursor: pointer;
+    transition:
+      border-color 130ms ease,
+      background-color 130ms ease;
+  }
+
+  .feedback-modal-kinds span:hover {
+    border-color: var(--border-strong);
+  }
+
+  .feedback-modal-kinds strong {
+    font-size: 0.9rem;
+    color: var(--fg-strong);
+  }
+
+  .feedback-modal-kinds small {
+    color: var(--muted);
+    font-size: 0.78rem;
+    line-height: 1.3;
+  }
+
+  .feedback-modal-kinds input:checked + span {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+
+  .feedback-modal-kinds input:checked + span strong {
+    color: var(--accent);
+  }
+
+  .feedback-modal-kinds input:focus-visible + span {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  .feedback-modal-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.9fr);
+    gap: 0.75rem;
+  }
+
+  .feedback-dialog-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.65rem 1rem;
+    margin-top: 0.35rem;
+  }
+
+  .feedback-dialog-more {
+    font-size: 0.85rem;
+    font-weight: 560;
+    color: var(--muted);
+    text-decoration: none;
+  }
+
+  .feedback-dialog-more:hover {
+    color: var(--accent);
+    text-decoration: underline;
+  }
+
+  .feedback-dialog-sent {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.5rem;
+  }
+
+  .feedback-dialog-sent .feedback-dialog-actions {
+    justify-content: flex-start;
+    margin-top: 0.25rem;
+  }
+
+  .feedback-dialog-note {
+    margin: 0;
+    font-size: 0.92rem;
+    color: var(--fg);
+  }
+
+  .feedback-dialog-link {
+    margin: 0.15rem 0;
+    overflow-wrap: anywhere;
+    font-size: 0.88rem;
+  }
+
+  /* Samtykkebanner for valgfri annonsemåling (ekomloven § 3-15 + Consent Mode v2).
+     Ligger nede til venstre så det ikke kolliderer med tilbakemeldingsknappen nede
+     til høyre på brede skjermer. «Avvis» og «Godta» har identisk størrelse og
+     visuell tyngde — ingen fremhevet godta-knapp. */
+  .consent-banner {
+    position: fixed;
+    left: 1.2rem;
+    bottom: 1.2rem;
+    z-index: 30;
+    width: min(27rem, calc(100vw - 2.4rem));
+    padding: 1.05rem 1.15rem;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius);
+    background: var(--surface);
+    color: var(--fg);
+    box-shadow: var(--shadow-lifted);
+  }
+
+  .consent-banner-title {
+    margin: 0 0 0.35rem;
+    font-size: 0.96rem;
+    font-weight: 680;
+    color: var(--fg-strong);
+  }
+
+  .consent-banner-text {
+    margin: 0 0 0.9rem;
+    font-size: 0.86rem;
+    line-height: 1.48;
+    color: var(--muted);
+  }
+
+  .consent-banner-text a {
+    color: var(--fg-strong);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+
+  .consent-banner-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.6rem;
+  }
+
+  .consent-banner-btn {
+    width: 100%;
+    justify-content: center;
+    padding: 0.52rem 0.9rem;
+    border: 1px solid var(--border-strong);
+    background: var(--surface-2);
+    color: var(--fg-strong);
+    font-size: 0.88rem;
+    font-weight: 620;
+  }
+
+  .consent-banner-btn:hover {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+
+  .consent-banner-btn:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  @media (max-width: 34rem) {
+    .feedback-fab {
+      right: 0.85rem;
+      bottom: 0.85rem;
+      padding: 0.5rem 0.82rem 0.5rem 0.72rem;
+      font-size: 0.83rem;
+    }
+
+    .consent-banner {
+      left: 0.85rem;
+      right: 0.85rem;
+      bottom: 0.85rem;
+      width: auto;
+    }
+
+    .feedback-modal-kinds,
+    .feedback-modal-row {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  @media print {
+    .feedback-fab,
+    .consent-banner {
+      display: none !important;
+    }
   }
 </style>

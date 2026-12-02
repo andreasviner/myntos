@@ -19,12 +19,50 @@
  * or the one just picked from the menu.
  */
 
-import { listApprovals, listCompanies, type Company, type Session } from './api';
+import {
+  TIMELISTER_BASE_URL,
+  getIncomingCounts,
+  listApprovals,
+  listCompanies,
+  type Company,
+  type Session,
+} from './api';
 import { isWaiting, waitingBadge } from './approvals';
 import { closeMenus } from './chrome';
+import { reportUnexpectedError } from './clienterrors';
 import { orgnummer } from './format';
+import { isIndexable } from './indexing';
+import { incomingBadge, incomingBadgeTitle } from './mottak';
 import { loadSession, rememberChrome, setActiveCompany, signedInHint } from './session';
-import { activeCompanyId } from './tenant';
+import { activeCompanyId, activeCompanyMovedElsewhere } from './tenant';
+
+/** Routes on myntos.no an employee-only (`ansatt`) account is allowed to stay on. */
+const ALLOWED_WITHOUT_BOOKS = new Set([
+  '/konto/',
+  '/invitasjon/',
+  '/logg-inn/',
+  '/registrer/',
+  '/timelister/',
+  '/min-lonn/',
+  '/glemt-passord/',
+  '/nytt-passord/',
+  '/bekreft-epost/',
+  '/bytt-til-epost/',
+  '/oauth-godkjenn/',
+  '/vis-dokument/',
+  '/fullfor-registrering/',
+]);
+
+function hasBooksAccess(company: Company): boolean {
+  return Array.isArray(company.permissions) && company.permissions.includes('ledger:read');
+}
+
+export function shouldRedirectEmployeeToTimelister(pathname: string): boolean {
+  const path = pathname.endsWith('/') ? pathname : `${pathname}/`;
+  if (path === '/') return true;
+  if (ALLOWED_WITHOUT_BOOKS.has(path)) return false;
+  return !isIndexable(path);
+}
 
 let pending: Promise<Company[]> | null = null;
 
@@ -75,6 +113,14 @@ export function bootstrapHeaderCompany(): void {
     .then(async (session) => {
       if (session === null) return;
       const companies = await loadCompanies();
+      if (
+        companies.length > 0 &&
+        !companies.some(hasBooksAccess) &&
+        shouldRedirectEmployeeToTimelister(window.location.pathname)
+      ) {
+        window.location.replace(`${TIMELISTER_BASE_URL}/`);
+        return;
+      }
       // currentCompany fills the header name as a side effect; the answer is
       // needed here too, to mark the row the menu is already showing.
       const current = currentCompany(companies);
@@ -85,12 +131,13 @@ export function bootstrapHeaderCompany(): void {
       rememberChrome(session, companies.length);
       mountChromeCompanyMenu(companies, current, session);
       mountApprovalsLink(current);
+      mountIncomingBadge(current);
+      watchHeaderBadges(current);
     })
-    // Silent: the header still carries whatever was stored the last time this
-    // browser looked, which is the company it is about to be about anyway, and
-    // an error banner about a subtitle would be louder than the thing it
-    // describes.
-    .catch(() => undefined);
+    // Silent in UI: the header still carries whatever was stored last time, and
+    // an error banner about a subtitle would be louder than what it describes,
+    // while unexpected JS runtime bugs still reach /drift/.
+    .catch((error: unknown) => reportUnexpectedError(error));
 }
 
 /**
@@ -110,7 +157,7 @@ function mountApprovalsLink(current: Company | undefined): void {
   if (current === undefined || link.hidden) return;
   void listApprovals(current.id, 'pending')
     .then((found) => showWaitingCount(found.filter(isWaiting).length))
-    .catch(() => undefined);
+    .catch((error: unknown) => reportUnexpectedError(error));
 }
 
 /**
@@ -126,6 +173,99 @@ export function showWaitingCount(count: number): void {
   if (badge === null) return;
   badge.textContent = waitingBadge(count);
   badge.hidden = badge.textContent === '';
+}
+
+/**
+ * Unhandled («Nye») incoming invoices beside «Mottatt» in the menu.
+ *
+ * `GET /api/v1/companies` already carries `unbooked_incoming_count`, so the
+ * initial paint costs zero extra round trips; falls back to `GET …/mottak/antall`
+ * only if the field is absent. Hidden at 0, matching «Godkjenning»
+ * (docs/frontend-conventions.md, a mark on every row is not a mark).
+ */
+function mountIncomingBadge(current: Company | undefined): void {
+  const badge = document.querySelector<HTMLElement>('[data-incoming-count]');
+  if (badge === null) return;
+  if (current === undefined || !hasBooksAccess(current)) {
+    showIncomingCount(0);
+    return;
+  }
+  if (typeof current.unbooked_incoming_count === 'number') {
+    showIncomingCount(current.unbooked_incoming_count);
+    return;
+  }
+  void getIncomingCounts(current.id)
+    .then((counts) => showIncomingCount(counts.total))
+    .catch((error: unknown) => reportUnexpectedError(error));
+}
+
+/**
+ * Set the count beside «Mottatt» to how many unhandled invoices wait now.
+ *
+ * Exported for /innkommende/, which knows the moment an EHF or e-mail invoice
+ * is booked, dismissed, or reopened. Without this, booking the last invoice
+ * would leave the red (1) standing beside «Mottatt» until the next navigation.
+ */
+export function showIncomingCount(count: number): void {
+  const badge = document.querySelector<HTMLElement>('[data-incoming-count]');
+  if (badge === null) return;
+  const text = incomingBadge(count);
+  const label = incomingBadgeTitle(count);
+  badge.textContent = text;
+  badge.hidden = text === '';
+  if (label === '') {
+    badge.removeAttribute('title');
+    badge.removeAttribute('aria-label');
+  } else {
+    badge.title = label;
+    badge.setAttribute('aria-label', label);
+  }
+}
+
+const BADGE_VISIBILITY_COOLDOWN_MS = 15_000;
+const BADGE_POLL_INTERVAL_MS = 60_000;
+let badgeWatcherStarted = false;
+
+/**
+ * Keep the «Mottatt» (and «Godkjenning») badges fresh while the page stays open.
+ *
+ * Incoming EHF invoices arrive from Ademico in the background (and e-mail
+ * invoices via the inbound webhook), so a person who keeps Myntos open in a
+ * tab would otherwise never see a new invoice until they clicked to another
+ * page. Refreshes silently on tab return (throttled) and once a minute while
+ * visible, stopping immediately if another tab switched company so the tenant
+ * consistency wall is never breached.
+ */
+function watchHeaderBadges(current: Company | undefined): void {
+  if (badgeWatcherStarted || current === undefined || !hasBooksAccess(current)) return;
+  if (document.querySelector('[data-incoming-count]') === null) return;
+  badgeWatcherStarted = true;
+
+  let lastCheckedAt = Date.now();
+  const refresh = (): void => {
+    if (document.visibilityState !== 'visible') return;
+    if (activeCompanyMovedElsewhere() || activeCompanyId() !== current.id) return;
+    lastCheckedAt = Date.now();
+    void getIncomingCounts(current.id)
+      .then((counts) => showIncomingCount(counts.total))
+      .catch((error: unknown) => reportUnexpectedError(error));
+    if (current.agent_access_enabled) {
+      void listApprovals(current.id, 'pending')
+        .then((found) => showWaitingCount(found.filter(isWaiting).length))
+        .catch((error: unknown) => reportUnexpectedError(error));
+    }
+  };
+
+  document.addEventListener('visibilitychange', () => {
+    if (
+      document.visibilityState === 'visible' &&
+      Date.now() - lastCheckedAt >= BADGE_VISIBILITY_COOLDOWN_MS
+    ) {
+      refresh();
+    }
+  });
+
+  window.setInterval(refresh, BADGE_POLL_INTERVAL_MS);
 }
 
 /** The permission /organisasjon/ requires before it will set up a company. */
@@ -284,10 +424,11 @@ function tick(): SVGSVGElement {
  */
 export function currentCompany(companies: Company[]): Company | undefined {
   const remembered = activeCompanyId();
-  // A remembered id can outlive what it points at: a company deleted, or a
-  // membership withdrawn. Falling back to the first is what keeps the page
-  // usable instead of empty.
-  const current = companies.find((company) => company.id === remembered) ?? companies[0];
+  // Prefer companies with accounting access on myntos.no so an account that is
+  // both an employee elsewhere and a bookkeeper here lands on its books.
+  const booksCompanies = companies.filter(hasBooksAccess);
+  const pool = booksCompanies.length > 0 ? booksCompanies : companies;
+  const current = pool.find((company) => company.id === remembered) ?? pool[0];
   // Every page settles on its company here, so this is the one place that knows
   // what the header should say, including on pages that never touch the header
   // themselves. Writing it back on every page load is what keeps the stored

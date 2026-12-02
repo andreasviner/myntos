@@ -119,6 +119,8 @@ class FormueEntry:
 
 
 def _money(value: Decimal, label: str, *, signed: bool = False) -> Decimal:
+    if not value.is_finite():
+        raise InvalidOwnedSecurityError(f"{label} må være et gyldig tall")
     if value != value.quantize(_CENT):
         raise InvalidOwnedSecurityError(f"{label} kan ikke ha brøkdeler av et øre")
     if not signed and value < ZERO:
@@ -127,6 +129,8 @@ def _money(value: Decimal, label: str, *, signed: bool = False) -> Decimal:
 
 
 def _formue_money(value: Decimal, label: str) -> Decimal:
+    if not value.is_finite():
+        raise InvalidFormueValuationError(f"{label} må være et gyldig tall")
     if value != value.quantize(_CENT):
         raise InvalidFormueValuationError(f"{label} kan ikke ha brøkdeler av et øre")
     if value < ZERO:

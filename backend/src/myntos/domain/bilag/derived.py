@@ -206,6 +206,11 @@ async def _isolated(kind: str, content: bytes) -> bytes:
             await process.wait()
             logger.error("Image %s derivation timed out", kind, exc_info=error)
             raise DerivationError("tok for lang tid") from error
+        except BaseException:
+            # Ensure cancelled requests / shutdowns never leave zombie decoders behind.
+            process.kill()
+            await process.wait()
+            raise
     if process.returncode != 0 or not stdout:
         logger.error(
             "No %s could be made (exit %s, %s)",

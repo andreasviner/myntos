@@ -59,7 +59,12 @@ def _organization_response(membership: OrganizationMembership) -> OrganizationRe
 
 @router.get("")
 async def list_organizations(user: CurrentUser, db: DbSession) -> list[OrganizationResponse]:
-    """Every organization the caller belongs to."""
+    """Every organization (account container) the signed-in caller belongs to.
+
+    Returns each organization's id, internal name, and the caller's role and
+    account-level permissions (such as ``organization:manage`` for adding new
+    companies). Browser sessions only; closed to API keys (403 ``not_for_agent_keys``).
+    """
     memberships = await service.list_memberships(db, user.id)
     return [_organization_response(membership) for membership in memberships]
 

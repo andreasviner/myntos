@@ -1,4 +1,6 @@
 ---
+import Loader from '../components/Loader.astro';
+import Mascot from '../components/Mascot.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 ---
 
@@ -20,13 +22,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   </header>
 
   <p class="lead">
-    Prognosen regner ut forventet banksaldo direkte fra bokført bank- og kontantsaldo, ubetalte
-    kunde- og leverandørfakturaer, faste fakturaer, merverdiavgift og lønnsforpliktelser. Ingenting
-    lagres separat, så tallene er alltid i takt med regnskapet.
+    Se forventet banksaldo fremover beregnet direkte fra bokført saldo, åpne fakturaer, mva og
+    lønnsforpliktelser.
   </p>
 
   <p class="status" id="page-status" hidden></p>
-  <div class="empty" id="loading">Henter likviditetsprognose …</div>
+  <div class="loading-box" id="loading">
+    <Loader variant="screen" label="Henter likviditetsprognose …" />
+  </div>
 
   <div id="forecast-body" hidden>
     {/* Kontroller for horisont, kilder og oppløsning på diagrammene. */}
@@ -131,11 +134,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         </label>
       </div>
 
-      <p class="empty" id="events-empty" hidden>
-        Ingen forventede inn- eller utbetalinger i denne perioden. Prognosen oppdateres automatisk
-        når du utsteder fakturaer, registrerer leverandørfakturaer, legger inn faste fakturaer,
-        bokfører mva eller registrerer ansatte under Lønn.
-      </p>
+      <div class="empty-box empty-box-compact" id="events-empty" hidden>
+        <Mascot pose="bank" width={100} />
+        <p>
+          Ingen forventede inn- eller utbetalinger i denne perioden. Prognosen oppdateres automatisk
+          når du utsteder fakturaer, registrerer leverandørfakturaer, legger inn faste fakturaer,
+          bokfører mva eller registrerer ansatte under Lønn.
+        </p>
+      </div>
 
       <div class="table-scroll" id="events-table-wrap" hidden>
         <table class="data events-table">
@@ -340,6 +346,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     background: var(--surface);
   }
 
+  .orgnr {
+    margin: 0.2rem 0 0;
+  }
+
   .overdue-details {
     margin-bottom: 1.25rem;
     border-color: var(--border-strong);
@@ -353,6 +363,24 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     gap: 0.5rem 1rem;
     cursor: pointer;
     font-weight: 600;
+    list-style: none;
+  }
+
+  .overdue-summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .overdue-title::before {
+    content: '▸';
+    display: inline-block;
+    margin-right: 0.45rem;
+    font-size: 0.85em;
+    color: var(--muted);
+    transition: transform 140ms ease;
+  }
+
+  .overdue-details[open] .overdue-title::before {
+    transform: rotate(90deg);
   }
 
   .overdue-totals {

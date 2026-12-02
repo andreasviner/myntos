@@ -39,13 +39,29 @@ All paths below are on `https://api.myntos.no`.
    to the person, and know that you will need a new key in a new conversation.
 3. **Ask what you are connected to:** `GET /api/v1/agent/me` with
    `Authorization: Bearer myntos_at_…`. It names the company (`company_name`,
-   `orgnr`), whose permissions you act with (`person_name`, `role`), what
-   the key may do on its own (`scopes`) and what it may only ask for
-   (`approval_scopes`). Tell the person in one sentence which company you
-   are connected to, so they can stop you if it is the wrong one.
+   `orgnr`), whose permissions you act with (`person_name`, `role`), the
+   effective `permissions` list, `key_kind` (`agent` or `integration`),
+   `rate_limit_per_minute`, `company_features` (`vat_registered`, `landbruk`,
+   `ki_enabled`, `custom_ki_backend`), what the key may do on its own (`scopes`)
+   and what it may only ask for (`approval_scopes`). Tell the person in one
+   sentence which company you are connected to, so they can stop you if it is
+   the wrong one.
 4. **Work.** Every other call carries `Authorization: Bearer myntos_at_…`, and
    every company path uses the `company_id` from step 3. A key works in exactly
    one company; any other id answers 404.
+   - **Safe retries (`Idempotency-Key`)**: on any authenticated JSON `POST`,
+     `PUT`, or `PATCH`, you may send `Idempotency-Key: <1–128 ASCII chars>` (for
+     example a UUID). Repeating the same key with the exact same payload within
+     24 hours replays the original response (including `201` created resources
+     and `202 approval_pending` holds) with `Idempotency-Replayed: true`,
+     preventing duplicate invoices, vouchers, or approvals even across a
+     15-minute access-token refresh. Reusing the key with a different body
+     answers `409 idempotency_conflict`. Failed (`>= 400`) requests release the
+     key so you can fix and retry. Multipart uploads and secret-minting routes
+     answer `422 idempotency_not_supported` if an `Idempotency-Key` is sent.
+   - **Tracing & rate limits**: every response carries `X-Request-Id` (echoed
+     when you supply one) and authenticated key calls carry `X-RateLimit-Limit`,
+     `X-RateLimit-Remaining`, and `X-RateLimit-Reset` (seconds until reset).
 5. **Refresh when the access token runs out**: when `expires_in` has passed, or
    when a call answers 401 `invalid_agent_token`. Send
    `POST /api/v1/agent/token` with
@@ -60,8 +76,18 @@ All paths below are on `https://api.myntos.no`.
    e-mail. If you run calls in parallel, let one of them refresh and the others
    wait for it.
 
-6. **Check the service** if nothing answers: `GET /api/v1/health` needs no
-   token and says whether the API is up.
+6. **Inspect service health, errors, webhook events, and OAuth/MCP discovery** (all need no token):
+   - `GET /api/v1/health`: says whether the API is up.
+   - `GET /api/v1/meta/errors`: machine-readable catalogue of every Myntos error
+     `code`, HTTP `status`, and error class name.
+   - `GET /api/v1/webhooks/events`: catalogue of all outbound webhook event
+     types, resource types, and HMAC-SHA256 signing headers (webhooks themselves
+     are configured by an admin or owner in the web app at
+     `https://myntos.no/webhooks/`).
+   - `GET /api/v1/oauth/metadata`: OAuth 2.1 + PKCE and Streamable HTTP Remote
+     MCP discovery document (authorization, token, and `/api/v1/mcp` endpoints).
+   - Interactive explorer, quickstart examples, and OpenAPI 3.1 docs live at
+     `https://myntos.no/api/` and `https://api.myntos.no/api/v1/openapi.json`.
 
 ## Stopping
 
@@ -121,7 +147,11 @@ the person**, even when your key may post on its own, and
 | 403 `not_for_agent_keys` | No key may do this, whatever its scopes | Tell the person to do it in Myntos themselves |
 | 403 `permission_denied` | The person's own role does not allow it | Tell the person |
 | 404 | Not found, or not this key's company | Check the `company_id` from step 3 |
-| 429 `agent_rate_limited` | Too many requests this minute | Wait the `Retry-After` seconds |
+| 409 `idempotency_conflict` | Same `Idempotency-Key` reused with a different request body | Generate a fresh `Idempotency-Key` for a new request |
+| 409 `idempotency_in_progress` | An identical request with this `Idempotency-Key` is still running | Wait briefly and retry with the same key |
+| 422 `invalid_idempotency_key` | Header empty, over 128 chars, or contains non-ASCII / control characters | Use 1–128 printable ASCII chars (e.g. a UUID) |
+| 422 `idempotency_not_supported` | `Idempotency-Key` sent on a multipart upload or secret-minting route | Omit `Idempotency-Key` on this route |
+| 429 `agent_rate_limited` | Too many requests this minute | Wait the `Retry-After` / `X-RateLimit-Reset` seconds |
 
 "Ask for a new key" always means the same sentence to the person: «Lag en ny
 nøkkel i Myntos under Innstillinger for selskapet → Tilgang → Inviter en KI, og lim den inn

@@ -1,0 +1,963 @@
+---
+import Loader from '../components/Loader.astro';
+import Mascot from '../components/Mascot.astro';
+import BaseLayout from '../layouts/BaseLayout.astro';
+---
+
+<BaseLayout
+  title="Avvikling, selvstendig årsoppgjør og migrering | Myntos"
+  description="Veiledet avvikling av AS med 6 ukers kreditorvarsel og protokoll-PDF, selvstendig SAF-T-årsoppgjør samt masseimport av produkter, parter, fakturanummer og bilags-ZIP."
+  width="wide"
+>
+  <div class="page-banner">
+    <div class="page-banner-copy">
+      <header class="page-head">
+        <div>
+          <p class="eyebrow">Avvikling og bytte av program</p>
+          <h1 data-session-company></h1>
+          <p class="muted orgnr" id="orgnr"></p>
+        </div>
+      </header>
+      <p class="lead">
+        Følg lovpålagte steg ved oppløsning av aksjeselskap, gjennomfør selvstendig årsoppgjør fra
+        SAF-T, eller ta med produkter, kunder, leverandører, fakturaserie og bilagsvedlegg fra et
+        annet regnskapsprogram.
+      </p>
+    </div>
+    <div class="page-banner-art">
+      <Mascot pose="flytting" width={132} />
+    </div>
+  </div>
+
+  <p class="status" id="page-status" hidden></p>
+  <div class="loading-box" id="loading">
+    <Loader variant="screen" label="Henter avvikling og migreringsverktøy …" />
+  </div>
+
+  <div id="avvikling-rot" hidden>
+    <div class="tabs" role="tablist" aria-label="Avvikling, selvstendig årsoppgjør og migrering">
+      <button type="button" role="tab" class="tab" data-tab="avvikling" aria-selected="true">
+        Avvikling av AS
+      </button>
+      <button type="button" role="tab" class="tab" data-tab="selvstendig" aria-selected="false">
+        Selvstendig årsoppgjør (SAF-T)
+      </button>
+      <button type="button" role="tab" class="tab" data-tab="migrering" aria-selected="false">
+        Migrering og bytte
+      </button>
+    </div>
+
+    {/* --- Fane 1: Avvikling av AS --- */}
+    <section id="panel-avvikling" class="tab-panel" role="tabpanel">
+      <div class="countdown-box" id="creditor-box">
+        <div>
+          <p class="countdown-eyebrow">Kreditorvarsel (aksjeloven § 16-4 · 6 uker)</p>
+          <h2 class="countdown-title" id="creditor-headline">Kreditorvarsel ikke startet</h2>
+          <p class="countdown-detail" id="creditor-detail"></p>
+        </div>
+        <div class="countdown-meta" id="liq-progress"></div>
+      </div>
+
+      <section class="card">
+        <h2 class="card-title">Steg for steg ved oppløsning (aksjeloven kap. 16)</h2>
+        <p class="card-hint">
+          Myntos sjekker automatisk om siste år er avsluttet, om forhåndsfastsetting er sendt, og om
+          RF-1086 og mva-melding er registrert.
+        </p>
+        <ol class="step-list" id="liq-steps"></ol>
+      </section>
+
+      <div class="split-grid">
+        <section class="card" id="liq-form-card" hidden>
+          <h2 class="card-title">Oppdater avviklingssak</h2>
+          <form id="liq-form" novalidate>
+            <div class="field-row">
+              <label class="field">
+                <span>Dato for oppløsningsvedtak</span>
+                <input type="date" name="dissolution_decision_date" id="liq-decision-date" />
+              </label>
+              <label class="field">
+                <span>Dato for oppløsningsmelding til Brønnøysund</span>
+                <input type="date" name="brreg_notice_filed_date" id="liq-brreg-date" />
+                <span class="field-hint" id="liq-deadline-hint"></span>
+              </label>
+            </div>
+            <fieldset class="check-grid">
+              <legend>Milepæler</legend>
+              <label class="check-item">
+                <input type="checkbox" name="board_resolution_done" />
+                <span>Styrevedtak om oppløsning signert</span>
+              </label>
+              <label class="check-item">
+                <input type="checkbox" name="gm_resolution_done" />
+                <span>Generalforsamlingsvedtak (§ 16-1) signert</span>
+              </label>
+              <label class="check-item">
+                <input type="checkbox" name="final_mva_done" />
+                <span>Siste mva-melding levert og utmelding av MVA-registeret</span>
+              </label>
+              <label class="check-item">
+                <input type="checkbox" name="closing_done" />
+                <span>Årsavslutning og utdeling til aksjonærer gjennomført</span>
+              </label>
+              <label class="check-item">
+                <input type="checkbox" name="forhaandsfastsetting_done" />
+                <span>Forhåndsfastsetting av skattemelding sendt</span>
+              </label>
+              <label class="check-item">
+                <input type="checkbox" name="rf1086_likvidasjon_done" />
+                <span>Aksjonærregisteroppgave (RF-1086) ved likvidasjon levert</span>
+              </label>
+              <label class="check-item">
+                <input type="checkbox" name="archive_exported_done" />
+                <span>5-års arkiv (SAF-T og bilag) eksportert og lagret</span>
+              </label>
+            </fieldset>
+            <label class="field">
+              <span>Dato for slettemelding til Brønnøysund</span>
+              <input type="date" name="brreg_deletion_filed_date" id="liq-deletion-date" />
+            </label>
+            <label class="field">
+              <span>Notater</span>
+              <textarea name="notes" rows="3" maxlength="2000"></textarea>
+            </label>
+            <div class="actions">
+              <button type="submit" class="btn btn-primary" id="liq-submit">
+                Lagre avviklingssak
+              </button>
+            </div>
+            <p class="status" id="liq-form-status" hidden></p>
+          </form>
+        </section>
+
+        <section class="card">
+          <h2 class="card-title">Protokoller for oppløsning (PDF)</h2>
+          <p class="card-hint">
+            Last ned ferdig utfylte A4-maler med selskapsnavn, org.nr., datoer og aksjonærliste for
+            signering.
+          </p>
+          <div class="field">
+            <span>Møtested</span>
+            <input type="text" id="pdf-place" maxlength="120" placeholder="Oslo" />
+          </div>
+          <div class="field">
+            <span>Møteleder / styreleder</span>
+            <input type="text" id="pdf-chair" maxlength="120" placeholder="Navn på styreleder" />
+          </div>
+          <div class="field">
+            <span>Medundertegner</span>
+            <input type="text" id="pdf-cosigner" maxlength="120" placeholder="Navn på medundertegner" />
+          </div>
+          <div class="actions">
+            <button type="button" class="btn btn-ghost" id="pdf-styre-btn">
+              Last ned styrevedtak (PDF)
+            </button>
+            <button type="button" class="btn btn-primary" id="pdf-gf-btn">
+              Last ned generalforsamlingsprotokoll (PDF)
+            </button>
+          </div>
+          <p class="status" id="pdf-status" hidden></p>
+        </section>
+      </div>
+    </section>
+
+    {/* --- Fane 2: Selvstendig årsoppgjør (SAF-T) --- */}
+    <section id="panel-selvstendig" class="tab-panel" role="tabpanel" hidden>
+      <section class="card">
+        <div class="toolbar">
+          <div>
+            <h2 class="card-title">Status for selvstendig årsoppgjør</h2>
+            <p class="card-hint">
+              Bruk Myntos gratis som rent årsoppgjørsprogram: importer SAF-T fra ditt nåværende
+              system, avslutt året og lever skattemelding, årsregnskap og RF-1086.
+            </p>
+          </div>
+          <label class="field inline-field">
+            <span>Regnskapsår</span>
+            <input type="number" id="sa-year" min="2020" max="2100" />
+          </label>
+          <button type="button" class="btn btn-ghost" id="sa-refresh">Oppdater status</button>
+        </div>
+        <p class="status" id="sa-status" hidden></p>
+        <div class="progress-wrap" id="sa-progress-wrap">
+          <div class="progress-track"><span id="sa-progress-bar"></span></div>
+          <p class="card-hint" id="sa-progress-text"></p>
+        </div>
+        <ol class="step-list" id="sa-steps"></ol>
+      </section>
+    </section>
+
+    {/* --- Fane 3: Migrering og bytte --- */}
+    <section id="panel-migrering" class="tab-panel" role="tabpanel" hidden>
+      <div class="split-grid">
+        <section class="card">
+          <h2 class="card-title">Importer produkter fra CSV</h2>
+          <p class="card-hint">
+            Støtter UTF-8 og Windows-1252 med semikolon eller komma (varenr, navn, enhet, pris,
+            kostpris, mva, salgskonto).
+          </p>
+          <form id="csv-prod-form" novalidate>
+            <label class="field">
+              <span>Produktfil (CSV)</span>
+              <input type="file" id="csv-prod-file" accept=".csv,text/csv" />
+            </label>
+            <div class="actions">
+              <button type="button" class="btn btn-ghost" id="csv-prod-preview">
+                Forhåndsvis produkt-CSV
+              </button>
+              <button type="submit" class="btn btn-primary" id="csv-prod-submit">
+                Importer produkter
+              </button>
+            </div>
+            <p class="status" id="csv-prod-status" hidden></p>
+          </form>
+          <div id="csv-prod-result" hidden></div>
+        </section>
+
+        <section class="card">
+          <h2 class="card-title">Importer kunder og leverandører fra CSV</h2>
+          <p class="card-hint">
+            Validerer organisasjonsnummer (modulus 11) og støtter blandede filer med kolonnen «type»
+            (kunde/leverandor) samt landkode.
+          </p>
+          <form id="csv-party-form" novalidate>
+            <label class="field">
+              <span>Standard partstype</span>
+              <select id="csv-party-type">
+                <option value="kunde">Kunde</option>
+                <option value="leverandor">Leverandør</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Kunde-/leverandørfil (CSV)</span>
+              <input type="file" id="csv-party-file" accept=".csv,text/csv" />
+            </label>
+            <div class="actions">
+              <button type="button" class="btn btn-ghost" id="csv-party-preview">
+                Forhåndsvis parter-CSV
+              </button>
+              <button type="submit" class="btn btn-primary" id="csv-party-submit">
+                Importer parter
+              </button>
+            </div>
+            <p class="status" id="csv-party-status" hidden></p>
+          </form>
+          <div id="csv-party-result" hidden></div>
+        </section>
+
+        <section class="card">
+          <h2 class="card-title">Startnummer for fakturaserien</h2>
+          <p class="card-hint">
+            Fortsett nummerserien fra ditt gamle program uten hull (bokføringsforskriften § 5-1-3).
+            Serien kan bare flyttes fremover.
+          </p>
+          <form id="inv-start-form" novalidate>
+            <label class="field">
+              <span>Neste fakturanummer</span>
+              <input type="number" id="inv-start-input" min="1" placeholder="F.eks. 1051" />
+            </label>
+            <div class="actions">
+              <button type="submit" class="btn btn-primary" id="inv-start-submit">
+                Oppdater startnummer
+              </button>
+            </div>
+            <p class="status" id="inv-start-status" hidden></p>
+          </form>
+        </section>
+
+        <section class="card">
+          <h2 class="card-title">Importer og match bilagsvedlegg (ZIP)</h2>
+          <p class="card-hint">
+            Last opp ZIP med PDF-er og bilder fra Fiken, PowerOffice, Conta eller eAccounting.
+            Matchende filer legges direkte på bilaget; resten lagres trygt i bilagsarkivet.
+          </p>
+          <form id="zip-form" novalidate>
+            <label class="field">
+              <span>Tidligere program (valgfritt)</span>
+              <input type="text" id="zip-software" maxlength="120" placeholder="F.eks. Fiken" />
+            </label>
+            <label class="field">
+              <span>Bilagsarkiv (ZIP)</span>
+              <input type="file" id="zip-file" accept=".zip,application/zip" />
+            </label>
+            <div class="actions">
+              <button type="button" class="btn btn-ghost" id="zip-preview">
+                Forhåndsvis bilags-ZIP
+              </button>
+              <button type="submit" class="btn btn-primary" id="zip-submit">
+                Importer bilags-ZIP
+              </button>
+            </div>
+            <p class="status" id="zip-status" hidden></p>
+          </form>
+          <div id="zip-result" hidden></div>
+        </section>
+      </div>
+    </section>
+  </div>
+</BaseLayout>
+
+<style>
+  .page-head {
+    margin-bottom: 0.75rem;
+  }
+  .page-head h1 {
+    margin: 0;
+    font-size: clamp(1.6rem, 1.2rem + 1.6vw, 2.2rem);
+  }
+  .orgnr {
+    margin: 0.2rem 0 0;
+  }
+  .eyebrow {
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: var(--muted);
+    margin: 0 0 0.4rem;
+  }
+  .tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin: 1.25rem 0;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 0.5rem;
+  }
+  .tab {
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--fg);
+    border-radius: var(--radius-small);
+    padding: 0.55rem 0.95rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .tab[aria-selected='true'] {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-fg);
+  }
+  .countdown-box {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 1.1rem 1.25rem;
+    margin-bottom: 1.25rem;
+    border-radius: var(--radius);
+    border: 1px solid var(--border);
+    background: var(--surface);
+  }
+  .countdown-box[data-tone='waiting'] {
+    background: var(--gold-soft);
+    border-color: var(--gold);
+  }
+  .countdown-box[data-tone='ready'] {
+    background: var(--accent-soft);
+    border-color: var(--accent-line);
+  }
+  .countdown-eyebrow {
+    margin: 0 0 0.2rem;
+    font-size: 0.78rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted);
+  }
+  .countdown-title {
+    margin: 0 0 0.25rem;
+    font-size: 1.25rem;
+  }
+  .countdown-detail {
+    margin: 0;
+    color: var(--muted);
+    max-width: 44rem;
+  }
+  .countdown-meta {
+    font-weight: 700;
+    font-size: 1rem;
+  }
+  .split-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(21rem, 1fr));
+    gap: 1.25rem;
+    margin-top: 1.25rem;
+  }
+  .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-bottom: 1rem;
+  }
+  .inline-field {
+    min-width: 9rem;
+    margin: 0;
+  }
+  .check-grid {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    padding: 0.85rem;
+    margin: 0.9rem 0;
+    display: grid;
+    gap: 0.5rem;
+  }
+  .check-grid legend {
+    font-weight: 600;
+    padding: 0 0.35rem;
+  }
+  .check-item {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    cursor: pointer;
+  }
+  .progress-wrap {
+    margin-bottom: 1rem;
+  }
+  .progress-track {
+    height: 0.65rem;
+    border-radius: 999px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    overflow: hidden;
+  }
+  .progress-track span {
+    display: block;
+    height: 100%;
+    background: var(--accent);
+    width: 0%;
+    transition: width 0.2s ease;
+  }
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.6rem;
+    margin-top: 0.85rem;
+  }
+  .step-list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: grid;
+    gap: 0.65rem;
+  }
+  #avvikling-rot :global(.step-row) {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem 1rem;
+    padding: 0.85rem 1rem;
+    border-radius: var(--radius-small);
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+  }
+  #avvikling-rot :global(.step-body) {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  #avvikling-rot :global(.step-meta) {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+  @media (max-width: 40rem) {
+    #avvikling-rot :global(.step-row) {
+      flex-wrap: wrap;
+      align-items: flex-start;
+    }
+  }
+  #avvikling-rot :global(.step-title) {
+    margin: 0 0 0.2rem;
+    font-weight: 700;
+  }
+  #avvikling-rot :global(.step-detail) {
+    margin: 0;
+    color: var(--muted);
+    font-size: 0.9rem;
+  }
+  #avvikling-rot :global(.step-badge) {
+    display: inline-block;
+    padding: 0.15rem 0.55rem;
+    border-radius: 999px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    background: var(--surface);
+    border: 1px solid var(--border);
+  }
+  #avvikling-rot :global(.step-badge-done) {
+    background: var(--accent-soft);
+    border-color: var(--accent-line);
+    color: var(--accent);
+  }
+  #avvikling-rot :global(.result-list) {
+    margin: 0.75rem 0 0;
+    padding-left: 1.2rem;
+    font-size: 0.9rem;
+  }
+</style>
+
+<script>
+  import { ApiError, type Company } from '../lib/api';
+  import {
+    downloadLiquidationProtocolPdf,
+    getLiquidationStatus,
+    getStandaloneYearEndStatus,
+    importBilagZip,
+    importPartiesCsv,
+    importProductsCsv,
+    setInvoiceStartNumber,
+    upsertLiquidationCase,
+  } from '../lib/api_skatt_ekstra';
+  import { currentCompany, loadCompanies } from '../lib/company';
+  import { el, setStatus, show } from '../lib/dom';
+  import { orgnummer, todayIso } from '../lib/format';
+  import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
+  import {
+    computeCreditorDeadlineIso,
+    describeCreditorCountdown,
+    standaloneStepLabel,
+  } from '../lib/skatt_ekstra';
+
+  const pageStatus = el<HTMLParagraphElement>('#page-status');
+  const loadingBox = el('#loading');
+  const root = el('#avvikling-rot');
+
+  let company: Company;
+
+  const mayWrite = (): boolean => canInCompany(company, 'ledger:write');
+
+  function errorMessage(error: unknown, fallback: string): string {
+    return error instanceof ApiError ? error.message : fallback;
+  }
+
+  function triggerDownload(blob: Blob, filename: string): void {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  // --- Fanebytte ---
+  const tabs = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+  const panels: Record<string, HTMLElement> = {
+    avvikling: el('#panel-avvikling'),
+    selvstendig: el('#panel-selvstendig'),
+    migrering: el('#panel-migrering'),
+  };
+
+  function selectTab(name: string): void {
+    for (const tab of tabs) {
+      tab.setAttribute('aria-selected', tab.dataset.tab === name ? 'true' : 'false');
+    }
+    for (const [key, panel] of Object.entries(panels)) {
+      show(panel, key === name);
+    }
+  }
+
+  for (const tab of tabs) {
+    tab.addEventListener('click', () => {
+      if (tab.dataset.tab) selectTab(tab.dataset.tab);
+    });
+  }
+
+  // --- Fane 1: Avvikling av AS ---
+  async function loadLiquidation(): Promise<void> {
+    const status = await getLiquidationStatus(company.id);
+    const countdown = describeCreditorCountdown(
+      status.creditor_deadline_date,
+      status.days_until_creditor_deadline,
+    );
+    const box = el('#creditor-box');
+    box.dataset.tone = countdown.tone;
+    el('#creditor-headline').textContent = countdown.headline;
+    el('#creditor-detail').textContent = countdown.detail;
+    el('#liq-progress').textContent = `${status.completed_steps} av ${status.total_steps} steg fullført`;
+
+    const list = el<HTMLOListElement>('#liq-steps');
+    list.replaceChildren(
+      ...status.steps.map((step) => {
+        const li = document.createElement('li');
+        li.className = 'step-row';
+
+        const left = document.createElement('div');
+        left.className = 'step-body';
+        const title = document.createElement('p');
+        title.className = 'step-title';
+        title.textContent = `${step.order}. ${step.title}`;
+        const detail = document.createElement('p');
+        detail.className = 'step-detail';
+        detail.textContent = `${step.legal_ref} · ${step.detail}`;
+        left.append(title, detail);
+
+        const right = document.createElement('div');
+        right.className = 'step-meta';
+        const badge = document.createElement('span');
+        badge.className = step.done ? 'step-badge step-badge-done' : 'step-badge';
+        badge.textContent = step.done
+          ? step.auto_detected
+            ? 'Fullført (automatisk)'
+            : 'Fullført'
+          : 'Gjenstår';
+        right.append(badge);
+
+        if (step.action_url) {
+          const link = document.createElement('a');
+          link.href = step.action_url;
+          link.className = 'btn btn-ghost btn-small';
+          link.textContent = 'Åpne';
+          right.append(link);
+        }
+
+        li.append(left, right);
+        return li;
+      }),
+    );
+
+    const form = el<HTMLFormElement>('#liq-form');
+    show(el('#liq-form-card'), mayWrite());
+    el<HTMLInputElement>('#liq-decision-date').value =
+      status.dissolution_decision_date ?? todayIso();
+    el<HTMLInputElement>('#liq-brreg-date').value = status.brreg_notice_filed_date ?? '';
+    el<HTMLInputElement>('#liq-deletion-date').value = status.brreg_deletion_filed_date ?? '';
+    (form.elements.namedItem('board_resolution_done') as HTMLInputElement).checked =
+      status.board_resolution_done;
+    (form.elements.namedItem('gm_resolution_done') as HTMLInputElement).checked =
+      status.gm_resolution_done;
+    (form.elements.namedItem('final_mva_done') as HTMLInputElement).checked = status.final_mva_done;
+    (form.elements.namedItem('closing_done') as HTMLInputElement).checked = status.closing_done;
+    (form.elements.namedItem('forhaandsfastsetting_done') as HTMLInputElement).checked =
+      status.forhaandsfastsetting_done;
+    (form.elements.namedItem('rf1086_likvidasjon_done') as HTMLInputElement).checked =
+      status.rf1086_likvidasjon_done;
+    (form.elements.namedItem('archive_exported_done') as HTMLInputElement).checked =
+      status.archive_exported_done;
+    (form.elements.namedItem('notes') as HTMLTextAreaElement).value = status.notes;
+    updateDeadlineHint();
+  }
+
+  function updateDeadlineHint(): void {
+    const raw = el<HTMLInputElement>('#liq-brreg-date').value;
+    const deadline = computeCreditorDeadlineIso(raw);
+    el('#liq-deadline-hint').textContent = deadline
+      ? `Beregnet kreditorfrist (6 uker / 42 dager): ${deadline}`
+      : 'Beregnes automatisk til 42 dager etter innsendt oppløsningsmelding.';
+  }
+
+  el('#liq-brreg-date').addEventListener('change', updateDeadlineHint);
+
+  el<HTMLFormElement>('#liq-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget as HTMLFormElement;
+    const statusNode = el('#liq-form-status');
+    const submitBtn = el<HTMLButtonElement>('#liq-submit');
+    setStatus(statusNode, '');
+    const decisionDate = el<HTMLInputElement>('#liq-decision-date').value;
+    if (!decisionDate) {
+      setStatus(statusNode, 'Velg dato for oppløsningsvedtaket.');
+      return;
+    }
+    submitBtn.disabled = true;
+    try {
+      await upsertLiquidationCase(company.id, {
+        dissolution_decision_date: decisionDate,
+        brreg_notice_filed_date: el<HTMLInputElement>('#liq-brreg-date').value || null,
+        board_resolution_done: (form.elements.namedItem('board_resolution_done') as HTMLInputElement)
+          .checked,
+        gm_resolution_done: (form.elements.namedItem('gm_resolution_done') as HTMLInputElement)
+          .checked,
+        final_mva_done: (form.elements.namedItem('final_mva_done') as HTMLInputElement).checked,
+        closing_done: (form.elements.namedItem('closing_done') as HTMLInputElement).checked,
+        forhaandsfastsetting_done: (
+          form.elements.namedItem('forhaandsfastsetting_done') as HTMLInputElement
+        ).checked,
+        rf1086_likvidasjon_done: (
+          form.elements.namedItem('rf1086_likvidasjon_done') as HTMLInputElement
+        ).checked,
+        archive_exported_done: (
+          form.elements.namedItem('archive_exported_done') as HTMLInputElement
+        ).checked,
+        brreg_deletion_filed_date: el<HTMLInputElement>('#liq-deletion-date').value || null,
+        notes: (form.elements.namedItem('notes') as HTMLTextAreaElement).value,
+      });
+      setStatus(statusNode, 'Avviklingssaken ble oppdatert.', 'ok');
+      await loadLiquidation();
+    } catch (err) {
+      setStatus(statusNode, errorMessage(err, 'Kunne ikke lagre avviklingssaken.'));
+    } finally {
+      submitBtn.disabled = false;
+    }
+  });
+
+  async function fetchProtocol(kind: 'styre' | 'generalforsamling'): Promise<void> {
+    const statusNode = el('#pdf-status');
+    setStatus(statusNode, '');
+    try {
+      const blob = await downloadLiquidationProtocolPdf(company.id, kind, {
+        sted: el<HTMLInputElement>('#pdf-place').value.trim() || undefined,
+        moteleder: el<HTMLInputElement>('#pdf-chair').value.trim() || undefined,
+        medundertegner: el<HTMLInputElement>('#pdf-cosigner').value.trim() || undefined,
+      });
+      const prefix = kind === 'styre' ? 'styrevedtak-opplosning' : 'generalforsamlingsprotokoll-opplosning';
+      triggerDownload(blob, `${prefix}-${company.orgnr}.pdf`);
+    } catch (err) {
+      setStatus(statusNode, errorMessage(err, 'Kunne ikke generere protokoll-PDF.'));
+    }
+  }
+
+  el('#pdf-styre-btn').addEventListener('click', () => void fetchProtocol('styre'));
+  el('#pdf-gf-btn').addEventListener('click', () => void fetchProtocol('generalforsamling'));
+
+  // --- Fane 2: Selvstendig årsoppgjør ---
+  async function loadStandaloneYearEnd(): Promise<void> {
+    const statusNode = el('#sa-status');
+    setStatus(statusNode, '');
+    const yearVal = Number(el<HTMLInputElement>('#sa-year').value) || new Date().getFullYear() - 1;
+    try {
+      const data = await getStandaloneYearEndStatus(company.id, yearVal);
+      el('#sa-progress-bar').style.width = `${data.completion_percent}%`;
+      el('#sa-progress-text').textContent =
+        `${data.completed_steps} av ${data.applicable_steps} gjeldende steg fullført (${data.completion_percent} %) · ${data.voucher_count} bokførte bilag for ${data.year}.`;
+      el<HTMLOListElement>('#sa-steps').replaceChildren(
+        ...data.steps.map((step) => {
+          const li = document.createElement('li');
+          li.className = 'step-row';
+
+          const left = document.createElement('div');
+          left.className = 'step-body';
+          const title = document.createElement('p');
+          title.className = 'step-title';
+          title.textContent = `${step.order}. ${step.title}`;
+          const detail = document.createElement('p');
+          detail.className = 'step-detail';
+          detail.textContent = step.detail;
+          left.append(title, detail);
+
+          const right = document.createElement('div');
+          right.className = 'step-meta';
+          const badge = document.createElement('span');
+          badge.className = step.status === 'done' ? 'step-badge step-badge-done' : 'step-badge';
+          badge.textContent = standaloneStepLabel(step.status);
+          right.append(badge);
+
+          if (step.status !== 'not_applicable') {
+            const link = document.createElement('a');
+            link.href = step.action_url;
+            link.className = 'btn btn-ghost btn-small';
+            link.textContent = 'Gå til steg';
+            right.append(link);
+          }
+
+          li.append(left, right);
+          return li;
+        }),
+      );
+    } catch (err) {
+      setStatus(statusNode, errorMessage(err, 'Kunne ikke hente status for selvstendig årsoppgjør.'));
+    }
+  }
+
+  el('#sa-refresh').addEventListener('click', () => void loadStandaloneYearEnd());
+
+  // --- Fane 3: Migrering og bytte ---
+  async function runProductsCsv(dryRun: boolean): Promise<void> {
+    const file = el<HTMLInputElement>('#csv-prod-file').files?.[0];
+    const statusNode = el('#csv-prod-status');
+    const resultBox = el('#csv-prod-result');
+    setStatus(statusNode, '');
+    if (!file) {
+      setStatus(statusNode, 'Velg en produkt-CSV først.');
+      return;
+    }
+    const b1 = el<HTMLButtonElement>('#csv-prod-preview');
+    const b2 = el<HTMLButtonElement>('#csv-prod-submit');
+    b1.disabled = true;
+    b2.disabled = true;
+    try {
+      const res = await importProductsCsv(company.id, file, dryRun);
+      setStatus(
+        statusNode,
+        dryRun
+          ? `Forhåndsvisning: ${res.valid_rows} gyldige, ${res.skipped_count} duplikater, ${res.error_count} feil.`
+          : `Opprettet ${res.created_count} produkter (${res.skipped_count} duplikater, ${res.error_count} feil).`,
+        res.error_count === 0 ? 'ok' : 'error',
+      );
+      const ul = document.createElement('ul');
+      ul.className = 'result-list';
+      for (const r of res.rows.slice(0, 20)) {
+        const li = document.createElement('li');
+        li.textContent = `Rad ${r.row_number}: ${r.identifier} ${r.name} – ${r.message}`;
+        ul.append(li);
+      }
+      resultBox.replaceChildren(ul);
+      show(resultBox, res.rows.length > 0);
+    } catch (err) {
+      setStatus(statusNode, errorMessage(err, 'Kunne ikke importere produkt-CSV.'));
+    } finally {
+      b1.disabled = false;
+      b2.disabled = false;
+    }
+  }
+
+  el('#csv-prod-preview').addEventListener('click', () => void runProductsCsv(true));
+  el<HTMLFormElement>('#csv-prod-form').addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    void runProductsCsv(false);
+  });
+
+  async function runPartiesCsv(dryRun: boolean): Promise<void> {
+    const file = el<HTMLInputElement>('#csv-party-file').files?.[0];
+    const statusNode = el('#csv-party-status');
+    const resultBox = el('#csv-party-result');
+    setStatus(statusNode, '');
+    if (!file) {
+      setStatus(statusNode, 'Velg en CSV-fil med kunder eller leverandører først.');
+      return;
+    }
+    const b1 = el<HTMLButtonElement>('#csv-party-preview');
+    const b2 = el<HTMLButtonElement>('#csv-party-submit');
+    b1.disabled = true;
+    b2.disabled = true;
+    try {
+      const defaultType = el<HTMLSelectElement>('#csv-party-type').value as 'kunde' | 'leverandor';
+      const res = await importPartiesCsv(company.id, file, { defaultType, dryRun });
+      setStatus(
+        statusNode,
+        dryRun
+          ? `Forhåndsvisning: ${res.valid_rows} gyldige, ${res.skipped_count} duplikater, ${res.error_count} feil.`
+          : `Opprettet ${res.created_count} parter (${res.skipped_count} duplikater, ${res.error_count} feil).`,
+        res.error_count === 0 ? 'ok' : 'error',
+      );
+      const ul = document.createElement('ul');
+      ul.className = 'result-list';
+      for (const r of res.rows.slice(0, 20)) {
+        const li = document.createElement('li');
+        li.textContent = `Rad ${r.row_number}: ${r.identifier} ${r.name} – ${r.message}`;
+        ul.append(li);
+      }
+      resultBox.replaceChildren(ul);
+      show(resultBox, res.rows.length > 0);
+    } catch (err) {
+      setStatus(statusNode, errorMessage(err, 'Kunne ikke importere parter-CSV.'));
+    } finally {
+      b1.disabled = false;
+      b2.disabled = false;
+    }
+  }
+
+  el('#csv-party-preview').addEventListener('click', () => void runPartiesCsv(true));
+  el<HTMLFormElement>('#csv-party-form').addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    void runPartiesCsv(false);
+  });
+
+  el<HTMLFormElement>('#inv-start-form').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const statusNode = el('#inv-start-status');
+    const btn = el<HTMLButtonElement>('#inv-start-submit');
+    setStatus(statusNode, '');
+    const startNumber = Number(el<HTMLInputElement>('#inv-start-input').value);
+    if (!Number.isInteger(startNumber) || startNumber < 1) {
+      setStatus(statusNode, 'Oppgi et heltall på minst 1.');
+      return;
+    }
+    btn.disabled = true;
+    try {
+      const res = await setInvoiceStartNumber(company.id, startNumber);
+      setStatus(
+        statusNode,
+        `Fakturaserien er oppdatert fra ${res.previous_next_number} til ${res.next_number}.`,
+        'ok',
+      );
+    } catch (err) {
+      setStatus(statusNode, errorMessage(err, 'Kunne ikke oppdatere startnummeret.'));
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  async function runBilagZip(dryRun: boolean): Promise<void> {
+    const file = el<HTMLInputElement>('#zip-file').files?.[0];
+    const statusNode = el('#zip-status');
+    const resultBox = el('#zip-result');
+    setStatus(statusNode, '');
+    if (!file) {
+      setStatus(statusNode, 'Velg en ZIP-fil først.');
+      return;
+    }
+    const b1 = el<HTMLButtonElement>('#zip-preview');
+    const b2 = el<HTMLButtonElement>('#zip-submit');
+    b1.disabled = true;
+    b2.disabled = true;
+    try {
+      const software = el<HTMLInputElement>('#zip-software').value.trim() || undefined;
+      const res = await importBilagZip(company.id, file, { software, dryRun });
+      setStatus(
+        statusNode,
+        dryRun
+          ? `Forhåndsvisning: ${res.matched_count} matcher bilag, ${res.archived_unmatched_count} til bilagsarkiv, ${res.skipped_count} hoppet over.`
+          : `Ferdig: ${res.matched_count} vedlagt bilag, ${res.archived_unmatched_count} lagret i bilagsarkiv, ${res.skipped_count} hoppet over.`,
+        'ok',
+      );
+      const ul = document.createElement('ul');
+      ul.className = 'result-list';
+      for (const item of res.items.slice(0, 25)) {
+        const li = document.createElement('li');
+        li.textContent = `${item.path} – ${item.message}`;
+        ul.append(li);
+      }
+      resultBox.replaceChildren(ul);
+      show(resultBox, res.items.length > 0);
+    } catch (err) {
+      setStatus(statusNode, errorMessage(err, 'Kunne ikke lese bilags-ZIP.'));
+    } finally {
+      b1.disabled = false;
+      b2.disabled = false;
+    }
+  }
+
+  el('#zip-preview').addEventListener('click', () => void runBilagZip(true));
+  el<HTMLFormElement>('#zip-form').addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    void runBilagZip(false);
+  });
+
+  async function init(): Promise<void> {
+    const session = await loadSession();
+    if (session === null) {
+      redirectToLogin();
+      return;
+    }
+    try {
+      const companies = await loadCompanies();
+      const found = currentCompany(companies);
+      if (found === undefined) {
+        setStatus(pageStatus, 'Du har ingen selskap å vise ennå.');
+        show(loadingBox, false);
+        return;
+      }
+      company = found;
+      el('#orgnr').textContent = `Org.nr. ${orgnummer(company.orgnr)}`;
+      el<HTMLInputElement>('#sa-year').value = String(new Date().getFullYear());
+      await Promise.all([loadLiquidation(), loadStandaloneYearEnd()]);
+      show(loadingBox, false);
+      show(root, true);
+    } catch (err) {
+      show(loadingBox, false);
+      setStatus(pageStatus, errorMessage(err, 'Kunne ikke laste siden.'));
+    }
+  }
+
+  void init();
+</script>

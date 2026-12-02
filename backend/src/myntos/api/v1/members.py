@@ -24,6 +24,7 @@ companies these are, and who may add another one.
 """
 
 from datetime import datetime
+from typing import Literal
 
 from fastapi import APIRouter, BackgroundTasks, status
 from pydantic import BaseModel, EmailStr, Field
@@ -74,6 +75,9 @@ class InvitationResponse(BaseModel):
     # Who it was addressed to, when the inviter named somebody. Set by inviting
     # straight from the register's role list, and typeable by hand.
     full_name: str | None = None
+    # Optional payroll Employee id linked on acceptance, and target portal.
+    employee_id: int | None = None
+    portal: str | None = None
     # When it was sent, and by whom: the two things an administrator looking at
     # a pending invitation they do not recognise actually wants. ``invited_by``
     # is null when that account has since been deleted; the invitation outlives
@@ -103,15 +107,32 @@ class InviteRequest(BaseModel):
     # addressed to the address, and accepting it still requires signing in as
     # that address. See service.invite_member.
     full_name: str | None = Field(default=None, max_length=255)
+    # Optional payroll Employee id in this company to auto-link when accepted.
+    employee_id: int | None = None
+    # Optional portal destination: ``timelister`` (default for ``ansatt``),
+    # ``ansatt``, or ``regnskap``.
+    portal: Literal["regnskap", "timelister", "ansatt"] | None = None
 
 
 class ChangeRoleRequest(BaseModel):
     role: OrganizationRole
 
 
-def _invite_url(token: str) -> str:
-    base = get_settings().frontend_base_url.rstrip("/")
-    return f"{base}/invitasjon/?token={token}"
+def _invite_url(
+    token: str,
+    *,
+    role: OrganizationRole = OrganizationRole.MEMBER,
+    portal: str | None = None,
+) -> str:
+    settings = get_settings()
+    target_portal = portal or ("timelister" if role is OrganizationRole.EMPLOYEE else "regnskap")
+    if target_portal == "timelister":
+        base = settings.effective_timelister_base_url
+    elif target_portal == "ansatt":
+        base = settings.effective_ansatt_base_url
+    else:
+        base = settings.frontend_base_url.rstrip("/")
+    return f"{base}/invitasjon/#token={token}"
 
 
 def _invitation_response(
@@ -125,6 +146,8 @@ def _invitation_response(
         id=invitation.id,
         email=invitation.email,
         full_name=invitation.full_name,
+        employee_id=invitation.employee_id,
+        portal=invitation.portal,
         role=invitation.role.value,
         # as_utc, because SQLite hands the value back without its offset and an
         # expiry rendered without one is ambiguous to the client.
@@ -135,7 +158,11 @@ def _invitation_response(
         invited_by=inviter
         if inviter is not None
         else (invitation.invited_by.full_name if invitation.invited_by is not None else None),
-        invite_url=None if token is None else _invite_url(token),
+        invite_url=(
+            None
+            if token is None
+            else _invite_url(token, role=invitation.role, portal=invitation.portal)
+        ),
         email_sent=email_sent,
     )
 
@@ -241,6 +268,8 @@ async def invite_member(
         email=payload.email,
         role=payload.role,
         full_name=payload.full_name,
+        employee_id=payload.employee_id,
+        portal=payload.portal,
     )
     delivery = await _post_invitation(
         post, invitation, token=token, company=context.company.name, sender=user
@@ -307,12 +336,14 @@ async def _post_invitation(
     message says cannot reach one path and miss the other, which is exactly how
     a resend ends up being the only mail with no logo on it.
     """
+    from myntos.core.i18n import pick_language
+
     return await post.send(
         invitation_mail(
             to=invitation.email,
             company=company,
             role=invitation.role,
-            invite_url=_invite_url(token),
+            invite_url=_invite_url(token, role=invitation.role, portal=invitation.portal),
             expires_at=as_utc(invitation.expires_at),
             inviter_name=sender.full_name,
             # Named in the text, so an invitee who is unsure the message is
@@ -324,6 +355,7 @@ async def _post_invitation(
             inviter_email=sender.email if sender.email_verified else None,
             recipient_name=invitation.full_name,
             resent=resent,
+            language=pick_language(user_language=sender.preferred_language),
         )
     )
 
@@ -351,7 +383,12 @@ async def revoke_invitation(invitation_id: int, context: CurrentCompany, db: DbS
     call it (403 ``not_for_agent_keys``): who is let in is access management.
     """
     require_permission(context.membership.role, Permission.MEMBER_MANAGE)
-    await service.revoke_invitation(db, company_id=context.company.id, invitation_id=invitation_id)
+    await service.revoke_invitation(
+        db,
+        company_id=context.company.id,
+        invitation_id=invitation_id,
+        actor=context.membership,
+    )
 
 
 @router.patch("/companies/{company_id}/members/{user_id}")

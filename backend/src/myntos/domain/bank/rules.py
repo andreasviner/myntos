@@ -660,7 +660,7 @@ async def apply_rule_to_line(
     When ``rule_pk`` is omitted, the highest-priority active rule matching the
     line is selected.
     """
-    line = await bank_service.get_line(db, company=company, line_pk=line_pk)
+    line = await bank_service.get_line(db, company=company, line_pk=line_pk, for_update=True)
     chosen_rule: BankRule | None = None
     if rule_pk is not None:
         chosen_rule = await get_rule(db, company=company, rule_pk=rule_pk)

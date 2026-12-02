@@ -1,0 +1,288 @@
+"""Anonymous, zero-PII browser runtime error reporting (``POST /api/v1/klientfeil``).
+
+Captures unhandled JS errors, unhandled promise rejections, corrupt SSE frames,
+non-JSON 5xx responses, and cross-company response guards from the three Myntos
+frontends (``myntos.no``, ``timelister.myntos.no``, ``ansatt.myntos.no``) so
+client-side defects reach ``/drift/`` and the hourly operator notice alongside
+server errors (docs/operator.md).
+
+Privacy and anti-abuse invariants:
+- No authentication, no cookies read, no user or company IDs, no IP stored.
+- Access-log lines for this route are suppressed from ``uvicorn.access`` via
+  :func:`keep_out_of_the_access_log`, matching ``/api/v1/tilbakemeldinger``.
+- Body parsing happens manually with a 16 KiB ceiling so malformed or hostile
+  payloads never trigger FastAPI's ``RequestValidationError`` handler (which
+  logs at ERROR and would amplify spam onto ``/drift/``).
+- Every persisted field is strictly allowlisted: ``template`` comes from a
+  server-owned table keyed by ``kind``, ``exception`` must be a short code
+  identifier, ``page`` is normalized to a relative path without query/hash/IDs,
+  frames accept only Myntos-owned asset/page paths with ``code=None``.
+- Enforces trusted ``Origin`` against ``settings.all_cors_origins`` and a
+  global in-memory rate limit (no IP addresses tracked).
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+import threading
+import time
+from collections import deque
+from typing import Any
+
+from fastapi import APIRouter, Request, Response, status
+
+from myntos.core.config import get_settings
+from myntos.domain.server_errors import recorder
+
+PATH = "/klientfeil"
+_FULL_PATH = f"/api/v1{PATH}"
+
+router = APIRouter(tags=["meta"])
+
+#: Hard byte ceiling on incoming client-error JSON payloads.
+MAX_BODY_BYTES = 16 * 1024
+
+#: Maximum stack frames retained per browser report.
+MAX_FRAMES = 25
+
+#: Global sliding-window rate limit (accepted reports per window, zero IPs kept).
+_RATE_WINDOW_SECONDS = 60.0
+_MAX_REPORTS_PER_WINDOW = 60
+
+_ALLOWED_APPS = frozenset({"web", "timelister", "ansatt"})
+
+# Server-owned static templates keyed by allowlisted ``kind``. The browser never
+# supplies arbitrary text that reaches ``server_error.template``.
+_TEMPLATES: dict[str, str] = {
+    "unhandled_error": "Unhandled error in browser",
+    "unhandled_rejection": "Unhandled promise rejection in browser",
+    "api_invalid_json": "API returned invalid JSON in browser",
+    "api_unexpected_5xx": "API returned non-JSON 5xx in browser",
+    "sse_corrupt_frame": "Corrupt SSE frame in browser",
+    "wrong_company": "Cross-company API response mismatch in browser",
+    "caught_error": "Unexpected runtime error in browser",
+}
+
+# Explicit allowlist of standard JS/DOM and Myntos exception class names (SEC-29).
+# Arbitrary client-supplied identifiers collapse to "Error" so an unauthenticated
+# caller cannot mint unbounded distinct fingerprints in server_error.
+_ALLOWED_EXCEPTIONS = frozenset(
+    {
+        "Error",
+        "TypeError",
+        "ReferenceError",
+        "RangeError",
+        "SyntaxError",
+        "URIError",
+        "EvalError",
+        "AggregateError",
+        "DOMException",
+        "AbortError",
+        "SecurityError",
+        "NetworkError",
+        "NotAllowedError",
+        "InvalidStateError",
+        "QuotaExceededError",
+        "TimeoutError",
+        "DataError",
+        "DataCloneError",
+        "ChunkLoadError",
+        "UnhandledRejection",
+        "PromiseRejection",
+        "ApiError",
+        "WrongCompanyError",
+    }
+)
+
+_PAGE_CHAR_RE = re.compile(r"^/[A-Za-z0-9/_.{}\-]*$")
+_FILE_RE = re.compile(r"^(/_astro/|frontend/|timelister/|ansatt/|/)[A-Za-z0-9/_.\-]{1,199}$")
+_FUNC_RE = re.compile(r"^[A-Za-z0-9_$.<>/@\-]{1,120}$")
+_NUMERIC_SEGMENT_RE = re.compile(r"/\d+(?=/|$)")
+_UUID_SEGMENT_RE = re.compile(
+    r"/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(?=/|$)"
+)
+_LONG_TOKEN_SEGMENT_RE = re.compile(r"/[A-Za-z0-9_-]{20,}(?=/|$)")
+
+_rate_lock = threading.Lock()
+_recent_timestamps: deque[float] = deque()
+
+
+def reset_rate_limit() -> None:
+    """Clear the in-memory report rate limiter. For tests."""
+    with _rate_lock:
+        _recent_timestamps.clear()
+
+
+def _allow_rate(now: float | None = None) -> bool:
+    ts = time.monotonic() if now is None else now
+    cutoff = ts - _RATE_WINDOW_SECONDS
+    with _rate_lock:
+        while _recent_timestamps and _recent_timestamps[0] < cutoff:
+            _recent_timestamps.popleft()
+        if len(_recent_timestamps) >= _MAX_REPORTS_PER_WINDOW:
+            return False
+        _recent_timestamps.append(ts)
+        return True
+
+
+class _NotClientErrorRoute(logging.Filter):
+    """Drops uvicorn's access-log line for ``/api/v1/klientfeil`` so no IP is logged."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        args = record.args
+        if isinstance(args, tuple) and len(args) >= 3 and isinstance(args[2], str):
+            return not args[2].startswith(_FULL_PATH)
+        return True
+
+
+def keep_out_of_the_access_log() -> None:
+    """Install :class:`_NotClientErrorRoute` on ``uvicorn.access`` once."""
+    access = logging.getLogger("uvicorn.access")
+    if not any(isinstance(existing, _NotClientErrorRoute) for existing in access.filters):
+        access.addFilter(_NotClientErrorRoute())
+
+
+def _origin_allowed(origin: str | None) -> bool:
+    settings = get_settings()
+    allowed = [o for o in settings.all_cors_origins if o != "*"]
+    if not origin:
+        return False
+    normalized = origin.strip().rstrip("/").lower()
+    return any(candidate.strip().rstrip("/").lower() == normalized for candidate in allowed)
+
+
+def _sanitize_page(raw: object) -> str | None:
+    if not isinstance(raw, str):
+        return None
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in raw):
+        return None
+    cleaned = raw.strip()
+    if not cleaned or "://" in cleaned or "@" in cleaned or ".." in cleaned:
+        return None
+    cleaned = cleaned.split("?", 1)[0].split("#", 1)[0]
+    if not cleaned.startswith("/"):
+        return None
+    cleaned = _UUID_SEGMENT_RE.sub("/{id}", cleaned)
+    cleaned = _NUMERIC_SEGMENT_RE.sub("/{id}", cleaned)
+    cleaned = _LONG_TOKEN_SEGMENT_RE.sub("/{id}", cleaned)
+    if len(cleaned) > 200 or not _PAGE_CHAR_RE.match(cleaned):
+        return None
+    return cleaned
+
+
+def _sanitize_exception(raw: object) -> str:
+    if isinstance(raw, str):
+        candidate = raw.strip()
+        if candidate in _ALLOWED_EXCEPTIONS:
+            return candidate
+    return "Error"
+
+
+def _sanitize_frames(raw: object, *, page: str) -> list[dict[str, Any]]:
+    if not isinstance(raw, list):
+        return []
+    frames: list[dict[str, Any]] = []
+    for item in raw[-MAX_FRAMES:]:
+        if not isinstance(item, dict):
+            continue
+        raw_file = item.get("file")
+        if not isinstance(raw_file, str):
+            continue
+        file_path = raw_file.strip().split("?", 1)[0].split("#", 1)[0]
+        if (
+            not file_path
+            or ".." in file_path
+            or "://" in file_path
+            or "@" in file_path
+            or not _FILE_RE.match(file_path)
+        ):
+            continue
+        if not (
+            file_path.startswith(("/_astro/", "frontend/", "timelister/", "ansatt/"))
+            or file_path == page
+        ):
+            continue
+        raw_line = item.get("line")
+        if isinstance(raw_line, bool) or not isinstance(raw_line, int):
+            line_no = 0
+        else:
+            line_no = max(0, min(raw_line, 1_000_000))
+        raw_func = item.get("function")
+        func_name = "<anonymous>"
+        if isinstance(raw_func, str):
+            candidate = raw_func.strip()
+            if candidate and _FUNC_RE.match(candidate) and "@" not in candidate:
+                func_name = candidate
+        frames.append(
+            {
+                "file": file_path,
+                "line": line_no,
+                "function": func_name,
+                # Never accept client-supplied source lines.
+                "code": None,
+            }
+        )
+    return frames
+
+
+@router.post(
+    PATH,
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses={
+        204: {"description": "Report accepted (or dropped by rate limiter)."},
+        400: {"description": "Malformed or rejected client error payload."},
+        403: {"description": "Untrusted Origin header."},
+    },
+)
+async def report_client_error(request: Request) -> Response:
+    """Record an anonymous, zero-PII browser runtime error from a Myntos frontend.
+
+    Accepts structured crash metadata (app identifier, allowlisted error kind,
+    exception type name, normalized relative page path, and first-party script
+    stack frames without messages or values) from trusted Myntos browser origins
+    and counts it into the operator error log without storing cookies, user or
+    company IDs, or client IP addresses. Not callable by API keys.
+    """
+    if not _origin_allowed(request.headers.get("origin")):
+        return Response(status_code=status.HTTP_403_FORBIDDEN)
+
+    raw_body = await request.body()
+    if not raw_body or len(raw_body) > MAX_BODY_BYTES:
+        return Response(status_code=status.HTTP_400_BAD_REQUEST)
+
+    try:
+        payload: object = json.loads(raw_body)
+    except (UnicodeDecodeError, ValueError):
+        return Response(status_code=status.HTTP_400_BAD_REQUEST)
+
+    if not isinstance(payload, dict):
+        return Response(status_code=status.HTTP_400_BAD_REQUEST)
+
+    app_name = payload.get("app")
+    if not isinstance(app_name, str) or app_name not in _ALLOWED_APPS:
+        return Response(status_code=status.HTTP_400_BAD_REQUEST)
+
+    kind = payload.get("kind")
+    if not isinstance(kind, str) or kind not in _TEMPLATES:
+        return Response(status_code=status.HTTP_400_BAD_REQUEST)
+
+    page = _sanitize_page(payload.get("page"))
+    if page is None:
+        return Response(status_code=status.HTTP_400_BAD_REQUEST)
+
+    exception_name = _sanitize_exception(payload.get("exception"))
+    frames = _sanitize_frames(payload.get("frames"), page=page)
+
+    if not _allow_rate():
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    recorder.record_client_error(
+        logger_name=f"myntos.frontend.{app_name}",
+        template=_TEMPLATES[kind],
+        route=page,
+        exception=exception_name,
+        frames=frames,
+    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

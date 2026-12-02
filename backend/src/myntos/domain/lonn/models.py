@@ -51,6 +51,33 @@ class PayrollVariableKind(enum.StrEnum):
     PROVISJON = "provisjon"
     TILLEGG = "tillegg"
     TREKK = "trekk"
+    STYREHONORAR = "styrehonorar"
+    FRILANSER = "frilanser"
+    KAAR = "kaar"
+
+
+class BenefitKind(enum.StrEnum):
+    EKOM = "ekom"
+    FIRMABIL = "firmabil"
+    FORSIKRING = "forsikring"
+    FRI_BOLIG = "fri_bolig"
+    ANNET = "annet"
+
+
+class DeductionKind(enum.StrEnum):
+    UTLEGGSTREKK = "utleggstrekk"
+    BIDRAGSTREKK = "bidragstrekk"
+    FAGFORENING = "fagforening"
+    ANNET_TREKK = "annet_trekk"
+
+
+class PayCodeCategory(enum.StrEnum):
+    LONN = "lonn"
+    TILLEGG = "tillegg"
+    STYREHONORAR = "styrehonorar"
+    FRILANSER = "frilanser"
+    KAAR = "kaar"
+    TREKK = "trekk"
 
 
 class NavRefundKind(enum.StrEnum):
@@ -136,11 +163,18 @@ class Employee(Base):
         ),
         CheckConstraint("skattekort_frikort_brukt >= 0", name="frikort_brukt"),
         Index("ix_employee_company_active", "company_id", "is_active"),
+        Index("ix_employee_company_user", "company_id", "user_id"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     company_id: Mapped[int] = mapped_column(
         ForeignKey("company.id", ondelete="CASCADE"), nullable=False
+    )
+    # Optional link to a company member user account for Ansattportal (/min-lonn/).
+    # Nullable with ON DELETE SET NULL so GDPR account erasure never breaks payroll history.
+    user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("app_user.id", ondelete="SET NULL", name="fk_employee_user"),
+        nullable=True,
     )
     employee_number: Mapped[str | None] = mapped_column(String(32))
     full_name: Mapped[str] = mapped_column(String(255), nullable=False)
@@ -307,6 +341,12 @@ class PayrollRun(Base):
     total_net_deduction: Mapped[Decimal] = mapped_column(
         AMOUNT, nullable=False, default=Decimal("0.00")
     )
+    total_taxable_benefits: Mapped[Decimal] = mapped_column(
+        AMOUNT, nullable=False, default=Decimal("0.00")
+    )
+    total_garnishment_deduction: Mapped[Decimal] = mapped_column(
+        AMOUNT, nullable=False, default=Decimal("0.00")
+    )
 
     transaction_pk: Mapped[int | None] = mapped_column(
         ForeignKey("gl_transaction.id", ondelete="RESTRICT")
@@ -353,6 +393,8 @@ class PayrollRunLine(Base):
         CheckConstraint("travel_tax_free >= 0", name="travel_tax_free"),
         CheckConstraint("travel_taxable >= 0", name="travel_taxable"),
         CheckConstraint("net_deduction >= 0", name="net_deduction"),
+        CheckConstraint("taxable_benefits >= 0", name="tax_ben"),
+        CheckConstraint("garnishment_deduction >= 0", name="garn_ded"),
         Index("ix_payroll_line_company_run", "company_id", "payroll_run_id"),
         Index("ix_payroll_line_company_employee", "company_id", "employee_id"),
     )
@@ -410,6 +452,12 @@ class PayrollRunLine(Base):
     )
     travel_taxable: Mapped[Decimal] = mapped_column(AMOUNT, nullable=False, default=Decimal("0.00"))
     net_deduction: Mapped[Decimal] = mapped_column(AMOUNT, nullable=False, default=Decimal("0.00"))
+    taxable_benefits: Mapped[Decimal] = mapped_column(
+        AMOUNT, nullable=False, default=Decimal("0.00")
+    )
+    garnishment_deduction: Mapped[Decimal] = mapped_column(
+        AMOUNT, nullable=False, default=Decimal("0.00")
+    )
 
     payslip_storage_key: Mapped[str | None] = mapped_column(String(255))
     payslip_sha256: Mapped[str | None] = mapped_column(String(64))
@@ -422,15 +470,26 @@ class PayrollRunLine(Base):
         cascade="all, delete-orphan",
         order_by="PayrollVariableLine.id",
     )
+    benefit_lines: Mapped[list[PayrollRunBenefitLine]] = relationship(
+        back_populates="payroll_run_line",
+        cascade="all, delete-orphan",
+        order_by="PayrollRunBenefitLine.id",
+    )
+    deduction_lines: Mapped[list[PayrollRunDeductionLine]] = relationship(
+        back_populates="payroll_run_line",
+        cascade="all, delete-orphan",
+        order_by="PayrollRunDeductionLine.id",
+    )
 
 
 class PayrollVariableLine(Base):
-    """One hourly, overtime, bonus, commission, supplement, or deduction row on a payroll line."""
+    """One hourly, overtime, bonus, commission, honorarium, supplement, or deduction row."""
 
     __tablename__ = "payroll_variable_line"
     __table_args__ = (
         CheckConstraint(
-            "kind IN ('timelonn', 'overtid', 'bonus', 'provisjon', 'tillegg', 'trekk')",
+            "kind IN ('timelonn', 'overtid', 'bonus', 'provisjon', 'tillegg', 'trekk', "
+            "'styrehonorar', 'frilanser', 'kaar')",
             name="kind",
         ),
         CheckConstraint("amount > 0", name="pos_amount"),
@@ -457,11 +516,19 @@ class PayrollVariableLine(Base):
         ForeignKey("employee.id", ondelete="RESTRICT", name="fk_payroll_var_line_emp"),
         nullable=False,
     )
+    pay_code_id: Mapped[int | None] = mapped_column(
+        ForeignKey("payroll_pay_code.id", ondelete="SET NULL", name="fk_payroll_var_line_paycode"),
+        nullable=True,
+    )
     kind: Mapped[str] = mapped_column(String(24), nullable=False)
     description: Mapped[str] = mapped_column(String(255), nullable=False)
     hours: Mapped[Decimal | None] = mapped_column(Numeric(10, 2), nullable=True)
     rate: Mapped[Decimal | None] = mapped_column(Numeric(18, 2), nullable=True)
     amount: Mapped[Decimal] = mapped_column(AMOUNT, nullable=False)
+    gl_account: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    aga_liable: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    taxable: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    amelding_beskrivelse: Mapped[str | None] = mapped_column(String(64), nullable=True)
     feriepenger_eligible: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     is_net_deduction: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
 
@@ -544,3 +611,211 @@ class NavRefundClaim(Base):
     )
 
     employee: Mapped[Employee] = relationship()
+
+
+class EmployeeBenefit(Base):
+    """Recurring taxable non-cash employee benefit (naturalytelse: EKOM, firmabil, etc.)."""
+
+    __tablename__ = "employee_benefit"
+    __table_args__ = (
+        CheckConstraint(
+            "benefit_kind IN ('ekom', 'firmabil', 'forsikring', 'fri_bolig', 'annet')",
+            name="kind",
+        ),
+        CheckConstraint("monthly_taxable_value >= 0", name="val"),
+        CheckConstraint("car_list_price IS NULL OR car_list_price > 0", name="car_price"),
+        CheckConstraint("end_date IS NULL OR end_date >= start_date", name="dates"),
+        Index("ix_emp_benefit_company_emp", "company_id", "employee_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(
+        ForeignKey("company.id", ondelete="CASCADE", name="fk_emp_benefit_company"),
+        nullable=False,
+    )
+    employee_id: Mapped[int] = mapped_column(
+        ForeignKey("employee.id", ondelete="CASCADE", name="fk_emp_benefit_employee"),
+        nullable=False,
+    )
+    benefit_kind: Mapped[str] = mapped_column(String(24), nullable=False)
+    description: Mapped[str] = mapped_column(String(255), nullable=False)
+    monthly_taxable_value: Mapped[Decimal] = mapped_column(AMOUNT, nullable=False)
+    car_list_price: Mapped[Decimal | None] = mapped_column(AMOUNT, nullable=True)
+    car_first_reg_year: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    start_date: Mapped[date] = mapped_column(Date, nullable=False)
+    end_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+
+    employee: Mapped[Employee] = relationship()
+
+
+class EmployeeDeduction(Base):
+    """Recurring post-tax payroll deduction (utleggstrekk, bidragstrekk, fagforening)."""
+
+    __tablename__ = "employee_deduction"
+    __table_args__ = (
+        CheckConstraint(
+            "deduction_kind IN ('utleggstrekk', 'bidragstrekk', 'fagforening', 'annet_trekk')",
+            name="kind",
+        ),
+        CheckConstraint("monthly_amount IS NULL OR monthly_amount > 0", name="mo_amt"),
+        CheckConstraint(
+            "percent_of_gross IS NULL OR (percent_of_gross > 0 AND percent_of_gross <= 100)",
+            name="pct",
+        ),
+        CheckConstraint("total_debt_amount IS NULL OR total_debt_amount > 0", name="debt"),
+        CheckConstraint("deducted_so_far >= 0", name="so_far"),
+        CheckConstraint("end_date IS NULL OR end_date >= start_date", name="dates"),
+        Index("ix_emp_ded_company_emp", "company_id", "employee_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(
+        ForeignKey("company.id", ondelete="CASCADE", name="fk_emp_ded_company"),
+        nullable=False,
+    )
+    employee_id: Mapped[int] = mapped_column(
+        ForeignKey("employee.id", ondelete="CASCADE", name="fk_emp_ded_employee"),
+        nullable=False,
+    )
+    deduction_kind: Mapped[str] = mapped_column(String(24), nullable=False)
+    creditor_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    # 11-digit Norwegian bank account for garnishment remittance; never modifiable by agent keys.
+    creditor_account: Mapped[str | None] = mapped_column(String(11), nullable=True)
+    kid: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    monthly_amount: Mapped[Decimal | None] = mapped_column(AMOUNT, nullable=True)
+    percent_of_gross: Mapped[Decimal | None] = mapped_column(Numeric(5, 2), nullable=True)
+    total_debt_amount: Mapped[Decimal | None] = mapped_column(AMOUNT, nullable=True)
+    deducted_so_far: Mapped[Decimal] = mapped_column(
+        AMOUNT, nullable=False, default=Decimal("0.00")
+    )
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    start_date: Mapped[date] = mapped_column(Date, nullable=False)
+    end_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+
+    employee: Mapped[Employee] = relationship()
+
+
+class CustomPayCode(Base):
+    """Company-defined payroll pay code (lønnsart) with GL account and tax/AGA/A-melding flags."""
+
+    __tablename__ = "payroll_pay_code"
+    __table_args__ = (
+        UniqueConstraint("company_id", "code", name="uq_pay_code_company_code"),
+        CheckConstraint(
+            "category IN ('lonn', 'tillegg', 'styrehonorar', 'frilanser', 'kaar', 'trekk')",
+            name="cat",
+        ),
+        Index("ix_pay_code_company_active", "company_id", "active"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(
+        ForeignKey("company.id", ondelete="CASCADE", name="fk_pay_code_company"),
+        nullable=False,
+    )
+    code: Mapped[str] = mapped_column(String(32), nullable=False)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    category: Mapped[str] = mapped_column(String(24), nullable=False)
+    gl_account: Mapped[str] = mapped_column(String(32), nullable=False)
+    aga_liable: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    feriepenger_eligible: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    taxable: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    amelding_beskrivelse: Mapped[str] = mapped_column(String(64), nullable=False)
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+
+
+class PayrollRunBenefitLine(Base):
+    """Immutable snapshot of one taxable non-cash benefit applied to a payroll run line."""
+
+    __tablename__ = "payroll_run_benefit_line"
+    __table_args__ = (
+        CheckConstraint("taxable_value >= 0", name="val"),
+        Index("ix_pr_ben_company_run", "company_id", "payroll_run_id"),
+        Index("ix_pr_ben_run_line", "payroll_run_line_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(
+        ForeignKey("company.id", ondelete="CASCADE", name="fk_pr_ben_company"),
+        nullable=False,
+    )
+    payroll_run_id: Mapped[int] = mapped_column(
+        ForeignKey("payroll_run.id", ondelete="CASCADE", name="fk_pr_ben_run"),
+        nullable=False,
+    )
+    payroll_run_line_id: Mapped[int] = mapped_column(
+        ForeignKey("payroll_run_line.id", ondelete="CASCADE", name="fk_pr_ben_line"),
+        nullable=False,
+    )
+    employee_id: Mapped[int] = mapped_column(
+        ForeignKey("employee.id", ondelete="RESTRICT", name="fk_pr_ben_emp"),
+        nullable=False,
+    )
+    benefit_id: Mapped[int | None] = mapped_column(
+        ForeignKey("employee_benefit.id", ondelete="SET NULL", name="fk_pr_ben_benefit"),
+        nullable=True,
+    )
+    benefit_kind: Mapped[str] = mapped_column(String(24), nullable=False)
+    description: Mapped[str] = mapped_column(String(255), nullable=False)
+    gl_account: Mapped[str] = mapped_column(String(32), nullable=False)
+    taxable_value: Mapped[Decimal] = mapped_column(AMOUNT, nullable=False)
+
+    payroll_run_line: Mapped[PayrollRunLine] = relationship(back_populates="benefit_lines")
+
+
+class PayrollRunDeductionLine(Base):
+    """Immutable snapshot of one garnishment/union deduction applied to a payroll run line."""
+
+    __tablename__ = "payroll_run_deduction_line"
+    __table_args__ = (
+        CheckConstraint("amount >= 0", name="amt"),
+        Index("ix_pr_ded_company_run", "company_id", "payroll_run_id"),
+        Index("ix_pr_ded_run_line", "payroll_run_line_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(
+        ForeignKey("company.id", ondelete="CASCADE", name="fk_pr_ded_company"),
+        nullable=False,
+    )
+    payroll_run_id: Mapped[int] = mapped_column(
+        ForeignKey("payroll_run.id", ondelete="CASCADE", name="fk_pr_ded_run"),
+        nullable=False,
+    )
+    payroll_run_line_id: Mapped[int] = mapped_column(
+        ForeignKey("payroll_run_line.id", ondelete="CASCADE", name="fk_pr_ded_line"),
+        nullable=False,
+    )
+    employee_id: Mapped[int] = mapped_column(
+        ForeignKey("employee.id", ondelete="RESTRICT", name="fk_pr_ded_emp"),
+        nullable=False,
+    )
+    deduction_id: Mapped[int | None] = mapped_column(
+        ForeignKey("employee_deduction.id", ondelete="SET NULL", name="fk_pr_ded_deduction"),
+        nullable=True,
+    )
+    deduction_kind: Mapped[str] = mapped_column(String(24), nullable=False)
+    creditor_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    gl_account: Mapped[str] = mapped_column(String(32), nullable=False)
+    amount: Mapped[Decimal] = mapped_column(AMOUNT, nullable=False)
+
+    payroll_run_line: Mapped[PayrollRunLine] = relationship(back_populates="deduction_lines")

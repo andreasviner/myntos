@@ -163,8 +163,8 @@ ask the person before choosing a paid level if they have not said.
    `{"type": "revisor", "fra": "2026-01-01", "til": "2026-11-27", "niva": "free"}`
    or `{"type": "rydding"}`
    (`fra` and `til` optional, defaulting to this year so far in Norway; `niva`
-   is `free`, `medium` or `thinking`, default `free`; send a `Myntos-Note`
-   header when your key writes with approval).
+   is `free`, `medium`, `thinking` or `ultra` (`pro`/`ekspert`), default `free`;
+   send a `Myntos-Note` header when your key writes with approval).
    - **200** with `{"rapport": {…}, "kjoring": null}`: every voucher in the
      period and its comparison was already read and a report for the exact
      same input (including current dismissals for `revisor`) already exists at
@@ -177,9 +177,10 @@ ask the person before choosing a paid level if they have not said.
      them to approve it under «Godkjenning» (`myntos-godkjenning`).
    Tagging unread vouchers first always runs at `free` and counts against no
    quota; only the analysis or review step itself counts against the weekly
-   quota at `medium`/`thinking`. Asking for a paid level with no plan or with
-   0 % quota left falls back to `free` with an explanation in `notices` (never
-   refused).
+   quota at `medium`/`thinking`/`ultra`. Asking for `ultra` on `start`/`pluss`
+   falls back to `thinking` with a notice, and asking for a paid level with no
+   plan or with 0 % quota left falls back to `free` with an explanation in
+   `notices` (never refused).
 6. **Cancel a run** (`write` scope):
    `POST /api/v1/companies/{company_id}/analyse/kjoringer/{run_id}/avbryt`.
    Stops a queued or running run before its next batch or step. Vouchers

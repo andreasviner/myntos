@@ -45,6 +45,7 @@ company's delegation must never be handed to a caller acting for another.
 from __future__ import annotations
 
 import asyncio
+import logging
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -62,6 +63,8 @@ from myntos.auth.signing_keys import (
 )
 from myntos.core.clock import utc_now
 from myntos.core.config import Settings, get_settings
+
+logger = logging.getLogger(__name__)
 
 # The grant's own lifetime. Maskinporten caps exp - iat at 120 seconds; 60 is
 # comfortably inside that and still tolerant of a slow request.
@@ -250,6 +253,14 @@ class JwtGrantTokenProvider:
             if cached is not None and cached.is_usable(utc_now()):
                 return cached.access_token
             token = await self._request_token(scope, organization, systemuser_org, external_ref)
+            now = utc_now()
+            # Prune expired tokens and enforce a hard ceiling so long-running
+            # processes never retain expired bearer tokens or grow unbounded.
+            expired = [k for k, v in self._tokens.items() if not v.is_usable(now)]
+            for k in expired:
+                self._tokens.pop(k, None)
+            if len(self._tokens) >= 256:
+                self._tokens.pop(next(iter(self._tokens)))
             self._tokens[key] = token
             return token.access_token
 
@@ -276,6 +287,9 @@ class JwtGrantTokenProvider:
                     headers={"Accept": "application/json"},
                 )
             except httpx.HTTPError as error:
+                logger.error(
+                    "Maskinporten token request failed: %s", type(error).__name__, exc_info=error
+                )
                 raise MaskinportenError("could not reach Maskinporten") from error
 
         if response.status_code != httpx.codes.OK:
@@ -284,18 +298,25 @@ class JwtGrantTokenProvider:
             # different piece of configuration. It cannot contain the assertion,
             # so it is safe to pass on — but the token, if there were one, would
             # not be in an error response either way.
+            logger.error("Maskinporten refused token grant with HTTP %d", response.status_code)
             raise MaskinportenError(
                 f"Maskinporten refused the grant ({response.status_code}): "
                 f"{_error_summary(response)}"
             )
 
         try:
-            payload: dict[str, Any] = response.json()
+            payload: Any = response.json()
         except ValueError as error:
+            logger.error("Maskinporten token response was not valid JSON", exc_info=error)
             raise MaskinportenError("Maskinporten's answer was not JSON") from error
+
+        if not isinstance(payload, dict):
+            logger.error("Maskinporten token response was not a JSON object")
+            raise MaskinportenError("Maskinporten's answer was not a JSON object")
 
         access_token = payload.get("access_token")
         if not isinstance(access_token, str) or not access_token:
+            logger.error("Maskinporten token response carried no access_token")
             raise MaskinportenError("Maskinporten's answer carried no access_token")
 
         # A missing or unreadable expires_in is treated as "expires now": the
@@ -366,19 +387,28 @@ class JwtGrantTokenProvider:
             try:
                 response = await http.get(self._well_known_url)
             except httpx.HTTPError as error:
+                logger.error(
+                    "Maskinporten discovery fetch failed: %s", type(error).__name__, exc_info=error
+                )
                 raise MaskinportenError(
                     f"could not read Maskinporten's discovery document at {self._well_known_url}"
                 ) from error
         if response.status_code != httpx.codes.OK:
+            logger.error("Maskinporten discovery answered HTTP %d", response.status_code)
             raise MaskinportenError(
                 f"could not read Maskinporten's discovery document ({response.status_code})"
             )
         try:
-            metadata: dict[str, Any] = response.json()
+            metadata: Any = response.json()
         except ValueError as error:
+            logger.error("Maskinporten discovery document was not valid JSON", exc_info=error)
             raise MaskinportenError("Maskinporten's discovery document was not JSON") from error
+        if not isinstance(metadata, dict):
+            logger.error("Maskinporten discovery document was not a JSON object")
+            raise MaskinportenError("Maskinporten's discovery document was not a JSON object")
         for required in ("issuer", "token_endpoint"):
             if not isinstance(metadata.get(required), str):
+                logger.error("Maskinporten discovery document missing required field %s", required)
                 raise MaskinportenError(f"discovery document is missing '{required}'")
         self._metadata = metadata
         self._metadata_fetched_at = utc_now()

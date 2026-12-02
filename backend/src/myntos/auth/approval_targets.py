@@ -579,9 +579,12 @@ async def describe(
     """One line for each record the request's path names, the company aside."""
     lines: list[str] = []
     for name, raw in path_parameters(app, method, path).items():
-        if name == "company_id" or not raw.isdigit():
+        cleaned = raw.strip()
+        if cleaned.startswith("+"):
+            cleaned = cleaned[1:]
+        if name == "company_id" or not (cleaned.isascii() and cleaned.isdigit()):
             continue
-        pk = int(raw)
+        pk = int(cleaned)
         describe_one = _DESCRIBE.get(name)
         if describe_one is None:
             lines.append(f"{_NAMED.get(name, name)} med nummer {pk}")

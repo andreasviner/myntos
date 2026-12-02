@@ -11,6 +11,10 @@
  * prove that a refused request never reaches the network at all.
  */
 
+import { readdirSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 function fakeStorage(initial: Record<string, string> = {}) {
@@ -375,6 +379,64 @@ describe('JSON request headers on Peppol and Mottatt mutations', () => {
     expect((init2.headers as Record<string, string>)['Content-Type']).toBe('application/json');
     expect(JSON.parse(String(init2.body))).toEqual({ type_code: 'datakostnad' });
   });
+
+  it('sends Content-Type: application/json for routeKiIntent', async () => {
+    // Calling request() with body: JSON.stringify(...) without Content-Type makes
+    // fetch send text/plain, which FastAPI rejects with 422 model_attributes_type
+    // ("Input should be a valid dictionary or object to extract fields from").
+    const { api, fetchMock } = await load(storedCompany(12), {
+      kind: 'ki_chat',
+      href: '/ki/',
+      label: 'KI-chat',
+      summary: 'Åpner KI-chat',
+      ki_used: true,
+      prompt: 'hva er det dyreste jeg har kjøpt?',
+      tilbud: null,
+      kontantstrom: null,
+      manuelt_bilag: null,
+    });
+
+    await api.routeKiIntent(12, 'hva er det dyreste jeg har kjøpt?', 'thinking');
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url.endsWith('/api/v1/companies/12/ki/ruter')).toBe(true);
+    expect(init.method).toBe('POST');
+    expect((init.headers as Record<string, string>)['Content-Type']).toBe('application/json');
+    expect(JSON.parse(String(init.body))).toEqual({
+      text: 'hva er det dyreste jeg har kjøpt?',
+      level: 'thinking',
+    });
+  });
+
+  it('never sends body: JSON.stringify(...) in api*.ts without Content-Type: application/json', () => {
+    // Guard against repeating the Peppol / routeKiIntent mistake: every JSON
+    // payload helper should go through json() or set Content-Type explicitly.
+    const libDir = dirname(fileURLToPath(import.meta.url));
+    const apiFiles = readdirSync(libDir).filter(
+      (name) => (name === 'api.ts' || name.startsWith('api_')) && !name.endsWith('.test.ts'),
+    );
+    expect(apiFiles.length).toBeGreaterThan(0);
+
+    for (const filename of apiFiles) {
+      const source = readFileSync(join(libDir, filename), 'utf8');
+      const lines = source.split('\n');
+      for (let i = 0; i < lines.length; i++) {
+        if (!/body\s*:\s*JSON\.stringify\(/.test(lines[i]!)) continue;
+        const window = lines.slice(Math.max(0, i - 6), i + 1).join('\n');
+        expect(
+          window,
+          `${filename}:${i + 1} sends body: JSON.stringify(...) without Content-Type: application/json — use json() instead`,
+        ).toContain('application/json');
+      }
+    }
+  });
+
+  it('fetches unhandled Mottatt counts under the active company', async () => {
+    const { api, fetchMock } = await load(storedCompany(12), { total: 3, ehf: 2, epost: 1 });
+    const counts = await api.getIncomingCounts(12);
+    expect(counts).toEqual({ total: 3, ehf: 2, epost: 1 });
+    const [url] = fetchMock.mock.calls[0] as unknown as [string];
+    expect(url.endsWith('/api/v1/companies/12/mottak/antall')).toBe(true);
+  });
 });
 
 describe('repatriation export and section 7-5 download URLs', () => {
@@ -457,6 +519,8 @@ describe('KI chat SSE streaming with charts', () => {
     const deltas: string[] = [];
     const charts: unknown[] = [];
     const turn = await api.streamKiChatMessage(12, 4, 'Vis graf', 'free', {
+      currentPage: '/faktura/',
+      surface: 'help',
       onDelta: (piece) => deltas.push(piece),
       onChart: (received) => charts.push(received),
     });
@@ -464,5 +528,14 @@ describe('KI chat SSE streaming with charts', () => {
     expect(deltas).toEqual(['Her er grafen.']);
     expect(charts).toEqual([chart]);
     expect(turn.assistant_message.charts).toEqual([chart]);
+    const sentInit = (fetchMock.mock.calls[0] as unknown[] | undefined)?.[1] as
+      | RequestInit
+      | undefined;
+    expect(JSON.parse(String(sentInit?.body ?? '{}'))).toEqual({
+      content: 'Vis graf',
+      level: 'free',
+      current_page: '/faktura/',
+      surface: 'help',
+    });
   });
 });

@@ -13,14 +13,15 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
 from dataclasses import asdict
 from datetime import timedelta
 from decimal import Decimal
 from typing import Any
 
 import pytest
-from fastapi import FastAPI
+from fastapi import BackgroundTasks, FastAPI
+from fastapi.responses import StreamingResponse
 from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
@@ -855,3 +856,275 @@ async def test_brreg_failure_is_logged_and_recorded(caplog: pytest.LogCaptureFix
     [kept] = RECORDER.take()
     assert kept.logger == "myntos.integrations.brreg"
     assert "987654321" not in caplog.text + _kept(kept)
+
+
+# --- Pure-ASGI capture, route propagation, loop & recursion hardening -------------
+
+
+def test_post_header_streaming_and_background_task_crashes_are_captured(
+    client: TestClient,
+) -> None:
+    """Pure-ASGI UnhandledErrorMiddleware captures failures after http.response.start."""
+    app: FastAPI = client.app  # type: ignore[assignment]
+
+    @app.get("/api/v1/test-stream-crash/{company_id}")
+    async def stream_crash(company_id: int) -> StreamingResponse:
+        del company_id
+
+        async def chunks() -> AsyncIterator[bytes]:
+            yield b"first-chunk\n"
+            raise RuntimeError(f"mid-stream boom for {NAME}")
+
+        return StreamingResponse(chunks(), media_type="text/plain")
+
+    @app.get("/api/v1/test-bg-crash/{company_id}")
+    async def bg_crash(company_id: int, tasks: BackgroundTasks) -> dict[str, bool]:
+        del company_id
+
+        def fail_bg() -> None:
+            raise ValueError(f"background crash for {NAME}")
+
+        tasks.add_task(fail_bg)
+        return {"ok": True}
+
+    RECORDER.take()
+    with pytest.raises(RuntimeError):
+        client.get("/api/v1/test-stream-crash/42", headers={"Origin": TEST_ORIGIN})
+    stream_recorded = RECORDER.take()
+    assert len(stream_recorded) == 1
+    assert stream_recorded[0].route == "GET /api/v1/test-stream-crash/{company_id}"
+    assert stream_recorded[0].exception == "RuntimeError"
+    assert NAME not in _kept(stream_recorded[0])
+    assert "42" not in (stream_recorded[0].route or "")
+
+    with pytest.raises(ValueError):
+        client.get("/api/v1/test-bg-crash/99", headers={"Origin": TEST_ORIGIN})
+    bg_recorded = RECORDER.take()
+    assert len(bg_recorded) == 1
+    assert bg_recorded[0].route == "GET /api/v1/test-bg-crash/{company_id}"
+    assert bg_recorded[0].exception == "ValueError"
+    assert NAME not in _kept(bg_recorded[0])
+
+
+def test_inner_logger_error_automatically_inherits_route_template(client: TestClient) -> None:
+    """Any logger.error inside a request inherits the route template without extra."""
+    app: FastAPI = client.app  # type: ignore[assignment]
+    inner_logger = logging.getLogger("myntos.tests.inner_service")
+
+    @app.get("/api/v1/test-inner-log/{company_id}")
+    async def inner_log(company_id: int) -> dict[str, bool]:
+        inner_logger.error("Inner service failed for %s", company_id)
+        return {"ok": True}
+
+    RECORDER.take()
+    resp = client.get("/api/v1/test-inner-log/777", headers={"Origin": TEST_ORIGIN})
+    assert resp.status_code == 200
+    [kept] = RECORDER.take()
+    assert kept.logger == "myntos.tests.inner_service"
+    assert kept.route == "GET /api/v1/test-inner-log/{company_id}"
+    assert "777" not in _kept(kept)
+
+
+def test_notify_failure_suppresses_recursion_and_preserves_quiet_hour(
+    database_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Mail failures inside _notify do not recurse into RECORDER or start the quiet hour."""
+    from myntos.core.mail import Delivery, Mail
+
+    monkeypatch.setenv("SERVER_ERROR_NOTIFY_TO", "drift@myntos.no")
+    get_settings.cache_clear()
+    RECORDER.notified_at = None
+
+    class FailingLoggingMailer:
+        configured = True
+
+        async def send(self, mail: Mail) -> Delivery:
+            del mail
+            logging.getLogger("myntos.core.mail").error("Simulated mail failure")
+            return Delivery(sent=False, error="SMTPException")
+
+    log.error("Trigger error notice once")
+    assert _store_pending(database_url, mailer=FailingLoggingMailer()) == 1  # type: ignore[arg-type]
+    # Because _notify suppresses recording, the mail ERROR did NOT enter RECORDER.
+    assert RECORDER.take() == []
+    # Because delivery failed, quiet hour was NOT armed.
+    assert RECORDER.notified_at is None
+
+    # A subsequent successful delivery DOES arm notified_at.
+    ok_mailer = RecordingMailer()
+    log.error("Trigger second error notice")
+    assert _store_pending(database_url, mailer=ok_mailer) == 1
+    assert len(ok_mailer.sent) == 1
+    assert RECORDER.notified_at is not None
+
+
+def test_log_level_critical_still_records_errors_in_recorder() -> None:
+    """Setting LOG_LEVEL=CRITICAL must not drop ERROR records before RECORDER sees them."""
+    from myntos.main import _log_our_own
+
+    try:
+        _log_our_own("CRITICAL")
+        RECORDER.take()
+        logging.getLogger("myntos.tests.critical_check").error("Still recorded under CRITICAL")
+        recorded = RECORDER.take()
+        assert len(recorded) == 1
+        assert recorded[0].template == "Still recorded under CRITICAL"
+    finally:
+        _log_our_own("INFO")
+
+
+# --- Client-side browser errors (POST /api/v1/klientfeil) -------------------------
+
+
+def test_client_error_route_records_sanitized_browser_errors_and_deduplicates_across_deploys(
+    client: TestClient, database_url: str
+) -> None:
+    """Browser reports strip PII, normalize routes, and merge across Vite asset hashes."""
+    from myntos.api.v1 import client_errors
+
+    client_errors.reset_rate_limit()
+    RECORDER.take()
+
+    headers = {"Origin": TEST_ORIGIN}
+    first = client.post(
+        "/api/v1/klientfeil",
+        headers=headers,
+        json={
+            "app": "web",
+            "kind": "unhandled_error",
+            "exception": "TypeError",
+            "page": "/companies/42/faktura/550e8400-e29b-41d4-a716-446655440000?secret=abc#top",
+            "frames": [
+                {
+                    "file": "https://evil.example/ext.js",
+                    "line": 1,
+                    "function": "ignored",
+                    "code": "should never be kept",
+                },
+                {
+                    "file": "/_astro/faktura.CPaoaM5R.js",
+                    "line": 118,
+                    "function": "renderInvoice",
+                    "code": NAME,
+                },
+            ],
+        },
+    )
+    assert first.status_code == 204
+
+    # Same bug after a new frontend deploy with a different 8-char Vite hash -> same fingerprint.
+    second = client.post(
+        "/api/v1/klientfeil",
+        headers=headers,
+        json={
+            "app": "web",
+            "kind": "unhandled_error",
+            "exception": "TypeError",
+            "page": "/companies/99/faktura/12345678-1234-1234-1234-1234567890ab",
+            "frames": [
+                {
+                    "file": "/_astro/faktura.ZZ99YY88.js",
+                    "line": 124,
+                    "function": "renderInvoice",
+                }
+            ],
+        },
+    )
+    assert second.status_code == 204
+
+    assert _store_pending(database_url) == 1
+    [row] = _rows(database_url)
+    assert row.logger == "myntos.frontend.web"
+    assert row.template == "Unhandled error in browser"
+    assert row.route == "/companies/{id}/faktura/{id}"
+    assert row.exception == "TypeError"
+    assert row.count == 2
+    assert row.frames == [
+        {
+            "file": "/_astro/faktura.ZZ99YY88.js",
+            "line": 124,
+            "function": "renderInvoice",
+            "code": None,
+        }
+    ]
+    assert NAME not in json.dumps(row.frames)
+    assert "secret" not in (row.route or "")
+    assert "42" not in (row.route or "")
+
+
+def test_client_error_route_rejects_bad_origin_and_malformed_body_without_spamming_recorder(
+    client: TestClient,
+) -> None:
+    """Hostile or malformed client-error requests must never log ERROR into RECORDER."""
+    from myntos.api.v1 import client_errors
+
+    client_errors.reset_rate_limit()
+    RECORDER.take()
+
+    # Untrusted / missing Origin -> 403, nothing recorded.
+    r_no_origin = client.post("/api/v1/klientfeil", json={"app": "web"})
+    assert r_no_origin.status_code == 403
+    r_bad_origin = client.post(
+        "/api/v1/klientfeil",
+        headers={"Origin": "https://attacker.example"},
+        json={"app": "web", "kind": "unhandled_error", "page": "/"},
+    )
+    assert r_bad_origin.status_code == 403
+
+    # Malformed JSON, unknown app, unknown kind, and oversized payload -> 400, zero RECORDER rows.
+    headers = {"Origin": TEST_ORIGIN}
+    bad_json = client.post("/api/v1/klientfeil", headers=headers, content=b"{not-json")
+    assert bad_json.status_code == 400
+    assert (
+        client.post(
+            "/api/v1/klientfeil",
+            headers=headers,
+            json={"app": "unknown", "kind": "unhandled_error", "page": "/"},
+        ).status_code
+        == 400
+    )
+    assert (
+        client.post(
+            "/api/v1/klientfeil",
+            headers=headers,
+            json={"app": "web", "kind": "custom_pii_template", "page": "/"},
+        ).status_code
+        == 400
+    )
+    assert (
+        client.post(
+            "/api/v1/klientfeil",
+            headers=headers,
+            content=b"{" + b"a" * (client_errors.MAX_BODY_BYTES + 10) + b"}",
+        ).status_code
+        == 400
+    )
+    assert RECORDER.take() == []
+
+
+def test_client_error_route_is_suppressed_from_uvicorn_access_log() -> None:
+    """Access-log filter drops /api/v1/klientfeil lines so no IP is tied to reports."""
+    from myntos.api.v1 import client_errors
+
+    filt = client_errors._NotClientErrorRoute()
+    access = logging.getLogger("uvicorn.access")
+    rec_client = access.makeRecord(
+        "uvicorn.access",
+        logging.INFO,
+        __file__,
+        1,
+        '%s - "%s %s HTTP/%s" %d',
+        ("203.0.113.10", "POST", "/api/v1/klientfeil", "1.1", 204),
+        None,
+    )
+    rec_other = access.makeRecord(
+        "uvicorn.access",
+        logging.INFO,
+        __file__,
+        1,
+        '%s - "%s %s HTTP/%s" %d',
+        ("203.0.113.10", "GET", "/api/v1/health", "1.1", 200),
+        None,
+    )
+    assert filt.filter(rec_client) is False
+    assert filt.filter(rec_other) is True

@@ -39,7 +39,7 @@ they typed.
    (Ctrl+V / Cmd+V), or added with «Legg ved bilde» under the box: its text is
    added to the box to check first.
 3. Optional: under the box, at «KI-nivå», choose «Medium» or «Smart» if the
-   company has a KI plan and the sale is long or muddled. «Gratis» is chosen
+   company has a KI plan and the sale is long or muddled. «Lite» is chosen
    otherwise ([Choose the KI level](https://myntos.no/llms/help/ai/choose-a-ki-level.md)).
 4. Press «Foreslå linjer». The page says «Setter opp linjene …».
 5. The lines appear tinted and marked «KI» under the line number («Foreslått
@@ -58,7 +58,7 @@ they typed.
 | «Vi fikk ikke laget fakturalinjer av beskrivelsen. …» | The description could not be turned into lines | Say what was sold, how much and the price, or type the lines |
 | «Beskrivelsen nevner priser inkludert mva. …» | Lines are priced without VAT | Check every «Pris»: it must be the price before VAT |
 | «Mva-satsen på minst en linje er satt til … fordi forslaget ikke var tydelig.» | The VAT rate was a guess | Choose the right rate on each line |
-| «… svaret kommer fra den gratis modellen. …» | «Medium» or «Smart» was chosen, but the company's plan has ended or its weekly quota is spent, or the larger model did not answer. «Gratis» wrote the lines | Check the lines as usual. See [Choose the KI level](https://myntos.no/llms/help/ai/choose-a-ki-level.md) |
+| «… svaret kommer fra «Lite». …» | «Medium» or «Smart» was chosen, but the company's plan has ended or its weekly quota is spent, or the larger model did not answer. «Lite» wrote the lines | Check the lines as usual. See [Choose the KI level](https://myntos.no/llms/help/ai/choose-a-ki-level.md) |
 
 ## Good to know
 

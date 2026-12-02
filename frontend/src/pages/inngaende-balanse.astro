@@ -1,4 +1,5 @@
 ---
+import Loader from '../components/Loader.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 ---
 
@@ -18,13 +19,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   </header>
 
   <p class="lead">
-    Har selskapet ført regnskap et annet sted før, starter det ikke på null her. Før saldoene fra
-    balansen ved årsskiftet, helst rett fra SAF-T-filen eller saldobalansen i det gamle systemet,
-    så blir bankkontoen, kundene og egenkapitalen riktige fra første dag.
+    Før inngående saldoer ved årsskiftet fra SAF-T eller saldobalanse, så bank, reskontro og
+    egenkapital stemmer fra dag en.
   </p>
 
   <p class="status" id="page-status" hidden></p>
-  <div class="empty" id="loading">Henter …</div>
+  <div class="loading-box" id="loading">
+    <Loader variant="screen" label="Henter inngående balanse …" />
+  </div>
 
   {/* Den vanligste veien hit er en flytting, og da er SAF-T-filene bedre lest
       inn på siden som tar hele regnskapet: balansen, bilagene og tidligere år
@@ -33,8 +35,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     <div>
       <strong>Flytter du fra et annet regnskapsprogram?</strong>
       <p>
-        Last opp SAF-T-filene under «Hent regnskapet fra et annet program» i stedet. Myntos fører
-        inngående balanse fra det første året, og bilagene for hvert år, på én gang.
+        Last opp eksportfilene (SAF-T, Tripletex Årsregnskap, SIE4, Excel/CSV m.m.) under «Hent
+        regnskapet fra et annet program» i stedet. Myntos fører inngående balanse fra det første
+        året, og bilagene for hvert år, samlet på en gang.
       </p>
     </div>
     <a class="btn btn-primary" href="/tidligere-program/">Hent regnskapet</a>
@@ -69,13 +72,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       <input
         type="file"
         id="csv"
-        accept=".xml,.zip,.csv,application/xml,text/xml,application/zip,text/csv,text/plain"
+        accept=".xml,.zip,.csv,.xlsx,application/xml,text/xml,application/zip,text/csv,text/plain,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
       />
       <span class="field-hint">
         SAF-T-filen (XML eller ZIP) for året du starter i Myntos, eller for hele året før, eller
-        saldobalansen etter årsoppgjøret (CSV). Myntos leser kontoene, saldoene og kundene og
-        leverandørene med åpne poster, og fyller inn skjemaet under. Ingenting føres før du har
-        kontrollert det.
+        saldobalansen etter årsoppgjøret (CSV eller Excel .xlsx). Myntos leser kontoene, saldoene
+        og kundene og leverandørene med åpne poster, og fyller inn skjemaet under. Ingenting føres
+        før du har kontrollert det.
       </span>
     </label>
 
@@ -109,7 +112,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         </table>
       </div>
       <p class="card-hint">
-        Kunder og leverandører med åpne poster føres som én linje per faktura på 1500 og 2400, med
+        Kunder og leverandører med åpne poster føres som en linje per faktura på 1500 og 2400, med
         parten valgt. Mva som ikke var gjort opp ved årsskiftet føres på 2740.
       </p>
       <div class="actions">
@@ -184,6 +187,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   .lines :global(select) {
     width: 100%;
     min-width: 6rem;
+  }
+  .lines :global(input.debit),
+  .lines :global(input.credit) {
+    text-align: right;
+  }
+  .table-scroll + .card-hint {
+    margin-top: 0.75rem;
+  }
+  .actions + .card-hint {
+    margin-top: 0.65rem;
   }
   .findings {
     margin: 0.75rem 0;
@@ -321,6 +334,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   function input(className: string, value: string, label: string): HTMLInputElement {
     const node = document.createElement('input');
+    node.type = 'text';
     node.className = className;
     node.value = value;
     node.setAttribute('aria-label', label);

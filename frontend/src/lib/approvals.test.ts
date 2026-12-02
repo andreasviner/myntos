@@ -132,9 +132,14 @@ describe('requestFields', () => {
     ]);
   });
 
-  it('shows nothing for a body that is not an object', () => {
+  it('shows query parameters and non-object JSON payloads so nothing is hidden', () => {
     expect(requestFields(null)).toEqual([]);
-    expect(requestFields('tekst')).toEqual([]);
+    expect(requestFields('tekst')).toEqual([['innhold', 'tekst']]);
+    expect(requestFields([1, 2])).toEqual([['innhold', '[\n  1,\n  2\n]']]);
+    expect(requestFields(null, 'dry_run=false&mode=strict')).toEqual([
+      ['?dry_run', 'false'],
+      ['?mode', 'strict'],
+    ]);
   });
 });
 

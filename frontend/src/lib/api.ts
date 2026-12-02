@@ -15,13 +15,23 @@
  * `lib/tenant.ts` for what it is defending against.
  */
 
+import { reportClientError } from './clienterrors';
 import type { FeedbackKind, FeedbackStatus } from './feedback';
+import { applyLanguageHeader, currentLanguage, isEnglish, t, type AppLanguage } from './i18n';
 import { activeCompanyId } from './tenant';
 
 const configured = import.meta.env.PUBLIC_API_BASE_URL;
 
 /** Where the backend lives. Set PUBLIC_API_BASE_URL at build time. */
 export const API_BASE_URL = (configured ?? 'http://localhost:8000').replace(/\/+$/, '');
+
+export const TIMELISTER_BASE_URL = (
+  import.meta.env.PUBLIC_TIMELISTER_BASE_URL ?? 'https://timelister.myntos.no'
+).replace(/\/+$/, '');
+
+export const ANSATT_BASE_URL = (
+  import.meta.env.PUBLIC_ANSATT_BASE_URL ?? 'https://ansatt.myntos.no'
+).replace(/\/+$/, '');
 
 export class ApiError extends Error {
   readonly status: number;
@@ -57,8 +67,18 @@ function messageFrom(status: number, body: unknown): string {
       if (messages.length > 0) return messages.join('. ');
     }
   }
-  if (status >= 500) return 'Noe gikk galt hos oss. Prøv igjen om litt.';
-  return `Forespørselen feilet (${status}).`;
+  if (status >= 500) {
+    return t(
+      'Noe gikk galt hos oss. Prøv igjen om litt.',
+      'Something went wrong on our end. Please try again in a moment.',
+    );
+  }
+  return t(`Forespørselen feilet (${status}).`, `The request failed (${status}).`);
+}
+
+function withLanguageInit(init: RequestInit = {}): RequestInit {
+  const headers = applyLanguageHeader(init.headers);
+  return headers === init.headers ? init : { ...init, headers };
 }
 
 /**
@@ -118,15 +138,20 @@ function assertCompanyScope(companyId: number, body: unknown): void {
     if (typeof row !== 'object' || row === null) continue;
     const owner = (row as { company_id?: unknown }).company_id;
     if (typeof owner !== 'number' || owner === companyId) continue;
-    throw new WrongCompanyError(
-      'Vi stoppet visningen: svaret fra serveren gjaldt et annet selskap.',
+    const err = new WrongCompanyError(
+      t(
+        'Vi stoppet visningen: svaret fra serveren gjaldt et annet selskap.',
+        'Display stopped: the server response belonged to a different company.',
+      ),
       companyId,
       owner,
     );
+    reportClientError('wrong_company', err);
+    throw err;
   }
 }
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   // Before the fetch, not after: a request for the wrong company must not be
   // sent, let alone have its answer painted. Silent when no company has been
   // chosen yet: a fresh browser has nothing for the request to contradict, and
@@ -135,47 +160,126 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const scope = companyInPath(path);
   const active = activeCompanyId();
   if (scope !== null && active !== null && scope !== active) {
-    throw new WrongCompanyError(
-      'Vi stoppet en forespørsel som gjaldt et annet selskap enn det du ser på. Last siden på nytt.',
+    const err = new WrongCompanyError(
+      t(
+        'Vi stoppet en forespørsel som gjaldt et annet selskap enn det du ser på. Last siden på nytt.',
+        'We stopped a request for a different company than the one you are viewing. Reload the page.',
+      ),
       active,
       scope,
     );
+    reportClientError('wrong_company', err);
+    throw err;
   }
 
   let response: Response;
   try {
     response = await fetch(`${API_BASE_URL}${path}`, {
       credentials: 'include',
-      ...init,
+      ...withLanguageInit(init),
     });
   } catch {
     // A network failure and a CORS rejection are indistinguishable here, and
     // the second one is by far the likelier during setup.
-    throw new ApiError(0, 'Fikk ikke kontakt med serveren.', 'network');
+    throw new ApiError(
+      0,
+      t('Fikk ikke kontakt med serveren.', 'Could not reach the server.'),
+      'network',
+    );
   }
 
   if (response.status === 204) return undefined as T;
 
   const text = await response.text();
-  const body: unknown = text ? JSON.parse(text) : null;
+  let body: unknown = null;
+  if (text) {
+    try {
+      body = JSON.parse(text);
+    } catch {
+      body = null;
+    }
+  }
 
   if (!response.ok) {
     const code =
       typeof body === 'object' && body !== null && typeof (body as { code?: unknown }).code === 'string'
         ? (body as { code: string }).code
         : null;
-    throw new ApiError(response.status, messageFrom(response.status, body), code);
+    const err = new ApiError(response.status, messageFrom(response.status, body), code);
+    if (response.status >= 500 && body === null) {
+      reportClientError('api_unexpected_5xx', err);
+    }
+    throw err;
+  }
+  if (text && body === null) {
+    const err = new ApiError(
+      response.status,
+      t('Uventet svar fra serveren. Prøv igjen om litt.', 'Unexpected server response. Please try again.'),
+      'invalid_json',
+    );
+    reportClientError('api_invalid_json', err);
+    throw err;
   }
   if (scope !== null) assertCompanyScope(scope, body);
   return body as T;
 }
 
-function json<T>(path: string, method: string, payload: unknown): Promise<T> {
+export function json<T>(path: string, method: string, payload: unknown): Promise<T> {
   return request<T>(path, {
     method,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
+}
+
+/** Fetch a binary file (PDF, XML, CSV, ZIP) through the same company-scope wall. */
+export async function requestBlob(path: string, init: RequestInit = {}): Promise<Blob> {
+  const scope = companyInPath(path);
+  const active = activeCompanyId();
+  if (scope !== null && active !== null && scope !== active) {
+    const err = new WrongCompanyError(
+      t(
+        'Vi stoppet en forespørsel som gjaldt et annet selskap enn det du ser på. Last siden på nytt.',
+        'We stopped a request for a different company than the one you are viewing. Reload the page.',
+      ),
+      active,
+      scope,
+    );
+    reportClientError('wrong_company', err);
+    throw err;
+  }
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}${path}`, {
+      credentials: 'include',
+      ...withLanguageInit(init),
+    });
+  } catch {
+    throw new ApiError(
+      0,
+      t('Fikk ikke kontakt med serveren.', 'Could not reach the server.'),
+      'network',
+    );
+  }
+  if (!response.ok) {
+    const text = await response.text();
+    let body: unknown = null;
+    try {
+      body = text ? JSON.parse(text) : null;
+    } catch {
+      body = null;
+    }
+    const code =
+      typeof body === 'object' && body !== null && typeof (body as { code?: unknown }).code === 'string'
+        ? (body as { code: string }).code
+        : null;
+    const err = new ApiError(response.status, messageFrom(response.status, body), code);
+    if (response.status >= 500 && body === null) {
+      reportClientError('api_unexpected_5xx', err);
+    }
+    throw err;
+  }
+  return response.blob();
 }
 
 // --- Accounts and organizations -------------------------------------------------
@@ -207,6 +311,7 @@ export interface User {
   has_password: boolean;
   providers: string[];
   totp_enabled?: boolean;
+  preferred_language?: AppLanguage;
 }
 
 export interface Session {
@@ -280,7 +385,15 @@ export const registerAccount = (payload: {
   password: string;
   full_name: string;
   organization_name?: string | null;
-}): Promise<Session> => json<Session>('/api/v1/auth/register', 'POST', payload);
+  preferred_language?: AppLanguage;
+}): Promise<Session> =>
+  json<Session>(
+    '/api/v1/auth/register',
+    'POST',
+    payload.preferred_language === undefined && isEnglish()
+      ? { ...payload, preferred_language: currentLanguage() }
+      : payload,
+  );
 
 export const logout = (): Promise<void> => request<void>('/api/v1/auth/logout', { method: 'POST' });
 
@@ -374,11 +487,32 @@ export const resetPassword = (token: string, newPassword: string): Promise<void>
 export const startBankidLink = (
   password: string | null,
   redirectTo: string,
+  totpCode?: string | null,
 ): Promise<{ authorization_url: string }> =>
   json<{ authorization_url: string }>('/api/v1/auth/bankid/link', 'POST', {
     password,
+    ...(totpCode ? { totp_code: totpCode } : {}),
     redirect_to: redirectTo,
   });
+
+/**
+ * Begin linking a Google or Microsoft identity via POST after re-authentication (SEC-06).
+ */
+export const startProviderLink = (
+  provider: string,
+  password: string | null,
+  redirectTo: string,
+  totpCode?: string | null,
+): Promise<{ authorization_url: string }> =>
+  json<{ authorization_url: string }>(
+    `/api/v1/auth/${encodeURIComponent(provider)}/link`,
+    'POST',
+    {
+      password,
+      totp_code: totpCode ?? null,
+      redirect_to: redirectTo,
+    },
+  );
 
 /**
  * Mail a BankID account the link that moves it to e-mail and password.
@@ -423,7 +557,8 @@ export const providerStartUrl = (
 ): string =>
   `${API_BASE_URL}/api/v1/auth/${encodeURIComponent(code)}/start` +
   `?redirect_to=${encodeURIComponent(redirectTo)}` +
-  (intent === 'login' ? '' : `&intent=${intent}`);
+  (intent === 'login' ? '' : `&intent=${intent}`) +
+  (isEnglish() ? '&lang=en' : '');
 
 /** A BankID signup held by the backend while the person types an address. */
 export interface HeldProviderSignup {
@@ -453,7 +588,20 @@ export const completeProviderSignup = (payload: {
   token: string;
   email: string;
   organization_name?: string | null;
-}): Promise<Session> => json<Session>('/api/v1/auth/provider-signup', 'POST', payload);
+  preferred_language?: AppLanguage;
+}): Promise<Session> =>
+  json<Session>(
+    '/api/v1/auth/provider-signup',
+    'POST',
+    payload.preferred_language === undefined && isEnglish()
+      ? { ...payload, preferred_language: currentLanguage() }
+      : payload,
+  );
+
+export const updateAccountPreferences = (payload: {
+  preferred_language: AppLanguage;
+}): Promise<{ preferred_language: AppLanguage }> =>
+  json<{ preferred_language: AppLanguage }>('/api/v1/account/preferences', 'PATCH', payload);
 
 // --- The signed-in person's own account ---------------------------------------------
 
@@ -481,6 +629,28 @@ export const endAccountSession = (sessionId: number): Promise<void> =>
 
 export const endOtherAccountSessions = (): Promise<void> =>
   request<void>('/api/v1/account/sessions/revoke-others', { method: 'POST' });
+
+/**
+ * One mobile device enrolled for Face ID / Touch ID / Android Biometrics.
+ * Shown under «Mobilenheter med biometri» on /konto/ so a lost phone can be
+ * revoked immediately without touching anything else.
+ */
+export interface BiometricDevice {
+  id: number;
+  device_name: string;
+  platform: 'ios' | 'android';
+  created_at: string;
+  last_used_at: string | null;
+}
+
+export const listBiometricDevices = (): Promise<BiometricDevice[]> =>
+  request<BiometricDevice[]>('/api/v1/account/devices');
+
+export const revokeBiometricDevice = (deviceId: number): Promise<void> =>
+  request<void>(`/api/v1/account/devices/${deviceId}`, { method: 'DELETE' });
+
+export const revokeAllBiometricDevices = (): Promise<void> =>
+  request<void>('/api/v1/account/devices/revoke-all', { method: 'POST' });
 
 /**
  * One provider the person can sign in with. `removable` is the backend's
@@ -571,11 +741,17 @@ export const startTotpSetup = (password: string): Promise<TotpSetup> =>
 export const confirmTotpSetup = (code: string): Promise<TotpRecoveryCodes> =>
   json<TotpRecoveryCodes>('/api/v1/account/totp/confirm', 'POST', { code });
 
-export const regenerateTotpRecoveryCodes = (password: string): Promise<TotpRecoveryCodes> =>
-  json<TotpRecoveryCodes>('/api/v1/account/totp/recovery-codes', 'POST', { password });
+export const regenerateTotpRecoveryCodes = (
+  password: string,
+  code?: string | null,
+): Promise<TotpRecoveryCodes> =>
+  json<TotpRecoveryCodes>('/api/v1/account/totp/recovery-codes', 'POST', {
+    password,
+    code: code ?? null,
+  });
 
-export const disableTotp = (password: string): Promise<void> =>
-  json<void>('/api/v1/account/totp/disable', 'POST', { password });
+export const disableTotp = (password: string, code?: string | null): Promise<void> =>
+  json<void>('/api/v1/account/totp/disable', 'POST', { password, code: code ?? null });
 
 // --- Deleting a company ----------------------------------------------------------
 //
@@ -731,6 +907,8 @@ export interface Company {
   verified_at: string | null;
   /** Whether the company has an uploaded invoice logo for PDFs. */
   has_logo?: boolean;
+  /** Unhandled (`ny`) incoming EHF + e-mail invoices waiting in Mottatt. */
+  unbooked_incoming_count?: number;
 
   /**
    * What these books cost, and therefore what they may use.
@@ -1252,11 +1430,14 @@ export const inviteMember = (
   email: string,
   role: string,
   fullName?: string | null,
+  options?: { employeeId?: number | null; portal?: 'regnskap' | 'timelister' | 'ansatt' | null },
 ): Promise<Invitation> =>
   json<Invitation>(`/api/v1/companies/${companyId}/invitations`, 'POST', {
     email,
     role,
     full_name: fullName ?? null,
+    ...(options?.employeeId !== undefined ? { employee_id: options.employeeId } : {}),
+    ...(options?.portal !== undefined && options.portal !== null ? { portal: options.portal } : {}),
   });
 
 /**
@@ -2315,11 +2496,13 @@ export const interpretDocumentStreaming = async (
   const scope = companyInPath(path);
   const active = activeCompanyId();
   if (scope !== null && active !== null && scope !== active) {
-    throw new WrongCompanyError(
+    const err = new WrongCompanyError(
       'Vi stoppet en forespørsel som gjaldt et annet selskap enn det du ser på. Last siden på nytt.',
       active,
       scope,
     );
+    reportClientError('wrong_company', err);
+    throw err;
   }
 
   const form = new FormData();
@@ -2335,20 +2518,33 @@ export const interpretDocumentStreaming = async (
     response = await fetch(`${API_BASE_URL}${path}`, {
       method: 'POST',
       credentials: 'include',
-      body: form,
+      ...withLanguageInit({ body: form }),
     });
   } catch {
-    throw new ApiError(0, 'Fikk ikke kontakt med serveren.', 'network');
+    throw new ApiError(
+      0,
+      t('Fikk ikke kontakt med serveren.', 'Could not reach the server.'),
+      'network',
+    );
   }
 
   if (!response.ok) {
     const text = await response.text();
-    const body: unknown = text ? JSON.parse(text) : null;
+    let body: unknown = null;
+    try {
+      body = text ? JSON.parse(text) : null;
+    } catch {
+      body = null;
+    }
     const code =
       typeof body === 'object' && body !== null && typeof (body as { code?: unknown }).code === 'string'
         ? (body as { code: string }).code
         : null;
-    throw new ApiError(response.status, messageFrom(response.status, body), code);
+    const err = new ApiError(response.status, messageFrom(response.status, body), code);
+    if (response.status >= 500 && body === null) {
+      reportClientError('api_unexpected_5xx', err);
+    }
+    throw err;
   }
   if (response.body === null) {
     throw new ApiError(0, 'Fikk ikke lest svaret fra serveren.', 'network');
@@ -2373,9 +2569,10 @@ export const interpretDocumentStreaming = async (
     let payload: unknown;
     try {
       payload = JSON.parse(data.join('\n'));
-    } catch {
+    } catch (error) {
       // A frame we cannot read costs nothing. The proposal arrives in the last
       // one, and that is the only frame anything depends on.
+      reportClientError('sse_corrupt_frame', error);
       return;
     }
     if (name === 'dokumenter') handlers.onDocuments?.(payload as DocumentRead[]);
@@ -2385,19 +2582,23 @@ export const interpretDocumentStreaming = async (
     else if (name === 'feil') failure = (payload as { melding: string }).melding;
   };
 
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    // Frames are separated by a blank line; a partial one stays in the buffer.
-    let split = buffer.indexOf('\n\n');
-    while (split !== -1) {
-      handle(buffer.slice(0, split));
-      buffer = buffer.slice(split + 2);
-      split = buffer.indexOf('\n\n');
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      buffer += decoder.decode(value, { stream: !done }).replace(/\r\n/g, '\n');
+      // Frames are separated by a blank line; a partial one stays in the buffer.
+      let split = buffer.indexOf('\n\n');
+      while (split !== -1) {
+        handle(buffer.slice(0, split));
+        buffer = buffer.slice(split + 2);
+        split = buffer.indexOf('\n\n');
+      }
+      if (done) break;
     }
+    if (buffer.trim() !== '') handle(buffer);
+  } finally {
+    reader.releaseLock();
   }
-  if (buffer.trim() !== '') handle(buffer);
 
   if (failure !== null) throw new ApiError(500, failure, 'stream');
   if (suggestion === null) {
@@ -2656,11 +2857,13 @@ export const fetchThumbnail = async (
   const scope = companyInPath(path);
   const active = activeCompanyId();
   if (scope !== null && active !== null && scope !== active) {
-    throw new WrongCompanyError(
+    const err = new WrongCompanyError(
       'Vi stoppet en forespørsel som gjaldt et annet selskap enn det du ser på. Last siden på nytt.',
       active,
       scope,
     );
+    reportClientError('wrong_company', err);
+    throw err;
   }
   try {
     const response = await fetch(`${API_BASE_URL}${path}`, { credentials: 'include' });
@@ -3317,10 +3520,27 @@ export const creditFaktura = (
 export const fetchFakturaLogo = async (companyId: number): Promise<Blob | null> => {
   const path = `/api/v1/companies/${companyId}/faktura/logo`;
   const active = activeCompanyId();
-  if (active !== null && companyId !== active) return null;
+  if (active !== null && companyId !== active) {
+    reportClientError(
+      'wrong_company',
+      new WrongCompanyError('Logo request blocked across company boundary', active, companyId),
+    );
+    return null;
+  }
   try {
     const response = await fetch(`${API_BASE_URL}${path}`, { credentials: 'include' });
-    if (!response.ok) return null;
+    if (!response.ok) {
+      if (response.status >= 500) {
+        const ct = response.headers.get('content-type') ?? '';
+        if (!ct.toLowerCase().includes('application/json')) {
+          reportClientError(
+            'api_unexpected_5xx',
+            new ApiError(response.status, messageFrom(response.status, null), null),
+          );
+        }
+      }
+      return null;
+    }
     const contentType = response.headers.get('content-type') ?? '';
     if (!contentType.toLowerCase().startsWith('image/')) return null;
     return await response.blob();
@@ -3594,6 +3814,16 @@ export const getForsendelse = (companyId: number, documentId: number): Promise<E
 
 // --- E-faktura over Peppol -----------------------------------------------------------
 
+/** Monthly Peppol EHF fair-use usage and cap for the current calendar month. */
+export interface EhfMonthlyUsage {
+  used: number;
+  sent: number;
+  received: number;
+  limit: number | null;
+  remaining: number | null;
+  resets_at: string;
+}
+
 /** Each step on the way to sending and receiving EHF over Peppol. */
 export interface PeppolStanding {
   /** This Myntos has an access point at all. */
@@ -3606,6 +3836,8 @@ export interface PeppolStanding {
   can_send: boolean;
   /** Published in Peppol/ELMA to receive incoming supplier EHFs in Myntos. */
   can_receive: boolean;
+  /** Current calendar month's sent + received EHF usage and fair-use limit. */
+  monthly_usage?: EhfMonthlyUsage | null;
 }
 
 export interface PeppolRegistration extends PeppolStanding {
@@ -3831,6 +4063,15 @@ export interface BookIncomingMailPayload {
   supplier_bank_account?: string | null;
   is_credit_note?: boolean;
 }
+
+export interface IncomingCounts {
+  total: number;
+  ehf: number;
+  epost: number;
+}
+
+export const getIncomingCounts = (companyId: number): Promise<IncomingCounts> =>
+  request<IncomingCounts>(`/api/v1/companies/${companyId}/mottak/antall`);
 
 export const getInboundEmailSettings = (companyId: number): Promise<InboundEmailSettings> =>
   request<InboundEmailSettings>(`/api/v1/companies/${companyId}/mottak/epost-innstillinger`);
@@ -4353,6 +4594,15 @@ export const getMvaFiling = (companyId: number, filingId: number): Promise<MvaFi
 
 export const mvaDocumentUrl = (companyId: number, filingId: number, dataType: string): string =>
   `${API_BASE_URL}/api/v1/companies/${companyId}/mva/innsendinger/${filingId}/dokument?type=${encodeURIComponent(dataType)}`;
+
+export const downloadMvaDocument = (
+  companyId: number,
+  filingId: number,
+  dataType: string,
+): Promise<Blob> =>
+  requestBlob(
+    `/api/v1/companies/${companyId}/mva/innsendinger/${filingId}/dokument?type=${encodeURIComponent(dataType)}`,
+  );
 
 export interface MvaRegisterStatus {
   company_id: number;
@@ -5875,6 +6125,7 @@ export interface SaftImportYear {
   year: number;
   file_name: string;
   software: string | null;
+  software_id?: string | null;
   start_date: string;
   end_date: string;
   /** Whether the file runs to 31 December; only the last year may not. */
@@ -5971,21 +6222,140 @@ export interface SaftImport {
   may_post: boolean;
 }
 
+export type LedgerFormatOverride =
+  | 'auto'
+  | 'saft'
+  | 'tripletex_csv'
+  | 'sie4'
+  | 'gbat10'
+  | 'journal_csv'
+  | 'journal_xlsx';
+
+export type ExportType =
+  | 'saft_xml'
+  | 'saft_zip'
+  | 'complete_export_zip'
+  | 'tripletex_csv_dump'
+  | 'tripletex_printout_pdf'
+  | 'sie4'
+  | 'gbat10'
+  | 'journal_csv'
+  | 'journal_xlsx'
+  | 'saldobalanse_csv'
+  | 'saldobalanse_xlsx'
+  | 'parties_csv'
+  | 'parties_xlsx'
+  | 'products_csv'
+  | 'products_xlsx'
+  | 'bilag_zip'
+  | 'bank_camt'
+  | 'ehf_invoice'
+  | 'unsupported';
+
+export type ImportTargetRoute =
+  | 'ledger_import'
+  | 'printout_vedlegg'
+  | 'bilag_zip'
+  | 'saldobalanse'
+  | 'parties'
+  | 'products'
+  | 'bank'
+  | 'ehf'
+  | 'unsupported';
+
+export interface DetectedImportFile {
+  filename: string;
+  size: number;
+  export_type: ExportType;
+  export_type_label: string;
+  target_route: ImportTargetRoute;
+  ledger_format: LedgerFormatOverride | null;
+  program_slug: string | null;
+  program_name: string | null;
+  confidence: 'high' | 'medium' | 'low';
+  years: number[];
+  orgnr: string | null;
+  orgnr_matches: boolean | null;
+  summary: string;
+  details: Record<string, unknown>;
+}
+
+export interface DetectImportResponse {
+  company_id: number;
+  files: DetectedImportFile[];
+  detected_program_slug: string | null;
+  detected_program_name: string | null;
+  routes: Record<string, number>;
+}
+
+export interface SupportedProgramInfo {
+  slug: string;
+  name: string;
+  region: string;
+  recommended_format: string;
+  supported_formats: string[];
+  has_complete_export: boolean;
+  export_guide: string;
+}
+
+export interface SupportedFormatInfo {
+  code: string;
+  label: string;
+  extensions: string[];
+  target_route: string;
+  description: string;
+}
+
+export interface SupportedFormatsCatalogue {
+  company_id: number;
+  programs: SupportedProgramInfo[];
+  formats: SupportedFormatInfo[];
+}
+
 const importPath = (companyId: number): string => `${saftPath(companyId)}/innlesing`;
 
 /**
- * Uploads SAF-T files to be read on the server, reporting how much has gone up.
+ * Auto-detect accounting program, export format, years, and target route for uploaded files.
+ * Preview-only: stores and posts nothing.
+ */
+export function detectImportFiles(
+  companyId: number,
+  files: File[],
+): Promise<DetectImportResponse> {
+  const form = new FormData();
+  for (const file of files) form.append('files', file);
+  return request<DetectImportResponse>(`/api/v1/companies/${companyId}/import/gjenkjenn`, {
+    method: 'POST',
+    body: form,
+  });
+}
+
+/** Catalogue of all supported accounting programs and export formats. */
+export function getImportFormats(companyId: number): Promise<SupportedFormatsCatalogue> {
+  return request<SupportedFormatsCatalogue>(`/api/v1/companies/${companyId}/import/formater`);
+}
+
+/**
+ * Uploads accounting export files (SAF-T, Tripletex CSV dump, SIE4, GBAT10, Hovedbok CSV/Excel)
+ * to be read on the server, reporting how much has gone up.
  */
 export function uploadSaftFiles(
   companyId: number,
   files: File[],
-  options: { til?: string | null; compare?: boolean },
+  options: {
+    til?: string | null;
+    compare?: boolean;
+    format?: LedgerFormatOverride;
+    program?: string | null;
+  },
   onProgress: (sent: number, total: number) => void,
 ): Promise<SaftImport> {
   const form = new FormData();
   for (const file of files) form.append('files', file);
   if (options.til) form.append('til', options.til);
   if (options.compare) form.append('sammenlign', 'true');
+  if (options.format && options.format !== 'auto') form.append('format', options.format);
+  if (options.program) form.append('program', options.program);
   return uploadWithProgress<SaftImport>(companyId, importPath(companyId), form, onProgress);
 }
 
@@ -6017,11 +6387,18 @@ function uploadWithProgress<T>(
     const xhr = new XMLHttpRequest();
     xhr.open('POST', `${API_BASE_URL}${path}`);
     xhr.withCredentials = true;
+    if (isEnglish()) xhr.setRequestHeader('Accept-Language', 'en');
     xhr.upload.addEventListener('progress', (event) => {
       if (event.lengthComputable) onProgress(event.loaded, event.total);
     });
     xhr.addEventListener('error', () =>
-      reject(new ApiError(0, 'Fikk ikke kontakt med serveren.', 'network')),
+      reject(
+        new ApiError(
+          0,
+          t('Fikk ikke kontakt med serveren.', 'Could not reach the server.'),
+          'network',
+        ),
+      ),
     );
     xhr.addEventListener('load', () => {
       let body: unknown = null;
@@ -6035,7 +6412,24 @@ function uploadWithProgress<T>(
           typeof body === 'object' && body !== null && typeof (body as { code?: unknown }).code === 'string'
             ? (body as { code: string }).code
             : null;
-        reject(new ApiError(xhr.status, messageFrom(xhr.status, body), code));
+        const err = new ApiError(xhr.status, messageFrom(xhr.status, body), code);
+        if (xhr.status >= 500 && body === null) {
+          reportClientError('api_unexpected_5xx', err);
+        }
+        reject(err);
+        return;
+      }
+      if (xhr.responseText && body === null) {
+        const err = new ApiError(
+          xhr.status,
+          t(
+            'Uventet svar fra serveren. Prøv igjen om litt.',
+            'Unexpected server response. Please try again.',
+          ),
+          'invalid_json',
+        );
+        reportClientError('api_invalid_json', err);
+        reject(err);
         return;
       }
       try {
@@ -7476,21 +7870,10 @@ export interface FeedbackItem {
   source: 'person' | 'agent';
   text: string;
   page: string | null;
+  contact_email: string | null;
   status: FeedbackStatus;
   reply: string | null;
-  published: boolean;
   created_at: string;
-  changed_at: string | null;
-}
-
-/** On the public list: the operator's own words, never the sender's. */
-export interface PublishedFeedback {
-  number: number;
-  kind: FeedbackKind;
-  summary: string;
-  status: FeedbackStatus;
-  reply: string | null;
-  received_on: string;
   changed_at: string | null;
 }
 
@@ -7501,6 +7884,7 @@ export const sendFeedback = (fields: {
   kind: FeedbackKind;
   text: string;
   page: string | null;
+  contact_email?: string | null;
 }): Promise<FeedbackSent> => json<FeedbackSent>(FEEDBACK, 'POST', fields);
 
 export const getFeedback = (reference: string): Promise<FeedbackItem> =>
@@ -7508,9 +7892,6 @@ export const getFeedback = (reference: string): Promise<FeedbackItem> =>
 
 export const withdrawFeedback = (reference: string): Promise<void> =>
   request<void>(`${FEEDBACK}/${encodeURIComponent(reference)}`, { method: 'DELETE' });
-
-export const listPublishedFeedback = (): Promise<PublishedFeedback[]> =>
-  request<PublishedFeedback[]>(FEEDBACK);
 
 // --- The operator's page (/drift/, docs/operator.md) ---------------------------------
 //
@@ -7530,10 +7911,10 @@ export interface OperatorFeedback {
   /** Written by a stranger: shown with textContent, never as markup. */
   text: string;
   page: string | null;
+  /** Optional e-mail the sender chose to leave for a direct reply, or null. */
+  contact_email: string | null;
   status: FeedbackStatus;
   reply: string | null;
-  /** The operator's public line; set means it is on the public list. */
-  summary: string | null;
   created_at: string;
   changed_at: string | null;
 }
@@ -7568,6 +7949,15 @@ export interface OperatorCompanyStats {
   with_books: number;
   closed: number;
   users: number;
+}
+
+export interface OperatorCompanyHistoryPoint {
+  /** Calendar date in Europe/Oslo (`YYYY-MM-DD`). */
+  date: string;
+  active: number;
+  verified: number;
+  created: number;
+  closed: number;
 }
 
 export interface OperatorTierStats {
@@ -7628,6 +8018,7 @@ export interface OperatorKiAnalysisStats {
 export interface OperatorStats {
   generated_at: string;
   companies: OperatorCompanyStats;
+  companies_over_time: OperatorCompanyHistoryPoint[];
   tiers: OperatorTierStats[];
   invoices: OperatorInvoiceStats;
   ehf: OperatorEhfStats;
@@ -7678,6 +8069,57 @@ export const listServerErrors = (
 ): Promise<ServerErrorEntry[]> =>
   request<ServerErrorEntry[]>(`${DRIFT}/feil?status=${status}`, asOperator(key));
 
+export type KiQuestionSurface =
+  | 'frontpage'
+  | 'chat'
+  | 'help'
+  | 'timelister'
+  | 'ansatt'
+  | 'faktura'
+  | 'bilag';
+
+export interface OperatorKiQuestion {
+  number: number;
+  surface: KiQuestionSurface;
+  question: string;
+  outcome: string | null;
+  route_href: string | null;
+  ki_level: string | null;
+  ki_used: boolean;
+  language: string;
+  redacted: boolean;
+  created_at: string;
+}
+
+export interface OperatorKiQuestionsView {
+  total_7d: number;
+  total_30d: number;
+  by_surface: Record<string, number>;
+  by_outcome: Record<string, number>;
+  items: OperatorKiQuestion[];
+}
+
+export const listOperatorKiQuestions = (
+  key: string,
+  options: {
+    surface?: KiQuestionSurface | 'all';
+    outcome?: string;
+    q?: string;
+    limit?: number;
+  } = {},
+): Promise<OperatorKiQuestionsView> => {
+  const params = new URLSearchParams();
+  if (options.surface && options.surface !== 'all') params.set('surface', options.surface);
+  if (options.outcome) params.set('outcome', options.outcome);
+  if (options.q && options.q.trim() !== '') params.set('q', options.q.trim());
+  if (options.limit !== undefined) params.set('limit', String(options.limit));
+  const query = params.toString();
+  return request<OperatorKiQuestionsView>(
+    `${DRIFT}/ki-sporsmal${query === '' ? '' : `?${query}`}`,
+    asOperator(key),
+  );
+};
+
 export const setServerErrorStatus = (
   key: string,
   number: number,
@@ -7688,12 +8130,13 @@ export const setServerErrorStatus = (
 // --- KI: levels, plans, subscriptions, invoices, file reading, and chat -----------
 
 /**
- * The three levels beside every KI text box, cheapest first. `free` is unlimited
+ * The four levels beside every KI text box, cheapest first. `free` is unlimited
  * for every company with KI on; `medium` and `thinking` require an active KI plan
- * with weekly quota left. A paid level asked for without one is answered at
- * `free` with a warning, never refused.
+ * with weekly quota left; `ultra` runs on Google Cloud Vertex AI in the EU and
+ * requires `KI Pro` or `KI Ekspert`. A paid level asked for without eligibility
+ * falls back gracefully with a warning, never refused.
  */
-export type KiLevel = 'free' | 'medium' | 'thinking';
+export type KiLevel = 'free' | 'medium' | 'thinking' | 'ultra';
 
 /** A KI plan available for monthly subscription (or one-off Mollie checkout). */
 export interface KiPlan {
@@ -7705,6 +8148,8 @@ export interface KiPlan {
   price_incl_vat: string;
   quota_label: string;
   summary: string;
+  includes_ultra?: boolean;
+  ehf_monthly_limit?: number | null;
 }
 
 export interface KiPlans {
@@ -7736,6 +8181,8 @@ export interface KiSubscription {
   price_excl_vat: string;
   vat_amount: string;
   price_incl_vat: string;
+  /** Total amount (excl. VAT) already invoiced in this running billing period. */
+  billed_excl_vat?: string;
   currency: string;
   billing_email: string | null;
   started_at: string;
@@ -7743,6 +8190,8 @@ export interface KiSubscription {
   current_period_end: string;
   cancel_at_period_end: boolean;
   canceled_at: string | null;
+  terms_accepted_at?: string | null;
+  terms_version?: string | null;
 }
 
 export interface KiWeeklyUsage {
@@ -7784,6 +8233,12 @@ export interface KiLevelState {
   available: boolean;
 }
 
+export interface KiCustomBackendSummary {
+  enabled: boolean;
+  provider: 'loynd' | 'custom' | string;
+  levels: KiLevel[];
+}
+
 export interface KiStatus {
   ki_enabled: boolean;
   model_available: boolean;
@@ -7795,11 +8250,95 @@ export interface KiStatus {
   subscription_available: boolean;
   /** Whether the signed-in person may manage the company's monthly KI subscription. */
   can_manage_subscription: boolean;
+  /** True when this company is the deployment's own billing company (never self-invoiced). */
+  is_billing_company?: boolean;
+  /** Published version date of `/vilkar/#ki-planer`. */
+  terms_version?: string;
   levels: KiLevelState[];
   subscription: KiSubscription | null;
   weekly: KiWeeklyUsage | null;
   current: KiPeriod | null;
   upcoming: KiPeriod[];
+  custom_backend?: KiCustomBackendSummary | null;
+}
+
+export type KiCustomBackendProvider = 'loynd' | 'custom';
+
+export interface KiCustomBackend {
+  company_id: number;
+  configured: boolean;
+  available: boolean;
+  enabled: boolean;
+  provider: KiCustomBackendProvider;
+  base_url: string | null;
+  has_api_key: boolean;
+  api_key_hint: string | null;
+  medium_model: string | null;
+  medium_base_url: string | null;
+  has_medium_api_key: boolean;
+  medium_api_key_hint: string | null;
+  smart_model: string | null;
+  smart_base_url: string | null;
+  has_smart_api_key: boolean;
+  smart_api_key_hint: string | null;
+  free_model: string | null;
+  free_base_url: string | null;
+  has_free_api_key: boolean;
+  free_api_key_hint: string | null;
+  extra_body: Record<string, unknown>;
+  extra_header_names: string[];
+  timeout_seconds: number | null;
+  privacy_acknowledged_at: string | null;
+  updated_at: string | null;
+  resolved_urls: Record<string, string>;
+}
+
+export interface UpdateKiCustomBackendPayload {
+  enabled: boolean;
+  provider: KiCustomBackendProvider;
+  base_url?: string | null;
+  api_key?: string | null;
+  clear_api_key?: boolean;
+  medium_model?: string | null;
+  medium_base_url?: string | null;
+  medium_api_key?: string | null;
+  clear_medium_api_key?: boolean;
+  smart_model?: string | null;
+  smart_base_url?: string | null;
+  smart_api_key?: string | null;
+  clear_smart_api_key?: boolean;
+  free_model?: string | null;
+  free_base_url?: string | null;
+  free_api_key?: string | null;
+  clear_free_api_key?: boolean;
+  extra_body?: Record<string, unknown>;
+  extra_headers?: Record<string, string> | null;
+  clear_extra_headers?: boolean;
+  timeout_seconds?: number | null;
+  privacy_acknowledged?: boolean;
+}
+
+export interface TestKiCustomBackendPayload extends UpdateKiCustomBackendPayload {
+  use_saved?: boolean;
+  level?: KiLevel | null;
+}
+
+export interface KiBackendLevelTestResult {
+  level: KiLevel;
+  label: string;
+  model: string;
+  chat_url: string;
+  ok: boolean;
+  http_status: number | null;
+  latency_ms: number | null;
+  answered_model: string | null;
+  detail: string;
+}
+
+export interface KiCustomBackendTestResponse {
+  company_id: number;
+  ok: boolean;
+  results: KiBackendLevelTestResult[];
 }
 
 export const getKiPlans = (): Promise<KiPlans> => request<KiPlans>('/api/v1/ki/planer');
@@ -7807,14 +8346,38 @@ export const getKiPlans = (): Promise<KiPlans> => request<KiPlans>('/api/v1/ki/p
 export const getKiStatus = (companyId: number): Promise<KiStatus> =>
   request<KiStatus>(`/api/v1/companies/${companyId}/ki`);
 
+/** Read this company's custom AI backend configuration (admin/owner only). */
+export const getKiBackend = (companyId: number): Promise<KiCustomBackend> =>
+  request<KiCustomBackend>(`/api/v1/companies/${companyId}/ki/backend`);
+
+/** Save or update this company's custom AI backend (admin/owner only). */
+export const updateKiBackend = (
+  companyId: number,
+  payload: UpdateKiCustomBackendPayload,
+): Promise<KiCustomBackend> =>
+  json<KiCustomBackend>(`/api/v1/companies/${companyId}/ki/backend`, 'PUT', payload);
+
+/** Send a small probe completion to test custom AI backend settings (admin/owner only). */
+export const testKiBackend = (
+  companyId: number,
+  payload: TestKiCustomBackendPayload,
+): Promise<KiCustomBackendTestResponse> =>
+  json<KiCustomBackendTestResponse>(`/api/v1/companies/${companyId}/ki/backend/test`, 'POST', payload);
+
+/** Delete this company's custom AI backend and all encrypted keys (admin/owner only). */
+export const deleteKiBackend = (companyId: number): Promise<void> =>
+  request<void>(`/api/v1/companies/${companyId}/ki/backend`, { method: 'DELETE' });
+
 /** Activate or switch the company's monthly invoiced KI subscription (owner only). */
 export const setKiSubscription = (
   companyId: number,
   plan: string,
   billingEmail?: string | null,
+  termsAccepted = true,
 ): Promise<KiSubscriptionActivation> =>
   json<KiSubscriptionActivation>(`/api/v1/companies/${companyId}/ki/abonnement`, 'PUT', {
     plan,
+    terms_accepted: termsAccepted,
     ...(billingEmail !== undefined && billingEmail !== null && billingEmail.trim() !== ''
       ? { billing_email: billingEmail.trim() }
       : {}),
@@ -7861,6 +8424,100 @@ export const readKiFile = (
   return request(`/api/v1/companies/${companyId}/ki/les`, { method: 'POST', body: form });
 };
 
+// --- Front-page KI intent router ---------------------------------------------------
+
+export type KiRouteActionKind =
+  | 'inline_answer'
+  | 'ki_chat'
+  | 'faktura_fyll'
+  | 'tilbud_fyll'
+  | 'kontantstrom_fyll'
+  | 'manuelt_bilag_fyll'
+  | 'navigate';
+
+export interface KiSuggestedLink {
+  href: string;
+  label: string;
+  description: string;
+}
+
+export interface TilbudPrefillLine {
+  description: string;
+  quantity: string;
+  unit_code: string;
+  unit_price: string;
+  tax_code: string;
+}
+
+export interface TilbudPrefill {
+  quote_kind: 'tilbud' | 'ordrebekreftelse';
+  party_id: number | null;
+  buyer_name: string | null;
+  buyer_orgnr: string | null;
+  buyer_address_line: string | null;
+  buyer_postal_code: string | null;
+  buyer_city: string | null;
+  buyer_is_business: boolean | null;
+  buyer_reference: string | null;
+  delivery_date: string | null;
+  valid_until: string | null;
+  lines: TilbudPrefillLine[];
+  warnings: string[];
+}
+
+export interface KontantstromPrefill {
+  direction: 'inn' | 'ut' | null;
+  description: string | null;
+  gross_amount: string | null;
+  occurred_on: string | null;
+  party_id: number | null;
+  counterparty_name: string | null;
+  type_code: string | null;
+  tax_code: string | null;
+}
+
+export interface ManueltBilagPrefillLine {
+  account_number: string;
+  description: string | null;
+  debit: string;
+  credit: string;
+  tax_code: string | null;
+}
+
+export interface ManueltBilagPrefill {
+  occurred_on: string | null;
+  description: string | null;
+  explanation: string | null;
+  lines: ManueltBilagPrefillLine[];
+}
+
+export interface KiRouteDecision {
+  kind: KiRouteActionKind;
+  href: string;
+  label: string;
+  summary: string;
+  ki_used: boolean;
+  prompt: string | null;
+  answer: string | null;
+  links: KiSuggestedLink[];
+  ki_level: KiLevel | null;
+  notices: string[];
+  tilbud: TilbudPrefill | null;
+  kontantstrom: KontantstromPrefill | null;
+  manuelt_bilag: ManueltBilagPrefill | null;
+}
+
+/**
+ * Answer a direct question inline on the signed-in front page, or classify a
+ * plain-language request into a destination page and validated prefill payload.
+ */
+export const routeKiIntent = (
+  companyId: number,
+  text: string,
+  level: KiLevel = 'free',
+): Promise<KiRouteDecision> =>
+  json<KiRouteDecision>(`/api/v1/companies/${companyId}/ki/ruter`, 'POST', { text, level });
+
 // --- KI Chat -----------------------------------------------------------------------
 
 export interface KiChatThreadSummary {
@@ -7906,7 +8563,16 @@ export interface KiChatStreamStart {
   ki_level: KiLevel;
 }
 
-export interface KiChatStreamHandlers {
+export type KiChatSurface = 'chat' | 'help';
+
+export interface KiChatContextOptions {
+  /** Optional site-relative Myntos path the user is currently viewing (e.g. `/faktura/`). */
+  currentPage?: string;
+  /** Optional UI surface (`help` for the help window / Kontohjelp, `chat` for full KI chat). */
+  surface?: KiChatSurface;
+}
+
+export interface KiChatStreamHandlers extends KiChatContextOptions {
   onStart?: (info: KiChatStreamStart) => void;
   onDelta?: (text: string) => void;
   onChart?: (chart: Chart) => void;
@@ -7939,11 +8605,21 @@ export const sendKiChatMessage = (
   threadId: number,
   content: string,
   level: KiLevel = 'free',
-): Promise<KiChatTurn> =>
-  json<KiChatTurn>(`/api/v1/companies/${companyId}/ki/samtaler/${threadId}/meldinger`, 'POST', {
-    content,
-    level,
-  });
+  options: KiChatContextOptions = {},
+): Promise<KiChatTurn> => {
+  const payload: Record<string, unknown> = { content, level };
+  if (options.currentPage !== undefined && options.currentPage.trim() !== '') {
+    payload.current_page = options.currentPage;
+  }
+  if (options.surface !== undefined) {
+    payload.surface = options.surface;
+  }
+  return json<KiChatTurn>(
+    `/api/v1/companies/${companyId}/ki/samtaler/${threadId}/meldinger`,
+    'POST',
+    payload,
+  );
+};
 
 /**
  * Send a chat question and stream the assistant's reply over Server-Sent Events.
@@ -7961,11 +8637,21 @@ export const streamKiChatMessage = async (
   const scope = companyInPath(path);
   const active = activeCompanyId();
   if (scope !== null && active !== null && scope !== active) {
-    throw new WrongCompanyError(
+    const err = new WrongCompanyError(
       'Vi stoppet en forespørsel som gjaldt et annet selskap enn det du ser på. Last siden på nytt.',
       active,
       scope,
     );
+    reportClientError('wrong_company', err);
+    throw err;
+  }
+
+  const payload: Record<string, unknown> = { content, level };
+  if (handlers.currentPage !== undefined && handlers.currentPage.trim() !== '') {
+    payload.current_page = handlers.currentPage;
+  }
+  if (handlers.surface !== undefined) {
+    payload.surface = handlers.surface;
   }
 
   let response: Response;
@@ -7973,13 +8659,19 @@ export const streamKiChatMessage = async (
     response = await fetch(`${API_BASE_URL}${path}`, {
       method: 'POST',
       credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ content, level }),
-      signal,
+      ...withLanguageInit({
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal,
+      }),
     });
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') throw error;
-    throw new ApiError(0, 'Fikk ikke kontakt med serveren.', 'network');
+    throw new ApiError(
+      0,
+      t('Fikk ikke kontakt med serveren.', 'Could not reach the server.'),
+      'network',
+    );
   }
 
   if (!response.ok) {
@@ -7994,14 +8686,20 @@ export const streamKiChatMessage = async (
       typeof body === 'object' && body !== null && typeof (body as { code?: unknown }).code === 'string'
         ? (body as { code: string }).code
         : null;
-    throw new ApiError(response.status, messageFrom(response.status, body), code);
+    const err = new ApiError(response.status, messageFrom(response.status, body), code);
+    if (response.status >= 500 && body === null) {
+      reportClientError('api_unexpected_5xx', err);
+    }
+    throw err;
   }
   if (response.body === null) {
     throw new ApiError(0, 'Fikk ikke lest svaret fra serveren.', 'network');
   }
 
-  let doneTurn: KiChatTurn | null = null;
-  let failure: string | null = null;
+  const state: { doneTurn: KiChatTurn | null; failure: string | null } = {
+    doneTurn: null,
+    failure: null,
+  };
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
@@ -8017,37 +8715,46 @@ export const streamKiChatMessage = async (
     let payload: unknown;
     try {
       payload = JSON.parse(data.join('\n'));
-    } catch {
+    } catch (error) {
+      reportClientError('sse_corrupt_frame', error);
       return;
     }
     if (name === 'start') handlers.onStart?.(payload as KiChatStreamStart);
     else if (name === 'delta') handlers.onDelta?.((payload as { tekst: string }).tekst);
     else if (name === 'diagram') handlers.onChart?.(payload as Chart);
-    else if (name === 'ferdig') doneTurn = payload as KiChatTurn;
-    else if (name === 'feil') failure = (payload as { melding: string }).melding;
+    else if (name === 'ferdig') state.doneTurn = payload as KiChatTurn;
+    else if (name === 'feil') state.failure = (payload as { melding: string }).melding;
   };
 
-  for (;;) {
-    const { done, value } = await reader.read();
-    buffer += decoder.decode(value, { stream: !done });
-    buffer = buffer.replace(/\r\n/g, '\n');
-    let sep = buffer.indexOf('\n\n');
-    while (sep !== -1) {
-      handle(buffer.slice(0, sep));
-      buffer = buffer.slice(sep + 2);
-      sep = buffer.indexOf('\n\n');
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      buffer += decoder.decode(value, { stream: !done });
+      buffer = buffer.replace(/\r\n/g, '\n');
+      let sep = buffer.indexOf('\n\n');
+      while (sep !== -1) {
+        handle(buffer.slice(0, sep));
+        buffer = buffer.slice(sep + 2);
+        sep = buffer.indexOf('\n\n');
+      }
+      if (done) break;
     }
-    if (done) break;
+    if (buffer.trim() !== '') handle(buffer);
+  } finally {
+    reader.releaseLock();
   }
-  if (buffer.trim() !== '') handle(buffer);
 
-  if (failure !== null) {
-    throw new ApiError(502, failure, 'ki_stream_failed');
+  if (state.failure !== null) {
+    throw new ApiError(502, state.failure, 'ki_stream_failed');
   }
-  if (doneTurn === null) {
+  if (state.doneTurn === null) {
     throw new ApiError(502, 'Svaret ble avbrutt før det ble ferdig. Prøv igjen.', 'ki_stream_incomplete');
   }
-  return doneTurn;
+  if (scope !== null) {
+    assertCompanyScope(scope, state.doneTurn);
+    assertCompanyScope(scope, state.doneTurn.thread);
+  }
+  return state.doneTurn;
 };
 
 // --- Analyse: the chart spec (docs/analyse.md, «The chart pipeline») ----------------
@@ -8068,8 +8775,8 @@ export type ChartUnit = 'kr' | 'prosent' | 'antall';
 export type ChartSeriesRole = 'hoved' | 'sammenligning' | 'serie';
 
 export interface ChartAxis {
-  kind: 'maned' | 'kategori';
-  /** `YYYY-MM` when `kind` is `maned`. */
+  kind: 'maned' | 'dato' | 'kategori';
+  /** `YYYY-MM` when `kind` is `maned`, `YYYY-MM-DD` when `kind` is `dato`. */
   labels: string[];
 }
 
@@ -10723,7 +11430,11 @@ export const deleteRebillExpense = (companyId: number, expenseId: number): Promi
 export type WebhookEventType =
   | 'faktura.utstedt'
   | 'faktura.betalt'
+  | 'faktura.kreditert'
+  | 'faktura.sendt'
   | 'bilag.bokfort'
+  | 'leverandorfaktura.bokfort'
+  | 'leverandorfaktura.betalt'
   | 'innkommende.mottatt'
   | 'periodelas.endret';
 
@@ -10822,6 +11533,16 @@ export const listWebhookDeliveries = (
 ): Promise<WebhookDelivery[]> =>
   request<WebhookDelivery[]>(
     `/api/v1/companies/${companyId}/webhooks/${webhookId}/leveringer?limit=${limit}`,
+  );
+
+export const retryWebhookDelivery = (
+  companyId: number,
+  webhookId: number,
+  deliveryId: number,
+): Promise<WebhookDelivery> =>
+  request<WebhookDelivery>(
+    `/api/v1/companies/${companyId}/webhooks/${webhookId}/leveringer/${deliveryId}/send-pa-nytt`,
+    { method: 'POST' },
   );
 
 // --- Payroll (lønn) and A-melding (A02/A03/A07) ----------------------------------------

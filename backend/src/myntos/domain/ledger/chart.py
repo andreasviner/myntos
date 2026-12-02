@@ -52,6 +52,7 @@ BANK_ACCOUNT = "1920"
 CASH_ACCOUNT = "1900"
 OUTPUT_VAT_ACCOUNT = "2700"
 INPUT_VAT_ACCOUNT = "2710"
+IMPORT_INPUT_VAT_ACCOUNT = "2711"
 # Where a filed term's VAT waits to be paid (myntos.domain.mva.service, which
 # names it SETTLEMENT_ACCOUNT, as do the SAF-T readers). Named here for the
 # overview, which reads what is owed now off the three VAT accounts together.
@@ -257,6 +258,8 @@ SUPPLIER_PAYMENT_VOUCHER_TYPE = "betaling_leverandor"
 SUPPLIER_PAYMENT_VOUCHER_LABEL = "Betaling av leverandørfaktura"
 SUPPLIER_PREPAYMENT_VOUCHER_TYPE = "forskuddsbetaling_leverandor"
 SUPPLIER_PREPAYMENT_APPLICATION_VOUCHER_TYPE = "avregning_leverandorforskudd"
+FX_REVALUATION_VOUCHER_TYPE = "valutavurdering"
+FX_REVALUATION_VOUCHER_LABEL = "Valutavurdering"
 
 # Accruals (periodisering, myntos.domain.periodisering): spreading a prepaid
 # cost or deferred income across monthly periods. Kept in its own journal so

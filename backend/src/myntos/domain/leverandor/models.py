@@ -21,13 +21,14 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from myntos.core.clock import utc_now
 from myntos.db.base import Base
-from myntos.domain.ledger.models import Party, Transaction
+from myntos.domain.ledger.models import MONEY, Party, Transaction
 
 
 class SupplierInvoice(Base):
     """An unpaid supplier invoice or supplier credit note on account 2400."""
 
     __tablename__ = "supplier_invoice"
+    __table_args__ = (CheckConstraint("exchange_rate > 0", name="fx_rate_pos"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     company_id: Mapped[int] = mapped_column(
@@ -46,6 +47,21 @@ class SupplierInvoice(Base):
     supplier_bank_account: Mapped[str | None] = mapped_column(String(11), nullable=True)
     currency: Mapped[str] = mapped_column(String(3), nullable=False, default="NOK")
     gross_amount: Mapped[Decimal] = mapped_column(Numeric(18, 2), nullable=False)
+    # NOK per 1 unit of ``currency`` locked at registration (1.000000 for NOK).
+    exchange_rate: Mapped[Decimal] = mapped_column(
+        Numeric(14, 6), nullable=False, default=Decimal("1.000000"), server_default="1.000000"
+    )
+    exchange_rate_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    # Exact øre-rounded NOK totals posted to the general ledger (2400 / cost / 2710).
+    nok_net_total: Mapped[Decimal] = mapped_column(
+        MONEY, nullable=False, default=Decimal("0.00"), server_default="0.00"
+    )
+    nok_vat_total: Mapped[Decimal] = mapped_column(
+        MONEY, nullable=False, default=Decimal("0.00"), server_default="0.00"
+    )
+    nok_gross_total: Mapped[Decimal] = mapped_column(
+        MONEY, nullable=False, default=Decimal("0.00"), server_default="0.00"
+    )
     is_credit_note: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     description: Mapped[str] = mapped_column(String(255), nullable=False)
     # The immutable purchase voucher posted in journal KJOP when this record was
@@ -67,6 +83,11 @@ class SupplierInvoice(Base):
 
     party: Mapped[Party] = relationship()
     transaction: Mapped[Transaction] = relationship()
+
+    @property
+    def gross_total(self) -> Decimal:
+        """Gross amount in the invoice's billing currency."""
+        return self.gross_amount
 
 
 class SupplierPrepayment(Base):

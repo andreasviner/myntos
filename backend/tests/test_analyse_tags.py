@@ -277,7 +277,7 @@ async def test_the_first_visit_has_account_pies_and_reads_and_the_next_has_hva_p
         3,
     )
     assert first["ki"]["dekning"] == {"inntekter": "0.00", "kostnader": "0.00"}
-    # The run went on after the answer, at «Gratis», and cost nothing of the plan.
+    # The run went on after the answer, at «Lite», and cost nothing of the plan.
     (run,) = await runs(books)
     assert run.id == reading["id"]
     assert (run.kind, run.status, run.requested_level) == (

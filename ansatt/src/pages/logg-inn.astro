@@ -1,0 +1,173 @@
+---
+import AnsattLayout from '../layouts/AnsattLayout.astro';
+---
+
+<AnsattLayout title="Logg inn | Myntos Ansattportal" chrome="minimal">
+  <section class="card">
+    <h1 style="margin:0 0 0.35rem; font-size:1.45rem;">Logg inn på Ansattportal</h1>
+    <p class="muted-sm" style="margin:0 0 1.1rem;">
+      Bruk din vanlige Myntos-konto for å se dine egne lønnsslipper, vakter, ferie og utlegg.
+    </p>
+
+    <div id="login-err" class="notice notice-err" hidden></div>
+    <div id="oauth-providers" class="oauth-stack" hidden></div>
+
+    <form id="login-form" class="form-stack">
+      <div class="field">
+        <label for="email">E-postadresse</label>
+        <input id="email" class="input" type="email" required autocomplete="email" />
+      </div>
+      <div class="field">
+        <label for="password">Passord</label>
+        <input id="password" class="input" type="password" required autocomplete="current-password" />
+      </div>
+      <button id="btn-login" class="btn btn-primary" type="submit">Logg inn</button>
+    </form>
+
+    <form id="totp-form" class="form-stack" hidden>
+      <p class="muted-sm">Skriv inn 6-sifret kode fra autentiseringsappen din.</p>
+      <div class="field">
+        <label for="totp-code">Engangskode</label>
+        <input id="totp-code" class="input num" type="text" inputmode="numeric" required maxlength="16" />
+      </div>
+      <button class="btn btn-primary" type="submit">Bekreft kode</button>
+    </form>
+  </section>
+</AnsattLayout>
+
+<script>
+  import { api, type LoginTotpChallenge } from '../lib/api';
+  import { t } from '../lib/i18n';
+  import { safeNext as sanitizeNext } from '../lib/session';
+
+  const CALLBACK_ERRORS: Record<string, [string, string]> = {
+    innlogging_avbrutt: ['Innloggingen ble avbrutt.', 'Sign-in was cancelled.'],
+    innlogging_ikke_mulig: [
+      'Innloggingen kunne ikke starte. Prøv igjen senere.',
+      'Sign-in could not be started. Please try again later.',
+    ],
+    innlogging_utlopt: [
+      'Innloggingen tok for lang tid. Prøv en gang til.',
+      'Sign-in took too long. Please try again.',
+    ],
+    innlogging_annen_nettleser: [
+      'Innloggingen ble startet i en annen nettleser. Prøv igjen herfra.',
+      'Sign-in was started in another browser. Please try again from here.',
+    ],
+    innlogging_feilet: [
+      'Vi fikk ikke bekreftet kontoen din hos leverandøren. Prøv en gang til.',
+      'We could not verify your account with the provider. Please try again.',
+    ],
+    unverified_provider_email: [
+      'Leverandøren har ikke bekreftet e-postadressen din. Logg inn med e-post og passord i stedet.',
+      'The provider has not verified your email address. Sign in with email and password instead.',
+    ],
+    account_disabled: ['Kontoen er deaktivert.', 'This account is disabled.'],
+    no_linked_account: [
+      'Ingen Myntos-konto er koblet til denne BankID-en ennå. Logg inn på vanlig måte eller åpne invitasjonslenken på nytt.',
+      'No Myntos account is linked to this BankID yet. Sign in normally or reopen the invitation link.',
+    ],
+    bankid_account: [
+      'Kontoen logger inn med BankID, og bare med BankID.',
+      'This account signs in with BankID, and only with BankID.',
+    ],
+    email_belongs_to_bankid_account: [
+      'Kontoen logger inn med BankID. Velg BankID i stedet.',
+      'This account signs in with BankID. Choose BankID instead.',
+    ],
+  };
+
+  const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+  const params = new URLSearchParams(window.location.search);
+  const safeNext = sanitizeNext(params.get('neste'));
+  let pendingChallenge = '';
+
+  function showErr(msg: string) {
+    const el = $('login-err');
+    el.textContent = msg;
+    el.hidden = false;
+  }
+
+  const callbackError = params.get('error');
+  if (callbackError) {
+    const pair = Object.hasOwn(CALLBACK_ERRORS, callbackError)
+      ? CALLBACK_ERRORS[callbackError]
+      : undefined;
+    showErr(
+      pair ? t(pair[0], pair[1]) : t('Innloggingen feilet. Prøv en gang til.', 'Sign-in failed. Please try again.'),
+    );
+  }
+
+  function isTotpChallenge(res: unknown): res is LoginTotpChallenge {
+    return typeof res === 'object' && res !== null && (res as { totp_required?: boolean }).totp_required === true;
+  }
+
+  async function loadProviders() {
+    try {
+      const res = await api.providers();
+      if (res.providers.length === 0) return;
+      const box = $('oauth-providers');
+      const returnUrl = `${window.location.origin}${safeNext}`;
+      for (const p of res.providers) {
+        const a = document.createElement('a');
+        a.className = 'btn btn-ghost';
+        a.href = api.providerStartUrl(p.code, returnUrl);
+        a.textContent = t(`Fortsett med ${p.label}`, `Continue with ${p.label}`);
+        box.appendChild(a);
+      }
+      box.hidden = false;
+    } catch {
+      // Optional OAuth
+    }
+  }
+
+  $('login-form').onsubmit = async (ev) => {
+    ev.preventDefault();
+    $('login-err').hidden = true;
+    const btn = $<HTMLButtonElement>('btn-login');
+    btn.disabled = true;
+    try {
+      const res = await api.login(
+        $<HTMLInputElement>('email').value.trim(),
+        $<HTMLInputElement>('password').value,
+      );
+      if (isTotpChallenge(res)) {
+        pendingChallenge = res.challenge_token;
+        $('login-form').hidden = true;
+        $('totp-form').hidden = false;
+        $<HTMLInputElement>('totp-code').focus();
+      } else {
+        window.location.replace(safeNext);
+      }
+    } catch (err) {
+      showErr(err instanceof Error ? err.message : t('Innlogging feilet.', 'Sign-in failed.'));
+    } finally {
+      btn.disabled = false;
+    }
+  };
+
+  $('totp-form').onsubmit = async (ev) => {
+    ev.preventDefault();
+    $('login-err').hidden = true;
+    const submitBtn = $('totp-form').querySelector<HTMLButtonElement>('button[type="submit"]');
+    const codeInput = $<HTMLInputElement>('totp-code');
+    if (submitBtn) submitBtn.disabled = true;
+    try {
+      await api.loginTotp(pendingChallenge, codeInput.value.trim());
+      window.location.replace(safeNext);
+    } catch (err) {
+      showErr(err instanceof Error ? err.message : t('Ugyldig kode.', 'Invalid code.'));
+      codeInput.value = '';
+      codeInput.focus();
+    } finally {
+      if (submitBtn) submitBtn.disabled = false;
+    }
+  };
+
+  loadProviders();
+</script>
+
+<style>
+  .form-stack, .oauth-stack { display: flex; flex-direction: column; gap: 0.75rem; }
+  .oauth-stack { margin-bottom: 1rem; padding-bottom: 1rem; border-bottom: 1px solid var(--border); }
+</style>

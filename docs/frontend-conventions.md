@@ -474,6 +474,89 @@ So on any page about a company:
   the whole reason access moved is that "invite a colleague" used to hand over
   every client at once without saying so.
 
+## Mascot and loader
+
+Myntos's green-coin mascot (**«Mynt»**) and orbiting loading mark (**«Kjerne»**)
+are generated as pure, parametric SVGs from one module:
+`frontend/src/lib/mascot.ts`. Never paste raw mascot SVG markup or hex colours
+into a page or script — everything reads `--mascot-*` and `--logo-*` tokens from
+`BaseLayout.astro`, so light and dark themes switch automatically with zero JS.
+
+### Using on an Astro page
+
+```astro
+import Mascot from '../components/Mascot.astro';
+import Loader from '../components/Loader.astro';
+
+<Mascot pose="velkommen" width={180} />
+<Mascot pose="bilag" expression="celebrate" flip width={140} />
+<Loader variant="screen" label="Henter regnskapet …" progress />
+<Loader variant="inline" size={44} label="Leser bilaget …" />
+```
+
+Built-in poses (`MascotPose` in `lib/mascot.ts`): `velkommen`, `bilag`,
+`faktura`, `mva`, `skatt`, `bank`, `flytting`, `kaffe`, `ki`, `tom`, `levert`,
+`feil`, `skjold`. Leave `label` unset on `<Mascot />` when the illustration is purely
+decorative (it emits `aria-hidden="true"`); pass a bokmål `label` when it
+carries meaning.
+
+### Using from a page's `<script>`
+
+Because Astro's scoped `<style>` never reaches script-built DOM nodes (above),
+all `.myntos-mascot` and `.myntos-loader*` layout rules and `@keyframes` live
+globally in `BaseLayout.astro` (with motion turned off under
+`prefers-reduced-motion: reduce`). Build live nodes with the helpers in
+`lib/mascot.ts`:
+
+```ts
+import { createLoaderElement, createMascotElement } from '../lib/mascot';
+
+slot.replaceChildren(createMascotElement('tom', { width: 150 }));
+slot.replaceChildren(
+  createLoaderElement({
+    variant: 'inline',
+    label: 'Kontrollerer mva-meldingen …',
+    progress: true,
+  }),
+);
+```
+
+### Extending or modifying the mascot
+
+Edit `frontend/src/lib/mascot.ts` — never duplicate shapes across files:
+
+- **Adjust the coin globally** (rim thickness, notches, blush, inner ring):
+  edit `COIN_GEOMETRY` or `buildCoinChassis()`. Both static `Mynt` and the
+  `Kjerne` loader call `buildCoinChassis()`, so changes stay unified.
+- **Add a pose, expression or prop**: add an entry to `MASCOT_EXPRESSIONS`,
+  `MASCOT_PROPS` or `MASCOT_POSES` (each pose is one declarative object).
+- **Guardrails in `mascot.test.ts`**: tests assert that every token in
+  `MASCOT_TOKENS` is declared in both light and dark `BaseLayout.astro`, no hex
+  colour leaks into any rendered SVG, every `<clipPath>` id is unique per call,
+  and milled rim notches stay strictly inside the charcoal rim perimeter.
+
+### Shared layout and breathing classes
+
+`BaseLayout.astro` defines global layout helpers so public pages and app states
+(including dynamically created empty/loading DOM nodes) share the same calm
+rhythm and responsive collapse at `<= 46rem`:
+
+- `.hero-split` / `.hero-split-art`: two-column landing hero (copy + mascot).
+- `.page-banner` / `.page-banner-copy` / `.page-banner-art`: airy page header
+  with illustration on the right.
+- `.section-split` / `.section-split-flip`: narrative section paired with an
+  illustration for visual air.
+- `.cta-banner` / `.cta-banner-lead` / `.cta-banner-copy`: call-to-action card
+  with mascot + copy + primary button.
+- `.empty-box` (and `.empty-box-compact` inside cards/tables) +
+  `.empty-box-actions`: centered empty state paired with `<Mascot />`.
+- `.loading-box`: centered initial or modal loading state paired with
+  `<Loader />`.
+- `.auth-head`: compact auth-card header pairing heading/lead with `<Mascot />`.
+
+Keep mascots purposeful (heroes, empty states, completion receipts, CTAs) rather
+than decorating legal text or dense table rows.
+
 ## Theme
 
 `lib/chrome.ts`. Light is the default and is the **absence** of
@@ -483,6 +566,16 @@ first paint; `chrome.ts` only handles the toggle afterwards. The choice is store
 only when the visitor actively makes one — writing on every load would turn the
 default into a decision they never made, and make a later change of default
 invisible to everyone who had ever loaded the site.
+
+## Opt-in ad measurement (`lib/siteprefs.ts`)
+
+`PUBLIC_GOOGLE_ADS_ID` (set only in `frontend/.env.production`, unset in `.env.example` and self-hosted builds) enables opt-in Google Ads conversion measurement (`gtm.js?id=AW-…`) under Norwegian ekomloven § 3-15 and Google Consent Mode v2 (**Basic mode**). The module keeps a neutral filename (`lib/siteprefs.ts`, not `adstracking.ts`) and is always loaded via dynamic `import('../lib/siteprefs').catch(() => undefined)` from client `<script>` blocks so an ad blocker can never break the shared header navigation or onboarding forms:
+
+- **Nothing loads before «Godta».** Until the visitor presses «Godta» on `#samtykke-banner` (which gives «Avvis» and «Godta» identical size and visual weight), zero requests go to Google. Pressing «Avvis» or revoking later (via «Informasjonskapsler» in the footer or on `/personvern/#informasjonskapsler`) pushes `consent update` to `denied` and expires Google's first-party cookies (`_gcl_*`, `_ga*`) without touching `myntos_session`.
+- **Never on accounting pages or anonymous feedback.** Only signed-out visitors on `PUBLIC_PAGES` / `PUBLIC_SECTIONS` minus `/tilbakemelding/` see the banner or auto-load the tag. Signed-in accounting pages never load Google scripts.
+- **Never on URLs carrying tokens or PII.** `hasSensitiveUrlData()` refuses to load `gtm.js` whenever `search` or `hash` carries `token`, `epost`, `navn`, `ref`, or an invitation `neste=` link, because `gtm.js` reads `window.location.href`. BankID signup removes `#token=…` first and hands off via a single-use `sessionStorage` flag (`myntos.pending-signup`) to `/`; Google/Microsoft OAuth signups arrive on `/#ny-konto=…`, which is stripped before `gtm.js` loads.
+- **Two zero-PII conversions:** `sign_up` (`{ method }`) on new account creation (email, BankID, Google, Microsoft) and `company_created` on first non-sandbox (`!isSandboxOrgnr`) company setup on `/nytt-selskap/`. Optional `PUBLIC_GOOGLE_ADS_SIGNUP_LABEL` and `PUBLIC_GOOGLE_ADS_COMPANY_LABEL` env vars also emit `conversion` events with `send_to`.
+- **`dataLayer` must receive real `arguments`.** `ensureGtagStub()` uses a regular function pushing `arguments` (never a rest-parameter array), because Google's `gtm.js` ignores plain arrays pushed to `dataLayer`.
 
 ## What search engines and AI assistants see
 
@@ -553,3 +646,33 @@ For assistants that read rather than crawl, `docs/agents/llms.txt` opens with
 «About Myntos»: what it is, the price, what is not built yet, and where the data
 is, each line linked to the public page that says it. Change it with the page:
 see [agents/README.md](agents/README.md).
+
+## English language support (`lib/i18n.ts`)
+
+Norwegian Bokmål (`nb`) is the default shipped in every prerendered `.astro`
+page (except `/about/`, which is English by default), keeping crawler HTML,
+`check:seo`, and Norwegian page loads at zero extra cost. Visitors opt into
+English (`en`) with the `EN` / `NO` toggle in the header, `?lang=en`, or the
+**Språk / Language** selector on `/konto/` (which persists
+`app_user.preferred_language` via `PATCH /api/v1/account/preferences`).
+
+- **Zero FOUC:** an inline script in `BaseLayout`'s `<head>` reads `?lang=` and
+  `localStorage['myntos.lang']` before first paint, sets `data-lang="en"`, and
+  holds body opacity until the route's English bundle applies (with a 350ms
+  safety fallback).
+- **Code-split dictionaries:** shared chrome lives in `src/lib/i18n/en/common.ts`
+  and page strings are split into 9 domain chunks under
+  `src/lib/i18n/en/pages/`, loaded on demand by `src/lib/i18n/en/routes.ts`.
+  Norwegian users download zero English translation bytes.
+- **Lossless switching & protection:** original text nodes and attributes are
+  stored in `WeakMap`s so switching back to `nb` restores every node verbatim
+  without reloading or clearing form inputs. Mark user-owned or literal nodes
+  (company names, user names, language codes, code blocks) with
+  `data-no-translate` so the runtime never rewrites them.
+- **API & portals:** `lib/api.ts` attaches `Accept-Language: en` only when
+  English is active (CORS-safelisted; Norwegian requests stay byte-identical),
+  and `ansatt/` and `timelister/` mirror the same runtime and `?lang=en`
+  cross-portal propagation.
+- **Verification:** when adding a new page or substantial new Norwegian copy,
+  register the route in `src/lib/i18n/en/routes.ts`, add English translations
+  to its bundle, and run `pnpm build && pnpm check:i18n`.

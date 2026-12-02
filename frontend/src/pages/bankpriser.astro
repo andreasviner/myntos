@@ -1,4 +1,5 @@
 ---
+import Mascot from '../components/Mascot.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 import { banker, formaterKr, gebyrRangering, SJEKKET, type Bank } from '../data/bankpriser';
 
@@ -36,14 +37,23 @@ const gebyrKlasse = (b: Bank) => `nivå nivå-${gebyrRangering[b.skjulteGebyrer]
 <BaseLayout
   title="Bankpriser for bedrift: nettbank og regnskapsintegrasjon | Myntos"
   description="Sammenligning av hva norske banker tar for nettbank bedrift, bankintegrasjon mot regnskapssystem og oppstart, med kilde og dato på hvert tall."
+  width="wide"
 >
-  <main class="wide">
-    <h1>Bankpriser for bedrift</h1>
-    <p class="lead">
-      Hva koster det å drive bedriftskonto i Norge, og hva koster det å koble kontoen til et
-      regnskapsprogram? Tallene under er hentet fra bankenes egne prislister, med kilde og dato på
-      hver rad.
-    </p>
+  <div class="wide">
+    <div class="head page-banner">
+      <div class="page-banner-copy">
+        <p class="pill">Bankpriser</p>
+        <h1>Bankpriser for bedrift</h1>
+        <p class="lead">
+          Hva koster det å drive bedriftskonto i Norge, og hva koster det å koble kontoen til et
+          regnskapsprogram? Tallene under er hentet fra bankenes egne prislister, med kilde og dato på
+          hver rad.
+        </p>
+      </div>
+      <div class="page-banner-art">
+        <Mascot pose="bank" width={152} />
+      </div>
+    </div>
 
     {/*
       This one stays: it is about the accuracy of someone else's prices, not
@@ -58,7 +68,7 @@ const gebyrKlasse = (b: Bank) => `nivå nivå-${gebyrRangering[b.skjulteGebyrer]
 
     <h2>Sammenligning</h2>
     <p class="tabellhjelp">
-      Sortert etter månedspris med regnskapsintegrasjon. Månedsprisene gjelder <em>én bruker</em>,
+      Sortert etter månedspris med regnskapsintegrasjon. Månedsprisene gjelder <em>en bruker</em>,
       og kolonnen «Nettbank + API» er totalprisen for nettbank <em>og</em> integrasjon, ikke et
       påslag. Priser er eks. mva. der banken oppgir det.
     </p>
@@ -126,9 +136,7 @@ const gebyrKlasse = (b: Bank) => `nivå nivå-${gebyrRangering[b.skjulteGebyrer]
                   )}
                 </td>
                 <td>
-                  <a href={b.kilde} rel="noopener nofollow external">
-                    {b.kildeTekst}
-                  </a>
+                  <a href={b.kilde} rel="noopener nofollow external">{b.kildeTekst.split('/').map((del, i) => (<>{i > 0 && <>/<wbr /></>}{del}</>))}</a>
                   {b.ubekreftet && <span class="note">{b.ubekreftet}</span>}
                 </td>
               </tr>
@@ -138,133 +146,137 @@ const gebyrKlasse = (b: Bank) => `nivå nivå-${gebyrRangering[b.skjulteGebyrer]
       </table>
     </div>
 
-    <h2 id="kid">Hvorfor KID-kolonnen er avgjørende</h2>
-    <p>
-      KID er nummeret som knytter en innbetaling til den fakturaen den gjelder. Uten KID og en
-      OCR-avtale får regnskapssystemet inn en innbetaling uten å vite hvilken kundefordring den
-      dekker, og hver linje må matches manuelt.
-    </p>
-    <p>
-      KID og OCR-giro er norske betalingsstandarder. Utenlandske banker og e-pengeforetak har som
-      regel ikke tilgang til dem, selv om de tilbyr «bedriftskonto i Norge». Kontoen kan mangle
-      norsk kontonummer, OCR-avtale, AvtaleGiro og bankintegrasjon mot norske regnskapssystemer.
-      Månedsprisen kan da se billig ut mens den reelle kostnaden flyttes til manuelt
-      avstemmingsarbeid.
-    </p>
-    {
-      utenKid.length > 0 && (
+    <div class="info-cards-grid">
+      <section class="card info-card">
+        <p class="eyebrow">KID og OCR</p>
+        <h2 id="kid">Hvorfor KID-kolonnen er avgjørende</h2>
         <p>
-          <strong>Uten KID/OCR i denne oversikten:</strong>{' '}
-          {utenKid.map((b) => b.navn).join(', ')}. Disse egner seg ikke som eneste bankkonto for en
-          bedrift som fakturerer med KID.
+          KID knytter en innbetaling automatisk til riktig faktura. Uten KID og OCR-avtale må hver
+          innbetaling matches manuelt.
         </p>
-      )
-    }
+        <p>
+          Utenlandske banker og e-pengeforetak mangler ofte norsk kontonummer, OCR-avtale og
+          bankintegrasjon mot norske regnskapssystemer. Da flyttes kostnaden bare over i manuelt
+          arbeid.
+        </p>
+        {
+          utenKid.length > 0 && (
+            <p>
+              <strong>Uten KID/OCR her:</strong> {utenKid.map((b) => b.navn).join(', ')}.
+            </p>
+          )
+        }
+      </section>
 
-    <h2>«API» betyr bankintegrasjon, ikke en åpen API</h2>
-    <p>
-      Ingen av bankene selger et åpent utviklergrensesnitt til denne prisen. Det du betaler for er
-      <em>bankintegrasjon</em>: at banken kobler kontoen din til et regnskapssystem den allerede har
-      godkjent: typisk Fiken, Tripletex, PowerOffice Go, Visma eller bankens eget regnskapsprodukt.
-      SpareBank 1 sier det rett ut: «Det er dessverre ikke alle regnskapsprogram som støtter
-      bankintegrasjoner.»
-    </p>
-    <p>
-      Det har praktisk betydning for et nytt regnskapsprogram som Myntos: å betale 150 eller
-      300 kroner i måneden gir ikke automatisk tilgang. Enten må systemet være på bankens liste, eller
-      så må tilgangen gå gjennom PSD2 som kontoinformasjons- og betalingsfullmektig, med den
-      konsesjonen det krever. Prisen i tabellen er derfor et gulv, ikke hele inngangsbilletten.
-    </p>
+      <section class="card info-card">
+        <p class="eyebrow">Bankintegrasjon</p>
+        <h2>«API» betyr bankintegrasjon, ikke et åpent API</h2>
+        <p>
+          Ingen av bankene selger et åpent utvikler-API til denne prisen. Du betaler for at banken
+          kobler kontoen til regnskapssystemer den allerede har godkjent (som Fiken, Tripletex,
+          PowerOffice Go eller Visma).
+        </p>
+        <p>
+          For et nytt regnskapsprogram som Myntos gir ikke 150–300 kr/mnd automatisk tilgang —
+          systemet må enten godkjennes av banken eller gå via PSD2 med konsesjon. Prisen i tabellen
+          er derfor et gulv, ikke hele inngangsbilletten.
+        </p>
+      </section>
+    </div>
 
-    <h2>Hvordan «skjulte gebyrer» er vurdert</h2>
-    <p>
-      Nivået måler hvor stor del av den reelle månedskostnaden som ligger <em>utenfor</em>
-      månedsprisen: per bruker, per konto, per transaksjon, obligatoriske tilleggsavtaler og
-      engangsgebyr. Det er en vurdering, ikke et tall fra banken, og begrunnelsen står under
-      «Hva ligger utenfor» på hver rad.
-    </p>
-    <dl class="skala">
-      <div>
-        <dt><span class="nivå nivå-0">Ingen</span></dt>
-        <dd>Månedsprisen dekker nettbank og integrasjon. Ingen stykkpris på vanlige betalinger.</dd>
-      </div>
-      <div>
-        <dt><span class="nivå nivå-1">Lav</span></dt>
-        <dd>Ett eller to små påslag, typisk pris per ekstra bruker. Ingen etableringsgebyr av betydning.</dd>
-      </div>
-      <div>
-        <dt><span class="nivå nivå-2">Middels</span></dt>
-        <dd>Flere påslag, stykkpris på ordinære betalinger, eller et etableringsgebyr som må med i regnestykket.</dd>
-      </div>
-      <div>
-        <dt><span class="nivå nivå-3">Høy</span></dt>
-        <dd>
-          Prisen stables av flere abonnementsledd, eller oppstarten koster tusenvis av kroner. Den
-          faste kostnaden vokser med hver konto, bruker eller modul.
-        </dd>
-      </div>
-    </dl>
+    <section class="card info-card">
+      <p class="eyebrow">Vurderingsskala</p>
+      <h2>Hvordan «skjulte gebyrer» er vurdert</h2>
+      <p>
+        Nivået viser hvor stor del av den reelle månedskostnaden som ligger <em>utenfor</em>
+        månedsprisen (ekstra brukere, kontoer, stykkpris per betaling og oppstartsgebyr). Begrunnelsen
+        står under «Hva ligger utenfor» på hver rad.
+      </p>
+      <dl class="skala">
+        <div>
+          <dt><span class="nivå nivå-0">Ingen</span></dt>
+          <dd>Månedsprisen dekker nettbank og integrasjon. Ingen stykkpris på vanlige betalinger.</dd>
+        </div>
+        <div>
+          <dt><span class="nivå nivå-1">Lav</span></dt>
+          <dd>Ett eller to små påslag, typisk per ekstra bruker. Ingen etableringsgebyr av betydning.</dd>
+        </div>
+        <div>
+          <dt><span class="nivå nivå-2">Middels</span></dt>
+          <dd>Flere påslag, stykkpris på ordinære betalinger, eller etableringsgebyr som må med.</dd>
+        </div>
+        <div>
+          <dt><span class="nivå nivå-3">Høy</span></dt>
+          <dd>Prisen stables av flere abonnementsledd, eller oppstarten koster tusenvis av kroner.</dd>
+        </div>
+      </dl>
+    </section>
 
-    <h2>Hva tallene viser</h2>
-    <ul class="funn">
-      <li>
-        Spennet på bankintegrasjon er <strong>{billigst}–{dyrest} kr/mnd</strong> for samme
-        praktiske behov, altså {faktor} ganger forskjell mellom billigste og dyreste.
-      </li>
-      <li>
-        <strong>«0 kr» betyr aldri gratis bank.</strong> Det er prisen på ett linjeelement, selve
-        abonnementet, ikke på å drive konto. Hos DNB er abonnementet 0 kr, men pakken Banktjenester
-        koster 69 kr/mnd, og uten den betaler du stykkpris per betaling og årsavgift på kortet;
-        med regnskap i tillegg er DNBs annonserte pakkepris 149 kr/mnd. Sparebanken Norge annonserer
-        Nettbedrift til 0 kr, forutsatt et «basis kundeforhold» til 95 kr/mnd. SpareBank 1 SMN er
-        den eneste med et reelt 0-gulv: 0 kr abonnement, 0 kr etablering og ingen obligatorisk
-        pakke, med kontoholdsgebyr bare på hvilende konti.
-      </li>
-      <li>
-        Oppstart varierer mest av alt: fra 0 kr hos DNB og SpareBank 1 SMN til 5 000 kr hos Danske
-        Bank, der API-integrasjon alene koster 4 000 kr i engangsgebyr.
-      </li>
-      <li>
-        De store bankene er ikke de billigste. Nordea og Danske Bank er de eneste med nivå
-        «Høy», hos Nordea fordi prisen stables per selskap, per bruker <em>og</em> per konto.
-      </li>
-      <li>
-        To banker skiftet navn i 2025: Sparebanken Vest og Sparebanken Sør er nå
-        <strong> Sparebanken Norge</strong>, og SpareBank 1 SR-Bank er nå
-        <strong> SpareBank 1 Sør-Norge</strong>. Prislistene er fortsatt ikke slått sammen.
-      </li>
-    </ul>
+    <section class="card findings-card">
+      <p class="eyebrow">Hovedfunn</p>
+      <h2>Hva tallene viser</h2>
+      <ul class="funn">
+        <li>
+          Spennet på bankintegrasjon er <strong>{billigst}–{dyrest} kr/mnd</strong> ({faktor}×
+          forskjell mellom billigste og dyreste).
+        </li>
+        <li>
+          <strong>«0 kr» betyr sjelden gratis bank.</strong> Hos DNB krever drift pakken
+          Banktjenester (69 kr/mnd), og Sparebanken Norge krever basis kundeforhold (95 kr/mnd).
+          SpareBank 1 SMN er den eneste med reelt 0-gulv uten obligatorisk pakke.
+        </li>
+        <li>
+          <strong>Oppstart varierer mest:</strong> fra 0 kr (DNB, SpareBank 1 SMN) til 5 000 kr hos
+          Danske Bank (4 000 kr alene for API-oppsett).
+        </li>
+        <li>
+          <strong>Storbankene er dyrest:</strong> Nordea og Danske Bank er de eneste med «Høy» —
+          hos Nordea stables prisen per selskap, bruker og konto.
+        </li>
+        <li>
+          <strong>Navnebytter i 2025:</strong> Sparebanken Vest + Sør er nå
+          <strong>Sparebanken Norge</strong>, og SR-Bank er <strong>SpareBank 1 Sør-Norge</strong>,
+          men prislistene er fortsatt separate.
+        </li>
+      </ul>
+    </section>
 
-    <h2>Metode</h2>
-    <p>
-      Hvert tall er lest ut av bankens egen publiserte prisliste på datoen i rad-kilden, ikke fra
-      tredjeparts sammenligningssider. Der banken oppgir flere pakker, er den billigste pakken som
-      faktisk inneholder regnskapsintegrasjon brukt i «Nettbank + API». Der en pris ikke er publisert,
-      står det <em>Ikke oppgitt</em>, og den er ikke estimert.
-      Datagrunnlaget ligger i
-      <code>frontend/src/data/bankpriser.ts</code> og tar imot rettelser.
-    </p>
-    <p class="mangler">
-      Mangler banken din, eller er en pris feil? Prisdata blir utdatert fort, så send inn en rettelse
-      med lenke til prislisten, så blir raden oppdatert med ny dato.
-    </p>
-  </main>
+    <section class="card method-card">
+      <h2>Metode</h2>
+      <p>
+        Hvert tall er lest ut av bankens egen publiserte prisliste på datoen i rad-kilden, ikke fra
+        tredjeparts sammenligningssider. Der banken oppgir flere pakker, er den billigste pakken som
+        faktisk inneholder regnskapsintegrasjon brukt i «Nettbank + API». Der en pris ikke er publisert,
+        står det <em>Ikke oppgitt</em>, og den er ikke estimert.
+        Datagrunnlaget ligger i
+        <code>frontend/src/data/bankpriser.ts</code> og tar imot rettelser.
+      </p>
+      <p class="mangler">
+        Mangler banken din, eller er en pris feil? Prisdata blir utdatert fort, så send inn en rettelse
+        med lenke til prislisten, så blir raden oppdatert med ny dato.
+      </p>
+    </section>
+  </div>
 </BaseLayout>
 
 <style>
-  main.wide {
+  .wide {
     max-width: 72rem;
   }
-  .lead {
-    font-size: 1.15rem;
+  .wide > p,
+  .wide > .skala,
+  .wide > .funn {
+    max-width: 48rem;
   }
-  .disclaimer {
-    background: var(--warn-bg);
-    border: 1px solid var(--warn-border);
-    border-radius: 8px;
-    padding: 0.9rem 1.1rem;
-    margin: 1.5rem 0 2rem;
-    font-size: 0.95rem;
+  .head {
+    padding: 1.25rem 0 0.5rem;
+    margin-bottom: 1.25rem;
+  }
+  .head .page-banner-copy {
+    max-width: 44rem;
+  }
+  .lead {
+    font-size: 1.12rem;
   }
   .tabellhjelp {
     font-size: 0.92rem;
@@ -276,25 +288,27 @@ const gebyrKlasse = (b: Bank) => `nivå nivå-${gebyrRangering[b.skjulteGebyrer]
   .tabellramme {
     overflow-x: auto;
     border: 1px solid var(--border);
-    border-radius: 10px;
+    border-radius: var(--radius);
+    background: var(--surface);
+    box-shadow: var(--shadow);
     margin: 1rem 0 2.5rem;
   }
   table {
     border-collapse: collapse;
     width: 100%;
-    min-width: 58rem;
+    min-width: 56rem;
     font-size: 0.9rem;
   }
   thead th {
     position: sticky;
     top: 0;
-    background: var(--bg);
+    background: var(--surface-2);
     text-align: left;
     font-size: 0.78rem;
     letter-spacing: 0.04em;
     text-transform: uppercase;
     color: var(--muted);
-    padding: 0.7rem 0.8rem;
+    padding: 0.75rem 0.85rem;
     border-bottom: 1px solid var(--border);
     white-space: nowrap;
   }
@@ -324,13 +338,21 @@ const gebyrKlasse = (b: Bank) => `nivå nivå-${gebyrRangering[b.skjulteGebyrer]
     font-weight: 600;
   }
   .tidligere,
-  .note {
+  table .note {
     display: block;
     font-size: 0.78rem;
     color: var(--muted);
     line-height: 1.4;
-    margin-top: 0.15rem;
+    margin: 0.15rem 0 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: none;
     text-wrap: pretty;
+  }
+  .tabellramme td:last-child a {
+    overflow-wrap: break-word;
+    font-size: 0.84rem;
   }
   .belop {
     font-variant-numeric: tabular-nums;
@@ -349,17 +371,17 @@ const gebyrKlasse = (b: Bank) => `nivå nivå-${gebyrRangering[b.skjulteGebyrer]
     content: ' ·  ubekreftet';
     font-weight: 400;
     font-size: 0.78rem;
-    color: var(--warn-border);
+    color: var(--gold);
   }
 
   .merke {
     display: inline-block;
     margin-top: 0.3rem;
     font-size: 0.72rem;
-    padding: 0.05rem 0.4rem;
+    padding: 0.05rem 0.45rem;
     border-radius: 999px;
-    border: 1px solid var(--warn-border);
-    background: var(--warn-bg);
+    border: 1px solid color-mix(in srgb, var(--gold) 45%, var(--border));
+    background: var(--gold-soft);
     color: var(--fg);
   }
 
@@ -375,30 +397,16 @@ const gebyrKlasse = (b: Bank) => `nivå nivå-${gebyrRangering[b.skjulteGebyrer]
     white-space: nowrap;
   }
   .nivå-0 {
-    color: #1c6b4b;
+    color: var(--accent);
   }
   .nivå-1 {
-    color: #3f7a2e;
+    color: var(--accent-hover);
   }
   .nivå-2 {
-    color: #9a6205;
+    color: var(--gold);
   }
   .nivå-3 {
-    color: #a33124;
-  }
-  @media (prefers-color-scheme: dark) {
-    .nivå-0 {
-      color: #6fd2a8;
-    }
-    .nivå-1 {
-      color: #a3d17f;
-    }
-    .nivå-2 {
-      color: #e3b458;
-    }
-    .nivå-3 {
-      color: #f09287;
-    }
+    color: var(--danger);
   }
 
   .kid {
@@ -407,18 +415,10 @@ const gebyrKlasse = (b: Bank) => `nivå nivå-${gebyrRangering[b.skjulteGebyrer]
     white-space: nowrap;
   }
   .kid-ja {
-    color: #1c6b4b;
+    color: var(--accent);
   }
   .kid-nei {
-    color: #a33124;
-  }
-  @media (prefers-color-scheme: dark) {
-    .kid-ja {
-      color: #6fd2a8;
-    }
-    .kid-nei {
-      color: #f09287;
-    }
+    color: var(--danger);
   }
 
   details {
@@ -473,6 +473,31 @@ const gebyrKlasse = (b: Bank) => `nivå nivå-${gebyrRangering[b.skjulteGebyrer]
 
   .funn li {
     margin-bottom: 0.6rem;
+  }
+  .info-cards-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1.25rem;
+    margin-bottom: 1.35rem;
+  }
+  @media (max-width: 52rem) {
+    .info-cards-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+  .info-card h2,
+  .findings-card h2 {
+    margin-top: 0.15rem;
+  }
+  .findings-card {
+    border-color: var(--accent-line);
+    background: linear-gradient(160deg, var(--accent-soft), var(--surface) 58%);
+  }
+  .method-card {
+    background: var(--surface-2);
+  }
+  .method-card > p:last-child {
+    margin-bottom: 0;
   }
   code {
     font-size: 0.85em;

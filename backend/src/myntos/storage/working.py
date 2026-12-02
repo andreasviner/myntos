@@ -55,7 +55,7 @@ from myntos.storage.r2 import REGION, SERVICE, TIMEOUT, host_header
 from myntos.storage.sigv4 import EMPTY_PAYLOAD_HASH, canonical_query, payload_hash, sign
 
 PREFIX = "work/"
-KEY_PATTERN = re.compile(r"^work/[0-9a-f]{32}$")
+KEY_PATTERN = re.compile(r"^work/[0-9a-f]{32}\Z")
 
 #: The size of every part of a multipart upload but the last. R2, unlike S3,
 #: requires those parts to be the same size, and at least 5 MiB. Sixteen keeps a
@@ -290,9 +290,9 @@ class R2WorkingStore:
                 if buffer:
                     parts.append(await self._part(key, upload_id, len(parts) + 1, buffer))
                 await self._complete(key, upload_id, parts)
-        except Exception:
+        except BaseException:
             if upload_id is not None:
-                await self._abort(key, upload_id)
+                await asyncio.shield(self._abort(key, upload_id))
             raise
         return Stored(key=key, size=size)
 
@@ -301,7 +301,10 @@ class R2WorkingStore:
             await self._send("POST", key, query={"uploads": ""}), "start av opplasting", 200
         )
         # R2's own answer, not an upload: S314 is about XML from outside.
-        upload_id = ET.fromstring(response.content).findtext(f"{_S3}UploadId")  # noqa: S314
+        try:
+            upload_id = ET.fromstring(response.content).findtext(f"{_S3}UploadId")  # noqa: S314
+        except (ET.ParseError, ValueError) as error:
+            raise StorageError("R2 svarte med ugyldig XML ved start av opplasting") from error
         if not upload_id:
             raise StorageError("R2 svarte uten UploadId")
         return upload_id
@@ -321,11 +324,12 @@ class R2WorkingStore:
         return etag
 
     async def _complete(self, key: str, upload_id: str, etags: list[str]) -> None:
-        listed = "".join(
-            f"<Part><PartNumber>{number}</PartNumber><ETag>{etag}</ETag></Part>"
-            for number, etag in enumerate(etags, start=1)
-        )
-        body = f"<CompleteMultipartUpload>{listed}</CompleteMultipartUpload>".encode()
+        root = ET.Element("CompleteMultipartUpload")
+        for number, etag in enumerate(etags, start=1):
+            part = ET.SubElement(root, "Part")
+            ET.SubElement(part, "PartNumber").text = str(number)
+            ET.SubElement(part, "ETag").text = etag
+        body = ET.tostring(root, encoding="utf-8")
         response = self._check(
             await self._send("POST", key, query={"uploadId": upload_id}, body=body),
             "avslutning av opplastingen",
@@ -374,7 +378,10 @@ class R2WorkingStore:
             if response.status_code == 404:
                 raise ObjectNotFoundError(f"arbeidskopien {key} finnes ikke")
             self._check(response, "oppslag", 200)
-            size = int(response.headers.get("content-length", "-1"))
+            try:
+                size = int(response.headers.get("content-length", "-1"))
+            except ValueError as error:
+                raise StorageError("R2 svarte med ugyldig størrelse på arbeidskopien") from error
             if size < 0:
                 raise StorageError("R2 svarte uten størrelsen på arbeidskopien")
         except BaseException:
@@ -396,25 +403,29 @@ class R2WorkingStore:
     async def listing(self) -> list[Listed]:
         found: list[Listed] = []
         token: str | None = None
-        while True:
+        max_pages = 1000
+        for _ in range(max_pages):
             query = {"list-type": "2", "prefix": PREFIX}
             if token is not None:
                 query["continuation-token"] = token
             listed = self._check(await self._send("GET", None, query=query), "listing", 200)
-            page = ET.fromstring(listed.content)  # noqa: S314 - R2's own answer, as above
+            try:
+                page = ET.fromstring(listed.content)  # noqa: S314 - R2's own answer, as above
+            except (ET.ParseError, ValueError) as error:
+                raise StorageError("R2 svarte med ugyldig XML ved listing") from error
             for item in page.iter(f"{_S3}Contents"):
                 key = item.findtext(f"{_S3}Key") or ""
                 modified = item.findtext(f"{_S3}LastModified") or ""
                 if KEY_PATTERN.match(key) and modified:
-                    found.append(
-                        Listed(
-                            key=key,
-                            modified=datetime.fromisoformat(modified.replace("Z", "+00:00")),
-                        )
-                    )
+                    try:
+                        parsed_mod = datetime.fromisoformat(modified.replace("Z", "+00:00"))
+                    except ValueError:
+                        continue
+                    found.append(Listed(key=key, modified=parsed_mod))
             token = page.findtext(f"{_S3}NextContinuationToken")
             if page.findtext(f"{_S3}IsTruncated") != "true" or not token:
                 return found
+        raise StorageError("R2-listing oversteg maks antall sider")
 
     async def aclose(self) -> None:
         await self._client.aclose()
@@ -449,8 +460,10 @@ class _Download(io.RawIOBase):
 
     def close(self) -> None:
         if not self.closed:
-            self._response.close()
-            self._client.close()
+            try:
+                self._response.close()
+            finally:
+                self._client.close()
         super().close()
 
 

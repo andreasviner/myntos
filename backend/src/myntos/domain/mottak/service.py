@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import enum
 import json
 import logging
@@ -39,6 +40,7 @@ from myntos.domain.mottak.models import (
     MailDocumentStatus,
     SenderPolicy,
 )
+from myntos.domain.peppol.models import IncomingStatus, PeppolIncomingDocument
 from myntos.storage.base import DocumentStorage
 
 logger = logging.getLogger(__name__)
@@ -73,12 +75,15 @@ class IngestResult:
     stored: int
     skipped_attachments: int = 0
     reason: str | None = None
+    company_id: int | None = None
+    document_ids: tuple[int, ...] = ()
 
 
 def parse_allowed_senders(raw_json: str) -> list[str]:
     try:
         loaded = json.loads(raw_json)
     except ValueError:
+        logger.exception("Corrupted allowed_senders_json in inbox settings")
         return []
     if not isinstance(loaded, list):
         return []
@@ -296,7 +301,9 @@ async def ingest_inbound_email(
                 "innboksen har mottatt for mange e-poster den siste timen. Prøv igjen senere"
             )
 
-    parsed = email_parser.parse_inbound_email(raw_mime, envelope_from=envelope_from)
+    parsed = await asyncio.to_thread(
+        email_parser.parse_inbound_email, raw_mime, envelope_from=envelope_from
+    )
 
     # Strict allowlist policy: reject unknown, unauthenticated, or misaligned
     # senders BEFORE writing anything to storage or database.
@@ -340,6 +347,7 @@ async def ingest_inbound_email(
     now = utc_now()
     canonical_recipient = address_rules.format_inbox_address(inbox.local_part, domain)
     stored = 0
+    stored_ids: list[int] = []
     for attachment in parsed.attachments:
         if attachment.index in existing_indices:
             continue
@@ -379,12 +387,15 @@ async def ingest_inbound_email(
             # treat idempotently instead of failing with HTTP 500.
             continue
         stored += 1
+        stored_ids.append(doc.id)
 
     await db.flush()
     return IngestResult(
         outcome="accepted",
         stored=stored,
         skipped_attachments=parsed.skipped_attachments,
+        company_id=company.id,
+        document_ids=tuple(stored_ids),
     )
 
 
@@ -584,3 +595,88 @@ async def book_mail_document(
     doc.booked_at = utc_now()
     await db.flush()
     return doc, voucher
+
+
+@dataclass(frozen=True)
+class IncomingCounts:
+    """Unhandled (``ny``) incoming invoice counts for one company across both channels."""
+
+    ehf: int
+    epost: int
+
+    @property
+    def total(self) -> int:
+        return self.ehf + self.epost
+
+
+async def count_unbooked_incoming(db: AsyncSession, *, company_id: int) -> IncomingCounts:
+    """Count unhandled (``ny``) EHF and e-mail invoices waiting in Mottatt for one company.
+
+    Both queries hit their composite ``(company_id, status)`` indexes directly
+    so the top-bar badge and lightweight polling stay O(1) without reading
+    invoice rows or evaluating email sender trust.
+    """
+    ehf_count = int(
+        (
+            await db.scalar(
+                select(func.count()).where(
+                    PeppolIncomingDocument.company_id == company_id,
+                    PeppolIncomingDocument.status == IncomingStatus.NY,
+                )
+            )
+        )
+        or 0
+    )
+    epost_count = int(
+        (
+            await db.scalar(
+                select(func.count()).where(
+                    IncomingMailDocument.company_id == company_id,
+                    IncomingMailDocument.status == MailDocumentStatus.NY,
+                )
+            )
+        )
+        or 0
+    )
+    return IncomingCounts(ehf=ehf_count, epost=epost_count)
+
+
+async def count_unbooked_incoming_by_company(
+    db: AsyncSession, company_ids: Sequence[int]
+) -> dict[int, int]:
+    """Batched count of unhandled (``ny``) incoming EHF + e-mail invoices per company.
+
+    Shared by ``GET /api/v1/companies`` (for the header badge with zero extra
+    round trips on page load) and the multi-client accountant overview so the
+    two counts can never disagree.
+    """
+    ids = list(company_ids)
+    if not ids:
+        return {}
+    counts: dict[int, int] = {}
+    peppol_rows = (
+        await db.execute(
+            select(PeppolIncomingDocument.company_id, func.count())
+            .where(
+                PeppolIncomingDocument.company_id.in_(ids),
+                PeppolIncomingDocument.status == IncomingStatus.NY,
+            )
+            .group_by(PeppolIncomingDocument.company_id)
+        )
+    ).all()
+    for cid, count in peppol_rows:
+        counts[int(cid)] = counts.get(int(cid), 0) + int(count)
+
+    mail_rows = (
+        await db.execute(
+            select(IncomingMailDocument.company_id, func.count())
+            .where(
+                IncomingMailDocument.company_id.in_(ids),
+                IncomingMailDocument.status == MailDocumentStatus.NY,
+            )
+            .group_by(IncomingMailDocument.company_id)
+        )
+    ).all()
+    for cid, count in mail_rows:
+        counts[int(cid)] = counts.get(int(cid), 0) + int(count)
+    return counts

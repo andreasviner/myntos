@@ -1,4 +1,6 @@
 ---
+import Loader from '../components/Loader.astro';
+import Mascot from '../components/Mascot.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 ---
 
@@ -25,13 +27,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   </header>
 
   <p class="lead">
-    Alle aksjeselskaper skal føre aksjeeierbok (aksjeloven § 4-5) og levere
-    aksjonærregisteroppgaven (RF-1086) til Skatteetaten innen 31. januar hvert år. Oppgaven sendes
-    direkte fra Myntos med selskapets godkjente Altinn-systembruker.
+    Før aksjeeierboken (aksjeloven § 4-5) og send aksjonærregisteroppgaven (RF-1086) direkte til
+    Skatteetaten innen 31. januar.
   </p>
 
   <p class="status" id="page-status" role="status" hidden></p>
-  <div class="empty" id="loading">Henter aksjeeierboken …</div>
+  <div class="loading-box" id="loading">
+    <Loader variant="screen" label="Henter aksjeeierboken …" />
+  </div>
 
   <div id="content" hidden>
     {/* Feil som stopper innsendingen står øverst, med merknader rett under. */}
@@ -83,10 +86,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           <tbody id="classes-body"></tbody>
         </table>
       </div>
-      <p class="empty" id="classes-empty" hidden>
-        Ingen aksjeklasse registrert ennå. Legg til 01 Ordinære aksjer, eller hent fra fjorårets
-        oppgave hos Skatteetaten.
-      </p>
+      <div class="empty-box empty-box-compact" id="classes-empty" hidden>
+        <Mascot pose="skatt" width={92} />
+        <p>
+          Ingen aksjeklasse registrert ennå. Legg til 01 Ordinære aksjer, eller hent fra fjorårets
+          oppgave hos Skatteetaten.
+        </p>
+      </div>
 
       <form id="class-form" class="subform" novalidate hidden>
         <h3>Ny aksjeklasse</h3>
@@ -177,9 +183,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           <tbody id="holders-body"></tbody>
         </table>
       </div>
-      <p class="empty" id="holders-empty" hidden>
-        Ingen aksjonærer registrert ennå. Legg til eierne av selskapet for å bygge aksjeeierboken.
-      </p>
+      <div class="empty-box empty-box-compact" id="holders-empty" hidden>
+        <Mascot pose="velkommen" width={92} />
+        <p>
+          Ingen aksjonærer registrert ennå. Legg til eierne av selskapet for å bygge aksjeeierboken.
+        </p>
+      </div>
 
       <form id="holder-form" class="subform" novalidate hidden>
         <h3 id="holder-form-title">Ny aksjonær</h3>
@@ -290,10 +299,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       </div>
 
       <ol class="events" id="events-list" hidden></ol>
-      <p class="empty" id="events-empty" hidden>
-        Ingen hendelser registrert i dette inntektsåret. Dersom eierforhold og aksjekapital var
-        uendret gjennom året, trengs ingen hendelser.
-      </p>
+      <div class="empty-box empty-box-compact" id="events-empty" hidden>
+        <Mascot pose="tom" width={88} />
+        <p>
+          Ingen hendelser registrert i dette inntektsåret. Dersom eierforhold og aksjekapital var
+          uendret gjennom året, trengs ingen hendelser.
+        </p>
+      </div>
 
       <form id="event-form" class="subform" novalidate hidden>
         <h3>Ny aksjehendelse</h3>
@@ -537,18 +549,22 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
   .form-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
     gap: 0.85rem 1rem;
     margin-bottom: 0.85rem;
   }
   .opening-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
     gap: 0.75rem 1rem;
     margin: 0.75rem 0;
     padding: 0.75rem;
     border: 1px solid var(--border);
     border-radius: var(--radius-small);
+  }
+  .form-grid .field,
+  .opening-grid :global(.field) {
+    margin-bottom: 0;
   }
   .form-actions {
     display: flex;
@@ -581,11 +597,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
   #ev-lines :global(.line-row) {
     display: grid;
-    grid-template-columns: minmax(11rem, 1.4fr) repeat(auto-fit, minmax(7.5rem, 1fr)) auto;
-    gap: 0.5rem;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5rem), 1fr));
+    gap: 0.5rem 0.75rem;
     align-items: end;
-    padding: 0.5rem 0;
+    padding: 0.55rem 0;
     border-top: 1px solid var(--border);
+  }
+  #ev-lines :global(.line-row .field) {
+    margin-bottom: 0;
   }
   #ev-lines :global(.line-row:first-child) {
     border-top: none;
@@ -639,10 +658,23 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     background: var(--danger-bg);
     color: var(--negative);
   }
-  .table-actions {
+  /* Handlingsknappene i tabellen bygges av skriptet og trenger :global(). */
+  table.data :global(.table-actions) {
     display: inline-flex;
     flex-wrap: wrap;
-    gap: 0.35rem;
+    align-items: center;
+    gap: 0.45rem;
+  }
+  table.data :global(.btn-danger-subtle),
+  .events :global(.btn-danger-subtle) {
+    color: var(--danger);
+    border-color: var(--danger-line);
+    background: transparent;
+  }
+  table.data :global(.btn-danger-subtle:hover:not(:disabled)),
+  .events :global(.btn-danger-subtle:hover:not(:disabled)) {
+    background: var(--danger-bg);
+    border-color: var(--danger);
   }
   .review {
     margin-top: 0.75rem;
@@ -812,9 +844,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
           const delBtn = document.createElement('button');
           delBtn.type = 'button';
-          delBtn.className = 'btn btn-ghost btn-small';
+          delBtn.className = 'btn btn-ghost btn-small btn-danger-subtle';
           delBtn.textContent = 'Slett';
           delBtn.addEventListener('click', () => {
+            if (
+              !window.confirm(
+                `Slette aksjeklassen «${sc.code} ${sc.name}»? Tilhørende beholdninger og hendelser i klassen kan bli påvirket.`,
+              )
+            ) {
+              return;
+            }
             delBtn.disabled = true;
             setStatus(pageStatus, '');
             void deleteShareClass(company.id, sc.id)
@@ -962,9 +1001,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
           const delBtn = document.createElement('button');
           delBtn.type = 'button';
-          delBtn.className = 'btn btn-ghost btn-small';
+          delBtn.className = 'btn btn-ghost btn-small btn-danger-subtle';
           delBtn.textContent = 'Slett';
           delBtn.addEventListener('click', () => {
+            if (!window.confirm(`Slette aksjonæren «${holder.name}» fra aksjeeierboken?`)) {
+              return;
+            }
             delBtn.disabled = true;
             setStatus(pageStatus, '');
             void deleteShareholder(company.id, holder.id)
@@ -1172,9 +1214,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         if (writable) {
           const delBtn = document.createElement('button');
           delBtn.type = 'button';
-          delBtn.className = 'btn btn-ghost btn-small';
+          delBtn.className = 'btn btn-ghost btn-small btn-danger-subtle';
           delBtn.textContent = 'Slett';
           delBtn.addEventListener('click', () => {
+            if (
+              !window.confirm(
+                `Slette hendelsen «${eventTypeLabel(ev.event_type)}» (${isoDate(ev.event_date)}, klasse ${ev.share_class_code})?`,
+              )
+            ) {
+              return;
+            }
             delBtn.disabled = true;
             setStatus(pageStatus, '');
             void deleteShareEvent(company.id, ev.id)

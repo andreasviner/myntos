@@ -61,6 +61,8 @@ def tell_owner_stopped(
     """
     if not post.configured:
         return
+    from myntos.core.i18n import normalize_language
+
     for key in keys:
         if not key.is_integration or key.user_id != person.id:
             continue
@@ -74,6 +76,7 @@ def tell_owner_stopped(
                 company_name=company_name,
                 reason=reason,
                 url=integrations_url(),
+                language=normalize_language(person.preferred_language),
             ),
         )
 
@@ -197,6 +200,8 @@ async def create_integration_key(
         purpose=IntegrationPurpose(payload.purpose),
     )
     if post.configured:
+        from myntos.core.i18n import pick_language
+
         background.add_task(
             _send_quietly,
             post,
@@ -206,6 +211,7 @@ async def create_integration_key(
                 key_name=issued.key.name,
                 company_name=context.company.name,
                 url=integrations_url(),
+                language=pick_language(user_language=user.preferred_language),
             ),
         )
     issued.key.user = user

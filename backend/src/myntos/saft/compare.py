@@ -75,6 +75,7 @@ from myntos.saft.reader import PartyKind, SaftEntries
 from myntos.saft.voucher_import import (
     ImportSource,
     account_map,
+    normalize_standard_tax_code,
     parts_by_date,
     split_code,
     vat_as_kept,
@@ -248,7 +249,7 @@ async def compare(
             # deduction, every base is 0 and a reverse charge nets to nothing.
             for tax in vat_as_kept(line, file_codes).taxes:
                 stripped, spesifikasjon = split_code(tax.code)
-                code = file_codes.get(tax.code) or stripped
+                code = normalize_standard_tax_code(file_codes.get(tax.code) or stripped)
                 if code in NON_REPORTABLE_STANDARD_TAX_CODES:
                     continue
                 totals = file_vat[(termin_for(termin, on).index, code, spesifikasjon)]

@@ -28,6 +28,7 @@ enough).
 
 from __future__ import annotations
 
+import math
 import re
 import time
 from collections import deque
@@ -36,7 +37,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Literal
 
-from sqlalchemy import and_, delete, event, select, update
+from sqlalchemy import and_, delete, event, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session, UOWTransaction, selectinload
 
@@ -80,11 +81,22 @@ AGENT_CREDENTIAL_PREFIXES = (CONNECTION_KEY_PREFIX, REFRESH_TOKEN_PREFIX, ACCESS
 INTEGRATION_KEY_PREFIX = "myntos_ik_"
 
 # What each scope asks of the person issuing it. A key narrows its person and
-# never widens them, so a viewer can make a key that reads and nothing else.
-_SCOPE_NEEDS: Mapping[AgentKeyScope, Permission] = {
-    AgentKeyScope.READ: Permission.LEDGER_READ,
-    AgentKeyScope.WRITE: Permission.LEDGER_WRITE,
-    AgentKeyScope.POST: Permission.LEDGER_WRITE,
+# never widens them: a viewer can make a read-only key, an ``ansatt`` can make
+# a read/write key strictly bound to their self-scoped time/employee endpoints
+# (never ``post``, and never any accounting endpoint because every books route
+# checks ``ledger:read`` / ``ledger:write``), and a member+ can issue full keys.
+_SCOPE_NEEDS_ANY: Mapping[AgentKeyScope, tuple[Permission, ...]] = {
+    AgentKeyScope.READ: (
+        Permission.LEDGER_READ,
+        Permission.TIME_SELF_READ,
+        Permission.EMPLOYEE_SELF_READ,
+    ),
+    AgentKeyScope.WRITE: (
+        Permission.LEDGER_WRITE,
+        Permission.TIME_SELF_WRITE,
+        Permission.EMPLOYEE_SELF_WRITE,
+    ),
+    AgentKeyScope.POST: (Permission.LEDGER_WRITE,),
 }
 
 # A refresh token presented again this soon after it was spent is answered with
@@ -201,7 +213,8 @@ def parse_approval_scopes(
 
 def require_role_allows(role: OrganizationRole, scopes: Iterable[AgentKeyScope]) -> None:
     for scope in scopes:
-        if not has_permission(role, _SCOPE_NEEDS[scope]):
+        allowed_perms = _SCOPE_NEEDS_ANY[scope]
+        if not any(has_permission(role, perm) for perm in allowed_perms):
             raise InvalidAgentScopeError(
                 "rollen din i selskapet kan ikke gi en nøkkel denne tilgangen. En nøkkel kan "
                 "aldri gjøre mer enn den som lager den."
@@ -217,6 +230,7 @@ async def issue_key(
     name: str,
     scopes: frozenset[AgentKeyScope],
     approval_scopes: frozenset[AgentKeyScope] = frozenset(),
+    oauth_client_id: str | None = None,
 ) -> IssuedKey:
     """Make a key for ``company``, working with ``user``'s permissions.
 
@@ -240,6 +254,20 @@ async def issue_key(
             "en konto som logger inn med BankID kan ikke lage nøkler ennå. Vi har spurt BankID "
             "om vilkårene deres tillater det, og slår det på hvis svaret er ja."
         )
+    active_count = await db.scalar(
+        select(func.count())
+        .select_from(AgentKey)
+        .where(
+            AgentKey.company_id == company.id,
+            AgentKey.kind == AgentKeyKind.AGENT,
+            AgentKey.revoked_at.is_(None),
+        )
+    )
+    if (active_count or 0) >= 50:
+        raise InvalidAgentScopeError(
+            "selskapet har allerede maksimalt antall aktive API-nøkler (50). "
+            "Stopp en gammel nøkkel før du lager en ny."
+        )
     # Asking needs the same role as doing: approving is the person doing it,
     # so a key may not ask for what its person could not do themselves.
     require_role_allows(membership.role, scopes | approval_scopes)
@@ -258,6 +286,7 @@ async def issue_key(
         + timedelta(hours=settings.agent_connection_key_lifetime_hours),
         created_at=now,
         expires_at=now + timedelta(days=settings.agent_key_lifetime_days),
+        oauth_client_id=oauth_client_id,
     )
     db.add(key)
     await db.flush()
@@ -526,6 +555,20 @@ async def refresh(
     await _require_person(db, key)
     if token.used_at is None:
         token.used_at = now
+    # Prevent forked refresh chains during the parallel-retry grace window:
+    # retire any other unspent refresh token for this key so only the latest
+    # rotation continues beyond REFRESH_REUSE_GRACE.
+    await db.execute(
+        update(AgentToken)
+        .where(
+            AgentToken.key_id == key.id,
+            AgentToken.kind == AgentTokenKind.REFRESH,
+            AgentToken.id != token.id,
+            AgentToken.used_at.is_(None),
+        )
+        .values(used_at=now)
+        .execution_options(synchronize_session=False)
+    )
     note_use(key, client, now)
     return await _issue_pair(db, key, company, person, now)
 
@@ -847,7 +890,8 @@ def client_name(user_agent: str | None) -> str | None:
         if "/" in word and not word.startswith(("+", "http"))
     ]
     named = [product for product in products if product.lower() not in _GENERIC_PRODUCTS]
-    chosen = named[0] if named else (products[0] if products else user_agent.split()[0])
+    words = user_agent.split()
+    chosen = named[0] if named else (products[0] if products else (words[0] if words else ""))
     return chosen[:64] or None
 
 
@@ -863,8 +907,27 @@ _requests: dict[int, deque[float]] = {}
 _refusals: dict[int, deque[float]] = {}
 
 
+@dataclass(frozen=True)
+class RateLimitState:
+    """Rolling-minute rate-limit state for one API or integration key."""
+
+    allowed: bool
+    limit: int
+    remaining: int
+    reset_seconds: int
+
+
+def _prune_store(store: dict[int, deque[float]], now: float, window: float) -> None:
+    if len(store) <= 512:
+        return
+    stale = [k for k, q in store.items() if not q or q[-1] <= now - window]
+    for k in stale:
+        store.pop(k, None)
+
+
 def _count(store: dict[int, deque[float]], key_id: int, window: float) -> int:
     now = time.monotonic()
+    _prune_store(store, now, window)
     seen = store.setdefault(key_id, deque())
     seen.append(now)
     while seen and seen[0] <= now - window:
@@ -872,9 +935,26 @@ def _count(store: dict[int, deque[float]], key_id: int, window: float) -> int:
     return len(seen)
 
 
+def check_rate_limit(key_id: int) -> RateLimitState:
+    """Evaluate and record one request against the key's rolling-minute quota."""
+    now = time.monotonic()
+    _prune_store(_requests, now, _WINDOW)
+    limit = get_settings().agent_key_requests_per_minute
+    seen = _requests.setdefault(key_id, deque())
+    while seen and seen[0] <= now - _WINDOW:
+        seen.popleft()
+    if len(seen) >= limit:
+        reset = max(1, math.ceil((seen[0] + _WINDOW) - now)) if seen else int(_WINDOW)
+        return RateLimitState(allowed=False, limit=limit, remaining=0, reset_seconds=reset)
+    seen.append(now)
+    remaining = max(0, limit - len(seen))
+    reset = max(1, math.ceil((seen[0] + _WINDOW) - now))
+    return RateLimitState(allowed=True, limit=limit, remaining=remaining, reset_seconds=reset)
+
+
 def admit_request(key_id: int) -> bool:
     """Count one request; ``False`` once the key is past its limit for the minute."""
-    return _count(_requests, key_id, _WINDOW) <= get_settings().agent_key_requests_per_minute
+    return check_rate_limit(key_id).allowed
 
 
 def count_refusal(key_id: int) -> bool:

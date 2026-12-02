@@ -103,7 +103,16 @@ def _parse(body: str, *, currency_code: str) -> Rate | None:
     response carries both a code and a label for every dimension, and counting
     columns is how a future added dimension turns into a silently wrong number.
     """
-    rows = list(csv.DictReader(io.StringIO(body), delimiter=";"))
+    reader = csv.DictReader(io.StringIO(body), delimiter=";")
+    if body.strip() and (
+        reader.fieldnames is None
+        or _OBS_VALUE not in reader.fieldnames
+        or _TIME_PERIOD not in reader.fieldnames
+    ):
+        logger.error("Norges Bank returned CSV missing required headers for %s", currency_code)
+        return None
+    rows = list(reader)
+    unparseable = 0
     for row in reversed(rows):
         raw_value = (row.get(_OBS_VALUE) or "").strip()
         raw_day = (row.get(_TIME_PERIOD) or "").strip()
@@ -114,13 +123,21 @@ def _parse(body: str, *, currency_code: str) -> Rate | None:
             quoted_on = date.fromisoformat(raw_day)
             multiplier = int((row.get(_UNIT_MULT) or "0").strip() or "0")
         except (InvalidOperation, ValueError):
+            unparseable += 1
             continue
-        if value <= 0 or not 0 <= multiplier <= 6:
+        if not value.is_finite() or value <= 0 or not 0 <= multiplier <= 6:
+            unparseable += 1
             continue
         return Rate(
             currency_code=currency_code,
             quoted_on=quoted_on,
             kroner_per_unit=value / (Decimal(10) ** multiplier),
+        )
+    if unparseable > 0:
+        logger.error(
+            "Norges Bank returned %d unparseable exchange rate rows for %s",
+            unparseable,
+            currency_code,
         )
     return None
 

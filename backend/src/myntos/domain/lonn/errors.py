@@ -61,3 +61,19 @@ class NavRefundNotFoundError(LonnError):
 
 class NavRefundStateError(LonnError):
     """The NAV refund claim is not in a state that permits the requested action."""
+
+
+class EmployeeBenefitNotFoundError(EmployeeNotFoundError):
+    """No employee benefit (naturalytelse) with this id belongs to the company."""
+
+
+class EmployeeDeductionNotFoundError(EmployeeNotFoundError):
+    """No employee deduction (utleggstrekk/trekk) with this id belongs to the company."""
+
+
+class PayCodeNotFoundError(EmployeeNotFoundError):
+    """No custom pay code (lønnsart) with this id belongs to the company."""
+
+
+class DuplicatePayCodeError(PayrollRunConflictError):
+    """A custom pay code with this code already exists in the company."""

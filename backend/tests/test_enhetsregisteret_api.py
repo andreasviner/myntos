@@ -864,3 +864,53 @@ def test_reading_the_stored_answer_is_open_to_everyone_on_the_books(
     response = _register(client, company["id"])
     assert response.status_code == 200
     assert response.json()["unit"]["name"] == "EQUINOR ASA"
+
+
+def test_refresh_populates_vat_registered_from_and_preserves_manual_override(
+    client: TestClient, brreg_answers: Callable[[Handler], list[str]]
+) -> None:
+    """Brønnøysund's MVA registration date fills ``vat_registered_from`` when unset
+    (and falls back to ``registreringsdatoMerverdiavgiftsregisteretEnhetsregisteret``),
+    while never overwriting an explicit date chosen by the user."""
+    payload = FULL_UNIT | {"registreringsdatoMerverdiavgiftsregisteret": "2026-10-13"}
+    answers = [httpx.Response(200, json=payload)]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/roller"):
+            return httpx.Response(404)
+        return answers[-1]
+
+    brreg_answers(handler)
+    session = register(client)
+    company = _company(client, session)
+    assert company["vat_registered"] is True
+    assert company["vat_registered_from"] == "2026-10-13"
+
+    # A manual override (e.g. retroactive Skatteetaten vedtak from 5. termin start)
+    # survives subsequent Brreg refreshes untouched.
+    manual = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{company['id']}",
+        json={"vat_registered_from": "2026-09-01"},
+    )
+    assert manual.status_code == 200, manual.text
+    refreshed = write(client, "POST", f"/api/v1/companies/{company['id']}/hent").json()
+    assert refreshed["company"]["vat_registered_from"] == "2026-09-01"
+    assert "vat_registered_from" not in refreshed["changed"]
+
+    # When cleared, refresh fills it again, falling back to Enhetsregisteret's field.
+    cleared = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{company['id']}",
+        json={"vat_registered_from": None},
+    )
+    assert cleared.status_code == 200
+    fallback_payload = FULL_UNIT | {
+        "registreringsdatoMerverdiavgiftsregisteretEnhetsregisteret": "2026-10-14"
+    }
+    answers.append(httpx.Response(200, json=fallback_payload))
+    refreshed_again = write(client, "POST", f"/api/v1/companies/{company['id']}/hent").json()
+    assert refreshed_again["company"]["vat_registered_from"] == "2026-10-14"
+    assert "vat_registered_from" in refreshed_again["changed"]

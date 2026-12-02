@@ -1,0 +1,267 @@
+---
+import PortalLayout from '../layouts/PortalLayout.astro';
+---
+
+<PortalLayout title="Konto & tilgang | Myntos Timelister">
+  <div id="acc-banner" class="notice" hidden></div>
+
+  <section class="card">
+    <div class="card-head">
+      <h2>Min konto og tilgang</h2>
+    </div>
+    <dl class="acc-dl">
+      <dt>Navn</dt>
+      <dd id="acc-name">—</dd>
+      <dt>E-post</dt>
+      <dd id="acc-email">—</dd>
+      <dt>Aktivt selskap</dt>
+      <dd id="acc-company">—</dd>
+      <dt>Rolle</dt>
+      <dd id="acc-role">—</dd>
+    </dl>
+    <p class="muted-sm" style="margin-top:0.85rem;">
+      Passord, passnøkler og tofaktor-innstillinger administreres på
+      <a id="link-full-account" href="https://myntos.no/konto/" target="_blank" rel="noopener">
+        myntos.no/konto/ ↗
+      </a>.
+    </p>
+  </section>
+
+  <section class="card" id="sprak-kort" aria-labelledby="sprak-tittel">
+    <div class="card-head">
+      <h2 id="sprak-tittel">Språk</h2>
+    </div>
+    <p class="muted-sm" style="margin-top:0;">
+      Velg hvilket språk Myntos skal bruke i grensesnittet, e-poster, feilmeldinger og KI-chat.
+      Valget lagres på kontoen din og følger deg på tvers av enheter og portaler.
+    </p>
+    <div id="sprak-status" class="notice notice-ok" role="status" hidden></div>
+    <div class="field" style="max-width: 18rem; margin-top: 0.75rem;">
+      <label for="sprak-velger">Språk i Myntos</label>
+      <select id="sprak-velger" class="input" data-lang-select data-no-translate>
+        <option value="nb">Norsk (bokmål)</option>
+        <option value="en">English</option>
+      </select>
+    </div>
+  </section>
+
+  <!-- Valgfrie egne KI-agentnøkler (strengt avgrenset til ansatt/timelister-tilganger) -->
+  <section id="agent-card" class="card" hidden>
+    <div class="card-head">
+      <h2>Mine KI-agent- og MCP-nøkler</h2>
+    </div>
+    <p class="muted-sm" style="margin-top:0;">
+      Selskapet har skrudd på API-tilgang for KI-agenter. Nøkler du oppretter her er strengt bundet
+      til din rolle og kan <strong>kun</strong> lese eller registrere dine egne timer og ansattdata
+      — aldri selskapets regnskap eller kollegers data.
+    </p>
+
+    <form id="key-form" class="key-form">
+      <input id="key-name" class="input" type="text" required maxlength="64" placeholder="Navn (f.eks. Min Claude MCP)" />
+      <select id="key-scope" class="input" style="max-width:230px;">
+        <option value="read">Kun lese (mine prosjekter &amp; uke)</option>
+        <option value="read,write" selected>Lese og registrere egne timer</option>
+      </select>
+      <button class="btn btn-primary btn-sm" type="submit">Opprett nøkkel</button>
+    </form>
+
+    <div id="new-key-box" class="notice notice-ok" hidden style="margin-top:0.75rem;">
+      <strong>Lagre tilkoblingsnøkkelen nå (vises bare én gang):</strong>
+      <div style="margin-top:0.4rem;">
+        <code id="new-key-secret" class="num" style="word-break:break-all;"></code>
+      </div>
+    </div>
+
+    <div id="keys-list" class="muted-sm" style="margin-top:0.75rem;">Laster …</div>
+  </section>
+</PortalLayout>
+
+<script>
+  import { ApiError, MYNTOS_BASE_URL, api, type AgentKeySummary, type Company } from '../lib/api';
+  import { reportUnexpectedError } from '../lib/clienterrors';
+  import { escapeHtml, fmtDateNo, roleLabel } from '../lib/format';
+  import {
+    LANG_EVENT,
+    currentLanguage,
+    setLanguage,
+    t,
+    withLangParam,
+    type AppLanguage,
+  } from '../lib/i18n';
+  import { canInCompany, requirePortalContext } from '../lib/session';
+
+  let company: Company | null = null;
+  let cachedKeys: AgentKeySummary[] | null = null;
+  const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+
+  function showBanner(msg: string, kind: 'ok' | 'err' = 'ok') {
+    const el = $('acc-banner');
+    el.className = `notice notice-${kind}`;
+    el.textContent = msg;
+    el.hidden = false;
+  }
+
+  function renderAccountMeta() {
+    if (!company) {
+      $('acc-company').textContent = t('Ingen', 'None');
+      $('acc-role').textContent = '—';
+    } else {
+      $('acc-company').textContent = company.name;
+      $('acc-role').textContent = roleLabel(company.role);
+    }
+    $<HTMLAnchorElement>('link-full-account').href = withLangParam(`${MYNTOS_BASE_URL}/konto/`);
+  }
+
+  function renderKeys() {
+    if (!company || cachedKeys === null) return;
+    const cid = company.id;
+    const box = $('keys-list');
+    const ownActive = cachedKeys.filter(
+      (k) => k.is_own && (k.state === 'active' || k.state === 'waiting'),
+    );
+    if (ownActive.length === 0) {
+      box.textContent = t(
+        'Du har ingen aktive agentnøkler for dette selskapet.',
+        'You have no active agent keys for this company.',
+      );
+      return;
+    }
+    box.innerHTML = `<table class="data-table"><thead><tr><th>${escapeHtml(t('Navn', 'Name'))}</th><th>${escapeHtml(t('Tilganger', 'Permissions'))}</th><th>${escapeHtml(t('Opprettet', 'Created'))}</th><th></th></tr></thead><tbody>${ownActive
+      .map(
+        (k) =>
+          `<tr>
+            <td><strong data-no-translate>${escapeHtml(k.name)}</strong></td>
+            <td data-no-translate>${escapeHtml(k.scopes.join(', '))}</td>
+            <td class="num">${fmtDateNo(k.created_at)}</td>
+            <td style="text-align:right;"><button class="btn btn-ghost btn-sm" type="button" data-rev="${k.id}">${escapeHtml(t('Trekk tilbake', 'Revoke'))}</button></td>
+          </tr>`,
+      )
+      .join('')}</tbody></table>`;
+    box.querySelectorAll<HTMLButtonElement>('[data-rev]').forEach((btn) => {
+      btn.onclick = async () => {
+        try {
+          await api.revokeAgentKey(cid, Number(btn.dataset.rev));
+          showBanner(t('Agentnøkkelen ble trukket tilbake.', 'The agent key was revoked.'));
+          await loadKeys();
+        } catch (err) {
+          showBanner(
+            err instanceof Error
+              ? err.message
+              : t('Kunne ikke trekke tilbake nøkkelen.', 'Could not revoke the key.'),
+            'err',
+          );
+        }
+      };
+    });
+  }
+
+  async function loadKeys() {
+    if (!company) return;
+    try {
+      cachedKeys = await api.listAgentKeys(company.id);
+      renderKeys();
+    } catch (err) {
+      showBanner(
+        err instanceof Error
+          ? err.message
+          : t('Kunne ikke hente agentnøkler.', 'Could not load agent keys.'),
+        'err',
+      );
+    }
+  }
+
+  const sprakSelect = $<HTMLSelectElement>('sprak-velger');
+  const sprakStatus = $('sprak-status');
+  sprakSelect.value = currentLanguage();
+  sprakSelect.addEventListener('change', () => {
+    const next: AppLanguage = sprakSelect.value === 'en' ? 'en' : 'nb';
+    void setLanguage(next, { persist: true, syncAccount: true }).then(() => {
+      sprakStatus.textContent = t('Språkinnstillingen er lagret.', 'Language preference saved.');
+      sprakStatus.hidden = false;
+    });
+  });
+
+  document.addEventListener(LANG_EVENT, () => {
+    sprakSelect.value = currentLanguage();
+    if (!sprakStatus.hidden) {
+      sprakStatus.textContent = t('Språkinnstillingen er lagret.', 'Language preference saved.');
+    }
+    renderAccountMeta();
+    renderKeys();
+  });
+
+  async function init() {
+    try {
+      const ctx = await requirePortalContext();
+      if (!ctx) return;
+      company = ctx.company;
+      $('acc-name').textContent = ctx.session.user.full_name;
+      $('acc-email').textContent = ctx.session.user.email;
+      renderAccountMeta();
+
+      if (company && company.agent_access_enabled && canInCompany(company, 'agent_key:create')) {
+        $('agent-card').hidden = false;
+        $('key-form').onsubmit = async (ev) => {
+          ev.preventDefault();
+          if (!company) return;
+          const name = $<HTMLInputElement>('key-name').value.trim();
+          const scopes = $<HTMLSelectElement>('key-scope').value.split(',');
+          try {
+            const issued = await api.createAgentKey(company.id, name, scopes);
+            $<HTMLInputElement>('key-name').value = '';
+            $('new-key-secret').textContent = issued.connection_key;
+            $('new-key-box').hidden = false;
+            await loadKeys();
+          } catch (err) {
+            showBanner(
+              err instanceof Error
+                ? err.message
+                : t('Kunne ikke opprette nøkkel.', 'Could not create key.'),
+              'err',
+            );
+          }
+        };
+        await loadKeys();
+      }
+    } catch (err) {
+      if (!(err instanceof ApiError && err.isUnauthenticated)) {
+        reportUnexpectedError(err);
+        showBanner(
+          err instanceof Error
+            ? err.message
+            : t('Kunne ikke laste kontosiden.', 'Could not load account page.'),
+          'err',
+        );
+      }
+    }
+  }
+
+  init();
+</script>
+
+<style>
+  .acc-dl {
+    display: grid;
+    grid-template-columns: 140px 1fr;
+    gap: 0.4rem 1rem;
+    margin: 0;
+  }
+  .acc-dl dt {
+    color: var(--muted);
+    font-weight: 600;
+  }
+  .acc-dl dd {
+    margin: 0;
+    color: var(--fg-strong);
+  }
+  .key-form {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    align-items: center;
+  }
+  .key-form input {
+    flex: 1;
+    min-width: 200px;
+  }
+</style>

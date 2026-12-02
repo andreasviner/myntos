@@ -1,4 +1,7 @@
 ---
+import KiInput from '../components/KiInput.astro';
+import Loader from '../components/Loader.astro';
+import Mascot from '../components/Mascot.astro';
 import VerifyEmailNotice from '../components/VerifyEmailNotice.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 
@@ -48,32 +51,38 @@ const features = [
   {
     href: '/funksjoner/#kontantstrom',
     title: 'Bilag og betalinger',
-    text: 'Last opp kvitteringen eller fakturaen, så fyller Myntos ut beløp, mva og hva det gjelder. Du ser over og bekrefter, og alt føres med dobbel bokføring.',
+    text: 'Last opp kvitteringen eller fakturaen, så fyller Myntos ut beløp, mva og konto. Du bekrefter, og alt føres med dobbel bokføring.',
+    icon: 'M5 4h14v16l-3-2-4 2-4-2-3 2V4Zm3 5h8M8 13h5',
   },
   {
     href: '/funksjoner/#faktura',
     title: 'Faktura med EHF',
-    text: 'Fakturaen kontrolleres mot bokføringsforskriften før den utstedes, får KID, og EHF-filen lages samtidig, i formatet e-fakturakravet fra 2027 gjelder.',
+    text: 'Kontrollert mot bokføringsforskriften § 5-1 før utstedelse, med KID og e-faktura (EHF) i ett trykk.',
+    icon: 'M6 3h9l4 4v14H6V3Zm8 1v4h4M9 12h6M9 16h4',
   },
   {
     href: '/funksjoner/#mva',
     title: 'Merverdiavgift',
-    text: 'Mva-koder med satser som følger datoen, og mva-meldingen for hver termin, kontrollert hos Skatteetaten før den sendes.',
+    text: 'Datostyrte mva-koder og mva-melding for hver termin, kontrollert hos Skatteetaten før du sender.',
+    icon: 'M19 5 5 19M8 7a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Zm8 7a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Z',
   },
   {
     href: '/funksjoner/#skattemelding',
-    title: 'Skattemelding for AS og ENK',
-    text: 'Næringsspesifikasjonen og skattemeldingen bygges fra regnskapet, kontrolleres av Skatteetaten og sendes gjennom Altinn. For AS følger også aksjeeierbok (RF-1086) og årsregnskap.',
+    title: 'Skattemelding og årsoppgjør',
+    text: 'Næringsspesifikasjon og skattemelding for AS og ENK rett til Altinn, pluss RF-1086 og årsregnskap for AS.',
+    icon: 'M4 20h16M6 20V10m4 10V10m4 10V10m4 10V10M3 10l9-6 9 6',
   },
   {
     href: '/funksjoner/#bank',
     title: 'Bankavstemming',
-    text: 'Les inn kontoutskriften fra banken. Hver bevegelse kobles til bilaget som fører den, og det som mangler, fører du rett derfra.',
+    text: 'Les inn kontoutskriften fra banken. Hver bevegelse kobles til bilaget sitt, og resten fører du rett derfra.',
+    icon: 'M3 7h18v11H3V7Zm0 4h18M7 15h3',
   },
   {
     href: '/funksjoner/#flytting',
     title: 'SAF-T inn og ut',
-    text: 'Hent regnskapet fra Fiken, Tripletex, PowerOffice Go eller Conta, også tidligere år, og ta det med deg ut igjen i det samme formatet.',
+    text: 'Hent hele regnskapet fra Fiken, Tripletex, PowerOffice Go eller Conta, og ta det ut igjen når du vil.',
+    icon: 'M7 7h10v10M7 17 17 7',
   },
 ];
 
@@ -82,23 +91,30 @@ const reasons = [
   {
     href: '/priser/',
     title: 'Gratis, for alltid',
-    text: 'Regnskapsprogrammet har ingen betalte nivåer, ingen prøveperiode og ingen grense for antall bilag. Innsending til Skatteetaten koster det samme som resten: ingenting.',
+    text: 'Ingen betalte nivåer, ingen prøveperiode og ingen bilagsgrense. Innlevering til Skatteetaten koster 0 kr.',
   },
   {
     href: '/funksjoner/#apen-kildekode',
     title: 'Offentlig kildekode',
-    text: 'Hele programmet kan leses, så du kan se nøyaktig hva som skjer med tallene dine. Vil du heller drifte det selv, kan du det.',
+    text: 'Hele programmet kan leses og ettergås. Vil du heller drifte det på egen server, står du fritt til det.',
   },
   {
     href: '/personvern/',
     title: 'Dataene dine er dine',
-    text: 'Database og bilagsarkiv ligger i EØS, og det gjør KI-en som leser bilagene også. Vi selger ikke dataene, viser ingen annonser og laster ingen sporing.',
+    text: 'Database, bilagsarkiv og KI ligger i EØS. Ingen salg av data, ingen annonser i programmet og ingen sporing i regnskapet.',
   },
   {
     href: '/funksjoner/#saft',
     title: 'Bygget på norske regler',
-    text: 'Datamodellen følger SAF-T fra første linje, en ført postering endres aldri, og rettelser skjer med motpostering, slik bokføringsloven krever.',
+    text: 'Datamodellen følger SAF-T fra første linje. Førte bilag endres aldri, og rettelser skjer med motpostering.',
   },
+];
+
+const trustHighlights = [
+  'For AS og ENK',
+  'Altinn & Skatteetaten',
+  'Lagret i EØS',
+  'Offentlig kildekode',
 ];
 
 /*
@@ -125,7 +141,7 @@ const questions = [
   },
   {
     q: 'Passer Myntos for et aksjeselskap?',
-    a: 'Ja, det er laget for små aksjeselskaper og enkeltpersonforetak. Du fører bilag, sender og mottar faktura med EHF, avslutter året, og leverer mva-melding og skattemelding med næringsspesifikasjon for både AS og ENK gratis, rett fra regnskapet. For AS fører du også aksjeeierbok og leverer aksjonærregisteroppgave (RF-1086) og årsregnskap til Regnskapsregisteret. Myntos kjører ikke lønn ennå.',
+    a: 'Ja, det er laget for små aksjeselskaper og enkeltpersonforetak. Du fører bilag, sender og mottar faktura med EHF, kjører lønn med skattekort, lønnsslipper og a-melding, fører timelister og reiseregninger, avslutter året, og leverer mva-melding og skattemelding med næringsspesifikasjon for både AS og ENK gratis, rett fra regnskapet. For AS fører du også aksjeeierbok og leverer aksjonærregisteroppgave (RF-1086) og årsregnskap til Regnskapsregisteret.',
     href: '/funksjoner/',
     link: 'Se alle funksjonene',
   },
@@ -161,7 +177,7 @@ const questions = [
   },
   {
     q: 'Bruker Myntos KI på regnskapet mitt?',
-    a: 'Bare når selskapet har KI på, for eksempel når du laster opp et bilag, ber om forslag til fakturalinjer, åpner «Analyse» eller spør i KI-chat. Da går det til Løynd, en norsk KI-tjeneste som kjører i EØS, ikke lagrer noe og ikke trener modeller på det. Beløpene på bilag leser Myntos selv, ingenting føres før du har bekreftet det, og KI kan slås helt av for hele selskapet.',
+    a: 'Bare når selskapet har KI på, for eksempel når du laster opp et bilag, ber om forslag til fakturalinjer, åpner «Analyse» eller spør i KI-chat. All innebygd KI kjører innenfor Norge og EU/EØS, uten lagring hos KI-leverandørene og uten modelltrening. Beløpene på bilag leser Myntos selv, ingenting føres før du har bekreftet det, og KI kan slås helt av for hele selskapet.',
     href: '/ki/about/',
     link: 'Slik brukes KI i Myntos',
   },
@@ -180,101 +196,152 @@ const questions = [
   <!-- Ikke innlogget: hva Myntos er                                       -->
   <!-- ------------------------------------------------------------------ -->
   <section data-auth-only="ut">
-    <div class="hero">
-      {/* Ingen merkelapp over overskriften. Den sto som «Beta» til 2026-10-22
-          (det som ikke er bygget, står nå konkret på /funksjoner/), og så som
-          «Gratis for alltid» samme dag, men det sier overskriften og ingressen
-          allerede. Tre ganger «gratis» før første knapp leses som mas. */}
-      {/*
-        The app name leads the h1 deliberately. Google's OAuth brand review
-        compares the consent-screen name against the home page's most prominent
-        heading, and rejected "Regnskap for norske regler, i åpent lende" as not
-        matching "Myntos". The metaphor still carries the footer tagline.
-      */}
-      {/* Mellomrommet før <br /> er for den som leser teksten uten å tegne
-          siden: uten det står det «regnskapsprogrammed». */}
-      <h1>Myntos: gratis norsk regnskapsprogram <br /><span class="grad">med offentlig kildekode</span></h1>
-      <p class="lead">
-        Før bilag, lag fakturaer med EHF, få mva-meldingen klar og send skattemeldingen for AS og
-        ENK, i ett program bygget på norske regler. Myntos koster 0 kr, og det skal det alltid
-        gjøre.
-      </p>
-      <div class="hero-actions">
-        <a class="btn btn-primary btn-large" href="/registrer/">Kom i gang gratis</a>
-        <a class="btn btn-ghost btn-large" href="/funksjoner/">Se funksjonene</a>
-      </div>
-      <p class="hero-note">Ingen betalingsopplysninger, ingen prøveperiode og ingen bindingstid.</p>
-    </div>
-
-    <h2>Det Myntos gjør</h2>
-    <div class="grid features features-six">
-      {
-        features.map((feature) => (
-          <a class="card feature" href={feature.href}>
-            <h3 class="card-title">{feature.title}</h3>
-            <p class="card-hint">{feature.text}</p>
-          </a>
-        ))
-      }
-    </div>
-
-    <h2>Hvorfor Myntos</h2>
-    <div class="grid features">
-      {
-        reasons.map((reason) => (
-          <a class="card feature" href={reason.href}>
-            <h3 class="card-title">{reason.title}</h3>
-            <p class="card-hint">{reason.text}</p>
-          </a>
-        ))
-      }
-    </div>
-
-    <h2>Slik kommer du i gang</h2>
-    {/* Bare innloggingene som er slått på i produksjon. Her sto Microsoft og
-        BankID også, før noen av dem var det (/auth/providers sier hvilke). */}
-    <ol class="steps">
-      <li>
-        <strong>Opprett konto</strong> med e-postadressen din eller Google-kontoen.
-      </li>
-      <li>
-        <strong>Legg inn selskapet</strong> med organisasjonsnummeret. Kontoplan, mva-koder og
-        regnskapsår settes opp automatisk.
-      </li>
-      <li>
-        <strong>Hent regnskapet fra det gamle programmet</strong> med SAF-T-filene, eller begynn å
-        føre fra i dag. Typen du velger på hver betaling, bestemmer konto og mva-kode, og det er
-        den som gjør at tallene senere blir en mva-melding og en skattemelding.
-      </li>
-    </ol>
-
-    <p class="steps-note">
-      Kommer du fra Fiken, Tripletex, PowerOffice Go eller Conta?
-      <a href="/kom-i-gang/">Se hvordan du henter regnskapet ut derfra</a>, og hva du bør laste
-      ned før du sier opp abonnementet.
-    </p>
-
-    <h2>Vanlige spørsmål</h2>
-    <div class="faq">
-      {
-        questions.map((item) => (
-          <div class="faq-item">
-            <h3>{item.q}</h3>
-            <p>{item.a}</p>
-            <p class="faq-link">
-              <a href={item.href}>{item.link}</a>
-            </p>
-          </div>
-        ))
-      }
-    </div>
-
-    <div class="cta card">
-      <div>
-        <h2 class="cta-title">Klar til å prøve?</h2>
-        <p class="card-hint">
-          Det tar et minutt å komme i gang, og du kan ta med deg alt ut igjen når som helst.
+    <div class="hero hero-split">
+      <div class="hero-copy">
+        {/*
+          Navnet står fortsatt først i h1-en for Googles OAuth-merkevaregjennomgang,
+          som sammenligner appnavnet på samtykkeskjermen mot den mest fremtredende
+          overskriften på forsiden (en tidligere overskrift uten «Myntos» ble avvist).
+          Samtidig holdes åpningen kort og menneskelig i stedet for en funksjonsliste,
+          fordi detaljene står rett under. Mellomrommene etter </span> og før <br />
+          bevarer ordmellomrom for lesere og søkemotorer som leser ren tekst.
+        */}
+        <h1 class="hero-title">
+          <span class="hero-brand">Hei, jeg er Myntos.</span> La meg ta regnskapet, <br /><span class="grad">så kan du drive bedriften.</span>
+        </h1>
+        <p class="lead hero-lead">
+          Komplett norsk regnskapsprogram med innebygd KI – <span class="hero-price">0 kr, for alltid.</span>
         </p>
+        <div class="hero-actions">
+          <a class="btn btn-primary btn-large hero-cta" href="/registrer/">
+            <span>Kom i gang gratis</span>
+            <span class="hero-cta-arrow" aria-hidden="true">→</span>
+          </a>
+          <a class="btn btn-ghost btn-large" href="/funksjoner/">Se funksjonene</a>
+        </div>
+        <ul class="trust-strip" aria-label="Nøkkelpunkter">
+          {trustHighlights.map((item) => <li>{item}</li>)}
+        </ul>
+      </div>
+      <div class="hero-split-art hero-art-stage">
+        <span class="hero-art-ring" aria-hidden="true"></span>
+        <Mascot pose="velkommen" width={360} label="Myntos-maskoten vinker velkommen" />
+      </div>
+    </div>
+
+    <section class="home-section">
+      <div class="section-head-row">
+        <div>
+          <p class="eyebrow">Bygget for norske regler</p>
+          <h2>Det Myntos gjør</h2>
+        </div>
+        <a class="section-more" href="/funksjoner/">Alle funksjoner →</a>
+      </div>
+      <div class="grid features features-six">
+        {
+          features.map((feature) => (
+            <a class="card feature" href={feature.href}>
+              <span class="feature-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                  <path d={feature.icon}></path>
+                </svg>
+              </span>
+              <h3 class="card-title">{feature.title}</h3>
+              <p class="card-hint">{feature.text}</p>
+            </a>
+          ))
+        }
+      </div>
+    </section>
+
+    <section class="home-section reasons-band">
+      <p class="eyebrow">Prinsipper</p>
+      <h2>Hvorfor Myntos</h2>
+      <div class="reasons-grid">
+        {
+          reasons.map((reason) => (
+            <a class="reason-item" href={reason.href}>
+              <h3 class="card-title">{reason.title}</h3>
+              <p class="card-hint">{reason.text}</p>
+            </a>
+          ))
+        }
+      </div>
+    </section>
+
+    <div class="section-split home-section">
+      <div>
+        <p class="eyebrow">Oppstart på minutter</p>
+        <h2>Slik kommer du i gang</h2>
+        {/* Bare innloggingene som er slått på i produksjon. Her sto Microsoft og
+            BankID også, før noen av dem var det (/auth/providers sier hvilke). */}
+        <ol class="steps-modern">
+          <li>
+            <span class="step-num" aria-hidden="true">1</span>
+            <div>
+              <strong>Opprett konto</strong> med e-postadressen din eller Google-kontoen.
+            </div>
+          </li>
+          <li>
+            <span class="step-num" aria-hidden="true">2</span>
+            <div>
+              <strong>Legg inn selskapet</strong> med organisasjonsnummeret. Kontoplan, mva-koder og
+              regnskapsår settes opp automatisk.
+            </div>
+          </li>
+          <li>
+            <span class="step-num" aria-hidden="true">3</span>
+            <div>
+              <strong>Hent regnskapet eller start fra i dag</strong> med SAF-T-filene fra det gamle
+              programmet. Typen du velger på hver betaling bestemmer konto og mva-kode.
+            </div>
+          </li>
+        </ol>
+
+        <p class="steps-note">
+          Kommer du fra Fiken, Tripletex, PowerOffice Go eller Conta?
+          <a href="/kom-i-gang/">Se flytteguidene våre →</a>
+        </p>
+      </div>
+      <div class="page-banner-art">
+        <Mascot pose="flytting" width={168} />
+      </div>
+    </div>
+
+    <section class="home-section">
+      <div class="faq-head">
+        <div>
+          <p class="eyebrow">Spørsmål og svar</p>
+          <h2>Vanlige spørsmål</h2>
+        </div>
+        <Mascot pose="kaffe" width={96} class="faq-mascot" />
+      </div>
+      <div class="faq-accordion">
+        {
+          questions.map((item, idx) => (
+            <details open={idx === 0}>
+              <summary>{item.q}</summary>
+              <div class="faq-answer">
+                <p>{item.a}</p>
+                <p class="faq-link">
+                  <a href={item.href}>{item.link} →</a>
+                </p>
+              </div>
+            </details>
+          ))
+        }
+      </div>
+    </section>
+
+    <div class="cta card cta-banner">
+      <div class="cta-banner-lead">
+        <Mascot pose="levert" width={98} />
+        <div class="cta-banner-copy">
+          <h2 class="cta-title">Klar til å prøve?</h2>
+          <p class="card-hint">
+            Det tar et minutt å komme i gang, og du kan ta med deg alt ut igjen når som helst.
+          </p>
+        </div>
       </div>
       <a class="btn btn-primary btn-large" href="/registrer/">Opprett konto</a>
     </div>
@@ -349,9 +416,9 @@ const questions = [
             penger ut, og den som har solgt noe med Vipps eller kontant lette
             etter et sted å føre det inn. Begge går til samme skjema og sender
             med retningen personen valgte, slik at både skjemaet og KI-modellen
-            vet fra starten av om det er penger inn eller penger ut — og en
+            vet fra starten av om det er penger inn eller penger ut, og en
             utenlandsk leverandørfaktura ikke havner som inntekt. */}
-        <a class="btn btn-primary" href="/kontantstrom/?retning=inn">Registrer inntekt</a>
+        <a class="btn btn-soft" href="/kontantstrom/?retning=inn">Registrer inntekt</a>
         <a class="btn btn-primary" href="/kontantstrom/?retning=ut">Registrer betaling</a>
       </div>
     </header>
@@ -360,13 +427,24 @@ const questions = [
 
     <VerifyEmailNotice />
 
-    <div id="loading" class="empty">Henter oversikten …</div>
+    <div class="sandbox-banner" id="sandbox-banner" role="note" hidden>
+      <strong class="sandbox-banner-title">Sandkasse-selskap (demodata)</strong>
+      <p class="sandbox-banner-text">
+        Dette er et testregnskap som ikke sendes til Altinn eller Skatteetaten. Du kan nullstille
+        eller slette det under <a href="/utvikler/">Utviklerinnstillinger</a>.
+      </p>
+    </div>
+
+    <div id="loading" class="loading-box">
+      <Loader variant="screen" label="Henter oversikten …" />
+    </div>
 
     {/* No books yet. Only the way to the form, not the form: setting up a set
         of books happens once, perhaps twice, and it has a page of its own with
         three questions and an Altinn login in it. This card is here because a
         dashboard with nothing on it has to say what to do next. */}
-    <div class="card no-company" id="no-company" hidden>
+    <div class="card empty-box no-company" id="no-company" hidden>
+      <Mascot pose="velkommen" width={132} />
       <h2 class="card-title">Ingen regnskap ennå</h2>
       <p class="card-hint">
         Vi setter opp kontoplan, mva-koder og regnskapsår automatisk. Har du rettigheter for
@@ -397,19 +475,73 @@ const questions = [
         one by one is noise, and «laster» once is the fact.
     */}
     <div id="overview" hidden>
+      {/* Rett under selskapsoverskriften: maskoten og KI-boksen som tar
+          brukeren til riktig sted eller fyller ut skjemaet. Skjules når
+          selskapet har slått av KI i innstillingene. */}
+      <section class="ki-welcome" id="ki-welcome" aria-labelledby="ki-welcome-title">
+        <Mascot
+          pose="velkommen"
+          prop="kiSparkles"
+          width={264}
+          label="Myntos-maskoten vinker og er klar til å hjelpe"
+        />
+        <div class="ki-welcome-copy">
+          <p class="ki-welcome-title" id="ki-welcome-title">Hva kan jeg hjelpe med?</p>
+          <form class="ki-welcome-form" id="ki-home-form" novalidate>
+            <KiInput id="forside-ki" attachLabel="Legg ved bilde">
+              <label class="visually-hidden" for="ki-home-input">
+                Skriv hva du vil gjøre eller spør om regnskapet
+              </label>
+              <textarea
+                id="ki-home-input"
+                rows="2"
+                maxlength="2000"
+                placeholder="Spør om frister, tall eller regler, send en faktura, eller før en utgift …"
+              ></textarea>
+              <button type="submit" class="btn btn-primary btn-small" slot="actions" id="ki-home-send">
+                Send
+              </button>
+            </KiInput>
+            <p class="status ki-home-status" id="ki-home-status" role="status" hidden></p>
+          </form>
+          <div class="card ki-home-answer" id="ki-home-answer" aria-live="polite" hidden>
+            <div class="ki-home-answer-head">
+              <div class="ki-home-answer-meta">
+                <span class="ki-home-answer-title">Svar</span>
+                <span class="ki-home-answer-level" id="ki-home-answer-level" hidden></span>
+              </div>
+              <button
+                type="button"
+                class="ki-home-answer-close"
+                id="ki-home-answer-close"
+                aria-label="Lukk svar"
+              >
+                Lukk
+              </button>
+            </div>
+            <div class="ki-home-answer-body" id="ki-home-answer-body"></div>
+            <ul class="ki-home-answer-notices" id="ki-home-answer-notices" hidden></ul>
+            <div class="ki-home-answer-actions" id="ki-home-answer-actions"></div>
+          </div>
+        </div>
+      </section>
+
       {/* Veien inn for den som kommer fra et annet program, der den trengs:
           på oversikten til et regnskap som ikke har noe i seg ennå, og så
           lenge en innlesing er i gang eller venter på å bli sett over. Den
           sto bare i notatet nederst, og en bonde som hadde lastet opp filene
           fant verken dem eller bilagene igjen. */}
       <div class="card start-import" id="start-import" hidden>
-        <div>
-          <h2 class="card-title" id="start-import-title">Kommer du fra et annet regnskapsprogram?</h2>
-          <p class="card-hint" id="start-import-text">
-            Last opp SAF-T-filene fra Tripletex, Fiken, PowerOffice eller et annet program. Myntos
-            henter kontoene, kundene og leverandørene, inngående balanse og bilagene, også for
-            tidligere år, og gjør jobben på serveren mens du gjør noe annet.
-          </p>
+        <div class="cta-banner-lead">
+          <Mascot pose="flytting" width={92} />
+          <div>
+            <h2 class="card-title" id="start-import-title">Kommer du fra et annet regnskapsprogram?</h2>
+            <p class="card-hint" id="start-import-text">
+              Last opp SAF-T-filene fra Tripletex, Fiken, PowerOffice eller et annet program. Myntos
+              henter kontoene, kundene og leverandørene, inngående balanse og bilagene, også for
+              tidligere år, og gjør jobben på serveren mens du gjør noe annet.
+            </p>
+          </div>
         </div>
         <a class="btn btn-primary" id="start-import-link" href="/tidligere-program/">Hent regnskapet</a>
       </div>
@@ -540,11 +672,14 @@ const questions = [
             </tbody>
           </table>
         </div>
-        <p class="empty" id="recent-empty" hidden>
-          Ingen betalinger registrert i Myntos ennå.
-          <a href="/kontantstrom/">Registrer den første betalingen</a>, eller se
-          <a href="/bilag/">alle bilag</a>, også de som er hentet fra et annet program.
-        </p>
+        <div class="empty-box empty-compact" id="recent-empty" hidden>
+          <Mascot pose="tom" width={92} />
+          <p>
+            Ingen betalinger registrert i Myntos ennå.
+            <a href="/kontantstrom/">Registrer den første betalingen</a>, eller se
+            <a href="/bilag/">alle bilag</a>, også de som er hentet fra et annet program.
+          </p>
+        </div>
         {/* «Siste bevegelser» er betalingene registrert i Myntos. Alt annet som
             er ført (inngående balanse, bilag fra det gamle programmet,
             manuelle bilag) står under Bilag, og den lenken står her fordi det
@@ -584,75 +719,9 @@ const questions = [
         <p class="empty" id="by-type-empty" hidden>Ingen tall å vise for i år.</p>
       </div>
 
-      <p class="meta-note">
-        Tallene er en oppsummering av det du selv har ført, ikke en mva-melding og ikke et
-        ferdig regnskap. Mva-meldingen for hver termin ser du under
-        <a href="/mva/">Mva-melding</a>.
-        {/* SAF-T lenkes herfra og ikke fra menyen: filen lages når Skatteetaten
-            ber om den, kanskje aldri, og hører hjemme ved siden av årets tall. */}
-        SAF-T-filen Skatteetaten kan be om ved bokettersyn, lager du under
-        <a href="/saft/">SAF-T</a>.
-        {/* Avstemmingen lenkes herfra av samme grunn: den svarer på om tallene
-            over stemmer med banken, og hører hjemme ved siden av dem. */}
-        Om det som er ført stemmer med banken, ser du under
-        <a href="/bank/">Bankavstemming</a>.
-        {/* Resultatet per avdeling er tallene over delt opp, og hører hjemme ved
-            dem. De fleste selskaper har ingen avdelinger, så det er ingen menypost. */}
-        Resultatet per avdeling, prosjekt eller driftsgren ser du under
-        <a href="/avdelinger/">Avdelinger</a>.
-        {/* Samme begrunnelse: begge gjøres én gang i året, eller én gang i
-            regnskapets liv, og hører hjemme ved årets tall, ikke i menyen. */}
-        {/* Regnskapet for alle årene står også i toppen, som en knapp: det er
-            den siden folk leter etter når «i år» står på null. */}
-        Resultatregnskapet og balansen for hvert år ser du under
-        <a href="/regnskap/">Regnskapet år for år</a>.
-        Regnskapet fra et annet program, tidligere år og året du står i, henter du under
-        <a href="/tidligere-program/">Hent regnskapet fra et annet program</a>, og en balanse
-        du skriver inn selv fører du under <a href="/inngaende-balanse/">Inngående balanse</a>.
-        Årsoppgjørsføringer og omposteringer fører du som <a href="/manuelt-bilag/">Manuelt bilag</a>,
-        forskuddsbetalte kostnader og uopptjent inntekt fordeler du over måneder under
-        <a href="/periodisering/">Periodisering</a>,
-        driftsmidler og årets avskrivninger under <a href="/anlegg/">Anlegg og avskrivning</a>,
-        og et år som er over avslutter du under <a href="/arsavslutning/">Årsavslutning</a>.
-        {/* Skattemeldingen gjøres én gang i året, av et avsluttet år, og hører
-            hjemme her ved årets tall, ikke i menyen. */}
-        Skattemeldingen for et avsluttet år kontrollerer og sender du under
-        <a href="/skattemelding/">Skattemelding</a>.
-        Aksjeeierboken og aksjonærregisteroppgaven (RF-1086) fører og sender du under
-        <a href="/aksjonaer/">Aksjonærregisteroppgave</a>.
-        Årsregnskapet med noter, protokoller og innsending til Regnskapsregisteret (RR-0002)
-        finner du under <a href="/aarsregnskap/">Årsregnskap</a>.
-        {/* Kortet over viser de tre neste; hele året står på en egen side. */}
-        Alle fristene hos Skatteetaten og Brønnøysund det neste året ser du under
-        <a href="/frister/">Frister</a>.
-        Meldinger fra Altinn og krav og betalinger hos Skatteetaten finner du under
-        <a href="/meldinger/">Meldinger og krav</a>.
-        Samlet periode- og årsavstemming med dokumentasjonspakke, forskuddsskatt og skatteoppgjør
-        finner du under <a href="/avstemming/">Avstemming</a>.
-        Månedsvis periodelås og selskapets hendelseslogg finner du under
-        <a href="/perioder/">Periodelås og hendelseslogg</a>.
-        Timer, prosjekter og viderefakturering av utlegg fører du under
-        <a href="/timer/">Timer og prosjekter</a>, og signerte hendelsesvarsler til egne systemer
-        setter du opp under <a href="/webhooks/">Utgående webhooks</a>.
-        Har du tilgang til flere selskaper som regnskapsfører, revisor eller eier, finner du samlet
-        oversikt under <a href="/klienter/">Klientoversikt</a>.
-        Leverandørfakturaer mottatt som EHF over Peppol eller på selskapets @myntos.no-adresse finner du under
-        <a href="/innkommende/">Mottatt</a>.
-        Ubetalte leverandørfakturaer, forfallsdatoer og leverandørgjeld (konto 2400) følger du opp under
-        <a href="/leverandorfaktura/">Leverandørfakturaer</a>.
-        {/* Analysen står også i toppen, men lenkes her fordi den svarer på det
-            tallene over ikke gjør: hvordan året går måned for måned, og mot
-            året før. Og den regner etter regnskapet, ikke banken, så den som
-            sammenligner med «Inn i år» bør vite hvor forskjellen kommer fra. */}
-        Inntekter og kostnader måned for måned, etter regnskapet og mot året før, ser du under
-        <a href="/analyse/">Analyse</a>.
-        Forventet banksaldo fremover ut fra åpne fakturaer, mva og lønn ser du under
-        <a href="/likviditet/">Likviditetsprognose</a>.
-        {/* KI leser bilagene bak flere av tallene over, så hvor den kjører,
-            nivåene og selskapets KI-plan hører hjemme ved dem, også for den
-            som aldri åpner firmamenyen. */}
-        Hvor KI-en kjører, KI-nivåene og selskapets KI-plan ser du under
-        <a href="/ki/about/">Om KI i Myntos</a>.
+      <p class="dashboard-hint">
+        Flere sider som mva, lønn, bank og årsoppgjør finner du under <strong>Mer</strong> i menyen,
+        eller trykk <kbd>⌘K</kbd> / <kbd>Ctrl+K</kbd> for hurtighopp.
       </p>
     </div>
   </template>
@@ -733,8 +802,214 @@ const questions = [
 
 <style>
   .hero {
-    padding: 3rem 0 2.5rem;
-    max-width: 48rem;
+    display: grid;
+    grid-template-columns: minmax(0, 1.2fr) minmax(17rem, 0.8fr);
+    align-items: center;
+    gap: 2rem 3rem;
+    padding: clamp(2.5rem, 6vh, 4.75rem) 0 clamp(2.75rem, 6.5vh, 4.5rem);
+  }
+  .hero-copy {
+    max-width: 44rem;
+  }
+  .hero-title {
+    margin: 0;
+    font-size: clamp(2.2rem, 1.45rem + 2.35vw, 3.35rem);
+    line-height: 1.1;
+    letter-spacing: -0.032em;
+  }
+  .hero-brand {
+    display: block;
+    margin-bottom: 0.7rem;
+    font-size: clamp(1.02rem, 0.94rem + 0.35vw, 1.18rem);
+    font-weight: 700;
+    line-height: 1.3;
+    letter-spacing: -0.01em;
+    color: var(--accent);
+  }
+  .hero-lead {
+    margin: 1.15rem 0 0;
+    max-width: 44rem;
+    font-size: clamp(1.04rem, 0.96rem + 0.32vw, 1.2rem);
+    line-height: 1.5;
+    color: var(--muted);
+  }
+  .hero-price {
+    color: var(--fg-strong);
+    font-weight: 620;
+    white-space: nowrap;
+  }
+  .hero-cta {
+    box-shadow: 0 10px 26px -12px color-mix(in srgb, var(--accent) 72%, transparent);
+  }
+  .hero-cta-arrow {
+    display: inline-block;
+    transition: transform 140ms ease;
+  }
+  .hero-cta:hover .hero-cta-arrow {
+    transform: translateX(3px);
+  }
+  .hero-art-stage {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1.25rem;
+    isolation: isolate;
+  }
+  .hero-art-stage::before {
+    content: '';
+    position: absolute;
+    inset: 2% 4%;
+    z-index: -1;
+    border-radius: 50%;
+    background: radial-gradient(
+      circle at 50% 54%,
+      color-mix(in srgb, var(--accent-soft) 96%, transparent) 0%,
+      color-mix(in srgb, var(--gold-soft) 42%, transparent) 48%,
+      transparent 72%
+    );
+  }
+  .hero-art-ring {
+    position: absolute;
+    width: clamp(13.5rem, 24vw, 20.5rem);
+    aspect-ratio: 1;
+    z-index: -1;
+    border-radius: 50%;
+    border: 1px dashed color-mix(in srgb, var(--accent-line) 75%, transparent);
+    transform: translateY(7%);
+    opacity: 0.75;
+    pointer-events: none;
+  }
+  .hero-art-stage :global(.myntos-mascot) {
+    width: clamp(15.5rem, 29vw, 24.5rem);
+    height: auto;
+    animation: hero-mascot-float 4.2s ease-in-out infinite;
+  }
+  @keyframes hero-mascot-float {
+    0%,
+    100% {
+      transform: translateY(0);
+    }
+    50% {
+      transform: translateY(-7px);
+    }
+  }
+  @media (max-width: 52rem) {
+    .hero {
+      grid-template-columns: 1fr;
+      justify-items: center;
+      text-align: center;
+      gap: 0.75rem;
+      padding: 0 0 2.5rem;
+    }
+    .hero-art-stage {
+      order: -1;
+      padding: 0 1rem;
+      margin-top: -1.15rem;
+    }
+    .hero-art-stage :global(.myntos-mascot) {
+      width: clamp(12.5rem, 48vw, 17rem);
+    }
+    .hero-art-ring {
+      width: clamp(10.5rem, 40vw, 14.5rem);
+    }
+    .hero-copy {
+      max-width: 36rem;
+    }
+    .hero-lead {
+      margin-left: auto;
+      margin-right: auto;
+    }
+    .hero-actions,
+    .trust-strip {
+      justify-content: center;
+    }
+  }
+  @media (max-width: 36rem) {
+    .hero-title {
+      font-size: clamp(1.72rem, 7vw, 2.15rem);
+    }
+    .hero-brand {
+      margin-bottom: 0.45rem;
+    }
+    .hero-lead {
+      margin-top: 0.85rem;
+      font-size: 0.98rem;
+    }
+    .hero-actions {
+      margin-top: 1.35rem;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .hero-art-stage :global(.myntos-mascot) {
+      animation: none;
+    }
+    .hero-cta:hover .hero-cta-arrow {
+      transform: none;
+    }
+  }
+  .home-section {
+    margin-top: 3.75rem;
+  }
+  .section-head-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 0.75rem 1.5rem;
+    margin-bottom: 1.25rem;
+  }
+  .section-head-row h2,
+  .reasons-band h2,
+  .section-split h2 {
+    margin-top: 0;
+    margin-bottom: 0;
+  }
+  .section-more {
+    font-size: 0.92rem;
+    font-weight: 620;
+    text-decoration: none;
+  }
+  .section-more:hover {
+    text-decoration: underline;
+  }
+  .trust-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem 1.25rem;
+    list-style: none;
+    margin: 1.5rem 0 0;
+    padding: 0;
+    color: var(--muted);
+    font-size: 0.87rem;
+    font-weight: 550;
+  }
+  .trust-strip li {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+  }
+  .trust-strip li::before {
+    content: '';
+    width: 0.42rem;
+    height: 0.42rem;
+    border-radius: 999px;
+    background: var(--accent);
+    opacity: 0.7;
+  }
+  .faq-head {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 1.5rem;
+    margin-bottom: 0.5rem;
+  }
+  .faq-head h2 {
+    margin-top: 0;
+    margin-bottom: 0;
+  }
+  .faq-mascot {
+    margin-bottom: -0.35rem;
   }
   .grad {
     background: linear-gradient(100deg, var(--accent), var(--gold));
@@ -745,89 +1020,335 @@ const questions = [
   .hero-actions {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.7rem;
-    margin-top: 2rem;
-  }
-  .hero-note {
-    color: var(--faint);
-    font-size: 0.88rem;
-    margin-top: 1rem;
+    gap: 0.75rem;
+    margin-top: 1.85rem;
   }
   .features {
-    margin-top: 1rem;
+    margin-top: 0;
+    gap: 1.15rem;
   }
-  /* `.card + .card` gir hvert kort etter det første en toppmarg, som i et
-     rutenett skyver alle unntatt det første ned. */
   .features > .card {
     margin-top: 0;
   }
-  /* Seks kort går opp i tre kolonner, ikke i fire med to igjen på en egen rad. */
   .features-six {
-    grid-template-columns: repeat(auto-fit, minmax(min(19rem, 100%), 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(19.5rem, 100%), 1fr));
   }
   .feature {
-    display: block;
+    display: flex;
+    flex-direction: column;
     color: inherit;
     text-decoration: none;
     transition:
       border-color 150ms ease,
-      transform 150ms ease;
+      transform 150ms ease,
+      box-shadow 150ms ease;
   }
   .feature:hover {
-    border-color: var(--border-strong);
+    border-color: var(--accent-line);
     transform: translateY(-2px);
+    box-shadow: var(--shadow-lifted);
   }
   .feature:hover .card-title {
     color: var(--accent);
   }
-  .faq {
+  .feature-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.35rem;
+    height: 2.35rem;
+    margin-bottom: 0.9rem;
+    border-radius: 10px;
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  .feature-icon svg {
+    width: 1.2rem;
+    height: 1.2rem;
+  }
+  .reasons-band {
+    padding: 2rem 2.15rem;
+    border: 1px solid var(--border);
+    border-radius: calc(var(--radius) + 4px);
+    background: var(--bg-tint);
+  }
+  .reasons-grid {
     display: grid;
-    gap: 1.75rem 2.5rem;
-    grid-template-columns: repeat(auto-fit, minmax(min(24rem, 100%), 1fr));
-    margin-top: 1.25rem;
+    gap: 1.35rem 2rem;
+    grid-template-columns: repeat(auto-fit, minmax(min(13.5rem, 100%), 1fr));
+    margin-top: 1.35rem;
   }
-  .faq-item h3 {
-    margin: 0 0 0.45rem;
+  .reason-item {
+    display: block;
+    padding-top: 0.95rem;
+    border-top: 2px solid var(--accent-line);
+    color: inherit;
+    text-decoration: none;
+    transition: border-color 140ms ease;
   }
-  .faq-item p {
-    margin: 0;
-    color: var(--muted);
-    font-size: 0.95rem;
+  .reason-item:hover {
+    border-top-color: var(--accent);
   }
-  .faq-item .faq-link {
-    margin-top: 0.5rem;
-    font-size: 0.9rem;
+  .reason-item:hover .card-title {
+    color: var(--accent);
   }
-  .steps {
-    padding-left: 1.2rem;
+  .steps-modern {
+    list-style: none;
+    margin: 1.35rem 0 0;
+    padding: 0;
+    display: grid;
+    gap: 1rem;
     max-width: 42rem;
   }
-  .steps li {
-    margin-bottom: 0.6rem;
+  .steps-modern li {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.9rem;
+    font-size: 0.96rem;
+    line-height: 1.55;
+  }
+  .step-num {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.85rem;
+    height: 1.85rem;
+    margin-top: 0.08rem;
+    border-radius: 999px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-size: 0.85rem;
+    font-weight: 750;
   }
   .steps-note {
     max-width: 42rem;
+    margin-top: 1.25rem;
     color: var(--muted);
     font-size: 0.94rem;
   }
   .cta {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 1.25rem;
-    margin-top: 3.5rem;
     background: linear-gradient(140deg, var(--accent-soft), var(--surface) 60%);
     border-color: var(--accent-line);
   }
   .cta-title {
-    margin: 0 0 0.2rem;
-    font-size: 1.3rem;
+    margin: 0 0 0.25rem;
+    font-size: 1.35rem;
   }
-  .meta-note {
-    color: var(--faint);
+  .dashboard-hint {
+    margin: 1.75rem 0 0;
+    color: var(--muted);
     font-size: 0.86rem;
-    margin-top: 2rem;
+    line-height: 1.5;
+  }
+  .dashboard-hint kbd {
+    padding: 0.08rem 0.35rem;
+    border: 1px solid var(--border-strong);
+    border-radius: 5px;
+    background: var(--surface);
+    color: var(--fg);
+    font-family: var(--font-numeric);
+    font-size: 0.78rem;
+  }
+  .sandbox-banner {
+    margin-bottom: 1.15rem;
+    padding: 0.75rem 1rem;
+    border: 1px solid color-mix(in srgb, var(--gold) 35%, var(--border));
+    border-left: 3px solid var(--gold);
+    border-radius: var(--radius-small);
+    background: var(--gold-soft);
+    color: var(--fg);
+  }
+  .sandbox-banner-title {
+    display: block;
+    font-size: 0.9rem;
+    color: var(--fg-strong);
+  }
+  .sandbox-banner-text {
+    margin: 0.2rem 0 0;
+    font-size: 0.88rem;
+    color: var(--muted);
+    line-height: 1.45;
+  }
+  .sandbox-banner-text a {
+    color: var(--fg-strong);
+    font-weight: 600;
+  }
+  @media (max-width: 36rem) {
+    .reasons-band {
+      padding: 1.4rem 1.25rem;
+    }
+  }
+  .empty-compact {
+    padding: 1.75rem 1rem;
+  }
+
+  .ki-welcome {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 1.5rem 2.5rem;
+    padding: 2rem 0 3.25rem;
+  }
+  .ki-welcome-copy {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.85rem;
+    flex: 1 1 28rem;
+    max-width: 40rem;
+    min-width: 0;
+  }
+  .ki-welcome-title {
+    margin: 0;
+    font-size: clamp(1.5rem, 1.15rem + 1.3vw, 2rem);
+    font-weight: 700;
+    line-height: 1.18;
+    letter-spacing: -0.025em;
+    color: var(--fg-strong);
+  }
+  .ki-welcome-form {
+    width: 100%;
+  }
+  .ki-welcome-form :global(.ki-input-box) {
+    background: var(--surface);
+    box-shadow: var(--shadow);
+  }
+  .ki-welcome-form :global(textarea) {
+    min-height: 3.4rem;
+    max-height: 12rem;
+  }
+  .ki-home-status {
+    margin: 0.5rem 0 0;
+  }
+  .ki-home-answer {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    padding: 1rem 1.15rem;
+    text-align: left;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    box-shadow: var(--shadow);
+  }
+  .ki-home-answer[hidden] {
+    display: none;
+  }
+  .ki-home-answer-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+  }
+  .ki-home-answer-meta {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .ki-home-answer-title {
+    font-size: 0.8rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  .ki-home-answer-level {
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--muted);
+    background: var(--surface-alt, var(--bg));
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 0.1rem 0.5rem;
+  }
+  .ki-home-answer-close {
+    appearance: none;
+    background: none;
+    border: 0;
+    padding: 0.15rem 0.35rem;
+    font: inherit;
+    font-size: 0.85rem;
+    color: var(--muted);
+    cursor: pointer;
+    border-radius: var(--radius-sm, 0.35rem);
+  }
+  .ki-home-answer-close:hover {
+    color: var(--fg-strong);
+    background: var(--surface-alt, var(--bg));
+  }
+  .ki-home-answer-body {
+    font-size: 0.96rem;
+    line-height: 1.55;
+    color: var(--fg);
+  }
+  .ki-home-answer-body :global(p) {
+    margin: 0 0 0.55rem;
+  }
+  .ki-home-answer-body :global(p:last-child),
+  .ki-home-answer-body :global(ul:last-child),
+  .ki-home-answer-body :global(ol:last-child) {
+    margin-bottom: 0;
+  }
+  .ki-home-answer-body :global(ul),
+  .ki-home-answer-body :global(ol) {
+    margin: 0 0 0.55rem;
+    padding-left: 1.25rem;
+  }
+  .ki-home-answer-body :global(li) {
+    margin: 0.2rem 0;
+  }
+  .ki-home-answer-body :global(strong) {
+    color: var(--fg-strong);
+  }
+  .ki-home-answer-body :global(code) {
+    font-size: 0.88em;
+    padding: 0.08rem 0.32rem;
+    border-radius: 0.3rem;
+    background: var(--surface-alt, var(--bg));
+    border: 1px solid var(--border);
+  }
+  .ki-home-answer-body :global(.chat-inline-link) {
+    color: var(--accent);
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 0.15em;
+  }
+  .ki-home-answer-notices {
+    margin: 0;
+    padding: 0.55rem 0.75rem 0.55rem 1.5rem;
+    font-size: 0.85rem;
+    color: var(--muted);
+    background: var(--surface-alt, var(--bg));
+    border-radius: var(--radius-sm, 0.5rem);
+  }
+  .ki-home-answer-notices[hidden] {
+    display: none;
+  }
+  .ki-home-answer-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    padding-top: 0.15rem;
+  }
+  .ki-home-answer-actions:empty {
+    display: none;
+  }
+  @media (max-width: 46rem) {
+    .ki-welcome {
+      flex-direction: column;
+      text-align: center;
+      gap: 1rem;
+      padding: 1.5rem 0 2.5rem;
+    }
+    .ki-welcome-copy {
+      width: 100%;
+      flex-basis: auto;
+    }
+    .ki-welcome-form,
+    .ki-home-answer {
+      text-align: left;
+    }
   }
 
   .page-head {
@@ -922,6 +1443,21 @@ const questions = [
     align-items: center;
     gap: 0.6rem;
   }
+  @media (max-width: 36rem) {
+    .page-head {
+      gap: 0.75rem;
+      margin-bottom: 1.15rem;
+    }
+    .page-head-actions {
+      width: 100%;
+      gap: 0.45rem;
+    }
+    .page-head-actions .btn {
+      padding: 0.52rem 0.75rem;
+      font-size: 0.86rem;
+      flex: 1 1 auto;
+    }
+  }
   .visually-hidden {
     position: absolute;
     width: 1px;
@@ -932,9 +1468,7 @@ const questions = [
   }
   .no-company {
     max-width: 38rem;
-    display: grid;
-    gap: 0.9rem;
-    justify-items: start;
+    margin: 1rem auto 0;
   }
   /* .stats og .stat-* står i BaseLayout, fordi /analyse/ viser tallene sine
      på samme måte. */
@@ -1047,6 +1581,12 @@ const questions = [
     font-weight: 600;
     font-variant-numeric: tabular-nums;
     font-family: var(--font-numeric);
+    white-space: nowrap;
+  }
+  .forecast-tile-metrics :global(dd.forecast-tile-sub) {
+    font-size: 0.82rem;
+    font-weight: 500;
+    color: var(--muted);
   }
   .forecast-tile-warn {
     margin: 0.75rem 0 0;
@@ -1057,6 +1597,7 @@ const questions = [
 </style>
 
 <script>
+  import { reportUnexpectedError } from '../lib/clienterrors';
   import {
     ApiError,
     getCashForecast,
@@ -1064,10 +1605,13 @@ const questions = [
     getSummary,
     listCashFlow,
     listSaftImports,
+    routeKiIntent,
     type CashFlowEntry,
     type CashForecast,
     type Company,
     type Frister,
+    type KiLevel,
+    type KiRouteDecision,
     type Session,
     type Summary,
   } from '../lib/api';
@@ -1077,7 +1621,16 @@ const questions = [
   import { el, setStatus, show } from '../lib/dom';
   import { isoDate, kroner, orgnummer } from '../lib/format';
   import { distance, nextUp } from '../lib/frister';
-  import { isNegativeAmount, summariseForecastStatus } from '../lib/likviditet';
+  import { t } from '../lib/i18n';
+  import { renderMarkdown } from '../lib/kichat';
+  import { KI_LEVEL_NAMES, mountKiInputs, type KiInputs } from '../lib/kiinput';
+  import {
+    buildContinueInChatHandoff,
+    buildKiHandoff,
+    safeRouteHref,
+    storeKiHandoff,
+  } from '../lib/kirouter';
+  import { formatSignedKroner, isNegativeAmount, summariseForecastStatus } from '../lib/likviditet';
   import { booksBehind, type BooksBehind } from '../lib/regnskap';
   import { currentImport, isWorking } from '../lib/saftimport';
   import { can, canInCompany, loadSession, setActiveCompany } from '../lib/session';
@@ -1102,11 +1655,139 @@ const questions = [
     malen, så elementene hentes der og ikke når modulen lastes. Ingen av
     funksjonene under kalles før det har skjedd.
   */
+  let kiWelcome!: HTMLElement;
+  let kiHomeForm!: HTMLFormElement;
+  let kiHomeInput!: HTMLTextAreaElement;
+  let kiHomeSend!: HTMLButtonElement;
+  let kiHomeStatus!: HTMLParagraphElement;
+  let kiHomeAnswer!: HTMLDivElement;
+  let kiHomeAnswerLevel!: HTMLSpanElement;
+  let kiHomeAnswerClose!: HTMLButtonElement;
+  let kiHomeAnswerBody!: HTMLDivElement;
+  let kiHomeAnswerNotices!: HTMLUListElement;
+  let kiHomeAnswerActions!: HTMLDivElement;
+  let kiInputs: KiInputs | null = null;
+  let activeCompanyRecord: Company | null = null;
+  let routing = false;
   let status!: HTMLParagraphElement;
   let loading!: HTMLDivElement;
   let empty!: HTMLDivElement;
   let overview!: HTMLDivElement;
   let controls!: HTMLDivElement;
+
+  function clearInlineAnswer(): void {
+    show(kiHomeAnswer, false);
+    kiHomeAnswerBody.replaceChildren();
+    kiHomeAnswerNotices.replaceChildren();
+    show(kiHomeAnswerNotices, false);
+    kiHomeAnswerActions.replaceChildren();
+    show(kiHomeAnswerLevel, false);
+  }
+
+  function renderInlineAnswer(
+    decision: KiRouteDecision,
+    promptText: string,
+    chosenLevel: KiLevel,
+  ): void {
+    const answerText = decision.answer?.trim() ?? '';
+    if (answerText === '') {
+      clearInlineAnswer();
+      return;
+    }
+
+    if (decision.ki_level !== null && decision.ki_level !== undefined) {
+      kiHomeAnswerLevel.textContent = KI_LEVEL_NAMES[decision.ki_level];
+      show(kiHomeAnswerLevel, true);
+    } else {
+      show(kiHomeAnswerLevel, false);
+    }
+
+    kiHomeAnswerBody.replaceChildren(renderMarkdown(answerText));
+
+    kiHomeAnswerNotices.replaceChildren();
+    if (decision.notices.length > 0) {
+      for (const notice of decision.notices) {
+        const li = document.createElement('li');
+        li.textContent = notice;
+        kiHomeAnswerNotices.append(li);
+      }
+      show(kiHomeAnswerNotices, true);
+    } else {
+      show(kiHomeAnswerNotices, false);
+    }
+
+    kiHomeAnswerActions.replaceChildren();
+    const links = decision.links ?? [];
+    links.forEach((link, idx) => {
+      const a = document.createElement('a');
+      a.className = idx === 0 ? 'btn btn-primary btn-small' : 'btn btn-ghost btn-small';
+      a.href = safeRouteHref(link.href);
+      a.title = link.description;
+      a.textContent = `${t('Gå til', 'Go to')} ${link.label} →`;
+      kiHomeAnswerActions.append(a);
+    });
+
+    if (activeCompanyRecord !== null && canInCompany(activeCompanyRecord, 'ledger:write')) {
+      const companyId = activeCompanyRecord.id;
+      const continueBtn = document.createElement('button');
+      continueBtn.type = 'button';
+      continueBtn.className = 'btn btn-ghost btn-small';
+      continueBtn.textContent = t('Fortsett i KI-chat →', 'Continue in AI chat →');
+      continueBtn.addEventListener('click', () => {
+        const handoff = buildContinueInChatHandoff(companyId, promptText, chosenLevel);
+        storeKiHandoff(handoff);
+        window.location.href = '/ki/';
+      });
+      kiHomeAnswerActions.append(continueBtn);
+    }
+
+    show(kiHomeAnswer, true);
+  }
+
+  async function submitHomeKi(): Promise<void> {
+    if (routing || activeCompanyRecord === null) return;
+    const text = kiHomeInput.value.trim();
+    if (text === '') {
+      setStatus(kiHomeStatus, 'Skriv hva du vil ha hjelp med først.');
+      kiHomeInput.focus();
+      return;
+    }
+    routing = true;
+    kiHomeSend.disabled = true;
+    kiHomeSend.textContent = 'Tenker …';
+    kiHomeInput.disabled = true;
+    setStatus(kiHomeStatus, '');
+    clearInlineAnswer();
+
+    const chosenLevel = kiInputs?.level('forside-ki') ?? 'free';
+    try {
+      const decision = await routeKiIntent(activeCompanyRecord.id, text, chosenLevel);
+      if (decision.kind === 'inline_answer' && decision.answer && decision.answer.trim() !== '') {
+        routing = false;
+        kiHomeSend.disabled = false;
+        kiHomeSend.textContent = 'Send';
+        kiHomeInput.disabled = false;
+        setStatus(kiHomeStatus, '');
+        renderInlineAnswer(decision, decision.prompt ?? text, chosenLevel);
+        kiInputs?.answered(chosenLevel, decision.ki_level);
+        return;
+      }
+      const handoff = buildKiHandoff(activeCompanyRecord.id, decision, chosenLevel);
+      storeKiHandoff(handoff);
+      setStatus(kiHomeStatus, decision.summary, 'ok');
+      window.location.href = safeRouteHref(decision.href);
+    } catch (error: unknown) {
+      routing = false;
+      kiHomeSend.disabled = false;
+      kiHomeSend.textContent = 'Send';
+      kiHomeInput.disabled = false;
+      setStatus(
+        kiHomeStatus,
+        error instanceof ApiError ? error.message : 'Vi fikk ikke tolket forespørselen. Prøv igjen.',
+      );
+      kiHomeInput.focus();
+    }
+  }
 
   /**
    * Sett inn oversikten fra malen, hvis skriptet i siden ikke alt har gjort det,
@@ -1129,11 +1810,52 @@ const questions = [
     for (const node of host.querySelectorAll<HTMLElement>('[data-session-name]')) {
       node.textContent = session.user.full_name || session.user.email;
     }
+    kiWelcome = el('#ki-welcome');
+    kiHomeForm = el<HTMLFormElement>('#ki-home-form');
+    kiHomeInput = el<HTMLTextAreaElement>('#ki-home-input');
+    kiHomeSend = el<HTMLButtonElement>('#ki-home-send');
+    kiHomeStatus = el<HTMLParagraphElement>('#ki-home-status');
+    kiHomeAnswer = el<HTMLDivElement>('#ki-home-answer');
+    kiHomeAnswerLevel = el<HTMLSpanElement>('#ki-home-answer-level');
+    kiHomeAnswerClose = el<HTMLButtonElement>('#ki-home-answer-close');
+    kiHomeAnswerBody = el<HTMLDivElement>('#ki-home-answer-body');
+    kiHomeAnswerNotices = el<HTMLUListElement>('#ki-home-answer-notices');
+    kiHomeAnswerActions = el<HTMLDivElement>('#ki-home-answer-actions');
     status = el('#dash-status');
     loading = el('#loading');
     empty = el('#no-company');
     overview = el('#overview');
     controls = el('#company-controls');
+
+    kiHomeAnswerClose.addEventListener('click', () => {
+      clearInlineAnswer();
+      kiHomeInput.focus();
+    });
+
+    kiHomeForm.addEventListener('submit', (event) => {
+      event.preventDefault();
+      void submitHomeKi();
+    });
+    kiHomeInput.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+        event.preventDefault();
+        void submitHomeKi();
+      }
+    });
+    kiHomeInput.addEventListener('input', () => {
+      kiHomeInput.style.height = 'auto';
+      kiHomeInput.style.height = `${Math.min(kiHomeInput.scrollHeight, 192)}px`;
+    });
+    // Tilbake-knappen kan gjenopprette siden fra bfcache med knappen låst på «Tenker …».
+    window.addEventListener('pageshow', (event) => {
+      if (event.persisted || routing) {
+        routing = false;
+        kiHomeSend.disabled = false;
+        kiHomeSend.textContent = 'Send';
+        kiHomeInput.disabled = false;
+        setStatus(kiHomeStatus, '');
+      }
+    });
   }
 
   /** Every company the caller can reach. */
@@ -1309,29 +2031,39 @@ const questions = [
     el('#forecast-tile-detail').textContent =
       `Fra ${isoDate(forecast.as_of)} til ${isoDate(forecast.horizon_end)}.`;
 
-    const metrics: Array<[string, string, string?]> = [
-      ['Nåværende banksaldo', kroner(forecast.opening_balance)],
-      [
-        'Forventet sluttsaldo',
-        kroner(forecast.ending_balance),
-        isNegativeAmount(forecast.ending_balance) ? 'amount-out' : 'amount-in',
-      ],
-      [
-        `Laveste saldo (${isoDate(forecast.lowest_balance_date)})`,
-        kroner(forecast.lowest_balance),
-        forecast.goes_negative ? 'amount-out' : undefined,
-      ],
-      ['Forventet inn / ut', `${kroner(forecast.total_inflows)} / ${kroner(forecast.total_outflows)}`],
+    const metrics: Array<{ label: string; value: string; cls?: string; sub?: string }> = [
+      { label: 'Nåværende banksaldo', value: kroner(forecast.opening_balance) },
+      {
+        label: 'Forventet sluttsaldo',
+        value: kroner(forecast.ending_balance),
+        cls: isNegativeAmount(forecast.ending_balance) ? 'amount-out' : 'amount-in',
+      },
+      {
+        label: `Laveste saldo (${isoDate(forecast.lowest_balance_date)})`,
+        value: kroner(forecast.lowest_balance),
+        cls: forecast.goes_negative ? 'amount-out' : undefined,
+      },
+      {
+        label: 'Forventet inn / ut',
+        value: formatSignedKroner(forecast.total_inflows),
+        sub: `Ut: ${kroner(forecast.total_outflows)}`,
+      },
     ];
     el('#forecast-tile-metrics').replaceChildren(
-      ...metrics.map(([label, val, cls]) => {
+      ...metrics.map(({ label, value, cls, sub }) => {
         const group = document.createElement('div');
         const dt = document.createElement('dt');
         dt.textContent = label;
         const dd = document.createElement('dd');
         if (cls !== undefined) dd.className = cls;
-        dd.textContent = val;
+        dd.textContent = value;
         group.append(dt, dd);
+        if (sub !== undefined) {
+          const subEl = document.createElement('dd');
+          subEl.className = 'forecast-tile-sub';
+          subEl.textContent = sub;
+          group.append(subEl);
+        }
         return group;
       }),
     );
@@ -1352,12 +2084,32 @@ const questions = [
     // «which company am I looking at» and «which company answered» the same
     // question on this page. See lib/tenant.ts.
     setActiveCompany(company);
+    activeCompanyRecord = company;
+    clearInlineAnswer();
+    const kiOn = company.ki_enabled !== false;
+    show(kiWelcome, kiOn);
+    if (kiOn) {
+      // Mount først når selskapet er satt og #dashboard-view er klonet inn i DOM-en.
+      const currentId = company.id;
+      if (kiInputs === null) {
+        kiInputs = mountKiInputs(() => activeCompanyRecord?.id ?? currentId, kiWelcome);
+      }
+      const canReadImages = canInCompany(company, 'ledger:write');
+      void kiInputs.refresh().then(() => {
+        if (!canReadImages) {
+          const attach = kiWelcome.querySelector<HTMLElement>('[data-ki-attach]');
+          if (attach !== null) attach.hidden = true;
+        }
+      });
+    }
     // The orgnr under the name, because two companies in a group share a name
     // more often than they share a number, and because a name alone is not
     // something you can check against a letter from Skatteetaten.
     const orgnr = el('#company-orgnr');
     orgnr.textContent = orgnummer(company.orgnr);
     orgnr.hidden = false;
+    const isSandbox = /^999\d{6}$/.test(company.orgnr.replace(/\s+/g, ''));
+    show(el('#sandbox-banner'), isSandbox);
     // Together, not one after the other. Neither answer depends on the other,
     // and asked in single file the second request could not even leave the
     // browser until the first had crossed the country and come back.
@@ -1365,7 +2117,8 @@ const questions = [
     // på, og et svar som ikke kommer, skal ikke stå i veien for tallene.
     void getFrister(company.id)
       .then(renderDeadlines)
-      .catch(() => {
+      .catch((error: unknown) => {
+        reportUnexpectedError(error);
         el('#deadlines').replaceChildren();
         el('#deadlines-empty').textContent = 'Fristene kunne ikke hentes nå.';
         show(el('#deadlines-empty'), true);
@@ -1373,7 +2126,8 @@ const questions = [
     // Likviditetsprognosen er ikke-blokkerende: ved feil forblir kortet skjult.
     void getCashForecast(company.id, { dager: 90 })
       .then(renderForecastTile)
-      .catch(() => {
+      .catch((error: unknown) => {
+        reportUnexpectedError(error);
         show(el('#forecast-tile'), false);
       });
     const [summary, recent] = await Promise.all([
@@ -1389,8 +2143,9 @@ const questions = [
     if (recent.length === 0 && canInCompany(company, 'ledger:write')) {
       void listSaftImports(company.id)
         .then((imports) => renderImportInvite(imports))
-        .catch(() => {
+        .catch((error: unknown) => {
           // Kortet er en snarvei, ikke en del av oversikten: uten svar står det ikke.
+          reportUnexpectedError(error);
         });
     }
   }
@@ -1466,6 +2221,7 @@ const questions = [
 
       const current = currentCompany(companies);
       if (current === undefined) {
+        activeCompanyRecord = null;
         // No books yet, so there is no overview to draw. The way to add a set
         // lives on /organisasjon/, next to the organisation that will own it,
         // and the only thing this page does about it is point there once.
@@ -1474,7 +2230,9 @@ const questions = [
         // account had books and it no longer does. Putting it away again is the
         // correction, and it is why the hint is only ever allowed to decide
         // layout.
+        show(kiWelcome, false);
         overview.hidden = true;
+        show(el('#sandbox-banner'), false);
         settled();
         controls.hidden = true;
         show(empty, true);

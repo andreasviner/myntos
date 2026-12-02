@@ -1,4 +1,6 @@
 ---
+import Loader from '../components/Loader.astro';
+import Mascot from '../components/Mascot.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 ---
 
@@ -22,26 +24,69 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   </header>
 
   <p class="lead">
-    Last ned kontoutskriften som ISO 20022-fil (camt.053) fra nettbanken og last den opp her. Hver
-    bevegelse på kontoen settes ved siden av bilagene som allerede er ført, så du ser hva som er
-    forklart og hva som mangler. Ingenting bokføres automatisk uten at du bekrefter det.
+    Last opp kontoutskrift (camt.053) fra nettbanken og avstem bevegelsene mot bilag og fakturaer.
   </p>
+  <details class="page-guide">
+    <summary>Slik fungerer bankavstemmingen</summary>
+    <div class="page-guide-body">
+      <p>
+        Hver bevegelse på kontoen settes ved siden av bilagene som allerede er ført, så du ser hva
+        som er forklart og hva som mangler. Ingenting bokføres automatisk uten at du bekrefter det.
+      </p>
+    </div>
+  </details>
 
   <p class="status" id="page-status" hidden></p>
-  <div class="empty" id="loading">Henter …</div>
+  <div class="loading-box" id="loading">
+    <Loader variant="screen" label="Henter bankavstemming …" />
+  </div>
 
   <section class="card" id="import-card" hidden>
     <h2 class="card-title">Importer kontoutskrift</h2>
     <form id="import-form" novalidate>
-      <label class="field">
-        <span>Fil fra nettbanken (camt.053)</span>
-        <input type="file" name="file" id="import-file" accept=".xml,application/xml,text/xml" required />
+      <div class="field">
+        <span class="dropzone-label">Fil fra nettbanken (camt.053)</span>
+        <label class="dropzone" id="import-dropzone" for="import-file">
+          <input
+            type="file"
+            name="file"
+            id="import-file"
+            accept=".xml,application/xml,text/xml"
+            required
+          />
+          <svg
+            class="dropzone-icon"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.75"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+            focusable="false"
+          >
+            <path d="M12 16V4m0 0-4 4m4-4 4 4"></path>
+            <path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"></path>
+          </svg>
+          <span class="dropzone-title" id="import-file-title">
+            Velg camt.053-fil fra nettbanken, eller dra den hit
+          </span>
+          <span class="dropzone-hint" id="import-file-hint">
+            XML-fil (.xml) fra nettbanken · Klikk for å velge fil
+          </span>
+        </label>
+        <div class="chosen-file" id="import-chosen" hidden>
+          <span class="chosen-file-name" id="import-chosen-name"></span>
+          <button type="button" class="btn-link chosen-file-clear" id="import-clear-file">
+            Fjern
+          </button>
+        </div>
         <span class="field-hint">
           Samme fil to ganger blir ikke importert to ganger, og en utskrift som overlapper en du alt har
           lastet opp, legger bare til det som er nytt. En fil som ikke går opp mot sin egen saldo,
           blir avvist.
         </span>
-      </label>
+      </div>
       <button class="btn btn-primary" type="submit" id="import-submit">Importer</button>
       <p class="status" id="import-status" hidden></p>
       {/* Lenke og ikke bare tekst: kontoen kan bare legges til på selskapssiden,
@@ -73,7 +118,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     </div>
     <p class="status" id="lines-status" hidden></p>
     <ul class="lines" id="lines"></ul>
-    <p class="empty" id="lines-empty" hidden></p>
+    <div class="empty-box empty-box-compact" id="lines-empty" hidden>
+      <Mascot pose="bank" width={104} />
+      <p id="lines-empty-text"></p>
+    </div>
   </section>
 
   <section class="card" id="rules-card" hidden>
@@ -177,16 +225,19 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     </form>
 
     <ul class="rules-list" id="rules-list"></ul>
-    <p class="empty" id="rules-empty" hidden>
-      Ingen bankregler ennå. Bruk «Legg til standardregler» for å komme raskt i gang med bankgebyr
-      og renter, eller opprett din egen regel.
-    </p>
+    <div class="empty-box empty-box-compact" id="rules-empty" hidden>
+      <Mascot pose="tom" width={92} />
+      <p>
+        Ingen bankregler ennå. Bruk «Legg til standardregler» for å komme raskt i gang med bankgebyr
+        og renter, eller opprett din egen regel.
+      </p>
+    </div>
   </section>
 
   <section class="card" id="statements-card" hidden>
     <h2 class="card-title">Importerte kontoutskrifter</h2>
     <div class="table-scroll">
-      <table>
+      <table class="data">
         <thead>
           <tr>
             <th scope="col">Konto</th>
@@ -222,7 +273,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       </label>
     </div>
 
-    <p class="empty" id="multi-match-loading" hidden>Henter åpne fakturaer …</p>
+    <div class="loading-box" id="multi-match-loading" hidden>
+      <Loader variant="inline" size={34} shadow={false} label="Henter åpne fakturaer …" />
+    </div>
     <p class="empty" id="multi-match-empty" hidden></p>
 
     <div class="alloc-list" id="multi-match-list"></div>
@@ -316,7 +369,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       bankbevegelsene på bilagene må stemme med banklinjen på øret.
     </p>
 
-    <p class="empty" id="multi-voucher-loading" hidden>Henter uavstemte bankbilag …</p>
+    <div class="loading-box" id="multi-voucher-loading" hidden>
+      <Loader variant="inline" size={34} shadow={false} label="Henter uavstemte bankbilag …" />
+    </div>
     <p class="empty" id="multi-voucher-empty" hidden>
       Ingen uavstemte bankbilag i samme retning er tilgjengelige.
     </p>
@@ -369,6 +424,96 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   .card + .card {
     margin-top: 1.25rem;
   }
+  .dropzone-label {
+    display: block;
+    font-weight: 600;
+    font-size: 0.9rem;
+    margin-bottom: 0.4rem;
+    color: var(--fg);
+  }
+  .dropzone {
+    position: relative;
+    display: grid;
+    gap: 0.3rem;
+    justify-items: center;
+    text-align: center;
+    padding: 1.45rem 1.1rem;
+    border: 1.5px dashed var(--border-strong);
+    border-radius: var(--radius);
+    background: var(--surface-2);
+    cursor: pointer;
+    transition:
+      border-color 120ms ease,
+      background-color 120ms ease;
+  }
+  .dropzone:hover,
+  .dropzone[data-over='true'] {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .dropzone[data-has-file='true'] {
+    border-style: solid;
+    border-color: var(--accent-line);
+    background: var(--accent-soft);
+  }
+  .dropzone:has(input:focus-visible) {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+    border-color: var(--accent);
+  }
+  .dropzone input[type='file'] {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0;
+    cursor: pointer;
+  }
+  .dropzone-icon {
+    width: 1.5rem;
+    height: 1.5rem;
+    color: var(--accent);
+    margin-bottom: 0.15rem;
+  }
+  .dropzone-title {
+    font-weight: 620;
+    color: var(--fg-strong);
+    overflow-wrap: anywhere;
+  }
+  .dropzone-hint {
+    color: var(--muted);
+    font-size: 0.88rem;
+  }
+  .chosen-file {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
+    margin-top: 0.55rem;
+    padding: 0.45rem 0.75rem;
+    border: 1px solid var(--accent-line);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+    font-size: 0.88rem;
+  }
+  .chosen-file[hidden] {
+    display: none;
+  }
+  .chosen-file-name {
+    font-weight: 600;
+    color: var(--fg-strong);
+    overflow-wrap: anywhere;
+  }
+  .chosen-file-clear {
+    font-size: 0.84rem;
+    color: var(--muted);
+    text-decoration: none;
+  }
+  .chosen-file-clear:hover {
+    color: var(--danger);
+    text-decoration: underline;
+  }
   .lines-head {
     display: flex;
     flex-wrap: wrap;
@@ -378,8 +523,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
   .filter {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 0.5rem;
+  }
+  .filter select {
+    width: auto;
+    max-width: 100%;
   }
   .batch-bar:not([hidden]) {
     margin-top: 0.75rem;
@@ -658,6 +808,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     grid-template-columns: minmax(13rem, 2fr) minmax(8rem, 1fr) minmax(11rem, 1.5fr);
     gap: 0.6rem;
   }
+  #composite-rows :global(.comp-row-grid .field) {
+    margin-bottom: 0;
+  }
   #composite-rows :global(.comp-row-foot) {
     display: flex;
     flex-wrap: wrap;
@@ -667,6 +820,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
   #composite-rows :global(.comp-desc-field) {
     flex: 1 1 14rem;
+    min-width: 0;
+    margin-bottom: 0;
   }
   .comp-add-row {
     margin-bottom: 0.75rem;
@@ -696,9 +851,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     gap: 0.5rem;
     margin-top: 1rem;
   }
-  .num {
-    text-align: right;
-    font-variant-numeric: tabular-nums;
+  @media (max-width: 46rem) {
+    #composite-rows :global(.comp-row-grid) {
+      grid-template-columns: minmax(0, 1fr);
+    }
   }
   @media (max-width: 640px) {
     #multi-match-list :global(.alloc-row),
@@ -708,9 +864,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     #multi-match-list :global(.alloc-amount),
     #multi-voucher-list :global(.alloc-amount) {
       grid-column: 1 / -1;
-    }
-    #composite-rows :global(.comp-row-grid) {
-      grid-template-columns: 1fr;
     }
   }
 </style>
@@ -771,7 +924,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   } from '../lib/bank-rules';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
-  import { isoDate, kontonummer, kroner, orgnummer } from '../lib/format';
+  import { fileSize, isoDate, kontonummer, kroner, orgnummer } from '../lib/format';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
   import { fillTaxSelect, narrowTaxSelect } from '../lib/taxcodes';
 
@@ -1327,8 +1480,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       currentLines = lines;
       el('#lines').replaceChildren(...lines.map(lineItem));
       updateBatchRulesBar();
-      const empty = el<HTMLParagraphElement>('#lines-empty');
-      empty.textContent =
+      const empty = el<HTMLDivElement>('#lines-empty');
+      el('#lines-empty-text').textContent =
         chosen === 'uavstemt'
           ? 'Alt som er importert, er avstemt.'
           : 'Ingen bevegelser å vise. Importer en kontoutskrift først.';
@@ -2178,11 +2331,83 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   const importForm = el<HTMLFormElement>('#import-form');
   const importStatus = el<HTMLParagraphElement>('#import-status');
+  const importFileInput = el<HTMLInputElement>('#import-file');
+  const importDropzone = el<HTMLLabelElement>('#import-dropzone');
+  const importFileTitle = el<HTMLSpanElement>('#import-file-title');
+  const importFileHint = el<HTMLSpanElement>('#import-file-hint');
+  const importChosen = el<HTMLDivElement>('#import-chosen');
+  const importChosenName = el<HTMLSpanElement>('#import-chosen-name');
+  let droppedFile: File | null = null;
+
+  function selectedImportFile(): File | null {
+    return importFileInput.files?.[0] ?? droppedFile;
+  }
+
+  function syncImportFileDisplay(): void {
+    const file = selectedImportFile();
+    if (file === null) {
+      delete importDropzone.dataset.hasFile;
+      importFileTitle.textContent = 'Velg camt.053-fil fra nettbanken, eller dra den hit';
+      importFileHint.textContent = 'XML-fil (.xml) fra nettbanken · Klikk for å velge fil';
+      importChosenName.textContent = '';
+      show(importChosen, false);
+      return;
+    }
+    importDropzone.dataset.hasFile = 'true';
+    importFileTitle.textContent = 'Fil klar for import';
+    importFileHint.textContent = 'Klikk eller dra en ny fil hit for å bytte';
+    importChosenName.textContent = `${file.name} (${fileSize(file.size)})`;
+    show(importChosen, true);
+  }
+
+  importFileInput.addEventListener('change', () => {
+    droppedFile = null;
+    syncImportFileDisplay();
+  });
+
+  el<HTMLButtonElement>('#import-clear-file').addEventListener('click', () => {
+    importFileInput.value = '';
+    droppedFile = null;
+    syncImportFileDisplay();
+  });
+
+  for (const dragEvent of ['dragenter', 'dragover'] as const) {
+    importDropzone.addEventListener(dragEvent, (event) => {
+      event.preventDefault();
+      importDropzone.dataset.over = 'true';
+    });
+  }
+  importDropzone.addEventListener('dragleave', (event) => {
+    if (!importDropzone.contains(event.relatedTarget as Node | null)) {
+      delete importDropzone.dataset.over;
+    }
+  });
+  importDropzone.addEventListener('drop', (event) => {
+    event.preventDefault();
+    delete importDropzone.dataset.over;
+    const file = event.dataTransfer?.files?.[0];
+    if (!file) return;
+    droppedFile = file;
+    try {
+      const transfer = new DataTransfer();
+      transfer.items.add(file);
+      importFileInput.files = transfer.files;
+    } catch {
+      // Fallback to droppedFile when DataTransfer cannot be constructed.
+    }
+    syncImportFileDisplay();
+  });
+
+  importForm.addEventListener('reset', () => {
+    droppedFile = null;
+    window.setTimeout(syncImportFileDisplay, 0);
+  });
+
   importForm.addEventListener('submit', (event) => {
     event.preventDefault();
-    const file = el<HTMLInputElement>('#import-file').files?.[0];
+    const file = selectedImportFile();
     show(el('#unknown-account'), false);
-    if (file === undefined) {
+    if (file === null) {
       setStatus(importStatus, 'Velg filen du lastet ned fra nettbanken.');
       return;
     }
@@ -2200,7 +2425,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           text += ` ${result.skipped_unbooked} som banken ikke har bokført ennå, ble utelatt.`;
         }
         setStatus(importStatus, text, 'ok');
+        droppedFile = null;
         importForm.reset();
+        syncImportFileDisplay();
         await Promise.all([refreshLines(), refreshStatements()]);
       })
       .catch((error: unknown) => {

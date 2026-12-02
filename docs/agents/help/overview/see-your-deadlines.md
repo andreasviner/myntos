@@ -63,7 +63,10 @@ it is registered for VAT, both on the company page.
 5. Click «Meldinger og krav →» at the top right (or «Meldinger og krav» at the
    bottom) to view Altinn messages and open claims with Skatteetaten.
 6. Met deadlines from the past are left out; a missed one stays at the top
-   for a year.
+   for a year. VAT periods from before the company was registered in
+   Merverdiavgiftsregisteret (using «Registrert fra» or the registration date
+   from Enhetsregisteret) are left out, and past unfiled 0 kr periods with no
+   reportable VAT lines are not shown as «Over fristen».
 
 ## If something stops them
 

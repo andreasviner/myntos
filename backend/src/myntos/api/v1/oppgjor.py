@@ -1,4 +1,4 @@
-"""Payment-service settlements (Vipps, Stripe, Klarna) and daily cash Z-reports (dagsoppgjør).
+"""Payment-service settlements (Vipps, Stripe, Klarna, Zettle, SumUp, Shopify) and Z-reports.
 
 Four endpoints under ``/api/v1/companies/{company_id}/oppgjor``:
 
@@ -6,8 +6,9 @@ Four endpoints under ``/api/v1/companies/{company_id}/oppgjor``:
   without writing anything to the database.
 - ``POST .../oppgjor/dagsoppgjor``: post an immutable Z-report voucher in journal
   ``BILAG`` (voucher_type ``dagsoppgjor``).
-- ``POST .../oppgjor/betaling/les``: upload and parse a Vipps, Stripe or Klarna CSV
-  settlement report in NOK and preview the balanced voucher lines without posting.
+- ``POST .../oppgjor/betaling/les``: upload and parse a Vipps, Stripe, Klarna,
+  Zettle, SumUp, or Shopify Payments CSV settlement report in NOK and preview the
+  balanced voucher lines without posting.
 - ``POST .../oppgjor/betaling/bokfor``: post a reviewed payment-service settlement
   into journal ``BILAG`` (voucher_type ``betalingsoppgjor``).
 
@@ -160,7 +161,7 @@ class ZReportPreviewResponse(BaseModel):
 
 
 class SettlementRowResponse(BaseModel):
-    """One normalized row extracted from a Vipps, Stripe or Klarna CSV file."""
+    """One normalized row extracted from a payment-service settlement CSV file."""
 
     row_number: int
     row_date: date | None
@@ -475,7 +476,7 @@ async def book_zreport_endpoint(
 
 @router.post(
     "/companies/{company_id}/oppgjor/betaling/les",
-    summary="Les oppgjørsfil (Vipps, Stripe, Klarna) og forhåndsvis bilag",
+    summary="Les oppgjørsfil (Vipps, Stripe, Klarna, Zettle, SumUp, Shopify) og forhåndsvis bilag",
     openapi_extra=KEY_READ,
 )
 async def parse_settlement_endpoint(
@@ -490,7 +491,7 @@ async def parse_settlement_endpoint(
     use_clearing_account: Annotated[bool, Form()] = False,
     description: Annotated[str | None, Form()] = None,
 ) -> SettlementParsePreviewResponse:
-    """Upload a Vipps, Stripe, or Klarna CSV settlement file and preview the voucher.
+    """Upload a payment-service settlement CSV (Vipps, Stripe, Klarna, Zettle, SumUp, Shopify).
 
     Parses the CSV deterministically in pure Python (handles UTF-8 BOM, Windows-1252,
     ``;`` and ``,`` delimiters, Norwegian ``1 234,50`` and English ``1234.50`` decimals,
@@ -533,7 +534,7 @@ async def parse_settlement_endpoint(
 @router.post(
     "/companies/{company_id}/oppgjor/betaling/bokfor",
     status_code=status.HTTP_201_CREATED,
-    summary="Bokfør betalingsoppgjør (Vipps, Stripe, Klarna)",
+    summary="Bokfør betalingsoppgjør (Vipps, Stripe, Klarna, Zettle, SumUp, Shopify)",
     openapi_extra=key_post("bokføre et betalingsoppgjør", attachments=ATTACH_TO_VOUCHER),
 )
 async def book_settlement_endpoint(
@@ -542,7 +543,9 @@ async def book_settlement_endpoint(
     db: DbSession,
     payload: BookSettlementRequest,
 ) -> BookedOppgjorResponse:
-    """Book a reviewed payment-service settlement (Vipps, Stripe, Klarna) in journal ``BILAG``.
+    """Book a reviewed payment-service settlement in journal ``BILAG``.
+
+    Supports Vipps MobilePay, Stripe, Klarna, Zettle, SumUp, and Shopify Payments.
 
     Posts one immutable balanced double-entry voucher (``voucher_type="betalingsoppgjor"``):
     debits ``payout_account`` (``1920`` Bank, or ``1580`` when ``use_clearing_account=true``)

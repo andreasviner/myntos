@@ -1,0 +1,191 @@
+---
+import AnsattLayout from '../layouts/AnsattLayout.astro';
+---
+
+<AnsattLayout title="Vakter | Myntos Ansattportal">
+  <div id="vakt-banner" class="notice" hidden></div>
+
+  <section id="vakt-unlinked" class="card" hidden>
+    <h2>Ikke koblet til ansattprofil ennå</h2>
+    <p class="muted">Be arbeidsgiver koble kontoen din til en ansattoppføring for å se vaktplan og ledige vakter.</p>
+  </section>
+
+  <div id="vakt-root" hidden>
+    <section class="card">
+      <div class="card-head">
+        <h2>Mine publiserte vakter (neste 4 uker)</h2>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Dato</th>
+              <th>Tidspunkt</th>
+              <th>Rolle / avdeling</th>
+              <th class="num">Timer</th>
+              <th>Status</th>
+              <th style="text-align:right;">Handling</th>
+            </tr>
+          </thead>
+          <tbody id="my-shifts-body"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>Ledige vakter du kan ta</h2>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Dato</th>
+              <th>Tidspunkt</th>
+              <th>Rolle / avdeling</th>
+              <th class="num">Timer</th>
+              <th style="text-align:right;">Handling</th>
+            </tr>
+          </thead>
+          <tbody id="open-shifts-body"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>Mine vaktbytte-forespørsler</h2>
+      </div>
+      <div id="swaps-box" class="muted-sm">Laster …</div>
+    </section>
+  </div>
+</AnsattLayout>
+
+<script>
+  import { api, type Company } from '../lib/api';
+  import {
+    SHIFT_STATUS_LABELS,
+    SWAP_STATUS_LABELS,
+    escapeHtml,
+    fmtDateNo,
+    fmtHours,
+  } from '../lib/format';
+  import { t } from '../lib/i18n';
+  import { requirePortalContext } from '../lib/session';
+
+  let company: Company | null = null;
+  const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+
+  function showBanner(msg: string, kind: 'ok' | 'err' = 'ok') {
+    const el = $('vakt-banner');
+    el.className = `notice notice-${kind}`;
+    el.textContent = msg;
+    el.hidden = false;
+  }
+
+  async function refresh() {
+    if (!company) return;
+    const cid = company.id;
+    const [data, swaps] = await Promise.all([api.listShifts(cid), api.listShiftSwaps(cid)]);
+
+    if (!data.has_employee_profile) {
+      $('vakt-unlinked').hidden = false;
+      $('vakt-root').hidden = true;
+      return;
+    }
+    $('vakt-root').hidden = false;
+
+    const myBody = $('my-shifts-body');
+    if (data.my_shifts.length === 0) {
+      myBody.innerHTML = '<tr><td colspan="6" class="muted">Ingen publiserte vakter i denne perioden.</td></tr>';
+    } else {
+      myBody.innerHTML = data.my_shifts
+        .map(
+          (s) => `
+          <tr>
+            <td class="num"><strong>${fmtDateNo(s.shift_date)}</strong></td>
+            <td class="num">${escapeHtml(s.start_time)}–${escapeHtml(s.end_time)}</td>
+            <td>${escapeHtml(s.role_label)}${s.department_label ? ` · ${escapeHtml(s.department_label)}` : ''}</td>
+            <td class="num">${fmtHours(s.planned_hours)} t</td>
+            <td><span class="badge ${s.status === 'bytte_onsket' ? 'badge-warn' : 'badge-ok'}">${escapeHtml(Object.hasOwn(SHIFT_STATUS_LABELS, s.status) ? SHIFT_STATUS_LABELS[s.status] : s.status)}</span></td>
+            <td style="text-align:right;">
+              ${s.status === 'publisert' ? `<button class="btn btn-ghost btn-sm" type="button" data-swap="${s.id}">Be om bytte</button>` : ''}
+            </td>
+          </tr>`,
+        )
+        .join('');
+      myBody.querySelectorAll<HTMLButtonElement>('[data-swap]').forEach((btn) => {
+        btn.onclick = async () => {
+          const reason = window.prompt(
+            t(
+              'Begrunnelse for ønsket vaktbytte (valgfri):',
+              'Reason for requested shift swap (optional):',
+            ),
+          );
+          if (reason === null) return;
+          try {
+            await api.requestShiftSwap(cid, Number(btn.dataset.swap), reason.trim() || null);
+            showBanner('Forespørsel om vaktbytte er sendt til leder.');
+            await refresh();
+          } catch (err) {
+            showBanner(err instanceof Error ? err.message : 'Kunne ikke be om bytte.', 'err');
+          }
+        };
+      });
+    }
+
+    const openBody = $('open-shifts-body');
+    if (data.open_shifts.length === 0) {
+      openBody.innerHTML = '<tr><td colspan="5" class="muted">Ingen ledige vakter akkurat nå.</td></tr>';
+    } else {
+      openBody.innerHTML = data.open_shifts
+        .map(
+          (s) => `
+          <tr>
+            <td class="num"><strong>${fmtDateNo(s.shift_date)}</strong></td>
+            <td class="num">${escapeHtml(s.start_time)}–${escapeHtml(s.end_time)}</td>
+            <td>${escapeHtml(s.role_label)}${s.department_label ? ` · ${escapeHtml(s.department_label)}` : ''}</td>
+            <td class="num">${fmtHours(s.planned_hours)} t</td>
+            <td style="text-align:right;"><button class="btn btn-primary btn-sm" type="button" data-claim="${s.id}">Ta vakt</button></td>
+          </tr>`,
+        )
+        .join('');
+      openBody.querySelectorAll<HTMLButtonElement>('[data-claim]').forEach((btn) => {
+        btn.onclick = async () => {
+          try {
+            await api.claimShift(cid, Number(btn.dataset.claim));
+            showBanner('Vakten er nå tildelt deg!');
+            await refresh();
+          } catch (err) {
+            showBanner(err instanceof Error ? err.message : 'Kunne ikke ta vakten.', 'err');
+          }
+        };
+      });
+    }
+
+    const swBox = $('swaps-box');
+    if (swaps.length === 0) {
+      swBox.textContent = 'Ingen vaktbytte-forespørsler.';
+    } else {
+      swBox.innerHTML = `<table class="data-table"><thead><tr><th>Vakt</th><th>Rolle</th><th>Årsak</th><th>Status</th></tr></thead><tbody>${swaps
+        .map(
+          (sw) =>
+            `<tr><td class="num">${fmtDateNo(sw.shift_date)} ${escapeHtml(sw.start_time)}–${escapeHtml(sw.end_time)}</td><td>${escapeHtml(sw.role_label)}</td><td>${escapeHtml(sw.reason ?? '—')}</td><td><span class="badge">${escapeHtml(Object.hasOwn(SWAP_STATUS_LABELS, sw.status) ? SWAP_STATUS_LABELS[sw.status] : sw.status)}</span></td></tr>`,
+        )
+        .join('')}</tbody></table>`;
+    }
+  }
+
+  async function init() {
+    try {
+      const ctx = await requirePortalContext();
+      if (!ctx || !ctx.company) return;
+      company = ctx.company;
+      await refresh();
+    } catch (err) {
+      showBanner(err instanceof Error ? err.message : 'Kunne ikke laste vaktplanen.', 'err');
+    }
+  }
+
+  init();
+</script>

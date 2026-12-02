@@ -853,3 +853,31 @@ def test_only_someone_who_manages_the_company_changes_the_settings(client: TestC
     assert refused.status_code == 403
     # Reading is ordinary ledger access.
     assert client.get(f"/api/v1/companies/{company['id']}/mva").status_code == 200
+
+
+def test_overview_omits_pre_registration_terms_and_blocks_filing_before_registration(
+    client: TestClient,
+) -> None:
+    """Terms wholly before ``vat_registered_from`` are omitted from the MVA overview,
+    never marked overdue, and carry a ``not_vat_registered`` blocker if opened directly."""
+    company = books(client)
+    updated = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{company['id']}",
+        json={"vat_registered_from": f"{LAST_YEAR}-10-13"},
+    )
+    assert updated.status_code == 200, updated.text
+
+    overview = client.get(f"/api/v1/companies/{company['id']}/mva", params={"aar": LAST_YEAR})
+    assert overview.status_code == 200, overview.text
+    assert [row["termin"] for row in overview.json()["periods"]] == [5, 6]
+
+    pre_period = client.get(
+        f"/api/v1/companies/{company['id']}/mva/termin",
+        params={"aar": LAST_YEAR, "termin": 1},
+    )
+    assert pre_period.status_code == 200, pre_period.text
+    body = pre_period.json()
+    assert body["is_overdue"] is False
+    assert "not_vat_registered" in {blocker["code"] for blocker in body["blockers"]}

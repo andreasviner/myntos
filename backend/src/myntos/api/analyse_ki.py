@@ -20,10 +20,24 @@ def _model(level: loynd.Level) -> loynd.Model:
     return loynd.Model(level, read_timeout=get_settings().ki_analysis_read_timeout)
 
 
+def _custom_model(
+    level: loynd.Level,
+    custom: loynd.CustomEndpointConfig,
+    custom_free: loynd.CustomEndpointConfig | None,
+) -> loynd.Model:
+    return loynd.Model(
+        level,
+        read_timeout=get_settings().ki_analysis_read_timeout,
+        custom=custom,
+        custom_free=custom_free,
+    )
+
+
 def get_analysis_ki() -> Ki:
-    """Løynd as a reading run asks it."""
+    """Løynd (or a company's custom AI backend) as a reading run asks it."""
     return Ki(
         model=_model,
+        custom_model=_custom_model,
         current=loynd.current_models,
         configured=loynd.is_configured,
         unavailable=(loynd.LoyndError,),

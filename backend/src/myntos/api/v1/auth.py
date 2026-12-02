@@ -22,6 +22,7 @@ a notice instead of a link, and why leaving BankID goes through a mailed link
 import logging
 from datetime import datetime, timedelta
 from typing import Annotated, Any, Literal, cast
+from urllib.parse import urlparse
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response, status
 from fastapi.responses import RedirectResponse
@@ -56,12 +57,20 @@ from myntos.auth.sessions import issue_session, revoke_all_sessions, revoke_sess
 from myntos.auth.tokens import generate_token
 from myntos.core.clock import as_utc, utc_now
 from myntos.core.config import get_settings
+from myntos.core.i18n import Language, current_language, normalize_language
 from myntos.core.mail import Delivery, Mail, Mailer
-from myntos.domain.identity import email_tokens, provider_signup, service, totp_service
+from myntos.domain.identity import (
+    biometric_service,
+    email_tokens,
+    provider_signup,
+    service,
+    totp_service,
+)
 from myntos.domain.identity.access import permissions_for
 from myntos.domain.identity.account_mail import (
     bankid_sign_in_mail,
     password_reset_mail,
+    security_event_mail,
     switched_to_bankid_mail,
     verification_mail,
 )
@@ -74,6 +83,7 @@ from myntos.domain.identity.errors import (
     NoLinkedAccountError,
 )
 from myntos.domain.identity.models import (
+    AgentKeyKind,
     AgentKeyStop,
     IdentityProvider,
     OAuthIntent,
@@ -104,6 +114,8 @@ class UserResponse(BaseModel):
     providers: list[IdentityProvider]
     # Whether confirmed TOTP two-factor authentication is active on this account.
     totp_enabled: bool = False
+    # Preferred interface, email, and AI response language ('nb' or 'en').
+    preferred_language: Language = "nb"
 
 
 class MembershipResponse(BaseModel):
@@ -140,20 +152,23 @@ class SessionResponse(BaseModel):
 
 class RegisterRequest(BaseModel):
     email: EmailStr
-    # No length bound here: the password policy lives in
-    # myntos.auth.passwords.validate_password, so its message is the same
-    # wherever a password is set.
-    password: str
+    # Hard ceiling at 1024 chars before NFKC/Argon2 (SEC-38); finer 256-char
+    # policy and localized messages still live in validate_password.
+    password: str = Field(max_length=1024)
     full_name: str = Field(min_length=1, max_length=255)
     # Optional: signup creates an organization either way, and most users have
     # no name in mind for it yet.
     organization_name: str | None = Field(default=None, max_length=255)
+    preferred_language: Language | None = Field(
+        default=None,
+        description="Optional preferred language (`nb` or `en`); defaults to request language.",
+    )
     issue_bearer_token: bool = False
 
 
 class LoginRequest(BaseModel):
     email: EmailStr
-    password: str
+    password: str = Field(max_length=1024)
     issue_bearer_token: bool = False
 
 
@@ -181,8 +196,8 @@ class TotpLoginRequest(BaseModel):
 
 
 class ChangePasswordRequest(BaseModel):
-    current_password: str
-    new_password: str
+    current_password: str = Field(max_length=1024)
+    new_password: str = Field(max_length=1024)
 
 
 class AcceptInvitationRequest(BaseModel):
@@ -242,8 +257,7 @@ class ForgotPasswordRequest(BaseModel):
 
 class ResetPasswordRequest(BaseModel):
     token: str = Field(min_length=1, max_length=256)
-    # No length bound here, for the reason RegisterRequest gives.
-    new_password: str
+    new_password: str = Field(max_length=1024)
 
 
 class MailSentResponse(BaseModel):
@@ -263,6 +277,7 @@ def _user_response(
         has_password=user.has_password,
         providers=providers,
         totp_enabled=totp_enabled,
+        preferred_language=normalize_language(user.preferred_language),
     )
 
 
@@ -338,12 +353,14 @@ def _frontend_link(path: str, token: str) -> str:
     return f"{get_settings().frontend_base_url.rstrip('/')}{path}#token={token}"
 
 
-def _verification_message(link: IssuedLink) -> Mail:
+def _verification_message(link: IssuedLink, *, language: Language | None = None) -> Mail:
+    lang = language or normalize_language(link.user.preferred_language)
     return verification_mail(
         to=link.user.email,
         full_name=link.user.full_name,
         url=_frontend_link("/bekreft-epost/", link.token),
         expires_at=as_utc(link.row.expires_at),
+        language=lang,
     )
 
 
@@ -372,12 +389,14 @@ async def register(
     account works either way (see :mod:`myntos.domain.identity.email_tokens`
     for what confirming changes).
     """
+    chosen_lang = payload.preferred_language or current_language()
     user, _ = await service.register_with_password(
         db,
         email=payload.email,
         full_name=payload.full_name,
         password=payload.password,
         organization_name=payload.organization_name,
+        preferred_language=chosen_lang,
     )
     if post.configured:
         link = await email_tokens.issue_verification_link(db, user)
@@ -487,6 +506,96 @@ async def login_totp(
     return await _sign_in(db, request, response, verified.user, want_token=want_token)
 
 
+class BiometricChallengeRequest(BaseModel):
+    """Request a single-use cryptographic challenge for an enrolled mobile device."""
+
+    device_key_id: str = Field(min_length=16, max_length=256)
+
+
+class BiometricChallengeResponse(BaseModel):
+    """Short-lived challenge the mobile app signs after Face ID / Biometrics succeeds."""
+
+    challenge_token: str
+    nonce: str
+    expires_at: datetime
+
+
+class BiometricVerifyRequest(BaseModel):
+    """Signed biometric challenge proving possession of the enrolled device key."""
+
+    device_key_id: str = Field(min_length=16, max_length=256)
+    challenge_token: str = Field(min_length=16, max_length=256)
+    signature: str = Field(
+        min_length=32,
+        max_length=256,
+        description=(
+            "Base64-encoded ECDSA-SHA256 signature (ASN.1 DER or 64-byte raw r||s) over "
+            "'myntos-biometric-login-v1\\n{device_key_id}\\n{nonce}'."
+        ),
+    )
+    issue_bearer_token: bool = Field(
+        default=True,
+        description="Return ``session_token`` in the response body for Authorization: Bearer use.",
+    )
+
+
+@router.post("/biometric/challenge")
+async def biometric_challenge(
+    payload: BiometricChallengeRequest, db: DbSession
+) -> BiometricChallengeResponse:
+    """Issue a 2-minute single-use challenge for mobile Face ID / Android Biometric sign-in.
+
+    Called by the Myntos mobile app when unlocking or renewing an expired
+    session using an enrolled biometric device key. Returns a fresh 256-bit
+    ``nonce`` and opaque ``challenge_token``. Not callable by agent keys.
+
+    Refusals:
+
+    - 401 ``invalid_biometric_device``: device key id is unknown or revoked.
+    - 403 ``account_disabled``: account is deactivated.
+    - 409 ``bankid_account``: account uses BankID only.
+    - 429 ``account_locked``: account temporarily locked after too many failed attempts.
+    """
+    issued = await biometric_service.issue_login_challenge(db, device_key_id=payload.device_key_id)
+    return BiometricChallengeResponse(
+        challenge_token=issued.challenge_token,
+        nonce=issued.nonce,
+        expires_at=issued.expires_at,
+    )
+
+
+@router.post("/biometric/verify")
+async def biometric_verify(
+    payload: BiometricVerifyRequest, request: Request, response: Response, db: DbSession
+) -> SessionResponse:
+    """Verify a signed biometric challenge and mint a fresh revocable Myntos session.
+
+    Verifies the ECDSA-SHA256 signature against the device's registered NIST
+    P-256 public key, consumes the challenge atomically so it can never be
+    replayed, and returns the same :class:`SessionResponse` as ``POST /api/v1/
+    auth/login`` (with ``session_token`` when ``issue_bearer_token`` is true).
+    Not callable by agent keys.
+
+    Refusals:
+
+    - 401 ``invalid_biometric_device``: device key id is unknown or revoked.
+    - 401 ``invalid_biometric_challenge``: challenge is unknown, expired, spent,
+      or exhausted after 3 failed attempts.
+    - 401 ``invalid_biometric_signature``: signature verification failed (counts
+      toward both challenge attempts and account lockout).
+    - 403 ``account_disabled``: account is deactivated.
+    - 409 ``bankid_account``: account switched to BankID.
+    - 429 ``account_locked``: account temporarily locked after too many failed attempts.
+    """
+    user = await biometric_service.verify_login_challenge(
+        db,
+        device_key_id=payload.device_key_id,
+        challenge_token=payload.challenge_token,
+        signature=payload.signature,
+    )
+    return await _sign_in(db, request, response, user, want_token=payload.issue_bearer_token)
+
+
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
 async def logout(session: CurrentSession, response: Response) -> None:
     """Sign out: end the session this request was made with («Logg ut»).
@@ -534,13 +643,18 @@ async def me(user: CurrentUser, db: DbSession) -> SessionResponse:
 
 @router.post("/password", status_code=status.HTTP_204_NO_CONTENT)
 async def change_password(
-    payload: ChangePasswordRequest, user: CurrentUser, session: CurrentSession, db: DbSession
+    payload: ChangePasswordRequest,
+    user: CurrentUser,
+    session: CurrentSession,
+    db: DbSession,
+    post: OutgoingMail,
+    background: BackgroundTasks,
 ) -> None:
-    """Change the password and end every other session.
+    """Change the password, end every other session, and revoke agent keys & biometric devices.
 
-    Ending the others is the point of a password change after a suspected
-    compromise: leaving them alive would mean the attacker keeps their access
-    while the user believes they just locked them out.
+    Ending other sessions, agent keys (SEC-18), and mobile biometric devices
+    (SEC-06) ensures a password change after a suspected compromise actually
+    locks an attacker out.
 
     Refused with 409 ``bankid_account`` for an account that signs in with
     BankID, which has no password and may not be given one this way.
@@ -549,6 +663,26 @@ async def change_password(
         db, user, current=payload.current_password, new=payload.new_password
     )
     await revoke_all_sessions(db, user.id, except_session_id=session.id)
+    await agent_keys.stop_keys(
+        db,
+        reason=AgentKeyStop.PASSWORD_RESET,
+        user_id=user.id,
+        kind=AgentKeyKind.AGENT,
+    )
+    await biometric_service.revoke_all_devices(db, user.id)
+    if post.configured:
+        background.add_task(
+            _send_quietly,
+            post,
+            security_event_mail(
+                to=user.email,
+                full_name=user.full_name,
+                event_nb="passordet ditt ble endret",
+                event_en="your password was changed",
+                url=_frontend_url("/konto/"),
+                language=normalize_language(user.preferred_language),
+            ),
+        )
 
 
 # --- The address: confirming it, and getting back in through it ---------------
@@ -620,6 +754,9 @@ async def forgot_password(
     if link is None:
         return
     if isinstance(link, BankidNotice):
+        mail_lang = normalize_language(link.user.preferred_language)
+        if current_language() == "en":
+            mail_lang = "en"
         background.add_task(
             _send_quietly,
             post,
@@ -627,9 +764,13 @@ async def forgot_password(
                 to=link.user.email,
                 full_name=link.user.full_name,
                 url=_frontend_url("/logg-inn/"),
+                language=mail_lang,
             ),
         )
         return
+    mail_lang = normalize_language(link.user.preferred_language)
+    if current_language() == "en":
+        mail_lang = "en"
     background.add_task(
         _send_quietly,
         post,
@@ -638,6 +779,7 @@ async def forgot_password(
             full_name=link.user.full_name,
             url=_frontend_link("/nytt-passord/", link.token),
             minutes=get_settings().password_reset_lifetime_minutes,
+            language=mail_lang,
         ),
     )
 
@@ -663,6 +805,9 @@ async def reset_password(payload: ResetPasswordRequest, db: DbSession) -> None:
         db, token=payload.token, new_password=payload.new_password
     )
     await revoke_all_sessions(db, user.id)
+    # Revoke enrolled mobile biometric devices as well as sessions and agent keys
+    # so a compromise-driven password reset invalidates every credential.
+    await biometric_service.revoke_all_devices(db, user.id)
     # And every key, for the same reason: whoever had the password could have
     # made one, and a key outlives the session it was made in.
     await agent_keys.stop_keys(db, reason=AgentKeyStop.PASSWORD_RESET, user_id=user.id)
@@ -688,6 +833,13 @@ async def confirm_switch_to_email(payload: ResetPasswordRequest, db: DbSession) 
         db, token=payload.token, new_password=payload.new_password
     )
     await revoke_all_sessions(db, user.id)
+    await biometric_service.revoke_all_devices(db, user.id)
+    await agent_keys.stop_keys(
+        db,
+        reason=AgentKeyStop.PASSWORD_RESET,
+        user_id=user.id,
+        kind=AgentKeyKind.AGENT,
+    )
 
 
 @router.post("/invitations/lookup")
@@ -719,7 +871,7 @@ async def lookup_invitation(
 
 @router.post("/invitations/accept")
 async def accept_invitation(
-    payload: AcceptInvitationRequest, user: CurrentUser, db: DbSession
+    payload: AcceptInvitationRequest, user: CurrentUser, db: DbSession, post: OutgoingMail
 ) -> SessionResponse:
     """Take up an invitation to one company's books.
 
@@ -732,7 +884,12 @@ async def accept_invitation(
     not join the sender's account, cannot see its other companies, and cannot
     add companies to it.
     """
-    await service.accept_invitation(db, token=payload.token, user=user)
+    await service.accept_invitation(
+        db,
+        token=payload.token,
+        user=user,
+        require_verified_email=post.configured,
+    )
     return await _session_response(db, user)
 
 
@@ -772,24 +929,47 @@ def _client_for(provider: str) -> OidcClient:
 ProviderClient = Annotated[OidcClient, Depends(_client_for)]
 
 
-def _safe_redirect_path(candidate: str | None) -> str | None:
-    """Keep only site-relative paths.
+def _trusted_redirect_origins() -> frozenset[str]:
+    """Origins a post-login redirect may legally target (never open-redirect)."""
+    settings = get_settings()
+    origins: set[str] = set()
+    for raw in (
+        settings.frontend_base_url,
+        settings.timelister_base_url,
+        settings.ansatt_base_url,
+        *settings.all_cors_origins,
+    ):
+        if not raw or raw == "*":
+            continue
+        parsed = urlparse(raw)
+        if parsed.scheme in {"http", "https"} and parsed.netloc:
+            origins.add(f"{parsed.scheme}://{parsed.netloc}".lower())
+    return frozenset(origins)
 
-    ``/dashboard`` is fine; ``https://evil.example`` and ``//evil.example`` are
-    not. Without this the sign-in endpoint would be an open redirect that
-    borrows our domain's credibility — and one that carries a fresh session
-    cookie at the moment it fires.
+
+def _safe_redirect_path(candidate: str | None) -> str | None:
+    """Keep only site-relative paths or full URLs on a trusted Myntos portal origin.
+
+    ``/dashboard`` and ``https://timelister.myntos.no/`` (when configured) are
+    fine; ``https://evil.example`` and ``//evil.example`` are not. Without this
+    the sign-in endpoint would be an open redirect that borrows our domain's
+    credibility — and one that carries a fresh session cookie at the moment it
+    fires.
     """
     if candidate is None:
         return None
-    if not candidate.startswith("/") or candidate.startswith(("//", "/\\")):
-        return None
-    # A browser drops tabs and newlines from a URL and reads a backslash as a
-    # slash, so `/<tab>/evil.example` is `//evil.example` by the time the
-    # frontend follows it. None of our pages has either in its path.
     if "\\" in candidate or any(ord(char) < 0x20 or ord(char) == 0x7F for char in candidate):
         return None
-    return candidate[:512]
+    if candidate.startswith("/"):
+        if candidate.startswith(("//", "/\\")):
+            return None
+        return candidate[:512]
+    parsed = urlparse(candidate)
+    if parsed.scheme in {"http", "https"} and parsed.netloc:
+        origin = f"{parsed.scheme}://{parsed.netloc}".lower()
+        if origin in _trusted_redirect_origins():
+            return candidate[:512]
+    return None
 
 
 @router.get("/{provider}/start")
@@ -800,6 +980,7 @@ async def provider_start(
     signed_in: OptionalUser,
     redirect_to: str | None = None,
     intent: OAuthIntent = OAuthIntent.LOGIN,
+    lang: Language | None = None,
 ) -> RedirectResponse:
     """Begin a federated sign-in flow, a BankID signup, or a link from /konto/.
 
@@ -825,12 +1006,15 @@ async def provider_start(
     if intent is OAuthIntent.LINK:
         if signed_in is None:
             return _failed("innlogging_utlopt", _FAILURE_PAGE[intent])
-        if identity_provider is IdentityProvider.BANKID:
-            return _failed("bytte_ikke_bekreftet", _FAILURE_PAGE[intent])
-        if await service.is_bankid_account(db, signed_in.id):
-            return _failed(error_code(BankidAccountError), _FAILURE_PAGE[intent])
-        owner_id = signed_in.id
+        # Linking any external identity provider requires POST + re-authentication
+        # (POST /api/v1/auth/{provider}/link), never a bare GET redirect (SEC-06).
+        return _failed("bytte_ikke_bekreftet", _FAILURE_PAGE[intent])
 
+    ui_locales = lang or (
+        normalize_language(signed_in.preferred_language)
+        if signed_in is not None
+        else current_language()
+    )
     try:
         url, state = await _begin(
             db,
@@ -839,10 +1023,12 @@ async def provider_start(
             intent=intent,
             owner_id=owner_id,
             redirect_to=redirect_to,
+            ui_locales=ui_locales,
         )
     except OidcError:
-        # The provider's discovery document could not be read. Our problem,
-        # not the person's, and said so rather than shown as a 500.
+        # The provider's discovery document could not be read. Roll back the
+        # flushed attempt row so failed starts do not leave orphaned rows.
+        await db.rollback()
         logger.exception("could not start a %s sign-in", identity_provider.value)
         return _failed("innlogging_ikke_mulig", _FAILURE_PAGE[intent])
     # 303: the browser must follow this with GET regardless of how it arrived.
@@ -859,6 +1045,7 @@ async def _begin(
     intent: OAuthIntent,
     owner_id: int | None,
     redirect_to: str | None,
+    ui_locales: Language = "nb",
 ) -> tuple[str, str]:
     """Park a new attempt and return the provider URL to send the browser to.
 
@@ -884,9 +1071,19 @@ async def _begin(
     )
     db.add(attempt)
     await db.flush()
-    url = await client.authorization_url(
-        state=attempt.state, nonce=attempt.nonce, code_challenge=pkce.challenge
-    )
+    if ui_locales != "nb":
+        url = await client.authorization_url(
+            state=attempt.state,
+            nonce=attempt.nonce,
+            code_challenge=pkce.challenge,
+            ui_locales=ui_locales,
+        )
+    else:
+        url = await client.authorization_url(
+            state=attempt.state,
+            nonce=attempt.nonce,
+            code_challenge=pkce.challenge,
+        )
     return url, attempt.state
 
 
@@ -894,6 +1091,8 @@ class BankidLinkRequest(BaseModel):
     # Required when the account has a password, ignored when it has none, as
     # for deleting the account: see myntos.domain.identity.service.confirm_identity.
     password: str | None = Field(default=None, max_length=1024)
+    # Required when confirmed TOTP is enabled on the account (SEC-06).
+    totp_code: str | None = Field(default=None, max_length=64)
     # Where the browser goes once the switch is done. Kept only if site-relative.
     redirect_to: str | None = Field(default=None, max_length=512)
 
@@ -944,6 +1143,7 @@ async def start_bankid_link(
     await service.confirm_identity(
         db, user, password=payload.password, session=session, action="bytte til BankID"
     )
+    await totp_service.verify_second_factor(db, user, code=payload.totp_code)
     try:
         url, state = await _begin(
             db,
@@ -952,6 +1152,7 @@ async def start_bankid_link(
             intent=OAuthIntent.LINK,
             owner_id=user.id,
             redirect_to=payload.redirect_to,
+            ui_locales=normalize_language(user.preferred_language),
         )
     except OidcError as error:
         logger.exception("could not start a bankid link")
@@ -965,7 +1166,65 @@ async def start_bankid_link(
     return AuthorizationUrlResponse(authorization_url=url)
 
 
+@router.post("/{provider}/link")
+async def start_provider_link(
+    provider: str,
+    payload: BankidLinkRequest,
+    user: CurrentUser,
+    session: CurrentSession,
+    db: DbSession,
+    client: ProviderClient,
+    response: Response,
+) -> AuthorizationUrlResponse:
+    """Begin linking a Google or Microsoft identity after re-authentication (SEC-06).
+
+    Requires password (or recent login for passwordless accounts) plus active
+    TOTP when 2FA is enabled, binds the OAuth state to the browser cookie, and
+    returns the provider authorization URL for redirect. Closed to API keys.
+    """
+    identity_provider = _resolve_provider(provider)
+    if identity_provider is IdentityProvider.BANKID:
+        return await start_bankid_link(payload, user, session, db, client, response)
+    if await service.is_bankid_account(db, user.id):
+        raise BankidAccountError(
+            "kontoen logger inn med BankID, og bare med BankID, så ingen annen innlogging kan "
+            "kobles til. Vil du heller bruke e-post, velg «Bytt til innlogging med e-post» først."
+        )
+    await service.confirm_identity(
+        db,
+        user,
+        password=payload.password,
+        session=session,
+        action=f"koble til {LABELS[identity_provider]}",
+    )
+    await totp_service.verify_second_factor(db, user, code=payload.totp_code)
+    try:
+        url, state = await _begin(
+            db,
+            client,
+            identity_provider,
+            intent=OAuthIntent.LINK,
+            owner_id=user.id,
+            redirect_to=payload.redirect_to,
+            ui_locales=normalize_language(user.preferred_language),
+        )
+    except OidcError as error:
+        logger.exception("could not start a %s link", identity_provider.value)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="innloggingen kunne ikke starte. Det er en feil hos oss, ikke hos deg.",
+        ) from error
+    bind_flow(response, state, OAUTH_ATTEMPT_LIFETIME)
+    return AuthorizationUrlResponse(authorization_url=url)
+
+
 def _frontend_url(path: str) -> str:
+    """Build a trusted redirect URL from either a site-relative path or trusted portal URL."""
+    if path.startswith(("http://", "https://")):
+        safe = _safe_redirect_path(path)
+        if safe is not None:
+            return safe
+        return f"{get_settings().frontend_base_url.rstrip('/')}/"
     return f"{get_settings().frontend_base_url.rstrip('/')}{path}"
 
 
@@ -1024,7 +1283,36 @@ async def provider_callback(
         )
     page = _FAILURE_PAGE[attempt.intent] if attempt is not None else "/logg-inn/"
 
-    if error is not None or code is None or state is None:
+    if error is not None:
+        safe_error = "".join(ch for ch in error[:64] if ch.isalnum() or ch in ("_", "-", "."))
+        verified_flow = (
+            attempt is not None
+            and state is not None
+            and attempt.consumed_at is None
+            and started_here(request, state)
+        )
+        if not verified_flow:
+            # Unsolicited or forged callback: log at WARNING only so bots cannot
+            # inject /drift/ rows or arm the 1-hour error alert quiet window.
+            logger.warning(
+                "Ignored unverified OAuth callback error on %s: error=%s",
+                identity_provider.value,
+                safe_error or "<invalid>",
+            )
+        elif error in {"access_denied", "user_cancel", "cancelled"}:
+            logger.warning(
+                "OAuth login cancelled by user on %s: error=%s",
+                identity_provider.value,
+                safe_error,
+            )
+        else:
+            logger.error(
+                "OAuth provider %s refused authorization: error=%s",
+                identity_provider.value,
+                safe_error or "<invalid>",
+            )
+        return _failed("innlogging_avbrutt", page)
+    if code is None or state is None:
         return _failed("innlogging_avbrutt", page)
 
     now = utc_now()
@@ -1061,6 +1349,8 @@ async def provider_callback(
         logger.exception("a %s sign-in failed at the token exchange", identity_provider.value)
         return _failed("innlogging_feilet", page)
 
+    reclaimed = False
+    created = False
     try:
         if attempt.intent is OAuthIntent.LINK:
             return await _finish_link(
@@ -1069,6 +1359,8 @@ async def provider_callback(
         if client.asserts_email:
             signed = await service.sign_in_with_provider(db, identity_provider, profile)
             user = signed.user
+            created = signed.created
+            reclaimed = signed.reclaimed
             if signed.reclaimed:
                 # Whoever made the account before its owner confirmed the
                 # address goes now, with everything they could have left behind.
@@ -1089,15 +1381,32 @@ async def provider_callback(
         # nothing from the provider is reflected into the page.
         return _failed(error_code(type(rejected)), page)
 
+    # Signing in via Google/Microsoft must never silently bypass confirmed
+    # Myntos TOTP two-factor authentication (SEC-19).
+    if (
+        client.asserts_email
+        and not reclaimed
+        and await totp_service.has_confirmed_totp(db, user.id)
+    ):
+        challenge = await totp_service.issue_login_challenge(db, user, issue_bearer_token=False)
+        return RedirectResponse(
+            _frontend_url(f"/logg-inn/#totp_challenge={challenge.token}"),
+            status_code=status.HTTP_303_SEE_OTHER,
+        )
+
     issued = await issue_session(
         db,
         user,
         user_agent=request.headers.get("User-Agent"),
         ip_address=request.client.host if request.client else None,
     )
-    response = RedirectResponse(
-        _frontend_url(attempt.redirect_to or "/"), status_code=status.HTTP_303_SEE_OTHER
-    )
+    target = attempt.redirect_to or "/"
+    if created and target == "/":
+        # Fragment (never sent to servers or Referer) so `/` can fire an opt-in
+        # sign_up conversion only for newly created OAuth accounts, never for
+        # returning sign-ins, invitations, portals, or accounting routes.
+        target = f"/#ny-konto={identity_provider.value}"
+    response = RedirectResponse(_frontend_url(target), status_code=status.HTTP_303_SEE_OTHER)
     set_session_cookie(response, issued.token)
     return response
 
@@ -1146,8 +1455,23 @@ async def _finish_link(
                     to=signed_in.email,
                     full_name=signed_in.full_name,
                     url=_frontend_url("/konto/"),
+                    language=normalize_language(signed_in.preferred_language),
                 ),
             )
+    elif post.configured:
+        label = LABELS[provider]
+        background.add_task(
+            _send_quietly,
+            post,
+            security_event_mail(
+                to=signed_in.email,
+                full_name=signed_in.full_name,
+                event_nb=f"innlogging med {label} ble koblet til kontoen",
+                event_en=f"{label} sign-in was linked to your account",
+                url=_frontend_url("/konto/"),
+                language=normalize_language(signed_in.preferred_language),
+            ),
+        )
     return RedirectResponse(
         _frontend_url(attempt.redirect_to or "/konto/"), status_code=status.HTTP_303_SEE_OTHER
     )
@@ -1200,6 +1524,10 @@ class CompleteProviderSignupRequest(BaseModel):
     token: str = Field(min_length=1, max_length=256)
     email: EmailStr
     organization_name: str | None = Field(default=None, max_length=255)
+    preferred_language: Language | None = Field(
+        default=None,
+        description="Optional preferred language (`nb` or `en`); defaults to request language.",
+    )
     issue_bearer_token: bool = False
 
 
@@ -1207,7 +1535,13 @@ class CompleteProviderSignupRequest(BaseModel):
 async def lookup_provider_signup(
     payload: EmailTokenRequest, db: DbSession
 ) -> ProviderSignupLookupResponse:
-    """Describe a held BankID signup, so the page can greet the person by name."""
+    """Describe a held BankID signup, so the page can greet the person by name.
+
+    Reads the short-lived signup token placed in the URL fragment after a BankID
+    login for a person who has no Myntos account yet, returning their verified
+    name, provider label, expiry timestamp, and post-signup redirect path.
+    Refused with 400 ``invalid_provider_signup`` if the token is unknown or expired.
+    """
     held = await provider_signup.describe(db, token=payload.token)
     return ProviderSignupLookupResponse(
         provider=held.provider,
@@ -1234,11 +1568,13 @@ async def complete_provider_signup(
     from /konto/, never by typing its address here. The confirmation mail goes
     out exactly as it does for a password signup.
     """
+    chosen_lang = payload.preferred_language or current_language()
     user = await provider_signup.complete_signup(
         db,
         token=payload.token,
         email=payload.email,
         organization_name=(payload.organization_name or "").strip() or None,
+        preferred_language=chosen_lang,
     )
     if post.configured:
         link = await email_tokens.issue_verification_link(db, user)

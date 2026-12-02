@@ -623,7 +623,15 @@ async def list_lines(
     limit: int = Query(default=200, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
 ) -> list[LineResponse]:
-    """Bank lines, newest first, with suggestions for the ones not yet matched."""
+    """List imported bank statement lines (banklinjer), newest first, with matching suggestions.
+
+    Filter with ``status`` (``alle``, ``uavstemt`` for unmatched lines, or
+    ``avstemt`` for reconciled lines) and paginate via ``limit`` (1-500, default
+    200) and ``offset``. Each unmatched line includes deterministic matching
+    suggestions against posted vouchers, open sales invoices (by KID/amount),
+    open supplier invoices, and configured bank rules (``bankregler``). Needs
+    ``ledger:read``.
+    """
     require_permission(context.membership.role, Permission.LEDGER_READ)
     matched = {"alle": None, "uavstemt": False, "avstemt": True}[status_filter]
     lines = await bank_service.list_lines(
@@ -671,7 +679,14 @@ async def confirm_match(
     db: DbSession,
     user: CurrentUser,
 ) -> LineResponse:
-    """Confirm that a posted voucher is the booking of this bank line."""
+    """Reconcile a bank statement line 1:1 against an existing posted voucher (avstemming).
+
+    Links ``line_id`` to ``voucher_id`` without modifying the voucher. Refusals:
+    404 ``bank_line_not_found`` or ``voucher_not_found``; 409
+    ``bank_line_already_matched``, ``voucher_already_matched``, ``period_locked``,
+    or ``closed_financial_year``; 422 ``bank_match_mismatch`` if amount or
+    direction does not match. Needs ``ledger:write``.
+    """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     line = await bank_service.confirm_match(
         db,
@@ -771,7 +786,13 @@ async def match_multiple_vouchers(
     openapi_extra=key_write("fjerne koblingen mellom en banklinje og et bilag"),
 )
 async def remove_match(line_id: int, context: CurrentCompany, db: DbSession) -> LineResponse:
-    """Take the link off again. The voucher is not touched."""
+    """Remove the reconciliation link from a bank statement line, returning it to unmatched status.
+
+    The linked voucher(s) remain untouched in the ledger (undoable). Returns the
+    refreshed line together with fresh matching suggestions. Refusals: 404
+    ``bank_line_not_found``; 409 ``period_locked`` or ``closed_financial_year``.
+    Needs ``ledger:write``.
+    """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     line = await bank_service.remove_match(db, company=context.company, line_pk=line_id)
     suggestions = await bank_service.suggest(db, company=context.company, lines=[line])
@@ -810,7 +831,15 @@ async def create_from_line(
     db: DbSession,
     user: CurrentUser,
 ) -> LineResponse:
-    """Post a voucher for a bank line nothing explains, and link the two."""
+    """Post a new payment voucher (bilag) directly from an unmatched bank line and reconcile them.
+
+    Books the exact bank line date, direction, and amount using the chosen
+    cashflow ``type_code`` (from ``GET …/cashflow/types``), optional ``tax_code``,
+    ``party_id``, and dimensions, and marks the bank line matched. Irreversible
+    (``post`` scope). Refusals: 404 ``bank_line_not_found``; 409
+    ``bank_line_already_matched``, ``period_locked``, or ``closed_financial_year``;
+    422 ``unknown_cash_flow_type`` or ``unknown_tax_code``. Needs ``ledger:write``.
+    """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     line, _ = await bank_service.create_entry_from_line(
         db,

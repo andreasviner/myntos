@@ -35,7 +35,17 @@ from functools import partial
 from typing import Annotated
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, File, Form, Query, Response, UploadFile, status
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    File,
+    Form,
+    Query,
+    Request,
+    Response,
+    UploadFile,
+    status,
+)
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -52,7 +62,7 @@ from myntos.api.deps import (
     key_post,
 )
 from myntos.api.files import FILE_SECURITY_HEADERS, file_response
-from myntos.api.v1.ki import ki_request
+from myntos.api.v1.ki import KiQuestionMeta, KiRequest, ki_request, paid_stream_gate
 from myntos.core.clock import utc_now
 from myntos.domain.bilag import (
     classification,
@@ -74,8 +84,10 @@ from myntos.domain.bilag.models import (
     READ_AS,
     Attachment,
 )
-from myntos.domain.bilag.text import extract_text
+from myntos.domain.bilag.text import extract_text_isolated
 from myntos.domain.identity.access import Permission, require_permission
+from myntos.domain.ki import backend as ki_backend
+from myntos.domain.ki_questions.models import KiQuestionSurface
 from myntos.domain.ledger import kontoplan, landbruk, vatstatus
 from myntos.domain.ledger import parties as party_service
 from myntos.domain.ledger import service as ledger_service
@@ -119,6 +131,7 @@ from myntos.domain.ledger.service import (
 )
 from myntos.domain.mva import naering as mva_naering
 from myntos.domain.mva.codes import CodeKind, kind_of
+from myntos.domain.webhooks import service as webhook_service
 from myntos.integrations import loynd, norgesbank
 
 logger = logging.getLogger(__name__)
@@ -527,9 +540,7 @@ async def _ask_for_category(
         )
     except loynd.LoyndError as error:
         if not error.logged and not isinstance(error, loynd.LoyndNotConfiguredError):
-            logger.error(
-                "Løynd failed while classifying a bilag (%s)", type(error).__name__, exc_info=error
-            )
+            logger.error("Løynd failed while classifying a bilag (%s)", type(error).__name__)
         return classification.Classification()
 
 
@@ -564,11 +575,7 @@ async def _ask_for_fields(
         )
     except loynd.LoyndError as error:
         if not error.logged and not isinstance(error, loynd.LoyndNotConfiguredError):
-            logger.error(
-                "Løynd failed while extracting bilag fields (%s)",
-                type(error).__name__,
-                exc_info=error,
-            )
+            logger.error("Løynd failed while extracting bilag fields (%s)", type(error).__name__)
         return extraction.Extraction()
 
 
@@ -738,9 +745,7 @@ async def _read_document(
             )
         except loynd.LoyndError as error:
             if not error.logged and not isinstance(error, loynd.LoyndNotConfiguredError):
-                logger.error(
-                    "Løynd failed while reading a bilag (%s)", type(error).__name__, exc_info=error
-                )
+                logger.error("Løynd failed while reading a bilag (%s)", type(error).__name__)
             unanswered = True
         else:
             if not document.empty:
@@ -766,7 +771,7 @@ async def _read_document(
             label=label,
         )
 
-    local = await asyncio.to_thread(extract_text, content)
+    local = await extract_text_isolated(content)
     return _Document(
         text=local.text,
         title=local.title or _from_filename(filename),
@@ -1304,6 +1309,7 @@ async def _propose(
     forklaring: str | None,
     retning: CashFlowDirection | None = None,
     niva: loynd.Level = loynd.Level.FREE,
+    ki_out: list[KiRequest] | None = None,
 ) -> AsyncIterator[tuple[str, object]]:
     """Read the bilag and build the proposal, reporting progress as it goes.
 
@@ -1339,11 +1345,39 @@ async def _propose(
     # nothing else, including no upload to Løynd's extractor: "off" has to mean
     # the documents do not leave the building, or it means nothing.
     use_loynd = context.company.ki_enabled and loynd.is_configured()
-    # Which model answers, decided before anything is asked: the level the
-    # person picked if the company's plan covers it, the free one otherwise.
-    # The pictures are read by Løynd's own vision model whatever the level
-    # (myntos.api.v1.ki.read_file says why); this is the text questions.
-    ki = await ki_request(db, context.company.id, niva) if use_loynd else None
+    has_custom = (
+        await ki_backend.has_active_custom_backend(db, context.company.id)
+        if context.company.ki_enabled
+        else False
+    )
+    # Which model answers, decided before anything is asked: the company's own
+    # custom backend if configured for this level, else the level the person
+    # picked if the company's plan covers it, or the free one otherwise.
+    # Pictures stay on Løynd's own vision model in Norway whatever the level.
+    ki = (
+        await ki_request(
+            db,
+            context.company.id,
+            niva,
+            question=(
+                KiQuestionMeta(
+                    surface=KiQuestionSurface.BILAG,
+                    text=forklaring,
+                    outcome="forklaring",
+                    route_href="/kontantstrom/",
+                    company_name=context.company.name,
+                )
+                if forklaring and forklaring.strip()
+                else None
+            ),
+        )
+        if (use_loynd or has_custom)
+        else None
+    )
+    if ki is not None and ki.model.custom is None and not loynd.is_configured():
+        ki = None
+    if ki is not None and ki_out is not None:
+        ki_out.append(ki)
     # Converted only when a model is going to look: with KI off there is no
     # reader for a photo at all, and decoding one would be work for nothing.
     if use_loynd:
@@ -1371,7 +1405,7 @@ async def _propose(
     # next to the fields it decided. Only when a model is asked at all: the
     # parser reads a long text exactly as well as a short one.
     long_bilag: str | None = None
-    if use_loynd:
+    if ki is not None:
         shown, cut = classification.measure(extracted.text, title=extracted.title)
         if cut:
             # Written with a space between the thousands, as the rest of the
@@ -1395,7 +1429,7 @@ async def _propose(
         note=forklaring,
         direction=retning,
         filenames=[document.label for document in documents if document.label],
-        use_loynd=use_loynd,
+        use_loynd=ki is not None,
     )
     today = utc_now().date()
 
@@ -1510,9 +1544,38 @@ async def _propose(
         finally:
             # A caller that walks away — a closed browser tab, most often —
             # closes this generator at the yield above, and the model would
-            # otherwise keep generating into nothing.
+            # otherwise keep generating into nothing. If the task already failed
+            # before disconnect, retrieve its exception so it does not escape to
+            # Python's asyncio logger unmonitored.
             if not asking.done():
                 asking.cancel()
+                try:
+                    await asking
+                except asyncio.CancelledError:
+                    pass
+                except Exception as cancel_exc:
+                    if not (isinstance(cancel_exc, loynd.LoyndError) and cancel_exc.logged):
+                        logger.warning(
+                            "Cashflow proposal model task raised while cancelling (%s)",
+                            type(cancel_exc).__name__,
+                            exc_info=cancel_exc,
+                        )
+            elif not asking.cancelled():
+                task_exc = asking.exception()
+                if task_exc is not None and not (
+                    isinstance(task_exc, loynd.LoyndError) and task_exc.logged
+                ):
+                    if isinstance(task_exc, loynd.LoyndError):
+                        logger.error(
+                            "Cashflow proposal model task failed before client disconnect (%s)",
+                            type(task_exc).__name__,
+                        )
+                    else:
+                        logger.error(
+                            "Cashflow proposal model task failed before client disconnect (%s)",
+                            type(task_exc).__name__,
+                            exc_info=task_exc,
+                        )
     else:
         category, model_reading = classification.Classification(), extraction.Extraction()
 
@@ -1612,7 +1675,25 @@ async def _continue(
     # Built before the two questions rather than inside them: both would read
     # the same database session at once otherwise.
     folded = await afresh() if kept.category is None or kept.fields is None else bilag_ctx
-    ki = await ki_request(db, context.company.id, niva)
+    answer_parts = [item.answer.strip() for item in answers if item.answer.strip()]
+    if forklaring and forklaring.strip():
+        answer_parts.append(forklaring.strip())
+    ki = await ki_request(
+        db,
+        context.company.id,
+        niva,
+        question=(
+            KiQuestionMeta(
+                surface=KiQuestionSurface.BILAG,
+                text=" / ".join(answer_parts),
+                outcome="followup",
+                route_href="/kontantstrom/",
+                company_name=context.company.name,
+            )
+            if answer_parts
+            else None
+        ),
+    )
     model = ki.model
 
     async def category() -> classification.Classification:
@@ -1632,11 +1713,7 @@ async def _continue(
             )
         except loynd.LoyndError as error:
             if not error.logged and not isinstance(error, loynd.LoyndNotConfiguredError):
-                logger.error(
-                    "Løynd failed while reclassifying a bilag (%s)",
-                    type(error).__name__,
-                    exc_info=error,
-                )
+                logger.error("Løynd failed while reclassifying a bilag (%s)", type(error).__name__)
             return classification.Classification()
 
     async def fields() -> extraction.Extraction:
@@ -1662,9 +1739,7 @@ async def _continue(
         except loynd.LoyndError as error:
             if not error.logged and not isinstance(error, loynd.LoyndNotConfiguredError):
                 logger.error(
-                    "Løynd failed while re-extracting bilag fields (%s)",
-                    type(error).__name__,
-                    exc_info=error,
+                    "Løynd failed while re-extracting bilag fields (%s)", type(error).__name__
                 )
             return extraction.Extraction()
 
@@ -1922,8 +1997,9 @@ async def suggest_from_document(
     # read. Their word, so it decides the direction and narrows the category
     # menu, and the model is told it. See interpretation.suggest.
     retning: Annotated[CashFlowDirection | None, Form()] = None,
-    # How much model reads it: free, medium or thinking. A paid level without a
-    # plan to cover it is read at free, and the proposal says so.
+    # How much model reads it: free, medium, thinking or ultra (pro/ekspert).
+    # A paid level not covered by the active plan or quota falls back cleanly,
+    # and the proposal says so.
     niva: Annotated[loynd.Level, Form()] = loynd.Level.FREE,
 ) -> SuggestionResponse:
     """Read the uploaded bilag and propose what the entry form should hold.
@@ -1993,6 +2069,7 @@ async def suggest_from_document(
 
 @router.post("/companies/{company_id}/cashflow/forslag/strom", openapi_extra=KEY_PREVIEW)
 async def stream_suggestion_from_document(
+    request: Request,
     context: CurrentCompany,
     db: DbSession,
     files: Annotated[list[UploadFile], File()],
@@ -2027,19 +2104,38 @@ async def stream_suggestion_from_document(
     uploads = await _uploaded(files)
 
     async def frames() -> AsyncIterator[str]:
+        ki_holder: list[KiRequest] = []
+        sem = paid_stream_gate(context.company.id) if niva.is_paid else None
+        acquired = False
         try:
+            if sem is not None:
+                await sem.acquire()
+                acquired = True
             async for name, payload in _propose(
-                context, db, uploads=uploads, forklaring=forklaring, retning=retning, niva=niva
+                context,
+                db,
+                uploads=uploads,
+                forklaring=forklaring,
+                retning=retning,
+                niva=niva,
+                ki_out=ki_holder,
             ):
                 yield _frame(name, payload)
         except Exception:
             # Logged without the document: a traceback from this pipeline can
             # quote the bilag, and the bilag is the user's business.
+            await db.rollback()
             logger.exception("the proposal pipeline failed mid-stream")
             yield _frame(
                 _EVENT_ERROR,
                 {"melding": "Vi fikk ikke lest bilaget. Fyll ut skjemaet selv."},
             )
+        finally:
+            if sem is not None and acquired:
+                sem.release()
+            for active_ki in ki_holder:
+                if not active_ki.finished:
+                    await asyncio.shield(active_ki.finish_best_effort(request))
 
     return StreamingResponse(
         frames(),
@@ -2151,7 +2247,10 @@ async def answer_suggestion(
     # to the model again, and a reading kept from before is no licence to send
     # them. The same answer as a reading that is gone: read again, which then
     # reads with the parser alone.
-    if not isinstance(kept, _Reading) or not (context.company.ki_enabled and loynd.is_configured()):
+    has_model = loynd.is_configured() or await ki_backend.has_active_custom_backend(
+        db, context.company.id
+    )
+    if not isinstance(kept, _Reading) or not (context.company.ki_enabled and has_model):
         raise ReadingNotFoundError(
             "lesingen av bilaget er ikke lenger tilgjengelig; les det på nytt"
         )
@@ -2176,6 +2275,12 @@ async def list_entries(
     context: CurrentCompany,
     db: DbSession,
     financial_year: int | None = None,
+    direction: CashFlowDirection | None = None,
+    fra: Annotated[date | None, Query()] = None,
+    til: Annotated[date | None, Query()] = None,
+    party_id: Annotated[int | None, Query()] = None,
+    sok: Annotated[str | None, Query(max_length=120)] = None,
+    include_reversed: Annotated[bool, Query()] = True,
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
 ) -> list[CashFlowResponse]:
@@ -2198,12 +2303,11 @@ async def list_entries(
     times. The totals in ``/cashflow/summary`` already leave cancelled pairs
     out.
 
-    ``financial_year`` narrows it to one regnskapsår (a calendar year); left
-    out, every year is listed. Paged with ``limit`` (at most 500) and
-    ``offset``. The page is cut *before* vouchers that moved no money (an
-    issued invoice, a VAT settlement) are dropped from it, so a page can hold
-    fewer than ``limit`` items while more follow: a short page is not the end,
-    an empty one is.
+    Optional query filters: ``financial_year`` (calendar year), ``direction``
+    (``inn`` or ``ut``), date bounds ``fra`` / ``til``, ``party_id``, ``sok``
+    (search description, voucher number, or source document), and
+    ``include_reversed=false`` (omit cancelled originals and reversal vouchers).
+    Paged with ``limit`` (at most 500) and ``offset``.
 
     The opening balance (inngående balanse) is never listed. It puts money on
     the bank account, but it is what the bank held when the books started, not
@@ -2218,6 +2322,12 @@ async def list_entries(
         db,
         company=context.company,
         financial_year=financial_year,
+        direction=direction,
+        from_date=fra,
+        to_date=til,
+        party_pk=party_id,
+        search=sok,
+        include_reversed=include_reversed,
         limit=limit,
         offset=offset,
     )
@@ -2233,7 +2343,12 @@ async def list_entries(
     openapi_extra=key_post("føre en betaling", attachments=ATTACH_TO_VOUCHER),
 )
 async def record_entry(
-    payload: CreateCashFlowRequest, context: CurrentCompany, db: DbSession, user: CurrentUser
+    payload: CreateCashFlowRequest,
+    request: Request,
+    background: BackgroundTasks,
+    context: CurrentCompany,
+    db: DbSession,
+    user: CurrentUser,
 ) -> CashFlowResponse:
     """Register one payment in or out (registrer en betaling), posted at once.
 
@@ -2300,6 +2415,15 @@ async def record_entry(
     # describe() only returns None for a voucher with no payment line, which
     # the function above cannot produce.
     assert view is not None  # noqa: S101
+    await webhook_service.schedule_event(
+        db,
+        request,
+        background,
+        company_id=context.company.id,
+        event_type="bilag.bokfort",
+        resource_type="voucher",
+        resource_id=transaction.id,
+    )
     return _cash_flow_response(view)
 
 
@@ -2398,7 +2522,12 @@ async def edit_entry(
     openapi_extra=key_post("føre et sammensatt bilag", attachments=ATTACH_TO_VOUCHER),
 )
 async def record_composite(
-    payload: CreateCompositeRequest, context: CurrentCompany, db: DbSession, user: CurrentUser
+    payload: CreateCompositeRequest,
+    request: Request,
+    background: BackgroundTasks,
+    context: CurrentCompany,
+    db: DbSession,
+    user: CurrentUser,
 ) -> CashFlowResponse:
     """Register one payment that is several things at once (et sammensatt bilag).
 
@@ -2454,6 +2583,15 @@ async def record_composite(
         transaction, created_by_name=user.full_name, created_via=_via(context)
     )
     assert view is not None  # noqa: S101
+    await webhook_service.schedule_event(
+        db,
+        request,
+        background,
+        company_id=context.company.id,
+        event_type="bilag.bokfort",
+        resource_type="voucher",
+        resource_id=transaction.id,
+    )
     return _cash_flow_response(view)
 
 

@@ -44,6 +44,10 @@ def app_in(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[[str], FastAPI]
 
     def build(environment: str) -> FastAPI:
         monkeypatch.setenv("ENVIRONMENT", environment)
+        if environment == "production":
+            monkeypatch.setenv(
+                "DATABASE_URL", "postgresql+asyncpg://prod:secret@db.internal/myntos"
+            )
         get_settings.cache_clear()
         return create_app()
 

@@ -33,6 +33,10 @@ jobs:
         run: uv run mypy src tests
       - name: Tests (pytest)
         run: uv run pytest
+      - name: Dependency audit (prod)
+        run: |
+          uv export --frozen --no-dev --no-emit-project --no-hashes -o /tmp/reqs-prod.txt
+          uvx pip-audit -r /tmp/reqs-prod.txt --progress-spinner off
 
   frontend:
     name: Frontend (check, build)
@@ -70,6 +74,62 @@ jobs:
       # signed-in overview in the front page's HTML (scripts/check-seo.mjs).
       - name: SEO (check:seo)
         run: pnpm check:seo
+      - name: Dependency audit (prod)
+        run: pnpm audit --prod --audit-level=moderate
+
+  ansatt:
+    name: Ansatt portal (test, check, build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ansatt
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+        with:
+          package_json_file: ansatt/package.json
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: ansatt/pnpm-lock.yaml
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Tests (vitest)
+        run: pnpm test
+      - name: Type-check (astro check)
+        run: pnpm check
+      - name: Build
+        run: pnpm build
+      - name: Dependency audit (prod)
+        run: pnpm audit --prod --audit-level=moderate
+
+  timelister:
+    name: Timelister portal (test, check, build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: timelister
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+        with:
+          package_json_file: timelister/package.json
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: timelister/pnpm-lock.yaml
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Tests (vitest)
+        run: pnpm test
+      - name: Type-check (astro check)
+        run: pnpm check
+      - name: Build
+        run: pnpm build
+      - name: Dependency audit (prod)
+        run: pnpm audit --prod --audit-level=moderate
 
   secrets:
     name: Secret scan (gitleaks)

@@ -1079,6 +1079,30 @@ def compute_aarsregnskap(
         for key, val in prior_raw_overrides.items():
             prior_leaf[key] = val
         prior_totals = _compute_totals(prior_leaf)
+        # Apply the same 1-5 kr whole-krone rounding residual absorption to the
+        # comparative prior-year balance sheet when computed from balanced books
+        # (without manual overrides), so RR-0002-U XML never exports an
+        # unbalanced fjoraarets balance sheet.
+        if (
+            has_prior_books
+            and not uses_overrides
+            and prior_totals["sum_eiendeler"] != prior_totals["sum_egenkapital_og_gjeld"]
+        ):
+            prior_exact_assets = sum((exact_prior[k] for k in BALANCE_LEAF_KEYS[:23]), ZERO)
+            prior_exact_eq_liab = (
+                sum((exact_prior[k] for k in BALANCE_LEAF_KEYS[23:] if k != "udekket_tap"), ZERO)
+                - exact_prior["udekket_tap"]
+            )
+            if abs(prior_exact_assets - prior_exact_eq_liab) < Decimal("0.05"):
+                prior_diff = (
+                    prior_totals["sum_eiendeler"] - prior_totals["sum_egenkapital_og_gjeld"]
+                )
+                if abs(prior_diff) <= 5:
+                    if prior_leaf["annen_egenkapital"] != 0 or prior_leaf["udekket_tap"] == 0:
+                        prior_leaf["annen_egenkapital"] += prior_diff
+                    else:
+                        prior_leaf["udekket_tap"] -= prior_diff
+                    prior_totals = _compute_totals(prior_leaf)
         prior_values = dict(prior_totals)
     else:
         for key in curr:

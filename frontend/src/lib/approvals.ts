@@ -158,9 +158,19 @@ export function pageFor(path: string): { href: string; label: string } | null {
  * decimal string it was sent as, and an empty value is left out because it
  * says nothing.
  */
-export function requestFields(body: unknown): [string, string][] {
-  if (typeof body !== 'object' || body === null || Array.isArray(body)) return [];
+export function requestFields(body: unknown, query = ''): [string, string][] {
   const rows: [string, string][] = [];
+  if (query.trim().length > 0) {
+    const params = new URLSearchParams(query.startsWith('?') ? query.slice(1) : query);
+    for (const [name, value] of params.entries()) {
+      rows.push([`?${name}`, value]);
+    }
+  }
+  if (body === null || body === undefined) return rows;
+  if (typeof body !== 'object' || Array.isArray(body)) {
+    rows.push(['innhold', typeof body === 'string' ? body : JSON.stringify(body, null, 2)]);
+    return rows;
+  }
   for (const [name, value] of Object.entries(body as Record<string, unknown>)) {
     if (value === null || value === undefined || value === '') continue;
     const shown =

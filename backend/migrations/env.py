@@ -11,6 +11,8 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 from myntos.aarsregnskap import models as _aarsregnskap_models  # noqa: F401
 from myntos.aksjonaer import models as _aksjonaer_models  # noqa: F401
 from myntos.amelding import models as _amelding_models  # noqa: F401
+from myntos.auth import oauth_models as _oauth_models  # noqa: F401
+from myntos.auth import passkey_models as _passkey_models  # noqa: F401
 from myntos.core.config import get_settings
 from myntos.db.base import Base
 from myntos.domain.altinn import models as _altinn_models  # noqa: F401
@@ -19,22 +21,37 @@ from myntos.domain.anlegg import models as _anlegg_models  # noqa: F401
 from myntos.domain.arsoppgjor import landbruk_models as _landbruk_models  # noqa: F401
 from myntos.domain.arsoppgjor import models as _arsoppgjor_models  # noqa: F401
 from myntos.domain.attestering import models as _attestering_models  # noqa: F401
+from myntos.domain.avtaler import models as _avtaler_models  # noqa: F401
 
 # Imported for the side effect of registering tables on Base.metadata, which
 # is what autogenerate diffs against. New model modules must be added here.
 from myntos.domain.bank import models as _bank_models  # noqa: F401
+from myntos.domain.bank import payment_models as _bank_payment_models  # noqa: F401
 from myntos.domain.bilag import models as _bilag_models  # noqa: F401
 from myntos.domain.budsjett import models as _budsjett_models  # noqa: F401
+from myntos.domain.byraa import models as _byraa_models  # noqa: F401
+from myntos.domain.crm import models as _crm_models  # noqa: F401
 from myntos.domain.data_sharing import models as _data_sharing_models  # noqa: F401
 from myntos.domain.faktura import models as _faktura_models  # noqa: F401
+from myntos.domain.faktura import portal_models as _faktura_portal_models  # noqa: F401
 from myntos.domain.feedback import models as _feedback_models  # noqa: F401
+from myntos.domain.firmakort import models as _firmakort_models  # noqa: F401
+from myntos.domain.forening import models as _forening_models  # noqa: F401
+from myntos.domain.fravaer import models as _fravaer_models  # noqa: F401
 from myntos.domain.frister import models as _frister_models  # noqa: F401
+from myntos.domain.hr import models as _hr_models  # noqa: F401
 from myntos.domain.identity import models as _identity_models  # noqa: F401
+from myntos.domain.ki import chat_actions as _ki_chat_action_models  # noqa: F401
 from myntos.domain.ki import models as _ki_models  # noqa: F401
+from myntos.domain.ki_questions import models as _ki_question_models  # noqa: F401
+from myntos.domain.klima import models as _klima_models  # noqa: F401
+from myntos.domain.konsern import models as _konsern_models  # noqa: F401
 from myntos.domain.laan import models as _laan_models  # noqa: F401
+from myntos.domain.lager import models as _lager_models  # noqa: F401
 from myntos.domain.ledger import models as _ledger_models  # noqa: F401
 from myntos.domain.leverandor import models as _leverandor_models  # noqa: F401
 from myntos.domain.lonn import models as _lonn_models  # noqa: F401
+from myntos.domain.mottak import autopost_models as _autopost_models  # noqa: F401
 from myntos.domain.mottak import models as _mottak_models  # noqa: F401
 from myntos.domain.mva import models as _mva_models  # noqa: F401
 from myntos.domain.peppol import models as _peppol_models  # noqa: F401
@@ -42,8 +59,10 @@ from myntos.domain.periodisering import models as _periodisering_models  # noqa:
 from myntos.domain.produkter import models as _produkter_models  # noqa: F401
 from myntos.domain.reise import models as _reise_models  # noqa: F401
 from myntos.domain.server_errors import models as _server_error_models  # noqa: F401
+from myntos.domain.skatt_ekstra import models as _skatt_ekstra_models  # noqa: F401
 from myntos.domain.tilbud import models as _tilbud_models  # noqa: F401
 from myntos.domain.timer import models as _timer_models  # noqa: F401
+from myntos.domain.vaktplan import models as _vaktplan_models  # noqa: F401
 from myntos.domain.verdipapirer import models as _verdipapirer_models  # noqa: F401
 from myntos.domain.webhooks import models as _webhooks_models  # noqa: F401
 from myntos.saft import models as _saft_models  # noqa: F401

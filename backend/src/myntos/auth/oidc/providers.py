@@ -194,6 +194,29 @@ def bankid_profile(claims: dict[str, Any]) -> OidcProfile:
     if scheme is not None and scheme != IDURA_NORWEGIAN_BANKID:
         raise OidcError(f"the broker authenticated with '{scheme}', not Norwegian BankID")
 
+    expected_acr = get_settings().bankid_acr_values.strip()
+    if expected_acr:
+        for claim_name in ("acr", "authenticationtype"):
+            actual = claims.get(claim_name)
+            if actual is None:
+                continue
+            if not isinstance(actual, str) or not (
+                actual == expected_acr or actual.startswith(f"{expected_acr}:")
+            ):
+                raise OidcError(
+                    f"the broker authenticated with {claim_name}='{actual}', "
+                    f"which does not satisfy '{expected_acr}'"
+                )
+
+    auth_time = claims.get("auth_time")
+    if auth_time is not None:
+        from myntos.core.clock import utc_now
+
+        if not isinstance(auth_time, (int, float)) or isinstance(auth_time, bool):
+            raise OidcError("id_token auth_time is invalid")
+        if utc_now().timestamp() - float(auth_time) > 600:
+            raise OidcError("id_token auth_time is stale for a fresh BankID authentication")
+
     if "socialno" in claims:
         logger.warning(
             "The BankID broker sent a fødselsnummer that was not asked for. It was "
@@ -381,7 +404,7 @@ def configured_providers() -> list[tuple[IdentityProvider, str]]:
         try:
             config = _build(provider, settings)
         except ProviderNotConfiguredError as error:
-            logger.error("%s sign-in is configured but unusable: %s", provider.value, error)
+            logger.exception("%s sign-in is configured but unusable: %s", provider.value, error)
             continue
         if config is not None:
             found.append((provider, config.label))

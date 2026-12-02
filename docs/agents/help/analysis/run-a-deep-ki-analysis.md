@@ -1,6 +1,6 @@
 ---
 title: Run a deep KI analysis of a period
-description: How a person starts a «Dyp KI-analyse» under «Gå dypere» on the «Analyse» page in Myntos, chooses the KI level («Gratis», «Medium» or «Smart»), watches progress or cancels it, and opens or re-runs finished reports under «Tidligere analyser». Use when someone asks how to get a deeper AI summary of their income and costs, how it counts against the weekly KI quota, why an old report says «Laget før … nye bilag», or why the button is missing.
+description: How a person starts a «Dyp KI-analyse» under «Gå dypere» on the «Analyse» page in Myntos, chooses the KI level («Lite», «Medium» or «Smart»), watches progress or cancels it, and opens or re-runs finished reports under «Tidligere analyser». Use when someone asks how to get a deeper AI summary of their income and costs, how it counts against the weekly KI quota, why an old report says «Laget før … nye bilag», or why the button is missing.
 pages: /analyse/
 skill: myntos-analyse
 ---
@@ -34,7 +34,7 @@ changed in the books.
   analysis, but can open and read finished reports under «Tidligere analyser».
 - For «Medium» or «Smart»: an active KI plan with weekly quota left
   ([Buy a KI plan](https://myntos.no/llms/help/ai/buy-a-ki-plan.md)).
-  «Gratis» works for every company with KI on, with no plan needed.
+  «Lite» works for every company with KI on, with no plan needed.
 
 ## Steps
 
@@ -42,7 +42,7 @@ changed in the books.
    period at the top («I år», «Siste 12 måneder», «I fjor» or an older year
    under «Eldre år»).
 2. Scroll to the **«Gå dypere»** card.
-3. Under «KI-nivå», choose «Gratis», «Medium» or «Smart» (when the company
+3. Under «KI-nivå», choose «Lite», «Medium» or «Smart» (when the company
    has a KI plan, the line underneath shows the remaining weekly percentage).
    The choice is shared with the other KI boxes in the same browser.
 4. Press **«Dyp KI-analyse»**.
@@ -50,7 +50,7 @@ changed in the books.
      level (or a higher level) was made, the stored report opens right away
      without asking the model again and without using any quota.
    - Otherwise a progress bar appears, stepping through «Leser bilagene» (only
-     for unread vouchers, always at «Gratis» so it counts against no quota),
+     for unread vouchers, always at «Lite» so it counts against no quota),
      «Regner ut tallene», «Spør KI-en (… )» and «Sjekker svaret».
    - The line underneath says **«Du kan lukke siden. Analysen blir liggende
      her.»** They can leave the page and come back later; the report stays
@@ -77,15 +77,15 @@ changed in the books.
 | --- | --- | --- |
 | «KI er slått av for dette selskapet.» inside «Gå dypere», and no button | KI is switched off for this company | An administrator or owner can switch it on under «Innstillinger» → «KI i Myntos» (`https://myntos.no/organisasjon/#ki`). No earlier reports are shown while KI is off |
 | No «Gå dypere» card, only «Tidligere analyser» | Their role is «Leser», which can read reports but not start new runs | Read the existing reports, or ask a colleague with write access to start one |
-| «Medium» and «Smart» are greyed out | The company has no active KI plan or this week's quota is spent | Run with «Gratis», or have the owner activate or upgrade a plan via «Se KI-planene» (`https://myntos.no/ki/about/#planer`) |
-| A notice with «Se KI-planene» saying the analysis answered at «Gratis» | The plan expired, this week's quota ran out, or the larger model was busy just then | The report is still made at «Gratis» and counts against no quota. Wait for Monday's weekly reset, switch plan, or try again later |
+| «Medium» and «Smart» are greyed out | The company has no active KI plan or this week's quota is spent | Run with «Lite», or have the owner activate or upgrade a plan via «Se KI-planene» (`https://myntos.no/planer/`) |
+| A notice with «Se KI-planene» saying the analysis answered at «Lite» | The plan expired, this week's quota ran out, or the larger model was busy just then | The report is still made at «Lite» and counts against no quota. Wait for Monday's weekly reset, switch plan, or try again later |
 | «Løynd svarte ikke akkurat nå. Prøv igjen om litt.» | Løynd did not answer | Wait a moment and press «Dyp KI-analyse» again; any vouchers already read are reused |
 | «KI ble slått av underveis, så analysen ble stoppet.» | Someone switched KI off for the company while the run was going | Switch KI back on if wanted, then start again |
 
 ## Good to know
 
 - Only the analysis step itself counts against a KI plan at «Medium» or
-  «Smart». Reading unread vouchers first always runs at «Gratis» on Løynd's
+  «Smart». Reading unread vouchers first always runs at «Lite» on Løynd's
   own machines in Norway and counts against no quota.
 - Pressing «Dyp KI-analyse» again for the same unchanged period and level (or a
   lower level) returns the stored report without using any quota. Choosing a

@@ -1,4 +1,5 @@
 ---
+import Loader from '../components/Loader.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 ---
 
@@ -29,13 +30,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   </header>
 
   <p class="lead">
-    Kontroller at hovedboken stemmer mot bankutdrag, åpne kunde- og leverandørposter, mva-meldinger,
-    a-melding, feriepenger og skattekontoer per valgt dato. Last ned samlet avstemmingspakke for
-    revisor, eller bokfør forskuddsskatt og skatteoppgjør med full debet/kredit-forhåndsvisning.
+    Avstem hovedboken mot bank, reskontro, mva, a-melding og skatt, og last ned avstemmingspakke for
+    revisor.
   </p>
 
   <p class="status" id="page-status" role="status" hidden></p>
-  <div class="empty" id="loading">Kjører avstemming …</div>
+  <div class="loading-box" id="loading">
+    <Loader variant="screen" label="Kjører avstemming …" />
+  </div>
 
   <div id="avstemming-view" hidden>
     {/* ------------------------------------------------------------------ */}
@@ -441,6 +443,20 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     margin-top: 0.85rem;
     margin-bottom: 0;
   }
+  .summary-grid > .card,
+  #checks-grid > :global(.card),
+  .tax-forms-grid > .card {
+    margin-top: 0;
+  }
+  .preview-table :global(tfoot th) {
+    font-size: inherit;
+    text-transform: none;
+    letter-spacing: normal;
+    color: var(--fg-strong);
+    font-weight: 700;
+    border-top: 1px solid var(--border-strong);
+    border-bottom: none;
+  }
   .summary-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
@@ -491,7 +507,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
   .checks-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(22rem, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
     gap: 1rem;
   }
 
@@ -553,7 +569,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
   #checks-grid :global(.balance-triplet) {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(6.5rem, 1fr));
     gap: 0.5rem;
     padding: 0.65rem 0.75rem;
     background: var(--surface-2);
@@ -640,7 +656,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
   .tax-forms-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(24rem, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
     gap: 1.25rem;
     align-items: start;
   }

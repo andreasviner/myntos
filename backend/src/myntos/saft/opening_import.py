@@ -191,7 +191,10 @@ def _signed(value: Decimal) -> tuple[Decimal, Decimal]:
 
 def target_account(account_id: str) -> str | None:
     """The Myntos account a file's account id lands on: its first four digits."""
-    found = _FOUR_DIGITS.match(account_id)
+    cleaned = account_id.strip()
+    if len(cleaned) >= 5 and cleaned.startswith("0") and cleaned[1:2] in "12345678":
+        cleaned = cleaned[1:]
+    found = _FOUR_DIGITS.match(cleaned)
     return found.group(1) if found is not None else None
 
 

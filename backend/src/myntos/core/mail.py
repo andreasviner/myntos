@@ -172,7 +172,10 @@ def build_message(mail: Mail, settings: Settings) -> EmailMessage:
     message = EmailMessage()
     local, _, domain = sender.partition("@")
     message["From"] = Address(_header_safe(settings.mail_from_name), local, domain)
-    message["To"] = mail.to
+    recipient = mail.to.strip()
+    if not recipient or any(ch in recipient for ch in ("\r", "\n", "\x00")) or "@" not in recipient:
+        raise ValueError("invalid recipient email address")
+    message["To"] = recipient
     message["Subject"] = _header_safe(mail.subject)
     # Both required of a message by RFC 5322, and both absent from everything
     # Myntos sent until 2026-10-23. A message without them is one of the oldest
@@ -245,9 +248,8 @@ class NullMailer:
     configured = False
 
     async def send(self, mail: Mail) -> Delivery:
-        logger.debug(
-            "mail not sent (no transport configured): to=%s subject=%s", mail.to, mail.subject
-        )
+        del mail
+        logger.debug("mail not sent (no transport configured)")
         return Delivery(sent=False)
 
 
@@ -266,14 +268,22 @@ class SmtpMailer:
         self._settings = settings
 
     async def send(self, mail: Mail) -> Delivery:
-        message = build_message(mail, self._settings)
         try:
+            message = build_message(mail, self._settings)
             await asyncio.to_thread(self._deliver, message)
-        except (OSError, smtplib.SMTPException) as error:
-            # Logged here and reported to the caller, never raised: the
-            # invitation this message is about has already been made.
-            logger.warning("could not send mail to %s: %s", mail.to, error)
-            return Delivery(sent=False, error=str(error))
+        except (ValueError, OSError, smtplib.SMTPException) as error:
+            # Logged at ERROR (without recipient address) so SMTP relay outages
+            # and broken credentials reach /drift/; recorder._notify wraps its
+            # own calls in suppress_recording() to avoid recursion.
+            # Never pass exc_info for SMTPRecipientsRefused because its repr
+            # embeds the recipient email address verbatim.
+            if isinstance(error, smtplib.SMTPRecipientsRefused):
+                logger.error("could not send mail via SMTP: %s", type(error).__name__)
+            else:
+                logger.error(
+                    "could not send mail via SMTP: %s", type(error).__name__, exc_info=error
+                )
+            return Delivery(sent=False, error=type(error).__name__)
         # By Message-ID rather than by address, for the reason CloudflareMailer
         # gives: the journal is kept longer than a person's account is.
         logger.info("mail handed to the SMTP relay: %s", message["Message-ID"])
@@ -340,7 +350,13 @@ class CloudflareMailer:
 
     async def send(self, mail: Mail) -> Delivery:
         settings = self._settings
-        message = build_message(mail, settings)
+        try:
+            message = build_message(mail, settings)
+        except ValueError as error:
+            logger.error(
+                "could not build mail for Cloudflare: %s", type(error).__name__, exc_info=error
+            )
+            return Delivery(sent=False, error=str(error))
         assert settings.cloudflare_account_id is not None  # noqa: S101 - see mail_configured
         assert settings.cloudflare_email_token is not None  # noqa: S101 - see mail_configured
         assert settings.mail_from is not None  # noqa: S101 - see mail_configured
@@ -348,6 +364,7 @@ class CloudflareMailer:
             "https://api.cloudflare.com/client/v4/accounts/"
             f"{settings.cloudflare_account_id}/email/sending/send_raw"
         )
+        recipient = mail.to.strip()
         try:
             async with _client() as client:
                 response = await client.post(
@@ -359,19 +376,28 @@ class CloudflareMailer:
                     },
                     json={
                         "from": settings.mail_from,
-                        "recipients": [mail.to],
+                        "recipients": [recipient],
                         "mime_message": message.as_string(),
                     },
                 )
         except httpx.HTTPError as error:
-            # Same contract as SmtpMailer: logged, returned, never raised. The
-            # invitation this message is about has already been made.
-            logger.warning("could not send mail to %s: %s", mail.to, error)
+            # Same contract as SmtpMailer: logged at ERROR without recipient PII
+            # so outages reach /drift/, returned rather than raised.
+            logger.error(
+                "could not reach Cloudflare Email Sending: %s",
+                type(error).__name__,
+                exc_info=error,
+            )
             return Delivery(sent=False, error=str(error))
 
-        problem = _cloudflare_problem(response, recipient=mail.to)
+        problem, recipient_issue = _cloudflare_problem(response, recipient=recipient)
         if problem is not None:
-            logger.warning("could not send mail to %s: %s", mail.to, problem)
+            if recipient_issue:
+                # Permanent bounce or suppression for a specific recipient address:
+                # not a Cloudflare outage, so keep at WARNING without logging PII.
+                logger.warning("Cloudflare rejected mail recipient: %s", problem)
+            else:
+                logger.error("Cloudflare Email Sending failed: %s", problem)
             return Delivery(sent=False, error=problem)
         # Cloudflare's id for the message, which is what its analytics are
         # searched by when somebody says nothing arrived, and no address: the
@@ -382,13 +408,14 @@ class CloudflareMailer:
         result = response.json().get("result")
         if not isinstance(result, dict):
             result = {}
-        outcome = "delivered" if mail.to in (result.get("delivered") or []) else "queued"
+        delivered_lower = {str(addr).strip().casefold() for addr in (result.get("delivered") or [])}
+        outcome = "delivered" if recipient.casefold() in delivered_lower else "queued"
         logger.info("mail %s by Cloudflare: %s", outcome, result.get("message_id"))
         return Delivery(sent=True)
 
 
-def _cloudflare_problem(response: httpx.Response, *, recipient: str) -> str | None:
-    """Why that message did not go, or ``None`` if it did.
+def _cloudflare_problem(response: httpx.Response, *, recipient: str) -> tuple[str | None, bool]:
+    """Why that message did not go, and whether it is recipient-specific (bounce/suppression).
 
     Three ways to fail, and only the first looks like one. An HTTP error is
     reported by status; a refusal is reported as ``200`` with ``success: false``
@@ -400,37 +427,59 @@ def _cloudflare_problem(response: httpx.Response, *, recipient: str) -> str | No
     emailed on the strength of a response nobody could read.
     """
     if response.status_code >= 400:
-        # Cloudflare's error bodies are small and say which field is wrong;
-        # truncated because this reaches a log line, not a screen.
-        return f"HTTP {response.status_code}: {response.text[:500]}"
+        # Log HTTP status and provider error codes only — never raw response
+        # text, which can echo recipient email addresses into ERROR logs.
+        error_codes = ""
+        try:
+            err_body: Any = response.json()
+            if isinstance(err_body, dict) and isinstance(err_body.get("errors"), list):
+                codes = [
+                    str(item.get("code"))
+                    for item in err_body["errors"][:5]
+                    if isinstance(item, dict) and item.get("code") is not None
+                ]
+                if codes:
+                    error_codes = f" (codes={','.join(codes)})"
+        except ValueError:
+            pass
+        return f"HTTP {response.status_code}{error_codes}", False
     try:
         body: Any = response.json()
     except ValueError:
-        return f"unreadable response: {response.text[:200]!r}"
+        return "unreadable JSON response", False
     if not isinstance(body, dict):
-        return f"unexpected response: {body!r:.200}"
+        return f"unexpected response type: {type(body).__name__}", False
     if not body.get("success", False):
         errors = body.get("errors") or []
-        detail = "; ".join(
-            str(item.get("message", item)) if isinstance(item, dict) else str(item)
-            for item in errors
-        )
-        return detail or "refused without saying why"
+        codes = [
+            str(item.get("code"))
+            for item in errors[:5]
+            if isinstance(item, dict) and item.get("code") is not None
+        ]
+        detail = f"codes={','.join(codes)}" if codes else "refused without saying why"
+        return detail, False
     result = body.get("result")
-    bounced = result.get("permanent_bounces") or [] if isinstance(result, dict) else []
-    if recipient in bounced:
+    recipient_key = recipient.strip().casefold()
+    bounced = {
+        str(addr).strip().casefold()
+        for addr in (result.get("permanent_bounces") or [] if isinstance(result, dict) else [])
+    }
+    if recipient_key in bounced:
         # The address itself is wrong, and no retry changes that.
-        return "rejected by the receiving server (permanent bounce)"
+        return "rejected by the receiving server (permanent bounce)", True
     # The same shape of lie, one step earlier: an address on the account's
     # suppression list (it bounced or complained before) is dropped without
     # being tried, and reported inside a successful response. Cloudflare only
     # answers this way when dropping is switched on for the sending subdomain;
     # otherwise the request fails outright and the branch above catches it.
     # Checked against the send_raw reference, 2026-10-09.
-    suppressed = result.get("suppressed_recipients") or [] if isinstance(result, dict) else []
-    if recipient in suppressed:
-        return "dropped: the address is on the sending account's suppression list"
-    return None
+    suppressed = {
+        str(addr).strip().casefold()
+        for addr in (result.get("suppressed_recipients") or [] if isinstance(result, dict) else [])
+    }
+    if recipient_key in suppressed:
+        return "dropped: the address is on the sending account's suppression list", True
+    return None, False
 
 
 def build_mailer(settings: Settings | None = None) -> Mailer:

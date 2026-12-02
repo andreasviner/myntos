@@ -109,6 +109,24 @@ async def list_produkter(
     return [_product_response(item) for item in items]
 
 
+@router.get("/companies/{company_id}/produkter/{product_id}", openapi_extra=KEY_READ)
+async def get_produkt(
+    product_id: int,
+    context: CurrentCompany,
+    db: DbSession,
+) -> ProductResponse:
+    """Fetch one registered product or service from the company's product catalogue by id.
+
+    Returns net unit price, cost price, unit and UN/ECE ``unit_code``, SAF-T
+    ``tax_code``, ``sales_account_number``, and active flag. Refusals: 404
+    ``product_not_found`` when missing or belonging to another company. Needs
+    ``ledger:read``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_READ)
+    item = await produkt_service.get_product(db, company=context.company, product_id=product_id)
+    return _product_response(item)
+
+
 @router.post(
     "/companies/{company_id}/produkter",
     status_code=status.HTTP_201_CREATED,

@@ -39,6 +39,7 @@ What an unregistered business gets, and why:
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import date
 
 from myntos.domain.ledger.chart import NO_VAT_CODE, STANDARD_TAX_CODES
@@ -79,14 +80,68 @@ def registered_on(company: Company, day: date) -> bool:
     return until is None or day <= until
 
 
-def was_registered_during(company: Company, start: date, end: date) -> bool:
-    """Whether ``company`` was VAT-registered on at least one day in ``[start, end]``."""
+def parse_register_date(value: object) -> date | None:
+    """Parse an ISO date string stored in a Brønnøysund register snapshot, or return ``None``."""
+    if not isinstance(value, str):
+        return None
+    raw = value.strip()
+    if len(raw) < 10:
+        return None
+    try:
+        return date.fromisoformat(raw[:10])
+    except ValueError:
+        return None
+
+
+def effective_registered_from(
+    company: Company, register_unit: Mapping[str, object] | None = None
+) -> date | None:
+    """Best known start date for ``company``'s VAT registration.
+
+    An explicit ``company.vat_registered_from`` always wins so a user-chosen
+    effective date (for example a retroactive registration termin from
+    Skatteetaten's vedtak) is never overridden by Brønnøysund's register date.
+    When it is unset, fall back to the stored Enhetsregisteret snapshot:
+    ``registered_in_vat_register_on`` first, and then ``established_on`` /
+    ``registered_on`` because a company cannot have owed MVA before it existed.
+    """
+    if company.vat_registered_from is not None:
+        return company.vat_registered_from
+    if register_unit is None or (
+        not company.vat_registered and company.vat_registered_until is None
+    ):
+        return None
+    inferred = (
+        parse_register_date(register_unit.get("registered_in_vat_register_on"))
+        or parse_register_date(register_unit.get("established_on"))
+        or parse_register_date(register_unit.get("registered_on"))
+    )
+    if inferred is None:
+        return None
+    if company.vat_registered_until is not None and inferred > company.vat_registered_until:
+        return None
+    return inferred
+
+
+def was_registered_during(
+    company: Company,
+    start: date,
+    end: date,
+    *,
+    register_unit: Mapping[str, object] | None = None,
+) -> bool:
+    """Whether ``company`` was VAT-registered on at least one day in ``[start, end]``.
+
+    When ``register_unit`` (a stored Enhetsregisteret snapshot) is passed and
+    ``company.vat_registered_from`` is unset, its registration/founding date
+    bounds the start so pre-registration terms are not treated as active.
+    """
     if start > end:
         return False
     until = company.vat_registered_until
     if not company.vat_registered and until is None:
         return False
-    since = company.vat_registered_from
+    since = effective_registered_from(company, register_unit)
     if since is not None and since > end:
         return False
     return until is None or until >= start

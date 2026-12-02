@@ -1,4 +1,6 @@
 ---
+import Loader from '../components/Loader.astro';
+import Mascot from '../components/Mascot.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 ---
 
@@ -29,10 +31,20 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   description="Skriv inn e-postadressen til den nye Myntos-kontoen din."
 >
   <div class="auth-page">
-    <h1>Fullfør registreringen</h1>
-    <p class="lead" id="hilsen">Henter …</p>
+    <div class="auth-head">
+      <div>
+        <h1>Fullfør registreringen</h1>
+        <p class="lead" id="hilsen"></p>
+      </div>
+      <span class="auth-head-mascot" id="head-mascot">
+        <Mascot pose="velkommen" width={104} />
+      </span>
+    </div>
 
     <div class="card">
+      <div class="loading-box" id="laster">
+        <Loader variant="inline" label="Henter registreringen …" />
+      </div>
       <p class="status" id="status" hidden></p>
 
       <form id="signup-form" novalidate hidden>
@@ -66,7 +78,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       {/* En nøkkel som er brukt, utløpt eller ødelagt kan ikke rettes her, så
           siden peker tilbake til starten i stedet for å vise et skjema som bare
           kan feile. */}
-      <div id="dead" hidden>
+      <div id="dead" class="empty-box" hidden>
+        <Mascot pose="feil" width={96} />
         <p>Denne registreringen er utløpt eller allerede fullført. Start på nytt med BankID.</p>
         <a class="btn btn-primary btn-block" href="/registrer/">Til registreringen</a>
       </div>
@@ -84,6 +97,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   .auth-page {
     max-width: 26rem;
     margin: 0 auto;
+  }
+  .auth-head-mascot {
+    flex-shrink: 0;
+    line-height: 0;
+  }
+  #signup-form .card-hint {
+    margin: 0 0 1rem;
   }
   .hjelp {
     margin: 0.9rem 0 0;
@@ -118,6 +138,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   function dead(): void {
     forgetFragment();
+    show(el('#head-mascot'), false);
+    show(el('#laster'), false);
     show(form, false);
     show(el('#finnes'), false);
     show(el('#samtykke'), false);
@@ -131,6 +153,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   } else {
     void lookupProviderSignup(token)
       .then((held) => {
+        show(el('#laster'), false);
         // textContent: navnet kommer fra BankID via API-et.
         greeting.textContent = `${held.provider_label} bekreftet at du er ${held.full_name}. Hvilken e-postadresse skal kontoen ha?`;
         next = safeNext(held.redirect_to);
@@ -139,6 +162,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         el<HTMLInputElement>('input[name="email"]').focus();
       })
       .catch((error: unknown) => {
+        show(el('#laster'), false);
         if (error instanceof ApiError && error.code === 'invalid_provider_signup') {
           dead();
           return;
@@ -170,9 +194,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       email,
       organization_name: organizationName === '' ? null : organizationName,
     })
-      .then(() => {
+      .then(async () => {
         forgetFragment();
         rememberAuth('inn');
+        // Laster aldri Google-taggen på denne siden mens #token= står i URL-en;
+        // ved vanlig registrering (til /) legges en engangsmarkør i sessionStorage
+        // bare dersom besøkende allerede har godtatt annonsemåling. Lastes
+        // dynamisk så en blokkert modul aldri kan stoppe registreringen.
+        if (next === '/') {
+          await import('../lib/siteprefs')
+            .then(({ queuePendingSignup }) => queuePendingSignup('bankid'))
+            .catch(() => undefined);
+        }
         window.location.href = next;
       })
       .catch((error: unknown) => {

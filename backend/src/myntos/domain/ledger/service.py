@@ -67,6 +67,8 @@ from myntos.domain.ledger.chart import (
     DEPRECIATION_JOURNAL_ID,
     FX_GAIN_ACCOUNT,
     FX_LOSS_ACCOUNT,
+    FX_REVALUATION_VOUCHER_TYPE,
+    IMPORT_INPUT_VAT_ACCOUNT,
     IMPORT_JOURNAL_ID,
     INPUT_VAT_ACCOUNT,
     INVOICE_PAYMENT_VOUCHER_TYPE,
@@ -148,10 +150,12 @@ from myntos.integrations.brreg import RegisteredUnit
 # money too, and the overview counts it (:func:`summarise`), but no register
 # entry is paid through it.
 PAYMENT_ACCOUNTS = kontoplan.PAYMENT_ACCOUNTS
-VAT_ACCOUNTS = frozenset({OUTPUT_VAT_ACCOUNT, INPUT_VAT_ACCOUNT})
-#: What is owed to or by Skatteetaten now: the open terms on 2700 and 2710, and
-#: the filed ones waiting on 2740 to be paid.
-OWED_VAT_ACCOUNTS = frozenset({OUTPUT_VAT_ACCOUNT, INPUT_VAT_ACCOUNT, VAT_SETTLEMENT_ACCOUNT})
+VAT_ACCOUNTS = frozenset({OUTPUT_VAT_ACCOUNT, INPUT_VAT_ACCOUNT, IMPORT_INPUT_VAT_ACCOUNT})
+#: What is owed to or by Skatteetaten now: the open terms on 2700, 2710 and
+#: 2711, and the filed ones waiting on 2740 to be paid.
+OWED_VAT_ACCOUNTS = frozenset(
+    {OUTPUT_VAT_ACCOUNT, INPUT_VAT_ACCOUNT, IMPORT_INPUT_VAT_ACCOUNT, VAT_SETTLEMENT_ACCOUNT}
+)
 
 ZERO = Decimal("0.00")
 
@@ -660,6 +664,22 @@ async def refresh_company_from_register(
         setattr(company, field, fresh)
         changed.append(field)
 
+    # Populate ``vat_registered_from`` from Brønnøysund's MVA registration date
+    # only when unset so a company registered mid-year does not treat earlier
+    # months as VAT-registered, while preserving any date the user set by hand
+    # (for instance an earlier retroactive effective date from Skatteetaten).
+    if (
+        company.vat_registered
+        and company.vat_registered_from is None
+        and unit.registered_in_vat_register_on is not None
+    ):
+        parsed_vat_from = vatstatus.parse_register_date(unit.registered_in_vat_register_on)
+        if parsed_vat_from is not None and (
+            company.vat_registered_until is None or parsed_vat_from <= company.vat_registered_until
+        ):
+            company.vat_registered_from = parsed_vat_from
+            changed.append("vat_registered_from")
+
     company.register_synced_at = utc_now()
     await db.flush()
     # A næringskode that makes these books a farm, and nobody has said
@@ -1110,21 +1130,31 @@ async def _resolve_tax_code(db: AsyncSession, company: Company, code: str) -> Ta
 async def _next_voucher_number(db: AsyncSession, journal_id: int, year: int) -> str:
     """``2026-0001`` and upwards, per journal and year.
 
-    Bilagsnummer must be sequential, so this counts from the highest one in
-    use. The zero padding is what makes the plain string ordering agree with
-    the numeric one — both here and in every listing an accountant sorts.
+    Bilagsnummer must be sequential, so this counts from the highest numeric
+    suffix in use for ``year``. Scanning matching ``YYYY-`` prefixes in Python
+    avoids SQL string-MAX lexicographical lockouts at 10 000 (``"2026-9999" >
+    "2026-10000"``) and prevents non-standard imported IDs from resetting the
+    sequence back to ``0001``.
     """
-    highest = await db.scalar(
-        select(func.max(Transaction.transaction_id)).where(
-            Transaction.journal_id == journal_id, Transaction.financial_year == year
+    # Serialize concurrent postings into the same journal by locking the parent
+    # Journal row before computing the next sequential voucher number (C2).
+    await db.execute(select(Journal.id).where(Journal.id == journal_id).with_for_update())
+    prefix = f"{year}-"
+    existing_ids = await db.scalars(
+        select(Transaction.transaction_id).where(
+            Transaction.journal_id == journal_id,
+            Transaction.financial_year == year,
+            Transaction.transaction_id.like(f"{prefix}%"),
         )
     )
-    number = 1
-    if highest is not None:
-        _, _, suffix = str(highest).partition("-")
+    highest_num = 0
+    for tx_id in existing_ids:
+        suffix = str(tx_id)[len(prefix) :]
         if suffix.isdigit():
-            number = int(suffix) + 1
-    return f"{year}-{number:04d}"
+            val = int(suffix)
+            if val > highest_num:
+                highest_num = val
+    return f"{year}-{highest_num + 1:04d}"
 
 
 def _basis_account(
@@ -1284,7 +1314,7 @@ async def _trade(
         # amount is the cost, and the VAT is computed on top of it as an amount
         # the buyer owes and, when deductible, reclaims in the same breath.
         net = gross
-        vat = (gross * rate).quantize(Decimal("0.01"))
+        vat = posting.compute_tax(gross, rate)
     else:
         net, vat = posting.split_gross(gross, rate)
         if net == ZERO:
@@ -1502,6 +1532,14 @@ async def record_cash_flow(
         credit=ZERO if is_incoming else gross,
     )
 
+    if corrects_pk is not None:
+        owned_original = await db.scalar(
+            select(Transaction.id)
+            .join(Journal, Journal.id == Transaction.journal_id)
+            .where(Transaction.id == corrects_pk, Journal.company_id == company.id)
+        )
+        if owned_original is None:
+            raise VoucherNotFoundError("finner ikke bilaget som rettes")
     transaction = Transaction(
         journal_id=journal.id,
         transaction_id=await _next_voucher_number(db, journal.id, financial_year.year),
@@ -1786,6 +1824,11 @@ async def record_supplier_invoice_payment(
     description: str,
     payment_method: PaymentMethod = PaymentMethod.BANK,
     is_credit_note: bool = False,
+    settled_payable_nok: Decimal | None = None,
+    fx_gain_loss_nok: Decimal = ZERO,
+    currency_code: str = "NOK",
+    currency_amount: Decimal | None = None,
+    exchange_rate: Decimal | None = None,
     created_by_user_id: int | None = None,
 ) -> Transaction:
     """Post a payment of an unpaid supplier invoice (D 2400 / K 1920), or refund of a credit note.
@@ -1795,16 +1838,36 @@ async def record_supplier_invoice_payment(
     ``settles_supplier_invoice_pk`` so open payables are always derived cleanly
     from the ledger. Posted in the cash journal so it counts in cash-out totals
     and reconciles against bank statement lines.
+
+    When settling a foreign-currency supplier invoice, ``amount`` is the actual
+    NOK paid out of (or refunded into) 1920/1900, ``settled_payable_nok`` is the
+    carrying NOK relieved on 2400, and ``fx_gain_loss_nok`` posts realized
+    valutagevinst (Cr 8060) or valutatap (Dr 8160), VAT-free.
     """
-    gross = _check_gross(amount)
+    paid_nok = _check_gross(amount)
+    settled_nok = paid_nok if settled_payable_nok is None else _check_gross(settled_payable_nok)
+    fx_diff = posting.quantize_money(fx_gain_loss_nok)
+
     financial_year = await ensure_financial_year(db, company, occurred_on.year, on=occurred_on)
     journal = await _cash_journal(db, company)
+
+    if fx_diff > ZERO:
+        await kontoplan.ensure_seeded_account(db, company=company, number=FX_GAIN_ACCOUNT)
+    elif fx_diff < ZERO:
+        await kontoplan.ensure_seeded_account(db, company=company, number=FX_LOSS_ACCOUNT)
+
     accounts = await _accounts_by_number(db, company)
-    for number in (payment_method.account_number, PAYABLES_ACCOUNT):
+    required = [payment_method.account_number, PAYABLES_ACCOUNT]
+    if fx_diff > ZERO:
+        required.append(FX_GAIN_ACCOUNT)
+    elif fx_diff < ZERO:
+        required.append(FX_LOSS_ACCOUNT)
+    for number in required:
         if number not in accounts:
             raise ChartIncompleteError(f"kontoplanen mangler konto {number}")
     party = await parties.get_party(db, company=company, party_pk=party_pk)
     text = description.strip()
+    is_foreign = currency_code != "NOK" and currency_amount is not None
     transaction = Transaction(
         journal_id=journal.id,
         transaction_id=await _next_voucher_number(db, journal.id, financial_year.year),
@@ -1822,7 +1885,7 @@ async def record_supplier_invoice_payment(
             TransactionLine(
                 account=accounts[payment_method.account_number],
                 description=text,
-                debit=gross,
+                debit=paid_nok,
                 credit=ZERO,
             ),
             TransactionLine(
@@ -1830,8 +1893,11 @@ async def record_supplier_invoice_payment(
                 party=party,
                 description=text,
                 debit=ZERO,
-                credit=gross,
+                credit=settled_nok,
                 settles_supplier_invoice_pk=supplier_invoice_pk,
+                currency_code=currency_code if is_foreign else "NOK",
+                currency_amount=currency_amount if is_foreign else None,
+                exchange_rate=exchange_rate if is_foreign else None,
             ),
         ]
     else:
@@ -1841,17 +1907,38 @@ async def record_supplier_invoice_payment(
                 account=accounts[PAYABLES_ACCOUNT],
                 party=party,
                 description=text,
-                debit=gross,
+                debit=settled_nok,
                 credit=ZERO,
                 settles_supplier_invoice_pk=supplier_invoice_pk,
+                currency_code=currency_code if is_foreign else "NOK",
+                currency_amount=currency_amount if is_foreign else None,
+                exchange_rate=exchange_rate if is_foreign else None,
             ),
             TransactionLine(
                 account=accounts[payment_method.account_number],
                 description=text,
                 debit=ZERO,
-                credit=gross,
+                credit=paid_nok,
             ),
         ]
+    if fx_diff > ZERO:
+        lines.append(
+            TransactionLine(
+                account=accounts[FX_GAIN_ACCOUNT],
+                description=f"Valutagevinst (agio), {text}"[:255],
+                debit=ZERO,
+                credit=fx_diff,
+            )
+        )
+    elif fx_diff < ZERO:
+        lines.append(
+            TransactionLine(
+                account=accounts[FX_LOSS_ACCOUNT],
+                description=f"Valutatap (disagio), {text}"[:255],
+                debit=-fx_diff,
+                credit=ZERO,
+            )
+        )
     transaction.lines = _numbered(lines)
     posting.post(transaction)
     db.add(transaction)
@@ -1990,6 +2077,14 @@ async def record_composite(
         debit=net if net > ZERO else ZERO,
         credit=-net if net < ZERO else ZERO,
     )
+    if corrects_pk is not None:
+        owned_original = await db.scalar(
+            select(Transaction.id)
+            .join(Journal, Journal.id == Transaction.journal_id)
+            .where(Transaction.id == corrects_pk, Journal.company_id == company.id)
+        )
+        if owned_original is None:
+            raise VoucherNotFoundError("finner ikke bilaget som rettes")
     transaction = Transaction(
         journal_id=journal.id,
         transaction_id=await _next_voucher_number(db, journal.id, financial_year.year),
@@ -2045,6 +2140,7 @@ async def reverse_cash_flow(
     voucher_pk: int,
     created_by_user_id: int | None = None,
     replacing: bool = False,
+    allow_mvaj: bool = False,
 ) -> Transaction:
     """Reverse a posted entry.
 
@@ -2089,9 +2185,10 @@ async def reverse_cash_flow(
     if replacing and original.voucher_type in {
         Z_REPORT_VOUCHER_TYPE,
         PAYMENT_SETTLEMENT_VOUCHER_TYPE,
+        FX_REVALUATION_VOUCHER_TYPE,
     }:
         raise CannotReverseHereError(
-            "dagsoppgjør og betalingsoppgjør rettes ikke i betalingsregisteret: "
+            "dagsoppgjør, betalingsoppgjør og valutavurdering rettes ikke i betalingsregisteret: "
             "reverser bilaget i stedet"
         )
     # The opening balance and the year-end closing have corrections of their
@@ -2154,6 +2251,34 @@ async def reverse_cash_flow(
         raise CannotReverseHereError(
             "lån og utbytte reverseres under Lån og utbytte, med en begrunnelse"
         )
+    if journal_code == "SALG" and original.voucher_type not in {
+        REMINDER_VOUCHER_TYPE,
+        BAD_DEBT_VOUCHER_TYPE,
+    }:
+        raise CannotReverseHereError(
+            "utstedte salgsfakturaer reverseres med kreditnota under Faktura, ikke i registeret"
+        )
+    if journal_code == SETTLEMENT_JOURNAL_ID:
+        raise CannotReverseHereError("mva-oppgjørsbilag kan ikke reverseres i betalingsregisteret")
+    if journal_code == "MVAJ" and not allow_mvaj:
+        raise CannotReverseHereError(
+            "mva-justeringsbilag reverseres under MVA-justeringer, ikke i betalingsregisteret"
+        )
+    if original.voucher_type == "tolldeklarasjon":
+        raise CannotReverseHereError(
+            "tolldeklarasjonsbilag reverseres under Toll og innførsels-mva, "
+            "ikke i betalingsregisteret"
+        )
+    if journal_code == "KORT":
+        raise CannotReverseHereError(
+            "firmakortbilag reverseres under Firmakort, med en begrunnelse"
+        )
+    if journal_code == "LAGER":
+        raise CannotReverseHereError(
+            "lagerbilag reverseres under Lager, ikke i betalingsregisteret"
+        )
+    if original.reverses_transaction_pk is not None:
+        raise AlreadyReversedError("et reverseringsbilag kan ikke reverseres på nytt")
     already = await db.scalar(
         select(Transaction.id).where(Transaction.reverses_transaction_pk == original.id)
     )
@@ -2307,7 +2432,11 @@ def describe(
     whole page's names in one query; a caller that just posted the voucher
     already knows the name, because it is the caller's own.
     """
-    if transaction.voucher_type in {Z_REPORT_VOUCHER_TYPE, PAYMENT_SETTLEMENT_VOUCHER_TYPE}:
+    if transaction.voucher_type in {
+        Z_REPORT_VOUCHER_TYPE,
+        PAYMENT_SETTLEMENT_VOUCHER_TYPE,
+        FX_REVALUATION_VOUCHER_TYPE,
+    }:
         return _describe_oppgjor(
             transaction,
             reversed_by_id=reversed_by_id,
@@ -2648,6 +2777,12 @@ async def list_cash_flows(
     *,
     company: Company,
     financial_year: int | None = None,
+    direction: cashflow.CashFlowDirection | None = None,
+    from_date: date | None = None,
+    to_date: date | None = None,
+    party_pk: int | None = None,
+    search: str | None = None,
+    include_reversed: bool = True,
     limit: int = 100,
     offset: int = 0,
 ) -> list[CashFlowView]:
@@ -2664,6 +2799,7 @@ async def list_cash_flows(
     # depreciation, which moves no money at all.
     query = _voucher_query().where(
         Journal.company_id == company.id,
+        Transaction.posted_at.is_not(None),
         Journal.journal_id.not_in(
             (
                 OPENING_JOURNAL_ID,
@@ -2681,30 +2817,62 @@ async def list_cash_flows(
     )
     if financial_year is not None:
         query = query.where(Transaction.financial_year == financial_year)
-    transactions = list(
-        await db.scalars(
-            query.order_by(Transaction.transaction_date.desc(), Transaction.id.desc())
-            .limit(limit)
-            .offset(offset)
+    if from_date is not None:
+        query = query.where(Transaction.transaction_date >= from_date)
+    if to_date is not None:
+        query = query.where(Transaction.transaction_date <= to_date)
+    if party_pk is not None:
+        query = query.where(
+            select(TransactionLine.id)
+            .where(
+                TransactionLine.transaction_pk == Transaction.id,
+                TransactionLine.party_id == party_pk,
+            )
+            .exists()
         )
-    )
+    if search is not None and search.strip():
+        pattern = f"%{search.strip()}%"
+        query = query.where(
+            or_(
+                Transaction.description.ilike(pattern),
+                Transaction.transaction_id.ilike(pattern),
+                Transaction.source_document_id.ilike(pattern),
+            )
+        )
+    needs_post_filter = direction is not None or not include_reversed
+    ordered = query.order_by(Transaction.transaction_date.desc(), Transaction.id.desc())
+    if not needs_post_filter:
+        ordered = ordered.limit(limit).offset(offset)
+    transactions = list(await db.scalars(ordered))
     reversals = await _reversal_map(db, [t.id for t in transactions])
     authors = await _author_names(db, [t.created_by_user_id for t in transactions])
     keys = await _key_names(db, [t.created_via_agent_key_id for t in transactions])
     views = [
-        describe(
-            t,
-            reversed_by_id=reversals.get(t.id),
-            created_by_name=(
-                None if t.created_by_user_id is None else authors.get(t.created_by_user_id)
-            ),
-            created_via=(
-                None if t.created_via_agent_key_id is None else keys.get(t.created_via_agent_key_id)
-            ),
-        )
+        view
         for t in transactions
+        if (
+            view := describe(
+                t,
+                reversed_by_id=reversals.get(t.id),
+                created_by_name=(
+                    None if t.created_by_user_id is None else authors.get(t.created_by_user_id)
+                ),
+                created_via=(
+                    None
+                    if t.created_via_agent_key_id is None
+                    else keys.get(t.created_via_agent_key_id)
+                ),
+            )
+        )
+        is not None
     ]
-    return [view for view in views if view is not None]
+    if direction is not None:
+        views = [view for view in views if view.direction == direction]
+    if not include_reversed:
+        views = [view for view in views if view.reversed_by_id is None and not view.is_reversal]
+    if needs_post_filter:
+        views = views[offset : offset + limit]
+    return views
 
 
 async def _reversal_map(db: AsyncSession, voucher_pks: Sequence[int]) -> dict[int, int]:
@@ -2859,6 +3027,7 @@ def _movement_query(
         .join(Account, Account.id == TransactionLine.account_id)
         .where(
             Journal.company_id == company_id,
+            Transaction.posted_at.is_not(None),
             accounts,
             # Money in and out *this year*. The opening balance on 1920 is a
             # position carried in, not a movement; the cash position below,
@@ -2884,7 +3053,12 @@ async def _balance(
             .join(Transaction, Transaction.id == TransactionLine.transaction_pk)
             .join(Journal, Journal.id == Transaction.journal_id)
             .join(Account, Account.id == TransactionLine.account_id)
-            .where(Journal.company_id == company.id, accounts, _still_stands())
+            .where(
+                Journal.company_id == company.id,
+                Transaction.posted_at.is_not(None),
+                accounts,
+                _still_stands(),
+            )
         )
     )
     if not rows:
@@ -2947,6 +3121,7 @@ async def summarise(db: AsyncSession, *, company: Company, financial_year: int) 
             .join(Journal, Journal.id == Transaction.journal_id)
             .where(
                 Journal.company_id == company.id,
+                Transaction.posted_at.is_not(None),
                 Transaction.financial_year == financial_year,
                 Account.account_number.in_(VAT_ACCOUNTS),
                 # A settled period's VAT is still the year's VAT. The settlement
@@ -2962,9 +3137,9 @@ async def summarise(db: AsyncSession, *, company: Company, financial_year: int) 
     input_vat = ZERO
     for account_number, debit, credit in vat_rows:
         if account_number == OUTPUT_VAT_ACCOUNT:
-            output_vat = (credit or ZERO) - (debit or ZERO)
+            output_vat += (credit or ZERO) - (debit or ZERO)
         else:
-            input_vat = (debit or ZERO) - (credit or ZERO)
+            input_vat += (debit or ZERO) - (credit or ZERO)
 
     # Across every year, not just this one: the bank balance is a position, not
     # a movement, and resetting it each January would be nonsense.

@@ -1,4 +1,6 @@
 ---
+import Loader from '../components/Loader.astro';
+import Mascot from '../components/Mascot.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 ---
 
@@ -19,35 +21,59 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         <span>Budsjettår</span>
         <select id="year-select"></select>
       </label>
+      <label class="year-pick">
+        <span>Budsjettype</span>
+        <select id="kind-select">
+          <option value="resultat">Resultat (3000–8299)</option>
+          <option value="balanse">Balanse (1000–2999)</option>
+          <option value="likviditet">Likviditet (1000–8299)</option>
+        </select>
+      </label>
+      <label class="year-pick">
+        <span>Scenario</span>
+        <div class="scenario-inline">
+          <select id="scenario-select"></select>
+          <button type="button" class="btn btn-ghost btn-small" id="new-scenario-btn" hidden>
+            + Nytt scenario
+          </button>
+        </div>
+      </label>
+      <label class="year-pick" id="dimension-pick-wrap" hidden>
+        <span>Avdeling / prosjekt</span>
+        <select id="dimension-select">
+          <option value="">Hele selskapet</option>
+        </select>
+      </label>
     </div>
   </header>
 
   <p class="lead">
-    Sett opp et års- eller månedsbudsjett for inntekter og kostnader (konto 3000-8299), eller kopier
-    fjorårets bokførte regnskap med ønsket prosentendring. Når budsjettet er lagret, sammenligner
-    Myntos det fortløpende mot regnskapet.
+    Sett opp resultat-, balanse- eller likviditetsbudsjett for ett eller flere scenarier, eventuelt
+    avgrenset til avdeling eller prosjekt, og følg avviket mot bokført regnskap fortløpende.
   </p>
 
   <p class="status" id="page-status" hidden></p>
-  <div class="empty" id="loading">Henter …</div>
+  <div class="loading-box" id="loading">
+    <Loader variant="screen" label="Henter budsjettet …" />
+  </div>
 
   <div id="budget-body" hidden>
     {/* Oversikt over lagrede år og verktøy for kopiering og eksport. */}
     <section class="card">
       <div class="toolbar-grid">
-        <div class="field">
-          <label for="budget-name">Navn på budsjettet</label>
+        <label class="field" for="budget-name">
+          <span>Navn på budsjettet</span>
           <input id="budget-name" type="text" maxlength="120" placeholder="Budsjett 2026" />
-        </div>
-        <div class="field">
-          <label for="budget-notes">Notat (valgfritt)</label>
+        </label>
+        <label class="field" for="budget-notes">
+          <span>Notat (valgfritt)</span>
           <input
             id="budget-notes"
             type="text"
             maxlength="2000"
             placeholder="Forutsetninger, prisjustering eller planlagte investeringer"
           />
-        </div>
+        </label>
       </div>
 
       <div class="toolbar-actions">
@@ -71,6 +97,35 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       <div class="saved-years" id="saved-years" hidden>
         <span class="muted">Lagrede budsjetter:</span>
         <span id="saved-years-list"></span>
+      </div>
+    </section>
+
+    {/* Scenariosammenligning side om side når året har flere scenarier. */}
+    <section class="card" id="scenarios-section" hidden>
+      <div class="section-head">
+        <div>
+          <h2 class="card-title">Scenariosammenligning</h2>
+          <p class="card-hint" id="scenarios-hint">
+            Sammenlign alle lagrede scenarier for valgt år mot bokført regnskap.
+          </p>
+        </div>
+      </div>
+      <div class="table-scroll">
+        <table class="data">
+          <thead>
+            <tr>
+              <th>Scenario</th>
+              <th>Type</th>
+              <th>Dimensjon</th>
+              <th class="num">Budsjett innt./tilg.</th>
+              <th class="num">Budsjett kost./avg.</th>
+              <th class="num">Budsjett netto</th>
+              <th class="num">Avvik hittil (netto)</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="scenarios-rows"></tbody>
+        </table>
       </div>
     </section>
 
@@ -140,19 +195,22 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         <button type="button" class="btn btn-ghost" id="add-group-btn">Legg til gruppe</button>
       </div>
 
-      <p class="empty" id="editor-empty" hidden>
-        Ingen budsjettlinjer for dette året ennå. Legg til en konto over eller klikk «Kopier fra
-        fjoråret (± %)».
-      </p>
+      <div class="empty-box empty-box-compact" id="editor-empty" hidden>
+        <Mascot pose="mva" width={96} />
+        <p>
+          Ingen budsjettlinjer for dette året ennå. Legg til en konto over eller klikk «Kopier fra
+          fjoråret (± %)».
+        </p>
+      </div>
 
       <div id="editor-tables" hidden>
-        <h3>Inntekter</h3>
+        <h3 id="editor-side-1-title">Inntekter</h3>
         <div class="table-scroll">
           <table class="editor-table">
             <thead>
               <tr>
                 <th class="col-account">Konto</th>
-                <th class="num col-year">Årsbeløp</th>
+                <th class="num col-year" id="col-year-1">Årsbeløp</th>
                 <th class="num">Jan</th>
                 <th class="num">Feb</th>
                 <th class="num">Mar</th>
@@ -173,13 +231,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           </table>
         </div>
 
-        <h3>Kostnader</h3>
+        <h3 id="editor-side-2-title">Kostnader</h3>
         <div class="table-scroll">
           <table class="editor-table">
             <thead>
               <tr>
                 <th class="col-account">Konto</th>
-                <th class="num col-year">Årsbeløp</th>
+                <th class="num col-year" id="col-year-2">Årsbeløp</th>
                 <th class="num">Jan</th>
                 <th class="num">Feb</th>
                 <th class="num">Mar</th>
@@ -216,8 +274,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 <style>
   .head-controls {
     display: flex;
+    flex-wrap: wrap;
     gap: 0.75rem;
     align-items: flex-end;
+  }
+
+  .scenario-inline {
+    display: flex;
+    gap: 0.4rem;
+    align-items: center;
   }
 
   .year-pick {
@@ -277,7 +342,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     padding: 0.15rem 0.55rem;
     border-radius: 999px;
     border: 1px solid var(--border);
-    background: var(--surface-subtle, transparent);
+    background: var(--surface-2);
     color: inherit;
     font: inherit;
     cursor: pointer;
@@ -309,7 +374,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     border: 1px solid var(--border);
     border-radius: var(--radius);
     padding: 0.85rem 1rem;
-    background: var(--surface-subtle, transparent);
+    background: var(--surface-2);
   }
 
   :global(.kpi-tile h3) {
@@ -334,18 +399,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   :global(.var-ok) {
-    color: var(--ok, #1b6b3a);
+    color: var(--positive);
     font-weight: 600;
   }
 
   :global(.var-warn) {
-    color: var(--error, #b42318);
+    color: var(--negative);
     font-weight: 600;
   }
 
   .charts-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(22rem, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
     gap: 1.25rem;
     margin-bottom: 1.5rem;
   }
@@ -358,7 +423,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   .variance-table :global(tr.group-row) {
     font-weight: 600;
-    background: var(--surface-subtle, rgba(0, 0, 0, 0.02));
+    background: var(--surface-2);
   }
 
   .variance-table :global(tr.account-row td:first-child) {
@@ -371,6 +436,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     border-top: 2px solid var(--border);
   }
 
+  .orgnr {
+    margin: 0.2rem 0 0;
+  }
+
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 1rem;
+  }
+
   .add-bar {
     display: flex;
     flex-wrap: wrap;
@@ -379,9 +455,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     margin-bottom: 1.25rem;
   }
 
+  .add-select-wrap {
+    min-width: 0;
+    max-width: 100%;
+    flex: 1 1 14rem;
+  }
+
   .add-select-wrap select {
-    min-width: 14rem;
-    max-width: 22rem;
+    min-width: 0;
+    max-width: min(100%, 22rem);
   }
 
   .editor-table {
@@ -396,6 +478,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     padding: 0.35rem 0.25rem;
     border-bottom: 1px solid var(--border);
     vertical-align: middle;
+  }
+
+  .editor-table th.num,
+  .editor-table :global(td.num) {
+    text-align: right;
+    white-space: nowrap;
   }
 
   .editor-table .col-account {
@@ -432,8 +520,31 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     border-top: 1px solid var(--border);
   }
 
+  .totals {
+    display: grid;
+    grid-template-columns: max-content max-content;
+    justify-content: end;
+    gap: 0.3rem 1.5rem;
+    margin: 0;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .totals :global(dt) {
+    color: var(--muted);
+  }
+
+  .totals :global(dd) {
+    margin: 0;
+    text-align: right;
+  }
+
+  .totals :global(.grand) {
+    font-weight: 700;
+    font-size: 1.15rem;
+  }
+
   .danger {
-    color: var(--error, #b42318);
+    color: var(--negative);
   }
 
   @media (max-width: 720px) {
@@ -444,25 +555,31 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 </style>
 
 <script>
+  import { reportUnexpectedError } from '../lib/clienterrors';
   import {
     ApiError,
-    budgetCsvUrl,
-    budgetPdfUrl,
-    copyBudgetFromPriorYear,
-    deleteBudget,
-    getBudget,
-    getBudgetComparison,
-    listBudgets,
     listFinancialYears,
-    upsertBudget,
-    type BudgetComparisonResponse,
     type BudgetGroupMeta,
-    type BudgetListResponse,
-    type BudgetResponse,
     type Company,
-    type EligibleBudgetAccount,
     type VarianceFigure,
   } from '../lib/api';
+  import {
+    budgetCsvUrlV2,
+    budgetPdfUrlV2,
+    compareBudgetScenarios,
+    copyBudgetFromPriorYearV2,
+    deleteBudgetV2,
+    getBudgetComparisonV2,
+    getBudgetV2,
+    listBudgetsV2,
+    upsertBudgetV2,
+    type BudgetComparisonResponseV2,
+    type BudgetKind,
+    type BudgetListResponseV2,
+    type BudgetResponseV2,
+    type BudgetScope,
+    type EligibleBudgetAccountV2,
+  } from '../lib/api_budsjett_v2';
   import { normaliseAmount } from '../lib/amount';
   import {
     computeDraftTotals,
@@ -471,6 +588,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     formatPercent,
     formatSignedKroner,
     fromOre,
+    isPositiveDraftRow,
     MONTH_LONG_NB,
     splitAnnualDecimal,
     sumDecimals,
@@ -486,9 +604,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   import { kroner, orgnummer } from '../lib/format';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
 
+  const DEFAULT_SCENARIO = 'Hovedbudsjett';
+
   const pageStatus = el<HTMLParagraphElement>('#page-status');
   const editorStatus = el<HTMLParagraphElement>('#editor-status');
   const yearSelect = el<HTMLSelectElement>('#year-select');
+  const kindSelect = el<HTMLSelectElement>('#kind-select');
+  const scenarioSelect = el<HTMLSelectElement>('#scenario-select');
+  const dimensionSelect = el<HTMLSelectElement>('#dimension-select');
   const tomManedSelect = el<HTMLSelectElement>('#tom-maned');
   const nameInput = el<HTMLInputElement>('#budget-name');
   const notesInput = el<HTMLInputElement>('#budget-notes');
@@ -497,14 +620,70 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const addGroupSelect = el<HTMLSelectElement>('#add-group-select');
 
   let company: Company;
-  let overview: BudgetListResponse;
+  let overview: BudgetListResponseV2;
   let financialYears: number[] = [];
   let selectedYear = new Date().getFullYear();
+  let selectedKind: BudgetKind = 'resultat';
+  let selectedScenario = DEFAULT_SCENARIO;
+  let selectedDimensionId: number | null = null;
+  let customScenarios: string[] = [];
   let selectedThroughMonth = Math.min(12, Math.max(1, new Date().getMonth() + 1));
   let hasSavedBudget = false;
   let draftRows: DraftBudgetRow[] = [];
 
   const mayWrite = (): boolean => canInCompany(company, 'ledger:write');
+
+  function currentScope(): BudgetScope {
+    return {
+      scenario: selectedScenario,
+      budget_kind: selectedKind,
+      dimension_value_id: selectedDimensionId,
+    };
+  }
+
+  function kindLabel(kind: BudgetKind): string {
+    if (kind === 'balanse') return 'Balanse';
+    if (kind === 'likviditet') return 'Likviditet';
+    return 'Resultat';
+  }
+
+  function sideHeadings(kind: BudgetKind): {
+    side1: string;
+    side2: string;
+    sum1: string;
+    sum2: string;
+    net: string;
+    colYear: string;
+  } {
+    if (kind === 'balanse') {
+      return {
+        side1: 'Eiendeler (1000–1999)',
+        side2: 'Egenkapital og gjeld (2000–2999)',
+        sum1: 'Sum eiendeler',
+        sum2: 'Sum egenkapital og gjeld',
+        net: 'Differanse (eiendeler − EK/gjeld)',
+        colYear: 'Utgående 31.12',
+      };
+    }
+    if (kind === 'likviditet') {
+      return {
+        side1: 'Innbetalinger og finansieringstilgang',
+        side2: 'Utbetalinger og kapitalbinding',
+        sum1: 'Sum innbetalinger / tilgang',
+        sum2: 'Sum utbetalinger / binding',
+        net: 'Netto likviditetsendring',
+        colYear: 'Årsbeløp',
+      };
+    }
+    return {
+      side1: 'Inntekter',
+      side2: 'Kostnader',
+      sum1: 'Sum inntekter',
+      sum2: 'Sum kostnader',
+      net: 'Resultat',
+      colYear: 'Årsbeløp',
+    };
+  }
 
   // Fyll månedsvelgeren for hittil-i-år-sammenligning (januar-desember).
   tomManedSelect.replaceChildren(
@@ -516,11 +695,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     }),
   );
 
-  function accountByNumber(number: string): EligibleBudgetAccount | undefined {
+  function accountByNumber(number: string): EligibleBudgetAccountV2 | undefined {
     return overview.accounts.find((a) => a.account_number === number);
   }
 
-  function defaultAccountForGroup(groupKey: string): EligibleBudgetAccount | undefined {
+  function defaultAccountForGroup(groupKey: string): EligibleBudgetAccountV2 | undefined {
     const active = overview.accounts.find((a) => a.group_key === groupKey && a.is_active);
     return active ?? overview.accounts.find((a) => a.group_key === groupKey);
   }
@@ -528,33 +707,82 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   function populateAddPickers(): void {
     const used = new Set(draftRows.map((r) => r.account_number));
     const available = overview.accounts.filter((a) => !used.has(a.account_number));
+    const heads = sideHeadings(selectedKind);
 
-    const incGroup = document.createElement('optgroup');
-    incGroup.label = 'Inntekter';
-    const costGroup = document.createElement('optgroup');
-    costGroup.label = 'Kostnader';
+    const g1 = document.createElement('optgroup');
+    g1.label = heads.side1;
+    const g2 = document.createElement('optgroup');
+    g2.label = heads.side2;
 
     for (const acc of available) {
       const opt = document.createElement('option');
       opt.value = acc.account_number;
       opt.textContent = `${acc.account_number} ${acc.description}`;
-      if (acc.side === 'inntekt') incGroup.append(opt);
-      else costGroup.append(opt);
+      if (isPositiveDraftRow({ side: acc.side, group_key: acc.group_key }, selectedKind)) {
+        g1.append(opt);
+      } else {
+        g2.append(opt);
+      }
     }
 
     addAccountSelect.replaceChildren();
-    if (incGroup.children.length > 0) addAccountSelect.append(incGroup);
-    if (costGroup.children.length > 0) addAccountSelect.append(costGroup);
+    if (g1.children.length > 0) addAccountSelect.append(g1);
+    if (g2.children.length > 0) addAccountSelect.append(g2);
     el<HTMLButtonElement>('#add-account-btn').disabled = available.length === 0;
 
     addGroupSelect.replaceChildren(
       ...overview.groups.map((g: BudgetGroupMeta) => {
         const opt = document.createElement('option');
         opt.value = g.key;
-        opt.textContent = `${g.label} (${g.side === 'inntekt' ? 'inntekt' : 'kostnad'})`;
+        const sideText =
+          g.side === 'inntekt'
+            ? 'inntekt'
+            : g.side === 'kostnad'
+              ? 'kostnad'
+              : g.side === 'eiendel'
+                ? 'eiendel'
+                : 'EK/gjeld';
+        opt.textContent = `${g.label} (${sideText})`;
         return opt;
       }),
     );
+  }
+
+  function renderScenarioPicker(): void {
+    const names = new Set<string>([DEFAULT_SCENARIO, selectedScenario, ...customScenarios]);
+    for (const b of overview.budgets) {
+      if (b.year === selectedYear && b.budget_kind === selectedKind) {
+        names.add(b.scenario);
+      }
+    }
+    scenarioSelect.replaceChildren(
+      ...[...names].map((name) => {
+        const opt = document.createElement('option');
+        opt.value = name;
+        opt.textContent = name;
+        return opt;
+      }),
+    );
+    scenarioSelect.value = selectedScenario;
+    show(el('#new-scenario-btn'), mayWrite());
+  }
+
+  function renderDimensionPicker(): void {
+    const dims = overview.dimensions;
+    show(el('#dimension-pick-wrap'), dims.length > 0);
+    const noneOpt = document.createElement('option');
+    noneOpt.value = '';
+    noneOpt.textContent = 'Hele selskapet';
+    dimensionSelect.replaceChildren(
+      noneOpt,
+      ...dims.map((d) => {
+        const opt = document.createElement('option');
+        opt.value = String(d.id);
+        opt.textContent = d.is_active ? d.label : `${d.label} (inaktiv)`;
+        return opt;
+      }),
+    );
+    dimensionSelect.value = selectedDimensionId !== null ? String(selectedDimensionId) : '';
   }
 
   function renderSavedYears(): void {
@@ -568,12 +796,25 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       ...overview.budgets.map((b) => {
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = b.year === selectedYear ? 'year-pill active' : 'year-pill';
-        btn.textContent = `${b.year}`;
+        const isCurrent =
+          b.year === selectedYear &&
+          b.scenario === selectedScenario &&
+          b.budget_kind === selectedKind &&
+          (b.dimension_value_id ?? null) === selectedDimensionId;
+        btn.className = isCurrent ? 'year-pill active' : 'year-pill';
+        const tags: string[] = [String(b.year)];
+        if (b.scenario !== DEFAULT_SCENARIO) tags.push(b.scenario);
+        if (b.budget_kind !== 'resultat') tags.push(kindLabel(b.budget_kind));
+        if (b.dimension_label) tags.push(b.dimension_label);
+        btn.textContent = tags.join(' · ');
         btn.addEventListener('click', () => {
           selectedYear = b.year;
+          selectedScenario = b.scenario;
+          selectedKind = b.budget_kind;
+          selectedDimensionId = b.dimension_value_id ?? null;
           yearSelect.value = String(selectedYear);
-          void loadSelectedYear();
+          kindSelect.value = selectedKind;
+          void refreshOverview().then(() => loadSelectedYear());
         });
         return btn;
       }),
@@ -597,12 +838,26 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       }),
     );
     yearSelect.value = String(selectedYear);
+    kindSelect.value = selectedKind;
+    renderScenarioPicker();
+    renderDimensionPicker();
     show(el('#year-controls'), true);
   }
 
   function updateExportLinks(): void {
-    el<HTMLAnchorElement>('#export-pdf').href = budgetPdfUrl(company.id, selectedYear, selectedThroughMonth);
-    el<HTMLAnchorElement>('#export-csv').href = budgetCsvUrl(company.id, selectedYear, selectedThroughMonth);
+    const scope = currentScope();
+    el<HTMLAnchorElement>('#export-pdf').href = budgetPdfUrlV2(
+      company.id,
+      selectedYear,
+      selectedThroughMonth,
+      scope,
+    );
+    el<HTMLAnchorElement>('#export-csv').href = budgetCsvUrlV2(
+      company.id,
+      selectedYear,
+      selectedThroughMonth,
+      scope,
+    );
     show(el('#export-box'), hasSavedBudget);
     show(el('#delete-budget'), hasSavedBudget && mayWrite());
   }
@@ -628,18 +883,19 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   function refreshEditorTotals(): void {
-    const totals = computeDraftTotals(draftRows);
+    const heads = sideHeadings(selectedKind);
+    const totals = computeDraftTotals(draftRows, selectedKind);
     el('#income-foot').replaceChildren(
-      buildFooterRow('Sum inntekter', totals.totalInntekter, totals.monthlyInntekter),
+      buildFooterRow(heads.sum1, totals.totalInntekter, totals.monthlyInntekter),
     );
     el('#cost-foot').replaceChildren(
-      buildFooterRow('Sum kostnader', totals.totalKostnader, totals.monthlyKostnader),
+      buildFooterRow(heads.sum2, totals.totalKostnader, totals.monthlyKostnader),
     );
 
     const summaryRows: [string, string, boolean?][] = [
-      ['Budsjetterte inntekter', kroner(totals.totalInntekter)],
-      ['Budsjetterte kostnader', kroner(totals.totalKostnader)],
-      ['Budsjettert resultat', kroner(totals.totalResultat), true],
+      [heads.sum1, kroner(totals.totalInntekter)],
+      [heads.sum2, kroner(totals.totalKostnader)],
+      [heads.net, kroner(totals.totalResultat), true],
     ];
     el('#draft-totals').replaceChildren(
       ...summaryRows.flatMap(([label, value, grand]) => {
@@ -666,24 +922,45 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     yearInput.inputMode = 'decimal';
     yearInput.className = 'cell-num cell-year';
     yearInput.disabled = !writable;
-    yearInput.value = editableValue(sumDecimals(row.maneder));
+    const annualVal =
+      selectedKind === 'balanse' ? (row.maneder[11] ?? '0.00') : sumDecimals(row.maneder);
+    yearInput.value = editableValue(annualVal);
     yearInput.setAttribute('aria-label', `Årsbeløp for konto ${row.account_number}`);
 
     const monthInputs: HTMLInputElement[] = [];
 
     const syncAnnualField = (): void => {
-      yearInput.value = editableValue(sumDecimals(row.maneder));
+      const nextAnnual =
+        selectedKind === 'balanse' ? (row.maneder[11] ?? '0.00') : sumDecimals(row.maneder);
+      yearInput.value = editableValue(nextAnnual);
       refreshEditorTotals();
     };
 
     yearInput.addEventListener('change', () => {
-      const split = splitAnnualDecimal(yearInput.value);
-      if (split === null) {
-        setStatus(editorStatus, `Ugyldig årsbeløp på konto ${row.account_number}. Bruk tall, for eksempel 120 000.`);
-        return;
+      if (selectedKind === 'balanse') {
+        const ore = toOre(yearInput.value);
+        if (ore === null) {
+          setStatus(
+            editorStatus,
+            `Ugyldig saldo på konto ${row.account_number}. Bruk tall, for eksempel 250 000.`,
+          );
+          return;
+        }
+        setStatus(editorStatus, '');
+        const valStr = fromOre(ore);
+        row.maneder = Array<string>(12).fill(valStr);
+      } else {
+        const split = splitAnnualDecimal(yearInput.value);
+        if (split === null) {
+          setStatus(
+            editorStatus,
+            `Ugyldig årsbeløp på konto ${row.account_number}. Bruk tall, for eksempel 120 000.`,
+          );
+          return;
+        }
+        setStatus(editorStatus, '');
+        row.maneder = split;
       }
-      setStatus(editorStatus, '');
-      row.maneder = split;
       monthInputs.forEach((inp, idx) => {
         inp.value = editableValue(row.maneder[idx] ?? '0.00');
       });
@@ -744,7 +1021,23 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   function renderEditor(): void {
     const writable = mayWrite();
-    el('#editor-title').textContent = `Budsjettlinjer for ${selectedYear}`;
+    const heads = sideHeadings(selectedKind);
+    const dimObj = overview.dimensions.find((d) => d.id === selectedDimensionId);
+    const scopeSuffix = [
+      selectedScenario !== DEFAULT_SCENARIO ? selectedScenario : '',
+      selectedKind !== 'resultat' ? kindLabel(selectedKind) : '',
+      dimObj ? dimObj.label : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    el('#editor-title').textContent = scopeSuffix
+      ? `Budsjettlinjer for ${selectedYear} (${scopeSuffix})`
+      : `Budsjettlinjer for ${selectedYear}`;
+    el('#editor-side-1-title').textContent = heads.side1;
+    el('#editor-side-2-title').textContent = heads.side2;
+    el('#col-year-1').textContent = heads.colYear;
+    el('#col-year-2').textContent = heads.colYear;
+
     nameInput.disabled = !writable;
     notesInput.disabled = !writable;
     show(el('#copy-box'), writable);
@@ -754,18 +1047,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     populateAddPickers();
 
     const sorted = [...draftRows].sort((a, b) => a.account_number.localeCompare(b.account_number));
-    const incomes = sorted.filter((r) => r.side === 'inntekt');
-    const costs = sorted.filter((r) => r.side === 'kostnad');
+    const side1Rows = sorted.filter((r) => isPositiveDraftRow(r, selectedKind));
+    const side2Rows = sorted.filter((r) => !isPositiveDraftRow(r, selectedKind));
 
     show(el('#editor-empty'), sorted.length === 0);
     show(el('#editor-tables'), sorted.length > 0);
 
-    el('#income-rows').replaceChildren(...incomes.map(renderEditorRow));
-    el('#cost-rows').replaceChildren(...costs.map(renderEditorRow));
+    el('#income-rows').replaceChildren(...side1Rows.map(renderEditorRow));
+    el('#cost-rows').replaceChildren(...side2Rows.map(renderEditorRow));
     refreshEditorTotals();
   }
 
-  // --- Budsjett mot regnskap ---------------------------------------------------------
+  // --- Budsjett mot regnskap & scenariosammenligning ---------------------------------
 
   function varianceClass(fig: VarianceFigure): string {
     const tone = varianceTone(fig);
@@ -794,7 +1087,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
     const avvik = document.createElement('p');
     const tone = varianceTone(ytd);
-    avvik.className = tone === 'ok' ? 'kpi-sub var-ok' : tone === 'warn' ? 'kpi-sub var-warn' : 'kpi-sub';
+    avvik.className =
+      tone === 'ok' ? 'kpi-sub var-ok' : tone === 'warn' ? 'kpi-sub var-warn' : 'kpi-sub';
     avvik.textContent = `Avvik hittil: ${formatSignedKroner(ytd.avvik_kr)} (${formatPercent(ytd.avvik_prosent)})`;
 
     const sub = document.createElement('p');
@@ -805,18 +1099,21 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     return tile;
   }
 
-  function renderComparison(comp: BudgetComparisonResponse): void {
+  function renderComparison(comp: BudgetComparisonResponseV2): void {
+    const heads = sideHeadings(comp.budget_kind);
     selectedThroughMonth = comp.tom_maned;
     tomManedSelect.value = String(comp.tom_maned);
     updateExportLinks();
 
     const monthName = MONTH_LONG_NB[comp.tom_maned - 1]?.toLowerCase() ?? '';
-    el('#comparison-hint').textContent = `Tall hittil i år gjelder januar til og med ${monthName} ${comp.year}.`;
+    const dimPart = comp.dimension_label ? ` · ${comp.dimension_label}` : '';
+    el('#comparison-hint').textContent =
+      `${comp.scenario} (${kindLabel(comp.budget_kind)}${dimPart}) – tall hittil i år gjelder januar til og med ${monthName} ${comp.year}.`;
 
     el('#kpi-grid').replaceChildren(
-      buildKpiTile('Inntekter', comp.hittil.inntekter, comp.ar.inntekter),
-      buildKpiTile('Kostnader', comp.hittil.kostnader, comp.ar.kostnader),
-      buildKpiTile('Resultat', comp.hittil.resultat, comp.ar.resultat),
+      buildKpiTile(heads.side1, comp.hittil.inntekter, comp.ar.inntekter),
+      buildKpiTile(heads.side2, comp.hittil.kostnader, comp.ar.kostnader),
+      buildKpiTile(heads.net, comp.hittil.resultat, comp.ar.resultat),
     );
 
     const chartsGrid = el('#charts-grid');
@@ -852,33 +1149,103 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       tbody.append(tr);
     };
 
-    const incomeGroups = comp.grupper.filter((g) => g.side === 'inntekt');
-    const costGroups = comp.grupper.filter((g) => g.side === 'kostnad');
+    const side1Groups = comp.grupper.filter((g) =>
+      isPositiveDraftRow(
+        { side: g.side as 'inntekt' | 'kostnad' | 'eiendel' | 'gjeld_ek', group_key: g.key },
+        comp.budget_kind,
+      ),
+    );
+    const side2Groups = comp.grupper.filter(
+      (g) =>
+        !isPositiveDraftRow(
+          { side: g.side as 'inntekt' | 'kostnad' | 'eiendel' | 'gjeld_ek', group_key: g.key },
+          comp.budget_kind,
+        ),
+    );
 
-    for (const grp of incomeGroups) {
+    for (const grp of side1Groups) {
       appendVarianceRow(grp.label, grp.hittil, grp.ar, 'group-row');
       for (const acc of grp.kontoer) {
-        appendVarianceRow(`${acc.account_number} ${acc.description}`, acc.hittil, acc.ar, 'account-row');
+        appendVarianceRow(
+          `${acc.account_number} ${acc.description}`,
+          acc.hittil,
+          acc.ar,
+          'account-row',
+        );
       }
     }
-    appendVarianceRow('Sum inntekter', comp.hittil.inntekter, comp.ar.inntekter, 'side-total');
+    appendVarianceRow(heads.sum1, comp.hittil.inntekter, comp.ar.inntekter, 'side-total');
 
-    for (const grp of costGroups) {
+    for (const grp of side2Groups) {
       appendVarianceRow(grp.label, grp.hittil, grp.ar, 'group-row');
       for (const acc of grp.kontoer) {
-        appendVarianceRow(`${acc.account_number} ${acc.description}`, acc.hittil, acc.ar, 'account-row');
+        appendVarianceRow(
+          `${acc.account_number} ${acc.description}`,
+          acc.hittil,
+          acc.ar,
+          'account-row',
+        );
       }
     }
-    appendVarianceRow('Sum kostnader', comp.hittil.kostnader, comp.ar.kostnader, 'side-total');
-    appendVarianceRow('Resultat', comp.hittil.resultat, comp.ar.resultat, 'side-total');
+    appendVarianceRow(heads.sum2, comp.hittil.kostnader, comp.ar.kostnader, 'side-total');
+    appendVarianceRow(heads.net, comp.hittil.resultat, comp.ar.resultat, 'side-total');
 
     show(el('#comparison-section'), true);
+  }
+
+  async function refreshScenariosTable(): Promise<void> {
+    try {
+      const res = await compareBudgetScenarios(company.id, selectedYear, {
+        tom_maned: selectedThroughMonth,
+      });
+      if (res.scenarier.length < 2) {
+        show(el('#scenarios-section'), false);
+        return;
+      }
+      el('#scenarios-rows').replaceChildren(
+        ...res.scenarier.map((s) => {
+          const tr = document.createElement('tr');
+          const openTd = document.createElement('td');
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'btn btn-ghost btn-small';
+          btn.textContent = 'Åpne';
+          btn.addEventListener('click', () => {
+            selectedScenario = s.scenario;
+            selectedKind = s.budget_kind;
+            selectedDimensionId = s.dimension_value_id ?? null;
+            kindSelect.value = selectedKind;
+            void refreshOverview().then(() => loadSelectedYear());
+          });
+          openTd.append(btn);
+
+          tr.append(
+            cell(s.scenario),
+            cell(kindLabel(s.budget_kind)),
+            cell(s.dimension_label ?? 'Hele selskapet'),
+            cell(kroner(s.total_inntekter), 'num'),
+            cell(kroner(s.total_kostnader), 'num'),
+            cell(kroner(s.total_resultat), 'num'),
+            cell(
+              formatSignedKroner(s.hittil.resultat.avvik_kr),
+              varianceClass(s.hittil.resultat),
+            ),
+            openTd,
+          );
+          return tr;
+        }),
+      );
+      show(el('#scenarios-section'), true);
+    } catch (error) {
+      reportUnexpectedError(error);
+      show(el('#scenarios-section'), false);
+    }
   }
 
   // --- Innlasting og handlinger ------------------------------------------------------
 
   async function refreshOverview(): Promise<void> {
-    overview = await listBudgets(company.id);
+    overview = await listBudgetsV2(company.id, selectedKind);
     renderYearPicker();
     renderSavedYears();
   }
@@ -886,8 +1253,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   async function loadSelectedYear(): Promise<void> {
     setStatus(pageStatus, '');
     setStatus(editorStatus, '');
+    const scope = currentScope();
     try {
-      const budget: BudgetResponse = await getBudget(company.id, selectedYear);
+      const budget: BudgetResponseV2 = await getBudgetV2(company.id, selectedYear, scope);
       hasSavedBudget = true;
       nameInput.value = budget.name;
       notesInput.value = budget.notes ?? '';
@@ -895,19 +1263,24 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       renderEditor();
 
       const cutoff = selectedYear < overview.current_year ? 12 : selectedThroughMonth;
-      const comparison = await getBudgetComparison(company.id, selectedYear, cutoff);
+      const comparison = await getBudgetComparisonV2(company.id, selectedYear, cutoff, scope);
       renderComparison(comparison);
       renderSavedYears();
+      await refreshScenariosTable();
     } catch (error: unknown) {
       if (error instanceof ApiError && error.status === 404) {
         hasSavedBudget = false;
-        nameInput.value = `Budsjett ${selectedYear}`;
+        nameInput.value =
+          selectedScenario === DEFAULT_SCENARIO && selectedKind === 'resultat'
+            ? `Budsjett ${selectedYear}`
+            : `${selectedScenario} ${selectedYear}`;
         notesInput.value = '';
         draftRows = [];
         show(el('#comparison-section'), false);
         updateExportLinks();
         renderEditor();
         renderSavedYears();
+        await refreshScenariosTable();
         return;
       }
       setStatus(
@@ -919,14 +1292,49 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   yearSelect.addEventListener('change', () => {
     selectedYear = Number(yearSelect.value);
+    renderScenarioPicker();
+    void loadSelectedYear();
+  });
+
+  kindSelect.addEventListener('change', () => {
+    selectedKind = kindSelect.value as BudgetKind;
+    void refreshOverview().then(() => loadSelectedYear());
+  });
+
+  scenarioSelect.addEventListener('change', () => {
+    selectedScenario = scenarioSelect.value || DEFAULT_SCENARIO;
+    void loadSelectedYear();
+  });
+
+  el('#new-scenario-btn').addEventListener('click', () => {
+    const entered = window.prompt(
+      'Navn på nytt scenario (for eksempel Optimistisk, Konservativt eller Prognose Q3):',
+    );
+    if (!entered) return;
+    const trimmed = entered.trim();
+    if (!trimmed || trimmed.includes(':') || trimmed.length > 64) {
+      setStatus(pageStatus, 'Scenarionavn må være 1–64 tegn og kan ikke inneholde «:».');
+      return;
+    }
+    if (!customScenarios.includes(trimmed)) customScenarios.push(trimmed);
+    selectedScenario = trimmed;
+    renderScenarioPicker();
+    void loadSelectedYear();
+  });
+
+  dimensionSelect.addEventListener('change', () => {
+    selectedDimensionId = dimensionSelect.value ? Number(dimensionSelect.value) : null;
     void loadSelectedYear();
   });
 
   tomManedSelect.addEventListener('change', () => {
     selectedThroughMonth = Number(tomManedSelect.value);
     if (!hasSavedBudget) return;
-    getBudgetComparison(company.id, selectedYear, selectedThroughMonth)
-      .then(renderComparison)
+    getBudgetComparisonV2(company.id, selectedYear, selectedThroughMonth, currentScope())
+      .then(async (comp) => {
+        renderComparison(comp);
+        await refreshScenariosTable();
+      })
       .catch((error: unknown) => {
         setStatus(
           pageStatus,
@@ -950,7 +1358,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const acc = defaultAccountForGroup(key);
     if (!acc) return;
     if (draftRows.some((r) => r.account_number === acc.account_number)) {
-      setStatus(editorStatus, `Standardkontoen ${acc.account_number} ${acc.description} ligger allerede i budsjettet.`);
+      setStatus(
+        editorStatus,
+        `Standardkontoen ${acc.account_number} ${acc.description} ligger allerede i budsjettet.`,
+      );
       return;
     }
     setStatus(editorStatus, '');
@@ -967,7 +1378,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     if (
       hasSavedBudget &&
       !window.confirm(
-        `Overskrive budsjettet for ${selectedYear} med bokførte tall fra ${selectedYear - 1} (${copyPctInput.value.trim() || '0'} %)?`,
+        `Overskrive budsjettet for ${selectedYear} (${selectedScenario}) med bokførte tall fra ${selectedYear - 1} (${copyPctInput.value.trim() || '0'} %)?`,
       )
     ) {
       return;
@@ -975,9 +1386,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const btn = el<HTMLButtonElement>('#copy-prior');
     btn.disabled = true;
     setStatus(pageStatus, '');
-    copyBudgetFromPriorYear(company.id, selectedYear, {
+    copyBudgetFromPriorYearV2(company.id, selectedYear, {
+      scenario: selectedScenario,
+      budget_kind: selectedKind,
+      dimension_value_id: selectedDimensionId,
       justering_prosent: pct,
-      name: nameInput.value.trim() || `Budsjett ${selectedYear}`,
+      name: nameInput.value.trim() || `${selectedScenario} ${selectedYear}`,
       notes: notesInput.value.trim() || null,
     })
       .then(async () => {
@@ -985,7 +1399,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         await loadSelectedYear();
         setStatus(
           pageStatus,
-          `Budsjettet for ${selectedYear} er fylt ut fra ${selectedYear - 1} (${pct.replace('.', ',')} %).`,
+          `Budsjettet for ${selectedYear} (${selectedScenario}) er fylt ut fra ${selectedYear - 1} (${pct.replace('.', ',')} %).`,
           'ok',
         );
       })
@@ -1013,15 +1427,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       return { account_number: row.account_number, maneder };
     });
 
-    upsertBudget(company.id, selectedYear, {
-      name: nameInput.value.trim() || `Budsjett ${selectedYear}`,
+    upsertBudgetV2(company.id, selectedYear, {
+      scenario: selectedScenario,
+      budget_kind: selectedKind,
+      dimension_value_id: selectedDimensionId,
+      name: nameInput.value.trim() || `${selectedScenario} ${selectedYear}`,
       notes: notesInput.value.trim() || null,
       lines,
     })
       .then(async () => {
         await refreshOverview();
         await loadSelectedYear();
-        setStatus(editorStatus, `Budsjettet for ${selectedYear} er lagret.`, 'ok');
+        setStatus(editorStatus, `Budsjettet for ${selectedYear} (${selectedScenario}) er lagret.`, 'ok');
       })
       .catch((error: unknown) => {
         setStatus(
@@ -1035,12 +1452,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   });
 
   el('#delete-budget').addEventListener('click', () => {
-    if (!window.confirm(`Slette budsjettet for ${selectedYear}?`)) return;
-    deleteBudget(company.id, selectedYear)
+    if (!window.confirm(`Slette budsjettet «${selectedScenario}» for ${selectedYear}?`)) return;
+    deleteBudgetV2(company.id, selectedYear, currentScope())
       .then(async () => {
         await refreshOverview();
         await loadSelectedYear();
-        setStatus(pageStatus, `Budsjettet for ${selectedYear} er slettet.`, 'ok');
+        setStatus(pageStatus, `Budsjettet «${selectedScenario}» for ${selectedYear} er slettet.`, 'ok');
       })
       .catch((error: unknown) => {
         setStatus(
@@ -1067,7 +1484,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       el('#orgnr').textContent = `Org.nr. ${orgnummer(company.orgnr)}`;
 
       const [budgetList, years] = await Promise.all([
-        listBudgets(company.id),
+        listBudgetsV2(company.id, selectedKind),
         listFinancialYears(company.id),
       ]);
       overview = budgetList;

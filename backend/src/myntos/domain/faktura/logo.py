@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import sys
+import weakref
 from dataclasses import dataclass
 from typing import Final
 
@@ -93,26 +94,47 @@ def jpeg_dimensions(data: bytes) -> tuple[int, int]:
     raise InvalidLogoError("kunne ikke lese bildestørrelse fra logo")
 
 
+_CHILD_CONCURRENCY = 2
+_CHILD_SEMAPHORES: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _child_semaphore() -> asyncio.Semaphore:
+    loop = asyncio.get_running_loop()
+    sem = _CHILD_SEMAPHORES.get(loop)
+    if sem is None:
+        sem = asyncio.Semaphore(_CHILD_CONCURRENCY)
+        _CHILD_SEMAPHORES[loop] = sem
+    return sem
+
+
 async def _normalize_in_child(content: bytes) -> bytes:
-    """Decode and normalise uploaded logo bytes in an isolated child interpreter."""
-    process = await asyncio.create_subprocess_exec(
-        sys.executable,
-        "-I",
-        "-m",
-        "myntos.domain.faktura._logo_worker",
-        stdin=asyncio.subprocess.PIPE,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-    try:
-        stdout, stderr = await asyncio.wait_for(
-            process.communicate(content), timeout=_CHILD_TIMEOUT_SECONDS
+    """Decode and normalise uploaded logo bytes in a bounded child interpreter (SEC-28)."""
+    async with _child_semaphore():
+        process = await asyncio.create_subprocess_exec(
+            sys.executable,
+            "-I",
+            "-m",
+            "myntos.domain.faktura._logo_worker",
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
         )
-    except TimeoutError as error:
-        process.kill()
-        await process.wait()
-        logger.error("Invoice logo normalisation timed out", exc_info=error)
-        raise InvalidLogoError("kunne ikke behandle logobildet i tide") from error
+        try:
+            stdout, stderr = await asyncio.wait_for(
+                process.communicate(content), timeout=_CHILD_TIMEOUT_SECONDS
+            )
+        except TimeoutError as error:
+            process.kill()
+            await process.wait()
+            logger.error("Invoice logo normalisation timed out", exc_info=error)
+            raise InvalidLogoError("kunne ikke behandle logobildet i tide") from error
+        except BaseException:
+            # Ensure cancelled requests / shutdowns never leave zombie logo workers behind.
+            process.kill()
+            await process.wait()
+            raise
     if process.returncode != 0 or not stdout:
         logger.warning(
             "Invoice logo normalisation failed (exit %s, %s)",
@@ -149,7 +171,7 @@ async def upload_logo(
         try:
             await storage.delete(old_key)
         except Exception:  # pragma: no cover - best-effort cleanup of superseded logo
-            logger.warning("Could not delete superseded logo %s", old_key, exc_info=True)
+            logger.exception("Could not delete superseded logo %s", old_key)
 
     return LogoImage(jpeg_bytes=jpeg_bytes, width_px=width_px, height_px=height_px)
 
@@ -161,10 +183,12 @@ async def load_logo(storage: DocumentStorage, *, company: Company) -> LogoImage 
     try:
         raw = await storage.load(company.logo_storage_key)
     except ObjectNotFoundError:
+        logger.exception("Missing stored logo blob for company %s", company.id)
         return None
     try:
         width_px, height_px = jpeg_dimensions(raw)
     except InvalidLogoError:
+        logger.exception("Stored logo blob for company %s is unreadable", company.id)
         return None
     return LogoImage(jpeg_bytes=raw, width_px=width_px, height_px=height_px)
 
@@ -176,6 +200,7 @@ async def get_logo_bytes(storage: DocumentStorage, *, company: Company) -> tuple
     try:
         raw = await storage.load(company.logo_storage_key)
     except ObjectNotFoundError as error:
+        logger.exception("Missing stored logo blob for company %s", company.id)
         raise LogoNotFoundError("firmalogoen ble ikke funnet i lagringen") from error
     return raw, company.logo_content_type or LOGO_CONTENT_TYPE
 
@@ -196,4 +221,4 @@ async def delete_logo(
     try:
         await storage.delete(old_key)
     except Exception:  # pragma: no cover - best-effort storage cleanup
-        logger.warning("Could not delete removed logo %s", old_key, exc_info=True)
+        logger.exception("Could not delete removed logo %s", old_key)

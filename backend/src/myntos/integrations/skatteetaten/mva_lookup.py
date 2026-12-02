@@ -16,6 +16,7 @@ Neither raw upstream payloads nor credentials are logged.
 
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -25,6 +26,8 @@ import httpx
 
 from myntos.core.clock import utc_now
 from myntos.core.config import Settings, get_settings
+
+logger = logging.getLogger(__name__)
 
 REGISTER_SCOPE = "skatteetaten:mvaregisteravgiftssubjekt"
 STATUS_SCOPE = "skatteetaten:mvameldinginnsendingstatus"
@@ -323,17 +326,8 @@ def parse_register_response(orgnr: str, payload: Any) -> MvaRegisterStatus:
     """Parse a ``mvaregisteravgiftssubjekt`` JSON body into :class:`MvaRegisterStatus`."""
     now = utc_now()
     if not isinstance(payload, dict):
-        return MvaRegisterStatus(
-            orgnr=orgnr,
-            registered=False,
-            status="ikke_registrert",
-            registration_date=None,
-            deregistration_date=None,
-            category=None,
-            categories=(),
-            period_type=None,
-            fetched_at=now,
-        )
+        logger.error("Skatteetaten MVA-register API returned non-object JSON")
+        raise SkatteetatenMvaLookupError("Uventet svar fra Skatteetatens MVA-register API.")
 
     subject = payload.get("avgiftssubjekt")
     root = subject if isinstance(subject, dict) else payload
@@ -509,7 +503,15 @@ def parse_submission_status_response(
             or []
         )
     else:
-        raw_items = []
+        logger.error("Skatteetaten MVA innsendingsstatus API returned unexpected JSON shape")
+        raise SkatteetatenMvaLookupError(
+            "Uventet svar fra Skatteetatens API for MVA innsendingsstatus."
+        )
+    if not isinstance(raw_items, list):
+        logger.error("Skatteetaten MVA innsendingsstatus API returned non-list items")
+        raise SkatteetatenMvaLookupError(
+            "Uventet svar fra Skatteetatens API for MVA innsendingsstatus."
+        )
 
     terms: list[MvaTermSubmissionStatus] = []
     if isinstance(raw_items, list):
@@ -594,6 +596,9 @@ async def fetch_mva_register_status(
         async with _client() as client:
             response = await client.get(url, headers=headers)
     except httpx.HTTPError as err:
+        logger.error(
+            "Skatteetaten MVA-register API request failed: %s", type(err).__name__, exc_info=err
+        )
         raise SkatteetatenMvaLookupError(
             "Klarte ikke å nå Skatteetatens MVA-register API."
         ) from err
@@ -611,11 +616,16 @@ async def fetch_mva_register_status(
             fetched_at=utc_now(),
         )
     if response.status_code >= 400:
+        if response.status_code in (401, 403):
+            logger.warning("Skatteetaten MVA-register API answered HTTP %d", response.status_code)
+        else:
+            logger.error("Skatteetaten MVA-register API answered HTTP %d", response.status_code)
         raise _parse_error(response, "MVA-register API")
 
     try:
         body: Any = response.json()
     except ValueError as err:
+        logger.error("Skatteetaten MVA-register API returned unreadable JSON", exc_info=err)
         raise SkatteetatenMvaLookupError(
             "Uventet svar fra Skatteetatens MVA-register API.",
             status_code=response.status_code,
@@ -647,6 +657,11 @@ async def fetch_mva_submission_status(
         async with _client() as client:
             response = await client.get(url, params=params, headers=headers)
     except httpx.HTTPError as err:
+        logger.error(
+            "Skatteetaten MVA innsendingsstatus API request failed: %s",
+            type(err).__name__,
+            exc_info=err,
+        )
         raise SkatteetatenMvaLookupError(
             "Klarte ikke å nå Skatteetatens API for MVA innsendingsstatus."
         ) from err
@@ -659,11 +674,22 @@ async def fetch_mva_submission_status(
             fetched_at=utc_now(),
         )
     if response.status_code >= 400:
+        if response.status_code in (401, 403):
+            logger.warning(
+                "Skatteetaten MVA innsendingsstatus API answered HTTP %d", response.status_code
+            )
+        else:
+            logger.error(
+                "Skatteetaten MVA innsendingsstatus API answered HTTP %d", response.status_code
+            )
         raise _parse_error(response, "MVA innsendingsstatus API")
 
     try:
         body: Any = response.json()
     except ValueError as err:
+        logger.error(
+            "Skatteetaten MVA innsendingsstatus API returned unreadable JSON", exc_info=err
+        )
         raise SkatteetatenMvaLookupError(
             "Uventet svar fra Skatteetatens API for MVA innsendingsstatus.",
             status_code=response.status_code,

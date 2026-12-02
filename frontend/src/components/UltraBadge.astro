@@ -1,0 +1,25 @@
+---
+/**
+ * Eksklusivt blått avrundet merke for KI-planer som inkluderer toppnivået
+ * «Ultra» (KI Pro og KI Ekspert). Bruker globale .ultra-badge-stiler og
+ * --ultra-*-tokens fra BaseLayout.astro for lik gjengivelse i lyst og mørkt tema.
+ */
+interface Props {
+  label?: string;
+}
+
+const { label = 'Inkluderer Ultra' } = Astro.props;
+---
+
+<span class="ultra-badge">
+  <svg
+    class="ultra-badge-icon"
+    viewBox="0 0 16 16"
+    fill="currentColor"
+    aria-hidden="true"
+    focusable="false"
+  >
+    <path d="M8 1.2 9.65 5.85 14.3 7.5 9.65 9.15 8 13.8 6.35 9.15 1.7 7.5 6.35 5.85 8 1.2Z" />
+  </svg>
+  <span>{label}</span>
+</span>

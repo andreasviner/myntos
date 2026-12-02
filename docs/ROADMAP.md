@@ -5,9 +5,11 @@ has a **manual onboarding lead time** (scopes are ordered via Skatteetaten's
 contact form, ID-porten/Maskinporten integrations are configured in Digdir's
 Samarbeidsportalen) — start phase 0b early, it gates everything after it.
 
-The full gap against Fiken, Tripletex and the other Norwegian programs,
-ranked, is in [FEATURES.md](FEATURES.md). An item moves from there to here
-when work on it starts.
+The full gap against Fiken, Tripletex, PowerOffice Go, 24SevenOffice and the
+other Norwegian programs, ranked, is in [FEATURES.md](FEATURES.md). Queued
+upcoming waves are tracked in
+[Pipeline (Wave 5+ — Competitor parity)](#pipeline-wave-5--competitor-parity)
+below.
 
 ## Phase 0 — Foundation ✅ (this scaffold)
 
@@ -712,8 +714,26 @@ to every feature from now on, not only to this phase.
 - [x] Outbound webhooks (built 2026-11-29; migration `e4b9c1a73f20`,
       `domain/webhooks/`, `api/v1/webhooks.py`, `/webhooks/`): SSRF-safe public
       HTTPS endpoints, Fernet-encrypted `whsec_...` signing secrets shown once
-      on create/rotate, HMAC-SHA256 signed non-PII event payloads, test-ping
-      and delivery history, admin/owner-only (closed to API keys)
+      on create/rotate, HMAC-SHA256 signed non-PII event payloads, live
+      post-commit event dispatch across 9 accounting events (`faktura.utstedt`,
+      `faktura.betalt`, `faktura.kreditert`, `faktura.sendt`, `bilag.bokfort`,
+      `leverandorfaktura.bokfort`, `leverandorfaktura.betalt`,
+      `innkommende.mottatt`, `periodelas.endret`), test-ping, delivery history
+      with manual retry (`send-pa-nytt`), public event catalog
+      (`GET /api/v1/webhooks/events`), admin/owner-only (closed to API keys)
+- [x] Developer portal & API DX upgrade (built 2026-11-29; migration
+      `e651f8a3c615`, `api/openapi.py`, `auth/idempotency.py`,
+      `frontend/src/pages/api.astro`, `frontend/src/lib/apiexplorer.ts`):
+      OpenAPI 3.1 craftsmanship (short collision-free ASCII `operationId`s,
+      `components.securitySchemes`, 7 `x-tagGroups`, shared error/approval
+      schemas, 100% rich route docs), public `/api/` developer portal with
+      tabbed quickstarts, zero-CDN interactive OpenAPI explorer, live
+      `GET /api/v1/meta/errors` catalogue, opt-in `Idempotency-Key` (24 h
+      replay + 409 conflict detection), `X-Request-Id` & `X-RateLimit-*`
+      headers, CORS `expose_headers`, direct `GET` lookups for
+      `bilag/{voucher_id}`, `parties/{party_pk}`, `produkter/{product_id}`,
+      rich filtering on `parties`/`faktura`/`cashflow`/`bilag`/`kontoplan`, and
+      atomic batch manual voucher posting (`POST .../manuelt-bilag/batch`)
 - [x] Interactive Kontohjelp, Regnskapsordbok and in-app contextual help drawer
       (built 2026-11-29, zero DB migrations; `domain/kontohjelp/`,
       `api/v1/kontohjelp.py`, `/kontohjelp/`, `? Hjelp` drawer in
@@ -722,7 +742,7 @@ to every feature from now on, not only to this phase.
       glossary terms, live kontoplan + AS/ENK + MVA enrichment) and per-route
       in-drawer help article reader over `/llms/help/...` with keyboard
       shortcut `?`
-- [ ] Developers: sandbox companies, a developer page
+- [ ] Developers: sandbox companies
 
 ## Phase A: Analyse
 
@@ -836,6 +856,209 @@ its current system, with its accountant checking the books and the year-end.
       (`POST …/bank/linjer/{line_id}/sammensatt`, «Del opp i sammensatt bilag»
       on `/bank/`, 2026-11-29), rather than registering the settlement first
       and matching it after
+
+## Pipeline (Wave 5+ — Competitor parity)
+
+Added 2026-11-30 from the refreshed competitor gap audit in
+[FEATURES.md](FEATURES.md). Ordered by dependency and switcher impact; every
+item ships as a public `/api/v1` feature with agent skills, help articles and
+`llms.txt` entries per CLAUDE.md rule 8.
+
+### Wave 5 — Live bank, bill payments & EEA outbound delivery
+
+- [x] **EEA outbound transactional email delivery** (`FEATURES.md #69`, built
+      2026-11-30, `core/doc_mail.py`, `api/v1/dokument_portal.py`,
+      `/massefakturering/`): dedicated EEA-compliant SMTP/HTTP document mailer
+      with audit log (`document_email_log`) for customer invoices, credit notes,
+      quotes, reminders and payslips (separate from Cloudflare non-accounting
+      account mail; awaits production EEA SMTP/HTTP credentials)
+- [~] **Live bank integration / PSD2 feed** (`FEATURES.md #9`): PSD2 Open
+      Banking framework, provider abstraction (ZTL / Aritma / Neonomics) and
+      90/180-day consent lifecycle built 2026-11-30 (`integrations/open_banking.py`,
+      `/betalinger/`); awaits commercial aggregator contract & live keys
+- [x] **Multi-bank-account GL mapping, FX bank accounts & credit lines**
+      (`FEATURES.md #73`, built 2026-11-30, `domain/bank/`, `/betalinger/`):
+      each `CompanyBankAccount` maps to its own GL account (`1920`, `1921`,
+      `2390` driftskreditt) & currency, compares statement closing balances
+      against that GL account, imports FX `camt.053` statements with Norges Bank
+      rates, and splits one posted voucher across multiple bank lines (many-to-one)
+- [x] **In-app payment initiation (`remittering`) & ISO 20022 `pain.001`**
+      (`FEATURES.md #11`, `#72`, built 2026-11-30, `domain/bank/pain001.py`,
+      `api/v1/bank_payments.py`, `/betalinger/`): payment batches for supplier
+      invoices, payroll nettolønn, forskuddstrekk, AGA, MVA & tax with human
+      four-eyes approval, ISO 20022 `pain.001.001.03` XML export and `pain.002`
+      status feedback import (direct bank-API transmission awaits `#9` contract)
+- [x] **Nets OCR / `camt.054` automated incoming KID matching**
+      (`FEATURES.md #16`, built 2026-11-30, `domain/bank/ocr.py`, `/betalinger/`):
+      Nets OCR Giro fixed-width & ISO 20022 `camt.054` XML parser with automatic
+      KID matching and 1-click booking against open customer invoices (direct
+      Nets feed awaits commercial OCR agreement)
+- [x] **Foreign-currency supplier invoices (`2400`) & year-end FX revaluation**
+      (`FEATURES.md #74`, built 2026-11-30, `domain/leverandor/revaluation.py`,
+      `/leverandorfaktura/`): full non-NOK supplier invoices & credit notes on
+      `2400`, Norges Bank midkurs, realized agio (`8060`) / disagio (`8160`) on
+      settlement, and year-end unrealized FX revaluation (`valutavurdering`)
+
+### Wave 6 — Timelister, absence (`ferie og fravær`) & full payroll/HR
+
+- [x] **Employee timesheets (`timelister`), clock-in/out, approval & payroll
+      transfer** (`FEATURES.md #70`, built 2026-11-30, `domain/timer/timelister.py`,
+      `/timelister/`): Mon–Sun weekly timesheet grid per `Employee`, live
+      stopwatch (`stempling`), manager approval & period locking, overtime types
+      (50 % / 100 % / evening / weekend), flexitime/timebank (`avspasering`),
+      and 1-click transfer of approved hours directly into `/lonn/` payroll runs
+- [x] **Vacation, sick leave & absence management (`ferie og fravær`)**
+      (`FEATURES.md #71`, built 2026-11-30, `domain/fravaer/`, `/fravaer/`):
+      live `feriesaldo` with carryover, employee absence requests & approvals
+      (`ferie`, `egenmelding`, `sykemelding`, `omsorgsdager`, `permisjon`),
+      16-day arbeidsgiverperiode & statutory week 4/7/26/52 follow-up alerts,
+      and 1-click NAV refund claim drafts
+- [~] **Digital NAV Inntektsmelding & Sykmelding integration**
+      (`FEATURES.md #76`): NAV Inntektsmelding pre-fill from 3-month payroll
+      history, XML & A4 PDF export built 2026-11-30 (`domain/fravaer/inntektsmelding.py`,
+      `/fravaer/`); direct NAV Maskinporten API submission & Altinn sykmelding
+      feed await NAV vendor scope approval
+- [x] **Complete Norwegian payroll depth (`lønn` extensions)**
+      (`FEATURES.md #72`, built 2026-11-30, `domain/lonn/benefits.py`,
+      `api/v1/ansattportal.py`, `/lonn/`, `/min-lonn/`): taxable benefits in kind
+      (`naturalytelser`: EKOM, firmabil, forsikring, fri bolig) wired into tax,
+      AGA & A-melding; wage garnishments (`utleggstrekk`, `bidragstrekk`,
+      fagforeningskontingent) with balance tracking; custom `lønnsarter`,
+      `styrehonorar`, `frilanser` & `kår`; and employee self-service portal
+      (`/min-lonn/`)
+- [x] **HR & personnel module (`HR / personal`)** (`FEATURES.md #85`, built
+      2026-11-30, `domain/hr/`, `/hr/`): employee `personalmappe`, post-July-2024
+      aml. § 14-6 employment contract PDF generator, onboarding/offboarding
+      checklists, certificate expiry tracking, company equipment register and
+      next-of-kin records
+
+### Wave 7 — Delivery channels, collections, project accounting & budgeting depth
+
+- [ ] **B2C invoice delivery channels** (`FEATURES.md #29`): eFaktura 2.0 /
+      Vipps eFaktura, AvtaleGiro direct debit, SMS payment notices, and printed
+      postal letter dispatch (requires commercial agreements with Nets/Mastercard,
+      Vipps MobilePay, SMS & print/postal partners)
+- [x] **Customer invoice & quote portal (`fakturalenke`)**
+      (`FEATURES.md #30`, `#26`, built 2026-11-30, `domain/faktura/portal.py`,
+      `/vis-dokument/`, `/massefakturering/`): opaque 256-bit share links for
+      invoices and quotes with PDF/attachment download, read receipts, and
+      1-click online quote acceptance (optional Vipps/card Pay button awaits `#29`)
+- [~] **Scheduled auto-purring & debt collection API hand-off**
+      (`FEATURES.md #15`): per-company auto-purring schedules (`auto_purring_plan`)
+      and structured inkasso export bundles built 2026-11-30 (`/massefakturering/`);
+      live API hand-off to Kravia/Kredinor/Intrum/Svea awaits partner contracts
+- [x] **Mass invoicing, customer groups, extra attachments & delivery notes**
+      (`FEATURES.md #25`, `#26`, built 2026-11-30, `domain/faktura/mass.py`,
+      `pakkseddel.py`, `/massefakturering/`): customer groups (`kundegrupper`),
+      batch draft mass-invoicing, custom extra invoice PDF attachments, and
+      printable A4 `pakkseddel` PDFs
+- [x] **Full project accounting & profitability (`prosjektregnskap`)**
+      (`FEATURES.md #78`, built 2026-11-30, `domain/timer/prosjekt.py`,
+      `/timer/`): fixed-price (`fastpris`) and a-konto milestone invoicing, NOK
+      budgets, employee internal cost rates (`kostpris`), real-time gross margin
+      (`dekningsbidrag`), WIP valuation and sub-project hierarchy rollups
+- [~] **Foreign travel per diem, FX outlays, GPS kjørebok & AutoPASS**
+      (`FEATURES.md #79`): state foreign travel per diem (`utenlandsdietter`),
+      foreign-currency outlays at Norges Bank midkurs, and AutoPASS CSV import
+      built 2026-11-30 (`domain/reise/`, `/reise/`); mobile GPS kjørebok tracked
+      in `#75` (`myntos-mobile`)
+- [x] **Corporate credit card feeds (`firmakort`)** (`FEATURES.md #77`, built
+      2026-11-30, `domain/firmakort/`, `/firmakort/`): Eurocard / DNB / Nordea /
+      Pleo / Mynt CSV import, receipt matching, missing-receipt tracker, booking
+      on `2490`/`1920`, and monthly settlement
+- [x] **Balance sheet, liquidity & dimension budgets + scenarios**
+      (`FEATURES.md #80`, built 2026-11-30, `domain/budsjett/`, `/budsjett/`):
+      multiple budget scenarios, department/project dimension budgets, and
+      `resultat` / `balanse` / `likviditet` budgets with variance & CSV/PDF export
+- [ ] **Electronic BankID signing (`e-signering`)** (`FEATURES.md #81`):
+      native BankID signing for board/general-meeting minutes, employment
+      contracts, engagement letters and customer quotes/agreements (awaits
+      Idura / BankID Signering commercial onboarding)
+
+### Wave 8 — AI automation, bureau workspace, tax edge cases & ecosystem
+
+- [x] **Opt-in automatic posting of incoming invoices & EHF line coding**
+      (`FEATURES.md #46`, built 2026-11-30, `domain/mottak/autopost.py`,
+      `/autopost/`): strictly off by default per company, per-supplier EHF/line
+      coding rules, confidence & amount ceilings, deterministic accounting checks,
+      and full audit log
+- [x] **Actionable AI assistant inside `/ki/` chat** (`FEATURES.md #51`, built
+      2026-11-30, `domain/ki/chat_actions.py`, `/ki/`): prepare invoice, quote,
+      cashflow and manual-voucher drafts from KI chat with human confirm-before-
+      execute cards and logged execution history
+- [x] **Accounting firm / bureau workspace (`byråfunksjonalitet`) & passkeys**
+      (`FEATURES.md #82`, `#19`, built 2026-11-30, `domain/byraa/`,
+      `auth/passkeys.py`, `/byraa/`, `/konto/`): AML/KYC/PEP & beneficial owner
+      assessments, GRFS `oppdragsavtale` A4 PDFs, period/year-end checklists,
+      voucher-level comments, pure-Python WebAuthn passkeys, and mandatory 2FA
+      policy per company (live BankID activation awaits Idura onboarding)
+- [~] **Customs declarations (`tolldeklarasjon`)** (`FEATURES.md #40`): customs
+      declaration register, CSV/XML import, and 1-click booking of import VAT
+      codes `81`–`85` built 2026-11-30 (`domain/skatt_ekstra/toll.py`,
+      `/toll-og-mva/`); live Altinn/TVINN pull awaits Tolletaten Maskinporten scope
+- [x] **MVA compensation, proportional input VAT split, OSS/VOEC & per-næring/
+      kommune assets** (`FEATURES.md #23b`, `#83`, built 2026-11-30,
+      `domain/skatt_ekstra/mva_ekstra.py`, `/toll-og-mva/`): automated
+      `forholdsmessig fradrag`, `momskompensasjon`, EU OSS/VOEC summary, and
+      per-næring / per-municipality fixed-asset grouping tags
+- [~] **Competitor migration, standalone year-end & AS liquidation wizard**
+      (`FEATURES.md #17`, `#50`, `#53`): bulk product/party CSV import, bilag
+      ZIP archive import, invoice start-number continuation, standalone AS
+      year-end status from SAF-T, and guided AS `avvikling` wizard with board/GM
+      protocol PDF built 2026-11-30 (`/toll-og-mva/`, `/avvikling/`). Guided
+      company formation (`stiftelse`, `#52`) awaits Brreg API + BankID signing
+- [ ] **Full `myntos-mobile` module parity** (`FEATURES.md #75`): mobile
+      `timelister` & stopwatch, travel claims & GPS kjørebok, push-notification
+      approvals (`attestering`), mobile invoicing/quotes, and employee
+      self-service (lives in the separate private `myntos-mobile` Expo repo)
+- [~] **Developer & partner ecosystem** (`FEATURES.md #54`, `#32`): OAuth 2.1 +
+      PKCE authorization (`/oauth-godkjenn/`), Streamable HTTP Remote MCP server
+      (`/api/v1/mcp`), seeded developer sandbox companies (`/utvikler/`), and
+      Zettle / SumUp / Shopify Payments CSV parsers (`/oppgjor/`) built
+      2026-11-30. Live cloud-drive sync (`#84`), paid credit bureau APIs (`#39`),
+      live payment-provider OAuth sync (`#32`), and OTP pension provider APIs
+      (`#63`) await third-party OAuth apps & commercial contracts
+
+### Wave 9 — ERP, vertical & industry modules
+
+- [x] **Inventory, purchasing & logistics (`lager og innkjøp`)**
+      (`FEATURES.md #56`, built 2026-11-30, `domain/lager/`, `/lager/`):
+      multi-warehouse stock levels, FIFO & weighted-average movements, stocktake
+      (`varetelling`), picking-list PDFs, purchase orders (`innkjøpsordre`) with
+      PDF and goods receipt (`varemottak`)
+- [ ] **Webshop/POS integrations & certified cash register (`kassasystem`)**
+      (`FEATURES.md #57`, `#87`): live Shopify/WooCommerce/POS OAuth connectors
+      and certified counter POS with SAF-T Cash Register export (requires partner
+      apps and statutory kassasystemlova certification)
+- [x] **CRM & sales pipeline** (`FEATURES.md #86`, built 2026-11-30,
+      `domain/crm/`, `/crm/`): multiple contact persons per party, deal stages
+      with weighted pipeline forecast, and follow-up activity log
+- [x] **Shift scheduling (`vaktplan / turnus`) & capacity/resource planning**
+      (`FEATURES.md #67`, built 2026-11-30, `domain/vaktplan/`, `/vaktplan/`):
+      weekly shift builder, publishing, shift swap requests, and employee
+      project capacity allocations
+- [x] **Group consolidation, advanced AS tax & DA/ANS schedules**
+      (`FEATURES.md #60`, `#61`, `#62`, built 2026-11-30, `domain/konsern/`,
+      `/konsern/`): multi-company group consolidation with intercompany
+      eliminations & PDF/CSV export, `mellombalanse` PDF (aksjeloven § 8-2a),
+      RF-1321 summary & XML, and SkatteFUNN / `konsernbidrag` /
+      `rentebegrensning` / DA-ANS `deltakerfastsetting` schedules
+- [x] **Associations & nonprofits (`lag og foreninger`)** (`FEATURES.md #59`,
+      built 2026-11-30, `domain/forening/`, `/forening/`): member register,
+      batch `kontingent` draft invoicing, skatteloven § 6-50 `gaveinnberetning`
+      CSV/XML, and simplified-model `momskompensasjon`
+- [x] **Fishing settlements & Farming quantities** (`FEATURES.md #58`, built
+      2026-11-30, `domain/skatt_ekstra/fiskeri.py`, `/toll-og-mva/`): 11.11 %
+      fishing settlement booking and physical line quantities (litres/kg/head)
+      per driftsgren (Landbrukets Dataflyt remains an owner commercial decision)
+- [x] **Contracts, property leases, HMS checklists & climate accounting**
+      (`FEATURES.md #66`, `#68`, `#88`, built 2026-11-30, `domain/avtaler/`,
+      `domain/klima/`, `/avtaler/`, `/klimaregnskap/`): contract vault with
+      renewal alerts, property/commercial leases with SSB KPI indexation & batch
+      rent invoicing, signed HMS/control checklists, and Scope 1–3 spend +
+      activity `klimaregnskap` with EFRAG VSME PDF/CSV export. Trades wholesaler
+      files (`#65` EFO/NRF/Boligmappa) and embedded finance (`#64` Aprila/Folio)
+      await commercial partner agreements
 
 ## Continuous / before first public release
 

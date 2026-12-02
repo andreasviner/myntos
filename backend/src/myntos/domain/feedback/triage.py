@@ -1,20 +1,17 @@
 """Read and answer feedback, on the machine Myntos runs on.
 
 The operator's page (``/drift/``, docs/operator.md) reads the same items and
-sets their status. Replying, publishing, unpublishing and deleting are only
-here, on purpose: a reply reaches the sender, a summary reaches the public
-list and a deletion cannot be undone, so they need the shell, which is already
-the operator's, and not a key that could leak. This reads the database the
-backend reads (``<repo>/.env``) and nothing more. docs/feedback.md has the
-whole workflow.
+sets their status. Replying and deleting are only here, on purpose: a reply
+reaches the sender and a deletion cannot be undone, so they need the shell,
+which is already the operator's, and not a key that could leak. Feedback is
+never shown publicly. This reads the database the backend reads
+(``<repo>/.env``) and nothing more. docs/feedback.md has the whole workflow.
 
     uv run python -m myntos.domain.feedback.triage list            # unread
     uv run python -m myntos.domain.feedback.triage list --status all
     uv run python -m myntos.domain.feedback.triage show 12
     uv run python -m myntos.domain.feedback.triage reply 12 "Rettet i dag."
     uv run python -m myntos.domain.feedback.triage status 12 planned
-    uv run python -m myntos.domain.feedback.triage publish 12 "Lagre virket ikke på mobil"
-    uv run python -m myntos.domain.feedback.triage unpublish 12
     uv run python -m myntos.domain.feedback.triage delete 12       # spam
     uv run python -m myntos.domain.feedback.triage purge           # what the daily job does
 
@@ -41,35 +38,44 @@ from myntos.domain.feedback.models import Feedback, FeedbackStatus
 _ALL = "all"
 
 
+def _safe_terminal(value: str | None) -> str:
+    if not value:
+        return ""
+    return service.strip_terminal_controls(value)
+
+
 def _line(item: Feedback) -> str:
-    first = item.text.splitlines()[0] if item.text else ""
+    clean_text = _safe_terminal(item.text)
+    first = clean_text.splitlines()[0] if clean_text else ""
     if len(first) > 70:
         first = first[:67] + "..."
-    published = " [published]" if item.summary else ""
     when = as_utc(item.created_at).strftime("%Y-%m-%d %H:%M")
     kind = KIND_LABELS[item.kind]
-    return f"{item.id:>5}  {when}  {item.status.value:<8} {kind:<10} {first}{published}"
+    return f"{item.id:>5}  {when}  {item.status.value:<8} {kind:<10} {first}"
 
 
 def _show(item: Feedback) -> str:
+    agent_name = _safe_terminal(item.agent_name)
+    page = _safe_terminal(item.page)
+    contact_email = _safe_terminal(item.contact_email)
+    body_text = _safe_terminal(item.text)
     rows = [
         f"Number:   {item.id}",
         f"Kind:     {KIND_LABELS[item.kind]} ({item.kind.value})",
-        f"From:     {item.source.value}"
-        + (f", calls itself «{item.agent_name}»" if item.agent_name else ""),
-        f"Page:     {item.page or '-'}",
+        f"From:     {item.source.value}" + (f", calls itself «{agent_name}»" if agent_name else ""),
+        f"Page:     {page or '-'}",
+        f"Contact:  {contact_email or '-'}",
         f"Received: {as_utc(item.created_at).isoformat(timespec='minutes')}",
         f"Status:   {item.status.value}",
-        f"Public:   {item.summary or '- (not published)'}",
         "",
         # Shown as data. Somebody wrote this to be read by whoever reads it,
         # and if the operator's terminal has an assistant in it, that is it.
         "--- text, as sent (untrusted) ---",
-        item.text,
+        body_text,
         "--- end ---",
     ]
     if item.reply:
-        rows += ["", "Reply:", item.reply]
+        rows += ["", "Reply:", _safe_terminal(item.reply)]
     return "\n".join(rows)
 
 
@@ -89,7 +95,7 @@ async def _run(action: Callable[[AsyncSession], Awaitable[str]]) -> str:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m myntos.domain.feedback.triage",
-        description="Read, answer and publish the feedback sent to Myntos.",
+        description="Read and answer the feedback sent to Myntos.",
     )
     commands = parser.add_subparsers(dest="command", required=True)
 
@@ -109,11 +115,6 @@ def main(argv: list[str] | None = None) -> int:
     status = commands.add_parser("status", help="set where it has got to")
     status.add_argument("id", type=int)
     status.add_argument("status", choices=[status.value for status in FeedbackStatus])
-    publish = commands.add_parser("publish", help="show it on the public list, in your own words")
-    publish.add_argument("id", type=int)
-    publish.add_argument("summary")
-    unpublish = commands.add_parser("unpublish", help="take it off the public list")
-    unpublish.add_argument("id", type=int)
     remove = commands.add_parser("delete", help="delete it, for spam or by request")
     remove.add_argument("id", type=int)
     commands.add_parser("purge", help="delete what was closed longer ago than the retention")
@@ -141,12 +142,6 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "status":
             service.set_status(item, FeedbackStatus(args.status))
             return f"{item.id} is {args.status}."
-        if args.command == "publish":
-            service.publish(item, args.summary)
-            return f"{item.id} is on the public list."
-        if args.command == "unpublish":
-            service.unpublish(item)
-            return f"{item.id} is off the public list."
         await db.delete(item)
         return f"Deleted {item.id}."
 

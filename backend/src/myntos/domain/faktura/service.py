@@ -38,7 +38,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
-from sqlalchemy import Select, func, select
+from sqlalchemy import Select, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -171,7 +171,12 @@ async def list_documents(
     *,
     company: Company,
     status: InvoiceStatus | None = None,
-    limit: int = 100,
+    document_type: DocumentType | None = None,
+    party_pk: int | None = None,
+    from_date: date | None = None,
+    to_date: date | None = None,
+    search: str | None = None,
+    limit: int | None = 100,
     offset: int = 0,
 ) -> list[SalesDocument]:
     """The invoice book, newest first.
@@ -183,7 +188,32 @@ async def list_documents(
     query = _document_query().where(SalesDocument.company_id == company.id)
     if status is not None:
         query = query.where(SalesDocument.status == status)
-    result = await db.scalars(query.order_by(SalesDocument.id.desc()).limit(limit).offset(offset))
+    if document_type is not None:
+        query = query.where(SalesDocument.document_type == document_type)
+    if party_pk is not None:
+        query = query.where(SalesDocument.party_id == party_pk)
+    if from_date is not None:
+        query = query.where(SalesDocument.issue_date >= from_date)
+    if to_date is not None:
+        query = query.where(SalesDocument.issue_date <= to_date)
+    if search is not None and search.strip():
+        pattern = f"%{search.strip()}%"
+        query = query.where(
+            or_(
+                SalesDocument.document_number.ilike(pattern),
+                SalesDocument.buyer_name.ilike(pattern),
+                SalesDocument.buyer_orgnr.ilike(pattern),
+                SalesDocument.payment_reference.ilike(pattern),
+                SalesDocument.buyer_reference.ilike(pattern),
+                SalesDocument.order_reference.ilike(pattern),
+            )
+        )
+    query = query.order_by(SalesDocument.id.desc())
+    if offset > 0:
+        query = query.offset(offset)
+    if limit is not None:
+        query = query.limit(limit)
+    result = await db.scalars(query)
     return list(result)
 
 
@@ -443,8 +473,8 @@ async def _build_lines(
         if item.unit_code not in UNIT_CODES:
             raise InvalidLineError(f"ukjent enhet: {item.unit_code!r}")
         quantity = _check_decimal(item.quantity, field="antall", min_exponent=_QUANTITY_EXPONENT)
-        if quantity == ZERO:
-            raise InvalidLineError("antallet kan ikke være null")
+        if quantity <= ZERO:
+            raise InvalidLineError("antallet må være større enn null")
         unit_price = _check_decimal(item.unit_price, field="pris", min_exponent=_PRICE_EXPONENT)
         if unit_price < ZERO:
             raise InvalidLineError("prisen kan ikke være negativ")
@@ -629,6 +659,16 @@ async def update_draft(
     today: date | None = None,
 ) -> SalesDocument:
     """Change a draft. Refuses once the document has been issued."""
+    # Lock the draft row before checking status or calling Norges Bank so two
+    # concurrent issue() calls cannot both pass _assert_draft and allocate two
+    # invoice numbers / duplicate SALG vouchers.
+    locked = await db.scalar(
+        select(SalesDocument)
+        .where(SalesDocument.id == document_pk, SalesDocument.company_id == company.id)
+        .with_for_update()
+    )
+    if locked is None:
+        raise InvoiceNotFoundError("finner ikke fakturaen")
     document = await get_document(db, company=company, document_pk=document_pk)
     _assert_draft(document)
     if bank_account_pk is not None:
@@ -736,6 +776,16 @@ async def delete_draft(db: AsyncSession, *, company: Company, document_pk: int) 
     nothing is missing from the series afterwards. The same call on an issued
     document is refused — that one is corrected with a kreditnota.
     """
+    # Lock the draft row before checking status or calling Norges Bank so two
+    # concurrent issue() calls cannot both pass _assert_draft and allocate two
+    # invoice numbers / duplicate SALG vouchers.
+    locked = await db.scalar(
+        select(SalesDocument)
+        .where(SalesDocument.id == document_pk, SalesDocument.company_id == company.id)
+        .with_for_update()
+    )
+    if locked is None:
+        raise InvoiceNotFoundError("finner ikke fakturaen")
     document = await get_document(db, company=company, document_pk=document_pk)
     _assert_draft(document)
     await db.delete(document)
@@ -996,17 +1046,7 @@ async def _tax_codes(db: AsyncSession, company: Company, codes: set[str]) -> dic
 
 async def _voucher_number(db: AsyncSession, journal: Journal, year: int) -> str:
     """The next bilagsnummer in the sales journal, matching the register's format."""
-    highest = await db.scalar(
-        select(func.max(Transaction.transaction_id)).where(
-            Transaction.journal_id == journal.id, Transaction.financial_year == year
-        )
-    )
-    number = 1
-    if highest is not None:
-        _, _, suffix = str(highest).partition("-")
-        if suffix.isdigit():
-            number = int(suffix) + 1
-    return f"{year}-{number:04d}"
+    return await ledger_service._next_voucher_number(db, journal.id, year)
 
 
 async def issue(
@@ -1030,6 +1070,16 @@ async def issue(
     test, or a future backdated-issue feature — decides what the document's date
     is, and so the e-invoice rule's cutover can be exercised from both sides.
     """
+    # Lock the draft row before checking status or calling Norges Bank so two
+    # concurrent issue() calls cannot both pass _assert_draft and allocate two
+    # invoice numbers / duplicate SALG vouchers.
+    locked = await db.scalar(
+        select(SalesDocument)
+        .where(SalesDocument.id == document_pk, SalesDocument.company_id == company.id)
+        .with_for_update()
+    )
+    if locked is None:
+        raise InvoiceNotFoundError("finner ikke fakturaen")
     document = await get_document(db, company=company, document_pk=document_pk)
     _assert_draft(document)
 

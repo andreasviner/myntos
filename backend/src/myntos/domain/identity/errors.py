@@ -158,6 +158,14 @@ class PermissionDeniedError(AccessError):
     """The user's role does not carry the required permission."""
 
 
+class TwoFactorRequiredError(AccessError):
+    """The company's mandatory 2FA policy requires TOTP, a passkey, or BankID."""
+
+
+class EmailVerificationRequiredError(IdentityError):
+    """The account must confirm its email address before performing this action."""
+
+
 class LastOwnerError(AccessError):
     """The change would leave the organization without an owner."""
 
@@ -488,3 +496,57 @@ class InvalidTotpCodeError(TotpError):
 
 class InvalidTotpChallengeError(TotpError):
     """The login challenge token is unknown, expired, consumed, or out of attempts."""
+
+
+# --- Idempotent request retries (Idempotency-Key header) ------------------------
+
+
+class IdempotencyError(IdentityError):
+    """Base class for ``Idempotency-Key`` refusals."""
+
+
+class InvalidIdempotencyKeyError(IdempotencyError):
+    """The ``Idempotency-Key`` header is empty, too long, or contains invalid characters."""
+
+
+class IdempotencyConflictError(IdempotencyError):
+    """The same ``Idempotency-Key`` was reused with a different request payload or query."""
+
+
+class IdempotencyInProgressError(IdempotencyError):
+    """Another request carrying this ``Idempotency-Key`` is still running."""
+
+
+class IdempotencyNotSupportedError(IdempotencyError):
+    """``Idempotency-Key`` is not supported on multipart uploads or secret-minting routes."""
+
+
+# --- Mobile biometric device sign-in (Face ID / Android Biometrics) -------------
+
+
+class BiometricError(IdentityError):
+    """Base class for hardware-backed mobile biometric device failures."""
+
+
+class InvalidBiometricKeyError(BiometricError):
+    """The submitted public key is not a valid NIST P-256 SubjectPublicKeyInfo key."""
+
+
+class BiometricDeviceLimitError(BiometricError):
+    """The account already has the maximum number of active biometric mobile devices."""
+
+
+class BiometricDeviceNotFoundError(BiometricError):
+    """The caller has no active biometric device with that id."""
+
+
+class InvalidBiometricDeviceError(BiometricError):
+    """The submitted device key id is unknown, revoked, or belongs to a disabled account."""
+
+
+class InvalidBiometricChallengeError(BiometricError):
+    """The biometric login challenge is unknown, expired, consumed, or out of attempts."""
+
+
+class InvalidBiometricSignatureError(BiometricError):
+    """The ECDSA-SHA256 signature did not verify against the enrolled device public key."""

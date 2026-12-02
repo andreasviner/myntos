@@ -1,5 +1,7 @@
 ---
 import ClaimedDialog from '../components/ClaimedDialog.astro';
+import Loader from '../components/Loader.astro';
+import Mascot from '../components/Mascot.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 import { DEFAULT_MODE, MODES, RIGHTS } from '../lib/agentkeys';
 import { LEVELS } from '../lib/datasharing';
@@ -66,9 +68,83 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
       </div>
     </div>
 
-    <div class="empty" id="loading">Henter …</div>
+    <div class="loading-box" id="loading">
+      <Loader variant="screen" label="Henter selskapsinnstillinger …" />
+    </div>
 
     <div id="content" hidden>
+      <nav class="org-jump" id="org-jump" role="tablist" aria-label="Seksjoner for selskapet" hidden>
+        <a
+          href="#selskap"
+          role="tab"
+          id="tab-selskap"
+          data-org-tab="selskap"
+          aria-controls="selskap"
+          aria-selected="true"
+        >
+          Selskapet
+        </a>
+        <a
+          href="#tilgang"
+          role="tab"
+          id="tab-tilgang"
+          data-org-tab="tilgang"
+          aria-controls="tilgang"
+          aria-selected="false"
+        >
+          Tilgang
+        </a>
+        <a
+          href="#altinn"
+          role="tab"
+          id="tab-altinn"
+          data-org-tab="altinn"
+          aria-controls="altinn"
+          aria-selected="false"
+        >
+          Altinn
+        </a>
+        <a
+          href="#efaktura"
+          role="tab"
+          id="tab-efaktura"
+          data-org-tab="efaktura"
+          aria-controls="efaktura"
+          aria-selected="false"
+        >
+          E-faktura
+        </a>
+        <a
+          href="#enhetsregisteret"
+          role="tab"
+          id="tab-enhetsregisteret"
+          data-org-tab="enhetsregisteret"
+          aria-controls="register"
+          aria-selected="false"
+        >
+          Enhetsregisteret
+        </a>
+        <a
+          href="#ki"
+          role="tab"
+          id="tab-ki"
+          data-org-tab="ki"
+          aria-controls="ki"
+          aria-selected="false"
+        >
+          KI i Myntos
+        </a>
+        <a
+          href="#datadeling"
+          role="tab"
+          id="tab-datadeling"
+          data-org-tab="datadeling"
+          aria-controls="datadeling"
+          aria-selected="false"
+        >
+          Datadeling
+        </a>
+      </nav>
       {/* --- Selskapet ------------------------------------------------------
 
           Det siden handler om. Opplysningene står som opplysninger, ikke som
@@ -76,7 +152,7 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
           Kontonummeret hører hit og ikke på fakturaskjemaet: det er det samme
           på hver faktura, og en utstedt faktura kan bare rettes med kreditnota.
           Derfor nekter /faktura/ å utstede så lenge feltet er tomt. */}
-      <section id="selskap" hidden>
+      <section id="selskap" role="tabpanel" aria-labelledby="tab-selskap" hidden>
         <div class="org-section-head">
           <h2>Selskapet</h2>
           <div class="org-section-tools">
@@ -157,7 +233,7 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
           Rett under Selskapet, foran registeroppslaget: å invitere en kollega
           er en av de to tingene noen faktisk gjør på denne siden, og den lå
           tidligere under en tabell man bare leser. */}
-      <section id="tilgang">
+      <section id="tilgang" role="tabpanel" aria-labelledby="tab-tilgang" hidden>
         <h2>Tilgang</h2>
 
         <div class="card">
@@ -226,11 +302,24 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
               <input type="hidden" name="full_name" />
               <label class="field">
                 <span>Rolle</span>
-                <select name="role">
+                <select name="role" id="invite-role-select">
+                  <option value="ansatt">
+                    Ansatt: kun timelister og ansattportal (intet innsyn i regnskap eller regnskaps-KI)
+                  </option>
                   <option value="viewer">Leser: ser regnskapet, kan ikke føre</option>
+                  <option value="revisor">
+                    Revisor: kan lese regnskapet, eksportere SAF-T og se hendelsesloggen
+                  </option>
                   <option value="member" selected>Medlem: kan føre bilag</option>
                   <option value="admin">Administrator: kan også styre selskaper og medlemmer</option>
                   <option value="owner">Eier: kan alt, inkludert abonnement</option>
+                </select>
+              </label>
+              <label class="field" id="invite-portal-wrap" hidden>
+                <span>Startportal i invitasjonslenken</span>
+                <select name="portal">
+                  <option value="timelister" selected>timelister.myntos.no (Timelister)</option>
+                  <option value="ansatt">ansatt.myntos.no (Ansattportal)</option>
                 </select>
               </label>
               <div class="org-knapperad org-form-knapper">
@@ -662,7 +751,7 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
           lenger kan sendes via skjema på altinn.no, som aksjonærregisteroppgaven
           (RF-1086). Bedriften oppretter forespørselen her og godkjenner den en
           gang i Altinn. */}
-      <section id="altinn" hidden>
+      <section id="altinn" role="tabpanel" aria-labelledby="tab-altinn" hidden>
         <div class="org-section-head">
           <h2>Altinn-tilkobling (systembruker)</h2>
           <span class="org-merke" id="altinn-merke" hidden></span>
@@ -715,10 +804,14 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
           Selve registreringen er bare for sending (peppolRegistration=false).
           Mottak er et eget valg under, fordi å registrere et norsk orgnr for
           mottak i Peppol (ELMA) tar over innboksen for leverandørfakturaer. */}
-      <section id="efaktura" hidden>
-        <h2>E-faktura</h2>
+      <section id="efaktura" role="tabpanel" aria-labelledby="tab-efaktura" hidden>
+        <div class="org-section-head">
+          <h2>E-faktura</h2>
+          <span class="org-merke" id="efaktura-merke" hidden></span>
+        </div>
         <div class="card">
           <p class="card-hint" id="efaktura-na"></p>
+          <p class="card-hint" id="efaktura-kvote" hidden></p>
           <p class="card-hint" id="efaktura-les" hidden>
             Bare eiere og administratorer kan registrere selskapet for e-faktura eller endre
             mottak.
@@ -731,17 +824,17 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
               Registrer for e-faktura
             </button>
           </div>
-          <div id="efaktura-mottak" hidden style="margin-top: 1.25rem; padding-top: 1rem; border-top: 1px solid var(--border);">
+          <div id="efaktura-mottak" class="org-efaktura-mottak" hidden>
             <h3>Mottak av e-faktura</h3>
             <p class="card-hint" id="efaktura-mottak-na"></p>
             <p id="efaktura-innboks-rad" hidden>
               <a href="/innkommende/">Åpne Mottatt →</a>
             </p>
-            <label class="checkbox" id="efaktura-mottak-check-rad" hidden style="display: flex; gap: 0.5rem; align-items: flex-start; margin: 0.75rem 0;">
+            <label class="org-agent-check" id="efaktura-mottak-check-rad" hidden>
               <input type="checkbox" id="efaktura-mottak-bekreft" />
               <span>
-                Jeg vet at dette publiserer organisasjonsnummeret i Peppol-nettverket (ELMA) gjennom
-                Myntos, og at mottak i et annet regnskapsprogram må være slått av først.
+                Jeg vet at dette registrerer organisasjonsnummeret for mottak av e-faktura i Myntos,
+                og at mottak i et annet regnskapsprogram må være slått av først.
               </span>
             </label>
             <div class="org-knapperad" id="efaktura-mottak-knapper" hidden>
@@ -775,7 +868,7 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
           Ingenting herfra lagres utover feltene i Selskapet: registeret endrer seg
           uten å si fra, og noe av det er andres personopplysninger som vi ikke
           har noe å gjøre med en gammel kopi av. */}
-      <section id="register" hidden>
+      <section id="register" role="tabpanel" aria-labelledby="tab-enhetsregisteret" hidden>
         <div class="org-section-head">
           <h2>Fra Enhetsregisteret</h2>
           <div class="org-section-tools">
@@ -823,7 +916,10 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
             </div>
           </div>
 
-          <p class="empty" id="register-tomt">Ingenting hentet fra registeret ennå.</p>
+          <div class="empty-box empty-box-compact" id="register-tomt">
+            <Mascot pose="tom" width={88} />
+            <p>Ingenting hentet fra registeret ennå.</p>
+          </div>
 
           <details class="org-mer" id="register-mer" hidden>
             <summary>Alt registeret har om selskapet</summary>
@@ -835,27 +931,29 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
       {/* --- KI i Myntos -------------------------------------------------
 
           Flyttet hit fra /ki/ da /ki/ ble KI-chat og /ki/about/ ble
-          informasjonssiden. Bryteren er den samme: `ki_enabled` står på
-          selskapet, avkrysset betyr av (så en manglende verdi aldri vises som
-          av mens KI er på), og bare eiere og administratorer kan endre den. */}
-      <section id="ki" hidden>
+          informasjonssiden. Bryteren styrer `ki_enabled` på selskapet:
+          avkrysset betyr på (standard), umerket betyr av, og bare eiere og
+          administratorer kan endre den. */}
+      <section id="ki" role="tabpanel" aria-labelledby="tab-ki" hidden>
         <div class="org-section-head">
           <h2>KI i Myntos</h2>
           <div class="org-section-tools">
-            <a class="btn btn-ghost btn-small" href="/ki/about/">Om KI og KI-planer</a>
+            <a class="btn btn-ghost btn-small" href="/planer/">KI-planer</a>
+            <a class="btn btn-ghost btn-small" href="/utvikler/#ki-backend">Egen KI-backend</a>
+            <a class="btn btn-ghost btn-small" href="/ki/about/">Om KI i Myntos</a>
           </div>
         </div>
 
         <div class="card">
           <p class="card-hint" id="ki-om">
-            KI er på. Slår du det av, gjelder det hele programmet for dette selskapet: ingen
-            dokumenter eller bilagsopplysninger sendes til Løynd, KI-chat, lesing av bilag og
+            KI er på. Fjerner du avkrysningen, gjelder det hele programmet for dette selskapet:
+            ingen dokumenter eller bilagsopplysninger sendes til noen KI-modell, KI-chat, lesing av bilag og
             «Dyp KI-analyse» stopper (og det som er lest tidligere brukes ikke), og skjemaene fylles
             ut av programmets egen lesing av PDF-en.
           </p>
           <label class="org-agent-check">
-            <input type="checkbox" id="ki-toggle" />
-            <span id="ki-toggle-tekst">Slå av KI for dette selskapet</span>
+            <input type="checkbox" id="ki-toggle" checked />
+            <span id="ki-toggle-tekst">Bruk KI i Myntos</span>
           </label>
           <p class="card-hint" id="ki-les" hidden>
             Bare eiere og administratorer kan slå KI av eller på for selskapet.
@@ -880,7 +978,7 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
           to forskjellige ting. Det øverste nivået er bilagene slik de er, ikke
           anonymisert. Derfor er det rødt, og derfor må man krysse av for at man
           forstår det før «Lagre» virker. Se docs/data-sharing.md. */}
-      <section id="datadeling" hidden>
+      <section id="datadeling" role="tabpanel" aria-labelledby="tab-datadeling" hidden>
         <div class="org-section-head">
           <h2>Del data for å forbedre Myntos</h2>
           <div class="org-section-tools">
@@ -970,14 +1068,14 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
           som trenger den: en konto uten regnskap i det hele tatt. */}
       <section id="ingen-boker" hidden>
         <h2>Ingen regnskap ennå</h2>
-        <div class="card">
+        <div class="card empty-box">
+          <Mascot pose="velkommen" width={128} />
           <p class="card-hint">
             Du fører ingen regnskap ennå. Å sette opp ett tar et minutt: vi henter selskapet
             fra Altinn eller Enhetsregisteret, så du slipper å skrive inn det som allerede står
-            registrert. Hvert regnskap har sitt eget abonnement, så du betaler for det du
-            faktisk fører.
+            registrert.
           </p>
-          <div class="org-knapperad">
+          <div class="empty-box-actions">
             <a class="btn btn-primary" href="/nytt-selskap/">Sett opp regnskapet</a>
           </div>
         </div>
@@ -1013,6 +1111,50 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
     margin-bottom: 0.4rem;
   }
 
+  .org-jump {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    margin: 0.25rem 0 1.4rem;
+    padding-bottom: 0.85rem;
+    border-bottom: 1px solid var(--border);
+  }
+  .org-jump a {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.42rem 0.9rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-pill);
+    background: var(--surface);
+    color: var(--muted);
+    font-size: 0.88rem;
+    font-weight: 600;
+    text-decoration: none;
+    transition:
+      border-color 120ms ease,
+      background-color 120ms ease,
+      color 120ms ease;
+  }
+  .org-jump a:hover {
+    border-color: var(--accent-line);
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  .org-jump a[aria-selected='true'] {
+    border-color: var(--accent);
+    background: var(--accent);
+    color: var(--accent-fg);
+  }
+  .org-jump a[aria-selected='true']:hover {
+    border-color: var(--accent);
+    background: var(--accent);
+    color: var(--accent-fg);
+  }
+  .org-jump a:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
   /* --- Seksjoner ----------------------------------------------------------
      Overskriften og det man kan gjøre med seksjonen står på samme linje, så
      «Endre» hører synlig til det den endrer. */
@@ -1023,10 +1165,22 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
     align-items: baseline;
     justify-content: space-between;
     gap: 0.6rem 1rem;
-    margin: 2.6rem 0 0.9rem;
+    margin: 0 0 0.9rem;
+  }
+  .org-section-head h2,
+  .org #tilgang > h2 {
+    margin: 0 0 0.9rem;
   }
   .org-section-head h2 {
     margin: 0;
+  }
+  .org #integrasjoner,
+  .org #slett-selskap {
+    margin-top: 1.75rem;
+  }
+  .org #integrasjoner > h2,
+  .org #slett-selskap > h2 {
+    margin: 0 0 0.9rem;
   }
   .org-section-tools {
     display: flex;
@@ -1731,12 +1885,29 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
     padding-top: 1rem;
     border-top: 1px solid var(--border);
   }
+  .org .card-hint + .card-hint {
+    margin-top: 0.6rem;
+  }
+  .org .card-hint + .org-knapperad,
+  .org .card-hint + .org-agent-check,
+  .org .card-hint + .org-datadeling-velg,
+  .org .org-felt + .card-hint {
+    margin-top: 0.85rem;
+  }
+  .org-efaktura-mottak {
+    margin-top: 1.25rem;
+    padding-top: 1rem;
+    border-top: 1px solid var(--border);
+  }
   .org-kopirad {
     display: flex;
+    flex-wrap: wrap;
     gap: 0.5rem;
     margin-top: 0.6rem;
   }
   .org-kopirad input {
+    flex: 1 1 12rem;
+    min-width: 0;
     font-family: var(--font-numeric);
     font-size: 0.85rem;
   }
@@ -1872,7 +2043,8 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
   }
 </style>
 <script>
-  import { CALLBACK_ERRORS } from '../lib/providers';
+  import { reportUnexpectedError, setClientErrorReportingEnabled } from '../lib/clienterrors';
+  import { callbackErrorMessage } from '../lib/providers';
   import {
     ApiError,
     ORGNR_LOCKED,
@@ -1921,7 +2093,13 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
     type RegisteredRoleWithAccess,
     type SystemUserStatus,
   } from '../lib/api';
-  import { systemUserSentence } from '../lib/aksjonaer';
+  import {
+    isSystemUserPending,
+    resolveSystemUserCheck,
+    systemUserSentence,
+    type SystemUserCheckTrigger,
+    type SystemUserPendingFocus,
+  } from '../lib/aksjonaer';
   import {
     DEFAULT_MODE,
     MODES,
@@ -1945,7 +2123,7 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
   import { isoDate, kontonummer, kroner, orgnummer } from '../lib/format';
   import { safeExternalHttpsUrl } from '../lib/links';
   import { confirmOwnership } from '../lib/ownership';
-  import { receivingSentence, standingSentence } from '../lib/peppol';
+  import { ehfQuotaSentence, receivingSentence, standingSentence } from '../lib/peppol';
   import { canInCompany, loadSession, redirectToLogin, setActiveCompany } from '../lib/session';
 
   /**
@@ -1964,11 +2142,179 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
   }
 
   const ROLES: [string, string][] = [
+    ['ansatt', 'Ansatt (kun timelister)'],
     ['viewer', 'Leser'],
+    ['revisor', 'Revisor'],
     ['member', 'Medlem'],
     ['admin', 'Administrator'],
     ['owner', 'Eier'],
   ];
+
+  const PLAN_LABELS: Readonly<Record<string, string>> = {
+    free: 'Gratis',
+    gratis: 'Gratis',
+    start: 'KI Start',
+    starter: 'KI Starter',
+    pluss: 'KI Pluss',
+    medium: 'KI Medium',
+    pro: 'KI Smart',
+    smart: 'KI Smart',
+  };
+
+  function formatPlanName(plan: string): string {
+    const trimmed = plan.trim();
+    if (trimmed === '') return 'Gratis';
+    const mapped = PLAN_LABELS[trimmed.toLowerCase()];
+    if (mapped !== undefined) return mapped;
+    return trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
+  }
+
+  type OrgTab =
+    | 'selskap'
+    | 'tilgang'
+    | 'altinn'
+    | 'efaktura'
+    | 'enhetsregisteret'
+    | 'ki'
+    | 'datadeling';
+
+  function tabForHash(rawHash: string): OrgTab | null {
+    const key = rawHash.replace(/^#/, '').toLowerCase();
+    switch (key) {
+      case 'selskap':
+      case 'eierskap':
+      case 'slett-selskap':
+        return 'selskap';
+      case 'tilgang':
+      case 'integrasjoner':
+      case 'agenter':
+        return 'tilgang';
+      case 'altinn':
+        return 'altinn';
+      case 'efaktura':
+        return 'efaktura';
+      case 'enhetsregisteret':
+      case 'register':
+        return 'enhetsregisteret';
+      case 'ki':
+        return 'ki';
+      case 'datadeling':
+        return 'datadeling';
+      default:
+        return null;
+    }
+  }
+
+  const orgTabLinks = Array.from(document.querySelectorAll<HTMLAnchorElement>('[data-org-tab]'));
+  let activeOrgTab: OrgTab = tabForHash(window.location.hash) ?? 'selskap';
+  let slettSelskapTilgjengelig = false;
+  let integrasjonerTilgjengelig = false;
+  let altinnSettled = false;
+  let altinnTilgjengelig = false;
+  let efakturaSettled = false;
+  let efakturaTilgjengelig = false;
+
+  function syncOrgTabs(): void {
+    const hasSelskap = selskap !== null;
+    show(el('#org-jump'), hasSelskap);
+
+    const showAltinnTab = !altinnSettled || altinnTilgjengelig;
+    const showEfakturaTab = !efakturaSettled || efakturaTilgjengelig;
+    show(el('#tab-altinn'), showAltinnTab);
+    show(el('#tab-efaktura'), showEfakturaTab);
+
+    if (activeOrgTab === 'altinn' && !showAltinnTab) activeOrgTab = 'selskap';
+    if (activeOrgTab === 'efaktura' && !showEfakturaTab) activeOrgTab = 'selskap';
+
+    for (const link of orgTabLinks) {
+      const isSelected = link.dataset.orgTab === activeOrgTab;
+      link.setAttribute('aria-selected', String(isSelected));
+      link.tabIndex = isSelected ? 0 : -1;
+    }
+
+    show(el('#selskap'), hasSelskap && activeOrgTab === 'selskap');
+    show(
+      el('#slett-selskap'),
+      hasSelskap && activeOrgTab === 'selskap' && slettSelskapTilgjengelig,
+    );
+    show(el('#tilgang'), hasSelskap && activeOrgTab === 'tilgang');
+    show(
+      el('#integrasjoner'),
+      hasSelskap && activeOrgTab === 'tilgang' && integrasjonerTilgjengelig,
+    );
+    show(el('#altinn'), hasSelskap && activeOrgTab === 'altinn' && altinnTilgjengelig);
+    show(el('#efaktura'), hasSelskap && activeOrgTab === 'efaktura' && efakturaTilgjengelig);
+    show(el('#register'), hasSelskap && activeOrgTab === 'enhetsregisteret');
+    show(el('#ki'), hasSelskap && activeOrgTab === 'ki');
+    show(el('#datadeling'), hasSelskap && activeOrgTab === 'datadeling');
+  }
+
+  function scrollToOrgSubAnchor(rawHash: string): void {
+    const key = rawHash.replace(/^#/, '').toLowerCase();
+    if (key === 'eierskap' || key === 'integrasjoner' || key === 'slett-selskap') {
+      const target = document.getElementById(key);
+      if (target !== null && !target.hidden) {
+        target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    }
+  }
+
+  function setActiveOrgTab(
+    tab: OrgTab,
+    options: { updateHash?: boolean; focusTab?: boolean } = {},
+  ): void {
+    activeOrgTab = tab;
+    syncOrgTabs();
+    if (options.updateHash === true) {
+      const nextHash = `#${tab}`;
+      if (window.location.hash !== nextHash) {
+        window.history.replaceState(
+          null,
+          '',
+          `${window.location.pathname}${window.location.search}${nextHash}`,
+        );
+      }
+    }
+    if (options.focusTab === true) {
+      orgTabLinks.find((link) => link.dataset.orgTab === tab)?.focus();
+    }
+  }
+
+  function wireOrgTabs(): void {
+    for (const link of orgTabLinks) {
+      link.addEventListener('click', (event) => {
+        // La midtklikk / Ctrl+klikk åpne lenken i ny fane som vanlig.
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
+          return;
+        }
+        event.preventDefault();
+        const tab = link.dataset.orgTab as OrgTab | undefined;
+        if (tab !== undefined) setActiveOrgTab(tab, { updateHash: true });
+      });
+
+      link.addEventListener('keydown', (event) => {
+        const visible = orgTabLinks.filter((item) => !item.hidden);
+        const index = visible.indexOf(link);
+        if (index === -1) return;
+        let nextIndex: number | null = null;
+        if (event.key === 'ArrowRight') nextIndex = (index + 1) % visible.length;
+        else if (event.key === 'ArrowLeft') nextIndex = (index - 1 + visible.length) % visible.length;
+        else if (event.key === 'Home') nextIndex = 0;
+        else if (event.key === 'End') nextIndex = visible.length - 1;
+        if (nextIndex === null) return;
+        event.preventDefault();
+        const targetTab = visible[nextIndex]?.dataset.orgTab as OrgTab | undefined;
+        if (targetTab !== undefined) setActiveOrgTab(targetTab, { updateHash: true, focusTab: true });
+      });
+    }
+
+    window.addEventListener('hashchange', () => {
+      const next = tabForHash(window.location.hash);
+      if (next === null) return;
+      setActiveOrgTab(next);
+      scrollToOrgSubAnchor(window.location.hash);
+    });
+  }
 
   const pageStatus = el<HTMLParagraphElement>('#page-status');
   const inviteStatus = el<HTMLParagraphElement>('#invite-status');
@@ -2101,7 +2447,10 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
   function reportCallbackError(): void {
     const marker = new URLSearchParams(window.location.search).get('error');
     if (marker === null) return;
-    setStatus(pageStatus, CALLBACK_ERRORS[marker] ?? 'Innloggingen feilet. Prøv en gang til.');
+    setStatus(
+      pageStatus,
+      callbackErrorMessage(marker) ?? 'Innloggingen feilet. Prøv en gang til.',
+    );
 
     const url = new URL(window.location.href);
     url.searchParams.delete('error');
@@ -2469,7 +2818,7 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
       // er noe du har over disse bøkene og ikke over kontoen. Ingen blyant på
       // noen av dem — det finnes ingenting å selge ennå, og rollen din er det
       // ikke du som setter.
-      { nokkel: 'plan', navn: 'Abonnement', vis: company.plan },
+      { nokkel: 'plan', navn: 'Abonnement', vis: formatPlanName(company.plan) },
       { nokkel: 'rolle', navn: 'Din rolle', vis: roleLabel(company.role) },
     ];
 
@@ -2753,7 +3102,8 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
 
     tegnFelt(el<HTMLDListElement>('#selskap-felt'), selskapFelter(company), selskapStatus);
     showKontoer(company);
-    show(el('#slett-selskap'), canInCompany(company, 'organization:delete'));
+    slettSelskapTilgjengelig = canInCompany(company, 'organization:delete');
+    syncOrgTabs();
   }
 
   /**
@@ -2808,21 +3158,18 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
     const kept = companies.find((company) => company.id === selskap?.id);
     selskap = kept ?? currentCompany(companies) ?? null;
 
-    show(el('#selskap'), selskap !== null);
     showTittel();
     // Everyone who can open the books may read what the register said: it is a
     // stored answer and a plain lookup. Asking Brønnøysund for a *new* one can
     // move the VAT flag, which is a change to every future invoice, so that
     // button needs the permission editing needs.
-    show(el('#register'), selskap !== null);
     show(el('#register-hent'), mayAdmin());
-    show(el('#ki'), selskap !== null);
-    show(el('#datadeling'), selskap !== null);
     // No books at all is the one case this page cannot answer, so it points at
     // the page that can. Only for someone whose *account* could set one up: an
     // invitation to a refusal is worse than silence, and somebody invited to a
     // company has no account to add one to.
     show(el('#ingen-boker'), companies.length === 0 && konto !== undefined);
+    syncOrgTabs();
     if (selskap === null) {
       showEierskap();
       return;
@@ -2999,7 +3346,7 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
       })
       // Silent, like the Altinn block below: this is an offer, and the books
       // work without it.
-      .catch(() => undefined);
+      .catch((error: unknown) => reportUnexpectedError(error));
   }
 
   /**
@@ -3277,6 +3624,11 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
       unit.registered_on === null ? null : isoDate(unit.registered_on),
     );
     field(list, 'Registrert i Merverdiavgiftsregisteret', yesNo(unit.registered_in_vat_register));
+    field(
+      list,
+      'Registrert i Merverdiavgiftsregisteret fra',
+      unit.registered_in_vat_register_on === null ? null : isoDate(unit.registered_in_vat_register_on),
+    );
     field(list, 'Registrert i Foretaksregisteret', yesNo(unit.registered_in_foretaksregisteret));
     field(list, 'Siste innsendte årsregnskap', unit.last_submitted_annual_accounts);
     field(
@@ -3511,6 +3863,7 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
       city: 'sted',
       organisation_form: 'organisasjonsform',
       vat_registered: 'mva-registrering',
+      vat_registered_from: 'mva-registrert fra',
       in_foretaksregisteret: 'Foretaksregisteret',
       industry_code: 'næringskode',
       industry_description: 'næring',
@@ -3774,6 +4127,7 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
    * cannot ride along on the next one.
    */
   function openInvite(fullName?: string): void {
+    setActiveOrgTab('tilgang', { updateHash: true });
     const form = el<HTMLFormElement>('#invite-form');
     const nameField = form.querySelector<HTMLInputElement>('[name="full_name"]');
     const emailField = form.querySelector<HTMLInputElement>('[name="email"]');
@@ -3850,18 +4204,33 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
       );
     });
 
+    const roleSelect = form.querySelector<HTMLSelectElement>('#invite-role-select');
+    const portalWrap = el<HTMLElement>('#invite-portal-wrap');
+    const syncPortalVisibility = () => {
+      show(portalWrap, roleSelect?.value === 'ansatt');
+    };
+    roleSelect?.addEventListener('change', syncPortalVisibility);
+    syncPortalVisibility();
+
     form.addEventListener('submit', (event) => {
       event.preventDefault();
       const data = new FormData(form);
       const email = String(data.get('email') ?? '').trim();
       const fullName = String(data.get('full_name') ?? '').trim();
+      const role = String(data.get('role') ?? 'member');
+      const rawPortal = String(data.get('portal') ?? '');
+      const portal =
+        role === 'ansatt' && (rawPortal === 'timelister' || rawPortal === 'ansatt')
+          ? rawPortal
+          : undefined;
       submit.disabled = true;
       setStatus(inviteStatus, '');
       void inviteMember(
         bokene().id,
         email,
-        String(data.get('role') ?? 'member'),
+        role,
         fullName === '' ? null : fullName,
+        portal ? { portal } : undefined,
       )
         .then(async (invitation) => {
           reportInvitationSend(invitation, {
@@ -3906,7 +4275,10 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
   /** Legg et nytt svar om selskapet inn der resten av siden leser det. */
   function nyttSelskap(saved: Company): void {
     companies = companies.map((item) => (item.id === saved.id ? saved : item));
-    if (selskap?.id === saved.id) selskap = saved;
+    if (selskap?.id === saved.id) {
+      selskap = saved;
+      setClientErrorReportingEnabled(saved.data_sharing !== 'none');
+    }
   }
 
   function sistBrukt(key: AgentKey): string {
@@ -3991,7 +4363,10 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
     renderAgentKeys(await listAgentKeys(company.id));
     // For seg selv: en liste over ventende forespørsler som ikke kom, skal
     // ikke ta nøklene med seg.
-    void showWaiting(company).catch(() => show(el('#agent-venter'), false));
+    void showWaiting(company).catch((error: unknown) => {
+      reportUnexpectedError(error);
+      show(el('#agent-venter'), false);
+    });
   }
 
   function reportAgents(error: unknown, fallback: string): void {
@@ -4223,7 +4598,8 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
   /** Seksjonen står bare for eiere; for alle andre spørres det ikke engang. */
   async function refreshIntegrations(): Promise<void> {
     const mine = selskap !== null && mayIntegrate();
-    show(el('#integrasjoner'), mine);
+    integrasjonerTilgjengelig = mine;
+    syncOrgTabs();
     if (!mine || selskap === null) return;
     el('#integrasjon-selskap-id').textContent = String(selskap.id);
     renderIntegrationKeys(await listIntegrationKeys(selskap.id));
@@ -4312,21 +4688,69 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
 
   const altinnStatus = el<HTMLParagraphElement>('#altinn-status');
   let altinnTegnet: Promise<void> = Promise.resolve();
+  let altinnSvar: SystemUserStatus | null = null;
+  let altinnFokus: SystemUserPendingFocus = 'approve';
+  let altinnSjekker = false;
+  let altinnForlotFane = false;
+  let altinnSistSjekket = 0;
+  let altinnSistLastetId: number | null = null;
+
+  /** Bytter hvilken knapp som er grønn mellom «Godkjenn i Altinn ↗» og «Sjekk status i Altinn». */
+  function applyAltinnButtonTone(focus: SystemUserPendingFocus): void {
+    const confirmLink = el<HTMLAnchorElement>('#altinn-godkjenn');
+    const refreshBtn = el<HTMLButtonElement>('#altinn-oppdater');
+    const checkPrimary = focus === 'check';
+    confirmLink.classList.toggle('btn-primary', !checkPrimary);
+    confirmLink.classList.toggle('btn-ghost', checkPrimary);
+    refreshBtn.classList.toggle('btn-primary', checkPrimary);
+    refreshBtn.classList.toggle('btn-ghost', !checkPrimary);
+  }
 
   async function showAltinn(company: Company): Promise<void> {
+    if (altinnSvar !== null && altinnSvar.company_id !== company.id) {
+      altinnSvar = null;
+      altinnFokus = 'approve';
+      altinnForlotFane = false;
+      altinnSistSjekket = 0;
+      altinnSistLastetId = null;
+      clearStatus(altinnStatus);
+    }
     let answer: SystemUserStatus;
     try {
       answer = await getSystemUserStatus(company.id);
     } catch {
-      show(el('#altinn'), false);
+      altinnSettled = true;
+      altinnTilgjengelig = false;
+      syncOrgTabs();
       return;
     }
     if (selskap?.id !== company.id) return;
     drawAltinn(answer);
+    // Altinn sender brukeren tilbake til /organisasjon/ etter godkjenning i ny fane.
+    // Sjekk automatisk en gang når siden åpnes med en ventende forespørsel, så
+    // kortet oppdaterer seg til «Godkjent» uten et ekstra klikk.
+    const pendingId = answer.system_user?.id ?? null;
+    if (
+      isSystemUserPending(answer) &&
+      mayAdmin() &&
+      company.verified &&
+      pendingId !== null &&
+      altinnSistLastetId !== pendingId
+    ) {
+      altinnSistLastetId = pendingId;
+      void sjekkAltinnStatus('load');
+    }
   }
 
   function drawAltinn(answer: SystemUserStatus): void {
-    show(el('#altinn'), true);
+    altinnSvar = answer;
+    if (!isSystemUserPending(answer)) {
+      altinnFokus = 'approve';
+      altinnForlotFane = false;
+    }
+    altinnSettled = true;
+    altinnTilgjengelig = true;
+    syncOrgTabs();
     el('#altinn-na').textContent = systemUserSentence(answer);
     const merke = el('#altinn-merke');
     if (answer.approved) {
@@ -4344,11 +4768,7 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
     const may = mayAdmin();
     show(el('#altinn-les'), !may && answer.available);
 
-    const hasPending =
-      answer.available &&
-      !answer.approved &&
-      answer.system_user !== null &&
-      answer.system_user.status === 'new';
+    const hasPending = isSystemUserPending(answer);
     const canCreate = may && answer.available && !answer.approved && !hasPending;
     const confirmLink = el<HTMLAnchorElement>('#altinn-godkjenn');
     const safeConfirmUrl = hasPending ? safeExternalHttpsUrl(answer.system_user?.confirm_url) : null;
@@ -4362,6 +4782,7 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
     const canRefresh = may && answer.available && answer.system_user !== null && !answer.approved;
     show(el('#altinn-opprett'), canCreate);
     show(el('#altinn-oppdater'), canRefresh);
+    applyAltinnButtonTone(hasPending ? altinnFokus : 'approve');
     show(el('#altinn-aksjonaer'), answer.approved);
     show(el('#altinn-aarsregnskap'), answer.approved);
     show(
@@ -4370,13 +4791,79 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
     );
   }
 
+  /**
+   * Henter gjeldende status for systembrukeren fra Altinn.
+   *
+   * Kjøres både ved klikk på «Sjekk status i Altinn», automatisk når brukeren
+   * kommer tilbake fra en annen fane, og en gang ved sidelast etter retur fra
+   * Altinn. Samtidige kall slås sammen slik at retur fra fane ikke sender to
+   * spørringer etter hverandre.
+   */
+  async function sjekkAltinnStatus(trigger: SystemUserCheckTrigger): Promise<void> {
+    if (altinnSjekker) return;
+    const company = selskap;
+    if (company === null || !mayAdmin() || !company.verified) return;
+    if (trigger === 'return') {
+      if (!isSystemUserPending(altinnSvar)) return;
+      if (Date.now() - altinnSistSjekket < 2000) return;
+    }
+
+    const companyId = company.id;
+    const refreshBtn = el<HTMLButtonElement>('#altinn-oppdater');
+    const previousFocus: SystemUserPendingFocus = trigger === 'return' ? 'check' : altinnFokus;
+    if (trigger === 'return') {
+      altinnFokus = 'check';
+      applyAltinnButtonTone('check');
+    }
+
+    altinnSjekker = true;
+    refreshBtn.disabled = true;
+    if (trigger !== 'load') {
+      refreshBtn.textContent = 'Sjekker status i Altinn …';
+      clearStatus(altinnStatus);
+    }
+
+    try {
+      const answer = await refreshSystemUserStatus(companyId);
+      if (selskap?.id !== companyId) return;
+      altinnSistSjekket = Date.now();
+      const outcome = resolveSystemUserCheck({ answer, trigger, previousFocus });
+      altinnFokus = outcome.focus;
+      drawAltinn(answer);
+      if (outcome.statusMessage !== null) {
+        setStatus(altinnStatus, outcome.statusMessage, outcome.statusTone);
+      } else if (trigger === 'manual') {
+        clearStatus(altinnStatus);
+      }
+    } catch (error: unknown) {
+      if (selskap?.id !== companyId) return;
+      altinnSistSjekket = Date.now();
+      if (trigger !== 'load') {
+        setStatus(
+          altinnStatus,
+          error instanceof ApiError
+            ? error.message
+            : 'Klarte ikke å hente status fra Altinn. Prøv igjen.',
+        );
+      }
+    } finally {
+      altinnSjekker = false;
+      refreshBtn.disabled = false;
+      refreshBtn.textContent = 'Sjekk status i Altinn';
+    }
+  }
+
   function wireAltinn(): void {
     const createBtn = el<HTMLButtonElement>('#altinn-opprett');
     createBtn.addEventListener('click', () => {
       createBtn.disabled = true;
       clearStatus(altinnStatus);
-      void createSystemUserRequest(bokene().id)
+      const companyId = bokene().id;
+      void createSystemUserRequest(companyId)
         .then((answer) => {
+          if (selskap?.id !== companyId) return;
+          altinnFokus = 'approve';
+          altinnForlotFane = false;
           drawAltinn(answer);
           setStatus(
             altinnStatus,
@@ -4397,33 +4884,42 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
         });
     });
 
+    // Når brukeren åpner «Godkjenn i Altinn ↗», blir neste steg å sjekke status.
+    // Knappen bytter derfor til grønn med en gang, og retur til fanen sjekker automatisk.
+    const confirmLink = el<HTMLAnchorElement>('#altinn-godkjenn');
+    confirmLink.addEventListener('click', () => {
+      if (!isSystemUserPending(altinnSvar)) return;
+      altinnForlotFane = true;
+      altinnSistSjekket = 0;
+      altinnFokus = 'check';
+      applyAltinnButtonTone('check');
+      clearStatus(altinnStatus);
+    });
+
     const refreshBtn = el<HTMLButtonElement>('#altinn-oppdater');
     refreshBtn.addEventListener('click', () => {
-      refreshBtn.disabled = true;
-      clearStatus(altinnStatus);
-      void refreshSystemUserStatus(bokene().id)
-        .then((answer) => {
-          drawAltinn(answer);
-          setStatus(
-            altinnStatus,
-            answer.approved
-              ? 'Systembrukeren er godkjent i Altinn. Selskapet kan nå sende aksjonærregisteroppgaven fra Myntos.'
-              : 'Status er oppdatert, men forespørselen er ikke godkjent i Altinn ennå.',
-            answer.approved ? 'ok' : undefined,
-          );
-        })
-        .catch((error: unknown) => {
-          setStatus(
-            altinnStatus,
-            error instanceof ApiError
-              ? error.message
-              : 'Klarte ikke å hente status fra Altinn. Prøv igjen.',
-          );
-        })
-        .finally(() => {
-          refreshBtn.disabled = false;
-        });
+      void sjekkAltinnStatus('manual');
     });
+
+    // Brukeren godkjenner i en annen fane eller et annet vindu. Ved retur sjekkes
+    // status automatisk mot Altinn; visibilitychange og focus deler flagget slik
+    // at ett fanebytte bare utløser en forespørsel.
+    const handleReturnFromOtherTab = (): void => {
+      if (!altinnForlotFane || document.visibilityState !== 'visible') return;
+      altinnForlotFane = false;
+      void sjekkAltinnStatus('return');
+    };
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') {
+        if (isSystemUserPending(altinnSvar)) altinnForlotFane = true;
+        return;
+      }
+      handleReturnFromOtherTab();
+    });
+    window.addEventListener('blur', () => {
+      if (isSystemUserPending(altinnSvar)) altinnForlotFane = true;
+    });
+    window.addEventListener('focus', handleReturnFromOtherTab);
   }
 
   // --- E-faktura ------------------------------------------------------------------
@@ -4442,7 +4938,9 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
       answer = await getPeppol(company.id);
     } catch {
       // Ingenting å si er bedre enn et steg som kanskje er feil.
-      show(el('#efaktura'), false);
+      efakturaSettled = true;
+      efakturaTilgjengelig = false;
+      syncOrgTabs();
       return;
     }
     // Byttet selskap mens svaret var underveis: dette svaret hører til et annet.
@@ -4452,9 +4950,29 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
 
   function drawEfaktura(answer: PeppolStanding): void {
     const sentence = standingSentence(answer);
-    show(el('#efaktura'), sentence !== null);
+    efakturaSettled = true;
+    efakturaTilgjengelig = sentence !== null;
+    syncOrgTabs();
     if (sentence === null) return;
     el('#efaktura-na').textContent = sentence;
+    const quotaLine = ehfQuotaSentence(answer);
+    const quotaEl = el('#efaktura-kvote');
+    quotaEl.textContent = quotaLine ?? '';
+    show(quotaEl, quotaLine !== null);
+    const merke = el('#efaktura-merke');
+    if (answer.can_receive) {
+      merke.textContent = 'Sending og mottak på';
+      merke.removeAttribute('data-tone');
+      show(merke, true);
+    } else if (answer.can_send) {
+      merke.textContent = 'Kun sending';
+      merke.setAttribute('data-tone', 'vent');
+      show(merke, true);
+    } else {
+      merke.textContent = 'Ikke aktivert';
+      merke.setAttribute('data-tone', 'vent');
+      show(merke, true);
+    }
     const may = mayAdmin();
     show(el('#efaktura-les'), !may && answer.company_confirmed);
     const bekreft = !answer.company_confirmed;
@@ -4522,7 +5040,7 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
             efakturaStatus,
             enabled
               ? 'Mottak av e-faktura er slått på.'
-              : 'Mottak av e-faktura er slått av. Organisasjonsnummeret er nå frigitt fra Peppol (ELMA).',
+              : 'Mottak av e-faktura er slått av, og organisasjonsnummeret er frigitt for andre programmer.',
             'ok',
           );
         })
@@ -4547,7 +5065,7 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
     offBtn.addEventListener('click', () => {
       if (
         !confirm(
-          'Slå av mottak av e-faktura? Nye leverandørfakturaer sendt over Peppol vil ikke lenger komme inn i Myntos.',
+          'Slå av mottak av e-faktura? Nye leverandørfakturaer sendt som e-faktura vil ikke lenger komme inn i Myntos.',
         )
       ) {
         return;
@@ -4558,9 +5076,9 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
 
   // --- KI i Myntos -----------------------------------------------------------------
   //
-  // Avkrysset betyr av, ikke på, så standardtilstanden (på) alltid er en
-  // umerket boks og et tomt felt aldri kan fremstå som «KI er av». Selskapets
-  // navn hentes direkte fra selskapet lagringen går til.
+  // Avkrysset betyr på (standard), umerket betyr av. API-kontrakten (`ki_enabled`)
+  // lagres direkte som true/false på selskapet. Selskapets navn hentes direkte
+  // fra selskapet lagringen går til.
 
   const kiToggle = el<HTMLInputElement>('#ki-toggle');
   const kiStatus = el<HTMLParagraphElement>('#ki-status');
@@ -4570,11 +5088,11 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
   function showKi(company: Company): void {
     const on = isKiOn(company);
     const may = mayAdmin();
-    kiToggle.checked = !on;
+    kiToggle.checked = on;
     kiToggle.disabled = !may;
-    el('#ki-toggle-tekst').textContent = `Slå av KI for ${company.name}`;
+    el('#ki-toggle-tekst').textContent = `Bruk KI i Myntos for ${company.name}`;
     el('#ki-om').textContent = on
-      ? `KI er på for ${company.name}. Slår du det av, gjelder det hele programmet for dette ` +
+      ? `KI er på for ${company.name}. Fjerner du avkrysningen, gjelder det hele programmet for dette ` +
         'selskapet: ingen dokumenter eller bilagsopplysninger sendes til Løynd, KI-chat, ' +
         'lesing av bilag og «Dyp KI-analyse» stopper (og det som er lest tidligere brukes ikke), ' +
         'og skjemaene fylles ut av programmets egen lesing av PDF-en. Innstillingen gjelder bare ' +
@@ -4595,7 +5113,7 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
   function wireKi(): void {
     kiToggle.addEventListener('change', () => {
       if (selskap === null) return;
-      const wanted = !kiToggle.checked;
+      const wanted = kiToggle.checked;
       kiToggle.disabled = true;
       clearStatus(kiStatus);
       void updateCompany(bokene().id, { ki_enabled: wanted })
@@ -4604,7 +5122,7 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
           showKi(saved);
         })
         .catch((error: unknown) => {
-          kiToggle.checked = wanted;
+          kiToggle.checked = !wanted;
           setStatus(
             kiStatus,
             error instanceof ApiError && error.status === 403
@@ -4790,6 +5308,7 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
     // company, and their sections are hidden rather than removed, so a company
     // the caller *does* manage needs no rewiring, and one they do not still
     // cannot reach the form.
+    wireOrgTabs();
     wireInviteForm();
     wireEierskap();
     wireVarsel();
@@ -4826,49 +5345,19 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
 
     try {
       await refresh();
+      const initialHash = window.location.hash;
+      const initialTab = tabForHash(initialHash) ?? 'selskap';
+      activeOrgTab = initialTab;
+      if (initialTab === 'altinn') await altinnTegnet;
+      if (initialTab === 'efaktura') await efakturaTegnet;
+      if (initialHash.toLowerCase() === '#integrasjoner') await integrasjonerTegnet;
+
+      syncOrgTabs();
       el('#loading').hidden = true;
       el('#content').hidden = false;
-      // /faktura/ links here as #selskap when an invoice cannot be issued for
-      // want of a kontonummer, and ID-porten comes back to it. The browser
-      // resolved the fragment before any of this ran, against an element that
-      // was still hidden, so it never scrolled. Doing it here is the first
-      // moment the section exists on screen. Only for the anchors we send
-      // people to: honouring an arbitrary hash would be a scroll nobody asked
-      // for.
-      // Nøklene har sin egen adresse: e-postene om en nøkkel, KI-siden og
-      // teksten agenten får sender folk hit for å se nøklene, ikke selskapet.
-      if (window.location.hash === '#tilgang') {
-        el('#tilgang').scrollIntoView({ block: 'start' });
-      }
-      // E-postene om en integrasjonsnøkkel og feilmeldingen serveren får,
-      // sender eieren hit. Seksjonen vises når listen er hentet.
-      if (window.location.hash === '#integrasjoner') {
-        void integrasjonerTegnet.then(() => {
-          if (!el('#integrasjoner').hidden) el('#integrasjoner').scrollIntoView({ block: 'start' });
-        });
-      }
-      if (window.location.hash === '#altinn') {
-        void altinnTegnet.then(() => {
-          if (!el('#altinn').hidden) el('#altinn').scrollIntoView({ block: 'start' });
-        });
-      }
-      // /faktura/ og hjelpeartikkelen sender folk hit for å registrere selskapet.
-      // Kortet tegnes når svaret om e-faktura kommer, som kan være etter dette.
-      if (window.location.hash === '#efaktura') {
-        void efakturaTegnet.then(() => {
-          if (!el('#efaktura').hidden) el('#efaktura').scrollIntoView({ block: 'start' });
-        });
-      }
-      // /ki/, /ki/about/ og /analyse/ sender folk hit for å slå KI av eller på.
-      if (window.location.hash === '#ki' && !el('#ki').hidden) {
-        el('#ki').scrollIntoView({ block: 'start' });
-      }
-      // /datadeling/ og hjelpeartikkelen sender folk hit for å velge.
-      if (window.location.hash === '#datadeling' && !el('#datadeling').hidden) {
-        el('#datadeling').scrollIntoView({ block: 'start' });
-      }
-      if (window.location.hash === '#selskap' && !el('#selskap').hidden) {
-        el('#selskap').scrollIntoView({ block: 'start' });
+
+      scrollToOrgSubAnchor(initialHash);
+      if (initialHash === '#selskap' && !el('#selskap').hidden) {
         // The anchor is used for two different errands. The header's company
         // name and its «Ubekreftet» pill both send people here to *look*, and
         // /faktura/ sends them to add the kontonummer it could not issue

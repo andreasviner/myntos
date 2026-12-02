@@ -70,24 +70,37 @@ search this folder for the old label.
 | `myntos-oppgjor` | Payment-service settlements (Vipps, Stripe, Klarna CSV) with VAT-free fee splitting and daily cash register Z-reports (`dagsoppgjør`) |
 | `myntos-bilag` | Every posted voucher, from every journal; one account's movements with its balance |
 | `myntos-regnskap` | The accounts for every year: resultatregnskap and balanse, side by side |
-| `myntos-budsjett` | Annual and monthly budgets per account or NS 4102 group, seeding from prior year (+/- %), live budget vs. actual variance and charts, PDF/CSV export |
+| `myntos-budsjett` | Annual and monthly budgets per account or NS 4102 group, scenarios, dimension budgets, balance/liquidity budgets, seeding from prior year (+/- %), live budget vs. actual variance and charts, PDF/CSV export |
 | `myntos-likviditet` | Live multi-month cash flow forecast (likviditetsprognose) from bank balances, open customer/supplier invoices, recurring templates, MVA and payroll, plus Excel CSV export |
 | `myntos-analyse` | Income, costs and result before tax for any period, against a year earlier, as figures, sentences and charts |
+| `myntos-konsern` | Multi-company group consolidation (`konsern`), intercompany eliminations, interim balance sheets (`mellombalanse`), RF-1321 foreign-company schedules, and advanced AS/DA-ANS tax schedules |
+| `myntos-forening` | Associations and foundations (`forening`): member register, batch membership fee invoicing, § 6-50 gift reporting (CSV/XML), and MVA-kompensasjon |
+| `myntos-avtaler` | Contracts, commercial/property leases with KPI adjustments & batch invoicing, and signed HMS/audit checklists |
+| `myntos-klima` | Climate accounting (`klimaregnskap` / ESG): spend-based Scope 1/2/3 CO2e emissions, activity overrides, PDF/CSV reports |
 | `myntos-faktura` | Sales invoices, full and partial credit notes, line and document discounts, English PDFs, company logo, recurring invoice templates, and sending as EHF over Peppol |
+| `myntos-utsendelse` | Customer invoice/quote share links with read receipts, EEA outbound document email, pakkseddel PDFs, invoice attachments, customer groups, batch draft mass invoicing, auto-purring plans, and inkasso export |
 | `myntos-produkter` | Reusable product and service catalogue (produktregister) with net price, cost price, unit, VAT code and sales account |
+| `myntos-lager` | Inventory and purchasing (`lager og innkjøp`): warehouses, FIFO/weighted-average movements, stocktake (`varetelling`), picking lists, and purchase orders |
 | `myntos-tilbud` | Quotes (`tilbud`) and order confirmations (`ordrebekreftelse`) with product picker, discounts, Norwegian/English PDFs with company logo, lifecycle tracking, and 1-click conversion to draft invoices |
-| `myntos-timer` | Time tracking, projects, hour budgets, rebill expenses with markup, and 1-click billing to a draft sales invoice |
+| `myntos-crm` | CRM and sales pipeline (`salgspipeline`): contact persons, deal stages, weighted pipeline forecast, and follow-up activities |
+| `myntos-timer` | Time tracking, employee `timelister`, live `stempling`, approval, flexitime, payroll transfer, and full project accounting (`prosjektregnskap`, fixed-price `a-konto`, WIP and profitability) |
+| `myntos-vaktplan` | Shift scheduling and capacity (`vaktplan og kapasitet`): weekly rosters, publishing, shift swaps, and project resource allocations |
 | `myntos-purring` | Payment reminders (`betalingspåminnelse`), formal `purring`, `inkassovarsel`, statutory `forsinkelsesrente`, and bad-debt write-offs (`tap på fordring`, 7830) |
-| `myntos-leverandorfaktura` | Unpaid supplier invoices and credit notes on 2400, due dates, partial and full payments, reversals |
+| `myntos-leverandorfaktura` | Unpaid NOK and foreign-currency supplier invoices and credit notes on 2400, agio/disagio settlement, year-end FX revaluation (`valutavurdering`), due dates, partial and full payments, reversals |
 | `myntos-attestering` | Purchase and expense approval flow (attestering): read approval rules, submit supplier invoices and travel claims for human approval, track single or two-person approvals, and withdraw open requests |
 | `myntos-integrasjon` | A server's integration key (rule 15): customers, invoices issued and sent as EHF with no approval, the PDF, the payment state |
 | `myntos-innkommende-efaktura` | Incoming supplier e-invoices (EHF) received over Peppol, and booking them |
+| `myntos-autopost` | Opt-in automatic invoice posting (`autopost`) and supplier EHF line-coding rules with confidence/amount ceilings and audit logs |
 | `myntos-parter` | Customers and suppliers, plus free Enhetsregisteret bankruptcy/liquidation/deletion and supplier VAT registration warnings (`registerkontroll`) |
+| `myntos-byraa` | Accounting bureau workspace (`byrå`): AML/KYC checks, GRFS engagement letters (`oppdragsavtale` PDF), client checklists, voucher comments, 2FA policy status, and OAuth/MCP discovery |
 | `myntos-bank` | Bank statements, matching lines, a voucher for a bank line |
+| `myntos-betalinger` | ISO 20022 `pain.001`/`pain.002` payment batches (`remittering`), Nets OCR Giro and `camt.054` KID matching, bank-to-GL reconciliation, voucher splitting across bank lines, and Open Banking PSD2 consent status |
+| `myntos-firmakort` | Corporate credit cards (`firmakort`): Eurocard/DNB/Nordea/Pleo/Mynt CSV import, receipt matching, booking on 2490/1920, and monthly card settlement |
 | `myntos-mva` | The VAT period, its review, the settings |
 | `myntos-mva-justering` | VAT adjustments (spesifikasjoner) |
+| `myntos-utvidet` | Extended tax, customs and migration (`utvidet`): customs declarations (codes 81–85), proportional VAT, MVA-kompensasjon, OSS/VOEC, per-næring/kommune fixed assets, AS liquidation wizard, standalone SAF-T year-end, fishing 11.11%, line quantities, and bulk CSV/ZIP migration |
 | `myntos-inngaende-balanse` | The opening balance |
-| `myntos-tidligere-program` | The previous program's books from its SAF-T files, read and posted on the server, earlier years too; and the two programs compared |
+| `myntos-tidligere-program` | Auto-detect and import books from SAF-T (XML/ZIP/complete exports), Tripletex CSV dumps, SIE4, GBAT10, or general ledger CSV/Excel on the server, earlier years too; keep export documents; and compare two programs |
 | `myntos-manuelt-bilag` | Manual vouchers: year-end adjustments and corrections typed as debit and credit |
 | `myntos-periodisering` | Monthly accruals (periodisering): spread prepaid costs and deferred income across months, post due installments, cancel or reverse |
 | `myntos-laan` | Loans, exact Decimal amortization schedules (annuitet, serie, avdragsfritt), drawdown and instalment booking, and AS dividend provisions (`8920`/`2800`) and payouts (`2800`/`1920`) |
@@ -100,7 +113,10 @@ search this folder for the old label.
 | `myntos-verdipapirer` | Owned securities register (aksjer, fond, obligasjoner) under fritaksmetoden and annual tax-wealth (formue) valuations for real estate and shares |
 | `myntos-aksjonaer` | An aksjeselskap's shareholder register (aksjeeierbok), Altinn 3 systembruker status, Skatteetaten prefill, and Aksjonærregisteroppgaven (RF-1086) |
 | `myntos-aarsregnskap` | An aksjeselskap's annual accounts (årsregnskap, RR-0002), small-company notes, minutes PDFs, and Altinn 3 filing to Regnskapsregisteret |
-| `myntos-lonn` | Fixed-salary payroll (lønn): settings, employees, employments, 2026 Skattekort fetch/manual entry, AGA zones, feriepenger, OTP, immutable LONN runs/reversals, and payslip PDFs |
+| `myntos-lonn` | Payroll (lønn): settings, employees, employments, 2026 Skattekort, AGA zones, feriepenger, OTP, `naturalytelser`, `utleggstrekk`, custom `lønnsarter`, `styrehonorar`/`frilanser`/`kår`, immutable LONN runs/reversals, and payslip PDFs |
+| `myntos-ansattportal` | Employee self-service portal (`Min lønn`): own masked profile, skattekort status, payslip PDFs, and annual Sammenstillingsoppgave |
+| `myntos-fravaer` | Vacation balances (`feriesaldo`), absence requests/approvals, sick-leave follow-ups, 1-click NAV refund drafts, and NAV Inntektsmelding XML/PDF |
+| `myntos-hr` | HR and personnel (`personalmappe`), post-July-2024 aml. § 14-6 employment contract PDFs, onboarding/offboarding checklists, certificate expiry alerts, and equipment register |
 | `myntos-amelding` | Monthly A-melding (A02) preview and direct submission to Skatteetaten, A03 feedback/payment KIDs, A07 vs. LONN ledger reconciliation, and annual Sammenstillingsoppgave PDFs |
 | `myntos-kontoplan` | The chart of accounts |
 | `myntos-kontohjelp` | Public and company-aware Kontohjelp («Hvilken konto?»), NS 4102 lookup, Regnskapsordbok and per-page contextual help |
@@ -236,27 +252,27 @@ features in the order a person does.
 | Area folder | Pages it explains | Matching skill |
 | --- | --- | --- |
 | `getting-started` | `/registrer/`, `/logg-inn/`, `/bekreft-epost/`, `/glemt-passord/`, `/nytt-passord/`, `/fullfor-registrering/`, `/invitasjon/`, `/nytt-selskap/`, `/kom-i-gang/` | – |
-| `overview` | `/`, `/frister/`, `/meldinger/`, `/kontohjelp/` | `myntos-selskap`, `myntos-frister`, `myntos-meldinger`, `myntos-kontohjelp` |
-| `payments` | `/kontantstrom/`, `/oppgjor/` | `myntos-kontantstrom`, `myntos-oppgjor` |
+| `overview` | `/`, `/frister/`, `/meldinger/`, `/kontohjelp/`, `/forening/`, `/avtaler/` | `myntos-selskap`, `myntos-frister`, `myntos-meldinger`, `myntos-kontohjelp`, `myntos-forening`, `myntos-avtaler` |
+| `payments` | `/kontantstrom/`, `/oppgjor/`, `/firmakort/` | `myntos-kontantstrom`, `myntos-oppgjor`, `myntos-firmakort` |
 | `travel` | `/reise/` | `myntos-reise` |
 | `vouchers` | `/bilag/` | `myntos-bilag` |
-| `reports` | `/regnskap/`, `/budsjett/`, `/likviditet/` | `myntos-regnskap`, `myntos-budsjett`, `myntos-likviditet` |
+| `reports` | `/regnskap/`, `/budsjett/`, `/likviditet/`, `/konsern/`, `/klimaregnskap/` | `myntos-regnskap`, `myntos-budsjett`, `myntos-likviditet`, `myntos-konsern`, `myntos-klima` |
 | `analysis` | `/analyse/` | `myntos-analyse` |
-| `invoices` | `/faktura/`, `/produkter/`, `/tilbud/`, `/timer/`, `/innkommende/`, `/leverandorfaktura/`, `/attestering/` | `myntos-faktura`, `myntos-produkter`, `myntos-tilbud`, `myntos-timer`, `myntos-innkommende-efaktura`, `myntos-leverandorfaktura`, `myntos-attestering` |
-| `customers-and-suppliers` | `/parter/` | `myntos-parter` |
-| `bank` | `/bank/` | `myntos-bank` |
-| `vat` | `/mva/`, `/mva-justeringer/` | `myntos-mva`, `myntos-mva-justering` |
-| `opening-balance-and-year-end` | `/inngaende-balanse/`, `/tidligere-program/`, `/manuelt-bilag/`, `/periodisering/`, `/laan/`, `/anlegg/`, `/arsavslutning/`, `/avstemming/`, `/perioder/` | `myntos-inngaende-balanse`, `myntos-tidligere-program`, `myntos-manuelt-bilag`, `myntos-periodisering`, `myntos-laan`, `myntos-anlegg`, `myntos-arsavslutning`, `myntos-avstemming`, `myntos-perioder` |
+| `invoices` | `/faktura/`, `/massefakturering/`, `/vis-dokument/`, `/produkter/`, `/lager/`, `/tilbud/`, `/timer/`, `/innkommende/`, `/autopost/`, `/leverandorfaktura/`, `/attestering/` | `myntos-faktura`, `myntos-utsendelse`, `myntos-produkter`, `myntos-lager`, `myntos-tilbud`, `myntos-timer`, `myntos-innkommende-efaktura`, `myntos-autopost`, `myntos-leverandorfaktura`, `myntos-attestering` |
+| `customers-and-suppliers` | `/parter/`, `/crm/` | `myntos-parter`, `myntos-crm` |
+| `bank` | `/bank/`, `/betalinger/` | `myntos-bank`, `myntos-betalinger` |
+| `vat` | `/mva/`, `/mva-justeringer/`, `/toll-og-mva/` | `myntos-mva`, `myntos-mva-justering`, `myntos-utvidet` |
+| `opening-balance-and-year-end` | `/inngaende-balanse/`, `/tidligere-program/`, `/manuelt-bilag/`, `/periodisering/`, `/laan/`, `/anlegg/`, `/arsavslutning/`, `/avvikling/`, `/avstemming/`, `/perioder/` | `myntos-inngaende-balanse`, `myntos-tidligere-program`, `myntos-manuelt-bilag`, `myntos-periodisering`, `myntos-laan`, `myntos-anlegg`, `myntos-arsavslutning`, `myntos-utvidet`, `myntos-avstemming`, `myntos-perioder` |
 | `tax-return` | `/skattemelding/` | `myntos-skattemelding` |
 | `shareholders` | `/aksjonaer/`, and the «Altinn-tilkobling (systembruker)» card on `/organisasjon/` | `myntos-aksjonaer` |
 | `annual-accounts` | `/aarsregnskap/` | `myntos-aarsregnskap` |
-| `payroll` | `/lonn/`, `/amelding/` | `myntos-lonn`, `myntos-amelding` |
+| `payroll` | `/lonn/`, `/timelister/`, `/vaktplan/`, `/fravaer/`, `/hr/`, `/min-lonn/`, `/amelding/` | `myntos-lonn`, `myntos-timer`, `myntos-vaktplan`, `myntos-fravaer`, `myntos-hr`, `myntos-ansattportal`, `myntos-amelding` |
 | `chart-of-accounts` | `/kontoplan/` | `myntos-kontoplan` |
 | `departments` | `/avdelinger/` | `myntos-avdelinger` |
 | `farming` | The «Landbruk» card on `/kontoplan/`, the farm types on `/kontantstrom/`, NIBIO's driftsgrener on `/avdelinger/`, the year-end count and ENK tax cards on `/buskap/`, `/skattemelding/` and `/private-uttak/` | `myntos-landbruk`, `myntos-avdelinger`, `myntos-landbruk-arsoppgjor` |
 | `saf-t` | `/saft/` | `myntos-saft` |
-| `company-and-access` | `/klienter/`, `/organisasjon/`, `/slett-selskap/`, `/datadeling/` | `myntos-selskap` |
-| `ai` | `/ki/`, `/godkjenning/`, `/webhooks/`, the KI part of `/organisasjon/` and «Integrasjoner» there, the «KI-nivå» under every KI box | `myntos-ki`, `myntos-godkjenning`, `myntos-connect`, `myntos-integrasjon` |
+| `company-and-access` | `/klienter/`, `/byraa/`, `/organisasjon/`, `/slett-selskap/`, `/datadeling/` | `myntos-selskap`, `myntos-byraa` |
+| `ai` | `/api/`, `/ki/`, `/ki/selvhosting/`, `/utvikler/`, `/oauth-godkjenn/`, `/godkjenning/`, `/webhooks/`, the KI part of `/organisasjon/` and «Integrasjoner» there, the «KI-nivå» under every KI box | `myntos-ki`, `myntos-godkjenning`, `myntos-connect`, `myntos-integrasjon` |
 | `your-account` | `/konto/`, `/bytt-til-epost/` | – |
 | `feedback` | `/tilbakemelding/`, and the «Si fra» link on `/funksjoner/` | `myntos-tilbakemelding` |
 

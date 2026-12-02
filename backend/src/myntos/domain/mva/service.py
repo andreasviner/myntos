@@ -42,6 +42,7 @@ from myntos.core.clock import utc_now
 from myntos.domain.ledger import kontoplan, posting, vatstatus
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.chart import (
+    IMPORT_INPUT_VAT_ACCOUNT,
     INPUT_VAT_ACCOUNT,
     OUTPUT_VAT_ACCOUNT,
     ROUNDING_ACCOUNT,
@@ -329,14 +330,17 @@ def lines_snapshot(melding: Melding) -> list[dict[str, object]]:
 
 @dataclass(frozen=True)
 class VatBalances:
-    """Output VAT owed (2700, credit side) and input VAT claimed (2710, debit)."""
+    """Output VAT owed (2700, credit side), input VAT claimed (2710, debit),
+    and deductible import VAT claimed (2711, debit).
+    """
 
     output: Decimal
     input: Decimal
+    import_input: Decimal = ZERO
 
     @property
     def net(self) -> Decimal:
-        return self.output - self.input
+        return self.output - self.input - self.import_input
 
 
 async def vat_balances(
@@ -356,7 +360,9 @@ async def vat_balances(
             Transaction.posted_at.is_not(None),
             Transaction.gl_posting_date >= termin.start,
             Transaction.gl_posting_date <= termin.end,
-            Account.account_number.in_((OUTPUT_VAT_ACCOUNT, INPUT_VAT_ACCOUNT)),
+            Account.account_number.in_(
+                (OUTPUT_VAT_ACCOUNT, INPUT_VAT_ACCOUNT, IMPORT_INPUT_VAT_ACCOUNT)
+            ),
         )
         .group_by(Account.account_number)
     )
@@ -364,14 +370,17 @@ async def vat_balances(
         query = query.where(*ledger_service.not_a_settlement())
     output = ZERO
     input_ = ZERO
+    import_input = ZERO
     for number, debit, credit in await db.execute(query):
         debit = debit or ZERO
         credit = credit or ZERO
         if number == OUTPUT_VAT_ACCOUNT:
             output = credit - debit
+        elif number == IMPORT_INPUT_VAT_ACCOUNT:
+            import_input = debit - credit
         else:
             input_ = debit - credit
-    return VatBalances(output=output, input=input_)
+    return VatBalances(output=output, input=input_, import_input=import_input)
 
 
 # --- Overview ---------------------------------------------------------------------
@@ -723,20 +732,25 @@ async def _settled_already(
         .where(
             Account.company_id == company.id,
             TransactionLine.transaction_pk.in_(_settlement_vouchers(company, termin, category)),
-            Account.account_number.in_((OUTPUT_VAT_ACCOUNT, INPUT_VAT_ACCOUNT)),
+            Account.account_number.in_(
+                (OUTPUT_VAT_ACCOUNT, INPUT_VAT_ACCOUNT, IMPORT_INPUT_VAT_ACCOUNT)
+            ),
         )
         .group_by(Account.account_number)
     )
     output = ZERO
     input_ = ZERO
+    import_input = ZERO
     for number, debit, credit in rows:
-        # A settlement debits 2700 by the output VAT it moves and credits 2710
-        # by the input VAT, so these are the amounts moved, signed as owed.
+        # A settlement debits 2700 by the output VAT it moves and credits
+        # 2710 / 2711 by the input VAT, so these are the amounts moved, signed as owed.
         if number == OUTPUT_VAT_ACCOUNT:
             output = (debit or ZERO) - (credit or ZERO)
+        elif number == IMPORT_INPUT_VAT_ACCOUNT:
+            import_input = (credit or ZERO) - (debit or ZERO)
         else:
             input_ = (credit or ZERO) - (debit or ZERO)
-    return VatBalances(output=output, input=input_)
+    return VatBalances(output=output, input=input_, import_input=import_input)
 
 
 async def _rounding_to_settle(
@@ -801,9 +815,61 @@ async def to_settle(
     chosen = naering if naering is not None else setup.main
     melding = await build_melding(db, company, termin, chosen, setup)
     already = await _settled_already(db, company, termin, chosen.category)
+    # Split-næring companies that also post deductible import VAT onto 2711 must
+    # clear 2711 separately from 2710 so 2711 does not drift while 2710 goes negative.
+    import_rows = list(
+        await db.execute(
+            select(
+                TransactionLine.transaction_pk,
+                Transaction.gl_posting_date,
+                TransactionLine.debit,
+                TransactionLine.credit,
+            )
+            .join(Account, Account.id == TransactionLine.account_id)
+            .join(Transaction, Transaction.id == TransactionLine.transaction_pk)
+            .join(Journal, Journal.id == Transaction.journal_id)
+            .where(
+                Journal.company_id == company.id,
+                Transaction.posted_at.is_not(None),
+                Transaction.gl_posting_date >= termin.start,
+                Transaction.gl_posting_date <= termin.end,
+                Account.account_number == IMPORT_INPUT_VAT_ACCOUNT,
+                *ledger_service.not_a_settlement(),
+            )
+        )
+    )
+    booked_import_input = ZERO
+    if import_rows:
+        tx_pks = sorted({int(row[0]) for row in import_rows})
+        basis_rows = list(
+            await db.execute(
+                select(
+                    TransactionLine.transaction_pk,
+                    Transaction.gl_posting_date,
+                    Account.account_number,
+                )
+                .join(Transaction, Transaction.id == TransactionLine.transaction_pk)
+                .join(Account, Account.id == TransactionLine.account_id)
+                .join(TaxCode, TaxCode.id == TransactionLine.tax_code_id)
+                .where(
+                    TransactionLine.transaction_pk.in_(tx_pks),
+                    TaxCode.is_reportable.is_(True),
+                )
+            )
+        )
+        tx_category: dict[int, Meldingskategori] = {}
+        for tx_pk, gl_date, acc_no in basis_rows:
+            tx_category.setdefault(int(tx_pk), setup.of_line(gl_date, str(acc_no)))
+        for tx_pk, _gl_date, debit, credit in import_rows:
+            owner = tx_category.get(int(tx_pk), setup.main.category)
+            if owner is chosen.category:
+                booked_import_input += (debit or ZERO) - (credit or ZERO)
+
+    booked_regular_input = melding.booked_input_vat - booked_import_input
     return VatBalances(
         output=melding.booked_output_vat - already.output,
-        input=melding.booked_input_vat - already.input,
+        input=booked_regular_input - already.input,
+        import_input=booked_import_input - already.import_input,
     )
 
 
@@ -839,7 +905,12 @@ async def post_settlement(
     chosen = naering if naering is not None else setup.main
     balances = await to_settle(db, company, termin, chosen, setup)
     rounding = await _rounding_to_settle(db, company, termin, chosen, setup)
-    if balances.output == ZERO and balances.input == ZERO and rounding == ZERO:
+    if (
+        balances.output == ZERO
+        and balances.input == ZERO
+        and balances.import_input == ZERO
+        and rounding == ZERO
+    ):
         return None
 
     if rounding != ZERO:
@@ -865,6 +936,16 @@ async def post_settlement(
     if balances.input != ZERO:
         lines.append(
             _side("2", accounts[INPUT_VAT_ACCOUNT], balances.input, debit=False, text=text)
+        )
+    if balances.import_input != ZERO:
+        lines.append(
+            _side(
+                "2b",
+                accounts[IMPORT_INPUT_VAT_ACCOUNT],
+                balances.import_input,
+                debit=False,
+                text=text,
+            )
         )
     if balances.net - rounding != ZERO:
         lines.append(
@@ -916,13 +997,17 @@ async def unsettled_terms(db: AsyncSession, company: Company, year: int) -> list
     if not setup.is_split:
         for termin in terminer(setup.main.period_type, year):
             balances = await vat_balances(db, company, termin, include_settlement=True)
-            if balances.output != ZERO or balances.input != ZERO:
+            if balances.output != ZERO or balances.input != ZERO or balances.import_input != ZERO:
                 labels.append(termin.label)
         return labels
     for chosen in setup.all:
         for termin in chosen.terminer(year):
             remaining = await to_settle(db, company, termin, chosen, setup)
-            if remaining.output != ZERO or remaining.input != ZERO:
+            if (
+                remaining.output != ZERO
+                or remaining.input != ZERO
+                or remaining.import_input != ZERO
+            ):
                 labels.append(f"{termin.label} ({chosen.label.lower()})")
     return labels
 
@@ -1010,8 +1095,13 @@ async def payments(
     terms = sorted(chains.values(), key=lambda chain: termin_of_filing(chain[0]).end)
     if not terms:
         return {}
-    reversed_ = select(Transaction.reverses_transaction_pk).where(
-        Transaction.reverses_transaction_pk.is_not(None)
+    reversed_ = (
+        select(Transaction.reverses_transaction_pk)
+        .join(Journal, Journal.id == Transaction.journal_id)
+        .where(
+            Journal.company_id == company.id,
+            Transaction.reverses_transaction_pk.is_not(None),
+        )
     )
     rows = await db.execute(
         select(

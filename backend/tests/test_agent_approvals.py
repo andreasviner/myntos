@@ -151,7 +151,8 @@ def test_a_preview_runs_for_a_key_that_may_only_ask_to_write(client: TestClient)
         json={"lines": []},
         headers=header,
     )
-    assert review.status_code != 202, review.text
+    assert review.status_code == 200, review.text
+    assert review.json()["postable"] is False
 
 
 def test_a_malformed_request_is_refused_not_held(client: TestClient) -> None:

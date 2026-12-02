@@ -1,4 +1,6 @@
 ---
+import Loader from '../components/Loader.astro';
+import Mascot from '../components/Mascot.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 ---
 
@@ -37,20 +39,23 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   </header>
 
   <p class="lead">
-    Her står det en KI-agent eller et program med nøkkel har bedt om å få gjøre i regnskapet, og som
-    venter på deg. Ingenting av det er gjort før du godkjenner det. Hva hver nøkkel får gjøre selv og
-    hva den må spørre om, velger du når du lager den under
-    <a href="/organisasjon/#tilgang">Innstillinger for selskapet → Tilgang</a>.
+    Se over og godkjenn forslag fra KI-agenter eller integrasjoner før noe bokføres. Rettigheter
+    styres under <a href="/organisasjon/#tilgang">Innstillinger → Tilgang</a>.
   </p>
 
   <p class="status" id="page-status" hidden></p>
-  <div class="empty" id="loading">Henter …</div>
+  <div class="loading-box" id="loading">
+    <Loader variant="screen" label="Henter godkjenninger …" />
+  </div>
 
   <section id="content" hidden aria-live="polite">
     <h2>Venter på deg</h2>
-    <p class="card-hint" id="ingen-venter" hidden>
-      Ingenting venter på godkjenning. Når en agent med «Spør meg først» ber om noe, står det her.
-    </p>
+    <div class="card empty-box empty-box-compact" id="ingen-venter" hidden>
+      <Mascot pose="kaffe" width={112} />
+      <p>
+        Ingenting venter på godkjenning. Når en agent med «Spør meg først» ber om noe, står det her.
+      </p>
+    </div>
     {/* Kortene bygges i skriptet; stilene står under :global(), forankret i
         listen som er i markupen (docs/frontend-conventions.md). */}
     <div class="liste" id="venter"></div>
@@ -114,7 +119,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   /** Det agenten sendte, som felt og verdi, bak en utvidelse. */
   function details(approval: Approval): HTMLElement | null {
-    const rows = requestFields(approval.body ?? approval.form);
+    const rows = requestFields(approval.body ?? approval.form, approval.query);
     if (rows.length === 0) return null;
     const box = node('details', 'detaljer');
     box.append(node('summary', '', 'Det som blir sendt'));
@@ -142,7 +147,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               setStatus(pageStatus, 'Filen er ikke lagret her lenger.');
               return;
             }
-            window.open(URL.createObjectURL(blob), '_blank', 'noopener');
+            const blobUrl = URL.createObjectURL(blob);
+            window.open(blobUrl, '_blank', 'noopener');
+            window.setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
           });
         });
         item.append(open);

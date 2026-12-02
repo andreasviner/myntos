@@ -9,6 +9,17 @@
  * toggle afterwards.
  */
 
+import { shouldShowFeedbackFab } from './feedback';
+import { openFeedbackDialog } from './feedbackwidget';
+import { isEnglish, LANG_EVENT, t } from './i18n';
+import {
+  ALL_QUICK_NAV_ITEMS,
+  displayNavGroup,
+  displayNavLabel,
+  filterQuickNav,
+  type NavModuleItem,
+} from './quicknav';
+
 export type Theme = 'dark' | 'light';
 
 const THEME_KEY = 'myntos.theme';
@@ -32,15 +43,28 @@ export function applyTheme(theme: Theme, remember = true): void {
   if (theme === 'dark') document.documentElement.dataset.theme = 'dark';
   else delete document.documentElement.dataset.theme;
 
+  const themeMeta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+  if (themeMeta !== null) themeMeta.content = theme === 'dark' ? '#0a100f' : '#ffffff';
+
   // Only an actual choice is stored. Writing on every page load would turn the
   // default into a decision the visitor never made, and make a later change of
   // default invisible to everyone who had ever loaded the site.
-  if (remember) storage()?.setItem(THEME_KEY, theme);
+  if (remember) {
+    try {
+      storage()?.setItem(THEME_KEY, theme);
+    } catch {
+      // Locked-down or full storage must not break theme toggling.
+    }
+  }
 
   for (const button of document.querySelectorAll<HTMLButtonElement>('[data-theme-toggle]')) {
-    const next = theme === 'dark' ? 'lyst' : 'mørkt';
-    button.setAttribute('aria-label', `Bytt til ${next} tema`);
-    button.title = `Bytt til ${next} tema`;
+    const label = isEnglish()
+      ? theme === 'dark'
+        ? 'Switch to light theme'
+        : 'Switch to dark theme'
+      : `Bytt til ${theme === 'dark' ? 'lyst' : 'mørkt'} tema`;
+    button.setAttribute('aria-label', label);
+    button.title = label;
   }
 }
 
@@ -51,6 +75,9 @@ export function initThemeToggle(): void {
       applyTheme(currentTheme() === 'dark' ? 'light' : 'dark');
     });
   }
+  document.addEventListener(LANG_EVENT, () => {
+    applyTheme(currentTheme(), false);
+  });
 }
 
 function triggers(): HTMLButtonElement[] {
@@ -83,6 +110,11 @@ function setOpen(trigger: HTMLButtonElement, open: boolean): void {
  */
 export function closeMenus(): void {
   for (const trigger of triggers()) setOpen(trigger, false);
+  const merFilter = document.querySelector<HTMLInputElement>('[data-mer-filter]');
+  if (merFilter !== null && merFilter.value !== '') {
+    merFilter.value = '';
+    merFilter.dispatchEvent(new Event('input'));
+  }
 }
 
 /**
@@ -162,5 +194,195 @@ export function initNav(): void {
     if (open === undefined) return;
     closeMenus();
     open.focus();
+  });
+
+  initMerFilter();
+  initQuickNavPalette();
+}
+
+/** Live keyword filtering and mobile accordion inside the signed-in «Mer» module menu. */
+function initMerFilter(): void {
+  const input = document.querySelector<HTMLInputElement>('[data-mer-filter]');
+  const container = document.getElementById('meny-mer');
+  if (input === null || container === null) return;
+  const empty = container.querySelector<HTMLElement>('[data-mer-empty]');
+  const groups = [...container.querySelectorAll<HTMLElement>('[data-mer-group]')];
+
+  function setGroupOpen(group: HTMLElement, open: boolean): void {
+    group.dataset.merOpen = String(open);
+    const toggle = group.querySelector<HTMLButtonElement>('[data-mer-group-toggle]');
+    toggle?.setAttribute('aria-expanded', String(open));
+  }
+
+  for (const group of groups) {
+    const toggle = group.querySelector<HTMLButtonElement>('[data-mer-group-toggle]');
+    toggle?.addEventListener('click', (event) => {
+      event.stopPropagation();
+      const currentlyOpen = group.dataset.merOpen === 'true';
+      setGroupOpen(group, !currentlyOpen);
+    });
+  }
+
+  // Focus the filter gently when opening on wide desktop viewports.
+  const trigger = document.querySelector<HTMLButtonElement>('[aria-controls="meny-mer"]');
+  trigger?.addEventListener('click', () => {
+    if (trigger.getAttribute('aria-expanded') === 'true' && window.innerWidth >= 992) {
+      window.requestAnimationFrame(() => input.focus());
+    }
+  });
+
+  input.addEventListener('input', () => {
+    const q = input.value.trim().toLowerCase();
+    const tokens = q === '' ? [] : q.split(/\s+/).filter(Boolean);
+    const filtering = tokens.length > 0;
+    let shownCount = 0;
+    for (const group of groups) {
+      const items = [...group.querySelectorAll<HTMLAnchorElement>('[data-mer-item]')];
+      let groupVisible = 0;
+      for (const link of items) {
+        const hay = (link.dataset.merSearch ?? link.textContent ?? '').toLowerCase();
+        const match = tokens.every((token) => hay.includes(token));
+        link.hidden = !match;
+        if (match) groupVisible += 1;
+      }
+      group.hidden = groupVisible === 0;
+      const countEl = group.querySelector<HTMLElement>('[data-mer-group-count]');
+      if (countEl !== null) {
+        countEl.textContent = String(filtering ? groupVisible : items.length);
+      }
+      if (filtering) {
+        if (groupVisible > 0) setGroupOpen(group, true);
+      } else {
+        setGroupOpen(group, group.dataset.merDefaultOpen === 'true');
+      }
+      shownCount += groupVisible;
+    }
+    if (empty !== null) empty.hidden = shownCount > 0;
+  });
+}
+
+/** Global Cmd/Ctrl+K quick-jump palette for signed-in users. */
+function initQuickNavPalette(): void {
+  const dialog = document.getElementById('hurtigmeny') as HTMLDialogElement | null;
+  if (dialog === null) return;
+  const input = dialog.querySelector<HTMLInputElement>('[data-quicknav-input]');
+  const list = dialog.querySelector<HTMLElement>('[data-quicknav-list]');
+  const empty = dialog.querySelector<HTMLElement>('[data-quicknav-empty]');
+  const countNote = dialog.querySelector<HTMLElement>('[data-quicknav-count]');
+  if (input === null || list === null || empty === null) return;
+
+  let activeIndex = 0;
+  let currentMatches: NavModuleItem[] = [];
+
+  function paintSelection(): void {
+    const rows = list!.querySelectorAll<HTMLAnchorElement>('[data-quicknav-row]');
+    rows.forEach((row, index) => {
+      const selected = index === activeIndex;
+      row.dataset.selected = String(selected);
+      if (selected) row.scrollIntoView({ block: 'nearest' });
+    });
+  }
+
+  function render(query: string): void {
+    const allMatches = filterQuickNav(ALL_QUICK_NAV_ITEMS, query);
+    currentMatches = allMatches.slice(0, 12);
+    activeIndex = 0;
+    list!.replaceChildren();
+    empty!.hidden = currentMatches.length > 0;
+    if (countNote !== null) {
+      if (allMatches.length > 12) {
+        countNote.textContent = t(
+          `Viser 12 av ${allMatches.length} — skriv for å filtrere`,
+          `Showing 12 of ${allMatches.length} — type to filter`,
+        );
+        countNote.hidden = false;
+      } else {
+        countNote.textContent = '';
+        countNote.hidden = true;
+      }
+    }
+    for (const [index, item] of currentMatches.entries()) {
+      const a = document.createElement('a');
+      a.className = 'quicknav-row';
+      a.href = item.href;
+      a.dataset.quicknavRow = '1';
+      a.dataset.selected = String(index === 0);
+
+      const label = document.createElement('span');
+      label.className = 'quicknav-label';
+      label.textContent = displayNavLabel(item);
+
+      const group = document.createElement('span');
+      group.className = 'quicknav-group';
+      group.textContent = displayNavGroup(item);
+
+      a.append(label, group);
+      if (item.href === '/tilbakemelding/' && shouldShowFeedbackFab(window.location.pathname)) {
+        a.addEventListener('click', (event) => {
+          if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+          event.preventDefault();
+          dialog!.close();
+          if (!openFeedbackDialog()) window.location.href = item.href;
+        });
+      }
+      a.addEventListener('mouseenter', () => {
+        activeIndex = index;
+        paintSelection();
+      });
+      list!.append(a);
+    }
+  }
+
+  function openPalette(): void {
+    closeMenus();
+    input!.value = '';
+    render('');
+    if (!dialog!.open) dialog!.showModal();
+    input!.focus();
+  }
+
+  for (const button of document.querySelectorAll<HTMLButtonElement>('[data-quicknav-trigger]')) {
+    button.addEventListener('click', (event) => {
+      event.stopPropagation();
+      openPalette();
+    });
+  }
+
+  dialog.querySelector('[data-quicknav-close]')?.addEventListener('click', () => dialog.close());
+  dialog.addEventListener('click', (event) => {
+    if (event.target === dialog) dialog.close();
+  });
+
+  input.addEventListener('input', () => render(input.value));
+  input.addEventListener('keydown', (event) => {
+    if (currentMatches.length === 0) return;
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      activeIndex = (activeIndex + 1) % currentMatches.length;
+      paintSelection();
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      activeIndex = (activeIndex - 1 + currentMatches.length) % currentMatches.length;
+      paintSelection();
+    } else if (event.key === 'Enter') {
+      const chosen = currentMatches[activeIndex];
+      if (chosen !== undefined) {
+        event.preventDefault();
+        if (chosen.href === '/tilbakemelding/' && shouldShowFeedbackFab(window.location.pathname)) {
+          dialog.close();
+          if (openFeedbackDialog()) return;
+        }
+        window.location.href = chosen.href;
+      }
+    }
+  });
+
+  document.addEventListener('keydown', (event) => {
+    if (document.documentElement.dataset.auth !== 'inn') return;
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+      event.preventDefault();
+      if (dialog.open) dialog.close();
+      else openPalette();
+    }
   });
 }

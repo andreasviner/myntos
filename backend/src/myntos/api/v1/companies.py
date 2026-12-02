@@ -45,6 +45,7 @@ from myntos.domain.identity.models import CompanyMembership
 from myntos.domain.identity.register_match import RegisterAccess
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.models import Company
+from myntos.domain.mottak import service as mottak_service
 from myntos.integrations import brreg
 from myntos.integrations.altinn.authorized_parties import flatten
 from myntos.integrations.brreg import BrregError
@@ -141,6 +142,11 @@ class CompanyResponse(BaseModel):
     wound_up_on: date | None = None
     # True when the company has uploaded an invoice logo (GET/PUT/DELETE …/faktura/logo).
     has_logo: bool = False
+    # Number of unhandled (``ny``) incoming EHF + e-mail invoices waiting in
+    # Mottatt (/innkommende/). Populated on GET /companies and
+    # GET /companies/{company_id} so the top navigation badge paints with zero
+    # extra round trips; redacted to 0 for zero-books roles without ledger:read.
+    unbooked_incoming_count: int = 0
     role: str
     permissions: list[str]
 
@@ -206,7 +212,13 @@ class UpdateCompanyRequest(BaseModel):
     ki_enabled: bool | None = None
 
 
-def _company_response(company: Company, membership: CompanyMembership) -> CompanyResponse:
+def _company_response(
+    company: Company,
+    membership: CompanyMembership,
+    *,
+    unbooked_incoming_count: int = 0,
+) -> CompanyResponse:
+    can_read_books = has_permission(membership.role, Permission.LEDGER_READ)
     return CompanyResponse(
         id=company.id,
         organization_id=company.organization_id,
@@ -216,40 +228,49 @@ def _company_response(company: Company, membership: CompanyMembership) -> Compan
         postal_code=company.postal_code,
         city=company.city,
         currency_code=company.currency_code,
-        vat_registered=company.vat_registered,
-        vat_registered_from=company.vat_registered_from,
-        vat_registered_until=company.vat_registered_until,
-        in_foretaksregisteret=company.in_foretaksregisteret,
+        vat_registered=company.vat_registered if can_read_books else False,
+        vat_registered_from=company.vat_registered_from if can_read_books else None,
+        vat_registered_until=company.vat_registered_until if can_read_books else None,
+        in_foretaksregisteret=company.in_foretaksregisteret if can_read_books else False,
         organisation_form=company.organisation_form,
         # Sorted here rather than trusted from the relationship: the collection
         # is ordered on load, and a row added or promoted in this same request
         # sits wherever it was appended. The interface reads "the first one" as
         # "the one invoices go to", so the order has to be a fact rather than a
-        # coincidence of when the flush happened.
-        bank_accounts=[
-            BankAccountResponse(
-                id=account.id,
-                account=account.account,
-                label=account.label,
-                iban=account.iban,
-                bic=account.bic,
-                is_primary=account.is_primary,
-            )
-            for account in sorted(
-                company.bank_accounts, key=lambda account: (not account.is_primary, account.id)
-            )
-        ],
+        # coincidence of when the flush happened. Redacted for zero-books roles
+        # (e.g. ``ansatt``) so company bank accounts never leak outside books.
+        bank_accounts=(
+            [
+                BankAccountResponse(
+                    id=account.id,
+                    account=account.account,
+                    label=account.label,
+                    iban=account.iban,
+                    bic=account.bic,
+                    is_primary=account.is_primary,
+                )
+                for account in sorted(
+                    company.bank_accounts, key=lambda account: (not account.is_primary, account.id)
+                )
+            ]
+            if can_read_books
+            else []
+        ),
         ki_enabled=company.ki_enabled,
         agent_access_enabled=company.agent_access_enabled,
-        data_sharing=data_sharing_service.level_of(company),
-        industry_code=company.industry_code,
-        industry_description=company.industry_description,
+        data_sharing=(
+            data_sharing_service.level_of(company) if can_read_books else DataSharingLevel.NONE
+        ),
+        industry_code=company.industry_code if can_read_books else None,
+        industry_description=company.industry_description if can_read_books else None,
         website=company.website,
         phone=company.phone,
         email=company.email,
-        parent_orgnr=company.parent_orgnr,
+        parent_orgnr=company.parent_orgnr if can_read_books else None,
         register_synced_at=(
-            None if company.register_synced_at is None else as_utc(company.register_synced_at)
+            None
+            if not can_read_books or company.register_synced_at is None
+            else as_utc(company.register_synced_at)
         ),
         verified=company.is_verified,
         # Through as_utc, because SQLite hands back a naive datetime while
@@ -258,25 +279,68 @@ def _company_response(company: Company, membership: CompanyMembership) -> Compan
         # without one on every response that read it back.
         verified_at=None if company.verified_at is None else as_utc(company.verified_at),
         plan=company.plan,
-        wound_up_on=company.wound_up_on,
+        wound_up_on=company.wound_up_on if can_read_books else None,
         has_logo=company.logo_storage_key is not None,
+        unbooked_incoming_count=unbooked_incoming_count if can_read_books else 0,
         role=membership.role.value,
         permissions=sorted(permission.value for permission in permissions_for(membership.role)),
     )
 
 
+async def _company_response_with_counts(
+    db: DbSession, company: Company, membership: CompanyMembership
+) -> CompanyResponse:
+    """Build a single ``CompanyResponse`` including its live Mottatt count."""
+    unbooked_incoming_count = (
+        (await mottak_service.count_unbooked_incoming(db, company_id=company.id)).total
+        if has_permission(membership.role, Permission.LEDGER_READ)
+        else 0
+    )
+    return _company_response(
+        company,
+        membership,
+        unbooked_incoming_count=unbooked_incoming_count,
+    )
+
+
 @router.get("/companies")
 async def list_companies(user: CurrentUser, db: DbSession) -> list[CompanyResponse]:
-    """Every set of books the caller has access to, with the role they hold."""
+    """Every set of books (selskap) the signed-in caller has access to.
+
+    Returns each company's metadata (``orgnr``, ``name``, VAT status, bank
+    accounts, KI settings, and ``unbooked_incoming_count``) together with the
+    caller's role and exact backend ``permissions`` list for that company.
+    Browser sessions only; API keys are scoped to a single company and call
+    ``GET /api/v1/agent/me`` instead.
+    """
     companies = await ledger_service.list_companies(db, user_id=user.id)
-    return [_company_response(company, membership) for company, membership in companies]
+    readable_ids = [
+        company.id
+        for company, membership in companies
+        if has_permission(membership.role, Permission.LEDGER_READ)
+    ]
+    incoming_counts = await mottak_service.count_unbooked_incoming_by_company(db, readable_ids)
+    return [
+        _company_response(
+            company,
+            membership,
+            unbooked_incoming_count=incoming_counts.get(company.id, 0),
+        )
+        for company, membership in companies
+    ]
 
 
 @router.post("/companies", status_code=status.HTTP_201_CREATED)
 async def create_company(
     payload: CreateCompanyRequest, user: CurrentUser, db: DbSession
 ) -> CompanyResponse:
-    """Add a company to one of the caller's organizations."""
+    """Set up a new company's books (selskap) under one of the caller's organizations.
+
+    Seeds the NS 4102 chart of accounts, VAT codes, first financial year, and
+    optional primary bank account, then best-effort enriches register fields
+    from Brønnøysundregistrene. Requires ``organization:manage``. Refusals: 409
+    ``duplicate_company``, 422 ``invalid_orgnr`` or ``invalid_bank_account``.
+    """
     membership = await identity_service.get_membership(
         db, organization_id=payload.organization_id, user_id=user.id
     )
@@ -533,9 +597,12 @@ async def read_register(context: CurrentCompany, db: DbSession) -> RegisterRespo
     the page depend on a service that has nothing to do with whether the books
     work. ``POST .../hent`` stays the way to ask for a fresh one.
 
-    Readable by anyone in the organization, unlike the refresh: this is a lookup
-    of what is already stored, and it writes nothing.
+    Readable by anyone with ``ledger:read``, unlike the refresh: this is a lookup
+    of what is already stored, and it writes nothing. Zero-books roles
+    (``ansatt``) are refused with 403 because this endpoint maps registered
+    board members onto company access.
     """
+    require_permission(context.membership.role, Permission.LEDGER_READ)
     snapshot = await ledger_service.get_register_snapshot(db, company=context.company)
     if snapshot is None:
         return None
@@ -656,7 +723,7 @@ async def verify_company(
 
 
 @router.get("/companies/{company_id}", openapi_extra=KEY_READ)
-async def get_company(context: CurrentCompany) -> CompanyResponse:
+async def get_company(context: CurrentCompany, db: DbSession) -> CompanyResponse:
     """One company's details, and what the caller may do with its books.
 
     A company (selskap) is one set of books for one Norwegian business, and it
@@ -688,7 +755,7 @@ async def get_company(context: CurrentCompany) -> CompanyResponse:
     details by hand, and any change to a kontonummer, is the person's to do in
     the app; no key may. A company the caller cannot open answers 404.
     """
-    return _company_response(context.company, context.membership)
+    return await _company_response_with_counts(db, context.company, context.membership)
 
 
 @router.patch("/companies/{company_id}")
@@ -860,7 +927,7 @@ async def add_bank_account(
         bic=payload.bic,
         is_primary=payload.is_primary,
     )
-    return _company_response(context.company, context.membership)
+    return await _company_response_with_counts(db, context.company, context.membership)
 
 
 @router.patch("/companies/{company_id}/bankkontoer/{bank_account_id}")
@@ -887,7 +954,7 @@ async def update_bank_account(
         bic=payload.bic,
         is_primary=payload.is_primary,
     )
-    return _company_response(context.company, context.membership)
+    return await _company_response_with_counts(db, context.company, context.membership)
 
 
 @router.delete("/companies/{company_id}/bankkontoer/{bank_account_id}")
@@ -905,4 +972,4 @@ async def delete_bank_account(
     await ledger_service.delete_bank_account(
         db, company=context.company, bank_account_pk=bank_account_id
     )
-    return _company_response(context.company, context.membership)
+    return await _company_response_with_counts(db, context.company, context.membership)

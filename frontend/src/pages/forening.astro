@@ -1,0 +1,778 @@
+---
+import Loader from '../components/Loader.astro';
+import Mascot from '../components/Mascot.astro';
+import BaseLayout from '../layouts/BaseLayout.astro';
+---
+
+<BaseLayout
+  title="Lag og forening | Myntos"
+  description="Medlemsregister, samlefakturering av kontingent (mva-kode 0), gaveregister med gaveinnberetning til Skatteetaten og kalkulator for momskompensasjon etter forenklet modell."
+  width="wide"
+>
+  <div class="forening-page">
+    <header class="page-head">
+      <div>
+        <p class="eyebrow">Lag og forening</p>
+        <h1 data-session-company></h1>
+        <p class="muted orgnr" id="orgnr"></p>
+      </div>
+      <div class="head-actions">
+        <label class="year-pick" for="forening-year">
+          <span>År</span>
+          <input type="number" id="forening-year" min="2000" max="2100" />
+        </label>
+        <a class="btn btn-ghost btn-small" href="/faktura/">Faktura</a>
+        <a class="btn btn-ghost btn-small" href="/regnskap/">Regnskap</a>
+      </div>
+    </header>
+
+    <p class="lead">
+      Hold oversikt over medlemmer, opprett utkast til kontingentfakturaer uten mva. med ett klikk,
+      registrer gaver med automatisk gaveinnberetning (500 kr minstegrense / 25 000 kr maks fradrag)
+      og beregn momskompensasjon etter forenklet modell.
+    </p>
+
+    <p class="status" id="page-status" role="status" hidden></p>
+    <div class="loading-box" id="loading">
+      <Loader variant="screen" label="Henter foreningsregisteret …" />
+    </div>
+
+    <div id="forening-shell" hidden>
+      <section class="kpi-grid" aria-label="Nøkkeltall for foreningen">
+        <div class="kpi-card">
+          <span class="kpi-label">Aktive medlemmer</span>
+          <strong class="kpi-value" id="kpi-members">0</strong>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Årlig kontingentgrunnlag</span>
+          <strong class="kpi-value" id="kpi-dues">0,00 kr</strong>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Innberetningspliktige gaver</span>
+          <strong class="kpi-value" id="kpi-gifts">0,00 kr</strong>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Beregnet momskompensasjon</span>
+          <strong class="kpi-value" id="kpi-momskomp">0,00 kr</strong>
+        </div>
+      </section>
+
+      {/* --- 1. Medlemsregister og kontingentfakturering ------------------- */}
+      <section class="card" id="medlemmer">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">Medlemsregister og kontingent</h2>
+            <p class="card-hint">
+              Registrer medlemmer og årskontingent. Samlefakturering oppretter kundekort ved behov
+              og lager fakturautkast med mva-kode 0 (unntatt merverdiavgift).
+            </p>
+          </div>
+          <div class="card-actions" id="member-write-actions" hidden>
+            <button type="button" class="btn btn-primary btn-small" id="toggle-member-form">
+              Nytt medlem
+            </button>
+            <button type="button" class="btn btn-ghost btn-small" id="batch-kontingent-btn">
+              Opprett kontingentfakturaer
+            </button>
+          </div>
+        </div>
+
+        <form id="member-form" class="subform" novalidate hidden>
+          <h3>Registrer nytt medlem</h3>
+          <div class="form-grid">
+            <label class="field">
+              <span>Fullt navn</span>
+              <input type="text" id="mem-name" maxlength="200" required />
+            </label>
+            <label class="field">
+              <span>Medlemsnummer (valgfritt)</span>
+              <input type="text" id="mem-number" maxlength="32" placeholder="Lages automatisk (M-0001)" />
+            </label>
+            <label class="field">
+              <span>E-post (valgfritt)</span>
+              <input type="email" id="mem-email" maxlength="255" />
+            </label>
+            <label class="field">
+              <span>Medlemskategori</span>
+              <input type="text" id="mem-tier" maxlength="80" value="Ordinær" />
+            </label>
+            <label class="field">
+              <span>Årskontingent (NOK)</span>
+              <input type="text" id="mem-dues" value="450,00" />
+            </label>
+            <label class="field">
+              <span>Innmeldt dato</span>
+              <input type="date" id="mem-joined" />
+            </label>
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary btn-small" id="mem-save-btn">
+              Lagre medlem
+            </button>
+            <button type="button" class="btn btn-ghost btn-small" id="mem-cancel-btn">Avbryt</button>
+          </div>
+          <p class="status" id="mem-form-status" role="status" hidden></p>
+        </form>
+
+        <p class="status" id="members-status" role="status" hidden></p>
+
+        <div class="table-scroll" id="members-table-wrap" hidden>
+          <table class="data">
+            <thead>
+              <tr>
+                <th>Nr.</th>
+                <th>Navn</th>
+                <th>Kategori</th>
+                <th>E-post</th>
+                <th class="num">Årskontingent</th>
+                <th>Status</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="members-body"></tbody>
+          </table>
+        </div>
+        <div class="empty-box empty-box-compact" id="members-empty" hidden>
+          <Mascot pose="velkommen" width={92} />
+          <p>Ingen medlemmer registrert ennå.</p>
+        </div>
+      </section>
+
+      {/* --- 2. Gaveregister og gaveinnberetning --------------------------- */}
+      <section class="card" id="gaver">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">Gaveregister og gaveinnberetning (skatteloven § 6-50)</h2>
+            <p class="card-hint">
+              Minstegrense 500 kr og maksimalt skattefradrag 25 000 kr per giver for 2026.
+              11-sifrede fødselsnumre maskeres automatisk før lagring.
+            </p>
+          </div>
+          <div class="card-actions">
+            <button type="button" class="btn btn-primary btn-small" id="toggle-gift-form" hidden>
+              Registrer gave
+            </button>
+            <button type="button" class="btn btn-ghost btn-small" id="gift-csv-btn">
+              Last ned CSV
+            </button>
+            <button type="button" class="btn btn-ghost btn-small" id="gift-xml-btn">
+              Last ned XML
+            </button>
+          </div>
+        </div>
+
+        <form id="gift-form" class="subform" novalidate hidden>
+          <h3>Registrer mottatt gave</h3>
+          <div class="form-grid">
+            <label class="field">
+              <span>Givers navn</span>
+              <input type="text" id="gift-name" maxlength="200" required />
+            </label>
+            <label class="field">
+              <span>Org.nr. eller fødselsnummer (maskeres automatisk)</span>
+              <input type="text" id="gift-id" maxlength="32" placeholder="9 siffer org.nr. eller maskert ID" />
+            </label>
+            <label class="field">
+              <span>Gavedato</span>
+              <input type="date" id="gift-date" required />
+            </label>
+            <label class="field">
+              <span>Beløp (NOK)</span>
+              <input type="text" id="gift-amount" value="1000,00" required />
+            </label>
+            <label class="field">
+              <span>Merknad (valgfritt)</span>
+              <input type="text" id="gift-notes" maxlength="500" />
+            </label>
+          </div>
+          <label class="check">
+            <input type="checkbox" id="gift-deductible" checked />
+            <span>Fradragsberettiget gave (skal med i gaveinnberetning)</span>
+          </label>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary btn-small" id="gift-save-btn">
+              Lagre gave
+            </button>
+            <button type="button" class="btn btn-ghost btn-small" id="gift-cancel-btn">Avbryt</button>
+          </div>
+          <p class="status" id="gift-form-status" role="status" hidden></p>
+        </form>
+
+        <p class="status" id="gifts-status" role="status" hidden></p>
+
+        <div id="gift-summary-section" hidden>
+          <h3 class="sub-heading">Årlig oppsummering per giver (gaveinnberetning)</h3>
+          <div class="table-scroll" id="gift-summary-wrap" hidden>
+            <table class="data">
+              <thead>
+                <tr>
+                  <th>Giver</th>
+                  <th>ID / org.nr.</th>
+                  <th class="num">Gaver</th>
+                  <th class="num">Totalt gitt</th>
+                  <th>Kvalifiserer</th>
+                  <th class="num">Fradrag (maks 25 000 kr)</th>
+                </tr>
+              </thead>
+              <tbody id="gift-summary-body"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <h3 class="sub-heading">Registrerte enkeltgaver i valgt år</h3>
+        <div class="table-scroll" id="gifts-table-wrap" hidden>
+          <table class="data">
+            <thead>
+              <tr>
+                <th>Dato</th>
+                <th>Giver</th>
+                <th>ID</th>
+                <th class="num">Beløp</th>
+                <th>Fradragsberettiget</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="gifts-body"></tbody>
+          </table>
+        </div>
+        <p class="card-hint" id="gifts-empty" hidden>Ingen gaver registrert i valgt år.</p>
+      </section>
+
+      {/* --- 3. Momskompensasjon (Forenklet modell) ------------------------ */}
+      <section class="card" id="momskompensasjon">
+        <h2 class="card-title">Momskompensasjon – forenklet modell</h2>
+        <p class="card-hint">
+          Beregner søknadsgrunnlag fra bokførte driftskostnader (ekskl. avskrivninger).
+          Minstegrense 100 000 kr; sats 8 % opp til 7 000 000 kr og 6 % over 7 000 000 kr.
+        </p>
+        <form id="mk-form" class="subform" novalidate>
+          <div class="form-grid">
+            <label class="field">
+              <span>Fradragsposter (f.eks. tilskudd/ikke-frivillig del, NOK)</span>
+              <input type="text" id="mk-deductions" value="0,00" />
+            </label>
+            <label class="field">
+              <span>Overstyr driftskostnader (valgfritt – tomt bruker regnskapet)</span>
+              <input type="text" id="mk-override" placeholder="Hentes automatisk fra regnskapet" />
+            </label>
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary btn-small" id="mk-calc-btn">
+              Beregn momskompensasjon
+            </button>
+          </div>
+          <p class="status" id="mk-status" role="status" hidden></p>
+        </form>
+        <div id="mk-output" class="result-box" hidden></div>
+      </section>
+    </div>
+  </div>
+</BaseLayout>
+
+<style>
+  .year-pick {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    font-size: 0.88rem;
+    font-weight: 600;
+  }
+  .year-pick input {
+    width: 5.5rem;
+  }
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+    gap: 0.75rem;
+    margin-bottom: 1.2rem;
+  }
+  .kpi-card {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    padding: 0.85rem 1rem;
+    background: var(--surface);
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+  }
+  .kpi-label {
+    font-size: 0.82rem;
+    color: var(--muted);
+  }
+  .kpi-value {
+    font-size: 1.25rem;
+    font-variant-numeric: tabular-nums;
+    color: var(--fg-strong);
+  }
+  .card {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    padding: 1.15rem;
+    margin-bottom: 1.25rem;
+    background: var(--surface);
+  }
+  .card-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 1rem;
+    margin-bottom: 0.9rem;
+  }
+  .card-head > :first-child {
+    flex: 1 1 20rem;
+    min-width: 0;
+  }
+  .card-title {
+    margin: 0;
+    font-size: 1.15rem;
+  }
+  .card-hint {
+    margin: 0.2rem 0 0;
+    color: var(--muted);
+    font-size: 0.88rem;
+  }
+  .card-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    flex-shrink: 0;
+  }
+  .sub-heading {
+    margin: 1.1rem 0 0.5rem;
+    font-size: 0.96rem;
+  }
+  .subform {
+    margin: 0.9rem 0 1rem;
+    padding: 1rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--bg-tint);
+  }
+  .form-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+    gap: 0.75rem 1rem;
+  }
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    font-size: 0.88rem;
+  }
+  .field > span:first-child {
+    font-weight: 600;
+  }
+  .check {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    margin-top: 0.75rem;
+    font-size: 0.88rem;
+  }
+  .form-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 0.9rem;
+  }
+  .result-box {
+    margin-top: 0.9rem;
+    padding: 1rem;
+    border: 1px solid var(--accent-line);
+    border-radius: var(--radius-small);
+    background: var(--accent-soft);
+  }
+  .table-scroll {
+    overflow-x: auto;
+  }
+  .data {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.9rem;
+  }
+  .data th,
+  .forening-page :global(.data th),
+  .forening-page :global(.data td) {
+    padding: 0.5rem 0.65rem;
+    border-bottom: 1px solid var(--border);
+    text-align: left;
+  }
+  .data th.num,
+  .forening-page :global(.data th.num),
+  .forening-page :global(.data td.num) {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .forening-page :global(.summary-list) {
+    margin: 0;
+    padding-left: 1.1rem;
+  }
+</style>
+
+<script>
+  import { normaliseAmount } from '../lib/amount';
+  import { ApiError, type Company } from '../lib/api';
+  import {
+    createAssociationMember,
+    createDonorGift,
+    deleteAssociationMember,
+    deleteDonorGift,
+    downloadGaveinnberetningCsv,
+    downloadGaveinnberetningXml,
+    generateKontingentInvoices,
+    getGaveinnberetning,
+    getMomskompensasjon,
+    listAssociationMembers,
+    listDonorGifts,
+    updateAssociationMember,
+  } from '../lib/api_spesial';
+  import { currentCompany, loadCompanies } from '../lib/company';
+  import { el, setStatus, show } from '../lib/dom';
+  import { isoDate, kroner, orgnummer, todayIso } from '../lib/format';
+  import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
+  import { triggerBlobDownload } from '../lib/spesial';
+
+  let company: Company;
+  const pageStatus = el<HTMLElement>('#page-status');
+  const yearInput = el<HTMLInputElement>('#forening-year');
+
+  function mayWrite(): boolean {
+    return canInCompany(company, 'ledger:write');
+  }
+
+  function selectedYear(): number {
+    const y = Number(yearInput.value);
+    return Number.isInteger(y) && y >= 2000 && y <= 2100 ? y : new Date().getFullYear();
+  }
+
+  function normAmt(raw: string): string {
+    return normaliseAmount(raw) ?? '0.00';
+  }
+
+  function renderWriteGates(): void {
+    const w = mayWrite();
+    show(el('#member-write-actions'), w);
+    show(el('#toggle-gift-form'), w);
+  }
+
+  async function refreshMembers(): Promise<void> {
+    const rows = await listAssociationMembers(company.id);
+    const activeRows = rows.filter((m) => m.active);
+    el('#kpi-members').textContent = String(activeRows.length);
+    const duesTotal = activeRows.reduce((acc, m) => acc + Number(m.annual_dues_nok), 0);
+    el('#kpi-dues').textContent = kroner(duesTotal.toFixed(2));
+
+    show(el('#members-table-wrap'), rows.length > 0);
+    show(el('#members-empty'), rows.length === 0);
+    const tb = el<HTMLTableSectionElement>('#members-body');
+    tb.replaceChildren();
+    for (const m of rows) {
+      const tr = document.createElement('tr');
+      const cols = [
+        m.member_number,
+        m.full_name,
+        m.tier_name,
+        m.email ?? '-',
+        kroner(m.annual_dues_nok),
+        m.active ? 'Aktiv' : 'Inaktiv',
+      ];
+      cols.forEach((val, idx) => {
+        const td = document.createElement('td');
+        if (idx === 4) td.className = 'num';
+        td.textContent = val;
+        tr.appendChild(td);
+      });
+      const tdAct = document.createElement('td');
+      if (mayWrite()) {
+        const toggle = document.createElement('button');
+        toggle.type = 'button';
+        toggle.className = 'btn btn-ghost btn-small';
+        toggle.textContent = m.active ? 'Deaktiver' : 'Aktiver';
+        toggle.addEventListener('click', () => {
+          void updateAssociationMember(company.id, m.id, { active: !m.active }).then(() =>
+            refreshMembers(),
+          );
+        });
+        const del = document.createElement('button');
+        del.type = 'button';
+        del.className = 'btn btn-ghost btn-small';
+        del.textContent = 'Slett';
+        del.addEventListener('click', () => {
+          if (!window.confirm(`Slette medlem ${m.full_name}?`)) return;
+          void deleteAssociationMember(company.id, m.id).then(() => refreshMembers());
+        });
+        tdAct.append(toggle, ' ', del);
+      }
+      tr.appendChild(tdAct);
+      tb.appendChild(tr);
+    }
+  }
+
+  async function refreshGifts(): Promise<void> {
+    const year = selectedYear();
+    const [gifts, summary] = await Promise.all([
+      listDonorGifts(company.id, year),
+      getGaveinnberetning(company.id, year),
+    ]);
+    el('#kpi-gifts').textContent = kroner(summary.total_reportable_nok);
+
+    const hasSummaryDonors = gifts.length > 0 && summary.donors.length > 0;
+    show(el('#gift-summary-section'), hasSummaryDonors);
+    show(el('#gift-summary-wrap'), hasSummaryDonors);
+    const sumBody = el<HTMLTableSectionElement>('#gift-summary-body');
+    sumBody.replaceChildren();
+    for (const d of summary.donors) {
+      const tr = document.createElement('tr');
+      const cols = [
+        d.donor_name,
+        d.donor_id_masked ?? (d.missing_identifier_warning ? 'Mangler ID' : '-'),
+        String(d.gift_count),
+        kroner(d.total_given_nok),
+        d.qualifies ? 'Ja (≥ 500 kr)' : 'Nei (< 500 kr)',
+        kroner(d.deductible_capped_nok),
+      ];
+      cols.forEach((val, idx) => {
+        const td = document.createElement('td');
+        if (idx === 2 || idx === 3 || idx === 5) td.className = 'num';
+        td.textContent = val;
+        tr.appendChild(td);
+      });
+      sumBody.appendChild(tr);
+    }
+
+    show(el('#gifts-table-wrap'), gifts.length > 0);
+    show(el('#gifts-empty'), gifts.length === 0);
+    const gBody = el<HTMLTableSectionElement>('#gifts-body');
+    gBody.replaceChildren();
+    for (const g of gifts) {
+      const tr = document.createElement('tr');
+      const cols = [
+        isoDate(g.gift_date),
+        g.donor_name,
+        g.donor_id_masked ?? '-',
+        kroner(g.amount_nok),
+        g.tax_deductible ? 'Ja' : 'Nei',
+      ];
+      cols.forEach((val, idx) => {
+        const td = document.createElement('td');
+        if (idx === 3) td.className = 'num';
+        td.textContent = val;
+        tr.appendChild(td);
+      });
+      const tdAct = document.createElement('td');
+      if (mayWrite()) {
+        const del = document.createElement('button');
+        del.type = 'button';
+        del.className = 'btn btn-ghost btn-small';
+        del.textContent = 'Slett';
+        del.addEventListener('click', () => {
+          void deleteDonorGift(company.id, g.id).then(() => refreshGifts());
+        });
+        tdAct.appendChild(del);
+      }
+      tr.appendChild(tdAct);
+      gBody.appendChild(tr);
+    }
+  }
+
+  async function refreshMomskomp(): Promise<void> {
+    const deductions = normAmt(el<HTMLInputElement>('#mk-deductions').value);
+    const ovRaw = el<HTMLInputElement>('#mk-override').value.trim();
+    const override = ovRaw ? normAmt(ovRaw) : null;
+    const res = await getMomskompensasjon(company.id, selectedYear(), deductions, override);
+    el('#kpi-momskomp').textContent = kroner(res.total_compensation_nok);
+
+    const box = el('#mk-output');
+    box.replaceChildren();
+    const h = document.createElement('h3');
+    h.textContent = `Beregnet momskompensasjon: ${kroner(res.total_compensation_nok)}`;
+    const ul = document.createElement('ul');
+    ul.className = 'summary-list';
+    const items = [
+      `Bokførte driftskostnader (ekskl. avskrivninger): ${kroner(res.ledger_operating_costs_nok)}`,
+      `Søknadsgrunnlag etter fradrag: ${kroner(res.eligible_basis_nok)}`,
+      `Oppfyller minstegrense (100 000 kr): ${res.meets_minimum_threshold ? 'Ja' : 'Nei'}`,
+      `Trinn 1 (8 % inntil 7 MNOK): ${kroner(res.tier1_compensation_nok)}`,
+      `Trinn 2 (6 % over 7 MNOK): ${kroner(res.tier2_compensation_nok)}`,
+    ];
+    for (const txt of items) {
+      const li = document.createElement('li');
+      li.textContent = txt;
+      ul.appendChild(li);
+    }
+    box.append(h, ul);
+    show(box, true);
+  }
+
+  // --- Skjemahendelser -------------------------------------------------------
+  el('#toggle-member-form').addEventListener('click', () => {
+    show(el('#member-form'), el('#member-form').hidden);
+  });
+  el('#mem-cancel-btn').addEventListener('click', () => show(el('#member-form'), false));
+
+  el('#member-form').addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const btn = el<HTMLButtonElement>('#mem-save-btn');
+    btn.disabled = true;
+    const st = el('#mem-form-status');
+    setStatus(st, '');
+    void createAssociationMember(company.id, {
+      full_name: el<HTMLInputElement>('#mem-name').value.trim(),
+      member_number: el<HTMLInputElement>('#mem-number').value.trim() || null,
+      email: el<HTMLInputElement>('#mem-email').value.trim() || null,
+      tier_name: el<HTMLInputElement>('#mem-tier').value.trim() || 'Ordinær',
+      annual_dues_nok: normAmt(el<HTMLInputElement>('#mem-dues').value),
+      joined_on: el<HTMLInputElement>('#mem-joined').value || null,
+    })
+      .then(() => {
+        el<HTMLFormElement>('#member-form').reset();
+        el<HTMLInputElement>('#mem-tier').value = 'Ordinær';
+        el<HTMLInputElement>('#mem-dues').value = '450,00';
+        el<HTMLInputElement>('#mem-joined').value = todayIso();
+        show(el('#member-form'), false);
+        setStatus(el('#members-status'), 'Medlemmet er registrert.', 'ok');
+        return refreshMembers();
+      })
+      .catch((err: unknown) =>
+        setStatus(st, err instanceof ApiError ? err.message : 'Klarte ikke å lagre medlem.'),
+      )
+      .finally(() => {
+        btn.disabled = false;
+      });
+  });
+
+  el('#batch-kontingent-btn').addEventListener('click', () => {
+    const btn = el<HTMLButtonElement>('#batch-kontingent-btn');
+    btn.disabled = true;
+    const st = el('#members-status');
+    setStatus(st, '');
+    void generateKontingentInvoices(company.id, { year: selectedYear() })
+      .then((res) => {
+        setStatus(
+          st,
+          `Opprettet ${res.created_count} utkast til kontingentfakturaer (${kroner(res.total_amount_nok)}). Se dem under Faktura.`,
+          'ok',
+        );
+      })
+      .catch((err: unknown) =>
+        setStatus(
+          st,
+          err instanceof ApiError ? err.message : 'Klarte ikke å opprette kontingentfakturaer.',
+        ),
+      )
+      .finally(() => {
+        btn.disabled = false;
+      });
+  });
+
+  el('#toggle-gift-form').addEventListener('click', () => {
+    show(el('#gift-form'), el('#gift-form').hidden);
+  });
+  el('#gift-cancel-btn').addEventListener('click', () => show(el('#gift-form'), false));
+
+  el('#gift-form').addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const btn = el<HTMLButtonElement>('#gift-save-btn');
+    btn.disabled = true;
+    const st = el('#gift-form-status');
+    setStatus(st, '');
+    void createDonorGift(company.id, {
+      donor_name: el<HTMLInputElement>('#gift-name').value.trim(),
+      donor_id_masked: el<HTMLInputElement>('#gift-id').value.trim() || null,
+      gift_date: el<HTMLInputElement>('#gift-date').value,
+      amount_nok: normAmt(el<HTMLInputElement>('#gift-amount').value),
+      tax_deductible: el<HTMLInputElement>('#gift-deductible').checked,
+      notes: el<HTMLInputElement>('#gift-notes').value.trim() || null,
+    })
+      .then(() => {
+        el<HTMLFormElement>('#gift-form').reset();
+        el<HTMLInputElement>('#gift-date').value = todayIso();
+        el<HTMLInputElement>('#gift-deductible').checked = true;
+        show(el('#gift-form'), false);
+        setStatus(el('#gifts-status'), 'Gaven er registrert.', 'ok');
+        return refreshGifts();
+      })
+      .catch((err: unknown) =>
+        setStatus(st, err instanceof ApiError ? err.message : 'Klarte ikke å lagre gaven.'),
+      )
+      .finally(() => {
+        btn.disabled = false;
+      });
+  });
+
+  el('#gift-csv-btn').addEventListener('click', () => {
+    void downloadGaveinnberetningCsv(company.id, selectedYear())
+      .then((blob) =>
+        triggerBlobDownload(blob, `gaveinnberetning_${company.orgnr}_${selectedYear()}.csv`),
+      )
+      .catch((err: unknown) =>
+        setStatus(
+          el('#gifts-status'),
+          err instanceof ApiError ? err.message : 'Klarte ikke å laste ned CSV.',
+        ),
+      );
+  });
+
+  el('#gift-xml-btn').addEventListener('click', () => {
+    void downloadGaveinnberetningXml(company.id, selectedYear())
+      .then((blob) =>
+        triggerBlobDownload(blob, `gaveinnberetning_${company.orgnr}_${selectedYear()}.xml`),
+      )
+      .catch((err: unknown) =>
+        setStatus(
+          el('#gifts-status'),
+          err instanceof ApiError ? err.message : 'Klarte ikke å laste ned XML.',
+        ),
+      );
+  });
+
+  el('#mk-form').addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const st = el('#mk-status');
+    setStatus(st, '');
+    void refreshMomskomp().catch((err: unknown) =>
+      setStatus(
+        st,
+        err instanceof ApiError ? err.message : 'Klarte ikke å beregne momskompensasjon.',
+      ),
+    );
+  });
+
+  yearInput.value = String(new Date().getFullYear());
+  el<HTMLInputElement>('#mem-joined').value = todayIso();
+  el<HTMLInputElement>('#gift-date').value = todayIso();
+
+  yearInput.addEventListener('change', () => {
+    void Promise.all([refreshGifts(), refreshMomskomp()]);
+  });
+
+  void loadSession().then(async (session) => {
+    if (session === null) {
+      redirectToLogin();
+      return;
+    }
+    try {
+      const companies = await loadCompanies();
+      if (companies.length === 0) {
+        window.location.href = '/';
+        return;
+      }
+      const chosen = currentCompany(companies);
+      if (chosen === undefined) return;
+      company = chosen;
+      el('#orgnr').textContent = `Org.nr. ${orgnummer(company.orgnr)}`;
+      renderWriteGates();
+      await Promise.all([refreshMembers(), refreshGifts(), refreshMomskomp()]);
+      show(el('#forening-shell'), true);
+    } catch (err: unknown) {
+      setStatus(
+        pageStatus,
+        err instanceof ApiError ? err.message : 'Klarte ikke å laste foreningssiden.',
+      );
+    } finally {
+      el('#loading').hidden = true;
+    }
+  });
+</script>

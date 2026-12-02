@@ -1,0 +1,198 @@
+---
+import AnsattLayout from '../layouts/AnsattLayout.astro';
+---
+
+<AnsattLayout title="Ferie & fravær | Myntos Ansattportal">
+  <div id="ferie-banner" class="notice" hidden></div>
+
+  <section id="ferie-unlinked" class="card" hidden>
+    <h2>Ikke koblet til ansattprofil ennå</h2>
+    <p class="muted">Be arbeidsgiver koble kontoen din til en ansattoppføring for å se feriesaldo og søke ferie.</p>
+  </section>
+
+  <div id="ferie-root" hidden>
+    <section class="kpi-grid">
+      <div class="kpi"><div class="kpi-label">Tilgjengelige feriedager</div><div id="f-avail" class="kpi-value num">25</div></div>
+      <div class="kpi"><div class="kpi-label">Brukt i år</div><div id="f-used" class="kpi-value num">0</div></div>
+      <div class="kpi"><div class="kpi-label">Planlagt / søkt</div><div id="f-plan" class="kpi-value num">0</div></div>
+      <div class="kpi"><div class="kpi-label">Gjenstående</div><div id="f-rem" class="kpi-value num" style="color:var(--accent);">25</div></div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>Søk ferie eller meld fravær</h2>
+      </div>
+      <form id="absence-form" class="abs-grid">
+        <div class="field">
+          <label for="ab-kind">Type</label>
+          <select id="ab-kind" class="input">
+            <option value="ferie">Ferie</option>
+            <option value="egenmelding">Egenmelding</option>
+            <option value="avspasering">Avspasering</option>
+            <option value="omsorgsdager">Omsorgsdager (sykt barn)</option>
+            <option value="ulonnet_permisjon">Ulønnet permisjon</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="ab-start">Fra dato</label>
+          <input id="ab-start" class="input" type="date" required />
+        </div>
+        <div class="field">
+          <label for="ab-end">Til dato</label>
+          <input id="ab-end" class="input" type="date" required />
+        </div>
+        <div class="field">
+          <label for="ab-notes">Kommentar (valgfri)</label>
+          <input id="ab-notes" class="input" type="text" maxlength="500" placeholder="F.eks. Sommerferie" />
+        </div>
+        <div class="field" style="justify-content:flex-end;">
+          <button class="btn btn-primary" type="submit">Send inn søknad</button>
+        </div>
+      </form>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>Mine fraværsregistreringer</h2>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Type</th>
+              <th>Periode</th>
+              <th class="num">Virkedager</th>
+              <th>Status</th>
+              <th>Kommentar</th>
+              <th style="text-align:right;"></th>
+            </tr>
+          </thead>
+          <tbody id="abs-body"></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+</AnsattLayout>
+
+<script>
+  import { api, type Company } from '../lib/api';
+  import {
+    ABSENCE_KIND_LABELS,
+    ABSENCE_STATUS_LABELS,
+    escapeHtml,
+    fmtDateNo,
+    fmtDays,
+    isoDate,
+  } from '../lib/format';
+  import { requirePortalContext } from '../lib/session';
+
+  let company: Company | null = null;
+  const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+
+  function showBanner(msg: string, kind: 'ok' | 'err' = 'ok') {
+    const el = $('ferie-banner');
+    el.className = `notice notice-${kind}`;
+    el.textContent = msg;
+    el.hidden = false;
+  }
+
+  async function refresh() {
+    if (!company) return;
+    const cid = company.id;
+    const data = await api.getFerie(cid);
+    if (!data.has_employee_profile) {
+      $('ferie-unlinked').hidden = false;
+      $('ferie-root').hidden = true;
+      return;
+    }
+    $('ferie-root').hidden = false;
+
+    if (data.balance) {
+      $('f-avail').textContent = fmtDays(data.balance.total_available_days);
+      $('f-used').textContent = fmtDays(data.balance.used_days);
+      $('f-plan').textContent = fmtDays(data.balance.planned_days);
+      $('f-rem').textContent = fmtDays(data.balance.remaining_days);
+    }
+
+    const body = $('abs-body');
+    if (data.absences.length === 0) {
+      body.innerHTML = '<tr><td colspan="6" class="muted">Ingen fravær registrert i år.</td></tr>';
+      return;
+    }
+    body.innerHTML = data.absences
+      .map(
+        (a) => `
+        <tr>
+          <td><strong>${escapeHtml(ABSENCE_KIND_LABELS[a.kind] ?? a.kind)}</strong></td>
+          <td class="num">${fmtDateNo(a.start_date)} – ${fmtDateNo(a.end_date)}</td>
+          <td class="num">${fmtDays(a.workdays)}</td>
+          <td><span class="badge ${a.status === 'godkjent' ? 'badge-ok' : a.status === 'avslatt' ? 'badge-err' : 'badge-warn'}">${escapeHtml(ABSENCE_STATUS_LABELS[a.status] ?? a.status)}</span></td>
+          <td class="muted-sm">${escapeHtml(a.rejection_reason ? `Avslått: ${a.rejection_reason}` : (a.notes ?? '—'))}</td>
+          <td style="text-align:right;">
+            ${a.status === 'sokt' || a.status === 'utkast' ? `<button class="btn btn-ghost btn-sm" type="button" data-cancel="${a.id}">Trekk tilbake</button>` : ''}
+          </td>
+        </tr>`,
+      )
+      .join('');
+
+    body.querySelectorAll<HTMLButtonElement>('[data-cancel]').forEach((btn) => {
+      btn.onclick = async () => {
+        try {
+          await api.cancelAbsence(cid, Number(btn.dataset.cancel));
+          showBanner('Søknaden ble trukket tilbake.');
+          await refresh();
+        } catch (err) {
+          showBanner(err instanceof Error ? err.message : 'Kunne ikke trekke tilbake.', 'err');
+        }
+      };
+    });
+  }
+
+  async function init() {
+    try {
+      const ctx = await requirePortalContext();
+      if (!ctx || !ctx.company) return;
+      company = ctx.company;
+      const today = isoDate(new Date());
+      $<HTMLInputElement>('ab-start').value = today;
+      $<HTMLInputElement>('ab-end').value = today;
+
+      $('absence-form').onsubmit = async (ev) => {
+        ev.preventDefault();
+        if (!company) return;
+        try {
+          await api.createAbsence(company.id, {
+            kind: $<HTMLSelectElement>('ab-kind').value as
+              | 'ferie'
+              | 'egenmelding'
+              | 'avspasering'
+              | 'omsorgsdager'
+              | 'ulonnet_permisjon',
+            start_date: $<HTMLInputElement>('ab-start').value,
+            end_date: $<HTMLInputElement>('ab-end').value,
+            notes: $<HTMLInputElement>('ab-notes').value.trim() || null,
+          });
+          $<HTMLInputElement>('ab-notes').value = '';
+          showBanner('Søknaden er sendt til leder for godkjenning.');
+          await refresh();
+        } catch (err) {
+          showBanner(err instanceof Error ? err.message : 'Kunne ikke sende inn søknaden.', 'err');
+        }
+      };
+
+      await refresh();
+    } catch (err) {
+      showBanner(err instanceof Error ? err.message : 'Kunne ikke laste ferie og fravær.', 'err');
+    }
+  }
+
+  init();
+</script>
+
+<style>
+  .abs-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+    gap: 0.75rem;
+  }
+</style>

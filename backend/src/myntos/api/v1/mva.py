@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from collections.abc import Mapping
 from datetime import date
 from decimal import Decimal
 from typing import Annotated, Literal
@@ -72,6 +73,8 @@ from myntos.domain.altinn import service as systemuser_service
 from myntos.domain.identity import service as identity_service
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.identity.models import User
+from myntos.domain.ledger import service as ledger_service
+from myntos.domain.ledger import vatstatus
 from myntos.domain.ledger.errors import LedgerError
 from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.posting import PostingError
@@ -568,21 +571,93 @@ def _proposal_response(proposal: elsewhere.Proposal | None) -> ProposalResponse 
     )
 
 
+async def _snapshot_unit(db: DbSession, company: Company) -> Mapping[str, object] | None:
+    snapshot = await ledger_service.get_register_snapshot(db, company=company)
+    if snapshot is not None and isinstance(snapshot.unit, dict):
+        return snapshot.unit
+    return None
+
+
+def _term_applicable(
+    company: Company,
+    termin: Termin,
+    *,
+    category: Meldingskategori,
+    register_unit: Mapping[str, object] | None,
+    has_records: bool,
+) -> bool:
+    """Whether ``termin`` belongs in the company's MVA overview / overdue checks.
+
+    Terms before the company's VAT registration (or after deregistration /
+    winding up) are omitted when nothing was booked, proposed, or filed for
+    them. Completely unregistered companies keep their overview rows so the page
+    can still explain why no ordinary melding is filed.
+    """
+    if category is Meldingskategori.OMVENDT_AVGIFTSPLIKT:
+        return True
+    if not company.vat_registered and company.vat_registered_until is None:
+        return True
+    if company.wound_up_on is not None and termin.start > company.wound_up_on:
+        return has_records
+    if not vatstatus.was_registered_during(company, termin.start, termin.end):
+        return has_records
+    if not vatstatus.was_registered_during(
+        company, termin.start, termin.end, register_unit=register_unit
+    ):
+        return has_records
+    return True
+
+
 def _is_overdue(
     company: Company,
+    termin: Termin,
     deadline: date,
     closed: bool,
     today: date,
     *,
     category: Meldingskategori = Meldingskategori.ALMINNELIG,
+    register_unit: Mapping[str, object] | None = None,
+    has_records: bool = False,
 ) -> bool:
     """Past the deadline with nothing filed: what the page marks «Over fristen».
 
     A term recorded as filed from another program is not overdue, which is
-    half the reason the statement exists.
+    half the reason the statement exists. A term outside the company's VAT
+    registration window (or after winding up) is never overdue unless it
+    actually holds booked VAT or a standing filing attempt.
     """
-    active = company.vat_registered or category is Meldingskategori.OMVENDT_AVGIFTSPLIKT
+    if category is Meldingskategori.OMVENDT_AVGIFTSPLIKT:
+        active = True
+    elif (
+        company.wound_up_on is not None and termin.start > company.wound_up_on
+    ) or not vatstatus.was_registered_during(company, termin.start, termin.end):
+        active = False
+    else:
+        active = has_records or vatstatus.was_registered_during(
+            company, termin.start, termin.end, register_unit=register_unit
+        )
     return active and not closed and deadline < today
+
+
+def _not_registered_message(company: Company, termin: Termin) -> str:
+    if not company.vat_registered and company.vat_registered_until is None:
+        return (
+            "Selskapet er ikke merket som registrert i Merverdiavgiftsregisteret. "
+            "Et selskap som ikke er registrert, sender ikke ordinær mva-melding "
+            "(velg omvendt avgiftsplikt for kjøp av fjernleverbare tjenester fra utlandet)."
+        )
+    if company.vat_registered_from is not None and termin.end < company.vat_registered_from:
+        since = company.vat_registered_from.strftime("%d.%m.%Y")
+        return (
+            f"Selskapet var ikke mva-registrert i denne terminen (registrert fra {since}). "
+            "Juster «Mva-registrert fra» hvis registreringen gjaldt tidligere."
+        )
+    if company.vat_registered_until is not None and termin.start > company.vat_registered_until:
+        until = company.vat_registered_until.strftime("%d.%m.%Y")
+        return (
+            f"Selskapet var ikke mva-registrert i denne terminen (registrert til og med {until})."
+        )
+    return "Selskapet er ikke merket som registrert i Merverdiavgiftsregisteret for denne terminen."
 
 
 _NaeringQuery = Annotated[
@@ -622,15 +697,14 @@ def _blockers(
                 ),
             )
         )
-    if not company.vat_registered and category is not Meldingskategori.OMVENDT_AVGIFTSPLIKT:
+    if (
+        not vatstatus.was_registered_during(company, termin.start, termin.end)
+        and category is not Meldingskategori.OMVENDT_AVGIFTSPLIKT
+    ):
         blockers.append(
             BlockerResponse(
                 code="not_vat_registered",
-                message=(
-                    "Selskapet er ikke merket som registrert i Merverdiavgiftsregisteret. "
-                    "Et selskap som ikke er registrert, sender ikke ordinær mva-melding "
-                    "(velg omvendt avgiftsplikt for kjøp av fjernleverbare tjenester fra utlandet)."
-                ),
+                message=_not_registered_message(company, termin),
             )
         )
     if not service.is_past(termin, _today()):
@@ -661,11 +735,11 @@ def _require_fileable(
     *,
     category: Meldingskategori = Meldingskategori.ALMINNELIG,
 ) -> None:
-    if not company.vat_registered and category is not Meldingskategori.OMVENDT_AVGIFTSPLIKT:
-        raise NotVatRegisteredError(
-            "selskapet er ikke registrert i Merverdiavgiftsregisteret, så det sendes ingen "
-            "ordinær mva-melding"
-        )
+    if (
+        not vatstatus.was_registered_during(company, termin.start, termin.end)
+        and category is not Meldingskategori.OMVENDT_AVGIFTSPLIKT
+    ):
+        raise NotVatRegisteredError(_not_registered_message(company, termin))
     if not service.is_past(termin, _today()):
         raise PeriodNotOverError(
             f"terminen slutter {termin.end.strftime('%d.%m.%Y')}; meldingen kan sendes fra "
@@ -814,6 +888,7 @@ async def overview(
     today = _today()
     setup = await naering_module.load(db, company)
     chosen = setup.get(naering)
+    register_unit = await _snapshot_unit(db, company)
     summaries = await service.year_overview(db, company, year, chosen, setup)
     proposals = await elsewhere.proposals(db, company, summaries, setup)
     paid = await service.payments(
@@ -822,6 +897,16 @@ async def overview(
     rows: list[PeriodRowResponse] = []
     for summary in summaries:
         latest = summary.latest
+        proposal = proposals.get(summary.termin.index)
+        has_records = latest is not None or len(summary.melding.lines) > 0 or proposal is not None
+        if not _term_applicable(
+            company,
+            summary.termin,
+            category=chosen.category,
+            register_unit=register_unit,
+            has_records=has_records,
+        ):
+            continue
         settled = paid.get(summary.filed.id) if summary.filed is not None else None
         fastsatt = summary.melding.fastsatt_merverdiavgift
         marked = summary.elsewhere.elsewhere if summary.elsewhere is not None else None
@@ -836,7 +921,14 @@ async def overview(
                 deadline=summary.deadline,
                 is_over=service.is_past(summary.termin, today),
                 is_overdue=_is_overdue(
-                    company, summary.deadline, summary.closed, today, category=chosen.category
+                    company,
+                    summary.termin,
+                    summary.deadline,
+                    summary.closed,
+                    today,
+                    category=chosen.category,
+                    register_unit=register_unit,
+                    has_records=has_records,
                 ),
                 fastsatt_merverdiavgift=fastsatt,
                 line_count=len(summary.melding.lines),
@@ -855,7 +947,7 @@ async def overview(
                     if marked is not None and marked.amount is not None
                     else None
                 ),
-                elsewhere_proposal=_proposal_response(proposals.get(summary.termin.index)),
+                elsewhere_proposal=_proposal_response(proposal),
             )
         )
     return OverviewResponse(
@@ -1122,6 +1214,12 @@ async def period(
     current_hash = None if melding is None else service.content_hash(melding)
     deadline = period_.deadline(chosen.category)
     paid = await service.payments(db, company, [filed] if filed is not None else [])
+    register_unit = await _snapshot_unit(db, company)
+    has_records = (
+        bool(service.standing(filings))
+        or (melding is not None and len(melding.lines) > 0)
+        or proposal is not None
+    )
     return PeriodResponse(
         company_id=company.id,
         year=period_.year,
@@ -1157,10 +1255,13 @@ async def period(
         ),
         is_overdue=_is_overdue(
             company,
+            period_,
             deadline,
             filed is not None or marked is not None,
             _today(),
             category=chosen.category,
+            register_unit=register_unit,
+            has_records=has_records,
         ),
         filed_elsewhere=(
             None
@@ -1412,7 +1513,9 @@ async def validate_period(
         # it is what puts it on the operator's page and in their mail
         # (docs/operator.md). On 2026-11-02 a melding stopped at Altinn with a
         # 500 logged as a warning, and the operator heard of it from the person.
-        logger.error("MVA validation failed for company %s: %s", company.id, error)
+        logger.exception(
+            "MVA validation failed for company %s (%s)", company.id, type(error).__name__
+        )
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail="Skatteetatens kontroll av mva-meldingen svarte ikke. Prøv igjen om litt.",
@@ -1474,7 +1577,7 @@ async def _store_feedback(
             try:
                 service.record_payment(filing, melding_module.parse_payment(content))
             except melding_module.MeldingError:
-                logger.error("betalingsinformasjon for filing %s was unreadable", filing.id)
+                logger.exception("betalingsinformasjon for filing %s was unreadable", filing.id)
     if feedback.is_complete and filing.feedback_received_at is None:
         filing.feedback_received_at = utc_now()
         filing.status = FilingStatus.MOTTATT.value
@@ -1607,7 +1710,9 @@ async def submit_filing(
             altinn_token=altinn_token, organisation_number=company.orgnr
         )
     except AltinnInstanceError as error:
-        logger.error("MVA instance creation failed for company %s: %s", company.id, error)
+        logger.exception(
+            "MVA instance creation failed for company %s: %s", company.id, type(error).__name__
+        )
         return _failed(filing, f"opprettelse av instans: {error}")
     filing.altinn_instance_id = instance.ref.path
     try:
@@ -1619,7 +1724,9 @@ async def submit_filing(
         )
         await client.submit(instance.ref, id_porten_altinn_token=altinn_token)
     except AltinnInstanceError as error:
-        logger.error("MVA submission failed for company %s: %s", company.id, error)
+        logger.exception(
+            "MVA submission failed for company %s (%s)", company.id, type(error).__name__
+        )
         return _failed(filing, str(error))
 
     filing.status = FilingStatus.SENDT.value
@@ -1644,7 +1751,9 @@ async def submit_filing(
             )
         filing.settlement_transaction_pk = settlement.id if settlement is not None else None
     except (LedgerError, PostingError) as error:
-        logger.error("MVA settlement failed for filing %s: %s", filing.id, error)
+        logger.exception(
+            "MVA settlement failed for filing %s (%s)", filing.id, type(error).__name__
+        )
         filing.error = f"Meldingen er sendt, men oppgjøret mot 2740 ble ikke ført: {error}"[:1000]
 
     # The payment information is produced while the submission completes, so
@@ -2049,9 +2158,19 @@ async def _local_submission_status_fallback(
 ) -> MvaSubmissionStatusResponse:
     today = _today()
     setup = await naering_module.load(db, company)
+    register_unit = await _snapshot_unit(db, company)
     summaries = await service.year_overview(db, company, year, setup.main, setup)
     terms: list[MvaTermSubmissionStatusResponse] = []
     for summary in summaries:
+        has_records = summary.latest is not None or len(summary.melding.lines) > 0
+        if not _term_applicable(
+            company,
+            summary.termin,
+            category=setup.main.category,
+            register_unit=register_unit,
+            has_records=has_records,
+        ):
+            continue
         if summary.closed:
             term_status = "levert"
             submitted_at = (
@@ -2140,6 +2259,7 @@ async def get_mva_register_status(
             "Skatteetaten mvaregisteravgiftssubjekt lookup failed for company %s: %s",
             company.id,
             err,
+            exc_info=True,
         )
         return _local_register_fallback(
             company,
@@ -2210,6 +2330,7 @@ async def get_mva_submission_status(
             "Skatteetaten mvameldinginnsendingstatus lookup failed for company %s: %s",
             company.id,
             err,
+            exc_info=True,
         )
         return await _local_submission_status_fallback(
             db,

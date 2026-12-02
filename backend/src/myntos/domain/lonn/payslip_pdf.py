@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 
+from myntos.core.i18n import Language
 from myntos.domain.faktura.pdf import MARGIN, PAGE_HEIGHT, PAGE_WIDTH, _build_pdf, _Page, truncate
 from myntos.domain.ledger.bankkonto import format_bank_account
 from myntos.domain.ledger.posting import ZERO
@@ -24,7 +25,7 @@ RIGHT_X = PAGE_WIDTH - MARGIN
 
 @dataclass(frozen=True)
 class PayslipVariableLine:
-    """One itemized hourly, overtime, bonus, commission, supplement, or deduction row."""
+    """One itemized hourly, overtime, bonus, commission, honorarium, or deduction row."""
 
     kind: str
     description: str
@@ -32,6 +33,24 @@ class PayslipVariableLine:
     rate: Decimal | None
     amount: Decimal
     is_net_deduction: bool = False
+
+
+@dataclass(frozen=True)
+class PayslipBenefitLine:
+    """One itemized non-cash taxable benefit (naturalytelse) shown for tax-basis transparency."""
+
+    benefit_kind: str
+    description: str
+    taxable_value: Decimal
+
+
+@dataclass(frozen=True)
+class PayslipDeductionLine:
+    """One itemized post-tax garnishment or union deduction."""
+
+    deduction_kind: str
+    creditor_name: str
+    amount: Decimal
 
 
 @dataclass(frozen=True)
@@ -73,9 +92,13 @@ class PayslipData:
     travel_tax_free: Decimal = ZERO
     travel_taxable: Decimal = ZERO
     net_deduction: Decimal = ZERO
+    taxable_benefits: Decimal = ZERO
+    garnishment_deduction: Decimal = ZERO
+    benefit_lines: tuple[PayslipBenefitLine, ...] = ()
+    deduction_lines: tuple[PayslipDeductionLine, ...] = ()
 
 
-def _fmt_kr(value: Decimal) -> str:
+def _fmt_kr(value: Decimal, *, language: Language = "nb") -> str:
     sign = "-" if value < ZERO else ""
     abs_val = abs(value).quantize(Decimal("0.01"))
     whole, frac = f"{abs_val:.2f}".split(".")
@@ -83,6 +106,8 @@ def _fmt_kr(value: Decimal) -> str:
     while whole:
         groups.append(whole[-3:])
         whole = whole[:-3]
+    if language == "en":
+        return f"{sign}{','.join(reversed(groups))}.{frac}"
     formatted = " ".join(reversed(groups))
     return f"{sign}{formatted},{frac}"
 
@@ -94,41 +119,63 @@ def _fmt_orgnr(orgnr: str) -> str:
     return orgnr
 
 
-def _fmt_date(value: date) -> str:
+def _fmt_date(value: date, *, language: Language = "nb") -> str:
+    if language == "en":
+        return value.isoformat()
     return value.strftime("%d.%m.%Y")
 
 
-def _skattekort_label(data: PayslipData) -> str:
+def _skattekort_label(data: PayslipData, *, language: Language = "nb") -> str:
+    en = language == "en"
     if data.skattekort_type == "tabellkort":
         tab = data.skattekort_tabell or "8000"
+        if en:
+            pct = f" ({data.skattekort_prosent:.0f}% secondary)" if data.skattekort_prosent else ""
+            return f"Tax table {tab}{pct}"
         pct = f" ({data.skattekort_prosent:.0f} % biinntekt)" if data.skattekort_prosent else ""
         return f"Tabelltrekk tabell {tab}{pct}"
     if data.skattekort_type == "prosentkort":
         pct = f"{data.skattekort_prosent:.1f} %" if data.skattekort_prosent is not None else "50 %"
-        return f"Prosenttrekk {pct}"
+        return f"Percentage tax {pct}" if en else f"Prosenttrekk {pct}"
     if data.skattekort_type == "frikort":
-        return "Frikort"
+        return "Tax exemption card (frikort)" if en else "Frikort"
     if data.skattekort_type == "kildeskatt":
         pct = f"{data.skattekort_prosent:.1f} %" if data.skattekort_prosent is not None else "25 %"
-        return f"Kildeskatt ({pct})"
-    return "Mangler skattekort (50 % trekk)"
+        return f"PAYE withholding ({pct})" if en else f"Kildeskatt ({pct})"
+    return "No tax card (50% withholding)" if en else "Mangler skattekort (50 % trekk)"
 
 
-def render_payslip_pdf(data: PayslipData) -> bytes:
+def render_payslip_pdf(data: PayslipData, *, language: Language = "nb") -> bytes:
     """Render one A4 payslip PDF complying with arbeidsmiljøloven § 14-15 (5)."""
+    en = language == "en"
     page = _Page()
     y = PAGE_HEIGHT - MARGIN
 
+    def fmt_amt(val: Decimal) -> str:
+        return _fmt_kr(val, language=language)
+
+    def fmt_money(val: Decimal) -> str:
+        return f"NOK {fmt_amt(val)}" if en else f"{fmt_amt(val)} kr"
+
     # Header
-    page.text(MARGIN, y, "LØNNSSLIPP", size=18, bold=True)
-    page.right(RIGHT_X, y + 2, f"Periode {data.period}", size=11, bold=True)
+    page.text(MARGIN, y, "PAYSLIP" if en else "LØNNSSLIPP", size=18, bold=True)
+    page.right(
+        RIGHT_X,
+        y + 2,
+        f"Period {data.period}" if en else f"Periode {data.period}",
+        size=11,
+        bold=True,
+    )
     y -= 18
     page.text(MARGIN, y, truncate(data.company_name, 10, 320), size=10, bold=True)
-    page.right(RIGHT_X, y, f"Utbetalingsdato: {_fmt_date(data.payday)}", size=9)
+    payday_lbl = "Payday" if en else "Utbetalingsdato"
+    page.right(RIGHT_X, y, f"{payday_lbl}: {_fmt_date(data.payday, language=language)}", size=9)
     y -= 13
-    page.text(MARGIN, y, f"Org.nr. {_fmt_orgnr(data.company_orgnr)}", size=8.5)
+    org_lbl = "Org. No." if en else "Org.nr."
+    page.text(MARGIN, y, f"{org_lbl} {_fmt_orgnr(data.company_orgnr)}", size=8.5)
     if data.voucher_number:
-        page.right(RIGHT_X, y, f"Bilag: {data.voucher_number}", size=8.5)
+        v_lbl = "Voucher" if en else "Bilag"
+        page.right(RIGHT_X, y, f"{v_lbl}: {data.voucher_number}", size=8.5)
     y -= 12
     if data.company_address:
         page.text(MARGIN, y, truncate(data.company_address, 8.5, 320), size=8.5)
@@ -139,33 +186,54 @@ def render_payslip_pdf(data: PayslipData) -> bytes:
     y -= 18
 
     # Employee block (NEVER prints fnr)
-    page.text(MARGIN, y, "ANSATT", size=8, bold=True)
-    page.text(MARGIN + 260, y, "SKATTEKORT OG UTBETALING", size=8, bold=True)
+    page.text(MARGIN, y, "EMPLOYEE" if en else "ANSATT", size=8, bold=True)
+    page.text(
+        MARGIN + 260,
+        y,
+        "TAX CARD & PAYMENT" if en else "SKATTEKORT OG UTBETALING",
+        size=8,
+        bold=True,
+    )
     y -= 13
     page.text(MARGIN, y, truncate(data.employee_name, 10, 240), size=10, bold=True)
-    page.text(MARGIN + 260, y, _skattekort_label(data), size=9)
+    page.text(MARGIN + 260, y, _skattekort_label(data, language=language), size=9)
     y -= 13
     emp_meta: list[str] = []
     if data.employee_number:
-        emp_meta.append(f"Ansattnr.: {data.employee_number}")
+        emp_meta.append(
+            f"Employee No.: {data.employee_number}" if en else f"Ansattnr.: {data.employee_number}"
+        )
     if data.fte_percent is not None:
-        emp_meta.append(f"Stillingsprosent: {data.fte_percent:.1f} %")
+        emp_meta.append(
+            f"FTE: {data.fte_percent:.1f}%" if en else f"Stillingsprosent: {data.fte_percent:.1f} %"
+        )
     if emp_meta:
         page.text(MARGIN, y, "   ".join(emp_meta), size=8.5)
     if data.employee_bank_account:
         acct = format_bank_account(data.employee_bank_account)
-        page.text(MARGIN + 260, y, f"Utbetales til konto: {acct}", size=8.5)
+        page.text(
+            MARGIN + 260,
+            y,
+            f"Paid to account: {acct}" if en else f"Utbetales til konto: {acct}",
+            size=8.5,
+        )
     else:
-        page.text(MARGIN + 260, y, "Kontonummer ikke registrert", size=8.5)
+        page.text(
+            MARGIN + 260,
+            y,
+            "Bank account not registered" if en else "Kontonummer ikke registrert",
+            size=8.5,
+        )
     y -= 14
 
     notes: list[str] = []
     if data.is_june_settlement:
-        notes.append("Feriepengeoppgjør")
+        notes.append("Holiday pay settlement" if en else "Feriepengeoppgjør")
     if data.halv_skatt:
-        notes.append("Halvt skattetrekk")
+        notes.append("Half tax withholding" if en else "Halvt skattetrekk")
     if notes:
-        page.text(MARGIN, y, "Merknad: " + ", ".join(notes), size=8.5)
+        note_lbl = "Note: " if en else "Merknad: "
+        page.text(MARGIN, y, note_lbl + ", ".join(notes), size=8.5)
         y -= 14
 
     y -= 8
@@ -177,109 +245,243 @@ def render_payslip_pdf(data: PayslipData) -> bytes:
     col_base = RIGHT_X - 105
     col_amount = RIGHT_X
 
-    page.text(col_desc, y, "Lønnsart / beskrivelse", size=8.5, bold=True)
-    page.right(col_base, y, "Grunnlag", size=8.5, bold=True)
-    page.right(col_amount, y, "Beløp NOK", size=8.5, bold=True)
+    page.text(
+        col_desc,
+        y,
+        "Pay item / description" if en else "Lønnsart / beskrivelse",
+        size=8.5,
+        bold=True,
+    )
+    page.right(col_base, y, "Basis" if en else "Grunnlag", size=8.5, bold=True)
+    page.right(col_amount, y, "Amount NOK" if en else "Beløp NOK", size=8.5, bold=True)
     y -= 6
     page.line(MARGIN, y, RIGHT_X, width=0.5, grey=0.7)
     y -= 15
 
     rows: list[tuple[str, str, Decimal]] = []
     if data.base_salary != ZERO:
-        rows.append(("Fastlønn", "", data.base_salary))
+        rows.append(("Fixed salary" if en else "Fastlønn", "", data.base_salary))
     if data.bonus != ZERO:
-        rows.append(("Bonus / tillegg", "", data.bonus))
+        rows.append(("Bonus / allowance" if en else "Bonus / tillegg", "", data.bonus))
     if data.other_taxable != ZERO:
-        rows.append(("Annen skattepliktig lønn", "", data.other_taxable))
+        rows.append(
+            ("Other taxable pay" if en else "Annen skattepliktig lønn", "", data.other_taxable)
+        )
 
-    _var_labels = {
-        "timelonn": "Timelønn",
-        "overtid": "Overtid",
-        "bonus": "Bonus",
-        "provisjon": "Provisjon",
-        "tillegg": "Tillegg",
-        "trekk": "Trekk",
-    }
+    _var_labels = (
+        {
+            "timelonn": "Hourly wage",
+            "overtid": "Overtime",
+            "bonus": "Bonus",
+            "provisjon": "Commission",
+            "tillegg": "Allowance",
+            "trekk": "Deduction",
+            "styrehonorar": "Board fee",
+            "frilanser": "Freelance fee",
+            "kaar": "Farm pension (kår)",
+        }
+        if en
+        else {
+            "timelonn": "Timelønn",
+            "overtid": "Overtid",
+            "bonus": "Bonus",
+            "provisjon": "Provisjon",
+            "tillegg": "Tillegg",
+            "trekk": "Trekk",
+            "styrehonorar": "Styrehonorar",
+            "frilanser": "Frilanshonorar",
+            "kaar": "Kår / føderåd",
+        }
+    )
+    _benefit_labels = (
+        {
+            "ekom": "Electronic comms (EKOM)",
+            "firmabil": "Company car",
+            "forsikring": "Insurance",
+            "fri_bolig": "Free housing",
+            "annet": "Taxable benefit",
+        }
+        if en
+        else {
+            "ekom": "EKOM",
+            "firmabil": "Firmabil",
+            "forsikring": "Forsikring",
+            "fri_bolig": "Fri bolig",
+            "annet": "Naturalytelse",
+        }
+    )
+    _deduction_labels = (
+        {
+            "utleggstrekk": "Wage garnishment",
+            "bidragstrekk": "Maintenance deduction",
+            "fagforening": "Union dues",
+            "annet_trekk": "Deduction",
+        }
+        if en
+        else {
+            "utleggstrekk": "Utleggstrekk",
+            "bidragstrekk": "Bidragstrekk",
+            "fagforening": "Fagforeningstrekk",
+            "annet_trekk": "Trekk",
+        }
+    )
     gross_var_lines = [vl for vl in data.variable_lines if not vl.is_net_deduction]
     net_var_lines = [vl for vl in data.variable_lines if vl.is_net_deduction]
 
+    hour_unit = "h" if en else "t"
     for vl in gross_var_lines:
         prefix = _var_labels.get(vl.kind, vl.kind)
         label = f"{prefix}: {vl.description}" if vl.description else prefix
         basis_txt = ""
         if vl.hours is not None and vl.rate is not None:
-            basis_txt = f"{_fmt_kr(vl.hours)} t x {_fmt_kr(vl.rate)}"
+            basis_txt = f"{fmt_amt(vl.hours)} {hour_unit} x {fmt_amt(vl.rate)}"
         signed_amt = -vl.amount if vl.kind == "trekk" else vl.amount
         rows.append((label, basis_txt, signed_amt))
 
     if data.vacation_deduction != ZERO:
-        rows.append(("Trekk i lønn for ferie", "", -data.vacation_deduction))
+        rows.append(
+            (
+                "Vacation salary deduction" if en else "Trekk i lønn for ferie",
+                "",
+                -data.vacation_deduction,
+            )
+        )
     if data.holiday_pay_payout != ZERO:
-        rows.append(("Feriepenger (opptjent foregående år)", "", data.holiday_pay_payout))
+        rows.append(
+            (
+                "Holiday pay (earned previous year)"
+                if en
+                else "Feriepenger (opptjent foregående år)",
+                "",
+                data.holiday_pay_payout,
+            )
+        )
     if data.travel_tax_free != ZERO:
-        rows.append(("Reiseregning / utlegg (trekkfri refusjon)", "", data.travel_tax_free))
+        rows.append(
+            (
+                "Travel / expenses (tax-free reimbursement)"
+                if en
+                else "Reiseregning / utlegg (trekkfri refusjon)",
+                "",
+                data.travel_tax_free,
+            )
+        )
     if data.travel_taxable != ZERO:
-        rows.append(("Reiseregning (trekkpliktig overskudd)", "", data.travel_taxable))
+        rows.append(
+            (
+                "Travel allowance (taxable surplus)"
+                if en
+                else "Reiseregning (trekkpliktig overskudd)",
+                "",
+                data.travel_taxable,
+            )
+        )
+    taxable_prefix = "Taxable" if en else "Skattepl."
+    for bl in data.benefit_lines:
+        bprefix = _benefit_labels.get(bl.benefit_kind, "Taxable benefit" if en else "Naturalytelse")
+        blabel = (
+            f"{'Benefit' if en else 'Naturalytelse'} ({bprefix}): {bl.description}"
+            if bl.description
+            else bprefix
+        )
+        rows.append((blabel, f"{taxable_prefix} {fmt_amt(bl.taxable_value)}", ZERO))
+    if not data.benefit_lines and data.taxable_benefits != ZERO:
+        rows.append(
+            (
+                "Non-cash taxable benefits" if en else "Naturalytelser (ikke kontant utbetaling)",
+                f"{taxable_prefix} {fmt_amt(data.taxable_benefits)}",
+                ZERO,
+            )
+        )
     if data.forskuddstrekk != ZERO:
-        tax_basis = data.gross_salary + data.travel_taxable
-        rows.append(("Forskuddstrekk", _fmt_kr(tax_basis), -data.forskuddstrekk))
+        tax_basis = data.gross_salary + data.travel_taxable + data.taxable_benefits
+        rows.append(
+            (
+                "Withholding tax" if en else "Forskuddstrekk",
+                fmt_amt(tax_basis),
+                -data.forskuddstrekk,
+            )
+        )
     for vl in net_var_lines:
-        label = f"Nettotrekk: {vl.description}" if vl.description else "Trekk i nettolønn"
+        if en:
+            label = f"Net deduction: {vl.description}" if vl.description else "Net pay deduction"
+        else:
+            label = f"Nettotrekk: {vl.description}" if vl.description else "Trekk i nettolønn"
         rows.append((label, "", -vl.amount))
     if not net_var_lines and data.net_deduction != ZERO:
-        rows.append(("Trekk i nettolønn", "", -data.net_deduction))
+        rows.append(("Net pay deduction" if en else "Trekk i nettolønn", "", -data.net_deduction))
+    for dl in data.deduction_lines:
+        dprefix = _deduction_labels.get(dl.deduction_kind, "Deduction" if en else "Trekk")
+        dlabel = f"{dprefix}: {dl.creditor_name}" if dl.creditor_name else dprefix
+        rows.append((dlabel, "", -dl.amount))
+    if not data.deduction_lines and data.garnishment_deduction != ZERO:
+        rows.append(
+            (
+                "Garnishment / other deductions" if en else "Utleggstrekk / øvrige trekk",
+                "",
+                -data.garnishment_deduction,
+            )
+        )
 
     for desc, basis_str, amount in rows:
         page.text(col_desc, y, truncate(desc, 9.5, 290), size=9.5)
         if basis_str:
             page.right(col_base, y, basis_str, size=8.5)
-        page.right(col_amount, y, _fmt_kr(amount), size=9.5)
+        page.right(col_amount, y, fmt_amt(amount), size=9.5)
         y -= 15
 
     y -= 4
     page.line(MARGIN, y, RIGHT_X, width=0.8, grey=0.45)
     y -= 18
-    page.text(col_desc, y, "Utbetalt nettolønn", size=11, bold=True)
-    page.right(col_amount, y, f"{_fmt_kr(data.net_pay)} kr", size=11, bold=True)
+    page.text(col_desc, y, "Net pay" if en else "Utbetalt nettolønn", size=11, bold=True)
+    page.right(col_amount, y, fmt_money(data.net_pay), size=11, bold=True)
     y -= 10
     page.line(MARGIN, y, RIGHT_X, width=0.8, grey=0.45)
     y -= 26
 
     # Feriepenger and YTD summary
-    page.text(MARGIN, y, "FERIEPENGER OG SAMMENDRAG HITTIL I ÅR", size=9, bold=True)
+    page.text(
+        MARGIN,
+        y,
+        "HOLIDAY PAY & YEAR-TO-DATE SUMMARY" if en else "FERIEPENGER OG SAMMENDRAG HITTIL I ÅR",
+        size=9,
+        bold=True,
+    )
     y -= 8
     page.line(MARGIN, y, RIGHT_X, width=0.5, grey=0.75)
     y -= 16
 
     rate_pct = (data.feriepenger_rate * Decimal("100")).quantize(Decimal("0.1"))
+    cur_lbl = "This period" if en else "Denne perioden"
+    ytd_lbl = "Year to date" if en else "Hittil i år"
     summary_rows: list[tuple[str, str, str]] = [
         (
-            "Bruttolønn",
-            f"Denne perioden: {_fmt_kr(data.gross_salary)} kr",
-            f"Hittil i år: {_fmt_kr(data.ytd_gross)} kr",
+            "Gross salary" if en else "Bruttolønn",
+            f"{cur_lbl}: {fmt_money(data.gross_salary)}",
+            f"{ytd_lbl}: {fmt_money(data.ytd_gross)}",
         ),
         (
-            "Forskuddstrekk",
-            f"Denne perioden: {_fmt_kr(data.forskuddstrekk)} kr",
-            f"Hittil i år: {_fmt_kr(data.ytd_forskuddstrekk)} kr",
+            "Withholding tax" if en else "Forskuddstrekk",
+            f"{cur_lbl}: {fmt_money(data.forskuddstrekk)}",
+            f"{ytd_lbl}: {fmt_money(data.ytd_forskuddstrekk)}",
         ),
         (
-            "Feriepengegrunnlag",
-            f"Denne perioden: {_fmt_kr(data.feriepenger_basis)} kr",
-            f"Hittil i år: {_fmt_kr(data.ytd_feriepenger_basis)} kr",
+            "Holiday pay basis" if en else "Feriepengegrunnlag",
+            f"{cur_lbl}: {fmt_money(data.feriepenger_basis)}",
+            f"{ytd_lbl}: {fmt_money(data.ytd_feriepenger_basis)}",
         ),
         (
-            f"Opptjente feriepenger ({rate_pct} %)",
-            f"Denne perioden: {_fmt_kr(data.feriepenger_accrued)} kr",
-            f"Hittil i år: {_fmt_kr(data.ytd_feriepenger_accrued)} kr",
+            f"Accrued holiday pay ({rate_pct}%)" if en else f"Opptjente feriepenger ({rate_pct} %)",
+            f"{cur_lbl}: {fmt_money(data.feriepenger_accrued)}",
+            f"{ytd_lbl}: {fmt_money(data.ytd_feriepenger_accrued)}",
         ),
     ]
     if data.otp_amount > ZERO:
         summary_rows.append(
             (
-                "Arbeidsgivers tjenestepensjon (OTP)",
-                f"Denne perioden: {_fmt_kr(data.otp_amount)} kr",
-                "Informativt (ikke trekk)",
+                "Employer pension (OTP)" if en else "Arbeidsgivers tjenestepensjon (OTP)",
+                f"{cur_lbl}: {fmt_money(data.otp_amount)}",
+                "Informational (not deducted)" if en else "Informativt (ikke trekk)",
             )
         )
 
@@ -295,9 +497,14 @@ def render_payslip_pdf(data: PayslipData) -> bytes:
     page.text(
         MARGIN,
         footer_y,
-        "Lønnsslipp utstedt etter arbeidsmiljøloven § 14-15 (5). Produsert av Myntos.",
+        (
+            "Payslip issued pursuant to Norwegian Working Environment Act § 14-15 (5). "
+            "Generated by Myntos."
+            if en
+            else "Lønnsslipp utstedt etter arbeidsmiljøloven § 14-15 (5). Produsert av Myntos."
+        ),
         size=7.5,
     )
-    page.right(RIGHT_X, footer_y, "Side 1 av 1", size=7.5)
+    page.right(RIGHT_X, footer_y, "Page 1 of 1" if en else "Side 1 av 1", size=7.5)
 
     return _build_pdf([page])

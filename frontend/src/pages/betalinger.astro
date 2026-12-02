@@ -1,0 +1,1745 @@
+---
+import Loader from '../components/Loader.astro';
+import Mascot from '../components/Mascot.astro';
+import BaseLayout from '../layouts/BaseLayout.astro';
+---
+
+<BaseLayout
+  title="Betalinger | Myntos"
+  description="Lag pain.001-remitteringsfiler, importer OCR og camt.054 innbetalinger, avstem flere bankkontoer mot hovedbok og administrer bankkobling."
+  width="wide"
+>
+  <header class="page-head">
+    <div>
+      <p class="eyebrow">Betalinger og bankintegrasjon</p>
+      {/* Selskapet er hovedoverskriften slik at brukeren alltid vet hvilket regnskap
+          betalingsfiler og innbetalinger gjelder før godkjenning eller eksport. */}
+      <h1 data-session-company></h1>
+      <p class="muted orgnr" id="betalinger-orgnr"></p>
+    </div>
+    <div class="head-actions">
+      <a class="btn btn-ghost" href="/bank/">Bankavstemming</a>
+      <a class="btn btn-ghost" href="/leverandorfaktura/">Leverandørfakturaer</a>
+      <a class="btn btn-ghost" href="/faktura/">Fakturaer</a>
+    </div>
+  </header>
+
+  <p class="lead">
+    Eksporter ISO 20022 pain.001-betalingsfiler til nettbanken, bokfør innbetalinger med KID fra
+    Nets OCR Giro og camt.054, avstem hver bankkonto mot hovedboken og følg status for PSD2-bankkobling.
+  </p>
+
+  <p class="status" id="betalinger-page-status" hidden></p>
+  <div class="loading-box" id="betalinger-loading">
+    <Loader variant="screen" label="Henter betalinger og bankstatus …" />
+  </div>
+
+  <div id="betalinger-workspace" hidden>
+    <nav class="tab-bar" aria-label="Seksjoner for betalinger" role="tablist">
+      <button
+        type="button"
+        class="tab-btn"
+        role="tab"
+        id="tab-btn-remittering"
+        data-tab="remittering"
+        aria-selected="true"
+      >
+        Remittering (pain.001)
+      </button>
+      <button
+        type="button"
+        class="tab-btn"
+        role="tab"
+        id="tab-btn-ocr"
+        data-tab="ocr"
+        aria-selected="false"
+      >
+        OCR og camt.054
+      </button>
+      <button
+        type="button"
+        class="tab-btn"
+        role="tab"
+        id="tab-btn-kontoavstemming"
+        data-tab="kontoavstemming"
+        aria-selected="false"
+      >
+        Kontoavstemming
+      </button>
+      <button
+        type="button"
+        class="tab-btn"
+        role="tab"
+        id="tab-btn-bankkobling"
+        data-tab="bankkobling"
+        aria-selected="false"
+      >
+        Bankkobling (PSD2)
+      </button>
+    </nav>
+
+    {/* --- Fane 1: ISO 20022 pain.001 remittering --- */}
+    <div id="panel-remittering" role="tabpanel" aria-labelledby="tab-btn-remittering">
+      <section class="card" id="batch-create-card" hidden>
+        <h2 class="card-title">Opprett betalingsbunt</h2>
+        <p class="muted section-sub">
+          Samle åpne leverandørfakturaer, bokført lønn med forskuddstrekk eller manuelle skatte- og
+          MVA-betalinger i en godkjent ISO 20022 pain.001.001.03-fil som kan lastes opp i nettbanken.
+        </p>
+
+        <p class="status" data-tone="error" id="no-bank-account-notice" hidden>
+          Selskapet har ingen registrert bankkonto ennå.{' '}
+          <a href="/organisasjon/#selskap">Legg til kontonummer under Selskapet</a> før du oppretter
+          en betalingsbunt.
+        </p>
+
+        <form id="batch-create-form" novalidate>
+          <div class="form-grid">
+            <label class="field">
+              <span>Betales fra bankkonto</span>
+              <select id="batch-source-account" required></select>
+            </label>
+            <label class="field">
+              <span>Utførelsesdato (forfall i bank)</span>
+              <input type="date" id="batch-execution-date" required />
+            </label>
+            <label class="field">
+              <span>Notat (valgfritt)</span>
+              <input
+                type="text"
+                id="batch-note"
+                maxlength="500"
+                placeholder="F.eks. Leverandørbetaling mars"
+              />
+            </label>
+          </div>
+
+          <fieldset class="source-group">
+            <legend>Leverandørfakturaer (konto 2400)</legend>
+            <div id="open-bills-list" class="pick-list"></div>
+            <p class="muted small-note" id="open-bills-empty" hidden>
+              Ingen åpne leverandørfakturaer med gjenstående beløp akkurat nå.
+            </p>
+            <p class="selected-tally" id="open-bills-tally" hidden></p>
+          </fieldset>
+
+          <fieldset class="source-group">
+            <legend>Lønnskjøring (nettolønn og forskuddstrekk)</legend>
+            <div class="form-grid">
+              <label class="field">
+                <span>Bokført lønnskjøring (valgfritt)</span>
+                <select id="batch-payroll-run">
+                  <option value="">Ingen lønnskjøring valgt</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>KID til Skatteetaten (valgfritt)</span>
+                <input
+                  type="text"
+                  id="batch-tax-kid"
+                  maxlength="25"
+                  inputmode="numeric"
+                  placeholder="Oppgi KID fra A-melding hvis du har den"
+                />
+              </label>
+            </div>
+            <label class="check-field">
+              <input type="checkbox" id="batch-include-tax" checked />
+              <span>Ta med forskuddstrekk til Skatteetaten (7694.05.24802)</span>
+            </label>
+          </fieldset>
+
+          <fieldset class="source-group">
+            <legend>Manuell betaling (skatt, MVA eller annet)</legend>
+            <div class="form-grid">
+              <label class="field">
+                <span>Type</span>
+                <select id="manual-kind">
+                  <option value="mva">Merverdiavgift (MVA)</option>
+                  <option value="skatt">Skatt</option>
+                  <option value="forskuddstrekk">Forskuddstrekk</option>
+                  <option value="manuell">Annen betaling</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Mottakers navn</span>
+                <input
+                  type="text"
+                  id="manual-name"
+                  maxlength="140"
+                  placeholder="F.eks. Skatteetaten"
+                />
+              </label>
+              <label class="field">
+                <span>Kontonummer eller IBAN</span>
+                <input
+                  type="text"
+                  id="manual-account"
+                  maxlength="34"
+                  placeholder="7694.05.24802"
+                />
+              </label>
+              <label class="field">
+                <span>Beløp (kr)</span>
+                <input type="text" id="manual-amount" inputmode="decimal" placeholder="0,00" />
+              </label>
+              <label class="field">
+                <span>KID (valgfritt)</span>
+                <input
+                  type="text"
+                  id="manual-kid"
+                  maxlength="25"
+                  inputmode="numeric"
+                  placeholder="Brukes i stedet for melding"
+                />
+              </label>
+              <label class="field">
+                <span>Melding (hvis uten KID)</span>
+                <input
+                  type="text"
+                  id="manual-remittance"
+                  maxlength="140"
+                  placeholder="F.eks. MVA 1. termin"
+                />
+              </label>
+            </div>
+            <button type="button" class="btn btn-ghost btn-small" id="manual-add-btn">
+              Legg til manuell linje
+            </button>
+            <ul class="staged-list" id="manual-staged-list"></ul>
+          </fieldset>
+
+          <label class="check-field">
+            <input type="checkbox" id="batch-two-person" checked />
+            <span>Krev to-personers godkjenning (anbefalt: en annen bruker må godkjenne før eksport)</span>
+          </label>
+
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary" id="batch-create-submit">
+              Opprett betalingsbunt
+            </button>
+          </div>
+          <p class="status" id="batch-create-status" hidden></p>
+        </form>
+      </section>
+
+      <section class="card" id="batches-card">
+        <h2 class="card-title">Betalingsbunter</h2>
+        <p class="status" id="batches-status" hidden></p>
+        <div id="batches-list" class="stack-list"></div>
+        <div class="empty-box empty-box-compact" id="batches-empty" hidden>
+          <Mascot pose="bank" width={96} />
+          <p>
+            Ingen betalingsbunter ennå. Opprett en bunt over, godkjenn den og last ned
+            pain.001-filen til nettbanken.
+          </p>
+        </div>
+      </section>
+    </div>
+
+    {/* --- Fane 2: Nets OCR Giro & ISO 20022 camt.054 --- */}
+    <div id="panel-ocr" role="tabpanel" aria-labelledby="tab-btn-ocr" hidden>
+      <section class="card" id="ocr-upload-card" hidden>
+        <h2 class="card-title">Importer OCR eller camt.054</h2>
+        <form id="ocr-upload-form" novalidate>
+          <label class="field">
+            <span>Betalingsfil fra banken (Nets OCR Giro eller ISO 20022 camt.054)</span>
+            <input
+              type="file"
+              id="ocr-file-input"
+              accept=".xml,.ocr,.txt,.dat,application/xml,text/xml,text/plain"
+              required
+            />
+            <span class="field-hint">
+              Filen arkiveres og dedupliseres med SHA-256. Hver KID sjekkes mot åpne
+              kundefakturaer (konto 1500), og ingenting bokføres før du trykker «Bokfør alle treff».
+            </span>
+          </label>
+          <button type="submit" class="btn btn-primary" id="ocr-upload-submit">Importer fil</button>
+          <p class="status" id="ocr-upload-status" hidden></p>
+        </form>
+      </section>
+
+      <section class="card" id="ocr-list-card">
+        <h2 class="card-title">Importerte KID-filer</h2>
+        <p class="status" id="ocr-list-status" hidden></p>
+        <div id="ocr-list" class="stack-list"></div>
+        <div class="empty-box empty-box-compact" id="ocr-empty" hidden>
+          <Mascot pose="faktura" width={96} />
+          <p>
+            Ingen importerte OCR- eller camt.054-filer ennå. Last opp en fil fra banken for å
+            matche KID-innbetalinger automatisk.
+          </p>
+        </div>
+      </section>
+    </div>
+
+    {/* --- Fane 3: Bankkonto mot hovedbok & bilagssplitt --- */}
+    <div id="panel-kontoavstemming" role="tabpanel" aria-labelledby="tab-btn-kontoavstemming" hidden>
+      <section class="card" id="gl-compare-card">
+        <div class="card-head-row">
+          <div>
+            <h2 class="card-title">Bankkonto mot hovedbok</h2>
+            <p class="muted section-sub">
+              Sammenligner siste importerte camt.053-saldo på hver bankkonto mot tilhørende
+              hovedbokskonto (standard 1920, eller f.eks. 1921, 1925 og 2390 driftskreditt).
+            </p>
+          </div>
+          <label class="inline-date-field">
+            <span class="muted">Per dato</span>
+            <input type="date" id="gl-compare-date" />
+          </label>
+        </div>
+
+        <p class="status" id="gl-compare-status" hidden></p>
+        <div class="table-scroll">
+          <table class="data" id="gl-compare-table">
+            <thead>
+              <tr>
+                <th scope="col">Bankkonto</th>
+                <th scope="col">Valuta</th>
+                <th scope="col">Hovedbokskonto</th>
+                <th scope="col" class="num">Hovedboksaldo</th>
+                <th scope="col" class="num">Banksaldo</th>
+                <th scope="col" class="num">Differanse</th>
+                <th scope="col" class="num">Uavstemte</th>
+                <th scope="col">Status</th>
+                <th scope="col">Kobling</th>
+              </tr>
+            </thead>
+            <tbody id="gl-compare-body"></tbody>
+          </table>
+        </div>
+        <div class="empty-box empty-box-compact" id="gl-compare-empty" hidden>
+          <Mascot pose="tom" width={92} />
+          <p>
+            Ingen bankkontoer er registrert på dette selskapet ennå.{' '}
+            <a href="/organisasjon/#selskap">Legg til bankkonto under Selskapet</a>.
+          </p>
+        </div>
+      </section>
+
+      <section class="card" id="split-voucher-card" hidden>
+        <details class="inner-details">
+          <summary>Fordel ett bilag på flere banklinjer</summary>
+          <p class="muted section-sub">
+            Bruk dette når ett bokført bankbilag kom inn eller gikk ut som to eller flere separate
+            banklinjer som summerer til bilagsbeløpet på øret.
+          </p>
+          <form id="split-voucher-form" novalidate>
+            <label class="field">
+              <span>Uavstemt bankbilag</span>
+              <select id="split-voucher-select"></select>
+            </label>
+            <div id="split-lines-list" class="pick-list"></div>
+            <p class="selected-tally" id="split-lines-tally" hidden></p>
+            <button type="submit" class="btn btn-primary btn-small" id="split-voucher-submit">
+              Avstem valgte linjer
+            </button>
+            <p class="status" id="split-voucher-status" hidden></p>
+          </form>
+        </details>
+      </section>
+    </div>
+
+    {/* --- Fane 4: Open Banking / PSD2 --- */}
+    <div id="panel-bankkobling" role="tabpanel" aria-labelledby="tab-btn-bankkobling" hidden>
+      <section class="card" id="open-banking-card">
+        <h2 class="card-title">Automatisk bankkobling (Open Banking / PSD2)</h2>
+        <p class="muted section-sub">
+          Myntos er klargjort for norske PSD2-leverandører (ZTL Payment, Aritma og Neonomics) med
+          90- og 180-dagers fornyelsespåminnelse. Når API-nøkler er lagt inn i miljøet, hentes
+          transaksjoner direkte inn i bankavstemmingen.
+        </p>
+        <p class="status" id="open-banking-status" hidden></p>
+        <div id="providers-grid" class="providers-grid"></div>
+
+        <form id="consent-form" class="consent-form" hidden novalidate>
+          <h3 class="sub-heading">Nytt PSD2-samtykke</h3>
+          <div class="form-grid">
+            <label class="field">
+              <span>Leverandør</span>
+              <select id="consent-provider">
+                <option value="ztl">ZTL Payment</option>
+                <option value="aritma">Aritma</option>
+                <option value="neonomics">Neonomics</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Bankkonto (valgfritt)</span>
+              <select id="consent-bank-account">
+                <option value="">Alle registrerte kontoer</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Gyldighetstid</span>
+              <select id="consent-valid-days">
+                <option value="180">180 dager (anbefalt PSD2 RTS)</option>
+                <option value="90">90 dager</option>
+              </select>
+            </label>
+          </div>
+          <button type="submit" class="btn btn-primary btn-small" id="consent-submit">
+            Start bankkobling
+          </button>
+          <p class="status" id="consent-status" hidden></p>
+        </form>
+
+        <h3 class="sub-heading">Registrerte samtykker</h3>
+        <div id="consents-list" class="stack-list"></div>
+        <p class="muted small-note" id="consents-empty" hidden>
+          Ingen aktive bankkoblinger ennå. I mellomtiden kan du importere{' '}
+          <a href="/bank/">camt.053-kontoutskrifter</a> og OCR/camt.054-filer manuelt.
+        </p>
+      </section>
+    </div>
+  </div>
+</BaseLayout>
+
+<script>
+  import { normaliseAmount } from '../lib/amount';
+  import {
+    ApiError,
+    getKontoplan,
+    listBankLines,
+    listPayrollRuns,
+    listSupplierInvoices,
+    listUnmatchedBankVouchers,
+    type BankLine,
+    type Company,
+    type LedgerAccount,
+    type PayrollRun,
+    type SupplierInvoice,
+    type UnmatchedBankVoucher,
+  } from '../lib/api';
+  import {
+    approvePaymentBatch,
+    createPaymentBatch,
+    downloadPain001Xml,
+    getBankAccountReconciliation,
+    getOpenBankingStatus,
+    importOcrFile,
+    initiateOpenBankingConsent,
+    listOcrImports,
+    listPaymentBatches,
+    settleOcrImport,
+    splitVoucherAcrossBankLines,
+    updateBankAccountGlMapping,
+    uploadPain002Report,
+    type BankAccountBalanceComparison,
+    type ManualPaymentItemInput,
+    type OcrImportFile,
+    type OpenBankingProviderCode,
+    type OpenBankingStatusResponse,
+    type PaymentBatch,
+  } from '../lib/api_bank_payments';
+  import {
+    batchItemStatusBadge,
+    batchKindLabel,
+    batchStatusBadge,
+    canExportPain001,
+    canUploadPain002,
+    consentStatusBadge,
+    evaluateBatchApproval,
+    isValidKid,
+    isValidNorwegianAccount,
+    itemKindLabel,
+    ocrFormatLabel,
+    ocrMatchBadge,
+    reconciliationBadge,
+    sumDecimalStrings,
+  } from '../lib/bank_payments';
+  import { currentCompany, loadCompanies } from '../lib/company';
+  import { clearStatus, el, setStatus, show } from '../lib/dom';
+  import { isoDate, kontonummer, kroner, orgnummer, todayIso } from '../lib/format';
+  import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
+
+  type TabKey = 'remittering' | 'ocr' | 'kontoavstemming' | 'bankkobling';
+
+  let company: Company | null = null;
+  let currentUserId: number | null = null;
+  let openBills: SupplierInvoice[] = [];
+  let postedRuns: PayrollRun[] = [];
+  let chartAccounts: LedgerAccount[] = [];
+  let unmatchedVouchers: UnmatchedBankVoucher[] = [];
+  let unmatchedBankLines: BankLine[] = [];
+  let stagedManualItems: ManualPaymentItemInput[] = [];
+
+  const mayWrite = (): boolean => canInCompany(company, 'ledger:write');
+  const mayManage = (): boolean => canInCompany(company, 'organization:manage');
+
+  const pageStatus = el<HTMLElement>('#betalinger-page-status');
+  const loadingBox = el<HTMLElement>('#betalinger-loading');
+  const workspace = el<HTMLElement>('#betalinger-workspace');
+  const orgnrEl = el<HTMLElement>('#betalinger-orgnr');
+
+  function errorMessage(error: unknown, fallback: string): string {
+    return error instanceof ApiError ? error.message : fallback;
+  }
+
+  function makeBadge(label: string, tone: 'ok' | 'warn' | 'error' | 'neutral'): HTMLSpanElement {
+    const span = document.createElement('span');
+    span.className = `pill pill-${tone}`;
+    span.textContent = label;
+    return span;
+  }
+
+  function activateTab(tab: TabKey): void {
+    const tabs: TabKey[] = ['remittering', 'ocr', 'kontoavstemming', 'bankkobling'];
+    for (const key of tabs) {
+      const btn = el<HTMLButtonElement>(`#tab-btn-${key}`);
+      const panel = el<HTMLElement>(`#panel-${key}`);
+      const active = key === tab;
+      btn.setAttribute('aria-selected', active ? 'true' : 'false');
+      show(panel, active);
+    }
+  }
+
+  for (const btn of document.querySelectorAll<HTMLButtonElement>('.tab-btn')) {
+    btn.addEventListener('click', () => {
+      const key = btn.dataset.tab as TabKey | undefined;
+      if (key) activateTab(key);
+    });
+  }
+
+  // --- Remittering (pain.001) --------------------------------------------------
+
+  function populateBatchSelectors(): void {
+    if (company === null) return;
+    const sourceSelect = el<HTMLSelectElement>('#batch-source-account');
+    sourceSelect.replaceChildren();
+    for (const acct of company.bank_accounts) {
+      const opt = document.createElement('option');
+      opt.value = String(acct.id);
+      const label = acct.label ? ` — ${acct.label}` : '';
+      const primary = acct.is_primary ? ' (Hovedkonto)' : '';
+      opt.textContent = `${kontonummer(acct.account)}${label}${primary}`;
+      sourceSelect.append(opt);
+    }
+    const hasAccounts = company.bank_accounts.length > 0;
+    show(el<HTMLElement>('#no-bank-account-notice'), !hasAccounts);
+    show(el<HTMLElement>('#batch-create-form'), hasAccounts);
+
+    const execDate = el<HTMLInputElement>('#batch-execution-date');
+    if (!execDate.value) execDate.value = todayIso();
+
+    const billsBox = el<HTMLElement>('#open-bills-list');
+    billsBox.replaceChildren();
+    const payableBills = openBills.filter(
+      (b) => !b.is_credit_note && b.reversed_by_voucher_id === null && Number(b.outstanding) > 0,
+    );
+    show(el<HTMLElement>('#open-bills-empty'), payableBills.length === 0);
+    for (const bill of payableBills) {
+      const row = document.createElement('label');
+      row.className = 'pick-row';
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.name = 'bill_id';
+      cb.value = String(bill.id);
+      cb.dataset.amount = bill.outstanding;
+      cb.addEventListener('change', updateBillsTally);
+
+      const text = document.createElement('span');
+      text.className = 'pick-text';
+      const acctInfo = bill.supplier_bank_account
+        ? kontonummer(bill.supplier_bank_account)
+        : 'mangler kontonummer';
+      text.textContent = `${bill.supplier_name} · Faktura ${bill.invoice_number} · Forfall ${isoDate(bill.due_date)} · Konto ${acctInfo}`;
+
+      const amt = document.createElement('span');
+      amt.className = 'pick-amount';
+      amt.textContent = kroner(bill.outstanding);
+
+      row.append(cb, text, amt);
+      billsBox.append(row);
+    }
+    updateBillsTally();
+
+    const payrollSelect = el<HTMLSelectElement>('#batch-payroll-run');
+    payrollSelect.replaceChildren();
+    const noneOpt = document.createElement('option');
+    noneOpt.value = '';
+    noneOpt.textContent = 'Ingen lønnskjøring valgt';
+    payrollSelect.append(noneOpt);
+    for (const run of postedRuns) {
+      const opt = document.createElement('option');
+      opt.value = String(run.id);
+      opt.textContent = `${run.period} — Nettolønn ${kroner(run.total_net)} + skattetrekk ${kroner(run.total_forskuddstrekk)}`;
+      payrollSelect.append(opt);
+    }
+  }
+
+  function updateBillsTally(): void {
+    const checked = Array.from(
+      document.querySelectorAll<HTMLInputElement>('#open-bills-list input[type="checkbox"]:checked'),
+    );
+    const tally = el<HTMLElement>('#open-bills-tally');
+    if (checked.length === 0) {
+      show(tally, false);
+      return;
+    }
+    const total = sumDecimalStrings(checked.map((c) => c.dataset.amount ?? '0.00'));
+    tally.textContent = `${checked.length} valgte leverandørfakturaer: ${kroner(total)}`;
+    show(tally, true);
+  }
+
+  function renderStagedManualItems(): void {
+    const list = el<HTMLUListElement>('#manual-staged-list');
+    list.replaceChildren();
+    stagedManualItems.forEach((item, idx) => {
+      const li = document.createElement('li');
+      li.className = 'staged-item';
+      const info = document.createElement('span');
+      const refText = item.kid ? `KID ${item.kid}` : (item.remittance_info ?? 'uten melding');
+      info.textContent = `${itemKindLabel(item.item_kind)} til ${item.creditor_name} (${kontonummer(item.creditor_account)}) · ${kroner(item.amount)} · ${refText}`;
+
+      const removeBtn = document.createElement('button');
+      removeBtn.type = 'button';
+      removeBtn.className = 'btn btn-ghost btn-small';
+      removeBtn.textContent = 'Fjern';
+      removeBtn.addEventListener('click', () => {
+        stagedManualItems.splice(idx, 1);
+        renderStagedManualItems();
+      });
+      li.append(info, removeBtn);
+      list.append(li);
+    });
+  }
+
+  el<HTMLButtonElement>('#manual-add-btn').addEventListener('click', () => {
+    const statusNode = el<HTMLElement>('#batch-create-status');
+    clearStatus(statusNode);
+    const kind = el<HTMLSelectElement>('#manual-kind').value as ManualPaymentItemInput['item_kind'];
+    const name = el<HTMLInputElement>('#manual-name').value.trim();
+    const account = el<HTMLInputElement>('#manual-account').value.trim();
+    const rawAmount = el<HTMLInputElement>('#manual-amount').value.trim();
+    const kid = el<HTMLInputElement>('#manual-kid').value.trim();
+    const remittance = el<HTMLInputElement>('#manual-remittance').value.trim();
+
+    if (!name || !account || !rawAmount) {
+      setStatus(statusNode, 'Fyll inn mottakers navn, kontonummer og beløp for å legge til linjen.');
+      return;
+    }
+    const normAmt = normaliseAmount(rawAmount);
+    if (normAmt === null || Number(normAmt) <= 0) {
+      setStatus(statusNode, 'Beløpet må være et gyldig tall større enn null.');
+      return;
+    }
+    const digitsOnly = account.replace(/[\s.-]+/g, '');
+    if (/^\d{11}$/.test(digitsOnly) && !isValidNorwegianAccount(digitsOnly)) {
+      setStatus(statusNode, 'Kontonummeret har ugyldig mod-11 kontrollsiffer.');
+      return;
+    }
+    if (kid && !isValidKid(kid)) {
+      setStatus(statusNode, 'KID-nummeret har feil kontrollsiffer (MOD10/MOD11).');
+      return;
+    }
+
+    stagedManualItems.push({
+      item_kind: kind,
+      creditor_name: name,
+      creditor_account: account,
+      amount: normAmt,
+      kid: kid || null,
+      remittance_info: kid ? null : remittance || null,
+    });
+    el<HTMLInputElement>('#manual-name').value = '';
+    el<HTMLInputElement>('#manual-account').value = '';
+    el<HTMLInputElement>('#manual-amount').value = '';
+    el<HTMLInputElement>('#manual-kid').value = '';
+    el<HTMLInputElement>('#manual-remittance').value = '';
+    renderStagedManualItems();
+  });
+
+  el<HTMLFormElement>('#batch-create-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (company === null) return;
+    const statusNode = el<HTMLElement>('#batch-create-status');
+    const submitBtn = el<HTMLButtonElement>('#batch-create-submit');
+    clearStatus(statusNode);
+
+    const sourceId = Number(el<HTMLSelectElement>('#batch-source-account').value);
+    const execDate = el<HTMLInputElement>('#batch-execution-date').value;
+    const note = el<HTMLInputElement>('#batch-note').value.trim() || null;
+    const twoPerson = el<HTMLInputElement>('#batch-two-person').checked;
+    const payrollVal = el<HTMLSelectElement>('#batch-payroll-run').value;
+    const includeTax = el<HTMLInputElement>('#batch-include-tax').checked;
+    const taxKid = el<HTMLInputElement>('#batch-tax-kid').value.trim() || null;
+    const billIds = Array.from(
+      document.querySelectorAll<HTMLInputElement>('#open-bills-list input[type="checkbox"]:checked'),
+    ).map((c) => Number(c.value));
+
+    if (!execDate) {
+      setStatus(statusNode, 'Velg utførelsesdato for betalingsbunten.');
+      return;
+    }
+
+    submitBtn.disabled = true;
+    submitBtn.textContent = 'Oppretter betalingsbunt …';
+    try {
+      const created = await createPaymentBatch(company.id, {
+        source_bank_account_id: sourceId,
+        execution_date: execDate,
+        require_two_person_approval: twoPerson,
+        note,
+        supplier_invoice_ids: billIds,
+        payroll_run_id: payrollVal ? Number(payrollVal) : null,
+        include_forskuddstrekk: includeTax,
+        forskuddstrekk_kid: taxKid,
+        manual_items: stagedManualItems,
+      });
+      stagedManualItems = [];
+      renderStagedManualItems();
+      el<HTMLInputElement>('#batch-note').value = '';
+      el<HTMLSelectElement>('#batch-payroll-run').value = '';
+      for (const cb of document.querySelectorAll<HTMLInputElement>(
+        '#open-bills-list input[type="checkbox"]',
+      )) {
+        cb.checked = false;
+      }
+      updateBillsTally();
+      setStatus(
+        statusNode,
+        `Betalingsbunt ${created.batch_reference} opprettet med ${created.item_count} betalinger (${kroner(created.total_amount)}).`,
+        'ok',
+      );
+      await reloadBatches();
+    } catch (error) {
+      setStatus(statusNode, errorMessage(error, 'Fikk ikke opprettet betalingsbunten.'));
+    } finally {
+      submitBtn.disabled = false;
+      submitBtn.textContent = 'Opprett betalingsbunt';
+    }
+  });
+
+  function renderBatches(batches: PaymentBatch[]): void {
+    const container = el<HTMLElement>('#batches-list');
+    container.replaceChildren();
+    show(el<HTMLElement>('#batches-empty'), batches.length === 0);
+
+    for (const batch of batches) {
+      const card = document.createElement('article');
+      card.className = 'item-card';
+
+      const head = document.createElement('div');
+      head.className = 'item-card-head';
+
+      const titleWrap = document.createElement('div');
+      const title = document.createElement('h3');
+      title.className = 'item-card-title';
+      title.textContent = `${batch.batch_reference} · ${batchKindLabel(batch.batch_kind)}`;
+      const meta = document.createElement('p');
+      meta.className = 'muted item-meta';
+      meta.textContent = `Fra konto ${kontonummer(batch.source_account)} · Forfall ${isoDate(batch.execution_date)} · ${batch.item_count} linjer · Sum ${kroner(batch.total_amount)}`;
+      titleWrap.append(title, meta);
+
+      const badge = batchStatusBadge(batch.status);
+      const right = document.createElement('div');
+      right.className = 'item-actions';
+      right.append(makeBadge(badge.label, badge.tone));
+
+      const approval = evaluateBatchApproval(batch, currentUserId, mayWrite());
+      if (batch.status === 'utkast') {
+        if (approval.allowed) {
+          const approveBtn = document.createElement('button');
+          approveBtn.type = 'button';
+          approveBtn.className = 'btn btn-primary btn-small';
+          approveBtn.textContent = 'Godkjenn bunt';
+          approveBtn.addEventListener('click', async () => {
+            if (company === null) return;
+            const st = el<HTMLElement>('#batches-status');
+            clearStatus(st);
+            approveBtn.disabled = true;
+            approveBtn.textContent = 'Godkjenner …';
+            try {
+              await approvePaymentBatch(company.id, batch.id);
+              setStatus(st, `Betalingsbunt ${batch.batch_reference} er godkjent.`, 'ok');
+              await reloadBatches();
+            } catch (error) {
+              setStatus(st, errorMessage(error, 'Fikk ikke godkjent betalingsbunten.'));
+              approveBtn.disabled = false;
+              approveBtn.textContent = 'Godkjenn bunt';
+            }
+          });
+          right.append(approveBtn);
+        } else if (approval.reason) {
+          const hint = document.createElement('span');
+          hint.className = 'muted small-note';
+          hint.textContent = approval.reason;
+          right.append(hint);
+        }
+      }
+
+      if (canExportPain001(batch)) {
+        const dlBtn = document.createElement('button');
+        dlBtn.type = 'button';
+        dlBtn.className = 'btn btn-primary btn-small';
+        dlBtn.textContent = 'Last ned pain.001.xml';
+        dlBtn.addEventListener('click', async () => {
+          if (company === null) return;
+          const st = el<HTMLElement>('#batches-status');
+          clearStatus(st);
+          dlBtn.disabled = true;
+          dlBtn.textContent = 'Genererer XML …';
+          try {
+            const blob = await downloadPain001Xml(company.id, batch.id);
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `pain001-${batch.batch_reference}.xml`;
+            a.click();
+            window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+            setStatus(st, `pain.001-fil for ${batch.batch_reference} lastet ned.`, 'ok');
+            await reloadBatches();
+          } catch (error) {
+            setStatus(st, errorMessage(error, 'Fikk ikke lastet ned pain.001-filen.'));
+          } finally {
+            dlBtn.disabled = false;
+            dlBtn.textContent = 'Last ned pain.001.xml';
+          }
+        });
+        right.append(dlBtn);
+      }
+
+      if (canUploadPain002(batch) && mayWrite()) {
+        const p002Input = document.createElement('input');
+        p002Input.type = 'file';
+        p002Input.accept = '.xml,application/xml,text/xml';
+        p002Input.hidden = true;
+        const p002Btn = document.createElement('button');
+        p002Btn.type = 'button';
+        p002Btn.className = 'btn btn-ghost btn-small';
+        p002Btn.textContent = 'Last opp pain.002-status';
+        p002Btn.addEventListener('click', () => p002Input.click());
+        p002Input.addEventListener('change', async () => {
+          if (company === null || !p002Input.files?.[0]) return;
+          const st = el<HTMLElement>('#batches-status');
+          clearStatus(st);
+          p002Btn.disabled = true;
+          p002Btn.textContent = 'Leser pain.002 …';
+          try {
+            await uploadPain002Report(company.id, batch.id, p002Input.files[0]);
+            setStatus(st, `Bankstatus (pain.002) oppdatert for ${batch.batch_reference}.`, 'ok');
+            await reloadBatches();
+          } catch (error) {
+            setStatus(st, errorMessage(error, 'Fikk ikke lest pain.002-filen.'));
+          } finally {
+            p002Input.value = '';
+            p002Btn.disabled = false;
+            p002Btn.textContent = 'Last opp pain.002-status';
+          }
+        });
+        right.append(p002Input, p002Btn);
+      }
+
+      head.append(titleWrap, right);
+      card.append(head);
+
+      if (batch.pain002_reason) {
+        const reason = document.createElement('p');
+        reason.className = 'muted small-note';
+        reason.textContent = `Bankmelding (${batch.pain002_status ?? ''}): ${batch.pain002_reason}`;
+        card.append(reason);
+      }
+
+      const details = document.createElement('details');
+      details.className = 'inner-details';
+      const summary = document.createElement('summary');
+      summary.textContent = `Vis ${batch.items.length} betalingslinjer`;
+      details.append(summary);
+
+      const scroll = document.createElement('div');
+      scroll.className = 'table-scroll';
+      const table = document.createElement('table');
+      table.className = 'data';
+      table.innerHTML =
+        '<thead><tr><th>Type</th><th>Mottaker</th><th>Konto</th><th>KID / Melding</th><th class="num">Beløp</th><th>Status</th></tr></thead>';
+      const tbody = document.createElement('tbody');
+      for (const item of batch.items) {
+        const tr = document.createElement('tr');
+        const tdKind = document.createElement('td');
+        tdKind.textContent = itemKindLabel(item.item_kind);
+        const tdName = document.createElement('td');
+        tdName.textContent = item.creditor_name;
+        const tdAcct = document.createElement('td');
+        tdAcct.className = 'mono';
+        tdAcct.textContent = kontonummer(item.creditor_account);
+        const tdRef = document.createElement('td');
+        tdRef.textContent = item.kid ? `KID ${item.kid}` : (item.remittance_info ?? '—');
+        const tdAmt = document.createElement('td');
+        tdAmt.className = 'num';
+        tdAmt.textContent =
+          item.currency === 'NOK' ? kroner(item.amount) : `${item.currency} ${item.amount}`;
+        const tdSt = document.createElement('td');
+        const ib = batchItemStatusBadge(item.status);
+        tdSt.append(makeBadge(ib.label, ib.tone));
+        if (item.bank_status_reason) {
+          const r = document.createElement('div');
+          r.className = 'muted small-note';
+          r.textContent = item.bank_status_reason;
+          tdSt.append(r);
+        }
+        tr.append(tdKind, tdName, tdAcct, tdRef, tdAmt, tdSt);
+        tbody.append(tr);
+      }
+      table.append(tbody);
+      scroll.append(table);
+      details.append(scroll);
+      card.append(details);
+      container.append(card);
+    }
+  }
+
+  async function reloadBatches(): Promise<void> {
+    if (company === null) return;
+    const batches = await listPaymentBatches(company.id);
+    renderBatches(batches);
+  }
+
+  // --- OCR og camt.054 ---------------------------------------------------------
+
+  el<HTMLFormElement>('#ocr-upload-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (company === null) return;
+    const input = el<HTMLInputElement>('#ocr-file-input');
+    const statusNode = el<HTMLElement>('#ocr-upload-status');
+    const submitBtn = el<HTMLButtonElement>('#ocr-upload-submit');
+    clearStatus(statusNode);
+
+    const file = input.files?.[0];
+    if (!file) {
+      setStatus(statusNode, 'Velg en Nets OCR Giro- eller camt.054-fil først.');
+      return;
+    }
+
+    submitBtn.disabled = true;
+    submitBtn.textContent = 'Importerer …';
+    try {
+      const imported = await importOcrFile(company.id, file);
+      input.value = '';
+      const msg = imported.already_imported
+        ? 'Denne filen er allerede importert tidligere (deduplisert med SHA-256).'
+        : `Importerte ${imported.total_count} betalinger (${imported.matched_count} treff på åpne fakturaer).`;
+      setStatus(statusNode, msg, 'ok');
+      await reloadOcr();
+    } catch (error) {
+      setStatus(statusNode, errorMessage(error, 'Fikk ikke importert filen.'));
+    } finally {
+      submitBtn.disabled = false;
+      submitBtn.textContent = 'Importer fil';
+    }
+  });
+
+  function renderOcrImports(files: OcrImportFile[]): void {
+    const container = el<HTMLElement>('#ocr-list');
+    container.replaceChildren();
+    show(el<HTMLElement>('#ocr-empty'), files.length === 0);
+
+    for (const file of files) {
+      const card = document.createElement('article');
+      card.className = 'item-card';
+
+      const head = document.createElement('div');
+      head.className = 'item-card-head';
+
+      const titleWrap = document.createElement('div');
+      const title = document.createElement('h3');
+      title.className = 'item-card-title';
+      title.textContent = `${file.filename} · ${ocrFormatLabel(file.file_format)}`;
+      const meta = document.createElement('p');
+      meta.className = 'muted item-meta';
+      meta.textContent = `${file.total_count} linjer · ${file.matched_count} fakturatreff · ${file.settled_count} bokført · Sum ${kroner(file.total_amount)}`;
+      titleWrap.append(title, meta);
+
+      const right = document.createElement('div');
+      right.className = 'item-actions';
+      const openMatches = file.items.filter((i) => i.match_status === 'treff').length;
+      if (file.status === 'bokfort') {
+        right.append(makeBadge('Fullført', 'ok'));
+      } else if (openMatches > 0 && mayWrite()) {
+        const settleBtn = document.createElement('button');
+        settleBtn.type = 'button';
+        settleBtn.className = 'btn btn-primary btn-small';
+        settleBtn.textContent = `Bokfør alle treff (${openMatches})`;
+        settleBtn.addEventListener('click', async () => {
+          if (company === null) return;
+          const st = el<HTMLElement>('#ocr-list-status');
+          clearStatus(st);
+          settleBtn.disabled = true;
+          settleBtn.textContent = 'Bokfører …';
+          try {
+            const res = await settleOcrImport(company.id, file.id, {});
+            setStatus(
+              st,
+              `Bokførte ${res.newly_settled_count} fakturainnbetalinger (${kroner(res.settled_total)}).`,
+              'ok',
+            );
+            await reloadOcr();
+          } catch (error) {
+            setStatus(st, errorMessage(error, 'Fikk ikke bokført innbetalingene.'));
+            settleBtn.disabled = false;
+            settleBtn.textContent = `Bokfør alle treff (${openMatches})`;
+          }
+        });
+        right.append(settleBtn);
+      } else {
+        right.append(makeBadge('Ingen åpne treff', 'neutral'));
+      }
+
+      head.append(titleWrap, right);
+      card.append(head);
+
+      const scroll = document.createElement('div');
+      scroll.className = 'table-scroll';
+      const table = document.createElement('table');
+      table.className = 'data';
+      table.innerHTML =
+        '<thead><tr><th>Dato</th><th>KID</th><th>Betaler</th><th class="num">Beløp</th><th>Matchet faktura</th><th>Status</th></tr></thead>';
+      const tbody = document.createElement('tbody');
+      for (const item of file.items) {
+        const tr = document.createElement('tr');
+        const tdDate = document.createElement('td');
+        tdDate.textContent = isoDate(item.payment_date);
+        const tdKid = document.createElement('td');
+        tdKid.className = 'mono';
+        tdKid.textContent = item.kid ?? '—';
+        const tdPayer = document.createElement('td');
+        tdPayer.textContent =
+          item.payer_name ?? (item.payer_account ? kontonummer(item.payer_account) : '—');
+        const tdAmt = document.createElement('td');
+        tdAmt.className = 'num';
+        tdAmt.textContent = kroner(item.amount);
+        const tdDoc = document.createElement('td');
+        if (item.document_number) {
+          const rest = item.invoice_outstanding ? ` (gjenstår ${kroner(item.invoice_outstanding)})` : '';
+          tdDoc.textContent = `Faktura ${item.document_number} · ${item.buyer_name ?? ''}${rest}`;
+        } else {
+          tdDoc.textContent = '—';
+        }
+        const tdStatus = document.createElement('td');
+        const badge = ocrMatchBadge(item.match_status);
+        tdStatus.append(makeBadge(badge.label, badge.tone));
+        if (item.settled_voucher_no) {
+          const v = document.createElement('div');
+          v.className = 'muted small-note';
+          v.textContent = `Bilag ${item.settled_voucher_no}`;
+          tdStatus.append(v);
+        }
+        tr.append(tdDate, tdKid, tdPayer, tdAmt, tdDoc, tdStatus);
+        tbody.append(tr);
+      }
+      table.append(tbody);
+      scroll.append(table);
+      card.append(scroll);
+      container.append(card);
+    }
+  }
+
+  async function reloadOcr(): Promise<void> {
+    if (company === null) return;
+    const files = await listOcrImports(company.id);
+    renderOcrImports(files);
+  }
+
+  // --- Kontoavstemming & bilagssplitt ------------------------------------------
+
+  const CURRENCIES = ['NOK', 'EUR', 'USD', 'GBP', 'SEK', 'DKK', 'CHF'];
+
+  function renderGlComparison(rows: BankAccountBalanceComparison[]): void {
+    const tbody = el<HTMLTableSectionElement>('#gl-compare-body');
+    tbody.replaceChildren();
+    show(el<HTMLElement>('#gl-compare-empty'), rows.length === 0);
+    show(el<HTMLElement>('#gl-compare-table'), rows.length > 0);
+
+    const balanceAccounts = chartAccounts.filter(
+      (a) => a.is_active && (a.account_type === 'eiendel' || a.account_type === 'gjeld'),
+    );
+
+    for (const row of rows) {
+      const tr = document.createElement('tr');
+
+      const tdAcct = document.createElement('td');
+      const strong = document.createElement('strong');
+      strong.className = 'mono';
+      strong.textContent = kontonummer(row.account);
+      tdAcct.append(strong);
+      if (row.label) {
+        const sub = document.createElement('div');
+        sub.className = 'muted small-note';
+        sub.textContent = row.label;
+        tdAcct.append(sub);
+      }
+
+      const tdCcy = document.createElement('td');
+      tdCcy.textContent = row.currency;
+
+      const tdGl = document.createElement('td');
+      tdGl.textContent = row.ledger_account_description
+        ? `${row.ledger_account_number} ${row.ledger_account_description}`
+        : row.ledger_account_number;
+
+      const tdGlBal = document.createElement('td');
+      tdGlBal.className = 'num';
+      tdGlBal.textContent = kroner(row.gl_balance);
+
+      const tdBankBal = document.createElement('td');
+      tdBankBal.className = 'num';
+      if (row.statement_closing_balance !== null) {
+        tdBankBal.textContent = kroner(row.statement_closing_balance);
+        if (row.statement_date) {
+          const d = document.createElement('div');
+          d.className = 'muted small-note';
+          d.textContent = isoDate(row.statement_date);
+          tdBankBal.append(d);
+        }
+      } else {
+        tdBankBal.textContent = '—';
+      }
+
+      const tdDiff = document.createElement('td');
+      tdDiff.className = 'num';
+      tdDiff.textContent = row.difference !== null ? kroner(row.difference) : '—';
+
+      const tdUnmatched = document.createElement('td');
+      tdUnmatched.className = 'num';
+      tdUnmatched.textContent = String(row.unmatched_line_count);
+
+      const tdStatus = document.createElement('td');
+      const badge = reconciliationBadge(row.status);
+      tdStatus.append(makeBadge(badge.label, badge.tone));
+
+      const tdMap = document.createElement('td');
+      if (mayManage()) {
+        const wrap = document.createElement('div');
+        wrap.className = 'map-inline';
+
+        const glSelect = document.createElement('select');
+        glSelect.setAttribute('aria-label', `Hovedbokskonto for ${row.account}`);
+        for (const acc of balanceAccounts) {
+          const opt = document.createElement('option');
+          opt.value = acc.number;
+          opt.textContent = `${acc.number} ${acc.description}`;
+          if (acc.number === row.ledger_account_number) opt.selected = true;
+          glSelect.append(opt);
+        }
+        if (!balanceAccounts.some((a) => a.number === row.ledger_account_number)) {
+          const opt = document.createElement('option');
+          opt.value = row.ledger_account_number;
+          opt.textContent = row.ledger_account_number;
+          opt.selected = true;
+          glSelect.append(opt);
+        }
+
+        const ccySelect = document.createElement('select');
+        ccySelect.setAttribute('aria-label', `Valuta for ${row.account}`);
+        for (const code of CURRENCIES) {
+          const opt = document.createElement('option');
+          opt.value = code;
+          opt.textContent = code;
+          if (code === row.currency) opt.selected = true;
+          ccySelect.append(opt);
+        }
+
+        const saveBtn = document.createElement('button');
+        saveBtn.type = 'button';
+        saveBtn.className = 'btn btn-ghost btn-small';
+        saveBtn.textContent = 'Lagre kobling';
+        saveBtn.addEventListener('click', async () => {
+          if (company === null) return;
+          const st = el<HTMLElement>('#gl-compare-status');
+          clearStatus(st);
+          saveBtn.disabled = true;
+          saveBtn.textContent = 'Lagrer …';
+          try {
+            await updateBankAccountGlMapping(company.id, row.bank_account_id, {
+              ledger_account_number: glSelect.value,
+              currency: ccySelect.value,
+            });
+            setStatus(
+              st,
+              `Oppdaterte kobling for ${kontonummer(row.account)} til konto ${glSelect.value} (${ccySelect.value}).`,
+              'ok',
+            );
+            await reloadGlComparison();
+          } catch (error) {
+            setStatus(st, errorMessage(error, 'Fikk ikke lagret koblingen.'));
+          } finally {
+            saveBtn.disabled = false;
+            saveBtn.textContent = 'Lagre kobling';
+          }
+        });
+
+        wrap.append(glSelect, ccySelect, saveBtn);
+        tdMap.append(wrap);
+      } else {
+        tdMap.textContent = '—';
+      }
+
+      tr.append(tdAcct, tdCcy, tdGl, tdGlBal, tdBankBal, tdDiff, tdUnmatched, tdStatus, tdMap);
+      tbody.append(tr);
+    }
+  }
+
+  async function reloadGlComparison(): Promise<void> {
+    if (company === null) return;
+    const cutoff = el<HTMLInputElement>('#gl-compare-date').value || undefined;
+    const rows = await getBankAccountReconciliation(company.id, cutoff);
+    renderGlComparison(rows);
+  }
+
+  el<HTMLInputElement>('#gl-compare-date').addEventListener('change', () => {
+    void reloadGlComparison().catch((error) => {
+      setStatus(
+        el<HTMLElement>('#gl-compare-status'),
+        errorMessage(error, 'Fikk ikke oppdatert kontoavstemmingen.'),
+      );
+    });
+  });
+
+  function renderSplitVoucherHelper(): void {
+    const card = el<HTMLElement>('#split-voucher-card');
+    show(card, mayWrite() && unmatchedVouchers.length > 0 && unmatchedBankLines.length >= 2);
+    if (card.hidden) return;
+
+    const vSelect = el<HTMLSelectElement>('#split-voucher-select');
+    vSelect.replaceChildren();
+    for (const v of unmatchedVouchers) {
+      const opt = document.createElement('option');
+      opt.value = String(v.voucher_id);
+      opt.textContent = `${v.voucher_no} · ${isoDate(v.occurred_on)} · ${v.direction} ${kroner(v.amount)} · ${v.description}`;
+      vSelect.append(opt);
+    }
+
+    const lBox = el<HTMLElement>('#split-lines-list');
+    lBox.replaceChildren();
+    for (const line of unmatchedBankLines) {
+      const row = document.createElement('label');
+      row.className = 'pick-row';
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.value = String(line.id);
+      cb.dataset.amount = line.amount;
+      cb.addEventListener('change', updateSplitTally);
+      const txt = document.createElement('span');
+      txt.className = 'pick-text';
+      txt.textContent = `${isoDate(line.booking_date)} · ${line.direction} · ${line.counterparty_name ?? line.remittance ?? line.additional_info ?? 'Banklinje'}`;
+      const amt = document.createElement('span');
+      amt.className = 'pick-amount';
+      amt.textContent = kroner(line.amount);
+      row.append(cb, txt, amt);
+      lBox.append(row);
+    }
+    updateSplitTally();
+  }
+
+  function updateSplitTally(): void {
+    const checked = Array.from(
+      document.querySelectorAll<HTMLInputElement>('#split-lines-list input[type="checkbox"]:checked'),
+    );
+    const tally = el<HTMLElement>('#split-lines-tally');
+    if (checked.length === 0) {
+      show(tally, false);
+      return;
+    }
+    const total = sumDecimalStrings(checked.map((c) => c.dataset.amount ?? '0.00'));
+    tally.textContent = `${checked.length} valgte banklinjer: ${kroner(total)}`;
+    show(tally, true);
+  }
+
+  el<HTMLFormElement>('#split-voucher-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (company === null) return;
+    const statusNode = el<HTMLElement>('#split-voucher-status');
+    const btn = el<HTMLButtonElement>('#split-voucher-submit');
+    clearStatus(statusNode);
+
+    const voucherId = Number(el<HTMLSelectElement>('#split-voucher-select').value);
+    const lineIds = Array.from(
+      document.querySelectorAll<HTMLInputElement>('#split-lines-list input[type="checkbox"]:checked'),
+    ).map((c) => Number(c.value));
+
+    if (lineIds.length < 2) {
+      setStatus(statusNode, 'Velg minst to banklinjer som summerer til bilagsbeløpet.');
+      return;
+    }
+    btn.disabled = true;
+    btn.textContent = 'Avstemmer …';
+    try {
+      const res = await splitVoucherAcrossBankLines(company.id, {
+        voucher_id: voucherId,
+        line_ids: lineIds,
+      });
+      setStatus(
+        statusNode,
+        `Bilag ${res.voucher_no} (${kroner(res.total_amount)}) er avstemt mot ${res.lines.length} banklinjer.`,
+        'ok',
+      );
+      [unmatchedVouchers, unmatchedBankLines] = await Promise.all([
+        listUnmatchedBankVouchers(company.id),
+        listBankLines(company.id, 'uavstemt'),
+      ]);
+      renderSplitVoucherHelper();
+      await reloadGlComparison();
+    } catch (error) {
+      setStatus(statusNode, errorMessage(error, 'Fikk ikke fordelt bilaget på banklinjene.'));
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Avstem valgte linjer';
+    }
+  });
+
+  // --- Open Banking / PSD2 -----------------------------------------------------
+
+  function renderOpenBanking(data: OpenBankingStatusResponse): void {
+    const grid = el<HTMLElement>('#providers-grid');
+    grid.replaceChildren();
+    for (const p of data.providers) {
+      const card = document.createElement('article');
+      card.className = 'provider-card';
+      const head = document.createElement('div');
+      head.className = 'provider-head';
+      const name = document.createElement('strong');
+      name.textContent = p.display_name;
+      head.append(
+        name,
+        makeBadge(p.configured ? 'Klar for kobling' : 'Ikke aktivert ennå', p.configured ? 'ok' : 'neutral'),
+      );
+      const desc = document.createElement('p');
+      desc.className = 'muted small-note';
+      desc.textContent = p.status_message;
+      const env = document.createElement('p');
+      env.className = 'mono small-note';
+      env.textContent = `Miljøvariabler: ${p.required_env_vars.join(', ')}`;
+      card.append(head, desc, env);
+      grid.append(card);
+    }
+
+    const consentForm = el<HTMLFormElement>('#consent-form');
+    show(consentForm, mayManage());
+    if (company !== null) {
+      const acctSelect = el<HTMLSelectElement>('#consent-bank-account');
+      acctSelect.replaceChildren();
+      const allOpt = document.createElement('option');
+      allOpt.value = '';
+      allOpt.textContent = 'Alle registrerte kontoer';
+      acctSelect.append(allOpt);
+      for (const acct of company.bank_accounts) {
+        const opt = document.createElement('option');
+        opt.value = String(acct.id);
+        opt.textContent = `${kontonummer(acct.account)}${acct.label ? ` — ${acct.label}` : ''}`;
+        acctSelect.append(opt);
+      }
+    }
+
+    const list = el<HTMLElement>('#consents-list');
+    list.replaceChildren();
+    show(el<HTMLElement>('#consents-empty'), data.consents.length === 0);
+    for (const c of data.consents) {
+      const item = document.createElement('article');
+      item.className = 'item-card';
+      const head = document.createElement('div');
+      head.className = 'item-card-head';
+      const left = document.createElement('div');
+      const h = document.createElement('strong');
+      h.textContent = `${c.provider.toUpperCase()}${c.bank_account ? ` · ${kontonummer(c.bank_account)}` : ''}`;
+      const sub = document.createElement('p');
+      sub.className = 'muted small-note';
+      sub.textContent = `Gyldighet ${c.valid_days} dager${c.days_until_expiry !== null ? ` · ${c.days_until_expiry} dager igjen` : ''}`;
+      left.append(h, sub);
+      const badge = consentStatusBadge(c.effective_status);
+      head.append(left, makeBadge(badge.label, badge.tone));
+      item.append(head);
+      if (c.renewal_message) {
+        const warn = document.createElement('p');
+        warn.className = 'muted small-note';
+        warn.textContent = c.renewal_message;
+        item.append(warn);
+      }
+      list.append(item);
+    }
+  }
+
+  el<HTMLFormElement>('#consent-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (company === null) return;
+    const statusNode = el<HTMLElement>('#consent-status');
+    const submitBtn = el<HTMLButtonElement>('#consent-submit');
+    clearStatus(statusNode);
+
+    const provider = el<HTMLSelectElement>('#consent-provider').value as OpenBankingProviderCode;
+    const acctVal = el<HTMLSelectElement>('#consent-bank-account').value;
+    const validDays = Number(el<HTMLSelectElement>('#consent-valid-days').value) as 90 | 180;
+
+    submitBtn.disabled = true;
+    submitBtn.textContent = 'Starter samtykke …';
+    try {
+      const created = await initiateOpenBankingConsent(company.id, {
+        provider,
+        bank_account_id: acctVal ? Number(acctVal) : null,
+        redirect_uri: `${window.location.origin}/betalinger/`,
+        valid_days: validDays,
+      });
+      setStatus(
+        statusNode,
+        created.consent_url
+          ? `Samtykke opprettet. Fortsett i nettbanken via ${created.consent_url}.`
+          : 'Samtykke opprettet.',
+        'ok',
+      );
+      const refreshed = await getOpenBankingStatus(company.id);
+      renderOpenBanking(refreshed);
+    } catch (error) {
+      setStatus(statusNode, errorMessage(error, 'Fikk ikke startet bankkobling.'));
+    } finally {
+      submitBtn.disabled = false;
+      submitBtn.textContent = 'Start bankkobling';
+    }
+  });
+
+  // --- Oppstart ----------------------------------------------------------------
+
+  async function init(): Promise<void> {
+    try {
+      const session = await loadSession();
+      if (session === null) {
+        redirectToLogin();
+        return;
+      }
+      currentUserId = session.user.id;
+      const companies = await loadCompanies();
+      const active = currentCompany(companies);
+      if (!active) {
+        show(loadingBox, false);
+        setStatus(pageStatus, 'Ingen selskaper funnet på denne brukeren ennå.');
+        return;
+      }
+      company = active;
+      orgnrEl.textContent = `Org.nr. ${orgnummer(company.orgnr)}`;
+
+      show(el<HTMLElement>('#batch-create-card'), mayWrite());
+      show(el<HTMLElement>('#ocr-upload-card'), mayWrite());
+
+      const thisYear = new Date().getFullYear();
+      const [batches, ocrFiles, glComp, openBankingData, billsRes, runsRes, kontoplanRes, vRes, lRes] =
+        await Promise.all([
+          listPaymentBatches(company.id),
+          listOcrImports(company.id),
+          getBankAccountReconciliation(company.id),
+          getOpenBankingStatus(company.id),
+          listSupplierInvoices(company.id, 'ubetalt').catch(() => null),
+          listPayrollRuns(company.id).catch(() => []),
+          getKontoplan(company.id, thisYear).catch(() => null),
+          mayWrite() ? listUnmatchedBankVouchers(company.id).catch(() => []) : Promise.resolve([]),
+          mayWrite() ? listBankLines(company.id, 'uavstemt').catch(() => []) : Promise.resolve([]),
+        ]);
+
+      openBills = billsRes?.items ?? [];
+      postedRuns = runsRes.filter((r) => r.status === 'bokfort');
+      chartAccounts = kontoplanRes?.accounts ?? [];
+      unmatchedVouchers = vRes;
+      unmatchedBankLines = lRes;
+
+      populateBatchSelectors();
+      renderBatches(batches);
+      renderOcrImports(ocrFiles);
+      renderGlComparison(glComp);
+      renderSplitVoucherHelper();
+      renderOpenBanking(openBankingData);
+
+      show(loadingBox, false);
+      show(workspace, true);
+    } catch (error) {
+      show(loadingBox, false);
+      if (error instanceof ApiError && error.isUnauthenticated) {
+        redirectToLogin();
+        return;
+      }
+      setStatus(pageStatus, errorMessage(error, 'Fikk ikke hentet betalingsoversikten.'));
+    }
+  }
+
+  void init();
+</script>
+
+<style>
+  .page-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-bottom: 0.75rem;
+  }
+
+  .head-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+
+  .orgnr {
+    margin: 0.2rem 0 0;
+    font-size: 0.9rem;
+  }
+
+  .lead {
+    margin: 0 0 1.25rem;
+    max-width: 56rem;
+    color: var(--muted);
+  }
+
+  .tab-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-bottom: 1.25rem;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 0.75rem;
+  }
+
+  .tab-btn {
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--fg);
+    border-radius: var(--radius-pill);
+    padding: 0.5rem 1rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 120ms ease, border-color 120ms ease;
+  }
+
+  .tab-btn[aria-selected='true'] {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-fg);
+  }
+
+  .section-sub {
+    margin: 0.25rem 0 1rem;
+    font-size: 0.92rem;
+  }
+
+  .form-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+    gap: 0.85rem;
+    margin-bottom: 0.9rem;
+  }
+
+  .source-group {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    padding: 1rem;
+    margin: 0 0 1rem;
+    background: var(--surface-2);
+  }
+
+  .source-group legend {
+    font-weight: 600;
+    padding: 0 0.4rem;
+    color: var(--fg-strong);
+  }
+
+  .check-field {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin: 0.5rem 0 1rem;
+    font-size: 0.94rem;
+  }
+
+  .form-actions {
+    display: flex;
+    gap: 0.75rem;
+    margin-top: 0.75rem;
+  }
+
+  .card-head-row {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 1rem;
+    margin-bottom: 0.75rem;
+  }
+
+  .inline-date-field {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.9rem;
+  }
+
+  .sub-heading {
+    margin: 1.25rem 0 0.6rem;
+    font-size: 1rem;
+  }
+
+  .consent-form {
+    margin-top: 1.25rem;
+    padding-top: 1rem;
+    border-top: 1px solid var(--border);
+  }
+
+  .small-note {
+    font-size: 0.86rem;
+    margin: 0.3rem 0 0;
+  }
+
+  .selected-tally {
+    font-weight: 600;
+    color: var(--accent);
+    margin: 0.5rem 0 0;
+    font-family: var(--font-numeric);
+  }
+
+  .stack-list,
+  .pick-list,
+  .staged-list,
+  .providers-grid {
+    display: grid;
+    gap: 0.75rem;
+  }
+
+  .providers-grid {
+    grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr));
+  }
+
+  .staged-list {
+    list-style: none;
+    padding: 0;
+    margin: 0.75rem 0 0;
+  }
+
+  /* Regler for noder som bygges i <script> må bruke :global(...) fordi Astro
+     ikke stempler data-astro-cid på dynamiske elementer. */
+  #betalinger-workspace :global(.item-card),
+  #betalinger-workspace :global(.provider-card) {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    padding: 1rem;
+    background: var(--surface);
+  }
+
+  #betalinger-workspace :global(.item-card-head),
+  #betalinger-workspace :global(.provider-head) {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 0.75rem;
+    margin-bottom: 0.5rem;
+  }
+
+  #betalinger-workspace :global(.item-card-title) {
+    margin: 0;
+    font-size: 1rem;
+  }
+
+  #betalinger-workspace :global(.item-meta) {
+    margin: 0.2rem 0 0;
+    font-size: 0.88rem;
+  }
+
+  #betalinger-workspace :global(.item-actions) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  #betalinger-workspace :global(.pick-row) {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    padding: 0.5rem 0.7rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+    cursor: pointer;
+  }
+
+  #betalinger-workspace :global(.pick-text) {
+    flex: 1;
+    font-size: 0.9rem;
+  }
+
+  #betalinger-workspace :global(.pick-amount) {
+    font-family: var(--font-numeric);
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  #betalinger-workspace :global(.staged-item) {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.5rem 0.75rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+    font-size: 0.9rem;
+  }
+
+  #betalinger-workspace :global(.pill) {
+    display: inline-block;
+    padding: 0.2rem 0.65rem;
+    border-radius: var(--radius-pill);
+    font-size: 0.8rem;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  #betalinger-workspace :global(.pill-ok) {
+    background: var(--accent-soft);
+    color: var(--accent);
+    border: 1px solid var(--accent-line);
+  }
+
+  #betalinger-workspace :global(.pill-warn) {
+    background: var(--gold-soft);
+    color: var(--gold);
+    border: 1px solid var(--border);
+  }
+
+  #betalinger-workspace :global(.pill-error) {
+    background: var(--danger-bg);
+    color: var(--danger);
+    border: 1px solid var(--danger-line);
+  }
+
+  #betalinger-workspace :global(.pill-neutral) {
+    background: var(--surface-2);
+    color: var(--muted);
+    border: 1px solid var(--border);
+  }
+
+  #betalinger-workspace :global(.mono) {
+    font-family: var(--font-numeric);
+  }
+
+  #betalinger-workspace :global(.map-inline) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    align-items: center;
+  }
+
+  #betalinger-workspace :global(.map-inline select) {
+    max-width: 12rem;
+    padding: 0.3rem 0.45rem;
+    font-size: 0.85rem;
+  }
+
+  #betalinger-workspace :global(.inner-details) {
+    margin-top: 0.5rem;
+  }
+
+  #betalinger-workspace :global(.inner-details > summary) {
+    cursor: pointer;
+    font-weight: 600;
+    color: var(--accent);
+    padding: 0.25rem 0;
+  }
+</style>

@@ -61,7 +61,6 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 
-from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -419,8 +418,8 @@ async def attach(
     if not wanted:
         return 0
     name = wanted[0].file_name
-    pieces = await run_in_threadpool(
-        printout.cut, content, name=name, vouchers=[voucher.printed for voucher in wanted]
+    pieces = await printout.cut_isolated(
+        content, name=name, vouchers=[voucher.printed for voucher in wanted]
     )
     added = 0
     for voucher, (_, document) in zip(wanted, pieces, strict=True):

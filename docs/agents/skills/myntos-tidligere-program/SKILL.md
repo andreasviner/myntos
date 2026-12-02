@@ -1,21 +1,39 @@
 ---
 name: myntos-tidligere-program
-description: Bring a Norwegian company's books over from its previous accounting program (Tripletex, Fiken, PowerOffice, Visma …) into Myntos from that program's SAF-T files, earlier years and the unfinished current one alike, read and posted on the server; keep every document in Fiken's complete export (receipts, invoices, spreadsheets) and find or download them later; bring the documents behind those vouchers over from Tripletex's PDF printout into the bilag archive; and compare the two programs' books when the company runs both side by side for a while (a parallel run). Use when the person moves to Myntos, hands you SAF-T files or a Tripletex printout of vouchers with attachments, asks whether their old years, this year's vouchers or the receipts and invoices can come over, looks for a document from Fiken's export, asks whether Myntos and Tripletex agree, or asks whether an import finished.
+description: Auto-detect export formats and bring a Norwegian company's books over from its previous accounting program (Tripletex, Fiken, PowerOffice Go, Conta, Visma, DNB, SpareBank 1, Uni Economy, 24SevenOffice, Duett, Xledger, Luca, Systima, Xero, QuickBooks, and generic exports) via SAF-T (XML/ZIP and complete exports), Tripletex Årsregnskap CSV dumps, SIE4, GBAT10, or general ledger CSV/Excel, read and posted on the server; keep documents from Fiken/Visma complete exports and Tripletex PDF printouts; and compare books in a parallel run. Use when the person moves to Myntos, uploads any export file or Tripletex printout, asks which programs or formats are supported, searches kept documents, or compares Myntos with their old program.
 ---
 
 # The previous program: the books brought over, and the two compared
 
-A company moving to Myntos brings its books in the old program's **SAF-T
-files**, the standard export every Norwegian program writes: one file per
-financial year, with the chart of accounts and every balance, the customers and
-suppliers, and every voucher, line by line, with its VAT. Myntos reads them on
-the server and brings **every year in them** over at once: the earliest file's
-opening balances become the opening balance (inngående balanse), and each year's
-vouchers come over under the old program's numbers. Earlier years are fine, as
-far back as the files go, and so is the year still running (its file stops on
-the day it was taken). A company that keeps its old program for a while and
-books in both (a **parallel run**, «parallellkjøring») then compares the two
-with a fresh file as often as it likes.
+A company moving to Myntos can bring its books over from **any normal
+Norwegian or Nordic/international accounting export** — Myntos automatically
+detects both the export format and the source program:
+
+- **SAF-T Financial** (`.xml` or `.zip`, v1.20/v1.30/v1.40): supported by
+  every Norwegian accounting program (Tripletex, Fiken, PowerOffice Go, Conta,
+  Visma eAccounting, Visma Business/Global/Net, DNB Regnskap, SpareBank 1
+  Regnskap, Uni Economy, 24SevenOffice, Duett, Xledger, Luca, Systima). Also
+  supports **complete-export ZIPs** containing multiple years' SAF-T files
+  (including 1-level nested `.zip` archives like Visma eAccounting and Fiken's
+  `fiken-komplett-<firma>.zip`).
+- **Tripletex Årsregnskap CSV dump** (`Årsregnskap (YYYY) - Åpent.zip` or loose
+  `Kontospesifikasjon` + `Bilagsoversikt` + `Saldobalanse` CSVs uploaded
+  together — loose CSVs are automatically bundled).
+- **Nordic SIE4** (`.se` / `.si`, types 1–4, CP437/PC8 or UTF-8).
+- **Norwegian GBAT10** (multi-year voucher batches with parties, dimensions, and
+  VAT).
+- **General ledger / Hovedbok spreadsheets** (`.csv` or Excel `.xlsx` from
+  PowerOffice Go, Fiken, Conta, Visma, Uni/DNB/SB1, Xero, QuickBooks, or
+  generic exports).
+
+Myntos reads the files on the server and brings **every year in them** over at
+once: the earliest file's opening balances become the opening balance
+(inngående balanse), and each year's vouchers come over under the old program's
+numbers. Earlier years are fine, as far back as the files go, and so is the
+year still running (its file stops on the day it was taken). A company that
+keeps its old program for a while and books in both (a **parallel run**,
+«parallellkjøring») then compares the two with a fresh file as often as it
+likes.
 
 What you must not get wrong:
 
@@ -82,21 +100,62 @@ repeat a key or token to the person.
 - On every write, send `Myntos-Note: <one sentence for the person>`
   (percent-encoded UTF-8), such as `Regnskapet fra Tripletex for 2025 og i år`.
 
-Files go up as `multipart/form-data`: the XML, or the ZIP the program
-downloads, at most **2 GB in all**, each in **one part**. Every SAF-T file in a
-ZIP is taken out and read, one per year, so **Fiken's complete export**
-(`fiken-komplett-<firma>.zip`, with every year's SAF-T file beside the
-documents) goes up as it is, and the documents in it are kept when the import
-is posted. A file split in
-several parts (`…_1_3.zip`) is refused; ask for one covering a shorter period.
-One year is read up to 1 GB of XML and 300 000 voucher lines. `til` is an
-optional form field, `YYYY-MM-DD`, that stops the last year early.
+Files go up as `multipart/form-data`: SAF-T XML/ZIP, complete-export ZIPs
+(including nested SAF-T ZIPs from Visma eAccounting and Fiken's
+`fiken-komplett-<firma>.zip`), Tripletex Årsregnskap ZIP or loose CSVs (up to
+200 files per request), SIE4 (`.se`/`.si`), GBAT10, or Hovedbok CSV/Excel
+(`.xlsx`), at most **2 GB in all**, each in **one part**. Every SAF-T file in a
+ZIP (and 1-level nested ZIPs) is taken out and read, one per year, and
+non-SAF-T documents inside complete exports are kept when the import is posted.
+A SAF-T file split in several parts (`…_1_3.zip`) is refused; ask for one
+covering a shorter period. One year is read up to 1 GB of XML and 300 000
+voucher lines. Optional form fields on `…/saft/innlesing`:
 
-What is not a SAF-T file is refused at once, before anything is kept, and
-`detail` says what it is (a bank statement, an EHF invoice, a spreadsheet, a
-ZIP of documents). A PDF sent here answers `printout_not_saft`: if it is
-Tripletex's printout, send it to `…/saft/vedlegg` instead. A SAF-T file sent
-to `…/saft/vedlegg` answers `saft_not_printout`: send it here.
+- `til`: `YYYY-MM-DD`, stops the last year early.
+- `format`: `auto` (default), `saft`, `tripletex_csv`, `sie4`, `gbat10`,
+  `journal_csv`, or `journal_xlsx` to override auto-detection if needed.
+- `program`: optional source program slug (e.g. `tripletex`, `fiken`,
+  `poweroffice-go`, `visma-eaccounting`) to hint metadata when a tabular file
+  does not declare its own software header.
+
+Unrecognized files are refused at once, before anything is kept, and `detail`
+says what the file is (a bank statement, an EHF invoice, a PDF, a ZIP of
+documents). A PDF sent here answers `printout_not_saft`: if it is Tripletex's
+printout, send it to `…/saft/vedlegg` instead. A SAF-T file sent to
+`…/saft/vedlegg` answers `saft_not_printout`: send it here.
+
+## Steps: auto-detecting files and supported formats
+
+When the person uploads or hands you unknown export files, inspect them before
+choosing a route — nothing is stored or posted:
+
+1. `GET /api/v1/companies/{company_id}/import/formater` returns the complete
+   catalogue of supported accounting programs (`programs[]`: slug, name,
+   country, supported export formats, bilag attachment strategy, export
+   instructions) and export formats (`export_formats[]`). Needs `read`.
+2. `POST /api/v1/companies/{company_id}/import/gjenkjenn` accepts one or more
+   files as `multipart/form-data` (`files` fields, preview, needs `write`, no
+   approval wait). It inspects file headers, ZIP central directories, Excel
+   sheets, CSV columns, SIE4/GBAT10 headers, and PDF cover pages and returns
+   per-file detections:
+   - `export_type` and `export_type_label` (e.g. `saft_xml`, `saft_zip`,
+     `fiken_complete_zip`, `visma_complete_zip`, `tripletex_csv_dump`,
+     `tripletex_csv_file`, `tripletex_printout_pdf`, `sie4`, `gbat10`,
+     `journal_csv`, `journal_xlsx`, `saldobalanse_csv`, `saldobalanse_xlsx`,
+     `parties_csv`, `parties_xlsx`, `products_csv`, `products_xlsx`,
+     `bilag_zip`, `bank_camt053`, `ehf_invoice`, `unsupported`).
+   - `program_slug` and `program_name` (when identified).
+   - `years`, `orgnr`, and `orgnr_matches` (compared against the company's
+     org.nr.).
+   - `target_route` telling you which endpoint handles the file:
+     - `ledger_import` → `POST /api/v1/companies/{company_id}/saft/innlesing`
+     - `printout_vedlegg` → `POST /api/v1/companies/{company_id}/saft/vedlegg`
+     - `bilag_zip` → `POST /api/v1/companies/{company_id}/utvidet/migrering/bilag-zip`
+     - `saldobalanse` → `POST /api/v1/companies/{company_id}/inngaende-balanse/saldobalanse`
+     - `parties` → `POST /api/v1/companies/{company_id}/utvidet/migrering/parter-csv`
+     - `products` → `POST /api/v1/companies/{company_id}/utvidet/migrering/produkter-csv`
+     - `bank` / `ehf` / `unsupported` → guide the user to Bank, Innkommende,
+       or ask for a supported export.
 
 ## Steps: bringing the books over
 
@@ -191,10 +250,13 @@ added by hand first. Use them only when you need the answer in the same call:
 
 How the vouchers come over, by either route, so you can explain it:
 
-- **Numbers.** `2026-240` is the old program's bilag 240 of 2026. Tripletex adds
-  an invoice's payment to the invoice's voucher on another day; such a voucher
-  becomes one voucher per date, the later ones with the date after the number
-  (`2026-1-0109`). A second import skips what is already there.
+- **Numbers.** `2026-240` is the old program's bilag 240 of 2026. If a multi-journal
+  SAF-T file reuses the same `TransactionID` across different `<Journal>` blocks
+  (e.g. `K` and `L`), Myntos disambiguates only the colliding numbers with the
+  journal ID (`2025-K-1`, `2025-L-1`). Tripletex adds an invoice's payment to
+  the invoice's voucher on another day; such a voucher becomes one voucher per
+  date, the later ones with the date after the number (`2026-1-0109`). A second
+  import skips what is already there.
 - **Accounts.** The first four digits of the file's account id (Tripletex writes
   a department and a product code after them), or wherever the opening balance
   moved that account (the driftskreditt to 1920, if the person did that there).

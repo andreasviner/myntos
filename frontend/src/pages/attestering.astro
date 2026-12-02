@@ -1,4 +1,6 @@
 ---
+import Loader from '../components/Loader.astro';
+import Mascot from '../components/Mascot.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 ---
 
@@ -28,13 +30,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   </header>
 
   <p class="lead">
-    Send leverandørfakturaer og reiseregninger til menneskelig godkjenning før utbetaling.
-    Administratorer og eiere kan sette opp regler etter beløp, leverandør og avdeling, kreve
-    to-trinns godkjenning av to ulike personer og blokkere betaling til fakturaen er attestert.
+    Godkjenn leverandørfakturaer og reiseregninger før utbetaling, og sett opp regler med
+    beløpsgrenser og to-trinns kontroll.
   </p>
 
   <p class="status" id="page-status" role="status" hidden></p>
-  <div class="empty" id="loading">Henter attesteringer …</div>
+  <div class="loading-box" id="loading">
+    <Loader variant="screen" label="Henter attesteringer …" />
+  </div>
 
   <div id="attestering-content" hidden>
     <div class="main-tabs" role="tablist" aria-label="Visning for attestering">
@@ -169,9 +172,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
         <p class="status" id="queue-status" role="status" hidden></p>
         <div id="request-list"></div>
-        <p class="empty" id="queue-empty" hidden>
-          Ingen attesteringsforespørsler å vise i denne visningen.
-        </p>
+        <div class="empty-box empty-box-compact" id="queue-empty" hidden>
+          <Mascot pose="levert" width={104} />
+          <p>Ingen attesteringsforespørsler å vise i denne visningen.</p>
+        </div>
       </section>
     </section>
 
@@ -290,10 +294,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         <h2 class="card-title">Gjeldende attesteringsregler</h2>
         <p class="status" id="rule-list-status" role="status" hidden></p>
         <div id="rule-list"></div>
-        <p class="empty" id="rule-empty" hidden>
-          Ingen attesteringsregler er satt opp ennå. Uten regler kan alle leverandørfakturaer
-          betales som normalt, og dokumenter kan fortsatt sendes til enkel godkjenning.
-        </p>
+        <div class="empty-box empty-box-compact" id="rule-empty" hidden>
+          <Mascot pose="tom" width={92} />
+          <p>
+            Ingen attesteringsregler er satt opp ennå. Uten regler kan alle leverandørfakturaer
+            betales som normalt, og dokumenter kan fortsatt sendes til enkel godkjenning.
+          </p>
+        </div>
       </section>
     </section>
   </div>
@@ -345,6 +352,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     grid-template-columns: repeat(auto-fit, minmax(11.5rem, 1fr));
     gap: 1rem;
     margin-bottom: 1.25rem;
+  }
+  .summary-grid > .card,
+  .summary-grid > .card + .card {
+    margin: 0;
   }
   .summary-card {
     margin: 0;
@@ -490,9 +501,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
   #request-list :global(.badge[data-tone='danger']),
   #rule-list :global(.badge[data-tone='danger']) {
-    color: var(--negative);
-    border-color: var(--negative);
-    background: rgba(196, 45, 45, 0.08);
+    color: var(--danger);
+    border-color: var(--danger-line);
+    background: var(--danger-bg);
   }
   #request-list :global(.badge[data-tone='muted']),
   #rule-list :global(.badge[data-tone='muted']) {
@@ -536,7 +547,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
   #request-list :global(.decision-box .field) {
     flex: 1 1 18rem;
+    min-width: 0;
     margin: 0;
+  }
+  #request-list :global(.decision-box input) {
+    padding: 0.42rem 0.65rem;
+    font-size: 0.9rem;
+    line-height: 1.2;
   }
   #request-list :global(.decision-box .status) {
     flex-basis: 100%;
@@ -750,7 +767,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     anyApprover.value = '';
     approverSelect.append(anyApprover);
     for (const member of members) {
-      if (member.role === 'viewer' || member.role === 'revisor') continue;
+      if (member.role === 'viewer' || member.role === 'revisor' || member.role === 'ansatt') continue;
       const opt = node('option', `${member.full_name} (${member.email})`);
       opt.value = String(member.user_id);
       approverSelect.append(opt);
@@ -835,148 +852,157 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       card.append(stepList);
     }
 
-    if (req.can_approve || req.can_reject || req.can_withdraw) {
-      const actions = node('div', undefined, 'card-actions');
-      let approveBox: HTMLFormElement | null = null;
-      let rejectBox: HTMLFormElement | null = null;
+    const actions = node('div', undefined, 'card-actions');
+    let approveBox: HTMLFormElement | null = null;
+    let rejectBox: HTMLFormElement | null = null;
 
-      if (req.can_approve) {
-        const approveToggle = node('button', 'Godkjenn', 'btn btn-primary btn-small');
-        approveToggle.type = 'button';
+    if (req.can_approve) {
+      const approveToggle = node('button', 'Godkjenn', 'btn btn-primary btn-small');
+      approveToggle.type = 'button';
 
-        approveBox = node('form', undefined, 'decision-box');
-        approveBox.noValidate = true;
-        approveBox.hidden = true;
+      approveBox = node('form', undefined, 'decision-box');
+      approveBox.noValidate = true;
+      approveBox.hidden = true;
 
-        const commentField = node('label', undefined, 'field');
-        const commentInput = node('input');
-        commentInput.type = 'text';
-        commentInput.maxLength = 2000;
-        commentInput.placeholder = 'Valgfri kommentar til godkjenningen';
-        commentField.append(node('span', 'Kommentar (valgfritt)'), commentInput);
+      const commentField = node('label', undefined, 'field');
+      const commentInput = node('input');
+      commentInput.type = 'text';
+      commentInput.maxLength = 2000;
+      commentInput.placeholder = 'Valgfri kommentar til godkjenningen';
+      commentField.append(node('span', 'Kommentar (valgfritt)'), commentInput);
 
-        const confirmBtn = node('button', 'Bekreft godkjenning', 'btn btn-primary btn-small');
-        confirmBtn.type = 'submit';
-        const cancelBtn = node('button', 'Avbryt', 'btn btn-ghost btn-small');
-        cancelBtn.type = 'button';
-        const boxStatus = node('p', undefined, 'status');
-        boxStatus.hidden = true;
+      const confirmBtn = node('button', 'Bekreft godkjenning', 'btn btn-primary btn-small');
+      confirmBtn.type = 'submit';
+      const cancelBtn = node('button', 'Avbryt', 'btn btn-ghost btn-small');
+      cancelBtn.type = 'button';
+      const boxStatus = node('p', undefined, 'status');
+      boxStatus.hidden = true;
 
-        approveBox.append(commentField, confirmBtn, cancelBtn, boxStatus);
+      approveBox.append(commentField, confirmBtn, cancelBtn, boxStatus);
 
-        approveToggle.addEventListener('click', () => {
-          if (rejectBox !== null) show(rejectBox, false);
-          if (approveBox !== null) show(approveBox, approveBox.hidden);
-        });
-        cancelBtn.addEventListener('click', () => {
-          if (approveBox !== null) show(approveBox, false);
-        });
-        approveBox.addEventListener('submit', (event) => {
-          event.preventDefault();
-          confirmBtn.disabled = true;
-          clearStatus(boxStatus);
-          void approveAttesteringRequest(selskap.id, req.id, commentInput.value.trim() || null)
-            .then(async () => {
-              setStatus(queueStatus, 'Godkjenningen er registrert.', 'ok');
-              await refreshQueue();
-            })
-            .catch((error: unknown) => {
-              confirmBtn.disabled = false;
-              setStatus(
-                boxStatus,
-                error instanceof ApiError ? error.message : 'Vi fikk ikke registrert godkjenningen.',
-              );
-            });
-        });
-        actions.append(approveToggle);
-      }
-
-      if (req.can_reject) {
-        const rejectToggle = node('button', 'Avvis', 'btn btn-ghost btn-small');
-        rejectToggle.type = 'button';
-
-        rejectBox = node('form', undefined, 'decision-box');
-        rejectBox.noValidate = true;
-        rejectBox.hidden = true;
-
-        const reasonField = node('label', undefined, 'field');
-        const reasonInput = node('input');
-        reasonInput.type = 'text';
-        reasonInput.maxLength = 2000;
-        reasonInput.required = true;
-        reasonInput.placeholder = 'Skriv hvorfor dokumentet avvises';
-        reasonField.append(node('span', 'Begrunnelse (påkrevd)'), reasonInput);
-
-        const confirmReject = node('button', 'Bekreft avvisning', 'btn btn-primary btn-small');
-        confirmReject.type = 'submit';
-        const cancelReject = node('button', 'Avbryt', 'btn btn-ghost btn-small');
-        cancelReject.type = 'button';
-        const boxStatus = node('p', undefined, 'status');
-        boxStatus.hidden = true;
-
-        rejectBox.append(reasonField, confirmReject, cancelReject, boxStatus);
-
-        rejectToggle.addEventListener('click', () => {
-          if (approveBox !== null) show(approveBox, false);
-          if (rejectBox !== null) show(rejectBox, rejectBox.hidden);
-        });
-        cancelReject.addEventListener('click', () => {
-          if (rejectBox !== null) show(rejectBox, false);
-        });
-        rejectBox.addEventListener('submit', (event) => {
-          event.preventDefault();
-          const reason = reasonInput.value.trim();
-          if (!reason) {
-            setStatus(boxStatus, 'Du må skrive en begrunnelse når du avviser en attestering.');
-            return;
-          }
-          confirmReject.disabled = true;
-          clearStatus(boxStatus);
-          void rejectAttesteringRequest(selskap.id, req.id, reason)
-            .then(async () => {
-              setStatus(queueStatus, 'Forespørselen er avvist.', 'ok');
-              await refreshQueue();
-            })
-            .catch((error: unknown) => {
-              confirmReject.disabled = false;
-              setStatus(
-                boxStatus,
-                error instanceof ApiError ? error.message : 'Vi fikk ikke avvist forespørselen.',
-              );
-            });
-        });
-        actions.append(rejectToggle);
-      }
-
-      if (req.can_withdraw) {
-        const withdrawBtn = node('button', 'Trekk tilbake', 'btn btn-ghost btn-small');
-        withdrawBtn.type = 'button';
-        withdrawBtn.addEventListener('click', () => {
-          if (!window.confirm('Trekke tilbake denne attesteringsforespørselen?')) return;
-          withdrawBtn.disabled = true;
-          clearStatus(queueStatus);
-          void withdrawAttesteringRequest(selskap.id, req.id)
-            .then(async () => {
-              setStatus(queueStatus, 'Attesteringsforespørselen er trukket tilbake.', 'ok');
-              await refreshQueue();
-            })
-            .catch((error: unknown) => {
-              withdrawBtn.disabled = false;
-              setStatus(
-                queueStatus,
-                error instanceof ApiError
-                  ? error.message
-                  : 'Vi fikk ikke trukket tilbake forespørselen.',
-              );
-            });
-        });
-        actions.append(withdrawBtn);
-      }
-
-      card.append(actions);
-      if (approveBox !== null) card.append(approveBox);
-      if (rejectBox !== null) card.append(rejectBox);
+      approveToggle.addEventListener('click', () => {
+        if (rejectBox !== null) show(rejectBox, false);
+        if (approveBox !== null) show(approveBox, approveBox.hidden);
+      });
+      cancelBtn.addEventListener('click', () => {
+        if (approveBox !== null) show(approveBox, false);
+      });
+      approveBox.addEventListener('submit', (event) => {
+        event.preventDefault();
+        confirmBtn.disabled = true;
+        clearStatus(boxStatus);
+        void approveAttesteringRequest(selskap.id, req.id, commentInput.value.trim() || null)
+          .then(async () => {
+            setStatus(queueStatus, 'Godkjenningen er registrert.', 'ok');
+            await refreshQueue();
+          })
+          .catch((error: unknown) => {
+            confirmBtn.disabled = false;
+            setStatus(
+              boxStatus,
+              error instanceof ApiError ? error.message : 'Vi fikk ikke registrert godkjenningen.',
+            );
+          });
+      });
+      actions.append(approveToggle);
     }
+
+    if (req.can_reject) {
+      const rejectToggle = node('button', 'Avvis', 'btn btn-ghost btn-small');
+      rejectToggle.type = 'button';
+
+      rejectBox = node('form', undefined, 'decision-box');
+      rejectBox.noValidate = true;
+      rejectBox.hidden = true;
+
+      const reasonField = node('label', undefined, 'field');
+      const reasonInput = node('input');
+      reasonInput.type = 'text';
+      reasonInput.maxLength = 2000;
+      reasonInput.required = true;
+      reasonInput.placeholder = 'Skriv hvorfor dokumentet avvises';
+      reasonField.append(node('span', 'Begrunnelse (påkrevd)'), reasonInput);
+
+      const confirmReject = node('button', 'Bekreft avvisning', 'btn btn-primary btn-small');
+      confirmReject.type = 'submit';
+      const cancelReject = node('button', 'Avbryt', 'btn btn-ghost btn-small');
+      cancelReject.type = 'button';
+      const boxStatus = node('p', undefined, 'status');
+      boxStatus.hidden = true;
+
+      rejectBox.append(reasonField, confirmReject, cancelReject, boxStatus);
+
+      rejectToggle.addEventListener('click', () => {
+        if (approveBox !== null) show(approveBox, false);
+        if (rejectBox !== null) show(rejectBox, rejectBox.hidden);
+      });
+      cancelReject.addEventListener('click', () => {
+        if (rejectBox !== null) show(rejectBox, false);
+      });
+      rejectBox.addEventListener('submit', (event) => {
+        event.preventDefault();
+        const reason = reasonInput.value.trim();
+        if (!reason) {
+          setStatus(boxStatus, 'Du må skrive en begrunnelse når du avviser en attestering.');
+          return;
+        }
+        confirmReject.disabled = true;
+        clearStatus(boxStatus);
+        void rejectAttesteringRequest(selskap.id, req.id, reason)
+          .then(async () => {
+            setStatus(queueStatus, 'Forespørselen er avvist.', 'ok');
+            await refreshQueue();
+          })
+          .catch((error: unknown) => {
+            confirmReject.disabled = false;
+            setStatus(
+              boxStatus,
+              error instanceof ApiError ? error.message : 'Vi fikk ikke avvist forespørselen.',
+            );
+          });
+      });
+      actions.append(rejectToggle);
+    }
+
+    if (req.can_withdraw) {
+      const withdrawBtn = node('button', 'Trekk tilbake', 'btn btn-ghost btn-small');
+      withdrawBtn.type = 'button';
+      withdrawBtn.addEventListener('click', () => {
+        if (!window.confirm('Trekke tilbake denne attesteringsforespørselen?')) return;
+        withdrawBtn.disabled = true;
+        clearStatus(queueStatus);
+        void withdrawAttesteringRequest(selskap.id, req.id)
+          .then(async () => {
+            setStatus(queueStatus, 'Attesteringsforespørselen er trukket tilbake.', 'ok');
+            await refreshQueue();
+          })
+          .catch((error: unknown) => {
+            withdrawBtn.disabled = false;
+            setStatus(
+              queueStatus,
+              error instanceof ApiError
+                ? error.message
+                : 'Vi fikk ikke trukket tilbake forespørselen.',
+            );
+          });
+      });
+      actions.append(withdrawBtn);
+    }
+
+    const sourceLink = node(
+      'a',
+      req.document_kind === 'leverandorfaktura'
+        ? 'Åpne leverandørfaktura →'
+        : 'Åpne reiseregning →',
+      'btn btn-ghost btn-small',
+    );
+    sourceLink.href =
+      req.document_kind === 'leverandorfaktura' ? '/leverandorfaktura/' : '/reise/';
+    actions.append(sourceLink);
+
+    card.append(actions);
+    if (approveBox !== null) card.append(approveBox);
+    if (rejectBox !== null) card.append(rejectBox);
 
     return card;
   }

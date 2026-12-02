@@ -19,7 +19,7 @@ from myntos.core.config import get_settings
 from myntos.db.session import get_session
 from myntos.domain.identity.models import User
 from myntos.domain.mottak.address import candidate_local_parts, extract_local_part
-from tests.conftest import PASSWORD, agent_header, register, write
+from tests.conftest import PASSWORD, agent_header, insert_incoming_ehf, register, write
 
 
 def create_company(
@@ -708,3 +708,88 @@ def test_closure_disables_inbox_and_keeps_books_with_received_mail(
 
     assert client.portal is not None
     client.portal.call(purge_and_check)
+
+
+# --- 7. Unified unhandled count endpoint & CompanyResponse badge count --------------
+
+
+def test_mottak_unbooked_counts_track_ehf_and_email_lifecycle(
+    client: TestClient, inbound_configured: None
+) -> None:
+    session = register(client)
+    org_id = session["memberships"][0]["organization_id"]
+    company = create_company(client, org_id, orgnr=ORG_A, name="Test AS")
+    cid = company["id"]
+
+    # Initially zero across both GET /mottak/antall and GET /companies
+    assert client.get(f"/api/v1/companies/{cid}/mottak/antall").json() == {
+        "total": 0,
+        "ehf": 0,
+        "epost": 0,
+    }
+    listed = client.get("/api/v1/companies").json()
+    assert listed[0]["unbooked_incoming_count"] == 0
+    assert client.get(f"/api/v1/companies/{cid}").json()["unbooked_incoming_count"] == 0
+
+    # One EHF arrives + one email invoice arrives
+    ehf_id = insert_incoming_ehf(client, cid)
+    raw = _build_email(
+        message_id="<count-test@lev.no>",
+        attachments=[("faktura.pdf", PDF_BYTES, "application", "pdf", None)],
+    )
+    assert _post_webhook(client, raw).json()["stored"] == 1
+    mail_id = client.get(f"/api/v1/companies/{cid}/mottak/epost?status=ny").json()[0]["id"]
+
+    assert client.get(f"/api/v1/companies/{cid}/mottak/antall").json() == {
+        "total": 2,
+        "ehf": 1,
+        "epost": 1,
+    }
+    assert client.get("/api/v1/companies").json()[0]["unbooked_incoming_count"] == 2
+    assert client.get(f"/api/v1/companies/{cid}").json()["unbooked_incoming_count"] == 2
+
+    # Agent key with read scope can read /mottak/antall
+    headers = agent_header(client, cid, scopes=("read",))
+    key_resp = client.get(f"/api/v1/companies/{cid}/mottak/antall", headers=headers)
+    assert key_resp.status_code == 200, key_resp.text
+    assert key_resp.json() == {"total": 2, "ehf": 1, "epost": 1}
+
+    # Dismissing the EHF drops ehf to 0 and total to 1
+    dismissed = write(client, "POST", f"/api/v1/companies/{cid}/peppol/innkommende/{ehf_id}/avvis")
+    assert dismissed.status_code == 200
+    assert client.get(f"/api/v1/companies/{cid}/mottak/antall").json() == {
+        "total": 1,
+        "ehf": 0,
+        "epost": 1,
+    }
+    assert client.get("/api/v1/companies").json()[0]["unbooked_incoming_count"] == 1
+
+    # Reopening the EHF brings total back to 2
+    reopened = write(
+        client, "POST", f"/api/v1/companies/{cid}/peppol/innkommende/{ehf_id}/gjenapne"
+    )
+    assert reopened.status_code == 200
+    assert client.get(f"/api/v1/companies/{cid}/mottak/antall").json() == {
+        "total": 2,
+        "ehf": 1,
+        "epost": 1,
+    }
+
+    # Booking the email invoice drops epost to 0 and total to 1
+    booked = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/mottak/epost/{mail_id}/bokfor",
+        json={
+            "type_code": "datakostnad",
+            "occurred_on": f"{THIS_YEAR}-05-10",
+            "gross_amount": "500.00",
+        },
+    )
+    assert booked.status_code == 201, booked.text
+    assert client.get(f"/api/v1/companies/{cid}/mottak/antall").json() == {
+        "total": 1,
+        "ehf": 1,
+        "epost": 0,
+    }
+    assert client.get("/api/v1/companies").json()[0]["unbooked_incoming_count"] == 1

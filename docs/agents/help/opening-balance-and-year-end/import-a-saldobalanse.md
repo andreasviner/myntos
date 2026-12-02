@@ -1,6 +1,6 @@
 ---
 title: Import a saldobalanse
-description: How a person loads the saldobalanse CSV exported from their previous accounting program (Tripletex, Fiken, Visma, PowerOffice, Uni and others) into the opening balance form in Myntos, checks it and posts it. Use when someone has moved their books to Myntos and asks how to bring last year's balances over from a file.
+description: How a person loads the saldobalanse (CSV or Excel .xlsx) exported from their previous accounting program (Tripletex, Fiken, Visma, PowerOffice Go, Conta, Uni, Xero, QuickBooks and others) into the opening balance form in Myntos, checks it and posts it. Use when someone has moved their books to Myntos and asks how to bring last year's balances over from a file.
 pages: /inngaende-balanse/
 skill: myntos-inngaende-balanse
 ---
@@ -24,14 +24,14 @@ it cannot be edited, only corrected with a reversal and a new balance.
 ## Before they start
 
 - The role «Medlem», «Administrator» or «Eier».
-- The saldobalanse from the old program **as a CSV file**, exported **after**
-  the old year was closed («saldobalanse etter årsoppgjøret»), so that the
-  result is already moved to equity. A PDF or Excel file will not load; most
-  programs can export the saldobalanse report as CSV, and an Excel sheet can
-  be saved as CSV.
-- The file needs a heading row, one heading «Konto» or «Kontonr», and the
-  balance either in a column called «Utgående saldo», «UB» or «Saldo», or in
-  two columns «Debet» and «Kredit».
+- The saldobalanse from the old program **as a CSV or Excel (`.xlsx`) file**
+  (at most 10 MB), exported **after** the old year was closed («saldobalanse
+  etter årsoppgjøret»), so that the result is already moved to equity. Banner
+  rows above the column headings are skipped automatically. A PDF will not load.
+- The file needs a heading row with an account column («Konto», «Kontonr»,
+  «Account», «Account Code») and the balance either in a single signed column
+  («Utgående saldo», «UB», «Saldo», «Ending Balance») or in a debit/credit pair
+  («Debet» and «Kredit», or «YTD Debit» and «YTD Credit»).
 - The company's first year in Myntos must still be open.
 
 ## Steps
@@ -61,10 +61,10 @@ it cannot be edited, only corrected with a reversal and a new balance.
 | --- | --- | --- |
 | «fant ingen kolonne for kontonummer. …» | No heading called «Konto» or «Kontonr» | Rename the account column's heading in the file, or check the first row is headings |
 | «fant ingen kolonne for saldo. …» | No balance column Myntos recognises | Rename the closing-balance column to «Utgående saldo», or use «Debet» and «Kredit» |
-| «fant ingen kolonner i filen; den må være CSV» | Not a CSV file | Export or save the report as CSV |
+| «fant ingen kolonner i filen; den må være CSV eller Excel (.xlsx)» | Not a readable CSV or `.xlsx` file | Export or save the report as CSV or Excel (`.xlsx`) |
 | «linje … (konto …): beløpet kan ikke leses …» | An amount on that line is not a number | Fix that cell in the file |
 | «fant ingen kontoer med saldo i filen» | Every balance is zero, or no account numbers were found | Check it is the right report and year |
-| «filen er for stor til å være en saldobalanse» | Over 2 MB | Export only the saldobalanse, not the general ledger |
+| «filen er for stor til å være en saldobalanse» | Over 10 MB | Export only the saldobalanse, not the general ledger |
 | In the review: «… er en resultatkonto. …» | The file was taken before the old year was closed, so income and cost accounts are in it | Ask the old accountant for the saldobalanse after the year-end close |
 
 ## Good to know

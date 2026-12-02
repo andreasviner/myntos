@@ -1,4 +1,6 @@
 ---
+import Loader from '../components/Loader.astro';
+import Mascot from '../components/Mascot.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 ---
 
@@ -10,23 +12,31 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
 <BaseLayout title="Bekreft e-post | Myntos" description="Bekreft e-postadressen til Myntos-kontoen din.">
   <div class="auth-page">
-    <div class="empty" id="laster">Bekrefter adressen …</div>
+    <div class="loading-box" id="laster">
+      <Loader variant="screen" label="Bekrefter adressen …" />
+    </div>
 
-    <div id="bekreftet" hidden>
+    <div id="bekreftet" class="card empty-box" hidden>
+      <Mascot pose="levert" width={128} />
       <h1>Adressen er bekreftet</h1>
       <p class="lead">Takk. Nå vet vi at e-post til deg kommer fram.</p>
-      <a class="btn btn-primary" href="/">Til Myntos</a>
+      <div class="empty-box-actions">
+        <a class="btn btn-primary" href="/">Til Myntos</a>
+      </div>
     </div>
 
     {/* Brukt, utløpt eller erstattet av en nyere: leseren kan ikke rette noe av
         det, så siden sier hvor en ny lenke fås. */}
-    <div id="ugyldig" hidden>
+    <div id="ugyldig" class="card empty-box" hidden>
+      <Mascot pose="feil" width={124} />
       <h1>Denne lenken virker ikke lenger</h1>
       <p class="lead">
         Den kan være brukt allerede, for gammel, eller erstattet av en nyere. Er du logget inn, kan
         du be om en ny fra forsiden.
       </p>
-      <a class="btn btn-ghost" href="/">Til forsiden</a>
+      <div class="empty-box-actions">
+        <a class="btn btn-ghost" href="/">Til forsiden</a>
+      </div>
     </div>
 
     <p class="status" id="status" hidden></p>

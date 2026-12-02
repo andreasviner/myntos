@@ -7,18 +7,39 @@ import {
   formatThreadTime,
   parseBlocks,
   parseInline,
+  safeInternalMarkdownHref,
 } from './kichat';
 
 describe('kichat markdown parser', () => {
-  it('parses inline bold and code while keeping raw HTML literal', () => {
-    const tokens = parseInline('Konto `6300` er **12 500,00 kr** og <script>alert(1)</script>');
+  it('parses inline bold, code, and safe internal links while keeping raw HTML and external URLs literal', () => {
+    const tokens = parseInline(
+      'Konto `6300` er **12 500,00 kr** på [Frister](/frister/) og [ond](https://evil.example) og [xss](javascript:alert(1)) og <script>alert(1)</script>',
+    );
     expect(tokens).toEqual([
       { kind: 'text', value: 'Konto ' },
       { kind: 'code', value: '6300' },
       { kind: 'text', value: ' er ' },
       { kind: 'strong', value: '12 500,00 kr' },
-      { kind: 'text', value: ' og <script>alert(1)</script>' },
+      { kind: 'text', value: ' på ' },
+      { kind: 'link', label: 'Frister', href: '/frister/' },
+      {
+        kind: 'text',
+        value:
+          ' og [ond](https://evil.example) og [xss](javascript:alert(1)) og <script>alert(1)</script>',
+      },
     ]);
+  });
+
+  it('validates internal markdown hrefs strictly', () => {
+    expect(safeInternalMarkdownHref('/frister/')).toBe('/frister/');
+    expect(safeInternalMarkdownHref('/organisasjon/#selskap')).toBe('/organisasjon/#selskap');
+    expect(safeInternalMarkdownHref('/tidligere-program/?fra=fiken')).toBe(
+      '/tidligere-program/?fra=fiken',
+    );
+    expect(safeInternalMarkdownHref('//evil.example/a')).toBeNull();
+    expect(safeInternalMarkdownHref('https://evil.example')).toBeNull();
+    expect(safeInternalMarkdownHref('javascript:alert(1)')).toBeNull();
+    expect(safeInternalMarkdownHref('/\\evil.example')).toBeNull();
   });
 
   it('parses headings, lists, paragraphs, and tables cleanly', () => {

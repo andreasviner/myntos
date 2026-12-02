@@ -10,6 +10,8 @@ import {
   appPathLabel,
   appliesToLabel,
   fallbackRouteHelp,
+  formatArticleSummary,
+  mergeDrawerHelpArticles,
   normalizeNorwegianSearch,
   normalizeRoutePath,
   parseHelpFrontmatter,
@@ -107,7 +109,9 @@ describe('build-time help article index (docs/agents/help/)', () => {
   });
 
   it('maps key working pages to their real help articles', () => {
-    expect(helpArticlesForRoute('/kontantstrom/').length).toBeGreaterThan(5);
+    const betalingArticles = helpArticlesForRoute('/kontantstrom/');
+    expect(betalingArticles.length).toBeGreaterThan(5);
+    expect(betalingArticles[0]?.area).toBe('payments');
     expect(helpArticlesForRoute('/faktura/').length).toBeGreaterThan(10);
     expect(helpArticlesForRoute('/reise/').some((a) => a.slug === 'travel/keep-a-kjorebok-for-enk')).toBe(
       true,
@@ -157,6 +161,11 @@ describe('parseHelpFrontmatter and safeMarkdownHref', () => {
     expect(safeMarkdownHref('https://skatteetaten.no')).toBe('https://skatteetaten.no');
     expect(safeMarkdownHref('javascript:alert(1)')).toBeNull();
     expect(safeMarkdownHref('//evil.example/x')).toBeNull();
+    expect(safeMarkdownHref('/\\evil.example/x')).toBeNull();
+    expect(safeMarkdownHref('data:text/html,<script>1</script>')).toBeNull();
+    expect(safeMarkdownHref('blob:https://myntos.no/123')).toBeNull();
+    expect(safeMarkdownHref('https://user:pass@skatteetaten.no/')).toBeNull();
+    expect(safeMarkdownHref('https://skatteetaten.no/\r\nx')).toBeNull();
   });
 });
 
@@ -186,5 +195,55 @@ describe('shouldHandleHelpShortcut and UI labels', () => {
     expect(appliesToLabel('AS')).toBe('Gjelder AS');
     expect(appliesToLabel('ENK')).toBe('Gjelder ENK');
     expect(appPathLabel('/kontantstrom/')).toBe('Før under Betaling');
+  });
+
+  it('strips AI routing prompts and trims long help-article summaries cleanly', () => {
+    const raw =
+      'How a person confirms the e-mail address on their Myntos account. Use when someone asks about confirmation links.';
+    expect(formatArticleSummary(raw)).toBe(
+      'How a person confirms the e-mail address on their Myntos account.',
+    );
+
+    const longText =
+      'Where a person finds the Myntos pages that are not in the top menu: the VAT return, deadlines, SAF-T, bank reconciliation, accounts for every year, opening balance and year-end. Use when someone asks where MVA is.';
+    const formatted = formatArticleSummary(longText, 90);
+    expect(formatted.length).toBeLessThanOrEqual(92);
+    expect(formatted.endsWith('…')).toBe(true);
+    expect(formatted).not.toContain('Use when');
+  });
+
+  it('merges curated Norwegian route articles ahead of embedded page articles without duplicates', () => {
+    const merged = mergeDrawerHelpArticles(
+      [
+        { title: 'Les oversikten', path: '/llms/help/overview/read-the-overview.md' },
+        { title: 'Se fristene dine', path: '/llms/help/overview/see-your-deadlines.md' },
+      ],
+      [
+        {
+          slug: 'overview/read-the-overview',
+          area: 'overview',
+          areaLabel: 'Oversikt og frister',
+          title: 'Read the overview',
+          description: 'How to read the overview.',
+          pages: ['/'],
+          url: '/llms/help/overview/read-the-overview.md',
+        },
+        {
+          slug: 'overview/switch-company',
+          area: 'overview',
+          areaLabel: 'Oversikt og frister',
+          title: 'Switch to another company',
+          description: 'How to switch companies.',
+          pages: ['/'],
+          url: '/llms/help/overview/switch-company.md',
+        },
+      ],
+    );
+
+    expect(merged).toEqual([
+      { url: '/llms/help/overview/read-the-overview.md', title: 'Les oversikten' },
+      { url: '/llms/help/overview/see-your-deadlines.md', title: 'Se fristene dine' },
+      { url: '/llms/help/overview/switch-company.md', title: 'Switch to another company' },
+    ]);
   });
 });

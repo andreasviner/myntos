@@ -1061,7 +1061,7 @@ async def fetch_aksjonaer_prefill(
             token, year=body.aar, orgnr=company.orgnr, settings=settings
         )
     except (MaskinportenError, ske_aksjonaer.SkatteetatenAksjonaerError) as err:
-        logger.error("RF-1086 prefill failed for company %s year %s", company.id, body.aar)
+        logger.exception("RF-1086 prefill failed for company %s year %s", company.id, body.aar)
         detail = (
             err.user_message()
             if isinstance(err, ske_aksjonaer.SkatteetatenAksjonaerError)
@@ -1222,7 +1222,7 @@ async def send_aksjonaer(
             external_ref=sysuser.external_ref,
         )
     except MaskinportenError as err:
-        logger.error("Maskinporten system-user token failed for company %s", company.id)
+        logger.exception("Maskinporten system-user token failed for company %s", company.id)
         raise AksjonaerRemoteError(
             "Klarte ikke å hente systembrukertoken fra Maskinporten. Kontroller at "
             "systembrukeren fortsatt er aktiv i Altinn."
@@ -1279,7 +1279,7 @@ async def send_aksjonaer(
             settings=settings,
         )
     except ske_aksjonaer.SkatteetatenAksjonaerError as err:
-        logger.error(
+        logger.exception(
             "RF-1086 submission failed for company %s filing %s (code=%s)",
             company.id,
             filing.id,

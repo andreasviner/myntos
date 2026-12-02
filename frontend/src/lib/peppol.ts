@@ -48,7 +48,7 @@ export function sendingSentence(sending: EhfSending): string {
     const why = sending.failure_message ? ` Tilgangspunktet sa: «${sending.failure_message}».` : '';
     return `EHF-en kom ikke fram til kunden.${why} Du kan sende den på nytt, eller sende PDF-en selv.`;
   }
-  return 'EHF-en er sendt over Peppol. Vi venter på kvittering fra kundens system.';
+  return 'EHF-en er sendt. Vi venter på kvittering fra kundens system.';
 }
 
 /** Status label for an incoming EHF document in the inbox. */
@@ -105,21 +105,21 @@ export function deliverySentence(
 ): string | null {
   if (how === 'ehf') {
     return (
-      `Når den er utstedt, sendes den som EHF over Peppol til ${draft.buyer_name} ` +
+      `Når den er utstedt, sendes den som e-faktura (EHF) til ${draft.buyer_name} ` +
       `(${draft.buyer_orgnr ?? ''}), rett inn i kundens regnskapssystem. En faktura som er ` +
       'sendt, kan ikke kalles tilbake.'
     );
   }
   if (how === 'not-on-peppol') {
     return (
-      `${draft.buyer_name} kan ikke ta imot EHF over Peppol, så fakturaen sendes ikke herfra. ` +
+      `${draft.buyer_name} kan ikke ta imot e-faktura (EHF), så fakturaen sendes ikke herfra. ` +
       'Last ned PDF-en når den er utstedt, og send den selv.'
     );
   }
   if (how === 'not-registered') {
     return (
       `Fra ${isoDate(mandatoryFrom)} skal fakturaer til andre bokføringspliktige sendes som ` +
-      'EHF over Peppol, og e-faktura er standard i Myntos. Sett opp e-faktura før du kan ' +
+      'e-faktura (EHF), og e-faktura er standard i Myntos. Sett opp e-faktura før du kan ' +
       'utstede faktura til en bedrift.'
     );
   }
@@ -136,35 +136,56 @@ export function standingSentence(standing: PeppolStanding): string | null {
   if (!standing.available) return null;
   if (standing.can_send) {
     return (
-      'Selskapet er registrert for sending. Fakturaer til kunder på Peppol sendes som EHF når ' +
-      'de utstedes på Faktura-siden.'
+      'Selskapet er registrert for sending. Fakturaer til bedrifter som kan ta imot e-faktura, ' +
+      'sendes som EHF når de utstedes på Faktura-siden.'
     );
   }
   if (!standing.company_confirmed) {
     return (
-      'For å sende eller motta EHF må selskapet først bekreftes med ID-porten, så bare de som ' +
-      'kan handle for selskapet kan sende og motta fakturaer i dets navn.'
+      'For å sende eller motta e-faktura (EHF) må selskapet først bekreftes med ID-porten, så ' +
+      'bare de som kan handle for selskapet kan sende og motta fakturaer i dets navn.'
     );
   }
   return (
     'Selskapet er ikke registrert for e-faktura ennå. Registrer det for å sende fakturaer som ' +
-    'EHF over Peppol. Selve registreringen er bare for å sende, så e-fakturaer du mottar i dag, ' +
+    'e-faktura (EHF). Selve registreringen er bare for å sende, så e-fakturaer du mottar i dag, ' +
     'kommer fram som før.'
   );
 }
 
-/** The company page's sentence for receiving supplier EHFs over Peppol (ELMA). */
+/** The company page's sentence for receiving supplier EHFs. */
 export function receivingSentence(standing: PeppolStanding): string | null {
   if (!standing.available || !standing.company_confirmed) return null;
   if (standing.can_receive) {
     return (
       'Mottak av e-faktura er slått på. Leverandørfakturaer sendt til selskapets ' +
-      'organisasjonsnummer over Peppol kommer inn under Innkommende e-faktura.'
+      'organisasjonsnummer kommer inn under Mottatt av seg selv, som regel med en gang og ' +
+      'ellers innen et kvarter.'
     );
   }
   return (
-    'Mottak av e-faktura er slått av. Å slå det på registrerer organisasjonsnummeret i ' +
-    'Peppol-nettverket (ELMA) gjennom Myntos. Hvis selskapet allerede mottar e-faktura i et ' +
-    'annet regnskapsprogram, må mottak slås av der først.'
+    'Mottak av e-faktura er slått av. Når du slår det på, rutes leverandørfakturaer til ' +
+    'organisasjonsnummeret ditt rett inn i Myntos. Hvis selskapet allerede mottar e-faktura i ' +
+    'et annet regnskapsprogram, må mottak slås av der først.'
   );
+}
+
+function formatCount(value: number): string {
+  return String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+}
+
+/** One line showing this calendar month's EHF fair-use count against the company's limit. */
+export function ehfQuotaSentence(standing: PeppolStanding): string | null {
+  const usage = standing.monthly_usage ?? null;
+  if (!standing.available || usage === null || usage.limit === null) return null;
+  const used = formatCount(usage.used);
+  const limit = formatCount(usage.limit);
+  if (usage.used >= usage.limit) {
+    return (
+      `Månedsgrensen for EHF er nådd (${used} av ${limit} sendte og mottatte EHF denne måneden). ` +
+      'Innkommende fakturaer mottas som vanlig; nye utgående EHF-er kan sendes igjen neste måned ' +
+      'eller med en høyere plan på KI-planer.'
+    );
+  }
+  return `Månedlig bruk: ${used} av ${limit} EHF denne måneden (sendt og mottatt).`;
 }

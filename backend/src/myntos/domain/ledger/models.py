@@ -53,6 +53,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from myntos.core.clock import utc_now
 from myntos.db.base import Base
 from myntos.domain.identity.models import EMAIL_LENGTH, Organization
 
@@ -380,6 +381,12 @@ class Company(Base):
     logo_storage_key: Mapped[str | None] = mapped_column(String(255))
     logo_content_type: Mapped[str | None] = mapped_column(String(64))
 
+    # When these books were set up in Myntos. Kept on the company row itself
+    # rather than derived from ``company_membership``: GDPR erasure deletes a
+    # departing user's memberships, which would otherwise move or erase the
+    # company's creation date for ``/drift/`` growth statistics.
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
     @property
     def is_verified(self) -> bool:
         return self.verified_at is not None
@@ -490,6 +497,13 @@ class CompanyBankAccount(Base):
     # SalesDocument at issue so editing the account later never alters issued docs.
     iban: Mapped[str | None] = mapped_column(String(34))
     bic: Mapped[str | None] = mapped_column(String(11))
+    # Optional GL account number this physical bank account reconciles against
+    # (defaults to "1920" when NULL; supports "1921", "1925", "2390" driftskreditt, etc.).
+    ledger_account_number: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    # ISO 4217 currency code of this bank account (default "NOK").
+    currency: Mapped[str] = mapped_column(
+        String(3), nullable=False, default="NOK", server_default="NOK"
+    )
     # The one an invoice is paid to when it names none itself. A Python-side
     # default only, like the booleans on Company: the migration carries the
     # server default that backfills the existing rows and then drops it.
@@ -497,6 +511,11 @@ class CompanyBankAccount(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     company: Mapped[Company] = relationship(back_populates="bank_accounts")
+
+    @property
+    def effective_ledger_account(self) -> str:
+        """GL account number mapped to this bank account (defaults to 1920)."""
+        return self.ledger_account_number or "1920"
 
 
 class CompanyRegisterSnapshot(Base):

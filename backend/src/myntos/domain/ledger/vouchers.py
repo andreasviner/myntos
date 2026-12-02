@@ -42,7 +42,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from myntos.domain.bilag import service as bilag_service
 from myntos.domain.bilag.models import Attachment
 from myntos.domain.ledger import service as ledger_service
-from myntos.domain.ledger.errors import AccountNotFoundError
+from myntos.domain.ledger.errors import AccountNotFoundError, VoucherNotFoundError
 from myntos.domain.ledger.models import (
     Account,
     Company,
@@ -204,12 +204,101 @@ async def _opening(db: AsyncSession, company: Company, account: Account, start: 
     return (debit or ZERO) - (credit or ZERO)
 
 
+def _build_voucher_row(
+    transaction: Transaction,
+    journal_row: Journal,
+    *,
+    reversed_by_id: int | None,
+    created_by_name: str | None,
+    attachments: list[Attachment],
+    movement: Decimal | None = None,
+    balance: Decimal | None = None,
+) -> VoucherRow:
+    return VoucherRow(
+        id=transaction.id,
+        journal=journal_row.journal_id,
+        journal_description=journal_row.description,
+        voucher_no=transaction.transaction_id,
+        on=transaction.transaction_date,
+        description=transaction.description,
+        voucher_type=transaction.voucher_type,
+        source_document=transaction.source_document_id,
+        total=sum((line.debit for line in transaction.lines), ZERO),
+        reverses_id=transaction.reverses_transaction_pk,
+        reversed_by_id=reversed_by_id,
+        created_by_name=created_by_name,
+        lines=tuple(
+            VoucherLine(
+                account_number=line.account.account_number,
+                account_description=line.account.description,
+                description=line.description,
+                debit=line.debit,
+                credit=line.credit,
+                party_name=line.party.name if line.party is not None else None,
+                tax_code=line.tax_code.code if line.tax_code is not None else None,
+                dimensions=tuple(
+                    f"{allocation.dimension_value.value} {allocation.dimension_value.description}"
+                    for allocation in line.analysis
+                ),
+            )
+            for line in sorted(transaction.lines, key=lambda li: (li.record_id or "").zfill(18))
+        ),
+        movement=movement,
+        balance=balance,
+        documents=tuple(
+            VoucherDocument(
+                id=attachment.id,
+                filename=attachment.filename,
+                content_type=attachment.content_type,
+                byte_size=attachment.byte_size,
+            )
+            for attachment in attachments
+        ),
+    )
+
+
+async def get_voucher(db: AsyncSession, *, company: Company, voucher_pk: int) -> VoucherRow:
+    """Fetch one posted voucher by id from any journal, strictly scoped to ``company``."""
+    transaction = await db.scalar(
+        ledger_service._voucher_query().where(
+            Journal.company_id == company.id,
+            Transaction.id == voucher_pk,
+            Transaction.posted_at.is_not(None),
+        )
+    )
+    if transaction is None:
+        raise VoucherNotFoundError("finner ikke bilaget")
+    journal_row = await db.get(Journal, transaction.journal_id)
+    if journal_row is None or journal_row.company_id != company.id:
+        raise VoucherNotFoundError("finner ikke bilaget")
+    reversed_by = await db.scalar(
+        select(Transaction.id).where(Transaction.reverses_transaction_pk == transaction.id)
+    )
+    authors = await ledger_service._author_names(db, [transaction.created_by_user_id])
+    attached = await bilag_service.list_attachments(
+        db, company=company, voucher_pks=[transaction.id]
+    )
+    return _build_voucher_row(
+        transaction,
+        journal_row,
+        reversed_by_id=int(reversed_by) if reversed_by is not None else None,
+        created_by_name=(
+            authors.get(transaction.created_by_user_id)
+            if transaction.created_by_user_id is not None
+            else None
+        ),
+        attachments=attached.get(transaction.id, []),
+    )
+
+
 async def list_vouchers(
     db: AsyncSession,
     *,
     company: Company,
     year: int,
     month: int | None = None,
+    from_date: date | None = None,
+    to_date: date | None = None,
     journal: str | None = None,
     account_number: str | None = None,
     search: str | None = None,
@@ -233,6 +322,10 @@ async def list_vouchers(
     pilot looked at the first two and reported them missing (2026-10-22).
     """
     start, end = _period(year, month)
+    if from_date is not None and from_date > start:
+        start = from_date
+    if to_date is not None and to_date < end:
+        end = to_date
     account: Account | None = None
     if account_number:
         account = await db.scalar(

@@ -1,0 +1,1457 @@
+---
+import Loader from '../components/Loader.astro';
+import Mascot from '../components/Mascot.astro';
+import BaseLayout from '../layouts/BaseLayout.astro';
+import { PURCHASE_VAT_OPTIONS } from '../lib/autopost';
+
+/**
+ * Automatisk bokføring og leverandørregler (/autopost/).
+ *
+ * Innlogget flate for valgfri (opt-in) automatisk bokføring av mottatte
+ * EHF- og e-postfakturaer med leverandør- og EHF-linjeregler, live
+ * forhåndsvisning av kontering og stoppgrunner, samt komplett revisjonslogg.
+ * Automatisk bokføring er alltid slått av som standard inntil administrator
+ * eller eier aktivt slår den på.
+ */
+---
+
+<BaseLayout
+  title="Automatisk bokføring | Myntos"
+  description="Sett opp leverandør- og EHF-linjeregler, forhåndsvis kontering og styr valgfri automatisk bokføring av mottatte fakturaer."
+  width="wide"
+>
+  <header class="page-head">
+    <div>
+      <p class="eyebrow">Mottatt og automatisering</p>
+      {/* Selskapet er hovedoverskriften slik at brukeren alltid vet hvilket regnskap
+          regler og automatisk bokføring gjelder før bryteren slås på. */}
+      <h1 data-session-company></h1>
+      <p class="muted orgnr" id="autopost-orgnr"></p>
+    </div>
+    <div class="head-actions">
+      <a class="btn btn-ghost" href="/innkommende/">Mottatt</a>
+      <a class="btn btn-ghost" href="/leverandorfaktura/">Leverandørfakturaer</a>
+      <a class="btn btn-ghost" href="/organisasjon/#ki">KI-innstillinger</a>
+    </div>
+  </header>
+
+  <p class="lead">
+    Styr valgfri automatisk bokføring av mottatte EHF- og e-postfakturaer. Med leverandør- og
+    EHF-linjeregler kan ulike varelinjer på samme EHF-faktura konteres på ulike kontoer, mva-koder
+    og avdelinger. Fakturaer som feiler sikkerhetskontrollene holdes alltid tilbake i Mottatt med
+    tydelig norsk forklaring.
+  </p>
+
+  <p class="status" id="autopost-page-status" role="status" hidden></p>
+  <div class="loading-box" id="autopost-loading">
+    <Loader variant="screen" label="Henter regler og forhåndsvisning …" />
+  </div>
+
+  <div class="autopost-stack" id="autopost-workspace" hidden>
+    {/* --- 1. Valgfri (opt-in) innstillingsboks --- */}
+    <section class="card optin-card" aria-labelledby="optin-heading">
+      <div class="card-head">
+        <div class="optin-head-title">
+          <h2 id="optin-heading">Automatisk bokføring og sikkerhetsgrenser</h2>
+          <span class="badge" id="autopost-enabled-badge">Av (standard)</span>
+        </div>
+        <div class="optin-mascot">
+          <Mascot pose="ki" width={64} />
+        </div>
+      </div>
+
+      <p class="muted optin-explain">
+        Automatisk bokføring er <strong>slått av som standard</strong> for alle selskaper. Når du
+        velger å slå den på, bokfører Myntos bare mottatte fakturaer som består alle faste
+        kontroller: sikkerhetsgrad, maksbeløp, åpen periode, duplikatkontroll og sjekk av
+        leverandørens mva-registrering i Brønnøysundregistrene. Hvis du tillater KI-reserve og
+        selskapets KI er på, kjører Løynd i Norge/EØS og lagrer ingen data.
+      </p>
+
+      <p class="notice" id="autopost-admin-notice" hidden>
+        Bare en administrator eller eier kan slå på automatisk bokføring eller endre
+        sikkerhetsgrensene. Du kan likevel se innstillinger, forhåndsvise mottatte fakturaer og
+        administrere regler etter tilgangen din.
+      </p>
+
+      <p class="notice" id="autopost-ki-off-notice" hidden>
+        KI er slått av for dette selskapet under <a href="/organisasjon/#ki">KI-innstillinger</a>.
+        Automatisk bokføring bruker derfor bare deterministiske leverandør- og linjeregler.
+      </p>
+
+      <form id="autopost-settings-form" novalidate>
+        <label class="toggle-banner" for="setting-enabled">
+          <input type="checkbox" id="setting-enabled" />
+          <span>
+            <strong>Slå på automatisk bokføring av mottatte fakturaer</strong>
+            <span class="toggle-hint">
+              Når bryteren er av, er «Kjør nå» sperret, mens forhåndsvisning alltid fungerer.
+            </span>
+          </span>
+        </label>
+
+        <div class="settings-grid">
+          <label class="field">
+            <span>Minste sikkerhetsgrad (%)</span>
+            <input
+              type="number"
+              id="setting-min-confidence"
+              min="50"
+              max="100"
+              step="1"
+              value="92"
+            />
+            <span class="field-hint">Standard 92 %. Orgnr-regler gir 97–99 % sikkerhet.</span>
+          </label>
+
+          <label class="field">
+            <span>Maksbeløp per faktura (NOK, inkl. mva)</span>
+            <input
+              type="text"
+              id="setting-max-amount"
+              inputmode="decimal"
+              value="25000.00"
+              placeholder="25000.00"
+            />
+            <span class="field-hint">Fakturaer over denne grensen holdes alltid tilbake.</span>
+          </label>
+        </div>
+
+        <div class="settings-checks">
+          <label class="check-row" for="setting-require-rule">
+            <input type="checkbox" id="setting-require-rule" checked />
+            <span>
+              <strong>Krev leverandørregel</strong>: bare fakturaer som treffer en aktiv regel
+              bokføres automatisk (ingen KI-reserve).
+            </span>
+          </label>
+
+          <label class="check-row" for="setting-require-vat">
+            <input type="checkbox" id="setting-require-vat" checked />
+            <span>
+              <strong>Kontroller mva-registrering i Brønnøysundregistrene</strong>: hold tilbake
+              fakturaer med fradrag for inngående mva dersom leverandøren ikke er registrert i
+              Merverdiavgiftsregisteret (mval. § 8-1).
+            </span>
+          </label>
+
+          <label class="check-row" for="setting-book-ap">
+            <input type="checkbox" id="setting-book-ap" checked />
+            <span>
+              <strong>Bokfør som ubetalt leverandørfaktura (konto 2400)</strong>: anbefalt
+              standard slik at forfall, KID og flere EHF-konteringslinjer følges i
+              Leverandørfakturaer.
+            </span>
+          </label>
+        </div>
+
+        <p class="status" id="settings-status" role="status" hidden></p>
+
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary" id="settings-save-btn">
+            Lagre innstillinger
+          </button>
+        </div>
+      </form>
+    </section>
+
+    {/* --- 2. Live forhåndsvisning og Kjør nå --- */}
+    <section class="card" aria-labelledby="preview-heading">
+      <div class="card-head">
+        <div>
+          <h2 id="preview-heading">Forhåndsvis mottatte fakturaer</h2>
+          <p class="muted section-sub">
+            Viser nøyaktig hvordan hver ubehandlet faktura i Mottatt vil bli kontert, eller hvorfor
+            den holdes tilbake for manuell gjennomgang.
+          </p>
+        </div>
+        <div class="preview-actions">
+          <select id="preview-source-filter" aria-label="Filtrer kilde i forhåndsvisning">
+            <option value="alle">Alle kanaler</option>
+            <option value="ehf">Kun EHF</option>
+            <option value="epost">Kun e-post</option>
+          </select>
+          <button type="button" class="btn btn-ghost btn-small" id="preview-refresh-btn">
+            Oppdater forhåndsvisning
+          </button>
+          <button type="button" class="btn btn-primary btn-small" id="run-autopost-btn">
+            Kjør nå
+          </button>
+        </div>
+      </div>
+
+      <div class="summary-strip" id="preview-summary">
+        <span class="summary-chip" id="preview-eligible-chip">Klar til bokføring: 0</span>
+        <span class="summary-chip" id="preview-held-chip">Holdes tilbake: 0</span>
+      </div>
+
+      <p class="notice" id="run-disabled-hint" hidden>
+        «Kjør nå» er deaktivert fordi automatisk bokføring er slått av over. Du kan likevel teste
+        alle leverandør- og EHF-linjeregler i forhåndsvisningen nedenfor.
+      </p>
+
+      <p class="status" id="run-status" role="status" hidden></p>
+
+      <p class="muted empty-note" id="preview-empty" hidden>
+        Ingen ubehandlede fakturaer i Mottatt akkurat nå.
+      </p>
+
+      <div class="table-wrap" id="preview-table-wrap" hidden>
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Kilde</th>
+              <th>Leverandør og faktura</th>
+              <th class="num">Beløp (NOK)</th>
+              <th>Foreslått kontering (per linje)</th>
+              <th>Sikkerhet</th>
+              <th>Vurdering / stoppgrunn</th>
+            </tr>
+          </thead>
+          <tbody id="preview-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    {/* --- 3. Leverandør- og EHF-linjeregler --- */}
+    <section class="card" aria-labelledby="rules-heading">
+      <div class="card-head">
+        <div>
+          <h2 id="rules-heading">Leverandør- og EHF-linjeregler</h2>
+          <p class="muted section-sub">
+            Opprett regler per leverandør og eventuelt nøkkelord på EHF-varelinjer (f.eks. «frakt»
+            til 6100 og «lisens» til 6810). Linjeregler med nøkkelord prioriteres før generelle
+            leverandørregler, og lavest prioritetstall vinner først.
+          </p>
+        </div>
+      </div>
+
+      <form id="rule-form" class="rule-form" hidden novalidate>
+        <h3 class="sub-heading" id="rule-form-title">Ny leverandør- eller linjeregel</h3>
+        <div class="rule-grid">
+          <label class="field">
+            <span>Prioritet</span>
+            <input type="number" id="rule-priority" min="1" max="10000" value="100" />
+          </label>
+          <label class="field">
+            <span>Leverandør orgnr (valgfritt)</span>
+            <input
+              type="text"
+              id="rule-orgnr"
+              maxlength="16"
+              inputmode="numeric"
+              placeholder="915 933 149"
+            />
+          </label>
+          <label class="field">
+            <span>Leverandørnavn inneholder (valgfritt)</span>
+            <input
+              type="text"
+              id="rule-name"
+              maxlength="160"
+              placeholder="F.eks. Telenor eller Elkjøp"
+            />
+          </label>
+          <label class="field">
+            <span>EHF-linje nøkkelord (valgfritt)</span>
+            <input
+              type="text"
+              id="rule-keyword"
+              maxlength="120"
+              placeholder="F.eks. frakt, lisens eller strøm"
+            />
+          </label>
+          <label class="field">
+            <span>Kostnadskonto (NS 4102)</span>
+            <input
+              type="text"
+              id="rule-account"
+              list="autopost-accounts-datalist"
+              maxlength="32"
+              placeholder="6810"
+              required
+            />
+            <datalist id="autopost-accounts-datalist"></datalist>
+          </label>
+          <label class="field">
+            <span>Mva-kode</span>
+            <select id="rule-tax-code">
+              {
+                PURCHASE_VAT_OPTIONS.map((opt) => (
+                  <option value={opt.code}>{opt.label}</option>
+                ))
+              }
+            </select>
+          </label>
+          <label class="field">
+            <span>Avdeling / prosjekt (valgfritt)</span>
+            <select id="rule-dimension">
+              <option value="">Ingen dimensjon</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Maksbeløp for regelen i NOK (valgfritt)</span>
+            <input
+              type="text"
+              id="rule-max-amount"
+              inputmode="decimal"
+              placeholder="F.eks. 15000.00"
+            />
+          </label>
+        </div>
+
+        <label class="check-row" for="rule-active">
+          <input type="checkbox" id="rule-active" checked />
+          <span>Regelen er aktiv</span>
+        </label>
+
+        <p class="status" id="rule-form-status" role="status" hidden></p>
+
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary btn-small" id="rule-submit-btn">
+            Legg til regel
+          </button>
+          <button type="button" class="btn btn-ghost btn-small" id="rule-cancel-btn" hidden>
+            Avbryt redigering
+          </button>
+        </div>
+      </form>
+
+      <p class="muted empty-note" id="rules-empty" hidden>
+        Ingen leverandørregler opprettet ennå. Legg til din første regel over for å styre kontering
+        av faste leverandører og EHF-linjer.
+      </p>
+
+      <div class="table-wrap" id="rules-table-wrap" hidden>
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Prioritet</th>
+              <th>Treffkriterium</th>
+              <th>Kontering</th>
+              <th class="num">Maksbeløp</th>
+              <th>Status</th>
+              <th>Handlinger</th>
+            </tr>
+          </thead>
+          <tbody id="rules-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    {/* --- 4. Revisjonslogg --- */}
+    <section class="card" aria-labelledby="audit-heading">
+      <div class="card-head">
+        <div>
+          <h2 id="audit-heading">Revisjonslogg</h2>
+          <p class="muted section-sub">
+            Fullstendig sporbarhet for hver faktura som er bokført automatisk, holdt tilbake eller
+            har feilet.
+          </p>
+        </div>
+        <div class="audit-filters">
+          <select id="audit-decision-filter" aria-label="Filtrer på beslutning">
+            <option value="alle">Alle beslutninger</option>
+            <option value="bokfort">Bokført</option>
+            <option value="holdt_tilbake">Holdt tilbake</option>
+            <option value="feilet">Feilet</option>
+          </select>
+          <select id="audit-source-filter" aria-label="Filtrer på kilde">
+            <option value="alle">Alle kanaler</option>
+            <option value="ehf">EHF</option>
+            <option value="epost">E-post</option>
+          </select>
+          <input
+            type="search"
+            id="audit-search-input"
+            placeholder="Søk leverandør eller begrunnelse …"
+            aria-label="Søk i revisjonsloggen"
+          />
+          <button type="button" class="btn btn-ghost btn-small" id="audit-refresh-btn">
+            Oppdater
+          </button>
+        </div>
+      </div>
+
+      <p class="muted empty-note" id="audit-empty" hidden>
+        Ingen oppføringer i revisjonsloggen ennå.
+      </p>
+
+      <div class="table-wrap" id="audit-table-wrap" hidden>
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Tidspunkt</th>
+              <th>Kilde</th>
+              <th>Leverandør</th>
+              <th class="num">Beløp (NOK)</th>
+              <th>Beslutning</th>
+              <th>Sikkerhet</th>
+              <th>Forklaring og lenke</th>
+            </tr>
+          </thead>
+          <tbody id="audit-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+</BaseLayout>
+
+<style>
+  .autopost-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 1.4rem;
+  }
+
+  .card-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-bottom: 0.9rem;
+  }
+
+  .card-head h2 {
+    margin: 0;
+    font-size: 1.2rem;
+  }
+
+  .section-sub {
+    margin: 0.25rem 0 0;
+    font-size: 0.92rem;
+    max-width: 62ch;
+  }
+
+  .optin-head-title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.6rem;
+  }
+
+  .optin-mascot {
+    flex-shrink: 0;
+  }
+
+  .optin-explain {
+    margin: 0 0 1rem;
+    line-height: 1.55;
+    max-width: 78ch;
+  }
+
+  .toggle-banner {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.75rem;
+    padding: 0.95rem 1.05rem;
+    border-radius: var(--radius-small);
+    border: 1px solid var(--border-strong);
+    background: var(--surface-2);
+    cursor: pointer;
+    margin-bottom: 1rem;
+  }
+
+  .toggle-banner input[type='checkbox'] {
+    margin-top: 0.2rem;
+    width: 1.1rem;
+    height: 1.1rem;
+    flex-shrink: 0;
+  }
+
+  .toggle-hint {
+    display: block;
+    font-size: 0.86rem;
+    color: var(--muted);
+    margin-top: 0.2rem;
+  }
+
+  .settings-grid,
+  .rule-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+    gap: 0.9rem;
+    margin-bottom: 1rem;
+  }
+
+  .rule-grid {
+    align-items: end;
+  }
+
+  .rule-grid .field {
+    margin-bottom: 0;
+  }
+
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+    font-size: 0.9rem;
+  }
+
+  .field > span:first-child {
+    font-weight: 600;
+    color: var(--fg-strong);
+  }
+
+  .field-hint {
+    font-size: 0.8rem;
+    color: var(--muted);
+  }
+
+  .settings-checks {
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+    margin-bottom: 1rem;
+  }
+
+  .check-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.6rem;
+    font-size: 0.92rem;
+    line-height: 1.45;
+    cursor: pointer;
+  }
+
+  .check-row input[type='checkbox'] {
+    margin-top: 0.2rem;
+    flex-shrink: 0;
+  }
+
+  .form-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+    margin-top: 0.85rem;
+  }
+
+  .preview-actions,
+  .audit-filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  #preview-source-filter {
+    width: auto;
+    min-width: 9rem;
+  }
+
+  .audit-filters {
+    flex: 1 1 36rem;
+  }
+
+  .audit-filters select {
+    width: auto;
+    min-width: 10rem;
+  }
+
+  .audit-filters input[type='search'] {
+    width: auto;
+    flex: 1 1 14rem;
+    min-width: 12rem;
+  }
+
+  .summary-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-bottom: 0.85rem;
+  }
+
+  .summary-chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.28rem 0.7rem;
+    border-radius: var(--radius-pill);
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    font-size: 0.84rem;
+    font-weight: 600;
+  }
+
+  .rule-form {
+    padding: 1rem;
+    border-radius: var(--radius-small);
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    margin-bottom: 1.15rem;
+  }
+
+  .sub-heading {
+    margin: 0 0 0.8rem;
+    font-size: 1rem;
+  }
+
+  .empty-note {
+    margin: 0.5rem 0 0;
+  }
+
+  .table-wrap {
+    overflow-x: auto;
+    margin-top: 0.5rem;
+  }
+
+  .data-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.9rem;
+  }
+
+  .data-table th,
+  .data-table :global(td) {
+    border-bottom: 1px solid var(--border);
+    padding: 0.6rem 0.65rem;
+    text-align: left;
+    vertical-align: top;
+  }
+
+  .data-table th {
+    color: var(--muted);
+    font-weight: 600;
+    font-size: 0.82rem;
+    white-space: nowrap;
+  }
+
+  .data-table th.num,
+  .data-table :global(td.num) {
+    text-align: right;
+    font-family: var(--font-numeric);
+    white-space: nowrap;
+  }
+
+  .data-table :global(.pill-ok) {
+    display: inline-block;
+    padding: 0.16rem 0.55rem;
+    border-radius: var(--radius-pill);
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-line);
+    color: var(--accent);
+    font-size: 0.78rem;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  .data-table :global(.pill-hold) {
+    display: inline-block;
+    padding: 0.16rem 0.55rem;
+    border-radius: var(--radius-pill);
+    background: var(--gold-soft);
+    border: 1px solid var(--border-strong);
+    color: var(--gold);
+    font-size: 0.78rem;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  .data-table :global(.pill-fail) {
+    display: inline-block;
+    padding: 0.16rem 0.55rem;
+    border-radius: var(--radius-pill);
+    background: var(--danger-bg);
+    border: 1px solid var(--danger-line);
+    color: var(--danger);
+    font-size: 0.78rem;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  .data-table :global(.pill-muted) {
+    display: inline-block;
+    padding: 0.16rem 0.5rem;
+    border-radius: var(--radius-pill);
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    color: var(--muted);
+    font-size: 0.78rem;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  .data-table :global(.sub-meta) {
+    display: block;
+    font-size: 0.8rem;
+    color: var(--muted);
+    margin-top: 0.15rem;
+  }
+
+  .data-table :global(.line-list) {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+  }
+
+  .data-table :global(.line-item) {
+    font-size: 0.84rem;
+    line-height: 1.35;
+  }
+
+  .data-table :global(.hold-list) {
+    margin: 0.35rem 0 0;
+    padding-left: 1.1rem;
+    font-size: 0.83rem;
+    color: var(--muted);
+  }
+
+  .data-table :global(.hold-list li + li) {
+    margin-top: 0.2rem;
+  }
+
+  .data-table :global(.row-actions) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+  }
+
+  .data-table :global(.audit-link) {
+    display: inline-block;
+    margin-top: 0.25rem;
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: var(--accent);
+  }
+</style>
+
+<script>
+  import { reportUnexpectedError } from '../lib/clienterrors';
+  import {
+    ApiError,
+    getIncomingCounts,
+    getKontoplan,
+    listDimensions,
+    type Company,
+    type Dimension,
+  } from '../lib/api';
+  import {
+    createAutopostRule,
+    deleteAutopostRule,
+    getAutopostSettings,
+    listAutopostAuditLog,
+    listAutopostRules,
+    previewAutopost,
+    runAutopost,
+    updateAutopostRule,
+    updateAutopostSettings,
+    type AutopostAuditEntry,
+    type AutopostDecision,
+    type AutopostPreviewResponse,
+    type AutopostSettings,
+    type AutopostSourceKind,
+    type SupplierCodingRule,
+  } from '../lib/api_autopost';
+  import {
+    codingSourceLabel,
+    confidencePercent,
+    decisionLabel,
+    filterAuditEntries,
+    normaliseMoneyInput,
+    percentToConfidenceDecimal,
+    ruleMatcherSummary,
+    sourceKindLabel,
+    validateRuleDraft,
+  } from '../lib/autopost';
+  import { currentCompany, loadCompanies, showIncomingCount } from '../lib/company';
+  import { clearStatus, el, setStatus, show } from '../lib/dom';
+  import { isoDate, kroner, orgnummer } from '../lib/format';
+  import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
+
+  const pageStatus = el<HTMLParagraphElement>('#autopost-page-status');
+  const loadingBox = el('#autopost-loading');
+  const workspace = el('#autopost-workspace');
+  const orgnrNode = el('#autopost-orgnr');
+
+  // Settings elements
+  const enabledBadge = el('#autopost-enabled-badge');
+  const adminNotice = el('#autopost-admin-notice');
+  const kiOffNotice = el('#autopost-ki-off-notice');
+  const settingsForm = el<HTMLFormElement>('#autopost-settings-form');
+  const settingEnabled = el<HTMLInputElement>('#setting-enabled');
+  const settingMinConf = el<HTMLInputElement>('#setting-min-confidence');
+  const settingMaxAmount = el<HTMLInputElement>('#setting-max-amount');
+  const settingRequireRule = el<HTMLInputElement>('#setting-require-rule');
+  const settingRequireVat = el<HTMLInputElement>('#setting-require-vat');
+  const settingBookAp = el<HTMLInputElement>('#setting-book-ap');
+  const settingsStatus = el<HTMLParagraphElement>('#settings-status');
+  const settingsSaveBtn = el<HTMLButtonElement>('#settings-save-btn');
+
+  // Preview & Run elements
+  const previewSourceFilter = el<HTMLSelectElement>('#preview-source-filter');
+  const previewRefreshBtn = el<HTMLButtonElement>('#preview-refresh-btn');
+  const runAutopostBtn = el<HTMLButtonElement>('#run-autopost-btn');
+  const runDisabledHint = el('#run-disabled-hint');
+  const runStatus = el<HTMLParagraphElement>('#run-status');
+  const eligibleChip = el('#preview-eligible-chip');
+  const heldChip = el('#preview-held-chip');
+  const previewEmpty = el('#preview-empty');
+  const previewTableWrap = el('#preview-table-wrap');
+  const previewTbody = el('#preview-tbody');
+
+  // Rules elements
+  const ruleForm = el<HTMLFormElement>('#rule-form');
+  const ruleFormTitle = el('#rule-form-title');
+  const rulePriority = el<HTMLInputElement>('#rule-priority');
+  const ruleOrgnr = el<HTMLInputElement>('#rule-orgnr');
+  const ruleName = el<HTMLInputElement>('#rule-name');
+  const ruleKeyword = el<HTMLInputElement>('#rule-keyword');
+  const ruleAccount = el<HTMLInputElement>('#rule-account');
+  const accountsDatalist = el('#autopost-accounts-datalist');
+  const ruleTaxCode = el<HTMLSelectElement>('#rule-tax-code');
+  const ruleDimension = el<HTMLSelectElement>('#rule-dimension');
+  const ruleMaxAmount = el<HTMLInputElement>('#rule-max-amount');
+  const ruleActive = el<HTMLInputElement>('#rule-active');
+  const ruleFormStatus = el<HTMLParagraphElement>('#rule-form-status');
+  const ruleSubmitBtn = el<HTMLButtonElement>('#rule-submit-btn');
+  const ruleCancelBtn = el<HTMLButtonElement>('#rule-cancel-btn');
+  const rulesEmpty = el('#rules-empty');
+  const rulesTableWrap = el('#rules-table-wrap');
+  const rulesTbody = el('#rules-tbody');
+
+  // Audit elements
+  const auditDecisionFilter = el<HTMLSelectElement>('#audit-decision-filter');
+  const auditSourceFilter = el<HTMLSelectElement>('#audit-source-filter');
+  const auditSearchInput = el<HTMLInputElement>('#audit-search-input');
+  const auditRefreshBtn = el<HTMLButtonElement>('#audit-refresh-btn');
+  const auditEmpty = el('#audit-empty');
+  const auditTableWrap = el('#audit-table-wrap');
+  const auditTbody = el('#audit-tbody');
+
+  let company: Company | undefined;
+  let currentSettings: AutopostSettings | null = null;
+  let rules: SupplierCodingRule[] = [];
+  let auditEntries: AutopostAuditEntry[] = [];
+  let dimensionLabels = new Map<number, string>();
+  let editingRuleId: number | null = null;
+
+  function formatTimestamp(iso: string): string {
+    const dt = new Date(iso);
+    if (Number.isNaN(dt.getTime())) return iso;
+    return new Intl.DateTimeFormat('nb-NO', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      timeZone: 'Europe/Oslo',
+    }).format(dt);
+  }
+
+  function applySettingsToForm(settings: AutopostSettings): void {
+    currentSettings = settings;
+    const canManage = company !== undefined && canInCompany(company, 'organization:manage');
+    const canWrite = company !== undefined && canInCompany(company, 'ledger:write');
+
+    enabledBadge.textContent = settings.enabled ? 'På' : 'Av (standard)';
+    enabledBadge.dataset.tone = settings.enabled ? 'ok' : 'muted';
+    show(adminNotice, !canManage);
+    show(kiOffNotice, !settings.ki_enabled);
+
+    settingEnabled.checked = settings.enabled;
+    settingMinConf.value = String(confidencePercent(settings.min_confidence));
+    settingMaxAmount.value = settings.max_auto_amount_nok;
+    settingRequireRule.checked = settings.require_supplier_rule;
+    settingRequireVat.checked = settings.require_vat_registered_supplier;
+    settingBookAp.checked = settings.book_as_supplier_invoice;
+
+    const inputs = [
+      settingEnabled,
+      settingMinConf,
+      settingMaxAmount,
+      settingRequireRule,
+      settingRequireVat,
+      settingBookAp,
+    ];
+    for (const input of inputs) input.disabled = !canManage;
+    show(settingsSaveBtn, canManage);
+
+    show(runDisabledHint, !settings.enabled);
+    runAutopostBtn.disabled = !settings.enabled || !canWrite;
+  }
+
+  function renderPreview(data: AutopostPreviewResponse): void {
+    eligibleChip.textContent = `Klar til bokføring: ${data.eligible_count}`;
+    heldChip.textContent = `Holdes tilbake: ${data.held_count}`;
+    previewTbody.replaceChildren();
+    show(previewEmpty, data.items.length === 0);
+    show(previewTableWrap, data.items.length > 0);
+
+    for (const item of data.items) {
+      const tr = document.createElement('tr');
+
+      // Kilde
+      const tdSource = document.createElement('td');
+      const srcPill = document.createElement('span');
+      srcPill.className = 'pill-muted';
+      srcPill.textContent = sourceKindLabel(item.source_kind);
+      tdSource.append(srcPill);
+
+      // Leverandør og faktura
+      const tdSupplier = document.createElement('td');
+      const supStrong = document.createElement('strong');
+      supStrong.textContent = item.supplier_name;
+      const meta = document.createElement('span');
+      meta.className = 'sub-meta';
+      const metaBits: string[] = [];
+      if (item.invoice_number) metaBits.push(`Faktura ${item.invoice_number}`);
+      if (item.invoice_date) metaBits.push(isoDate(item.invoice_date));
+      if (item.supplier_orgnr) metaBits.push(`orgnr ${orgnummer(item.supplier_orgnr)}`);
+      meta.textContent = metaBits.join(' · ') || `Dokument #${item.source_id}`;
+      tdSupplier.append(supStrong, meta);
+
+      // Beløp
+      const tdAmount = document.createElement('td');
+      tdAmount.className = 'num';
+      tdAmount.textContent =
+        item.currency === 'NOK' ? kroner(item.amount_nok) : `${item.currency} (manuell)`;
+
+      // Foreslått kontering per linje
+      const tdCoding = document.createElement('td');
+      const lineUl = document.createElement('ul');
+      lineUl.className = 'line-list';
+      for (const ln of item.lines) {
+        const li = document.createElement('li');
+        li.className = 'line-item';
+        const accTxt = ln.account_number
+          ? `Konto ${ln.account_number} · mva ${ln.tax_code ?? '0'}`
+          : 'Ikke kontert';
+        const dimTxt =
+          ln.dimension_value_id !== null
+            ? ` · ${dimensionLabels.get(ln.dimension_value_id) ?? `Dim #${ln.dimension_value_id}`}`
+            : '';
+        const strong = document.createElement('strong');
+        strong.textContent = `${accTxt}${dimTxt}`;
+        const descSpan = document.createElement('span');
+        descSpan.className = 'sub-meta';
+        descSpan.textContent = `${ln.description} (${kroner(ln.gross_amount)})`;
+        li.append(strong, descSpan);
+        lineUl.append(li);
+      }
+      tdCoding.append(lineUl);
+
+      // Sikkerhet
+      const tdConf = document.createElement('td');
+      const confPct = confidencePercent(item.confidence);
+      const confStrong = document.createElement('strong');
+      confStrong.textContent = `${confPct} %`;
+      const confMeta = document.createElement('span');
+      confMeta.className = 'sub-meta';
+      confMeta.textContent = codingSourceLabel(item.coding_source);
+      tdConf.append(confStrong, confMeta);
+
+      // Vurdering / stoppgrunn
+      const tdDecision = document.createElement('td');
+      const badge = document.createElement('span');
+      if (item.eligible) {
+        badge.className = 'pill-ok';
+        badge.textContent = 'Klar til bokføring';
+        tdDecision.append(badge);
+      } else {
+        badge.className = 'pill-hold';
+        badge.textContent = 'Holdes tilbake';
+        tdDecision.append(badge);
+        if (item.hold_reasons.length > 0) {
+          const ul = document.createElement('ul');
+          ul.className = 'hold-list';
+          for (const reason of item.hold_reasons) {
+            const li = document.createElement('li');
+            li.textContent = reason;
+            ul.append(li);
+          }
+          tdDecision.append(ul);
+        }
+      }
+
+      tr.append(tdSource, tdSupplier, tdAmount, tdCoding, tdConf, tdDecision);
+      previewTbody.append(tr);
+    }
+  }
+
+  function resetRuleForm(): void {
+    editingRuleId = null;
+    ruleFormTitle.textContent = 'Ny leverandør- eller linjeregel';
+    ruleSubmitBtn.textContent = 'Legg til regel';
+    show(ruleCancelBtn, false);
+    rulePriority.value = '100';
+    ruleOrgnr.value = '';
+    ruleName.value = '';
+    ruleKeyword.value = '';
+    ruleAccount.value = '';
+    ruleTaxCode.value = '1';
+    ruleDimension.value = '';
+    ruleMaxAmount.value = '';
+    ruleActive.checked = true;
+    clearStatus(ruleFormStatus);
+  }
+
+  function startEditRule(rule: SupplierCodingRule): void {
+    editingRuleId = rule.id;
+    ruleFormTitle.textContent = `Rediger regel #${rule.id}`;
+    ruleSubmitBtn.textContent = 'Lagre endringer';
+    show(ruleCancelBtn, true);
+    rulePriority.value = String(rule.priority);
+    ruleOrgnr.value = rule.supplier_orgnr ?? '';
+    ruleName.value = rule.supplier_name_contains ?? '';
+    ruleKeyword.value = rule.line_keyword ?? '';
+    ruleAccount.value = rule.account_number;
+    ruleTaxCode.value = rule.tax_code;
+    ruleDimension.value = rule.dimension_value_id !== null ? String(rule.dimension_value_id) : '';
+    ruleMaxAmount.value = rule.max_amount_nok ?? '';
+    ruleActive.checked = rule.active;
+    clearStatus(ruleFormStatus);
+    ruleForm.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+
+  function renderRules(): void {
+    const canWrite = company !== undefined && canInCompany(company, 'ledger:write');
+    show(ruleForm, canWrite);
+    rulesTbody.replaceChildren();
+    show(rulesEmpty, rules.length === 0);
+    show(rulesTableWrap, rules.length > 0);
+
+    for (const rule of rules) {
+      const tr = document.createElement('tr');
+
+      const tdPrio = document.createElement('td');
+      tdPrio.textContent = String(rule.priority);
+
+      const tdMatch = document.createElement('td');
+      tdMatch.textContent = ruleMatcherSummary(rule);
+
+      const tdCoding = document.createElement('td');
+      const strong = document.createElement('strong');
+      strong.textContent = `Konto ${rule.account_number} · mva ${rule.tax_code}`;
+      tdCoding.append(strong);
+      if (rule.dimension_value_id !== null) {
+        const dimMeta = document.createElement('span');
+        dimMeta.className = 'sub-meta';
+        dimMeta.textContent =
+          dimensionLabels.get(rule.dimension_value_id) ?? `Dimensjon #${rule.dimension_value_id}`;
+        tdCoding.append(dimMeta);
+      }
+
+      const tdMax = document.createElement('td');
+      tdMax.className = 'num';
+      tdMax.textContent = rule.max_amount_nok ? kroner(rule.max_amount_nok) : '–';
+
+      const tdStatus = document.createElement('td');
+      const pill = document.createElement('span');
+      pill.className = rule.active ? 'pill-ok' : 'pill-muted';
+      pill.textContent = rule.active ? 'Aktiv' : 'Deaktivert';
+      tdStatus.append(pill);
+
+      const tdActions = document.createElement('td');
+      if (canWrite) {
+        const wrap = document.createElement('div');
+        wrap.className = 'row-actions';
+
+        const editBtn = document.createElement('button');
+        editBtn.type = 'button';
+        editBtn.className = 'btn btn-ghost btn-tiny';
+        editBtn.textContent = 'Rediger';
+        editBtn.addEventListener('click', () => startEditRule(rule));
+
+        const toggleBtn = document.createElement('button');
+        toggleBtn.type = 'button';
+        toggleBtn.className = 'btn btn-ghost btn-tiny';
+        toggleBtn.textContent = rule.active ? 'Deaktiver' : 'Aktiver';
+        toggleBtn.addEventListener('click', () => {
+          void toggleRuleActive(rule);
+        });
+
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'btn btn-ghost btn-tiny';
+        delBtn.textContent = 'Slett';
+        delBtn.addEventListener('click', () => {
+          if (!window.confirm(`Slette leverandørregel #${rule.id}?`)) return;
+          void removeRule(rule.id);
+        });
+
+        wrap.append(editBtn, toggleBtn, delBtn);
+        tdActions.append(wrap);
+      } else {
+        tdActions.textContent = '–';
+      }
+
+      tr.append(tdPrio, tdMatch, tdCoding, tdMax, tdStatus, tdActions);
+      rulesTbody.append(tr);
+    }
+  }
+
+  function renderAuditLog(): void {
+    const decision = auditDecisionFilter.value as AutopostDecision | 'alle';
+    const sourceKind = auditSourceFilter.value as AutopostSourceKind | 'alle';
+    const filtered = filterAuditEntries(auditEntries, {
+      decision,
+      sourceKind,
+      search: auditSearchInput.value,
+    });
+
+    auditTbody.replaceChildren();
+    show(auditEmpty, filtered.length === 0);
+    show(auditTableWrap, filtered.length > 0);
+
+    for (const entry of filtered) {
+      const tr = document.createElement('tr');
+
+      const tdTime = document.createElement('td');
+      tdTime.textContent = formatTimestamp(entry.created_at);
+
+      const tdSource = document.createElement('td');
+      const srcPill = document.createElement('span');
+      srcPill.className = 'pill-muted';
+      srcPill.textContent = sourceKindLabel(entry.source_kind);
+      tdSource.append(srcPill);
+
+      const tdSupplier = document.createElement('td');
+      tdSupplier.textContent = entry.supplier_name;
+
+      const tdAmount = document.createElement('td');
+      tdAmount.className = 'num';
+      tdAmount.textContent = kroner(entry.amount_nok);
+
+      const tdDecision = document.createElement('td');
+      const badge = document.createElement('span');
+      badge.className =
+        entry.decision === 'bokfort'
+          ? 'pill-ok'
+          : entry.decision === 'holdt_tilbake'
+            ? 'pill-hold'
+            : 'pill-fail';
+      badge.textContent = decisionLabel(entry.decision);
+      tdDecision.append(badge);
+
+      const tdConf = document.createElement('td');
+      tdConf.textContent = `${confidencePercent(entry.confidence)} % (${codingSourceLabel(entry.coding_source)})`;
+
+      const tdReason = document.createElement('td');
+      const reasonText = document.createElement('span');
+      reasonText.textContent = entry.reason || '–';
+      tdReason.append(reasonText);
+
+      if (entry.supplier_invoice_id !== null) {
+        const link = document.createElement('a');
+        link.className = 'audit-link';
+        link.href = `/leverandorfaktura/#faktura-${entry.supplier_invoice_id}`;
+        link.textContent = 'Åpne leverandørfaktura →';
+        tdReason.append(document.createElement('br'), link);
+      } else if (entry.transaction_pk !== null) {
+        const link = document.createElement('a');
+        link.className = 'audit-link';
+        link.href = `/kontantstrom/#bilag-${entry.transaction_pk}`;
+        link.textContent = 'Åpne bilag →';
+        tdReason.append(document.createElement('br'), link);
+      }
+
+      tr.append(tdTime, tdSource, tdSupplier, tdAmount, tdDecision, tdConf, tdReason);
+      auditTbody.append(tr);
+    }
+  }
+
+  async function refreshPreview(): Promise<void> {
+    if (company === undefined) return;
+    const rawKind = previewSourceFilter.value;
+    const kind: AutopostSourceKind | null =
+      rawKind === 'ehf' || rawKind === 'epost' ? rawKind : null;
+    try {
+      const data = await previewAutopost(company.id, kind);
+      renderPreview(data);
+    } catch (error) {
+      setStatus(
+        runStatus,
+        error instanceof ApiError ? error.message : 'Fikk ikke hentet forhåndsvisning.',
+      );
+    }
+  }
+
+  async function refreshRules(): Promise<void> {
+    if (company === undefined) return;
+    rules = await listAutopostRules(company.id);
+    renderRules();
+  }
+
+  async function refreshAudit(): Promise<void> {
+    if (company === undefined) return;
+    auditEntries = await listAutopostAuditLog(company.id, { limit: 200 });
+    renderAuditLog();
+  }
+
+  async function toggleRuleActive(rule: SupplierCodingRule): Promise<void> {
+    if (company === undefined) return;
+    clearStatus(ruleFormStatus);
+    try {
+      await updateAutopostRule(company.id, rule.id, { active: !rule.active });
+      await Promise.all([refreshRules(), refreshPreview()]);
+    } catch (error) {
+      setStatus(
+        ruleFormStatus,
+        error instanceof ApiError ? error.message : 'Fikk ikke oppdatert regelen.',
+      );
+    }
+  }
+
+  async function removeRule(ruleId: number): Promise<void> {
+    if (company === undefined) return;
+    clearStatus(ruleFormStatus);
+    try {
+      await deleteAutopostRule(company.id, ruleId);
+      if (editingRuleId === ruleId) resetRuleForm();
+      await Promise.all([refreshRules(), refreshPreview()]);
+    } catch (error) {
+      setStatus(
+        ruleFormStatus,
+        error instanceof ApiError ? error.message : 'Fikk ikke slettet regelen.',
+      );
+    }
+  }
+
+  settingsForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (company === undefined) return;
+    clearStatus(settingsStatus);
+
+    const confPct = Number(settingMinConf.value);
+    if (!Number.isFinite(confPct) || confPct < 50 || confPct > 100) {
+      setStatus(settingsStatus, 'Minste sikkerhetsgrad må være mellom 50 og 100 %.');
+      return;
+    }
+    const maxAmount = normaliseMoneyInput(settingMaxAmount.value);
+    if (maxAmount === null) {
+      setStatus(settingsStatus, 'Oppgi et gyldig maksbeløp i NOK større enn 0.');
+      return;
+    }
+
+    settingsSaveBtn.disabled = true;
+    try {
+      const updated = await updateAutopostSettings(company.id, {
+        enabled: settingEnabled.checked,
+        min_confidence: percentToConfidenceDecimal(confPct),
+        max_auto_amount_nok: maxAmount,
+        require_supplier_rule: settingRequireRule.checked,
+        require_vat_registered_supplier: settingRequireVat.checked,
+        book_as_supplier_invoice: settingBookAp.checked,
+      });
+      applySettingsToForm(updated);
+      setStatus(settingsStatus, 'Innstillingene for automatisk bokføring er lagret.', 'ok');
+      await refreshPreview();
+    } catch (error) {
+      setStatus(
+        settingsStatus,
+        error instanceof ApiError ? error.message : 'Fikk ikke lagret innstillingene.',
+      );
+    } finally {
+      settingsSaveBtn.disabled = false;
+    }
+  });
+
+  ruleForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (company === undefined) return;
+    clearStatus(ruleFormStatus);
+
+    const validationError = validateRuleDraft({
+      priority: rulePriority.value,
+      supplierOrgnr: ruleOrgnr.value,
+      supplierNameContains: ruleName.value,
+      lineKeyword: ruleKeyword.value,
+      accountNumber: ruleAccount.value,
+      taxCode: ruleTaxCode.value,
+      maxAmountNok: ruleMaxAmount.value,
+    });
+    if (validationError !== null) {
+      setStatus(ruleFormStatus, validationError);
+      return;
+    }
+
+    const cleanOrgnr = ruleOrgnr.value.replace(/\s+/g, '') || null;
+    const cleanName = ruleName.value.trim() || null;
+    const cleanKw = ruleKeyword.value.trim() || null;
+    const cleanMax = ruleMaxAmount.value.trim()
+      ? normaliseMoneyInput(ruleMaxAmount.value)
+      : null;
+    const dimId = ruleDimension.value ? Number(ruleDimension.value) : null;
+
+    ruleSubmitBtn.disabled = true;
+    try {
+      const payload = {
+        priority: Number(rulePriority.value),
+        supplier_orgnr: cleanOrgnr,
+        supplier_name_contains: cleanName,
+        line_keyword: cleanKw,
+        account_number: ruleAccount.value.trim(),
+        tax_code: ruleTaxCode.value.trim(),
+        dimension_value_id: dimId,
+        max_amount_nok: cleanMax,
+        active: ruleActive.checked,
+      };
+      if (editingRuleId !== null) {
+        await updateAutopostRule(company.id, editingRuleId, payload);
+        setStatus(ruleFormStatus, 'Leverandørregelen er oppdatert.', 'ok');
+      } else {
+        await createAutopostRule(company.id, payload);
+        setStatus(ruleFormStatus, 'Leverandørregelen er opprettet.', 'ok');
+      }
+      resetRuleForm();
+      await Promise.all([refreshRules(), refreshPreview()]);
+    } catch (error) {
+      setStatus(
+        ruleFormStatus,
+        error instanceof ApiError ? error.message : 'Fikk ikke lagret leverandørregelen.',
+      );
+    } finally {
+      ruleSubmitBtn.disabled = false;
+    }
+  });
+
+  ruleCancelBtn.addEventListener('click', () => resetRuleForm());
+  previewSourceFilter.addEventListener('change', () => void refreshPreview());
+  previewRefreshBtn.addEventListener('click', () => {
+    clearStatus(runStatus);
+    void refreshPreview();
+  });
+
+  runAutopostBtn.addEventListener('click', async () => {
+    if (company === undefined || currentSettings === null || !currentSettings.enabled) return;
+    clearStatus(runStatus);
+    runAutopostBtn.disabled = true;
+    runAutopostBtn.textContent = 'Kjører …';
+    try {
+      const rawKind = previewSourceFilter.value;
+      const sourceKind: AutopostSourceKind | null =
+        rawKind === 'ehf' || rawKind === 'epost' ? rawKind : null;
+      const result = await runAutopost(company.id, { source_kind: sourceKind });
+      setStatus(
+        runStatus,
+        `Kjøring fullført: ${result.booked_count} bokført, ${result.held_count} holdt tilbake, ${result.failed_count} feilet.`,
+        result.failed_count > 0 ? 'error' : 'ok',
+      );
+      await Promise.all([refreshPreview(), refreshAudit()]);
+      void getIncomingCounts(company.id)
+        .then((counts) => showIncomingCount(counts.total))
+        .catch((error: unknown) => reportUnexpectedError(error));
+    } catch (error) {
+      setStatus(
+        runStatus,
+        error instanceof ApiError
+          ? error.message
+          : 'Fikk ikke kjørt automatisk bokføring akkurat nå.',
+      );
+    } finally {
+      runAutopostBtn.textContent = 'Kjør nå';
+      const canWrite = company !== undefined && canInCompany(company, 'ledger:write');
+      runAutopostBtn.disabled = !currentSettings?.enabled || !canWrite;
+    }
+  });
+
+  auditDecisionFilter.addEventListener('change', () => renderAuditLog());
+  auditSourceFilter.addEventListener('change', () => renderAuditLog());
+  auditSearchInput.addEventListener('input', () => renderAuditLog());
+  auditRefreshBtn.addEventListener('click', () => void refreshAudit());
+
+  async function loadPickers(activeCompany: Company): Promise<void> {
+    try {
+      const year = new Date().getFullYear();
+      const [chart, dims] = await Promise.all([
+        getKontoplan(activeCompany.id, year).catch((error: unknown) => {
+          reportUnexpectedError(error);
+          return null;
+        }),
+        listDimensions(activeCompany.id).catch((error: unknown) => {
+          reportUnexpectedError(error);
+          return [] as Dimension[];
+        }),
+      ]);
+      if (chart !== null) {
+        accountsDatalist.replaceChildren();
+        for (const acc of chart.accounts) {
+          if (!acc.is_active || acc.is_locked) continue;
+          if (acc.account_type === 'inntekt' || acc.account_type === 'egenkapital') continue;
+          const opt = document.createElement('option');
+          opt.value = acc.number;
+          opt.label = `${acc.number} ${acc.description}`;
+          accountsDatalist.append(opt);
+        }
+      }
+      dimensionLabels = new Map();
+      ruleDimension.replaceChildren();
+      const noneOpt = document.createElement('option');
+      noneOpt.value = '';
+      noneOpt.textContent = 'Ingen dimensjon';
+      ruleDimension.append(noneOpt);
+      for (const dim of dims) {
+        if (!dim.is_active) continue;
+        for (const val of dim.values) {
+          if (!val.is_active) continue;
+          const label = `${dim.description}: ${val.value} ${val.description}`;
+          dimensionLabels.set(val.id, label);
+          const opt = document.createElement('option');
+          opt.value = String(val.id);
+          opt.textContent = label;
+          ruleDimension.append(opt);
+        }
+      }
+    } catch {
+      // Hjelpelister er valgfrie og skal ikke stoppe siden.
+    }
+  }
+
+  async function mount(): Promise<void> {
+    const session = await loadSession();
+    if (session === null) {
+      redirectToLogin();
+      return;
+    }
+
+    let companies: Company[];
+    try {
+      companies = await loadCompanies();
+    } catch {
+      show(loadingBox, false);
+      setStatus(pageStatus, 'Fikk ikke hentet selskapene. Last siden på nytt.');
+      return;
+    }
+
+    company = currentCompany(companies);
+    if (company === undefined) {
+      show(loadingBox, false);
+      setStatus(pageStatus, 'Opprett eller velg et selskap før du åpner automatisk bokføring.');
+      return;
+    }
+
+    orgnrNode.textContent = company.orgnr ? `Org.nr. ${orgnummer(company.orgnr)}` : '';
+
+    try {
+      const [settings, ruleList, preview, audit] = await Promise.all([
+        getAutopostSettings(company.id),
+        listAutopostRules(company.id),
+        previewAutopost(company.id),
+        listAutopostAuditLog(company.id, { limit: 200 }),
+        loadPickers(company),
+      ]);
+      rules = ruleList;
+      auditEntries = audit;
+      applySettingsToForm(settings);
+      renderRules();
+      renderPreview(preview);
+      renderAuditLog();
+      show(loadingBox, false);
+      show(workspace, true);
+    } catch (error) {
+      show(loadingBox, false);
+      setStatus(
+        pageStatus,
+        error instanceof ApiError
+          ? error.message
+          : 'Fikk ikke lastet automatisk bokføring. Prøv igjen om litt.',
+      );
+    }
+  }
+
+  void mount();
+</script>

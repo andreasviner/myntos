@@ -35,7 +35,12 @@ from myntos.auth import agent_keys
 from myntos.core.clock import as_utc, utc_now
 from myntos.core.config import get_settings
 from myntos.core.mail import Mail, Mailer
-from myntos.domain.identity.access import Permission, has_permission, require_permission
+from myntos.domain.identity.access import (
+    Permission,
+    has_permission,
+    permissions_for,
+    require_permission,
+)
 from myntos.domain.identity.agent_key_mail import (
     key_created_mail,
     key_first_used_mail,
@@ -47,6 +52,7 @@ from myntos.domain.identity.errors import (
     InvalidGrantError,
 )
 from myntos.domain.identity.models import AgentKey, AgentKeyKind, AgentKeyStop
+from myntos.domain.ki import backend as ki_backend
 from myntos.domain.ledger import service as ledger_service
 
 router = APIRouter(tags=["agent"])
@@ -147,6 +153,8 @@ async def exchange_token(
             db, payload.connection_key.strip(), client=client
         )
         # The one moment a key changes hands, so the one message about it.
+        from myntos.core.i18n import normalize_language
+
         person = pair.person
         if post.configured:
             background.add_task(
@@ -159,6 +167,7 @@ async def exchange_token(
                     company_name=pair.company.name,
                     client=agent_keys.client_name(client),
                     url=_tilgang_url(),
+                    language=normalize_language(person.preferred_language),
                 ),
             )
     else:
@@ -171,6 +180,8 @@ async def exchange_token(
             # and this request ends in an error.
             await db.commit()
             if post.configured:
+                from myntos.core.i18n import normalize_language
+
                 await post.send(
                     key_stopped_mail(
                         to=outcome.person.email,
@@ -179,6 +190,7 @@ async def exchange_token(
                         company_name=outcome.company.name,
                         reason=AgentKeyStop.REUSE,
                         url=_tilgang_url(),
+                        language=normalize_language(outcome.person.preferred_language),
                     )
                 )
             raise agent_keys.reused_error()
@@ -216,9 +228,24 @@ async def revoke_token(payload: RevokeRequest, db: DbSession) -> None:
     await agent_keys.stop_by_token(db, payload.token.strip())
 
 
+class CompanyFeaturesResponse(BaseModel):
+    vat_registered: bool = Field(
+        description="Whether the company is registered for Norwegian VAT (mva)."
+    )
+    landbruk: bool = Field(description="Whether the agriculture add-on (landbruk) is enabled.")
+    ki_enabled: bool = Field(
+        description="Whether built-in KI features are switched on for these books."
+    )
+    custom_ki_backend: bool = Field(
+        description="Whether the company uses its own configured KI backend."
+    )
+
+
 class AgentSelfResponse(BaseModel):
     key_id: int
     name: str
+    # ``agent`` for an exchanged agent/program key (``myntos_at_…``).
+    key_kind: Literal["agent", "integration"] = "agent"
     # What the key may do on its own.
     scopes: list[str]
     # What it may only ask to do: a call needing one of these answers 202
@@ -233,16 +260,21 @@ class AgentSelfResponse(BaseModel):
     # The person's role on these books right now. A key never does more than
     # its scopes, and never more than this role allows either.
     role: str
+    # Exact backend permission strings held by ``role`` (CLAUDE.md rule 2).
+    permissions: list[str]
+    # Rolling-minute request cap for this key (also reported in X-RateLimit-Limit).
+    rate_limit_per_minute: int
+    company_features: CompanyFeaturesResponse
     expires_at: datetime
 
 
 @router.get("/agent/me", openapi_extra=KEY_READ)
 async def who_am_i(caller: CurrentCaller, db: DbSession) -> AgentSelfResponse:
-    """What this key is: which company, whose permissions, which scopes.
+    """What this key is: which company, whose permissions, which scopes, and key limits.
 
-    The second call an agent makes, after the exchange. Use ``company_id`` to
-    build every other path (``/api/v1/companies/{company_id}/…``): a key works
-    in exactly one company, and any other id answers 404.
+    The second call an agent or program makes, after the exchange. Use
+    ``company_id`` to build every other path (``/api/v1/companies/{company_id}/…``):
+    a key works in exactly one company, and any other id answers 404.
 
     ``scopes`` decides what the key may do on its own: ``read`` reads,
     ``write`` makes drafts and other changes that can be undone, ``post`` does
@@ -251,10 +283,12 @@ async def who_am_i(caller: CurrentCaller, db: DbSession) -> AgentSelfResponse:
     those is not carried out but stored, answered 202 ``approval_pending``, and
     run when the person approves it in Myntos (the skill myntos-godkjenning
     says how to follow it up). A scope in neither list answers 403
-    ``missing_scope``. ``role`` is the person's
-    role, which can refuse an action the scopes allow. Some things no key can
-    do whatever it holds: file to Skatteetaten, move money or change a bank
-    account number, manage who has access, delete the account. Those answer
+    ``missing_scope``. ``permissions`` lists the exact backend permissions held
+    by ``role`` right now, ``rate_limit_per_minute`` states the rolling-minute
+    request budget (also echoed in ``X-RateLimit-*`` response headers), and
+    ``company_features`` summarizes active company flags (VAT, landbruk, KI).
+    Some things no key can do whatever it holds: move money or change a bank
+    account number, manage who has access, or delete the account. Those answer
     403 ``not_for_agent_keys``; tell the person to do them in Myntos.
     """
     if caller.key is None:
@@ -265,9 +299,17 @@ async def who_am_i(caller: CurrentCaller, db: DbSession) -> AgentSelfResponse:
     company, membership = await ledger_service.get_company_for_user(
         db, company_id=key.company_id, user_id=key.user_id
     )
+    from myntos.auth import passkeys as passkey_auth
+
+    await passkey_auth.assert_company_2fa_satisfied(db, company, caller.key.user)
+    can_read_books = has_permission(membership.role, Permission.LEDGER_READ)
+    has_custom_ki = (
+        await ki_backend.has_active_custom_backend(db, company.id) if can_read_books else False
+    )
     return AgentSelfResponse(
         key_id=key.id,
         name=key.name,
+        key_kind="integration" if key.is_integration else "agent",
         scopes=sorted(scope.value for scope in key.scope_set),
         approval_scopes=sorted(scope.value for scope in key.approval_scope_set),
         company_id=company.id,
@@ -275,6 +317,14 @@ async def who_am_i(caller: CurrentCaller, db: DbSession) -> AgentSelfResponse:
         orgnr=company.orgnr,
         person_name=caller.key.user.full_name,
         role=membership.role.value,
+        permissions=sorted(perm.value for perm in permissions_for(membership.role)),
+        rate_limit_per_minute=get_settings().agent_key_requests_per_minute,
+        company_features=CompanyFeaturesResponse(
+            vat_registered=bool(company.vat_registered) if can_read_books else False,
+            landbruk=bool(company.landbruk) if can_read_books else False,
+            ki_enabled=bool(company.ki_enabled),
+            custom_ki_backend=has_custom_ki,
+        ),
         expires_at=agent_keys.year_end(key),
     )
 
@@ -343,7 +393,8 @@ async def list_agent_keys(
     theirs; it is also how an owner finds the key a colleague who left forgot
     to stop.
     """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
+    if not has_permission(context.membership.role, Permission.LEDGER_READ):
+        require_permission(context.membership.role, Permission.AGENT_KEY_CREATE)
     everyone = has_permission(context.membership.role, Permission.MEMBER_MANAGE)
     keys = await agent_keys.list_keys(
         db, company_id=context.company.id, user_id=None if everyone else user.id
@@ -415,6 +466,8 @@ async def create_agent_key(
         approval_scopes=agent_keys.parse_approval_scopes(payload.approval_scopes, scopes=scopes),
     )
     if post.configured:
+        from myntos.core.i18n import pick_language
+
         background.add_task(
             _send_quietly,
             post,
@@ -424,6 +477,7 @@ async def create_agent_key(
                 key_name=issued.key.name,
                 company_name=context.company.name,
                 url=_tilgang_url(),
+                language=pick_language(user_language=user.preferred_language),
             ),
         )
     issued.key.user = user

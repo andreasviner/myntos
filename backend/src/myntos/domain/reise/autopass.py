@@ -1,0 +1,345 @@
+"""Deterministic CSV parser for Norwegian AutoPASS, Fremtind, Flyt, and bompenger exports.
+
+Parses toll-road and ferry crossing CSV statements exported from AutoPASS
+operators (Fremtind Service, Flyt, SkyttelPASS, Ferde, Vegfinans, AutoPASS
+ferje, and generic bompenger CSV files) into VAT-free ``utlegg`` items on a
+draft travel claim.
+
+- Supports UTF-8 (with or without BOM), Windows-1252, and Latin-1 encodings.
+- Auto-detects ``;``, ``,``, or tab delimiters and skips leading metadata lines.
+- Parses Norwegian (``45,50``, ``1 234,00``, Unicode minus U+2212) and English
+  decimal formats into exact :class:`~decimal.Decimal`.
+- Parses ISO (``2026-03-14``, ``2026-03-14 08:15:00``) and Norwegian
+  (``14.03.2026``, ``14.03.2026 08:15``) timestamps.
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+import re
+from dataclasses import dataclass
+from datetime import date, datetime
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+
+from myntos.domain.reise.errors import InvalidTravelClaimError
+
+ZERO = Decimal("0.00")
+ORE = Decimal("0.01")
+MAX_AUTOPASS_CSV_BYTES = 5 * 1024 * 1024
+
+_SPACE_CHARS = re.compile(r"[\s\u00a0\u2009\u202f]+")
+_CURRENCY_WRAP = re.compile(r"^(?:NOK|KR\.?)\s*|\s*(?:NOK|KR\.?)$", re.IGNORECASE)
+_ISO_DATE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})(?:[T\s].*)?$")
+_NO_DATE = re.compile(r"^(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})(?:\s+.*)?$")
+
+
+@dataclass(frozen=True)
+class ParsedAutopassRow:
+    """One toll-road or ferry passing parsed from an AutoPASS CSV statement."""
+
+    row_number: int
+    occurred_on: date
+    station: str
+    operator: str | None
+    vehicle_reg: str | None
+    amount: Decimal
+    description: str
+
+
+@dataclass(frozen=True)
+class ParsedAutopassStatement:
+    """Parsed summary of an AutoPASS / Fremtind / Flyt / bompenger CSV file."""
+
+    rows: tuple[ParsedAutopassRow, ...]
+    skipped_count: int
+    warnings: tuple[str, ...]
+
+
+def _normalise_header(name: str) -> str:
+    cleaned = name.strip().lstrip("\ufeff").lower()
+    cleaned = (
+        cleaned.replace("ø", "o")
+        .replace("æ", "ae")
+        .replace("å", "aa")
+        .replace("-", "_")
+        .replace("/", "_")
+        .replace(".", "_")
+        .replace("(", "")
+        .replace(")", "")
+    )
+    cleaned = re.sub(r"\s+", "_", cleaned)
+    cleaned = re.sub(r"_+", "_", cleaned).strip("_")
+    return cleaned
+
+
+_DATE_HEADERS = (
+    "passeringstidspunkt",
+    "passeringsdato",
+    "dato_passering",
+    "tidspunkt",
+    "dato",
+    "date",
+    "passing_date",
+    "passing_time",
+    "timestamp",
+    "transaksjonsdato",
+)
+
+_STATION_HEADERS = (
+    "bomstasjon",
+    "passeringssted",
+    "stasjon",
+    "strekning",
+    "fergestrekning",
+    "ferge",
+    "sted",
+    "toll_station",
+    "station",
+    "beskrivelse",
+    "description",
+    "bompunkt",
+)
+
+_OPERATOR_HEADERS = (
+    "operator",
+    "bompengeselskap",
+    "utsteder",
+    "selskap",
+    "anlegg",
+    "veiprosjekt",
+    "prosjekt",
+    "toll_operator",
+)
+
+_AMOUNT_HEADERS = (
+    "belop_nok",
+    "belop_kr",
+    "belop_inkl_mva",
+    "belop",
+    "belastet",
+    "pris",
+    "netto_belop",
+    "sum",
+    "amount_nok",
+    "amount",
+    "fee",
+    "takst",
+)
+
+_VEHICLE_HEADERS = (
+    "registreringsnummer",
+    "reg_nr",
+    "regnr",
+    "kjoretoy",
+    "bil",
+    "vehicle",
+    "license_plate",
+    "brikkenummer",
+)
+
+
+def _decode(content: bytes) -> str:
+    if not content or not content.strip():
+        raise InvalidTravelClaimError("AutoPASS CSV-filen er tom")
+    if len(content) > MAX_AUTOPASS_CSV_BYTES:
+        raise InvalidTravelClaimError("AutoPASS CSV-filen er for stor (maks 5 MB)")
+    for encoding in ("utf-8-sig", "cp1252", "latin-1"):
+        try:
+            return content.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    raise InvalidTravelClaimError("Kunne ikke lese tegnsettet i AutoPASS-filen")
+
+
+def _detect_delimiter(line: str) -> str:
+    candidates = [";", ",", "\t"]
+    counts = {sep: line.count(sep) for sep in candidates}
+    best = max(candidates, key=lambda sep: counts[sep])
+    return best if counts[best] > 0 else ";"
+
+
+def _looks_like_header(cells: list[str]) -> bool:
+    norm = {_normalise_header(c) for c in cells if c.strip()}
+    return any(h in norm for h in _DATE_HEADERS) and any(h in norm for h in _AMOUNT_HEADERS)
+
+
+def _find_header(text: str) -> tuple[list[str], list[list[str]]]:
+    raw_lines = [ln for ln in text.splitlines() if ln.strip()]
+    if len(raw_lines) < 2:
+        raise InvalidTravelClaimError(
+            "AutoPASS CSV-filen må ha overskriftsrad og minst en passeringslinje"
+        )
+    for idx in range(min(12, len(raw_lines))):
+        sep = _detect_delimiter(raw_lines[idx])
+        rows = list(csv.reader(io.StringIO("\n".join(raw_lines[idx:])), delimiter=sep))
+        if rows and _looks_like_header(rows[0]):
+            return rows[0], rows[1:]
+    raise InvalidTravelClaimError(
+        "Fant ikke gjenkjennbare AutoPASS-/bompengekolonner for dato og beløp i CSV-filen "
+        "(for eksempel Passeringstidspunkt/Dato, Bomstasjon og Beløp)"
+    )
+
+
+def _parse_date(raw: str) -> date | None:
+    text = raw.strip()
+    if not text:
+        return None
+    m_iso = _ISO_DATE.match(text)
+    if m_iso:
+        try:
+            return date(int(m_iso.group(1)), int(m_iso.group(2)), int(m_iso.group(3)))
+        except ValueError:
+            return None
+    m_no = _NO_DATE.match(text)
+    if m_no:
+        day = int(m_no.group(1))
+        month = int(m_no.group(2))
+        year = int(m_no.group(3))
+        if year < 100:
+            year += 2000
+        try:
+            return date(year, month, day)
+        except ValueError:
+            return None
+    for fmt in ("%d %b %Y", "%Y/%m/%d"):
+        try:
+            return datetime.strptime(text, fmt).date()
+        except ValueError:
+            continue
+    return None
+
+
+def _parse_amount(raw: str) -> Decimal | None:
+    text = raw.strip()
+    if not text or text in ("-", "--"):
+        return None
+    text = text.replace("\u2212", "-").replace("\u2013", "-")
+    text = _CURRENCY_WRAP.sub("", text).strip()
+    text = _SPACE_CHARS.sub("", text)
+    if not text:
+        return None
+    if "," in text and "." in text:
+        if text.rfind(",") > text.rfind("."):
+            text = text.replace(".", "").replace(",", ".")
+        else:
+            text = text.replace(",", "")
+    elif "," in text:
+        parts = text.split(",")
+        if len(parts) == 2 and len(parts[1]) in (1, 2):
+            text = f"{parts[0]}.{parts[1]}"
+        else:
+            text = "".join(parts)
+    try:
+        value = Decimal(text)
+    except InvalidOperation:
+        return None
+    if not value.is_finite():
+        return None
+    return value.quantize(ORE, rounding=ROUND_HALF_UP)
+
+
+def _pick_col(header_index: dict[str, int], candidates: tuple[str, ...]) -> int | None:
+    for name in candidates:
+        if name in header_index:
+            return header_index[name]
+    return None
+
+
+def _cell(row: list[str], idx: int | None) -> str:
+    if idx is None or idx >= len(row):
+        return ""
+    return row[idx].strip()
+
+
+def parse_autopass_csv(content: bytes) -> ParsedAutopassStatement:
+    """Parse an AutoPASS / Fremtind / Flyt / bompenger CSV file into toll/ferry outlays."""
+    text = _decode(content)
+    header, raw_rows = _find_header(text)
+    header_index: dict[str, int] = {}
+    for idx, col in enumerate(header):
+        norm = _normalise_header(col)
+        if norm and norm not in header_index:
+            header_index[norm] = idx
+
+    date_idx = _pick_col(header_index, _DATE_HEADERS)
+    station_idx = _pick_col(header_index, _STATION_HEADERS)
+    operator_idx = _pick_col(header_index, _OPERATOR_HEADERS)
+    amount_idx = _pick_col(header_index, _AMOUNT_HEADERS)
+    vehicle_idx = _pick_col(header_index, _VEHICLE_HEADERS)
+
+    if date_idx is None or amount_idx is None:
+        raise InvalidTravelClaimError("AutoPASS CSV-filen mangler kolonner for dato og beløp")
+
+    candidates: list[tuple[int, date, str, str | None, str | None, Decimal]] = []
+    warnings: list[str] = []
+    skipped = 0
+
+    for row_no, row in enumerate(raw_rows, start=2):
+        if not row or not any(c.strip() for c in row):
+            continue
+        raw_date = _cell(row, date_idx)
+        parsed_date = _parse_date(raw_date)
+        if parsed_date is None:
+            skipped += 1
+            warnings.append(f"Linje {row_no}: hoppet over (ugyldig dato «{raw_date[:32]}»)")
+            continue
+        amt = _parse_amount(_cell(row, amount_idx))
+        if amt is None or amt == ZERO:
+            skipped += 1
+            warnings.append(f"Linje {row_no}: hoppet over (beløp er 0,00 eller mangler)")
+            continue
+        station = _cell(row, station_idx)
+        operator = _cell(row, operator_idx) or None
+        vehicle = _cell(row, vehicle_idx) or None
+        if not station:
+            station = operator or "Bompassering"
+        candidates.append((row_no, parsed_date, station, operator, vehicle, amt))
+
+    if not candidates:
+        raise InvalidTravelClaimError(
+            "Fant ingen passeringer med beløp over 0,00 kr i AutoPASS CSV-filen"
+        )
+
+    # Some operators (e.g. bank/AutoPASS export) export every toll charge as negative.
+    # If all parsed amounts are negative, treat their magnitude as toll outlays;
+    # otherwise keep positive toll outlays and skip negative payments/credits with a warning.
+    all_negative = all(amt < ZERO for _, _, _, _, _, amt in candidates)
+
+    parsed_rows: list[ParsedAutopassRow] = []
+    for row_no, parsed_date, station, operator, vehicle, raw_amt in candidates:
+        amt = abs(raw_amt) if all_negative else raw_amt
+        if amt <= ZERO:
+            skipped += 1
+            warnings.append(
+                f"Linje {row_no}: hoppet over (negativ kreditering/innbetaling {raw_amt:.2f} kr)"
+            )
+            continue
+        label_parts = [f"AutoPASS / bompenger: {station}"]
+        if operator and operator.casefold() not in station.casefold():
+            label_parts.append(f"({operator})")
+        if vehicle:
+            label_parts.append(f"[{vehicle}]")
+        description = " ".join(label_parts)[:255]
+        parsed_rows.append(
+            ParsedAutopassRow(
+                row_number=row_no,
+                occurred_on=parsed_date,
+                station=station,
+                operator=operator,
+                vehicle_reg=vehicle,
+                amount=amt.quantize(ORE),
+                description=description,
+            )
+        )
+
+    if not parsed_rows:
+        raise InvalidTravelClaimError(
+            "Fant ingen belastede bom- eller fergepasseringer å importere i AutoPASS-filen"
+        )
+
+    return ParsedAutopassStatement(
+        rows=tuple(parsed_rows),
+        skipped_count=skipped,
+        warnings=tuple(warnings),
+    )

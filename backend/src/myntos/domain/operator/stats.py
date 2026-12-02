@@ -19,7 +19,8 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import Select, exists, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -51,6 +52,7 @@ from myntos.domain.peppol.models import (
 from myntos.skattemelding.models import SkattemeldingFiling, SkattemeldingStatus
 
 _RECENT_DAYS = 30
+_OSLO = ZoneInfo("Europe/Oslo")
 _KI_KINDS = tuple(kind.value for kind in RunKind)
 _KI_STATUSES = (
     RunStatus.DONE.value,
@@ -76,6 +78,17 @@ class CompanyStats:
     with_books: int
     closed: int
     users: int
+
+
+@dataclass(frozen=True)
+class CompanyHistoryPoint:
+    """One calendar day (Europe/Oslo) in the deployment's company growth series."""
+
+    day: date
+    active: int
+    verified: int
+    created: int
+    closed: int
 
 
 @dataclass(frozen=True)
@@ -146,6 +159,7 @@ class KiAnalysisStats:
 class OperatorStats:
     generated_at: datetime
     companies: CompanyStats
+    companies_over_time: tuple[CompanyHistoryPoint, ...]
     tiers: tuple[TierCount, ...]
     invoices: InvoiceStats
     ehf: EhfStats
@@ -155,6 +169,75 @@ class OperatorStats:
 
 async def _count(db: AsyncSession, query: Select[tuple[int]]) -> int:
     return int(await db.scalar(query) or 0)
+
+
+async def _companies_over_time(
+    db: AsyncSession, *, now: datetime
+) -> tuple[CompanyHistoryPoint, ...]:
+    """Daily company counts from the earliest company through ``now`` (Europe/Oslo).
+
+    Every day reports the end-of-day open count (``active``), end-of-day
+    Altinn-confirmed open count (``verified``), and how many companies were
+    created or closed on that calendar day. The final point reconciles with
+    ``companies.active`` and ``companies.verified``.
+    """
+    rows = (
+        await db.execute(select(Company.created_at, Company.verified_at, Company.closed_at))
+    ).all()
+    if not rows:
+        return ()
+
+    today = as_utc(now).astimezone(_OSLO).date()
+    created_on: Counter[date] = Counter()
+    closed_on: Counter[date] = Counter()
+    verified_delta: Counter[date] = Counter()
+    first_day = today
+
+    for created_at, verified_at, closed_at in rows:
+        created_day = as_utc(created_at).astimezone(_OSLO).date()
+        closed_day = as_utc(closed_at).astimezone(_OSLO).date() if closed_at is not None else None
+        if closed_day is not None and closed_day < created_day:
+            created_day = closed_day
+        if created_day > today:
+            created_day = today
+        if closed_day is not None and closed_day > today:
+            closed_day = today
+
+        if created_day < first_day:
+            first_day = created_day
+        created_on[created_day] += 1
+        if closed_day is not None:
+            closed_on[closed_day] += 1
+
+        if verified_at is not None:
+            verified_day = as_utc(verified_at).astimezone(_OSLO).date()
+            verified_day = min(max(verified_day, created_day), today)
+            if closed_day is None:
+                verified_delta[verified_day] += 1
+            elif verified_day < closed_day:
+                verified_delta[verified_day] += 1
+                verified_delta[closed_day] -= 1
+
+    points: list[CompanyHistoryPoint] = []
+    active = 0
+    verified = 0
+    cursor = first_day
+    while cursor <= today:
+        day_created = created_on.get(cursor, 0)
+        day_closed = closed_on.get(cursor, 0)
+        active += day_created - day_closed
+        verified += verified_delta.get(cursor, 0)
+        points.append(
+            CompanyHistoryPoint(
+                day=cursor,
+                active=active,
+                verified=verified,
+                created=day_created,
+                closed=day_closed,
+            )
+        )
+        cursor += timedelta(days=1)
+    return tuple(points)
 
 
 async def _tiers(
@@ -357,6 +440,7 @@ async def collect_stats(db: AsyncSession, *, now: datetime | None = None) -> Ope
     )
 
     tiers = await _tiers(db, active_companies=active_companies, now=moment)
+    companies_over_time = await _companies_over_time(db, now=moment)
 
     # --- Sales documents (invoices and credit notes) ---------------------------
     invoice_rows = (
@@ -462,6 +546,7 @@ async def collect_stats(db: AsyncSession, *, now: datetime | None = None) -> Ope
             closed=closed_companies,
             users=active_users,
         ),
+        companies_over_time=companies_over_time,
         tiers=tiers,
         invoices=InvoiceStats(
             issued=issued,

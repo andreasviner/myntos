@@ -1,18 +1,15 @@
 ---
+import Mascot from '../components/Mascot.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 import { LEVELS } from '../lib/datasharing';
 
 /**
  * Hva hvert nivå av datadeling med Myntos deler, og hva det ikke deler.
  *
- * Siden valget under Innstillinger lenker til. Offentlig, fordi den som skal
- * bestemme om bilagene deles, bør kunne lese hva det betyr uten å være logget
- * inn, og fordi den som får spørsmålet fra en kunde, en revisor eller en
- * ansatt, skal kunne lenke hit.
- *
  * Alt om nivåene kommer fra lib/datasharing.ts, den samme listen som valget
  * tegnes fra, så forklaringen og valget ikke kan si to forskjellige ting.
- * Reglene nederst er løftene i docs/data-sharing.md, sagt til den som velger.
+ * Det øverste nivået («Alt, også bilag») står i rødt som på /organisasjon/
+ * (docs/data-sharing.md).
  */
 
 const previous = (index: number): string | undefined => LEVELS[index - 1]?.label;
@@ -21,116 +18,255 @@ const previous = (index: number): string | undefined => LEVELS[index - 1]?.label
 <BaseLayout
   title="Del data med Myntos: hva hvert nivå deler"
   description="Selskapet velger selv om det vil dele noe med Myntos for å gjøre programmet bedre. Standard er ingenting. Her står nøyaktig hva hvert nivå deler, og hva det ikke deler."
+  width="wide"
 >
-  <p class="pill">Personvern</p>
+  <header class="page-banner intro-banner">
+    <div class="page-banner-copy">
+      <p class="pill">Personvern</p>
+      <h1>Hva deles på hvert nivå?</h1>
+      <p class="lead">
+        Velg om selskapet vil dele anonymiserte eller detaljerte data for å gjøre Myntos bedre.
+        Standard er alltid <strong>ingenting</strong> — og Myntos samler ikke inn noe av dette ennå.
+      </p>
+      <p class="actions">
+        <a class="btn btn-primary" href="/organisasjon/#datadeling">Velg for selskapet ditt</a>
+        <a class="btn btn-ghost" href="/personvern/#datadeling">Personvernerklæring</a>
+      </p>
+    </div>
+    <div class="page-banner-art">
+      <Mascot pose="skjold" width={144} />
+    </div>
+  </header>
 
-  <section class="card">
-    <h1>Hva deles på hvert nivå?</h1>
-    <p class="lead">
-      Under Innstillinger kan selskapet velge å dele data med oss, så vi kan gjøre Myntos bedre.
-      Standard er <strong>ingenting</strong>, og slik er det til en eier eller administrator i
-      selskapet velger noe annet. Hvert nivå deler alt nivået før det deler, og litt til.
-    </p>
-    <p>
-      Myntos samler ikke inn noe av dette ennå. Valget lagres, så det gjelder fra den dagen vi
-      begynner.
-    </p>
-    <p class="actions">
-      <a class="btn btn-primary" href="/organisasjon/#datadeling">Velg for selskapet ditt</a>
-      <a class="btn btn-ghost" href="/personvern/#datadeling">Personvern</a>
-    </p>
-  </section>
+  <div class="levels-stack">
+    {
+      LEVELS.map((level, index) => (
+        <section
+          class:list={['card', 'niva', index === 0 && 'niva-default']}
+          data-fare={level.danger ? 'true' : undefined}
+        >
+          <div class="niva-head">
+            <div>
+              <h2>{level.label}</h2>
+              <p class="niva-summary">{level.summary}</p>
+            </div>
+            <span class="niva-step">
+              {index === 0 ? 'Nivå 0 · Standard' : `Nivå ${index}`}
+            </span>
+          </div>
 
-  {
-    LEVELS.map((level, index) => (
-      <section class="card niva" data-fare={level.danger ? 'true' : undefined}>
-        <h2>{level.label}</h2>
-        <p>{level.summary}</p>
-        {level.shares.length > 0 && (
-          <>
-            <h3>Dette deles</h3>
-            <ul>
-              {index > 1 && <li>Alt fra «{previous(index)}».</li>}
-              {level.shares.map((line) => (
-                <li>{line}</li>
-              ))}
-            </ul>
-          </>
-        )}
-        <h3>{level.danger ? 'Slik behandler vi det' : 'Dette deles ikke'}</h3>
-        <ul>
-          {level.keeps.map((line) => (
-            <li>{line}</li>
-          ))}
-        </ul>
-      </section>
-    ))
-  }
+          <div class:list={['niva-cols', level.shares.length === 0 && 'niva-cols-single']}>
+            {level.shares.length > 0 && (
+              <div class="niva-col">
+                <h3>Dette deles</h3>
+                <ul>
+                  {index > 1 && <li>Alt fra «{previous(index)}».</li>}
+                  {level.shares.map((line) => (
+                    <li>{line}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            <div class="niva-col">
+              <h3>{level.danger ? 'Slik behandler vi det' : 'Dette deles ikke'}</h3>
+              <ul>
+                {level.keeps.map((line) => (
+                  <li>{line}</li>
+                ))}
+              </ul>
+            </div>
+          </div>
+        </section>
+      ))
+    }
+  </div>
 
-  <section class="card">
+  <section class="card shared-rules">
+    <p class="eyebrow">Felles regler</p>
     <h2>Det samme for alle nivåer</h2>
-    <ul>
+    <ul class="rules-grid">
       <li>
-        Valget gjelder bare selskapet det er gjort for. Har du flere selskaper i Myntos, velger du for
-        hvert av dem.
-      </li>
-      <li>Bare eiere og administratorer kan endre det. Alle i selskapet kan se hva som er valgt.</li>
-      <li>
-        Det gjelder fra den dagen det lagres. Det som allerede er ført, deles ikke i ettertid.
+        <strong>Per selskap:</strong> Valget gjelder bare selskapet det er gjort for. Har du flere
+        selskaper, velger du for hvert av dem.
       </li>
       <li>
-        Du kan velge et lavere nivå når som helst, og det gjelder med en gang. Bilag og annet som er
-        delt på nivået «Alt, også bilag», slettes da. Det som er delt anonymt, kan ikke knyttes til
-        selskapet, og blir derfor ikke slettet.
+        <strong>Eier og administrator:</strong> Bare eiere og administratorer kan endre valget. Alle
+        i selskapet kan se hva som er valgt.
       </li>
       <li>
-        Vil vi bruke noe mer enn det som står her, spør vi på nytt. Til dere har svart, gjelder det
-        dere valgte.
+        <strong>Ingen tilbakevirkning:</strong> Gjelder fra dagen det lagres — det som allerede er
+        ført, deles ikke i ettertid.
       </li>
-      <li>Ingenting av det selges, og ingenting deles med andre.</li>
       <li>
-        Feil på serveren lagres uansett hva dere har valgt, også med «Ingenting»: hva i koden som
-        feilet, hvor ofte og når. Ikke hvem det gjaldt, selskapet eller noe fra regnskapet. Det er
-        drift, ikke deling, og står i <a href="/personvern/">personvernerklæringen</a>.
+        <strong>Nedgrader når som helst:</strong> Gjelder med en gang. Bilag delt på «Alt, også
+        bilag» slettes da; anonyme data kan ikke knyttes til selskapet.
       </li>
-      <li>Sletter dere selskapet fra Myntos, går valget tilbake til «Ingenting».</li>
+      <li>
+        <strong>Ingen videresalg:</strong> Ingenting selges og ingenting deles med andre. Utvider vi
+        bruken, spør vi på nytt først.
+      </li>
+      <li>
+        <strong>Tekniske serverfeil:</strong> Lagres for drift uansett valg (hva i koden som feilet,
+        aldri selskap eller regnskapstall — se <a href="/personvern/">personvernerklæringen</a>).
+      </li>
+      <li>
+        <strong>Anonyme KI-spørsmål:</strong> Spørsmål i KI-boksene maskeres automatisk for navn,
+        kontaktopplysninger og beløp, lagres uten kobling til selskap eller bruker for å forbedre
+        tjenesten, og slettes etter 30 dager (se <a href="/personvern/#ki-planer">personvernerklæringen</a>).
+      </li>
     </ul>
   </section>
 </BaseLayout>
 
 <style>
-  .lead {
-    font-size: 1.05rem;
+  .intro-banner {
+    padding: 1.5rem 0 0.5rem;
+    margin-bottom: 1.75rem;
+  }
+
+  .intro-banner h1 {
+    margin-top: 0;
   }
 
   .actions {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.75rem;
-    margin-bottom: 0;
+    gap: 0.65rem;
+    margin: 1.25rem 0 0;
   }
 
-  h3 {
-    margin: 1.1rem 0 0.4rem;
-    font-size: 1rem;
+  .levels-stack {
+    display: grid;
+    gap: 1.1rem;
   }
 
-  ul {
+  .levels-stack > .card {
+    margin-top: 0;
+  }
+
+  .niva-default {
+    border-color: var(--accent-line);
+  }
+
+  .niva-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.75rem 1.5rem;
+    flex-wrap: wrap;
+    margin-bottom: 0.9rem;
+  }
+
+  .niva-head h2 {
     margin: 0;
-    padding-left: 1.2rem;
+    font-size: 1.18rem;
+  }
+
+  .niva-summary {
+    margin: 0.25rem 0 0;
+    color: var(--muted);
+    font-size: 0.94rem;
+    max-width: 62ch;
+  }
+
+  .niva-step {
+    font-size: 0.74rem;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    padding: 0.2rem 0.62rem;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--muted);
+    white-space: nowrap;
+  }
+
+  .niva-default .niva-step {
+    border-color: var(--accent-line);
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+
+  .niva-cols {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1rem 2rem;
+    padding-top: 0.9rem;
+    border-top: 1px solid var(--border);
+  }
+
+  .niva-cols-single {
+    grid-template-columns: 1fr;
+  }
+
+  .niva-col h3 {
+    margin: 0 0 0.45rem;
+    font-size: 0.88rem;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--muted);
+  }
+
+  .niva-col ul {
+    margin: 0;
+    padding-left: 1.15rem;
     display: grid;
     gap: 0.35rem;
+    font-size: 0.92rem;
   }
 
   /* Det øverste nivået er rødt, som på valget under Innstillinger: det er det
-     eneste som ikke er anonymisert. */
+     eneste som ikke er anonymisert (docs/data-sharing.md). */
   .niva[data-fare] {
     border-color: var(--danger-line);
+    border-left: 4px solid var(--danger);
     background: var(--danger-bg);
   }
 
-  .niva[data-fare] h2,
-  .niva[data-fare] > p {
+  .niva[data-fare] .niva-cols {
+    border-top-color: var(--danger-line);
+  }
+
+  .niva[data-fare] .niva-step {
+    border-color: var(--danger-line);
+    background: var(--surface);
     color: var(--danger);
+  }
+
+  .niva[data-fare] h2,
+  .niva[data-fare] .niva-summary,
+  .niva[data-fare] .niva-col h3 {
+    color: var(--danger);
+  }
+
+  .shared-rules {
+    margin-top: 1.75rem;
+  }
+
+  .shared-rules h2 {
+    margin: 0.15rem 0 1rem;
+  }
+
+  .rules-grid {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.85rem 2rem;
+    font-size: 0.92rem;
+    color: var(--muted);
+  }
+
+  .rules-grid strong {
+    color: var(--fg-strong);
+  }
+
+  @media (max-width: 48rem) {
+    .niva-cols,
+    .rules-grid {
+      grid-template-columns: 1fr;
+    }
   }
 </style>

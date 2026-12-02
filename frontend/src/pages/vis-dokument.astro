@@ -1,0 +1,837 @@
+---
+import Loader from '../components/Loader.astro';
+import Mascot from '../components/Mascot.astro';
+import BaseLayout from '../layouts/BaseLayout.astro';
+---
+
+{/* Offentlig kundeside for delte fakturaer og tilbud.
+
+    Tokenet ligger i URL-fragmentet (#token=…) og sendes aldri i spørrestrengen,
+    slik at lenken ikke havner i serverlogger eller Referer-headere. Siden krever
+    ingen innlogging og viser bare opplysninger om dette bestemte dokumentet. */}
+
+<BaseLayout
+  title="Vis dokument | Myntos"
+  description="Se delt faktura eller tilbud, last ned PDF og svar på tilbud direkte i nettleseren."
+  width="wide"
+  chrome="minimal"
+>
+  <div class="loading-box" id="portal-loading">
+    <Loader variant="screen" label="Henter dokumentet …" />
+  </div>
+
+  <div class="card empty-box" id="portal-dead" hidden>
+    <Mascot pose="feil" width={96} />
+    <h1>Dokumentlenken virker ikke</h1>
+    <p id="portal-dead-text">
+      Denne lenken er ugyldig, utløpt eller trukket tilbake av avsender. Ta kontakt med bedriften
+      som sendte dokumentet for å få en ny lenke.
+    </p>
+  </div>
+
+  <div id="portal-view" class="portal-stack" hidden>
+    <header class="card portal-hero">
+      <div class="portal-hero-main">
+        <p class="eyebrow" id="doc-seller-eyebrow"></p>
+        <div class="portal-title-row">
+          <h1 id="doc-heading">Dokument</h1>
+          <span class="portal-badge" id="doc-status-badge"></span>
+        </div>
+        <p class="muted" id="doc-meta-summary"></p>
+      </div>
+      <div class="portal-hero-actions">
+        <button type="button" class="btn btn-primary" id="download-pdf-btn">
+          Last ned PDF
+        </button>
+      </div>
+    </header>
+
+    <p class="status" id="portal-status" hidden></p>
+
+    <section class="card payment-card" id="payment-card" hidden>
+      <h2 class="card-title">Betalingsinformasjon</h2>
+      <div class="payment-grid">
+        <div class="payment-tile">
+          <span class="payment-label" id="payment-amount-label">Å betale</span>
+          <strong class="payment-value mono" id="payment-outstanding">–</strong>
+        </div>
+        <div class="payment-tile">
+          <span class="payment-label">Kontonummer</span>
+          <strong class="payment-value mono" id="payment-account">–</strong>
+        </div>
+        <div class="payment-tile" id="payment-kid-wrap" hidden>
+          <span class="payment-label">KID</span>
+          <strong class="payment-value mono" id="payment-kid">–</strong>
+        </div>
+        <div class="payment-tile">
+          <span class="payment-label">Forfallsdato</span>
+          <strong class="payment-value" id="payment-due">–</strong>
+        </div>
+      </div>
+      <p class="card-hint" id="payment-extra-info" hidden></p>
+    </section>
+
+    <section class="card parties-grid">
+      <div>
+        <h2 class="section-eyebrow">Avsender</h2>
+        <p class="party-name" id="seller-name"></p>
+        <p class="party-lines" id="seller-details"></p>
+      </div>
+      <div>
+        <h2 class="section-eyebrow">Mottaker</h2>
+        <p class="party-name" id="buyer-name"></p>
+        <p class="party-lines" id="buyer-details"></p>
+      </div>
+      <div>
+        <h2 class="section-eyebrow">Detaljer</h2>
+        <dl class="detail-list" id="doc-details-list"></dl>
+      </div>
+    </section>
+
+    <section class="card" id="intro-card" hidden>
+      <h2 class="card-title">Innledning</h2>
+      <p class="prose-block" id="doc-intro-text"></p>
+    </section>
+
+    <section class="card">
+      <h2 class="card-title">Varelinjer</h2>
+      <div class="table-scroll">
+        <table class="data portal-lines-table">
+          <thead>
+            <tr>
+              <th>Beskrivelse</th>
+              <th class="num">Antall</th>
+              <th>Enhet</th>
+              <th class="num">Pris eks. mva</th>
+              <th class="num">Mva</th>
+              <th class="num">Beløp eks. mva</th>
+            </tr>
+          </thead>
+          <tbody id="doc-lines-body"></tbody>
+        </table>
+      </div>
+
+      <div class="totals-box">
+        <div class="totals-row">
+          <span>Sum eks. mva</span>
+          <span class="mono" id="total-net">–</span>
+        </div>
+        <div class="totals-row">
+          <span>Merverdiavgift</span>
+          <span class="mono" id="total-vat">–</span>
+        </div>
+        <div class="totals-row totals-grand">
+          <span id="total-gross-label">Totalt inkl. mva</span>
+          <strong class="mono" id="total-gross">–</strong>
+        </div>
+      </div>
+    </section>
+
+    <section class="card" id="note-card" hidden>
+      <h2 class="card-title" id="note-card-title">Merknad og vilkår</h2>
+      <p class="prose-block" id="doc-note-text"></p>
+    </section>
+
+    <section class="card" id="attachments-card" hidden>
+      <h2 class="card-title">Vedlegg</h2>
+      <p class="card-hint">Tilleggsdokumenter som hører til denne fakturaen.</p>
+      <ul class="attachment-list" id="doc-attachments-list"></ul>
+    </section>
+
+    <section class="card quote-response-card" id="quote-response-card" hidden>
+      <h2 class="card-title">Svar på tilbudet</h2>
+      <p class="status" id="quote-response-status" hidden></p>
+
+      <form id="quote-response-form" novalidate hidden>
+        <p class="card-hint">
+          Bekreft om du vil akseptere eller avslå tilbudet. Svaret registreres direkte hos
+          avsender.
+        </p>
+        <div class="response-fields">
+          <label class="field">
+            <span>Navn på den som svarer</span>
+            <input
+              type="text"
+              name="signer_name"
+              id="signer-name-input"
+              maxlength="160"
+              placeholder="F.eks. Kari Nordmann"
+              required
+            />
+          </label>
+          <label class="field">
+            <span>Kommentar eller begrunnelse <span class="muted">(valgfritt)</span></span>
+            <textarea
+              name="comment"
+              id="signer-comment-input"
+              rows="2"
+              maxlength="500"
+              placeholder="Eventuell melding til avsender"
+            ></textarea>
+          </label>
+        </div>
+        <div class="response-actions">
+          <button type="button" class="btn btn-primary" id="accept-quote-btn">
+            Aksepter tilbud
+          </button>
+          <button type="button" class="btn btn-ghost btn-decline" id="decline-quote-btn">
+            Avslå tilbud
+          </button>
+        </div>
+      </form>
+
+      <div id="quote-decided-box" class="decided-box" hidden>
+        <Mascot pose="levert" width={88} />
+        <div>
+          <p class="decided-title" id="quote-decided-title"></p>
+          <p class="muted" id="quote-decided-meta"></p>
+          <p class="prose-block" id="quote-decided-reason" hidden></p>
+        </div>
+      </div>
+    </section>
+  </div>
+</BaseLayout>
+
+<style>
+  .portal-stack {
+    display: grid;
+    gap: 1.25rem;
+  }
+
+  .portal-hero {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 1rem;
+  }
+
+  .portal-title-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem;
+    margin: 0.2rem 0 0.35rem;
+  }
+
+  .portal-title-row h1 {
+    margin: 0;
+  }
+
+  .portal-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.25rem 0.7rem;
+    border-radius: var(--radius-pill);
+    font-size: 0.85rem;
+    font-weight: 600;
+    background: var(--surface-2);
+    color: var(--fg);
+    border: 1px solid var(--border);
+  }
+
+  .portal-badge[data-tone='ok'] {
+    background: var(--accent-soft);
+    color: var(--accent);
+    border-color: var(--accent-line);
+  }
+
+  .portal-badge[data-tone='warn'] {
+    background: var(--gold-soft);
+    color: var(--gold);
+    border-color: var(--border);
+  }
+
+  .portal-badge[data-tone='danger'] {
+    background: var(--danger-bg);
+    color: var(--danger);
+    border-color: var(--danger-line);
+  }
+
+  .payment-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+    gap: 0.85rem;
+    margin-top: 0.75rem;
+  }
+
+  .payment-tile {
+    padding: 0.85rem 1rem;
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+  }
+
+  .payment-label {
+    font-size: 0.8rem;
+    color: var(--muted);
+  }
+
+  .payment-value {
+    font-size: 1.05rem;
+    color: var(--fg-strong);
+  }
+
+  .parties-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+    gap: 1.25rem;
+  }
+
+  .section-eyebrow {
+    margin: 0 0 0.35rem;
+    font-size: 0.8rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--muted);
+  }
+
+  .party-name {
+    margin: 0 0 0.25rem;
+    font-weight: 600;
+    color: var(--fg-strong);
+  }
+
+  .party-lines {
+    margin: 0;
+    white-space: pre-line;
+    color: var(--muted);
+    font-size: 0.92rem;
+  }
+
+  .detail-list {
+    margin: 0;
+    display: grid;
+    gap: 0.35rem;
+    font-size: 0.92rem;
+  }
+
+  .detail-list :global(div) {
+    display: flex;
+    justify-content: space-between;
+    gap: 0.75rem;
+  }
+
+  .detail-list :global(dt) {
+    color: var(--muted);
+  }
+
+  .detail-list :global(dd) {
+    margin: 0;
+    font-weight: 500;
+    color: var(--fg-strong);
+    text-align: right;
+  }
+
+  .prose-block {
+    margin: 0;
+    white-space: pre-line;
+    color: var(--fg);
+  }
+
+  .table-scroll {
+    overflow-x: auto;
+  }
+
+  .portal-lines-table {
+    width: 100%;
+    border-collapse: collapse;
+  }
+
+  .portal-lines-table :global(th),
+  .portal-lines-table :global(td) {
+    padding: 0.6rem 0.5rem;
+    border-bottom: 1px solid var(--border);
+    text-align: left;
+    vertical-align: top;
+  }
+
+  .portal-lines-table :global(.num) {
+    text-align: right;
+    font-family: var(--font-numeric);
+    white-space: nowrap;
+  }
+
+  .portal-lines-table :global(.line-disc) {
+    display: block;
+    font-size: 0.8rem;
+    color: var(--muted);
+  }
+
+  .totals-box {
+    margin-top: 1rem;
+    margin-left: auto;
+    max-width: 22rem;
+    display: grid;
+    gap: 0.45rem;
+  }
+
+  .totals-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 1rem;
+    font-size: 0.95rem;
+  }
+
+  .totals-grand {
+    padding-top: 0.55rem;
+    border-top: 1px solid var(--border-strong);
+    font-size: 1.08rem;
+    color: var(--fg-strong);
+  }
+
+  .mono {
+    font-family: var(--font-numeric);
+  }
+
+  .attachment-list {
+    list-style: none;
+    margin: 0.75rem 0 0;
+    padding: 0;
+    display: grid;
+    gap: 0.6rem;
+  }
+
+  .attachment-list :global(li) {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.65rem 0.9rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+  }
+
+  .attachment-list :global(.att-meta) {
+    color: var(--muted);
+    font-size: 0.85rem;
+    margin-left: 0.5rem;
+  }
+
+  .response-fields {
+    display: grid;
+    gap: 0.85rem;
+    margin: 0.85rem 0 1rem;
+    max-width: 34rem;
+  }
+
+  .response-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+  }
+
+  .btn-decline {
+    color: var(--danger);
+    border-color: var(--danger-line);
+  }
+
+  .decided-box {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 1rem;
+    padding: 0.85rem 1rem;
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+  }
+
+  .decided-title {
+    margin: 0 0 0.25rem;
+    font-weight: 600;
+    color: var(--fg-strong);
+  }
+</style>
+
+<script>
+  import { ApiError } from '../lib/api';
+  import {
+    fetchPublicDocumentPdf,
+    fetchPublicExtraAttachment,
+    getPublicDocument,
+    respondToPublicQuote,
+    type PublicDocument,
+  } from '../lib/api_portal';
+  import { clearStatus, el, setStatus, show } from '../lib/dom';
+  import { fileSize, isoDate, kontonummer, orgnummer } from '../lib/format';
+  import { tokenFromFragment } from '../lib/links';
+  import {
+    formatCurrencyAmount,
+    formatTimestampNb,
+    paymentStatusMeta,
+    quoteStatusMeta,
+  } from '../lib/portal';
+
+  const loadingBox = el('#portal-loading');
+  const deadBox = el('#portal-dead');
+  const deadText = el('#portal-dead-text');
+  const portalView = el('#portal-view');
+  const portalStatus = el('#portal-status');
+  const downloadPdfBtn = el<HTMLButtonElement>('#download-pdf-btn');
+
+  const responseCard = el('#quote-response-card');
+  const responseStatus = el('#quote-response-status');
+  const responseForm = el<HTMLFormElement>('#quote-response-form');
+  const signerNameInput = el<HTMLInputElement>('#signer-name-input');
+  const signerCommentInput = el<HTMLTextAreaElement>('#signer-comment-input');
+  const acceptBtn = el<HTMLButtonElement>('#accept-quote-btn');
+  const declineBtn = el<HTMLButtonElement>('#decline-quote-btn');
+  const decidedBox = el('#quote-decided-box');
+
+  let activeToken: string | null = null;
+  let currentDoc: PublicDocument | null = null;
+
+  const QUANTITY_FMT = new Intl.NumberFormat('nb-NO', {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 4,
+  });
+
+  const UNIT_LABELS: Record<string, string> = {
+    EA: 'stk',
+    C62: 'stk',
+    H87: 'stk',
+    HUR: 't',
+    DAY: 'dag',
+    MON: 'mnd',
+    KGM: 'kg',
+    MTR: 'm',
+    LTR: 'l',
+    MTK: 'm²',
+    KMT: 'km',
+  };
+
+  function formatQuantity(raw: string): string {
+    const parsed = Number(raw.replace(',', '.'));
+    return Number.isFinite(parsed) ? QUANTITY_FMT.format(parsed) : raw.replace('.', ',');
+  }
+
+  function formatUnitLabel(code: string): string {
+    return UNIT_LABELS[code.trim().toUpperCase()] ?? code;
+  }
+
+  function triggerDownload(blob: Blob, filename: string): void {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function showDead(message?: string): void {
+    show(loadingBox, false);
+    show(portalView, false);
+    if (message) deadText.textContent = message;
+    show(deadBox, true);
+  }
+
+  function appendDetailRow(list: HTMLElement, label: string, value: string): void {
+    const row = document.createElement('div');
+    const dt = document.createElement('dt');
+    dt.textContent = label;
+    const dd = document.createElement('dd');
+    dd.textContent = value;
+    row.append(dt, dd);
+    list.append(row);
+  }
+
+  function renderDocument(doc: PublicDocument): void {
+    currentDoc = doc;
+    document.title = `${doc.document_subtitle} ${doc.document_number} | Myntos`;
+
+    el('#doc-seller-eyebrow').textContent = doc.seller.name;
+    el('#doc-heading').textContent = `${doc.document_subtitle} ${doc.document_number}`;
+
+    const badge = el('#doc-status-badge');
+    const meta =
+      doc.document_kind === 'faktura'
+        ? paymentStatusMeta(doc.payment_status)
+        : quoteStatusMeta(doc.status, doc.is_expired);
+    badge.textContent = meta.label;
+    badge.dataset.tone = meta.tone;
+
+    const summaryParts: string[] = [];
+    if (doc.issue_date) summaryParts.push(`Dato ${isoDate(doc.issue_date)}`);
+    if (doc.due_date) summaryParts.push(`Forfall ${isoDate(doc.due_date)}`);
+    if (doc.valid_until) summaryParts.push(`Svarfrist ${isoDate(doc.valid_until)}`);
+    el('#doc-meta-summary').textContent = summaryParts.join(' · ');
+
+    // Avsender og mottaker
+    el('#seller-name').textContent = doc.seller.name;
+    const sellerLines = [
+      doc.seller.address_line,
+      [doc.seller.postal_code, doc.seller.city].filter(Boolean).join(' '),
+      `Org.nr. ${orgnummer(doc.seller.orgnr)}${doc.seller.vat_registered ? ' MVA' : ''}`,
+      doc.seller.in_foretaksregisteret ? 'Foretaksregisteret' : null,
+      [doc.seller.email, doc.seller.phone].filter(Boolean).join(' · '),
+    ].filter((line): line is string => Boolean(line));
+    el('#seller-details').textContent = sellerLines.join('\n');
+
+    el('#buyer-name').textContent = doc.buyer.name;
+    const buyerLines = [
+      doc.buyer.address_line,
+      [doc.buyer.postal_code, doc.buyer.city].filter(Boolean).join(' '),
+      doc.buyer.orgnr ? `Org.nr. ${orgnummer(doc.buyer.orgnr)}` : null,
+      doc.buyer.buyer_reference ? `Referanse: ${doc.buyer.buyer_reference}` : null,
+    ].filter((line): line is string => Boolean(line));
+    el('#buyer-details').textContent = buyerLines.join('\n');
+
+    // Detaljliste
+    const detailsList = el('#doc-details-list');
+    detailsList.replaceChildren();
+    appendDetailRow(detailsList, 'Dokumentnr.', doc.document_number);
+    if (doc.issue_date) appendDetailRow(detailsList, 'Dato', isoDate(doc.issue_date));
+    if (doc.delivery_date) {
+      appendDetailRow(detailsList, 'Leveringsdato', isoDate(doc.delivery_date));
+    }
+    if (doc.due_date) appendDetailRow(detailsList, 'Forfallsdato', isoDate(doc.due_date));
+    if (doc.valid_until) appendDetailRow(detailsList, 'Gyldig til', isoDate(doc.valid_until));
+    if (doc.order_reference) appendDetailRow(detailsList, 'Ordrenummer', doc.order_reference);
+
+    // Betalingsinformasjon (bare for faktura)
+    const showPayment = doc.document_kind === 'faktura' && doc.document_subtitle !== 'Kreditnota';
+    show(el('#payment-card'), showPayment);
+    if (showPayment) {
+      const outstanding = doc.outstanding_amount ?? doc.gross_total;
+      el('#payment-amount-label').textContent =
+        doc.payment_status === 'betalt' ? 'Status' : 'Gjenstående å betale';
+      el('#payment-outstanding').textContent =
+        doc.payment_status === 'betalt'
+          ? 'Betalt i sin helhet'
+          : formatCurrencyAmount(outstanding, doc.currency_code);
+      el('#payment-account').textContent = doc.seller_bank_account
+        ? kontonummer(doc.seller_bank_account)
+        : 'Ikke oppgitt';
+      show(el('#payment-kid-wrap'), Boolean(doc.payment_reference));
+      if (doc.payment_reference) el('#payment-kid').textContent = doc.payment_reference;
+      el('#payment-due').textContent = doc.due_date ? isoDate(doc.due_date) : '–';
+
+      const extraParts: string[] = [];
+      if (doc.paid_amount && Number(doc.paid_amount) > 0) {
+        extraParts.push(
+          `Allerede registrert innbetalt: ${formatCurrencyAmount(doc.paid_amount, doc.currency_code)}`,
+        );
+      }
+      if (doc.seller_iban) extraParts.push(`IBAN: ${doc.seller_iban}`);
+      if (doc.seller_bic) extraParts.push(`BIC/SWIFT: ${doc.seller_bic}`);
+      const extraInfo = el('#payment-extra-info');
+      extraInfo.textContent = extraParts.join(' · ');
+      show(extraInfo, extraParts.length > 0);
+    }
+
+    // Innledningstekst for tilbud
+    const introCard = el('#intro-card');
+    show(introCard, Boolean(doc.intro_text));
+    if (doc.intro_text) el('#doc-intro-text').textContent = doc.intro_text;
+
+    // Varelinjer
+    const tbody = el('#doc-lines-body');
+    tbody.replaceChildren();
+    for (const line of doc.lines) {
+      const tr = document.createElement('tr');
+      const tdDesc = document.createElement('td');
+      tdDesc.textContent = line.description;
+      if (Number(line.discount_percent) > 0) {
+        const disc = document.createElement('span');
+        disc.className = 'line-disc';
+        disc.textContent = `Rabatt ${line.discount_percent} %`;
+        tdDesc.append(disc);
+      }
+      const tdQty = document.createElement('td');
+      tdQty.className = 'num';
+      tdQty.textContent = formatQuantity(line.quantity);
+      const tdUnit = document.createElement('td');
+      tdUnit.textContent = formatUnitLabel(line.unit);
+      const tdPrice = document.createElement('td');
+      tdPrice.className = 'num';
+      tdPrice.textContent = formatCurrencyAmount(line.unit_price, doc.currency_code);
+      const tdVat = document.createElement('td');
+      tdVat.className = 'num';
+      tdVat.textContent = `${line.tax_rate_percent} %`;
+      const tdNet = document.createElement('td');
+      tdNet.className = 'num';
+      tdNet.textContent = formatCurrencyAmount(line.net_amount, doc.currency_code);
+      tr.append(tdDesc, tdQty, tdUnit, tdPrice, tdVat, tdNet);
+      tbody.append(tr);
+    }
+
+    el('#total-net').textContent = formatCurrencyAmount(doc.net_total, doc.currency_code);
+    el('#total-vat').textContent = formatCurrencyAmount(doc.vat_total, doc.currency_code);
+    el('#total-gross-label').textContent =
+      doc.document_kind === 'faktura' ? 'Å betale inkl. mva' : 'Totalt inkl. mva';
+    el('#total-gross').textContent = formatCurrencyAmount(doc.gross_total, doc.currency_code);
+
+    // Merknad / vilkår
+    const noteText = doc.terms_text || doc.note;
+    show(el('#note-card'), Boolean(noteText));
+    if (noteText) {
+      el('#note-card-title').textContent = doc.terms_text ? 'Vilkår' : 'Merknad';
+      el('#doc-note-text').textContent = noteText;
+    }
+
+    // Ekstra fakturavedlegg
+    const attCard = el('#attachments-card');
+    const attList = el('#doc-attachments-list');
+    attList.replaceChildren();
+    show(attCard, doc.extra_attachments.length > 0);
+    for (const att of doc.extra_attachments) {
+      const li = document.createElement('li');
+      const info = document.createElement('span');
+      const strong = document.createElement('strong');
+      strong.textContent = att.filename;
+      const metaSpan = document.createElement('span');
+      metaSpan.className = 'att-meta';
+      metaSpan.textContent = fileSize(att.size_bytes);
+      info.append(strong, metaSpan);
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn btn-ghost btn-small';
+      btn.textContent = 'Last ned';
+      btn.addEventListener('click', () => {
+        if (!activeToken) return;
+        btn.disabled = true;
+        void fetchPublicExtraAttachment(activeToken, att.id)
+          .then((blob) => triggerDownload(blob, att.filename))
+          .catch((error: unknown) => {
+            setStatus(
+              portalStatus,
+              error instanceof ApiError ? error.message : 'Kunne ikke laste ned vedlegget.',
+            );
+          })
+          .finally(() => {
+            btn.disabled = false;
+          });
+      });
+
+      li.append(info, btn);
+      attList.append(li);
+    }
+
+    // Svar på tilbud
+    const isQuote = doc.document_kind === 'tilbud';
+    show(responseCard, isQuote);
+    if (isQuote) {
+      show(responseForm, doc.can_respond);
+      const decided = doc.status === 'akseptert' || doc.status === 'avslatt' || doc.status === 'fakturert';
+      show(decidedBox, !doc.can_respond && (decided || doc.is_expired));
+      if (!doc.can_respond) {
+        if (doc.status === 'akseptert' || doc.status === 'fakturert') {
+          el('#quote-decided-title').textContent = 'Tilbudet er akseptert';
+          const who = doc.accepted_by_name ? `Bekreftet av ${doc.accepted_by_name}` : 'Bekreftet';
+          const when = doc.accepted_at ? ` · ${formatTimestampNb(doc.accepted_at)}` : '';
+          el('#quote-decided-meta').textContent = `${who}${when}`;
+          show(el('#quote-decided-reason'), false);
+        } else if (doc.status === 'avslatt') {
+          el('#quote-decided-title').textContent = 'Tilbudet er avslått';
+          const who = doc.accepted_by_name ? `Registrert av ${doc.accepted_by_name}` : 'Avslått';
+          el('#quote-decided-meta').textContent = who;
+          const reasonEl = el('#quote-decided-reason');
+          reasonEl.textContent = doc.declined_reason ? `Begrunnelse: ${doc.declined_reason}` : '';
+          show(reasonEl, Boolean(doc.declined_reason));
+        } else if (doc.is_expired) {
+          el('#quote-decided-title').textContent = 'Svarfristen har utløpt';
+          el('#quote-decided-meta').textContent =
+            'Ta kontakt med avsender dersom du ønsker et oppdatert tilbud.';
+          show(el('#quote-decided-reason'), false);
+        }
+      }
+    }
+
+    show(loadingBox, false);
+    show(deadBox, false);
+    show(portalView, true);
+  }
+
+  async function submitQuoteDecision(action: 'aksepter' | 'avsla'): Promise<void> {
+    if (!activeToken) return;
+    clearStatus(responseStatus);
+    const signer = signerNameInput.value.trim();
+    if (!signer) {
+      setStatus(responseStatus, 'Oppgi navnet ditt før du sender svaret.');
+      signerNameInput.focus();
+      return;
+    }
+    acceptBtn.disabled = true;
+    declineBtn.disabled = true;
+    try {
+      const updated = await respondToPublicQuote(activeToken, {
+        action,
+        signer_name: signer,
+        comment: signerCommentInput.value.trim() || null,
+      });
+      renderDocument(updated);
+      setStatus(
+        responseStatus,
+        action === 'aksepter'
+          ? 'Takk! Aksepten er registrert hos avsender.'
+          : 'Svaret ditt om avslag er registrert hos avsender.',
+        'ok',
+      );
+    } catch (error: unknown) {
+      setStatus(
+        responseStatus,
+        error instanceof ApiError
+          ? error.message
+          : 'Vi fikk ikke registrert svaret ditt. Prøv igjen.',
+      );
+      acceptBtn.disabled = false;
+      declineBtn.disabled = false;
+    }
+  }
+
+  acceptBtn.addEventListener('click', () => {
+    void submitQuoteDecision('aksepter');
+  });
+
+  declineBtn.addEventListener('click', () => {
+    void submitQuoteDecision('avsla');
+  });
+
+  downloadPdfBtn.addEventListener('click', () => {
+    if (!activeToken || !currentDoc) return;
+    clearStatus(portalStatus);
+    downloadPdfBtn.disabled = true;
+    const prefix = currentDoc.document_kind === 'faktura' ? 'faktura' : 'tilbud';
+    const filename = `${prefix}-${currentDoc.document_number}.pdf`;
+    void fetchPublicDocumentPdf(activeToken)
+      .then((blob) => triggerDownload(blob, filename))
+      .catch((error: unknown) => {
+        setStatus(
+          portalStatus,
+          error instanceof ApiError ? error.message : 'Kunne ikke laste ned PDF-dokumentet.',
+        );
+      })
+      .finally(() => {
+        downloadPdfBtn.disabled = false;
+      });
+  });
+
+  async function init(): Promise<void> {
+    activeToken = tokenFromFragment(window.location.hash);
+    if (!activeToken) {
+      showDead('Lenken mangler dokumentkode. Sjekk at du åpnet hele lenken fra avsender.');
+      return;
+    }
+    try {
+      const doc = await getPublicDocument(activeToken);
+      renderDocument(doc);
+    } catch (error: unknown) {
+      const msg =
+        error instanceof ApiError
+          ? error.message
+          : 'Dokumentlenken er ugyldig, utløpt eller trukket tilbake.';
+      showDead(msg);
+    }
+  }
+
+  void init();
+</script>

@@ -286,6 +286,7 @@ async def keep(
         to_keep = [entry for entry in found if entry.skip is None]
         broken: list[Entry] = []
         kept = already = 0
+        kept_bytes = 0
         async with sessions() as db:
             there = {
                 (path, digest)
@@ -306,6 +307,13 @@ async def keep(
                 except _BrokenMemberError:
                     broken.append(Entry(info=entry.info, path=entry.path, skip=Skip.BROKEN))
                     continue
+                kept_bytes += len(content)
+                if kept_bytes > MAX_EXPORT_BYTES:
+                    await db.commit()
+                    raise InvalidSaftFileError(
+                        "eksportfilen pakker ut mer enn 8 GB dokumenter og ble stoppet av "
+                        "sikkerhetshensyn"
+                    )
                 digest = hashlib.sha256(content).hexdigest()
                 if (entry.path, digest) in there:
                     already += 1

@@ -27,6 +27,7 @@ lived enough that caching it forever is not on the table.
 from __future__ import annotations
 
 import asyncio
+import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Literal
@@ -37,6 +38,8 @@ import jwt
 from myntos.auth.maskinporten import TokenProvider, get_token_provider
 from myntos.core.clock import utc_now
 from myntos.core.config import get_settings
+
+logger = logging.getLogger(__name__)
 
 # The scopes an end-user system needs to work with instances. The
 # ``altinn:serviceowner/*`` family is for service owners and fails delegation
@@ -104,9 +107,13 @@ async def exchange_token(token: str, *, plane: _Plane) -> AltinnToken:
                 headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
             )
         except httpx.HTTPError as error:
+            logger.error(
+                "Altinn %s token exchange failed: %s", plane, type(error).__name__, exc_info=error
+            )
             raise AltinnError(f"could not reach Altinn at {base}") from error
 
     if response.status_code != httpx.codes.OK:
+        logger.error("Altinn %s token exchange answered HTTP %d", plane, response.status_code)
         detail = ""
         if (
             not production
@@ -166,6 +173,7 @@ def _token_from(response: httpx.Response) -> str:
     if body.startswith('"') and body.endswith('"') and len(body) > 1:
         body = body[1:-1]
     if not body or body.count(".") != 2:
+        logger.error("Altinn token exchange did not return a JWT")
         raise AltinnAuthError("Altinn's exchange did not return a JWT")
     return body
 
@@ -182,6 +190,7 @@ def _expiry_of(token: str) -> datetime:
         claims: dict[str, Any] = jwt.decode(token, options={"verify_signature": False})
         expires_at = datetime.fromtimestamp(int(claims["exp"]), tz=utc_now().tzinfo)
     except (jwt.PyJWTError, KeyError, TypeError, ValueError, OSError):
+        logger.exception("Altinn token JWT exp claim was unreadable")
         return utc_now()
     return expires_at - _EXPIRY_MARGIN
 
@@ -227,6 +236,14 @@ class MachineTokenSource:
                 external_ref=external_ref,
             )
             token = await exchange_token(machine_token, plane="maskinporten")
+            # Prune expired entries and cap cache size so per-company systemuser
+            # tokens cannot grow unboundedly in long-lived processes.
+            now = utc_now()
+            expired = [k for k, v in self._cached.items() if not v.is_usable(at=now)]
+            for k in expired:
+                self._cached.pop(k, None)
+            if len(self._cached) >= 128 and key not in self._cached:
+                self._cached.pop(next(iter(self._cached)))
             self._cached[key] = token
             return token.value
 

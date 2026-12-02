@@ -126,6 +126,8 @@ async def named_by(
             return_exceptions=True,
         )
         for reply in replies:
+            if isinstance(reply, asyncio.CancelledError):
+                raise reply
             if isinstance(reply, BaseException):
                 if not getattr(reply, "logged", False):
                     logger.error(

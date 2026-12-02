@@ -11,7 +11,7 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Final, Literal, cast
 
@@ -19,7 +19,7 @@ from sqlalchemy import CursorResult, Select, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from myntos.core.clock import utc_now
+from myntos.core.clock import as_utc, utc_now
 from myntos.domain.faktura import service as faktura_service
 from myntos.domain.faktura import totals as faktura_totals
 from myntos.domain.faktura.catalogue import SALES_TAX_OPTIONS_BY_CODE
@@ -28,6 +28,7 @@ from myntos.domain.ledger import dimensions as dimension_service
 from myntos.domain.ledger import parties as party_service
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.models import Company, DimensionValue, Party, PartyType
+from myntos.domain.lonn import service as lonn_service
 from myntos.domain.timer.errors import (
     DuplicateProjectCodeError,
     EntryAlreadyInvoicedError,
@@ -40,8 +41,21 @@ from myntos.domain.timer.errors import (
     ProjectNotFoundError,
     RebillExpenseNotFoundError,
     TimeEntryNotFoundError,
+    TimesheetPeriodLockedError,
 )
-from myntos.domain.timer.models import Project, ProjectRebillExpense, TimeEntry
+from myntos.domain.timer.models import (
+    LOCKED_TIMESHEET_STATUSES,
+    VALID_BILLING_TYPES,
+    VALID_ENTRY_KINDS,
+    ActiveClockIn,
+    Project,
+    ProjectBillingType,
+    ProjectMilestoneInvoice,
+    ProjectRebillExpense,
+    TimeEntry,
+    TimeEntryKind,
+    TimesheetPeriod,
+)
 
 ZERO = Decimal("0.00")
 _TWO_DECIMALS = Decimal("0.01")
@@ -180,6 +194,133 @@ def _project_query() -> Select[tuple[Project]]:
     return select(Project).options(
         selectinload(Project.party),
         selectinload(Project.dimension_value).selectinload(DimensionValue.dimension_type),
+        selectinload(Project.parent_project),
+    )
+
+
+def _validate_billing_type(billing_type: str) -> str:
+    cleaned = billing_type.strip().lower()
+    if cleaned not in VALID_BILLING_TYPES:
+        raise InvalidTimerDataError("ugyldig faktureringstype. Velg «timepris» eller «fastpris»")
+    return cleaned
+
+
+def _validate_entry_kind(entry_kind: str) -> str:
+    cleaned = entry_kind.strip().lower()
+    if cleaned not in VALID_ENTRY_KINDS:
+        raise InvalidTimerDataError(
+            "ugyldig timetype. Velg normal, overtid_50, overtid_100, kveld_helg eller avspasering"
+        )
+    return cleaned
+
+
+def _validate_break_minutes(break_minutes: int) -> int:
+    if break_minutes < 0 or break_minutes > 1440:
+        raise InvalidTimerDataError("pause i minutter må være mellom 0 og 1440")
+    return break_minutes
+
+
+def _validate_progress_percent(value: Decimal) -> Decimal:
+    checked = _quantize_2(value, field="fremdrift (%)")
+    if checked < ZERO or checked > _HUNDRED:
+        raise InvalidTimerDataError("fremdrift i prosent må være mellom 0 og 100")
+    return checked
+
+
+async def _validate_parent_project(
+    db: AsyncSession,
+    *,
+    company: Company,
+    parent_project_id: int,
+    self_project_id: int | None = None,
+) -> Project:
+    if self_project_id is not None and parent_project_id == self_project_id:
+        raise InvalidTimerDataError("et prosjekt kan ikke være sitt eget overordnede prosjekt")
+    parent = await get_project(db, company=company, project_id=parent_project_id)
+    if self_project_id is not None:
+        # Walk up the ancestor chain within this company to guarantee an acyclic tree.
+        seen: set[int] = {self_project_id}
+        cursor: int | None = parent.id
+        while cursor is not None:
+            if cursor in seen:
+                raise InvalidTimerDataError(
+                    "valgt overordnet prosjekt ville skapt en sirkulær prosjektstruktur"
+                )
+            seen.add(cursor)
+            cursor = await db.scalar(
+                select(Project.parent_project_id).where(
+                    Project.id == cursor,
+                    Project.company_id == company.id,
+                )
+            )
+    return parent
+
+
+async def assert_date_not_in_locked_period(
+    db: AsyncSession,
+    *,
+    company: Company,
+    employee_id: int | None,
+    worked_on: date,
+    user_id: int | None = None,
+) -> None:
+    """Refuse edits/inserts/deletes when a date falls in a locked timesheet period."""
+    if employee_id is not None:
+        locked = await db.scalar(
+            select(TimesheetPeriod.id).where(
+                TimesheetPeriod.company_id == company.id,
+                TimesheetPeriod.employee_id == employee_id,
+                TimesheetPeriod.period_start <= worked_on,
+                TimesheetPeriod.period_end >= worked_on,
+                TimesheetPeriod.status.in_(LOCKED_TIMESHEET_STATUSES),
+            )
+        )
+        if locked is not None:
+            raise TimesheetPeriodLockedError(
+                "timelisten for denne perioden er godkjent eller overført til lønn og er låst"
+            )
+    if user_id is not None:
+        locked_user = await db.scalar(
+            select(TimesheetPeriod.id).where(
+                TimesheetPeriod.company_id == company.id,
+                TimesheetPeriod.employee_id.is_(None),
+                TimesheetPeriod.user_id == user_id,
+                TimesheetPeriod.period_start <= worked_on,
+                TimesheetPeriod.period_end >= worked_on,
+                TimesheetPeriod.status.in_(LOCKED_TIMESHEET_STATUSES),
+            )
+        )
+        if locked_user is not None:
+            raise TimesheetPeriodLockedError("timelisten for denne perioden er godkjent og er låst")
+
+
+async def _assert_entry_mutable(db: AsyncSession, *, company: Company, entry: TimeEntry) -> None:
+    """Check invoice lock, payroll transfer lock, and approved timesheet period lock."""
+    if entry.invoiced_document_id is not None:
+        raise EntryAlreadyInvoicedError(
+            "timeregistreringen er allerede fakturert og kan ikke endres eller slettes"
+        )
+    if entry.payroll_run_id is not None:
+        raise TimesheetPeriodLockedError(
+            "timeregistreringen er allerede overført til lønn og kan ikke endres eller slettes"
+        )
+    if entry.timesheet_period_id is not None:
+        period_status = await db.scalar(
+            select(TimesheetPeriod.status).where(
+                TimesheetPeriod.id == entry.timesheet_period_id,
+                TimesheetPeriod.company_id == company.id,
+            )
+        )
+        if period_status in LOCKED_TIMESHEET_STATUSES:
+            raise TimesheetPeriodLockedError(
+                "timeregistreringen tilhører en godkjent eller lønnsoverført timeliste og er låst"
+            )
+    await assert_date_not_in_locked_period(
+        db,
+        company=company,
+        employee_id=entry.employee_id,
+        user_id=entry.user_id,
+        worked_on=entry.worked_on,
     )
 
 
@@ -197,7 +338,7 @@ async def get_time_entry(db: AsyncSession, *, company: Company, entry_id: int) -
     """One time entry belonging to ``company``; another company's is 404."""
     entry = await db.scalar(
         select(TimeEntry)
-        .options(selectinload(TimeEntry.project))
+        .options(selectinload(TimeEntry.project), selectinload(TimeEntry.employee))
         .where(TimeEntry.id == entry_id, TimeEntry.company_id == company.id)
     )
     if entry is None:
@@ -356,9 +497,14 @@ async def create_project(
     default_hourly_rate: Decimal = ZERO,
     default_tax_code: str | None = None,
     budget_hours: Decimal | None = None,
+    billing_type: str = ProjectBillingType.TIMEPRIS.value,
+    fixed_price_amount: Decimal | None = None,
+    budget_amount_nok: Decimal | None = None,
+    parent_project_id: int | None = None,
+    progress_percent: Decimal = ZERO,
     active: bool = True,
 ) -> ProjectOverview:
-    """Create a project for tracking hours and customer re-invoicing."""
+    """Create a project for tracking hours, profitability, and customer billing."""
     cleaned_name = name.strip()
     if not cleaned_name:
         raise InvalidTimerDataError("prosjektet må ha et navn")
@@ -383,12 +529,29 @@ async def create_project(
         if checked_budget <= ZERO:
             raise InvalidTimerDataError("timebudsjettet må være større enn null")
 
+    checked_billing_type = _validate_billing_type(billing_type)
+
+    checked_fixed_price: Decimal | None = None
+    if fixed_price_amount is not None:
+        checked_fixed_price = _quantize_2(fixed_price_amount, field="fastpris")
+        if checked_fixed_price < ZERO:
+            raise InvalidTimerDataError("fastpris kan ikke være negativ")
+
+    checked_budget_nok: Decimal | None = None
+    if budget_amount_nok is not None:
+        checked_budget_nok = _quantize_2(budget_amount_nok, field="kostnadsbudsjett (NOK)")
+        if checked_budget_nok <= ZERO:
+            raise InvalidTimerDataError("kostnadsbudsjettet må være større enn null")
+
+    checked_progress = _validate_progress_percent(progress_percent)
     checked_tax_code = _validate_tax_code(company, default_tax_code)
 
     if party_id is not None:
         await _resolve_customer(db, company, party_id)
     if dimension_value_id is not None:
         await _resolve_dimension_value(db, company, dimension_value_id)
+    if parent_project_id is not None:
+        await _validate_parent_project(db, company=company, parent_project_id=parent_project_id)
 
     project = Project(
         company_id=company.id,
@@ -399,6 +562,11 @@ async def create_project(
         default_hourly_rate=rate,
         default_tax_code=checked_tax_code,
         budget_hours=checked_budget,
+        billing_type=checked_billing_type,
+        fixed_price_amount=checked_fixed_price,
+        budget_amount_nok=checked_budget_nok,
+        parent_project_id=parent_project_id,
+        progress_percent=checked_progress,
         active=active,
         created_by_user_id=user.id,
     )
@@ -421,9 +589,14 @@ async def update_project(
     default_hourly_rate: Decimal | _Unset = UNSET,
     default_tax_code: str | _Unset = UNSET,
     budget_hours: Decimal | None | _Unset = UNSET,
+    billing_type: str | _Unset = UNSET,
+    fixed_price_amount: Decimal | None | _Unset = UNSET,
+    budget_amount_nok: Decimal | None | _Unset = UNSET,
+    parent_project_id: int | None | _Unset = UNSET,
+    progress_percent: Decimal | _Unset = UNSET,
     active: bool | _Unset = UNSET,
 ) -> ProjectOverview:
-    """Update a project's metadata, default rate, budget, or active flag."""
+    """Update a project's metadata, billing type, rate, budgets, progress, or active flag."""
     project = await get_project(db, company=company, project_id=project_id)
 
     if not isinstance(code, _Unset):
@@ -471,6 +644,42 @@ async def update_project(
                 raise InvalidTimerDataError("timebudsjettet må være større enn null")
             project.budget_hours = checked_budget
 
+    if not isinstance(billing_type, _Unset):
+        project.billing_type = _validate_billing_type(billing_type)
+
+    if not isinstance(fixed_price_amount, _Unset):
+        if fixed_price_amount is None:
+            project.fixed_price_amount = None
+        else:
+            checked_fp = _quantize_2(fixed_price_amount, field="fastpris")
+            if checked_fp < ZERO:
+                raise InvalidTimerDataError("fastpris kan ikke være negativ")
+            project.fixed_price_amount = checked_fp
+
+    if not isinstance(budget_amount_nok, _Unset):
+        if budget_amount_nok is None:
+            project.budget_amount_nok = None
+        else:
+            checked_bnok = _quantize_2(budget_amount_nok, field="kostnadsbudsjett (NOK)")
+            if checked_bnok <= ZERO:
+                raise InvalidTimerDataError("kostnadsbudsjettet må være større enn null")
+            project.budget_amount_nok = checked_bnok
+
+    if not isinstance(parent_project_id, _Unset):
+        if parent_project_id is None:
+            project.parent_project_id = None
+        else:
+            await _validate_parent_project(
+                db,
+                company=company,
+                parent_project_id=parent_project_id,
+                self_project_id=project.id,
+            )
+            project.parent_project_id = parent_project_id
+
+    if not isinstance(progress_percent, _Unset):
+        project.progress_percent = _validate_progress_percent(progress_percent)
+
     if not isinstance(active, _Unset):
         project.active = active
 
@@ -482,7 +691,7 @@ async def update_project(
 
 
 async def delete_project(db: AsyncSession, *, company: Company, project_id: int) -> None:
-    """Delete a project that has no time entries or rebill expenses yet."""
+    """Delete a project that has no time entries, outlays, sub-projects, clocks, or milestones."""
     project = await get_project(db, company=company, project_id=project_id)
     entry_count = await db.scalar(
         select(func.count())
@@ -497,10 +706,34 @@ async def delete_project(db: AsyncSession, *, company: Company, project_id: int)
             ProjectRebillExpense.project_id == project.id,
         )
     )
-    if (entry_count or 0) > 0 or (expense_count or 0) > 0:
+    child_count = await db.scalar(
+        select(func.count())
+        .select_from(Project)
+        .where(Project.company_id == company.id, Project.parent_project_id == project.id)
+    )
+    clock_count = await db.scalar(
+        select(func.count())
+        .select_from(ActiveClockIn)
+        .where(ActiveClockIn.company_id == company.id, ActiveClockIn.project_id == project.id)
+    )
+    milestone_count = await db.scalar(
+        select(func.count())
+        .select_from(ProjectMilestoneInvoice)
+        .where(
+            ProjectMilestoneInvoice.company_id == company.id,
+            ProjectMilestoneInvoice.project_id == project.id,
+        )
+    )
+    if (
+        (entry_count or 0) > 0
+        or (expense_count or 0) > 0
+        or (child_count or 0) > 0
+        or (clock_count or 0) > 0
+        or (milestone_count or 0) > 0
+    ):
         raise ProjectInUseError(
-            "prosjektet har registrerte timer eller utlegg og kan ikke slettes. Deaktiver "
-            "prosjektet i stedet"
+            "prosjektet har registrerte timer, utlegg, a-konto fakturaer eller underprosjekter "
+            "og kan ikke slettes. Deaktiver prosjektet i stedet"
         )
     await db.delete(project)
     await db.flush()
@@ -514,6 +747,8 @@ async def list_time_entries(
     *,
     company: Company,
     project_id: int | None = None,
+    employee_id: int | None = None,
+    entry_kind: str | None = None,
     date_from: date | None = None,
     date_to: date | None = None,
     unbilled_only: bool = False,
@@ -522,13 +757,18 @@ async def list_time_entries(
     """List time entries for ``company``, newest date first."""
     query = (
         select(TimeEntry)
-        .options(selectinload(TimeEntry.project))
+        .options(selectinload(TimeEntry.project), selectinload(TimeEntry.employee))
         .where(TimeEntry.company_id == company.id)
     )
     if project_id is not None:
         # Verify the project belongs to this company so a sibling id is never silently empty.
         await get_project(db, company=company, project_id=project_id)
         query = query.where(TimeEntry.project_id == project_id)
+    if employee_id is not None:
+        await lonn_service.get_employee(db, company, employee_id)
+        query = query.where(TimeEntry.employee_id == employee_id)
+    if entry_kind is not None:
+        query = query.where(TimeEntry.entry_kind == _validate_entry_kind(entry_kind))
     if date_from is not None:
         query = query.where(TimeEntry.worked_on >= date_from)
     if date_to is not None:
@@ -552,6 +792,11 @@ async def create_time_entry(
     description: str = "",
     hourly_rate: Decimal | None = None,
     billable: bool = True,
+    employee_id: int | None = None,
+    started_at: datetime | None = None,
+    ended_at: datetime | None = None,
+    break_minutes: int = 0,
+    entry_kind: str = TimeEntryKind.NORMAL.value,
 ) -> TimeEntry:
     """Log hours against an active project in ``company``."""
     project = await get_project(db, company=company, project_id=project_id)
@@ -559,6 +804,12 @@ async def create_time_entry(
         raise ProjectInactiveError(
             f"prosjektet «{project.name}» er deaktivert. Aktiver det igjen før du fører timer"
         )
+
+    if employee_id is not None:
+        await lonn_service.get_employee(db, company, employee_id)
+    await assert_date_not_in_locked_period(
+        db, company=company, employee_id=employee_id, worked_on=worked_on, user_id=user.id
+    )
 
     checked_hours = _quantize_2(hours, field="timer")
     if checked_hours <= ZERO or checked_hours > MAX_HOURS_PER_ENTRY:
@@ -574,6 +825,13 @@ async def create_time_entry(
     if resolved_rate < ZERO:
         raise InvalidTimerDataError("timeprisen kan ikke være negativ")
 
+    checked_kind = _validate_entry_kind(entry_kind)
+    checked_break = _validate_break_minutes(break_minutes)
+    utc_start = as_utc(started_at) if started_at is not None else None
+    utc_end = as_utc(ended_at) if ended_at is not None else None
+    if utc_start is not None and utc_end is not None and utc_end < utc_start:
+        raise InvalidTimerDataError("sluttidspunkt kan ikke være før starttidspunkt")
+
     cleaned_activity = activity.strip()
     if not cleaned_activity:
         raise InvalidTimerDataError("aktivitet må fylles ut")
@@ -588,10 +846,15 @@ async def create_time_entry(
         company_id=company.id,
         project_id=project.id,
         user_id=user.id,
+        employee_id=employee_id,
         worked_on=worked_on,
+        started_at=utc_start,
+        ended_at=utc_end,
+        break_minutes=checked_break,
         hours=checked_hours,
         hourly_rate=resolved_rate,
         billable=billable,
+        entry_kind=checked_kind,
         activity=cleaned_activity,
         description=cleaned_description,
     )
@@ -611,14 +874,31 @@ async def update_time_entry(
     billable: bool | _Unset = UNSET,
     activity: str | _Unset = UNSET,
     description: str | _Unset = UNSET,
+    employee_id: int | None | _Unset = UNSET,
+    started_at: datetime | None | _Unset = UNSET,
+    ended_at: datetime | None | _Unset = UNSET,
+    break_minutes: int | _Unset = UNSET,
+    entry_kind: str | _Unset = UNSET,
 ) -> TimeEntry:
-    """Update an unbilled time entry. Refuses with 409 once invoiced."""
+    """Update an unbilled, unlocked time entry. Refuses with 409 once invoiced or locked."""
     entry = await get_time_entry(db, company=company, entry_id=entry_id)
-    if entry.invoiced_document_id is not None:
-        raise EntryAlreadyInvoicedError(
-            "timeregistreringen er allerede fakturert og kan ikke endres"
+    await _assert_entry_mutable(db, company=company, entry=entry)
+
+    target_emp_id = entry.employee_id if isinstance(employee_id, _Unset) else employee_id
+    target_date = entry.worked_on if isinstance(worked_on, _Unset) else worked_on
+    if not isinstance(employee_id, _Unset) and employee_id is not None:
+        await lonn_service.get_employee(db, company, employee_id)
+    if target_emp_id != entry.employee_id or target_date != entry.worked_on:
+        await assert_date_not_in_locked_period(
+            db,
+            company=company,
+            employee_id=target_emp_id,
+            user_id=entry.user_id,
+            worked_on=target_date,
         )
 
+    if not isinstance(employee_id, _Unset):
+        entry.employee_id = employee_id
     if not isinstance(worked_on, _Unset):
         entry.worked_on = worked_on
 
@@ -639,6 +919,27 @@ async def update_time_entry(
     if not isinstance(billable, _Unset):
         entry.billable = billable
 
+    if not isinstance(entry_kind, _Unset):
+        entry.entry_kind = _validate_entry_kind(entry_kind)
+
+    if not isinstance(break_minutes, _Unset):
+        entry.break_minutes = _validate_break_minutes(break_minutes)
+
+    new_start = (
+        entry.started_at
+        if isinstance(started_at, _Unset)
+        else (as_utc(started_at) if started_at is not None else None)
+    )
+    new_end = (
+        entry.ended_at
+        if isinstance(ended_at, _Unset)
+        else (as_utc(ended_at) if ended_at is not None else None)
+    )
+    if new_start is not None and new_end is not None and new_end < new_start:
+        raise InvalidTimerDataError("sluttidspunkt kan ikke være før starttidspunkt")
+    entry.started_at = new_start
+    entry.ended_at = new_end
+
     if not isinstance(activity, _Unset):
         cleaned_activity = activity.strip()
         if not cleaned_activity:
@@ -658,12 +959,9 @@ async def update_time_entry(
 
 
 async def delete_time_entry(db: AsyncSession, *, company: Company, entry_id: int) -> None:
-    """Delete an unbilled time entry. Refuses with 409 once invoiced."""
+    """Delete an unbilled, unlocked time entry. Refuses with 409 once invoiced or locked."""
     entry = await get_time_entry(db, company=company, entry_id=entry_id)
-    if entry.invoiced_document_id is not None:
-        raise EntryAlreadyInvoicedError(
-            "timeregistreringen er allerede fakturert og kan ikke slettes"
-        )
+    await _assert_entry_mutable(db, company=company, entry=entry)
     await db.delete(entry)
     await db.flush()
 

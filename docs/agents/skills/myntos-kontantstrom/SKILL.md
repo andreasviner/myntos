@@ -320,10 +320,14 @@ read them the `note` when it applies. What is easy to get wrong:
 ## Reading the register
 
 - `GET /api/v1/companies/{company_id}/cashflow`: the payments, newest first.
-  Query: `financial_year` (a calendar year; every year when left out), `limit`
-  (1 to 500, default 100) and `offset`. A page can be shorter than `limit`
-  while more follow (vouchers that moved no money are dropped after the page
-  is cut), so keep paging until a page comes back empty.
+  Optional query filters: `financial_year` (a calendar year; every year when
+  left out), `direction` (`inn` or `ut`), `fra` / `til` (`YYYY-MM-DD` date
+  range), `party_id`, `sok` (case-insensitive match on description or voucher
+  number), `include_reversed` (default `true`; set `false` to hide reversed
+  originals and their reversals), plus `limit` (1 to 500, default 100) and
+  `offset`. A page can be shorter than `limit` while more follow (vouchers that
+  moved no money are dropped after the page is cut), so keep paging until a
+  page comes back empty.
 
   Each entry has `id`, `voucher_no`, `occurred_on`, `direction`, `type_code`
   and `type_label`, `gross_amount`, `net_amount`, `vat_amount`, `tax_code`,

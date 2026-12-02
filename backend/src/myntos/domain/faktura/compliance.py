@@ -566,7 +566,7 @@ def _check_e_invoice(
                 message=(
                     "kjøperen er bokføringspliktig, og da skal salgsdokumentet sendes som "
                     "elektronisk faktura. Uten kjøperens organisasjonsnummer kan den ikke "
-                    "adresseres i Peppol"
+                    "sendes som e-faktura"
                     + ("" if mandatory else ". Kravet gjelder fra 1. januar 2027")
                 ),
                 severity=Severity.BLOKKERENDE if mandatory else Severity.ADVARSEL,

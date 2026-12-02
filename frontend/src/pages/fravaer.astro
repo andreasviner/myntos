@@ -1,0 +1,1779 @@
+---
+import Loader from '../components/Loader.astro';
+import Mascot from '../components/Mascot.astro';
+import BaseLayout from '../layouts/BaseLayout.astro';
+---
+
+<BaseLayout
+  title="Ferie og fravær | Myntos"
+  description="Feriesaldo etter ferieloven, fraværsregistrering med godkjenning, lovpålagt sykefraværsoppfølging og utkast til NAV-inntektsmelding i XML og PDF."
+  width="wide"
+>
+  <div class="fravaer-page">
+    <header class="page-head">
+      <div>
+        <p class="eyebrow">Ferie og fravær</p>
+        <h1 data-session-company></h1>
+        <p class="muted orgnr" id="orgnr"></p>
+      </div>
+      <div class="head-actions">
+        <a class="btn btn-ghost btn-small" href="/lonn/#nav-refusjon">NAV-refusjon</a>
+        <a class="btn btn-ghost btn-small" href="/lonn/">Gå til lønn</a>
+        <a class="btn btn-ghost btn-small" href="/amelding/">A-melding</a>
+      </div>
+    </header>
+
+    <p class="lead">
+      Hold oversikt over feriedager etter ferieloven (25 dager, 31 dager fra fylte 60 år og inntil
+      12 overførte dager), godkjenn søknader, følg opp sykefravær ved dag 16, uke 4, uke 7 og uke
+      26, og lag NAV-inntektsmelding basert på siste tre bokførte lønnskjøringer.
+    </p>
+
+    <details class="page-guide">
+      <summary>Regler i ferieloven og folketrygdloven som beregnes automatisk</summary>
+      <div class="page-guide-body">
+        <p>
+          <strong>Feriedager (ferieloven §§ 5 og 7):</strong> Ansatte som fyller 60 år i ferieåret
+          eller er eldre får automatisk 31 lovfestede dager, øvrige får 25 dager. Overføring mellom
+          ferieår begrenses til maksimalt 12 arbeidsdager. Norske helligdager og helger trekkes
+          automatisk ut når arbeidsdager beregnes.
+        </p>
+        <p>
+          <strong>Arbeidsgiverperiode og oppfølging (folketrygdloven § 8-19 og aml. § 4-6):</strong>
+          De første 16 kalenderdagene av et sykefravær (egenmelding og sykemelding med mindre enn 16
+          dagers opphold) telles i arbeidsgiverperioden. Dager utover dag 16 kan gjøres om til
+          NAV-refusjonskrav på konto 1579 / 5800 med redusert AGA direkte fra godkjent fravær.
+        </p>
+        <p>
+          <strong>NAV Inntektsmelding (folketrygdloven § 8-28):</strong> Månedsinntekten beregnes
+          automatisk som snittet av de tre siste kalendermånedene med bokført lønn, med fallback til
+          fast månedslønn fra arbeidsforholdet når færre enn tre lønnskjøringer er bokført. PDF-en
+          inneholder aldri fødselsnummer.
+        </p>
+      </div>
+    </details>
+
+    <p class="status" id="page-status" role="status" hidden></p>
+    <div class="loading-box" id="loading">
+      <Loader variant="screen" label="Henter feriesaldo og fravær …" />
+    </div>
+
+    <div id="fravaer-innhold" hidden>
+      {/* --- KPI-kort ------------------------------------------------------- */}
+      <section class="kpi-grid" aria-label="Nøkkeltall for ferie og fravær">
+        <article class="kpi-tile">
+          <span class="kpi-label">Gjenstående feriedager (<span id="kpi-year"></span>)</span>
+          <strong class="kpi-value" id="kpi-remaining-vac">–</strong>
+        </article>
+        <article class="kpi-tile">
+          <span class="kpi-label">Til godkjenning</span>
+          <strong class="kpi-value" id="kpi-pending">0</strong>
+        </article>
+        <article class="kpi-tile">
+          <span class="kpi-label">Aktive sykefravær</span>
+          <strong class="kpi-value" id="kpi-active-sick">0</strong>
+        </article>
+        <article class="kpi-tile" id="kpi-followup-tile">
+          <span class="kpi-label">Oppfølgingsfrister nå</span>
+          <strong class="kpi-value" id="kpi-followups">0</strong>
+        </article>
+      </section>
+
+      {/* --- Lovpålagt sykefraværsoppfølging ------------------------------- */}
+      <section class="card" id="oppfolging">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">Oppfølgingskalender for sykefravær</h2>
+            <p class="card-hint">
+              Lovpålagte frister ved aktivt sykefravær: arbeidsgiverperiode dag 16, oppfølgingsplan
+              uke 4, dialogmøte 1 uke 7, dialogmøte 2 uke 26 og maksdato sykepenger uke 52.
+            </p>
+          </div>
+          <div class="inline-controls">
+            <label class="inline-field">
+              <span>Per dato</span>
+              <input type="date" id="followup-as-of" />
+            </label>
+            <button type="button" class="btn btn-ghost btn-small" id="followup-refresh">
+              Oppdater
+            </button>
+          </div>
+        </div>
+
+        <div id="followup-list" class="followup-list" hidden></div>
+        <div class="empty-box empty-box-compact" id="followup-empty" hidden>
+          <Mascot pose="levert" width={92} />
+          <p>Ingen aktive sykefravær på valgt dato. Alle lovpålagte oppfølgingsfrister er à jour.</p>
+        </div>
+      </section>
+
+      {/* --- Feriesaldo per ansatt ------------------------------------------ */}
+      <section class="card" id="feriesaldo">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">Feriesaldo per ansatt</h2>
+            <p class="card-hint">
+              Lovfestet kvote beregnes fra fødselsdato (25 dager, 31 dager fra fylte 60 år). Bruk
+              «Endre kvote» for å legge inn overførte dager (maks 12) eller ekstra avtalte dager.
+            </p>
+          </div>
+          <div class="inline-controls">
+            <label class="inline-field">
+              <span>Ferieår</span>
+              <input type="number" id="vac-year" min="2020" max="2100" />
+            </label>
+          </div>
+        </div>
+
+        <p class="status" id="vac-status" role="status" hidden></p>
+
+        <div class="table-scroll" id="vac-table-wrap" hidden>
+          <table class="data">
+            <thead>
+              <tr>
+                <th>Ansatt</th>
+                <th class="num">Lovfestet</th>
+                <th class="num">Overført (maks 12)</th>
+                <th class="num">Ekstra</th>
+                <th class="num">Brukt</th>
+                <th class="num">Planlagt</th>
+                <th class="num">Gjenstående</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="vac-body"></tbody>
+          </table>
+        </div>
+
+        <div class="empty-box empty-box-compact" id="vac-empty" hidden>
+          <Mascot pose="velkommen" width={96} />
+          <p>
+            Ingen ansatte registrert ennå. Registrer ansatte under <a href="/lonn/">Lønn</a> for å
+            beregne feriesaldo og registrere fravær.
+          </p>
+        </div>
+
+        <form id="vac-form" class="subform" novalidate hidden>
+          <h3 id="vac-form-title">Oppdater feriekvote og overføring</h3>
+          <input type="hidden" id="vac-emp-id" value="" />
+          <div class="form-grid">
+            <label class="field">
+              <span>Lovfestede feriedager</span>
+              <input type="number" id="vac-statutory" min="0" max="60" required />
+              <span class="field-hint">Standard 25 dager (31 for 60+).</span>
+            </label>
+            <label class="field">
+              <span>Overførte dager fra i fjor (0–12)</span>
+              <input type="number" id="vac-transferred" min="0" max="12" value="0" required />
+              <span class="field-hint">Maks 12 arbeidsdager etter ferieloven § 7.</span>
+            </label>
+            <label class="field">
+              <span>Ekstra avtalte dager</span>
+              <input type="number" id="vac-extra" min="0" max="60" value="0" required />
+            </label>
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary btn-small" id="vac-save-btn">
+              Lagre feriekvote
+            </button>
+            <button type="button" class="btn btn-ghost btn-small" id="vac-cancel-btn">Avbryt</button>
+          </div>
+          <p class="status" id="vac-form-status" role="status" hidden></p>
+        </form>
+      </section>
+
+      {/* --- Fraværsregistrering og godkjenningskø -------------------------- */}
+      <section class="card" id="registreringer">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">Fraværsregistrering og godkjenningskø</h2>
+            <p class="card-hint">
+              Arbeidsdager ekskluderer helger og norske helligdager automatisk. Overlappende fravær
+              for samme ansatt avvises.
+            </p>
+          </div>
+          <div class="card-actions" id="abs-header-actions" hidden>
+            <button type="button" class="btn btn-primary btn-small" id="toggle-abs-form">
+              Registrer fravær
+            </button>
+          </div>
+        </div>
+
+        <form id="abs-form" class="subform" novalidate hidden>
+          <h3>Ny fraværsregistrering eller feriesøknad</h3>
+          <div class="form-grid">
+            <label class="field">
+              <span>Ansatt</span>
+              <select id="abs-emp" required></select>
+            </label>
+            <label class="field">
+              <span>Type fravær</span>
+              <select id="abs-kind" required></select>
+            </label>
+            <label class="field">
+              <span>Fra dato</span>
+              <input type="date" id="abs-start" required />
+            </label>
+            <label class="field">
+              <span>Til dato</span>
+              <input type="date" id="abs-end" required />
+            </label>
+            <label class="field">
+              <span>Gradering (%)</span>
+              <input type="text" id="abs-degree" inputmode="decimal" value="100" />
+              <span class="field-hint">F.eks. 50 for 50 % gradert sykemelding.</span>
+            </label>
+            <label class="field">
+              <span>Arbeidsdager (valgfritt overstyring)</span>
+              <input type="text" id="abs-workdays" inputmode="decimal" placeholder="Auto" />
+              <span class="field-hint">La stå tom for automatisk norsk helligdagsteller.</span>
+            </label>
+            <label class="field">
+              <span>Status ved lagring</span>
+              <select id="abs-status">
+                <option value="sokt">Søkt (til godkjenning)</option>
+                <option value="utkast">Utkast</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Merknad (valgfritt)</span>
+              <input type="text" id="abs-notes" maxlength="1000" />
+            </label>
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary btn-small" id="abs-save-btn">
+              Lagre registrering
+            </button>
+            <button type="button" class="btn btn-ghost btn-small" id="abs-cancel-btn">Avbryt</button>
+          </div>
+          <p class="status" id="abs-form-status" role="status" hidden></p>
+        </form>
+
+        <form id="reject-form" class="subform" novalidate hidden>
+          <h3 id="reject-form-title">Avslå fraværssøknad</h3>
+          <input type="hidden" id="reject-abs-id" value="" />
+          <label class="field">
+            <span>Begrunnelse for avslag</span>
+            <input
+              type="text"
+              id="reject-reason"
+              maxlength="500"
+              placeholder="F.eks. bemanningsbehov i valgt uke"
+              required
+            />
+          </label>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary btn-small" id="reject-submit-btn">
+              Bekreft avslag
+            </button>
+            <button type="button" class="btn btn-ghost btn-small" id="reject-cancel-btn">
+              Avbryt
+            </button>
+          </div>
+          <p class="status" id="reject-status" role="status" hidden></p>
+        </form>
+
+        <div class="filter-bar">
+          <label class="inline-field">
+            <span>Ansatt</span>
+            <select id="filter-emp"></select>
+          </label>
+          <label class="inline-field">
+            <span>Type</span>
+            <select id="filter-kind"></select>
+          </label>
+          <label class="inline-field">
+            <span>Status</span>
+            <select id="filter-status">
+              <option value="">Alle statuser</option>
+              <option value="sokt">Til godkjenning</option>
+              <option value="godkjent">Godkjent</option>
+              <option value="utkast">Utkast</option>
+              <option value="avslatt">Avslått</option>
+              <option value="kansellert">Kansellert</option>
+            </select>
+          </label>
+        </div>
+
+        <p class="status" id="abs-list-status" role="status" hidden></p>
+
+        <div class="table-scroll" id="abs-table-wrap" hidden>
+          <table class="data">
+            <thead>
+              <tr>
+                <th>Ansatt</th>
+                <th>Type</th>
+                <th>Periode</th>
+                <th class="num">Arbeidsdager</th>
+                <th>Arbeidsgiver / NAV</th>
+                <th>Status</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="abs-body"></tbody>
+          </table>
+        </div>
+        <div class="empty-box empty-box-compact" id="abs-empty" hidden>
+          <Mascot pose="tom" width={92} />
+          <p>Ingen fraværsregistreringer matcher valgte filtre.</p>
+        </div>
+      </section>
+
+      {/* --- NAV Inntektsmelding -------------------------------------------- */}
+      <section class="card" id="inntektsmelding">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">NAV Inntektsmelding (XML og PDF)</h2>
+            <p class="card-hint">
+              Beregner månedsinntekt fra siste tre bokførte lønnskjøringer (folketrygdloven § 8-28)
+              og eksporterer XML til manuell opplasting i Altinn/NAV samt personvernsikker
+              sammendrags-PDF uten fødselsnummer.
+            </p>
+          </div>
+          <div class="card-actions" id="im-header-actions" hidden>
+            <button type="button" class="btn btn-primary btn-small" id="toggle-im-form">
+              Ny inntektsmelding
+            </button>
+          </div>
+        </div>
+
+        <form id="im-form" class="subform" novalidate hidden>
+          <h3>Opprett utkast til NAV-inntektsmelding</h3>
+          <div class="form-grid">
+            <label class="field">
+              <span>Ansatt</span>
+              <select id="im-emp" required></select>
+            </label>
+            <label class="field">
+              <span>Knytt til fravær (valgfritt)</span>
+              <select id="im-absence"></select>
+            </label>
+            <label class="field">
+              <span>Ytelse</span>
+              <select id="im-ytelse" required></select>
+            </label>
+            <label class="field">
+              <span>Første fraværsdag</span>
+              <input type="date" id="im-first-day" required />
+            </label>
+            <label class="field">
+              <span>Arbeidsgiverperiode fra (valgfritt)</span>
+              <input type="date" id="im-agp-start" />
+              <span class="field-hint">Fylles automatisk ut for sykepenger (16 kalenderdager).</span>
+            </label>
+            <label class="field">
+              <span>Arbeidsgiverperiode til (valgfritt)</span>
+              <input type="date" id="im-agp-end" />
+            </label>
+            <label class="field">
+              <span>Overstyrt månedsinntekt (valgfritt)</span>
+              <input type="text" id="im-override-income" inputmode="decimal" placeholder="Auto § 8-28" />
+            </label>
+            <label class="field">
+              <span>Refusjonsbeløp per måned (valgfritt)</span>
+              <input type="text" id="im-refund-amt" inputmode="decimal" placeholder="Samme som inntekt" />
+            </label>
+            <label class="field">
+              <span>Bortfalt naturalytelse per måned (valgfritt)</span>
+              <input type="text" id="im-nat-dropped" inputmode="decimal" value="0,00" />
+            </label>
+          </div>
+          <div class="im-check-row">
+            <label class="check">
+              <input type="checkbox" id="im-requests-refund" checked />
+              <span>Arbeidsgiver krever refusjon fra NAV (forskutterer lønn)</span>
+            </label>
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary btn-small" id="im-save-btn">
+              Beregn og opprett utkast
+            </button>
+            <button type="button" class="btn btn-ghost btn-small" id="im-cancel-btn">Avbryt</button>
+          </div>
+          <p class="status" id="im-form-status" role="status" hidden></p>
+        </form>
+
+        <p class="status" id="im-list-status" role="status" hidden></p>
+
+        <div id="im-list" class="im-list" hidden></div>
+        <div class="empty-box empty-box-compact" id="im-empty" hidden>
+          <Mascot pose="bilag" width={92} />
+          <p>
+            Ingen utkast til NAV-inntektsmelding ennå. Klikk «Ny inntektsmelding» for å beregne
+            grunnlag fra bokførte lønnskjøringer.
+          </p>
+        </div>
+      </section>
+    </div>
+  </div>
+</BaseLayout>
+
+<style>
+  .fravaer-page {
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+  }
+  .page-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-end;
+    gap: 0.75rem 1.25rem;
+  }
+  .eyebrow {
+    font-size: 0.82rem;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--accent);
+    margin: 0 0 0.2rem;
+  }
+  .page-head h1 {
+    margin: 0;
+  }
+  .orgnr {
+    margin: 0.2rem 0 0;
+    font-size: 0.9rem;
+  }
+  .head-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+  .lead {
+    margin: 0;
+    color: var(--muted);
+    max-width: 72ch;
+  }
+  .page-guide {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+    padding: 0.7rem 1rem;
+  }
+  .page-guide summary {
+    cursor: pointer;
+    font-weight: 600;
+    font-size: 0.92rem;
+  }
+  .page-guide-body {
+    margin-top: 0.65rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    font-size: 0.88rem;
+    color: var(--muted);
+  }
+  .page-guide-body p {
+    margin: 0;
+  }
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+    gap: 0.85rem;
+    margin-bottom: 1.35rem;
+  }
+  .kpi-grid > .card,
+  .kpi-grid > .card + .card,
+  .kpi-grid > .kpi-tile {
+    margin-top: 0;
+  }
+  .kpi-tile {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    padding: 0.95rem 1.1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+  }
+  .kpi-tile[data-alert='true'] {
+    border-color: var(--danger-line);
+    background: var(--danger-bg);
+  }
+  .kpi-label {
+    font-size: 0.82rem;
+    color: var(--muted);
+  }
+  .kpi-value {
+    font-size: 1.45rem;
+    font-variant-numeric: tabular-nums;
+  }
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 1.25rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.9rem;
+  }
+  .card-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 0.75rem 1rem;
+  }
+  .card-title {
+    margin: 0;
+    font-size: 1.12rem;
+  }
+  .card-hint {
+    margin: 0.2rem 0 0;
+    color: var(--muted);
+    font-size: 0.88rem;
+    max-width: 68ch;
+  }
+  .card-actions,
+  .inline-controls,
+  .filter-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 0.65rem;
+  }
+  .inline-field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    font-size: 0.82rem;
+    color: var(--muted);
+  }
+  .inline-field input,
+  .inline-field select {
+    padding: 0.4rem 0.55rem;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+    color: var(--fg);
+    font-size: 0.88rem;
+  }
+  .subform {
+    padding: 1rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--bg-tint);
+    display: flex;
+    flex-direction: column;
+    gap: 0.8rem;
+  }
+  .subform h3 {
+    margin: 0;
+    font-size: 0.98rem;
+  }
+  .form-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(13.5rem, 1fr));
+    gap: 0.75rem;
+  }
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    font-size: 0.86rem;
+  }
+  .field input,
+  .field select {
+    padding: 0.48rem 0.6rem;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+    color: var(--fg);
+    font-size: 0.9rem;
+  }
+  .field-hint {
+    font-size: 0.78rem;
+    color: var(--muted);
+  }
+  .im-check-row {
+    margin-top: 0.15rem;
+  }
+  .check {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.9rem;
+  }
+  .form-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+  .table-scroll {
+    overflow-x: auto;
+  }
+  .data {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.9rem;
+  }
+  .data th,
+  .fravaer-page :global(.data th),
+  .fravaer-page :global(.data td) {
+    padding: 0.55rem 0.65rem;
+    border-bottom: 1px solid var(--border);
+    text-align: left;
+    vertical-align: top;
+  }
+  .data th.num,
+  .fravaer-page :global(.data th.num),
+  .fravaer-page :global(.data td.num) {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .fravaer-page :global(.table-actions) {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+  }
+  .fravaer-page :global(.sub-note) {
+    display: block;
+    font-size: 0.78rem;
+    color: var(--muted);
+    margin-top: 0.15rem;
+  }
+  .fravaer-page :global(.badge) {
+    display: inline-block;
+    padding: 0.15rem 0.55rem;
+    border-radius: var(--radius-pill);
+    font-size: 0.76rem;
+    font-weight: 600;
+    border: 1px solid var(--border);
+    background: var(--bg-tint);
+    white-space: nowrap;
+  }
+  .fravaer-page :global(.badge[data-tone='positive']) {
+    color: var(--positive);
+    border-color: var(--accent-line);
+    background: var(--accent-soft);
+  }
+  .fravaer-page :global(.badge[data-tone='warning']) {
+    color: var(--gold);
+    border-color: var(--border-strong);
+    background: var(--gold-soft);
+  }
+  .fravaer-page :global(.badge[data-tone='danger']) {
+    color: var(--danger);
+    border-color: var(--danger-line);
+    background: var(--danger-bg);
+  }
+  .followup-list,
+  .im-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.85rem;
+  }
+  .fravaer-page :global(.case-card),
+  .fravaer-page :global(.im-card) {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    padding: 0.95rem 1rem;
+    background: var(--bg);
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+  }
+  .fravaer-page :global(.case-head),
+  .fravaer-page :global(.im-head) {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .fravaer-page :global(.case-meta),
+  .fravaer-page :global(.im-meta) {
+    font-size: 0.85rem;
+    color: var(--muted);
+    margin: 0;
+  }
+  .fravaer-page :global(.milestone-grid) {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(12.5rem, 1fr));
+    gap: 0.55rem;
+  }
+  .fravaer-page :global(.milestone-item) {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    padding: 0.6rem 0.7rem;
+    background: var(--surface);
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    font-size: 0.82rem;
+  }
+  .fravaer-page :global(.milestone-item[data-status='forfalt']) {
+    border-color: var(--danger-line);
+    background: var(--danger-bg);
+  }
+  .fravaer-page :global(.milestone-item[data-status='snart']) {
+    background: var(--gold-soft);
+  }
+  .fravaer-page :global(.milestone-top) {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.35rem;
+  }
+  .fravaer-page :global(.im-metrics) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem 1.35rem;
+    font-size: 0.88rem;
+  }
+  .fravaer-page :global(.im-actions) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .fravaer-page :global(.im-status-select) {
+    padding: 0.32rem 0.5rem;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+    color: var(--fg);
+    font-size: 0.84rem;
+  }
+</style>
+
+<script>
+  import { ApiError, listEmployees, type Company, type Employee } from '../lib/api';
+  import {
+    approveAbsence,
+    createAbsence,
+    createInntektsmeldingDraft,
+    createNavRefundFromAbsence,
+    deleteAbsence,
+    downloadInntektsmeldingPdf,
+    downloadInntektsmeldingXml,
+    listAbsences,
+    listInntektsmeldingDrafts,
+    listSickLeaveFollowups,
+    listVacationBalances,
+    rejectAbsence,
+    updateAbsence,
+    updateInntektsmeldingDraft,
+    upsertVacationEntitlement,
+    type AbsenceKind,
+    type AbsenceListResponse,
+    type AbsenceRecord,
+    type InntektsmeldingDraft,
+    type InntektsmeldingListResponse,
+    type InntektsmeldingStatus,
+    type InntektsmeldingYtelse,
+    type SickLeaveFollowupListResponse,
+    type VacationBalance,
+    type VacationBalanceListResponse,
+  } from '../lib/api_fravaer';
+  import { currentCompany, loadCompanies } from '../lib/company';
+  import { el, setStatus, show } from '../lib/dom';
+  import { isoDate, kroner, orgnummer, todayIso } from '../lib/format';
+  import {
+    ABSENCE_KIND_OPTIONS,
+    INNTEKTSMELDING_STATUS_OPTIONS,
+    INNTEKTSMELDING_YTELSE_OPTIONS,
+    absenceKindLabel,
+    absenceStatusMeta,
+    canApproveOrReject,
+    canCancelAbsence,
+    canCreateNavRefund,
+    canDeleteAbsence,
+    formatDays,
+    formatDaysUntilDue,
+    formatPeriodSplit,
+    inntektsmeldingStatusMeta,
+    milestoneStatusMeta,
+    normaliseDecimalInput,
+    summarizeFravaerKpis,
+    ytelseLabel,
+  } from '../lib/fravaer';
+  import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
+
+  const pageStatus = el<HTMLParagraphElement>('#page-status');
+  const vacStatus = el<HTMLParagraphElement>('#vac-status');
+  const vacForm = el<HTMLFormElement>('#vac-form');
+  const vacFormStatus = el<HTMLParagraphElement>('#vac-form-status');
+  const absForm = el<HTMLFormElement>('#abs-form');
+  const absFormStatus = el<HTMLParagraphElement>('#abs-form-status');
+  const absListStatus = el<HTMLParagraphElement>('#abs-list-status');
+  const rejectForm = el<HTMLFormElement>('#reject-form');
+  const rejectStatus = el<HTMLParagraphElement>('#reject-status');
+  const imForm = el<HTMLFormElement>('#im-form');
+  const imFormStatus = el<HTMLParagraphElement>('#im-form-status');
+  const imListStatus = el<HTMLParagraphElement>('#im-list-status');
+
+  let company: Company;
+  let employees: Employee[] = [];
+  let vacationData: VacationBalanceListResponse;
+  let absenceData: AbsenceListResponse;
+  let followupData: SickLeaveFollowupListResponse;
+  let inntektsmeldingData: InntektsmeldingListResponse;
+  let selectedYear = new Date().getFullYear();
+
+  const mayWrite = (): boolean => canInCompany(company, 'ledger:write');
+
+  function cell(text: string, className?: string): HTMLTableCellElement {
+    const td = document.createElement('td');
+    if (className) td.className = className;
+    td.textContent = text;
+    return td;
+  }
+
+  function makeBadge(label: string, tone: string): HTMLSpanElement {
+    const span = document.createElement('span');
+    span.className = 'badge';
+    span.dataset.tone = tone;
+    span.textContent = label;
+    return span;
+  }
+
+  function triggerBlobDownload(blob: Blob, filename: string): void {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function populateStaticControls(): void {
+    el<HTMLInputElement>('#vac-year').value = String(selectedYear);
+    const today = todayIso();
+    el<HTMLInputElement>('#followup-as-of').value = today;
+    el<HTMLInputElement>('#abs-start').value = today;
+    el<HTMLInputElement>('#abs-end').value = today;
+    el<HTMLInputElement>('#im-first-day').value = today;
+
+    const absKindSel = el<HTMLSelectElement>('#abs-kind');
+    absKindSel.replaceChildren(
+      ...ABSENCE_KIND_OPTIONS.map((opt) => {
+        const o = document.createElement('option');
+        o.value = opt.code;
+        o.textContent = opt.label;
+        return o;
+      }),
+    );
+
+    const filterKindSel = el<HTMLSelectElement>('#filter-kind');
+    const allKindsOpt = document.createElement('option');
+    allKindsOpt.value = '';
+    allKindsOpt.textContent = 'Alle typer';
+    filterKindSel.replaceChildren(
+      allKindsOpt,
+      ...ABSENCE_KIND_OPTIONS.map((opt) => {
+        const o = document.createElement('option');
+        o.value = opt.code;
+        o.textContent = opt.label;
+        return o;
+      }),
+    );
+
+    const ytelseSel = el<HTMLSelectElement>('#im-ytelse');
+    ytelseSel.replaceChildren(
+      ...INNTEKTSMELDING_YTELSE_OPTIONS.map((opt) => {
+        const o = document.createElement('option');
+        o.value = opt.code;
+        o.textContent = opt.label;
+        return o;
+      }),
+    );
+  }
+
+  function populateEmployeeSelects(): void {
+    const absEmp = el<HTMLSelectElement>('#abs-emp');
+    const imEmp = el<HTMLSelectElement>('#im-emp');
+    const filterEmp = el<HTMLSelectElement>('#filter-emp');
+    const prevFilter = filterEmp.value;
+
+    const empOptions = employees.map((e) => {
+      const o = document.createElement('option');
+      o.value = String(e.id);
+      o.textContent = e.employee_number ? `${e.full_name} (#${e.employee_number})` : e.full_name;
+      return o;
+    });
+    absEmp.replaceChildren(...empOptions.map((n) => n.cloneNode(true)));
+    imEmp.replaceChildren(...empOptions.map((n) => n.cloneNode(true)));
+
+    const allOpt = document.createElement('option');
+    allOpt.value = '';
+    allOpt.textContent = 'Alle ansatte';
+    filterEmp.replaceChildren(allOpt, ...empOptions.map((n) => n.cloneNode(true)));
+    filterEmp.value = prevFilter;
+  }
+
+  function populateAbsenceLinkSelect(): void {
+    const sel = el<HTMLSelectElement>('#im-absence');
+    const empId = Number(el<HTMLSelectElement>('#im-emp').value);
+    const noneOpt = document.createElement('option');
+    noneOpt.value = '';
+    noneOpt.textContent = 'Ingen (fyll inn første fraværsdag manuelt)';
+
+    const eligible = (absenceData?.items ?? []).filter(
+      (a) =>
+        (!empId || a.employee_id === empId) &&
+        a.status !== 'avslatt' &&
+        a.status !== 'kansellert' &&
+        (a.kind === 'sykemelding' ||
+          a.kind === 'egenmelding' ||
+          a.kind === 'foreldrepermisjon' ||
+          a.kind === 'omsorgsdager'),
+    );
+    sel.replaceChildren(
+      noneOpt,
+      ...eligible.map((a) => {
+        const o = document.createElement('option');
+        o.value = String(a.id);
+        o.textContent = `${absenceKindLabel(a.kind)}: ${isoDate(a.start_date)} – ${isoDate(a.end_date)}`;
+        return o;
+      }),
+    );
+  }
+
+  function renderKpis(): void {
+    const kpis = summarizeFravaerKpis(vacationData, absenceData, followupData);
+    el('#kpi-year').textContent = String(vacationData.year);
+    el('#kpi-remaining-vac').textContent = kpis.remainingVacationDays;
+    el('#kpi-pending').textContent = String(kpis.pendingApprovalCount);
+    el('#kpi-active-sick').textContent = String(kpis.activeSickCount);
+    el('#kpi-followups').textContent = String(kpis.urgentFollowupsCount);
+    el('#kpi-followup-tile').dataset.alert =
+      followupData.overdue_milestone_count > 0 ? 'true' : 'false';
+  }
+
+  function openInntektsmeldingForCase(employeeId: number, absenceId: number, firstDay: string): void {
+    setStatus(imFormStatus, '');
+    el<HTMLSelectElement>('#im-emp').value = String(employeeId);
+    populateAbsenceLinkSelect();
+    el<HTMLSelectElement>('#im-absence').value = String(absenceId);
+    el<HTMLSelectElement>('#im-ytelse').value = 'sykepenger';
+    el<HTMLInputElement>('#im-first-day').value = firstDay;
+    el<HTMLInputElement>('#im-agp-start').value = '';
+    el<HTMLInputElement>('#im-agp-end').value = '';
+    show(imForm, true);
+    imForm.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+
+  function renderFollowups(): void {
+    const host = el<HTMLDivElement>('#followup-list');
+    const writable = mayWrite();
+    if (followupData.cases.length === 0) {
+      host.replaceChildren();
+      show(host, false);
+      show(el('#followup-empty'), true);
+      return;
+    }
+
+    host.replaceChildren(
+      ...followupData.cases.map((c) => {
+        const card = document.createElement('article');
+        card.className = 'case-card';
+
+        const head = document.createElement('div');
+        head.className = 'case-head';
+        const title = document.createElement('strong');
+        title.textContent = `${c.employee_name} — ${absenceKindLabel(c.kind)} (${c.degree_percent} %)`;
+        const badges = document.createElement('div');
+        badges.className = 'table-actions';
+        badges.append(makeBadge(`Dag ${c.days_sick}`, c.requires_inntektsmelding ? 'warning' : 'neutral'));
+        if (c.requires_inntektsmelding) {
+          badges.append(makeBadge('Inntektsmelding påkrevd', 'warning'));
+        }
+        if (writable && c.requires_inntektsmelding) {
+          const imBtn = document.createElement('button');
+          imBtn.type = 'button';
+          imBtn.className = 'btn btn-ghost btn-small';
+          imBtn.textContent = 'Lag inntektsmelding';
+          imBtn.addEventListener('click', () =>
+            openInntektsmeldingForCase(c.employee_id, c.latest_absence_id, c.first_absence_day),
+          );
+          badges.append(imBtn);
+        }
+        head.append(title, badges);
+
+        const meta = document.createElement('p');
+        meta.className = 'case-meta';
+        meta.textContent =
+          `Første fraværsdag ${isoDate(c.first_absence_day)} · Sykmeldt til ${isoDate(c.current_end_date)} · ` +
+          `Arbeidsgiverperiode utløper ${isoDate(c.employer_period_end)}`;
+
+        const grid = document.createElement('div');
+        grid.className = 'milestone-grid';
+        for (const m of c.milestones) {
+          const item = document.createElement('div');
+          item.className = 'milestone-item';
+          item.dataset.status = m.status;
+
+          const top = document.createElement('div');
+          top.className = 'milestone-top';
+          const mTitle = document.createElement('strong');
+          mTitle.textContent = m.title;
+          const mMeta = milestoneStatusMeta(m.status);
+          top.append(mTitle, makeBadge(mMeta.label, mMeta.tone));
+
+          const dueLine = document.createElement('span');
+          dueLine.textContent = `${isoDate(m.due_date)} (${formatDaysUntilDue(m.days_until_due)})`;
+
+          const hint = document.createElement('span');
+          hint.className = 'sub-note';
+          hint.textContent = `${m.legal_ref}: ${m.action_hint}`;
+
+          item.append(top, dueLine, hint);
+          grid.append(item);
+        }
+
+        card.append(head, meta, grid);
+        return card;
+      }),
+    );
+    show(host, true);
+    show(el('#followup-empty'), false);
+  }
+
+  function openVacationForm(bal: VacationBalance): void {
+    setStatus(vacFormStatus, '');
+    el<HTMLInputElement>('#vac-emp-id').value = String(bal.employee_id);
+    el('#vac-form-title').textContent = `Oppdater feriekvote for ${bal.employee_name} (${bal.year})`;
+    el<HTMLInputElement>('#vac-statutory').value = String(bal.statutory_days);
+    el<HTMLInputElement>('#vac-transferred').value = String(bal.transferred_days);
+    el<HTMLInputElement>('#vac-extra').value = String(bal.extra_days);
+    show(vacForm, true);
+  }
+
+  function renderVacationBalances(): void {
+    const tbody = el('#vac-body');
+    const writable = mayWrite();
+    if (vacationData.balances.length === 0) {
+      tbody.replaceChildren();
+      show(el('#vac-table-wrap'), false);
+      show(el('#vac-empty'), true);
+      return;
+    }
+
+    tbody.replaceChildren(
+      ...vacationData.balances.map((b) => {
+        const tr = document.createElement('tr');
+        const tdName = document.createElement('td');
+        const strong = document.createElement('strong');
+        strong.textContent = b.employee_name;
+        tdName.append(strong);
+        if (b.is_age_60_plus) {
+          const sp = document.createElement('span');
+          sp.className = 'sub-note';
+          sp.textContent = '60+ (ekstraferie etter ferieloven § 5)';
+          tdName.append(sp);
+        }
+
+        const tdAct = document.createElement('td');
+        if (writable) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'btn btn-ghost btn-small';
+          btn.textContent = 'Endre kvote';
+          btn.addEventListener('click', () => openVacationForm(b));
+          tdAct.append(btn);
+        }
+
+        tr.append(
+          tdName,
+          cell(String(b.statutory_days), 'num'),
+          cell(String(b.transferred_days), 'num'),
+          cell(String(b.extra_days), 'num'),
+          cell(formatDays(b.used_days), 'num'),
+          cell(formatDays(b.planned_days), 'num'),
+          cell(formatDays(b.remaining_days), 'num'),
+          tdAct,
+        );
+        return tr;
+      }),
+    );
+    show(el('#vac-table-wrap'), true);
+    show(el('#vac-empty'), false);
+  }
+
+  function openRejectForm(rec: AbsenceRecord): void {
+    setStatus(rejectStatus, '');
+    el<HTMLInputElement>('#reject-abs-id').value = String(rec.id);
+    el('#reject-form-title').textContent =
+      `Avslå ${absenceKindLabel(rec.kind).toLowerCase()} for ${rec.employee_name}`;
+    el<HTMLInputElement>('#reject-reason').value = '';
+    show(absForm, false);
+    show(rejectForm, true);
+  }
+
+  function renderAbsences(): void {
+    const tbody = el('#abs-body');
+    const writable = mayWrite();
+    show(el('#abs-header-actions'), writable);
+
+    if (absenceData.items.length === 0) {
+      tbody.replaceChildren();
+      show(el('#abs-table-wrap'), false);
+      show(el('#abs-empty'), true);
+      return;
+    }
+
+    tbody.replaceChildren(
+      ...absenceData.items.map((rec) => {
+        const tr = document.createElement('tr');
+
+        const tdType = document.createElement('td');
+        tdType.textContent =
+          rec.degree_percent !== '100.00'
+            ? `${absenceKindLabel(rec.kind)} (${rec.degree_percent} %)`
+            : absenceKindLabel(rec.kind);
+        if (rec.notes) {
+          const note = document.createElement('span');
+          note.className = 'sub-note';
+          note.textContent = rec.notes;
+          tdType.append(note);
+        }
+        if (rec.rejection_reason) {
+          const rej = document.createElement('span');
+          rej.className = 'sub-note';
+          rej.textContent = `Avslått: ${rec.rejection_reason}`;
+          tdType.append(rej);
+        }
+
+        const tdPeriod = cell(
+          `${isoDate(rec.start_date)} – ${isoDate(rec.end_date)} (${rec.calendar_days} kal.d.)`,
+        );
+
+        const tdSplit = document.createElement('td');
+        tdSplit.textContent = formatPeriodSplit(
+          rec.employer_period_days,
+          rec.nav_period_days,
+          rec.kind,
+        );
+        if (rec.nav_refund_claim_id !== null) {
+          const refNote = document.createElement('span');
+          refNote.className = 'sub-note';
+          refNote.textContent = `NAV-refusjonskrav #${rec.nav_refund_claim_id}`;
+          tdSplit.append(refNote);
+        }
+
+        const tdStatus = document.createElement('td');
+        const sm = absenceStatusMeta(rec.status);
+        tdStatus.append(makeBadge(sm.label, sm.tone));
+
+        const tdAct = document.createElement('td');
+        if (writable) {
+          const wrap = document.createElement('span');
+          wrap.className = 'table-actions';
+
+          if (canApproveOrReject(rec)) {
+            const okBtn = document.createElement('button');
+            okBtn.type = 'button';
+            okBtn.className = 'btn btn-primary btn-small';
+            okBtn.textContent = 'Godkjenn';
+            okBtn.addEventListener('click', () => {
+              okBtn.disabled = true;
+              setStatus(absListStatus, '');
+              void approveAbsence(company.id, rec.id)
+                .then(() => {
+                  setStatus(absListStatus, `Godkjente fravær for ${rec.employee_name}.`, 'ok');
+                  return refreshAll();
+                })
+                .catch((err: unknown) => {
+                  setStatus(
+                    absListStatus,
+                    err instanceof ApiError ? err.message : 'Klarte ikke å godkjenne fraværet.',
+                  );
+                })
+                .finally(() => {
+                  okBtn.disabled = false;
+                });
+            });
+
+            const rejBtn = document.createElement('button');
+            rejBtn.type = 'button';
+            rejBtn.className = 'btn btn-ghost btn-small';
+            rejBtn.textContent = 'Avslå';
+            rejBtn.addEventListener('click', () => openRejectForm(rec));
+            wrap.append(okBtn, rejBtn);
+          }
+
+          if (canCreateNavRefund(rec)) {
+            const navBtn = document.createElement('button');
+            navBtn.type = 'button';
+            navBtn.className = 'btn btn-ghost btn-small';
+            navBtn.textContent = 'Opprett NAV-refusjon';
+            navBtn.addEventListener('click', () => {
+              navBtn.disabled = true;
+              setStatus(absListStatus, '');
+              void createNavRefundFromAbsence(company.id, rec.id, {})
+                .then((res) => {
+                  setStatus(
+                    absListStatus,
+                    `Bokførte NAV-refusjonskrav #${res.nav_refund_claim_id} på ${kroner(res.total_refund_amount)} (redusert AGA ${kroner(res.aga_refund_amount)}).`,
+                    'ok',
+                  );
+                  return refreshAll();
+                })
+                .catch((err: unknown) => {
+                  setStatus(
+                    absListStatus,
+                    err instanceof ApiError
+                      ? err.message
+                      : 'Klarte ikke å opprette NAV-refusjonskravet.',
+                  );
+                })
+                .finally(() => {
+                  navBtn.disabled = false;
+                });
+            });
+            wrap.append(navBtn);
+          }
+
+          if (
+            (rec.kind === 'sykemelding' || rec.kind === 'foreldrepermisjon') &&
+            rec.status !== 'avslatt' &&
+            rec.status !== 'kansellert'
+          ) {
+            const imBtn = document.createElement('button');
+            imBtn.type = 'button';
+            imBtn.className = 'btn btn-ghost btn-small';
+            imBtn.textContent = 'Lag inntektsmelding';
+            imBtn.addEventListener('click', () =>
+              openInntektsmeldingForCase(rec.employee_id, rec.id, rec.start_date),
+            );
+            wrap.append(imBtn);
+          }
+
+          if (canCancelAbsence(rec)) {
+            const cancelBtn = document.createElement('button');
+            cancelBtn.type = 'button';
+            cancelBtn.className = 'btn btn-ghost btn-small';
+            cancelBtn.textContent = 'Kanseller';
+            cancelBtn.addEventListener('click', () => {
+              if (!window.confirm('Vil du kansellere dette godkjente fraværet?')) return;
+              cancelBtn.disabled = true;
+              void updateAbsence(company.id, rec.id, { status: 'kansellert' })
+                .then(() => {
+                  setStatus(absListStatus, 'Fraværet ble kansellert.', 'ok');
+                  return refreshAll();
+                })
+                .catch((err: unknown) => {
+                  setStatus(
+                    absListStatus,
+                    err instanceof ApiError ? err.message : 'Klarte ikke å kansellere fraværet.',
+                  );
+                })
+                .finally(() => {
+                  cancelBtn.disabled = false;
+                });
+            });
+            wrap.append(cancelBtn);
+          }
+
+          if (canDeleteAbsence(rec)) {
+            const delBtn = document.createElement('button');
+            delBtn.type = 'button';
+            delBtn.className = 'btn btn-ghost btn-small';
+            delBtn.textContent = 'Slett';
+            delBtn.addEventListener('click', () => {
+              if (!window.confirm('Vil du slette denne fraværsregistreringen?')) return;
+              delBtn.disabled = true;
+              void deleteAbsence(company.id, rec.id)
+                .then(() => {
+                  setStatus(absListStatus, 'Registreringen ble slettet.', 'ok');
+                  return refreshAll();
+                })
+                .catch((err: unknown) => {
+                  setStatus(
+                    absListStatus,
+                    err instanceof ApiError ? err.message : 'Klarte ikke å slette registreringen.',
+                  );
+                })
+                .finally(() => {
+                  delBtn.disabled = false;
+                });
+            });
+            wrap.append(delBtn);
+          }
+
+          tdAct.append(wrap);
+        }
+
+        tr.append(
+          cell(rec.employee_name),
+          tdType,
+          tdPeriod,
+          cell(formatDays(rec.workdays), 'num'),
+          tdSplit,
+          tdStatus,
+          tdAct,
+        );
+        return tr;
+      }),
+    );
+
+    show(el('#abs-table-wrap'), true);
+    show(el('#abs-empty'), false);
+  }
+
+  function renderInntektsmeldinger(): void {
+    const host = el<HTMLDivElement>('#im-list');
+    const writable = mayWrite();
+    show(el('#im-header-actions'), writable);
+
+    if (inntektsmeldingData.items.length === 0) {
+      host.replaceChildren();
+      show(host, false);
+      show(el('#im-empty'), true);
+      return;
+    }
+
+    host.replaceChildren(
+      ...inntektsmeldingData.items.map((draft: InntektsmeldingDraft) => {
+        const card = document.createElement('article');
+        card.className = 'im-card';
+
+        const head = document.createElement('div');
+        head.className = 'im-head';
+        const title = document.createElement('strong');
+        title.textContent = `#${draft.id} · ${draft.employee_name} — ${ytelseLabel(draft.ytelse)}`;
+        const sm = inntektsmeldingStatusMeta(draft.status);
+        head.append(title, makeBadge(sm.label, sm.tone));
+
+        const meta = document.createElement('p');
+        meta.className = 'im-meta';
+        const agpText =
+          draft.employer_period_start && draft.employer_period_end
+            ? ` · Arbeidsgiverperiode ${isoDate(draft.employer_period_start)} – ${isoDate(draft.employer_period_end)}`
+            : '';
+        meta.textContent = `Første fraværsdag ${isoDate(draft.first_absence_day)}${agpText}`;
+
+        const metrics = document.createElement('div');
+        metrics.className = 'im-metrics';
+        const m1 = document.createElement('span');
+        m1.textContent = `Innrapportert månedsinntekt: ${kroner(draft.effective_monthly_income)}`;
+        const m2 = document.createElement('span');
+        m2.textContent = `Beregnet (§ 8-28): ${kroner(draft.calculated_monthly_income)}`;
+        const m3 = document.createElement('span');
+        m3.textContent = draft.employer_requests_refund
+          ? `Refusjon til arbeidsgiver: ${kroner(draft.refund_amount_monthly)}/mnd`
+          : 'Ingen refusjon (NAV utbetaler direkte)';
+        const m4 = document.createElement('span');
+        m4.textContent = `6G-tak: ${kroner(draft.monthly_6g_cap)}/mnd`;
+        metrics.append(m1, m2, m3, m4);
+
+        const basis = document.createElement('p');
+        basis.className = 'im-meta';
+        basis.textContent = draft.income_basis_note ?? '';
+
+        const actions = document.createElement('div');
+        actions.className = 'im-actions';
+
+        const xmlBtn = document.createElement('button');
+        xmlBtn.type = 'button';
+        xmlBtn.className = 'btn btn-ghost btn-small';
+        xmlBtn.textContent = 'Last ned XML';
+        xmlBtn.addEventListener('click', () => {
+          xmlBtn.disabled = true;
+          setStatus(imListStatus, '');
+          void downloadInntektsmeldingXml(company.id, draft.id)
+            .then((blob) => {
+              triggerBlobDownload(
+                blob,
+                `inntektsmelding-${draft.id}-${draft.first_absence_day}.xml`,
+              );
+            })
+            .catch((err: unknown) => {
+              setStatus(
+                imListStatus,
+                err instanceof ApiError ? err.message : 'Klarte ikke å laste ned XML-filen.',
+              );
+            })
+            .finally(() => {
+              xmlBtn.disabled = false;
+            });
+        });
+
+        const pdfBtn = document.createElement('button');
+        pdfBtn.type = 'button';
+        pdfBtn.className = 'btn btn-ghost btn-small';
+        pdfBtn.textContent = 'Last ned PDF';
+        pdfBtn.addEventListener('click', () => {
+          pdfBtn.disabled = true;
+          setStatus(imListStatus, '');
+          void downloadInntektsmeldingPdf(company.id, draft.id)
+            .then((blob) => {
+              triggerBlobDownload(
+                blob,
+                `inntektsmelding-${draft.id}-${draft.first_absence_day}.pdf`,
+              );
+            })
+            .catch((err: unknown) => {
+              setStatus(
+                imListStatus,
+                err instanceof ApiError ? err.message : 'Klarte ikke å laste ned PDF-filen.',
+              );
+            })
+            .finally(() => {
+              pdfBtn.disabled = false;
+            });
+        });
+
+        actions.append(xmlBtn, pdfBtn);
+
+        if (writable) {
+          const statusSel = document.createElement('select');
+          statusSel.className = 'im-status-select';
+          statusSel.setAttribute('aria-label', `Status for inntektsmelding #${draft.id}`);
+          for (const opt of INNTEKTSMELDING_STATUS_OPTIONS) {
+            const o = document.createElement('option');
+            o.value = opt.code;
+            o.textContent = opt.label;
+            statusSel.append(o);
+          }
+          statusSel.value = draft.status;
+
+          const saveStatusBtn = document.createElement('button');
+          saveStatusBtn.type = 'button';
+          saveStatusBtn.className = 'btn btn-ghost btn-small';
+          saveStatusBtn.textContent = 'Lagre status';
+          saveStatusBtn.addEventListener('click', () => {
+            saveStatusBtn.disabled = true;
+            setStatus(imListStatus, '');
+            void updateInntektsmeldingDraft(company.id, draft.id, {
+              status: statusSel.value as InntektsmeldingStatus,
+            })
+              .then(() => {
+                setStatus(imListStatus, `Oppdaterte status for inntektsmelding #${draft.id}.`, 'ok');
+                return refreshAll();
+              })
+              .catch((err: unknown) => {
+                setStatus(
+                  imListStatus,
+                  err instanceof ApiError ? err.message : 'Klarte ikke å oppdatere status.',
+                );
+              })
+              .finally(() => {
+                saveStatusBtn.disabled = false;
+              });
+          });
+          actions.append(statusSel, saveStatusBtn);
+        }
+
+        card.append(head, meta, metrics);
+        if (draft.income_basis_note) card.append(basis);
+        card.append(actions);
+        return card;
+      }),
+    );
+
+    show(host, true);
+    show(el('#im-empty'), false);
+  }
+
+  async function refreshAbsencesOnly(): Promise<void> {
+    const empRaw = el<HTMLSelectElement>('#filter-emp').value;
+    const kind = el<HTMLSelectElement>('#filter-kind').value;
+    const statusVal = el<HTMLSelectElement>('#filter-status').value;
+    absenceData = await listAbsences(company.id, {
+      employee_id: empRaw ? Number(empRaw) : undefined,
+      kind: kind || undefined,
+      status: statusVal || undefined,
+    });
+    renderAbsences();
+    renderKpis();
+    populateAbsenceLinkSelect();
+  }
+
+  async function refreshAll(): Promise<void> {
+    const asOf = el<HTMLInputElement>('#followup-as-of').value || undefined;
+    const empRaw = el<HTMLSelectElement>('#filter-emp').value;
+    const kind = el<HTMLSelectElement>('#filter-kind').value;
+    const statusVal = el<HTMLSelectElement>('#filter-status').value;
+
+    const [emps, vac, abs, fu, im] = await Promise.all([
+      listEmployees(company.id, false),
+      listVacationBalances(company.id, selectedYear),
+      listAbsences(company.id, {
+        employee_id: empRaw ? Number(empRaw) : undefined,
+        kind: kind || undefined,
+        status: statusVal || undefined,
+      }),
+      listSickLeaveFollowups(company.id, asOf),
+      listInntektsmeldingDrafts(company.id),
+    ]);
+
+    employees = emps;
+    vacationData = vac;
+    absenceData = abs;
+    followupData = fu;
+    inntektsmeldingData = im;
+
+    populateEmployeeSelects();
+    populateAbsenceLinkSelect();
+    renderKpis();
+    renderFollowups();
+    renderVacationBalances();
+    renderAbsences();
+    renderInntektsmeldinger();
+  }
+
+  // Event listeners
+  el('#vac-year').addEventListener('change', () => {
+    const parsed = Number(el<HTMLInputElement>('#vac-year').value);
+    if (parsed >= 2000 && parsed <= 2150) {
+      selectedYear = parsed;
+      void listVacationBalances(company.id, selectedYear)
+        .then((vac) => {
+          vacationData = vac;
+          renderVacationBalances();
+          renderKpis();
+        })
+        .catch((err: unknown) => {
+          setStatus(
+            vacStatus,
+            err instanceof ApiError ? err.message : 'Klarte ikke å hente feriesaldo.',
+          );
+        });
+    }
+  });
+
+  el('#followup-refresh').addEventListener('click', () => {
+    const asOf = el<HTMLInputElement>('#followup-as-of').value || undefined;
+    void listSickLeaveFollowups(company.id, asOf)
+      .then((fu) => {
+        followupData = fu;
+        renderFollowups();
+        renderKpis();
+      })
+      .catch((err: unknown) => {
+        setStatus(
+          pageStatus,
+          err instanceof ApiError ? err.message : 'Klarte ikke å oppdatere oppfølgingskalenderen.',
+        );
+      });
+  });
+
+  el('#vac-cancel-btn').addEventListener('click', () => show(vacForm, false));
+  el('#toggle-abs-form').addEventListener('click', () => {
+    show(rejectForm, false);
+    setStatus(absFormStatus, '');
+    show(absForm, absForm.hidden);
+  });
+  el('#abs-cancel-btn').addEventListener('click', () => show(absForm, false));
+  el('#reject-cancel-btn').addEventListener('click', () => show(rejectForm, false));
+  el('#toggle-im-form').addEventListener('click', () => {
+    setStatus(imFormStatus, '');
+    populateAbsenceLinkSelect();
+    show(imForm, imForm.hidden);
+  });
+  el('#im-cancel-btn').addEventListener('click', () => show(imForm, false));
+  el('#im-emp').addEventListener('change', populateAbsenceLinkSelect);
+  el('#im-absence').addEventListener('change', () => {
+    const chosenId = Number(el<HTMLSelectElement>('#im-absence').value);
+    const match = absenceData?.items.find((a) => a.id === chosenId);
+    if (match) {
+      el<HTMLInputElement>('#im-first-day').value = match.start_date;
+      if (match.kind === 'foreldrepermisjon') {
+        el<HTMLSelectElement>('#im-ytelse').value = 'foreldrepenger';
+      } else if (match.kind === 'omsorgsdager') {
+        el<HTMLSelectElement>('#im-ytelse').value = 'omsorgspenger';
+      } else {
+        el<HTMLSelectElement>('#im-ytelse').value = 'sykepenger';
+      }
+    }
+  });
+
+  for (const id of ['#filter-emp', '#filter-kind', '#filter-status']) {
+    el(id).addEventListener('change', () => {
+      void refreshAbsencesOnly().catch((err: unknown) => {
+        setStatus(
+          absListStatus,
+          err instanceof ApiError ? err.message : 'Klarte ikke å filtrere fravær.',
+        );
+      });
+    });
+  }
+
+  vacForm.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const btn = el<HTMLButtonElement>('#vac-save-btn');
+    btn.disabled = true;
+    setStatus(vacFormStatus, '');
+    void upsertVacationEntitlement(company.id, {
+      employee_id: Number(el<HTMLInputElement>('#vac-emp-id').value),
+      year: selectedYear,
+      statutory_days: Number(el<HTMLInputElement>('#vac-statutory').value),
+      transferred_days: Number(el<HTMLInputElement>('#vac-transferred').value),
+      extra_days: Number(el<HTMLInputElement>('#vac-extra').value),
+    })
+      .then(() => {
+        show(vacForm, false);
+        setStatus(vacStatus, 'Feriekvoten er oppdatert.', 'ok');
+        return refreshAll();
+      })
+      .catch((err: unknown) => {
+        setStatus(
+          vacFormStatus,
+          err instanceof ApiError ? err.message : 'Klarte ikke å lagre feriekvoten.',
+        );
+      })
+      .finally(() => {
+        btn.disabled = false;
+      });
+  });
+
+  absForm.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const empRaw = el<HTMLSelectElement>('#abs-emp').value;
+    const startDate = el<HTMLInputElement>('#abs-start').value;
+    const endDate = el<HTMLInputElement>('#abs-end').value;
+    if (!empRaw || !startDate || !endDate) {
+      setStatus(absFormStatus, 'Velg ansatt og fyll ut fra- og til-dato.');
+      return;
+    }
+    const btn = el<HTMLButtonElement>('#abs-save-btn');
+    btn.disabled = true;
+    setStatus(absFormStatus, '');
+    void createAbsence(company.id, {
+      employee_id: Number(empRaw),
+      kind: el<HTMLSelectElement>('#abs-kind').value as AbsenceKind,
+      start_date: startDate,
+      end_date: endDate,
+      status: el<HTMLSelectElement>('#abs-status').value as 'utkast' | 'sokt',
+      degree_percent: normaliseDecimalInput(el<HTMLInputElement>('#abs-degree').value) ?? '100.00',
+      workdays: normaliseDecimalInput(el<HTMLInputElement>('#abs-workdays').value),
+      notes: el<HTMLInputElement>('#abs-notes').value.trim() || null,
+    })
+      .then((created) => {
+        el<HTMLInputElement>('#abs-workdays').value = '';
+        el<HTMLInputElement>('#abs-notes').value = '';
+        show(absForm, false);
+        setStatus(
+          absListStatus,
+          `Registrerte ${absenceKindLabel(created.kind).toLowerCase()} (${formatDays(created.workdays)}) for ${created.employee_name}.`,
+          'ok',
+        );
+        return refreshAll();
+      })
+      .catch((err: unknown) => {
+        setStatus(
+          absFormStatus,
+          err instanceof ApiError ? err.message : 'Klarte ikke å lagre fraværsregistreringen.',
+        );
+      })
+      .finally(() => {
+        btn.disabled = false;
+      });
+  });
+
+  rejectForm.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const reason = el<HTMLInputElement>('#reject-reason').value.trim();
+    if (!reason) {
+      setStatus(rejectStatus, 'Skriv inn en begrunnelse for avslaget.');
+      return;
+    }
+    const btn = el<HTMLButtonElement>('#reject-submit-btn');
+    btn.disabled = true;
+    setStatus(rejectStatus, '');
+    const absId = Number(el<HTMLInputElement>('#reject-abs-id').value);
+    void rejectAbsence(company.id, absId, reason)
+      .then(() => {
+        show(rejectForm, false);
+        setStatus(absListStatus, 'Fraværssøknaden ble avslått.', 'ok');
+        return refreshAll();
+      })
+      .catch((err: unknown) => {
+        setStatus(
+          rejectStatus,
+          err instanceof ApiError ? err.message : 'Klarte ikke å avslå søknaden.',
+        );
+      })
+      .finally(() => {
+        btn.disabled = false;
+      });
+  });
+
+  imForm.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const empRaw = el<HTMLSelectElement>('#im-emp').value;
+    const firstDay = el<HTMLInputElement>('#im-first-day').value;
+    const absLinkRaw = el<HTMLSelectElement>('#im-absence').value;
+    if (!empRaw || (!firstDay && !absLinkRaw)) {
+      setStatus(imFormStatus, 'Velg ansatt og oppgi første fraværsdag eller knytt til et fravær.');
+      return;
+    }
+    const btn = el<HTMLButtonElement>('#im-save-btn');
+    btn.disabled = true;
+    setStatus(imFormStatus, '');
+    void createInntektsmeldingDraft(company.id, {
+      employee_id: Number(empRaw),
+      absence_record_id: absLinkRaw ? Number(absLinkRaw) : null,
+      ytelse: el<HTMLSelectElement>('#im-ytelse').value as InntektsmeldingYtelse,
+      first_absence_day: firstDay || null,
+      employer_period_start: el<HTMLInputElement>('#im-agp-start').value || null,
+      employer_period_end: el<HTMLInputElement>('#im-agp-end').value || null,
+      overridden_monthly_income: normaliseDecimalInput(
+        el<HTMLInputElement>('#im-override-income').value,
+      ),
+      employer_requests_refund: el<HTMLInputElement>('#im-requests-refund').checked,
+      refund_amount_monthly: normaliseDecimalInput(el<HTMLInputElement>('#im-refund-amt').value),
+      naturalytelser_dropped_monthly:
+        normaliseDecimalInput(el<HTMLInputElement>('#im-nat-dropped').value) ?? '0.00',
+    })
+      .then((created) => {
+        el<HTMLInputElement>('#im-override-income').value = '';
+        el<HTMLInputElement>('#im-refund-amt').value = '';
+        el<HTMLInputElement>('#im-nat-dropped').value = '0,00';
+        show(imForm, false);
+        setStatus(
+          imListStatus,
+          `Opprettet utkast #${created.id} til NAV-inntektsmelding (${kroner(created.effective_monthly_income)}/mnd).`,
+          'ok',
+        );
+        return refreshAll();
+      })
+      .catch((err: unknown) => {
+        setStatus(
+          imFormStatus,
+          err instanceof ApiError
+            ? err.message
+            : 'Klarte ikke å opprette utkast til inntektsmelding.',
+        );
+      })
+      .finally(() => {
+        btn.disabled = false;
+      });
+  });
+
+  populateStaticControls();
+
+  void loadSession().then(async (session) => {
+    if (session === null) {
+      redirectToLogin();
+      return;
+    }
+    try {
+      const companies = await loadCompanies();
+      if (companies.length === 0) {
+        window.location.href = '/';
+        return;
+      }
+      const chosen = currentCompany(companies);
+      if (chosen === undefined) return;
+      company = chosen;
+      el('#orgnr').textContent = `Org.nr. ${orgnummer(company.orgnr)}`;
+      await refreshAll();
+      show(el('#fravaer-innhold'), true);
+    } catch (err: unknown) {
+      setStatus(
+        pageStatus,
+        err instanceof ApiError ? err.message : 'Klarte ikke å laste ferie og fravær.',
+      );
+    } finally {
+      el('#loading').hidden = true;
+    }
+  });
+</script>

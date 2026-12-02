@@ -585,6 +585,8 @@ def compute_year(
         liquidated = False
 
         for ev in ordered_events:
+            if after_opening_date is not None and ev.event_date <= after_opening_date:
+                continue
             if year_start <= ev.event_date <= year_end:
                 closing_state, ev_liq = _apply_class_event(closing_state, ev)
                 _apply_holder_delta(closing_holdings, ev)

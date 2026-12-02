@@ -45,6 +45,8 @@ function status(overrides: Partial<KiStatus> = {}): KiStatus {
     (current !== null &&
       current.remaining_percent > 0 &&
       (weekly === null || weekly.remaining_percent > 0));
+  const activePlan = subscription?.plan ?? current?.plan ?? null;
+  const ultraOk = paid && (activePlan === 'pro' || activePlan === 'ekspert');
   return {
     ki_enabled: true,
     model_available: true,
@@ -53,9 +55,10 @@ function status(overrides: Partial<KiStatus> = {}): KiStatus {
     subscription_available: false,
     can_manage_subscription: false,
     levels: [
-      { level: 'free', name: 'Gratis', available: true },
+      { level: 'free', name: 'Lite', available: true },
       { level: 'medium', name: 'Medium', available: paid },
       { level: 'thinking', name: 'Smart', available: paid },
+      { level: 'ultra', name: 'Ultra', available: ultraOk },
     ],
     subscription,
     weekly,
@@ -88,29 +91,52 @@ describe('the level a box shows', () => {
     expect(isAvailable('thinking', null)).toBe(true);
   });
 
-  it('knows only the three levels, named Gratis, Medium and Smart', () => {
+  it('knows the four levels, named Lite, Medium, Smart and Ultra', () => {
     expect(isKiLevel('free')).toBe(true);
     expect(isKiLevel('thinking')).toBe(true);
+    expect(isKiLevel('ultra')).toBe(true);
     expect(isKiLevel('high')).toBe(false);
     expect(isKiLevel(null)).toBe(false);
-    expect(KI_LEVEL_CHOICES.map((level) => level.name)).toEqual(['Gratis', 'Medium', 'Smart']);
-    expect(KI_LEVEL_NAMES).toEqual({ free: 'Gratis', medium: 'Medium', thinking: 'Smart' });
+    expect(KI_LEVEL_CHOICES.map((level) => level.name)).toEqual([
+      'Lite',
+      'Medium',
+      'Smart',
+      'Ultra',
+    ]);
+    expect(KI_LEVEL_NAMES).toEqual({
+      free: 'Lite',
+      medium: 'Medium',
+      thinking: 'Smart',
+      ultra: 'Ultra',
+    });
   });
 
-  it('disables medium and thinking for non-paying companies and exhausted quotas', () => {
+  it('disables ultra on Start/Pluss and enables it on Pro/Ekspert, falling back cleanly', () => {
     const unpaid = status();
     expect(isAvailable('free', unpaid)).toBe(true);
     expect(isAvailable('medium', unpaid)).toBe(false);
     expect(isAvailable('thinking', unpaid)).toBe(false);
+    expect(isAvailable('ultra', unpaid)).toBe(false);
 
     const spent = status({ current: period({ remaining_percent: 0, used_percent: 100 }) });
     expect(isAvailable('free', spent)).toBe(true);
     expect(isAvailable('medium', spent)).toBe(false);
     expect(isAvailable('thinking', spent)).toBe(false);
+    expect(isAvailable('ultra', spent)).toBe(false);
 
-    const paying = status({ current: period() });
-    expect(isAvailable('medium', paying)).toBe(true);
-    expect(isAvailable('thinking', paying)).toBe(true);
+    const pluss = status({ current: period({ plan: 'pluss', plan_name: 'KI Pluss' }) });
+    expect(isAvailable('medium', pluss)).toBe(true);
+    expect(isAvailable('thinking', pluss)).toBe(true);
+    expect(isAvailable('ultra', pluss)).toBe(false);
+    expect(pickLevel('ultra', pluss)).toBe('thinking');
+
+    const pro = status({ current: period({ plan: 'pro', plan_name: 'KI Pro' }) });
+    expect(isAvailable('ultra', pro)).toBe(true);
+    expect(pickLevel('ultra', pro)).toBe('ultra');
+
+    const ekspert = status({ current: period({ plan: 'ekspert', plan_name: 'KI Ekspert' }) });
+    expect(isAvailable('ultra', ekspert)).toBe(true);
+    expect(pickLevel('ultra', ekspert)).toBe('ultra');
   });
 });
 
@@ -132,10 +158,10 @@ describe('whether the choice is shown', () => {
 });
 
 describe('the line under the levels', () => {
-  it('points at the plans on /ki/about/#planer when the company has none', () => {
+  it('points at the plans on /planer/ when the company has none', () => {
     const hint = levelHint(status());
-    expect(hint?.text).toBe('Medium og Smart krever en KI-plan.');
-    expect(hint?.link).toEqual({ href: '/ki/about/#planer', label: 'Se KI-planene' });
+    expect(hint?.text).toBe('Medium, Smart og Ultra krever en KI-plan.');
+    expect(hint?.link).toEqual({ href: '/planer/', label: 'Se KI-planene' });
   });
 
   it('shows weekly percentage remaining for an active monthly subscription', () => {
@@ -147,7 +173,7 @@ describe('the line under the levels', () => {
           plan: 'pluss',
           plan_name: 'KI Pluss',
           status: 'active',
-          quota_label: '3× ukekvote',
+          quota_label: '5× ukekvote',
           price_excl_vat: '149.00',
           vat_amount: '37.25',
           price_incl_vat: '186.25',
@@ -168,7 +194,7 @@ describe('the line under the levels', () => {
       }),
     );
     expect(hint?.text).toBe('KI Pluss: 85 % igjen denne uken.');
-    expect(hint?.link).toEqual({ href: '/ki/about/#planer', label: 'Om KI-nivåene' });
+    expect(hint?.link).toEqual({ href: '/ki/about/#nivaer', label: 'Om KI-nivåene' });
   });
 
   it('offers plan upgrade and Monday reset date when weekly quota is spent', () => {
@@ -202,19 +228,19 @@ describe('the line under the levels', () => {
     );
     expect(hint?.text).toContain('Ukekvoten i KI Start er brukt opp (0 % igjen).');
     expect(hint?.text).toContain('mandag 30. november');
-    expect(hint?.link).toEqual({ href: '/ki/about/#planer', label: 'Bytt plan' });
+    expect(hint?.link).toEqual({ href: '/planer/', label: 'Bytt plan' });
   });
 
   it('says what is left and until when for legacy one-off periods', () => {
     const hint = levelHint(status({ current: period() }));
     expect(hint?.text).toBe('KI Pluss: 75 % igjen, til 25. desember.');
-    expect(hint?.link).toEqual({ href: '/ki/about/#planer', label: 'Om KI-nivåene' });
+    expect(hint?.link).toEqual({ href: '/ki/about/#nivaer', label: 'Om KI-nivåene' });
   });
 
   it('offers a new plan when legacy quota is spent and plans are on sale', () => {
     const hint = levelHint(status({ current: period({ remaining_percent: 0, used_percent: 100 }) }));
     expect(hint?.text).toContain('brukt opp');
-    expect(hint?.link).toEqual({ href: '/ki/about/#planer', label: 'Velg en ny plan' });
+    expect(hint?.link).toEqual({ href: '/planer/', label: 'Velg en ny plan' });
   });
 
   it('links to the level overview when quota is spent and plans are not on sale', () => {
@@ -222,7 +248,7 @@ describe('the line under the levels', () => {
       status({ plans_on_sale: false, current: period({ remaining_percent: 0, used_percent: 100 }) }),
     );
     expect(hint?.text).toContain('brukt opp');
-    expect(hint?.link).toEqual({ href: '/ki/about/#planer', label: 'Om KI-nivåene' });
+    expect(hint?.link).toEqual({ href: '/ki/about/#nivaer', label: 'Om KI-nivåene' });
   });
 
   it('does not sell a third month when the next one is already paid for', () => {
@@ -233,7 +259,7 @@ describe('the line under the levels', () => {
       }),
     );
     expect(hint?.text).toContain('Neste måned starter');
-    expect(hint?.link).toEqual({ href: '/ki/about/#planer', label: 'Om KI-nivåene' });
+    expect(hint?.link).toEqual({ href: '/ki/about/#nivaer', label: 'Om KI-nivåene' });
   });
 
   it('says nothing where there is no choice', () => {
@@ -447,5 +473,38 @@ describe('pasting images from the clipboard', () => {
     const disabledInput = { ...singleInput, disabled: true } as unknown as HTMLInputElement;
     expect(forwardFilesToInput(disabledInput, [one], () => fakeTransfer)).toBe(false);
     expect(forwardFilesToInput(multiInput, [], () => fakeTransfer)).toBe(false);
+  });
+});
+
+describe('custom AI backend hints and level selection', () => {
+  it('shows a custom backend hint linking to /utvikler/#ki-backend', () => {
+    const loyndCustom = status({
+      levels: [
+        { level: 'free', name: 'Lite', available: true },
+        { level: 'medium', name: 'Medium', available: true },
+        { level: 'thinking', name: 'Smart', available: true },
+      ],
+      custom_backend: { enabled: true, provider: 'loynd', levels: ['medium', 'thinking'] },
+    });
+    expect(levelHint(loyndCustom)).toEqual({
+      text: 'Bruker din egen Løynd-nøkkel for Medium og Smart.',
+      link: { href: '/utvikler/#ki-backend', label: 'Utviklerinnstillinger' },
+    });
+
+    const selfHosted = status({
+      levels: [
+        { level: 'free', name: 'Lite', available: false },
+        { level: 'medium', name: 'Medium', available: true },
+        { level: 'thinking', name: 'Smart', available: true },
+      ],
+      custom_backend: { enabled: true, provider: 'custom', levels: ['medium', 'thinking'] },
+    });
+    expect(levelHint(selfHosted)).toEqual({
+      text: 'Bruker egen KI-backend for Medium og Smart.',
+      link: { href: '/utvikler/#ki-backend', label: 'Utviklerinnstillinger' },
+    });
+    expect(pickLevel(null, selfHosted)).toBe('medium');
+    expect(pickLevel('free', selfHosted)).toBe('medium');
+    expect(pickLevel('thinking', selfHosted)).toBe('thinking');
   });
 });

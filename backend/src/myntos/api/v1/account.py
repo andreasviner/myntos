@@ -9,9 +9,10 @@ Separate from :mod:`myntos.api.v1.auth`, which signs people in and out. These
 endpoints assume somebody is already in and is managing what that means.
 """
 
+import logging
 from datetime import datetime
 
-from fastapi import APIRouter, Response, status
+from fastapi import APIRouter, BackgroundTasks, Response, status
 from pydantic import BaseModel, EmailStr, Field
 
 from myntos.api.deps import (
@@ -19,6 +20,7 @@ from myntos.api.deps import (
     CurrentUser,
     DbSession,
     OutgoingMail,
+    Storage,
     clear_session_cookie,
 )
 from myntos.auth.devices import describe_device
@@ -31,10 +33,55 @@ from myntos.auth.sessions import (
 )
 from myntos.core.clock import as_utc
 from myntos.core.config import get_settings
-from myntos.domain.identity import email_tokens, erasure, service, totp_service
-from myntos.domain.identity.account_mail import switch_to_email_mail
-from myntos.domain.identity.errors import EmailDeliveryUnavailableError
-from myntos.domain.identity.models import IdentityProvider
+from myntos.core.i18n import Language, current_language, normalize_language
+from myntos.core.mail import Mail, Mailer
+from myntos.domain.identity import (
+    biometric_service,
+    email_tokens,
+    erasure,
+    service,
+    totp_service,
+)
+from myntos.domain.identity.account_mail import security_event_mail, switch_to_email_mail
+from myntos.domain.identity.errors import (
+    EmailDeliveryUnavailableError,
+)
+from myntos.domain.identity.models import BiometricPlatform, IdentityProvider, User
+
+logger = logging.getLogger(__name__)
+
+
+async def _send_quietly(post: Mailer, message: Mail) -> None:
+    try:
+        await post.send(message)
+    except Exception:
+        logger.exception("failed to send account security alert mail")
+
+
+def _notify_security_event(
+    background: BackgroundTasks,
+    post: Mailer,
+    user: User,
+    *,
+    event_nb: str,
+    event_en: str,
+) -> None:
+    if not post.configured:
+        return
+    base = get_settings().frontend_base_url.rstrip("/")
+    background.add_task(
+        _send_quietly,
+        post,
+        security_event_mail(
+            to=user.email,
+            full_name=user.full_name,
+            event_nb=event_nb,
+            event_en=event_en,
+            url=f"{base}/konto/",
+            language=normalize_language(user.preferred_language),
+        ),
+    )
+
 
 router = APIRouter(prefix="/account", tags=["account"])
 
@@ -116,9 +163,11 @@ class TotpStatusResponse(BaseModel):
 
 
 class TotpPasswordRequest(BaseModel):
-    """Current password required before starting, disabling, or regenerating 2FA codes."""
+    """Current password (plus 2FA code when active) required for TOTP security changes."""
 
     password: str | None = Field(default=None, max_length=1024)
+    # Required when disabling TOTP or rotating recovery codes (SEC-19).
+    code: str | None = Field(default=None, max_length=64)
 
 
 class TotpSetupResponse(BaseModel):
@@ -144,16 +193,98 @@ class TotpRecoveryCodesResponse(BaseModel):
     recovery_codes: list[str]
 
 
+class BiometricDeviceEnrollRequest(BaseModel):
+    """Register an iOS or Android device public key for Face ID / Biometric sign-in."""
+
+    device_name: str = Field(
+        min_length=1,
+        max_length=120,
+        description="Human-readable device label shown on /konto/, e.g. 'iPhone 16 Pro'.",
+    )
+    platform: BiometricPlatform = Field(description="Mobile platform: `ios` or `android`.")
+    public_key_spki: str = Field(
+        min_length=32,
+        max_length=512,
+        description="Base64-encoded X.509 SPKI DER (or PEM) NIST P-256 public key.",
+    )
+    password: str | None = Field(default=None, max_length=1024)
+    totp_code: str | None = Field(default=None, max_length=64)
+
+
+class BiometricDeviceInfo(BaseModel):
+    """One enrolled mobile device allowed to sign in with Face ID / Biometrics."""
+
+    id: int
+    device_name: str
+    platform: BiometricPlatform
+    created_at: datetime
+    last_used_at: datetime | None
+
+
+class BiometricDeviceEnrollResponse(BiometricDeviceInfo):
+    """Enrolled biometric device plus its one-time ``device_key_id`` identifier."""
+
+    device_key_id: str = Field(
+        description=(
+            "Opaque 256-bit device identifier stored in platform secure storage alongside the "
+            "biometric private key. Returned once at enrollment; only its SHA-256 digest is stored."
+        )
+    )
+
+
+class AccountPreferencesRequest(BaseModel):
+    """Account-level user preferences persisted across browsers and portals."""
+
+    preferred_language: Language = Field(
+        description=(
+            "Preferred interface, email, and AI response language: "
+            "`nb` (Norwegian Bokmål) or `en` (English)."
+        )
+    )
+
+
+class AccountPreferencesResponse(BaseModel):
+    """Saved account-level user preferences."""
+
+    preferred_language: Language
+
+
+@router.patch("/preferences")
+async def update_preferences(
+    payload: AccountPreferencesRequest,
+    user: CurrentUser,
+    db: DbSession,
+) -> AccountPreferencesResponse:
+    """Update the signed-in person's account preferences, such as preferred language.
+
+    Saves ``preferred_language`` (``"nb"`` for Norwegian Bokmål or ``"en"`` for
+    English) on the user's account so the web app, employee portal, timesheets
+    portal, account emails, and AI responses follow the chosen language across
+    devices. Browser sessions only; closed to API keys (403 ``not_for_agent_keys``).
+    """
+    user.preferred_language = payload.preferred_language
+    await db.flush()
+    return AccountPreferencesResponse(
+        preferred_language=normalize_language(user.preferred_language)
+    )
+
+
 @router.get("/sessions")
 async def sessions(user: CurrentUser, session: CurrentSession, db: DbSession) -> list[SessionInfo]:
-    """Every session that could still be used to act as the caller."""
+    """List every active browser or bearer session that can currently act as the caller.
+
+    Returns each session's ``id``, device summary, creation/last-seen/expiry
+    timestamps, and ``current: true`` on the session making the request.
+    Browser sessions only; closed to API keys (403 ``not_for_agent_keys``).
+    """
+    lang = current_language()
     return [
         SessionInfo(
             id=row.id,
             created_at=row.created_at,
             last_seen_at=row.last_seen_at,
             expires_at=row.expires_at,
-            device=describe_device(row.user_agent),
+            device=describe_device(row.user_agent, language=lang),
             current=row.id == session.id,
         )
         for row in await list_live_sessions(db, user.id)
@@ -168,7 +299,12 @@ async def end_session(
     db: DbSession,
     response: Response,
 ) -> None:
-    """Sign out one device. Ending the one in hand is an ordinary sign-out."""
+    """Sign out a single active session by id, immediately invalidating its cookie or token.
+
+    Ending the caller's current session also clears the ``myntos_session`` cookie.
+    Refusals: 404 ``session_not_found`` for unknown or another user's session id.
+    Browser sessions only; closed to API keys.
+    """
     target = await get_own_session(db, user_id=user.id, session_id=session_id)
     revoke_session(target)
     if target.id == session.id:
@@ -249,6 +385,7 @@ async def switch_to_email(
             # In the fragment, as every mailed link is: see auth._frontend_link.
             url=f"{settings.frontend_base_url.rstrip('/')}/bytt-til-epost/#token={link.token}",
             minutes=settings.password_reset_lifetime_minutes,
+            language=normalize_language(user.preferred_language),
         )
     )
     return SwitchToEmailResponse(sent=delivery.sent, email=user.email)
@@ -258,7 +395,13 @@ async def switch_to_email(
 async def erasure_plan(
     user: CurrentUser, session: CurrentSession, db: DbSession
 ) -> ErasurePlanResponse:
-    """Say what deleting the account would delete, keep and refuse, before asking."""
+    """Preview what deleting the account (GDPR erasure) will erase, retain, or refuse.
+
+    Inspects every company membership and statutory 5-year bookkeeping retention
+    requirement before ``POST /api/v1/account/erasure`` is called, indicating
+    whether reauthentication or transferring sole ownership is required first.
+    Browser sessions only; closed to API keys.
+    """
     plan = await erasure.plan_erasure(db, user)
     return ErasurePlanResponse(
         companies=[
@@ -284,6 +427,7 @@ async def erase(
     user: CurrentUser,
     session: CurrentSession,
     db: DbSession,
+    storage: Storage,
     response: Response,
 ) -> None:
     """Delete the account. Cannot be undone, which is why it asks for proof first.
@@ -295,7 +439,7 @@ async def erase(
     await service.confirm_identity(
         db, user, password=payload.password, session=session, action="slette kontoen"
     )
-    await erasure.erase_account(db, user)
+    await erasure.erase_account(db, user, storage=storage)
     clear_session_cookie(response)
 
 
@@ -329,10 +473,12 @@ async def totp_setup(
     user: CurrentUser,
     session: CurrentSession,
     db: DbSession,
+    post: OutgoingMail,
 ) -> TotpSetupResponse:
     """Start setting up TOTP two-factor authentication («Sett opp tofaktorautentisering»).
 
-    Requires confirming the account's current password. Stores an encrypted
+    Requires confirming the account's current password (and a confirmed email
+    address when outgoing mail is configured, SEC-08). Stores an encrypted
     unconfirmed TOTP secret and returns the Base32 secret and standard
     ``otpauth://totp/Myntos:...`` URI once so the page can render a local SVG
     QR code. Login does not ask for a 2FA code until ``POST /account/totp/confirm``
@@ -340,6 +486,7 @@ async def totp_setup(
 
     Refusals:
 
+    - 403 ``email_verification_required``: confirm your email address first.
     - 409 ``bankid_account``: BankID accounts sign in with BankID alone.
     - 409 ``no_password_set``: accounts without a password use their provider's 2FA.
     - 409 ``totp_already_enabled``: disable existing 2FA before setting up a new one.
@@ -347,7 +494,13 @@ async def totp_setup(
     - 429 ``account_locked``: too many wrong password or 2FA attempts.
     - 503 ``totp_not_available``: ``TOTP_ENCRYPTION_KEY`` is not configured.
     """
-    setup = await totp_service.begin_setup(db, user, password=payload.password, session=session)
+    setup = await totp_service.begin_setup(
+        db,
+        user,
+        password=payload.password,
+        session=session,
+        require_verified_email=post.configured,
+    )
     return TotpSetupResponse(
         secret=setup.secret,
         otpauth_uri=setup.otpauth_uri,
@@ -360,24 +513,30 @@ async def totp_setup(
 
 @router.post("/totp/confirm")
 async def totp_confirm(
-    payload: TotpConfirmRequest, user: CurrentUser, db: DbSession
+    payload: TotpConfirmRequest,
+    user: CurrentUser,
+    session: CurrentSession,
+    db: DbSession,
+    post: OutgoingMail,
+    background: BackgroundTasks,
 ) -> TotpRecoveryCodesResponse:
     """Confirm TOTP setup with a 6-digit code and issue 8 one-time recovery codes.
 
     Verifies the first 6-digit code from the user's authenticator app against
     the pending secret from ``POST /account/totp/setup``, marks 2FA active,
-    records the used time step against replay, and returns 8 single-use
-    recovery codes once (stored only as SHA-256 hashes). Closed to agent keys.
-
-    Refusals:
-
-    - 409 ``bankid_account``, ``no_password_set``, ``totp_not_pending`` or
-      ``totp_already_enabled``.
-    - 422 ``totp_confirmation_failed``: the 6-digit code did not match; counts toward lockout.
-    - 429 ``account_locked``: account temporarily locked after too many wrong attempts.
-    - 503 ``totp_not_available``: ``TOTP_ENCRYPTION_KEY`` is missing or invalid.
+    records the used time step against replay, revokes all other sessions, and
+    returns 8 single-use recovery codes once (stored only as SHA-256 hashes).
+    Closed to agent keys.
     """
     codes = await totp_service.confirm_setup(db, user, code=payload.code)
+    await revoke_all_sessions(db, user.id, except_session_id=session.id)
+    _notify_security_event(
+        background,
+        post,
+        user,
+        event_nb="tofaktorautentisering (TOTP) ble slått på",
+        event_en="two-factor authentication (TOTP) was enabled",
+    )
     return TotpRecoveryCodesResponse(recovery_codes=codes)
 
 
@@ -387,20 +546,24 @@ async def totp_regenerate_recovery_codes(
     user: CurrentUser,
     session: CurrentSession,
     db: DbSession,
+    post: OutgoingMail,
+    background: BackgroundTasks,
 ) -> TotpRecoveryCodesResponse:
     """Generate 8 new single-use recovery codes, invalidating all previous ones.
 
-    Requires confirming the current password. Returns the new codes once; only
-    their SHA-256 digests are stored. Closed to agent keys.
-
-    Refusals:
-
-    - 409 ``bankid_account`` / ``no_password_set`` / ``totp_not_enabled``.
-    - 403 ``reauthentication_required`` / ``reauthentication_failed``: password missing or wrong.
-    - 429 ``account_locked``: account temporarily locked after too many wrong attempts.
+    Requires confirming the current password and a valid TOTP/recovery code.
+    Revokes all other sessions. Closed to agent keys.
     """
     codes = await totp_service.regenerate_recovery_codes(
-        db, user, password=payload.password, session=session
+        db, user, password=payload.password, code=payload.code, session=session
+    )
+    await revoke_all_sessions(db, user.id, except_session_id=session.id)
+    _notify_security_event(
+        background,
+        post,
+        user,
+        event_nb="nye gjenopprettingskoder for tofaktorautentisering ble laget",
+        event_en="new two-factor recovery codes were generated",
     )
     return TotpRecoveryCodesResponse(recovery_codes=codes)
 
@@ -411,16 +574,141 @@ async def totp_disable(
     user: CurrentUser,
     session: CurrentSession,
     db: DbSession,
+    post: OutgoingMail,
+    background: BackgroundTasks,
 ) -> None:
     """Turn off two-factor authentication and delete all TOTP secrets and recovery codes.
 
-    Requires confirming the current password. POST with a JSON body rather than
-    DELETE because the password travels in the body. Closed to agent keys.
-
-    Refusals:
-
-    - 409 ``bankid_account`` / ``totp_not_enabled``.
-    - 403 ``reauthentication_required`` / ``reauthentication_failed``: password missing or wrong.
-    - 429 ``account_locked``: account temporarily locked after too many wrong attempts.
+    Requires confirming the current password and a valid TOTP/recovery code.
+    Revokes all other sessions. Closed to agent keys.
     """
-    await totp_service.disable_totp(db, user, password=payload.password, session=session)
+    await totp_service.disable_totp(
+        db, user, password=payload.password, code=payload.code, session=session
+    )
+    await revoke_all_sessions(db, user.id, except_session_id=session.id)
+    _notify_security_event(
+        background,
+        post,
+        user,
+        event_nb="tofaktorautentisering (TOTP) ble slått av",
+        event_en="two-factor authentication (TOTP) was disabled",
+    )
+
+
+# --- Mobile biometric devices (Face ID / Android Biometrics) --------------------
+
+
+@router.get("/devices")
+async def list_biometric_devices(user: CurrentUser, db: DbSession) -> list[BiometricDeviceInfo]:
+    """List mobile devices enrolled for Face ID / Touch ID / Android biometric sign-in.
+
+    Shown under «Mobilenheter med biometri» on ``/konto/`` so the person can see
+    every phone or tablet holding a biometric key for their account and revoke
+    a lost or replaced device immediately. Human sessions only; closed to API keys.
+    """
+    rows = await biometric_service.list_active_devices(db, user.id)
+    return [
+        BiometricDeviceInfo(
+            id=row.id,
+            device_name=row.device_name,
+            platform=row.platform,
+            created_at=as_utc(row.created_at),
+            last_used_at=as_utc(row.last_used_at) if row.last_used_at else None,
+        )
+        for row in rows
+    ]
+
+
+@router.post("/devices", status_code=status.HTTP_201_CREATED)
+async def enroll_biometric_device(
+    payload: BiometricDeviceEnrollRequest,
+    user: CurrentUser,
+    session: CurrentSession,
+    db: DbSession,
+    post: OutgoingMail,
+    background: BackgroundTasks,
+) -> BiometricDeviceEnrollResponse:
+    """Register a mobile device's NIST P-256 public key for Face ID / Biometric sign-in.
+
+    Requires re-authentication (password or fresh login within 10 minutes, plus a
+    TOTP/recovery code if TOTP is active) so a hijacked session cookie cannot
+    implant a persistent passwordless backdoor (SEC-06).
+    """
+    if await service.is_bankid_account(db, user.id):
+        from myntos.domain.identity.errors import BankidAccountError
+
+        raise BankidAccountError(
+            "kontoen logger inn med BankID og kan ikke sette opp biometrisk nøkkel her. "
+            "BankID er den eneste måten inn på kontoen."
+        )
+    await service.confirm_identity(
+        db,
+        user,
+        password=payload.password,
+        session=session,
+        action="legge til biometrisk innlogging",
+    )
+    await totp_service.verify_second_factor(db, user, code=payload.totp_code)
+    enrolled = await biometric_service.enroll_device(
+        db,
+        user,
+        device_name=payload.device_name,
+        platform=payload.platform,
+        public_key_spki=payload.public_key_spki,
+    )
+    device = enrolled.device
+    _notify_security_event(
+        background,
+        post,
+        user,
+        event_nb=f"ny mobilenhet med biometri («{device.device_name}») ble lagt til",
+        event_en=f"a new biometric mobile device ('{device.device_name}') was enrolled",
+    )
+    return BiometricDeviceEnrollResponse(
+        id=device.id,
+        device_name=device.device_name,
+        platform=device.platform,
+        created_at=as_utc(device.created_at),
+        last_used_at=as_utc(device.last_used_at) if device.last_used_at else None,
+        device_key_id=enrolled.device_key_id,
+    )
+
+
+@router.delete("/devices/{device_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def revoke_biometric_device(
+    device_id: int,
+    user: CurrentUser,
+    db: DbSession,
+    post: OutgoingMail,
+    background: BackgroundTasks,
+) -> None:
+    """Revoke one mobile biometric device so Face ID / Biometrics can no longer sign in from it.
+
+    Immediately invalidates the device's public key and deletes any open login
+    challenges. Existing sessions opened by that phone remain listed under
+    «Innloggingene dine» where they can also be signed out.
+
+    Refusals: 404 ``biometric_device_not_found`` for an unknown, already-revoked,
+    or another user's device id. Human sessions only; closed to API keys.
+    """
+    await biometric_service.revoke_device(db, user_id=user.id, device_id=device_id)
+    _notify_security_event(
+        background,
+        post,
+        user,
+        event_nb="en mobilenhet med biometri ble fjernet",
+        event_en="a biometric mobile device was revoked",
+    )
+
+
+@router.post("/devices/revoke-all", status_code=status.HTTP_204_NO_CONTENT)
+async def revoke_all_biometric_devices(
+    user: CurrentUser,
+    db: DbSession,
+) -> None:
+    """Revoke every enrolled mobile biometric device on the caller's account.
+
+    Useful after losing a phone or changing security posture. Human sessions
+    only; closed to API keys.
+    """
+    await biometric_service.revoke_all_devices(db, user.id)

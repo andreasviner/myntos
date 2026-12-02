@@ -1,0 +1,237 @@
+---
+import AnsattLayout from '../layouts/AnsattLayout.astro';
+---
+
+<AnsattLayout title="Invitasjon | Myntos Ansattportal" chrome="minimal">
+  <section id="inv-loading" class="card"><p class="muted">Sjekker invitasjonen …</p></section>
+
+  <section id="inv-error" class="card" hidden>
+    <h1 style="margin:0 0 0.4rem;">Denne lenken virker ikke lenger</h1>
+    <p id="inv-error-msg" class="muted"></p>
+    <a class="btn btn-ghost" href="/logg-inn/">Gå til innlogging</a>
+  </section>
+
+  <section id="inv-card" class="card" hidden>
+    <p class="badge badge-ok" style="margin-bottom:0.5rem;">Invitasjon til Myntos Ansattportal</p>
+    <h1 id="inv-title" style="margin:0 0 0.35rem; font-size:1.45rem;">Velkommen</h1>
+    <p id="inv-intro" class="muted-sm" style="margin:0 0 1rem;"></p>
+
+    <dl class="meta-dl">
+      <dt>Selskap</dt><dd id="inv-company" data-no-translate></dd>
+      <dt>Rolle</dt><dd id="inv-role"></dd>
+      <dt>Sendt til</dt><dd id="inv-email" data-no-translate></dd>
+      <dt>Gyldig til</dt><dd id="inv-expires"></dd>
+    </dl>
+
+    <div class="notice notice-ok" style="margin-top:0.85rem;">
+      Ansattportalen gir deg tilgang til dine egne lønnsslipper, vakter, ferie, utlegg og
+      timelister — helt adskilt fra selskapets regnskap og kollegers opplysninger.
+    </div>
+
+    <div id="inv-action-err" class="notice notice-err" hidden></div>
+
+    <div id="inv-signed-in" hidden style="margin-top:1rem;">
+      <p id="inv-signed-in-msg" class="muted-sm"></p>
+      <div style="display:flex; flex-wrap:wrap; gap:0.5rem;">
+        <button id="btn-accept-now" class="btn btn-primary" type="button">Godta invitasjonen</button>
+        <button id="btn-switch-account" class="btn btn-ghost" type="button" hidden>
+          Logg ut og bytt konto
+        </button>
+      </div>
+    </div>
+
+    <div id="inv-auth-box" hidden style="margin-top:1rem;">
+      <div id="inv-oauth" class="stack" style="margin-bottom:0.9rem;"></div>
+      <form id="inv-signup-form" class="stack">
+        <h2 style="margin:0; font-size:1rem;">Opprett konto og godta</h2>
+        <div class="field">
+          <label for="su-name">Fullt navn</label>
+          <input id="su-name" class="input" type="text" required maxlength="200" />
+        </div>
+        <div class="field">
+          <label for="su-password">Velg passord (minst 12 tegn)</label>
+          <input id="su-password" class="input" type="password" required minlength="12" autocomplete="new-password" />
+        </div>
+        <button class="btn btn-primary" type="submit">Opprett konto og bli med</button>
+      </form>
+      <div style="margin-top:0.9rem; padding-top:0.9rem; border-top:1px solid var(--border);">
+        <a id="inv-existing-login" class="btn btn-ghost" href="/logg-inn/" style="width:100%;">
+          Jeg har allerede en Myntos-konto — logg inn
+        </a>
+      </div>
+    </div>
+  </section>
+</AnsattLayout>
+
+<script>
+  import { ApiError, api, type InvitationLookup } from '../lib/api';
+  import { ROLE_LABELS, fmtDateNo } from '../lib/format';
+  import { syncLanguageFromSession, t } from '../lib/i18n';
+
+  const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+  const INVITE_STORAGE_KEY = 'myntos.pending-invite';
+  const params = new URLSearchParams(window.location.search);
+  const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+  const rawToken = (hashParams.get('token') || params.get('token') || '').trim();
+  let token = rawToken;
+  if (token) {
+    try {
+      window.sessionStorage.setItem(INVITE_STORAGE_KEY, token);
+    } catch {
+      // Ignore storage failures.
+    }
+    if (window.location.search.includes('token=') || window.location.hash.includes('token=')) {
+      window.history.replaceState(null, '', window.location.pathname);
+    }
+  } else {
+    try {
+      token = (window.sessionStorage.getItem(INVITE_STORAGE_KEY) || '').trim();
+    } catch {
+      token = '';
+    }
+  }
+  let lookup: InvitationLookup | null = null;
+
+  function showFatal(msg: string) {
+    $('inv-loading').hidden = true;
+    $('inv-error-msg').textContent = msg;
+    $('inv-error').hidden = false;
+  }
+
+  function showActionErr(msg: string) {
+    const el = $('inv-action-err');
+    el.textContent = msg;
+    el.hidden = false;
+  }
+
+  async function init() {
+    if (!token) return showFatal('Invitasjonslenken mangler kode.');
+    try {
+      lookup = await api.lookupInvitation(token);
+    } catch (err) {
+      if (err instanceof ApiError && (err.status === 400 || err.status === 404)) {
+        try {
+          window.sessionStorage.removeItem(INVITE_STORAGE_KEY);
+        } catch {
+          // Ignore storage failures.
+        }
+      }
+      return showFatal(err instanceof Error ? err.message : 'Invitasjonen er ugyldig eller utløpt.');
+    }
+
+    $('inv-loading').hidden = true;
+    $('inv-card').hidden = false;
+    $('inv-title').textContent = `Bli med i ${lookup.company_name}`;
+    $('inv-intro').textContent = lookup.inviter_name
+      ? `${lookup.inviter_name} har invitert deg til ${lookup.company_name}.`
+      : `Du er invitert til ${lookup.company_name}.`;
+    $('inv-company').textContent = lookup.company_name;
+    $('inv-role').textContent = ROLE_LABELS[lookup.role] ?? lookup.role;
+    $('inv-email').textContent = lookup.email;
+    $('inv-expires').textContent = fmtDateNo(lookup.expires_at);
+    if (lookup.full_name) $<HTMLInputElement>('su-name').value = lookup.full_name;
+
+    const backHere = '/invitasjon/';
+    ($<HTMLAnchorElement>('inv-existing-login')).href = `/logg-inn/?neste=${encodeURIComponent(backHere)}`;
+
+    const callbackError = params.get('error');
+    if (callbackError) {
+      showActionErr(
+        t(
+          'Innloggingen hos leverandøren ble avbrutt eller feilet. Prøv igjen.',
+          'Sign-in with the provider was cancelled or failed. Please try again.',
+        ),
+      );
+    }
+
+    try {
+      const session = await api.me();
+      document.documentElement.dataset.auth = 'inn';
+      syncLanguageFromSession(session.user.preferred_language);
+      $('inv-signed-in').hidden = false;
+      const sameEmail = session.user.email.toLowerCase() === lookup.email.toLowerCase();
+      const acceptBtn = $<HTMLButtonElement>('btn-accept-now');
+      const switchBtn = $<HTMLButtonElement>('btn-switch-account');
+      if (sameEmail) {
+        $('inv-signed-in-msg').textContent = t(
+          `Du er innlogget som ${session.user.email}.`,
+          `You are signed in as ${session.user.email}.`,
+        );
+      } else {
+        $('inv-signed-in-msg').textContent = t(
+          `Du er innlogget som ${session.user.email}, men invitasjonen er sendt til ${lookup.email}. Logg ut for å godta med riktig konto.`,
+          `You are signed in as ${session.user.email}, but this invitation was sent to ${lookup.email}. Sign out to accept with the invited account.`,
+        );
+        acceptBtn.hidden = true;
+        switchBtn.hidden = false;
+        switchBtn.onclick = async () => {
+          try {
+            await api.logout();
+          } finally {
+            window.location.reload();
+          }
+        };
+      }
+      acceptBtn.onclick = async () => {
+        try {
+          await api.acceptInvitation(token);
+          try {
+            window.sessionStorage.removeItem(INVITE_STORAGE_KEY);
+          } catch {
+            // Ignore storage failures.
+          }
+          window.location.replace('/');
+        } catch (err) {
+          showActionErr(err instanceof Error ? err.message : 'Kunne ikke godta.');
+        }
+      };
+    } catch {
+      $('inv-auth-box').hidden = false;
+      try {
+        const prov = await api.providers();
+        const box = $('inv-oauth');
+        const returnUrl = `${window.location.origin}${backHere}`;
+        for (const p of prov.providers) {
+          const a = document.createElement('a');
+          a.className = 'btn btn-ghost';
+          a.href = api.providerStartUrl(p.code, returnUrl, 'signup');
+          a.textContent = t(`Fortsett med ${p.label}`, `Continue with ${p.label}`);
+          box.appendChild(a);
+        }
+      } catch {
+        // Optional
+      }
+      $('inv-signup-form').onsubmit = async (ev) => {
+        ev.preventDefault();
+        if (!lookup) return;
+        try {
+          const fullName = $<HTMLInputElement>('su-name').value.trim();
+          await api.register({
+            email: lookup.email,
+            full_name: fullName,
+            password: $<HTMLInputElement>('su-password').value,
+            organization_name: fullName,
+          });
+          await api.acceptInvitation(token);
+          try {
+            window.sessionStorage.removeItem(INVITE_STORAGE_KEY);
+          } catch {
+            // Ignore storage failures.
+          }
+          window.location.replace('/');
+        } catch (err) {
+          showActionErr(err instanceof Error ? err.message : 'Kunne ikke opprette konto.');
+        }
+      };
+    }
+  }
+
+  init();
+</script>
+
+<style>
+  .meta-dl { display: grid; grid-template-columns: auto 1fr; gap: 0.35rem 1rem; margin: 0; font-size: 0.9rem; }
+  .meta-dl dt { color: var(--muted); font-weight: 600; }
+  .meta-dl dd { margin: 0; color: var(--fg-strong); }
+  .stack { display: flex; flex-direction: column; gap: 0.65rem; }
+</style>

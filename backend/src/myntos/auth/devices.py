@@ -19,6 +19,8 @@ also says "Safari"). A wrong guess costs a label; a library that tracks every
 user agent on the market costs a dependency for a cosmetic answer.
 """
 
+from myntos.core.i18n import Language
+
 # Ordered: the first match wins, so the browsers that also claim to be Chrome or
 # Safari come before them.
 _BROWSERS: tuple[tuple[str, str], ...] = (
@@ -52,15 +54,22 @@ _SYSTEMS: tuple[tuple[str, str], ...] = (
 _PROGRAMS: tuple[str, ...] = ("curl/", "python-httpx/", "python-requests/", "testclient")
 
 
-def describe_device(user_agent: str | None) -> str | None:
+def describe_device(user_agent: str | None, *, language: Language = "nb") -> str | None:
     """A short, human description of ``user_agent``, or ``None`` when unknown."""
     if not user_agent:
         return None
+    en = language == "en"
     lowered = user_agent.lower()
     if any(program.lower() in lowered for program in _PROGRAMS):
-        return "Skript eller program"
+        return "Script or program" if en else "Skript eller program"
+    if "myntosmobile/" in lowered:
+        if "ios" in lowered or "iphone" in lowered or "ipad" in lowered:
+            return "Myntos app on iOS" if en else "Myntos-appen på iOS"
+        if "android" in lowered:
+            return "Myntos app on Android" if en else "Myntos-appen på Android"
+        return "Myntos app" if en else "Myntos-appen"
     browser = next((name for marker, name in _BROWSERS if marker in user_agent), None)
     system = next((name for marker, name in _SYSTEMS if marker in user_agent), None)
     if browser and system:
-        return f"{browser} på {system}"
+        return f"{browser} on {system}" if en else f"{browser} på {system}"
     return browser or system

@@ -34,7 +34,7 @@ and lets a person mark false positives as «Dette er riktig».
   review, but can open and read finished reports under «Tidligere analyser».
 - For «Medium» or «Smart»: an active KI plan with weekly quota left
   ([Buy a KI plan](https://myntos.no/llms/help/ai/buy-a-ki-plan.md)).
-  «Gratis» works for every company with KI on, with no plan needed.
+  «Lite» works for every company with KI on, with no plan needed.
 
 ## Steps
 
@@ -42,14 +42,14 @@ and lets a person mark false positives as «Dette er riktig».
    period at the top («I år», «Siste 12 måneder», «I fjor» or an older year
    under «Eldre år»).
 2. Scroll to the **«Gå dypere»** card.
-3. Under «KI-nivå», choose «Gratis», «Medium» or «Smart».
+3. Under «KI-nivå», choose «Lite», «Medium» or «Smart».
 4. Press **«KI-revisor»**.
    - If the books and dismissed findings have not changed since a KI-revisor
      review of the same period at that level (or a higher level), the stored
      report opens immediately without asking the model again and without using
      any quota.
    - Otherwise a progress bar appears, stepping through «Leser bilagene» (only
-     for unread vouchers, always at «Gratis» so it counts against no quota),
+     for unread vouchers, always at «Lite» so it counts against no quota),
      «Regner ut tallene», «Spør KI-en (… )» and «Sjekker svaret».
    - The line underneath says **«Du kan lukke siden. Gjennomgangen blir
      liggende her.»** They can leave the page and return later; the finished
@@ -129,7 +129,7 @@ voucher from the period (capped at five).
 - KI-revisor never posts, reverses or edits anything in the books. To fix a
   real mistake, click the voucher number to open it on «Bilag» and correct or
   reverse it where it belongs.
-- Reading unread vouchers first always runs at «Gratis» in Norway and counts
+- Reading unread vouchers first always runs at «Lite» in Norway and counts
   against no KI plan. Only the review step itself counts against the weekly
   quota at «Medium» or «Smart».
 - Findings dismissed with «Dette er riktig» are excluded from later KI-revisor

@@ -107,6 +107,7 @@ from myntos.saft.voucher_import import (
     MonthCount,
     VoucherImport,
     account_map,
+    normalize_standard_tax_code,
     plan,
     post,
     split_code,
@@ -166,6 +167,7 @@ class YearReport:
     already_imported: int
     later: int
     months: list[MonthCount]
+    software_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -497,7 +499,7 @@ def observed_rates(files: Sequence[SaftEntries]) -> dict[str, set[Decimal]]:
             for line in transaction.lines:
                 for tax in line.taxes:
                     stripped, _ = split_code(tax.code)
-                    standard = file_codes.get(tax.code) or stripped
+                    standard = normalize_standard_tax_code(file_codes.get(tax.code) or stripped)
                     seen.setdefault(standard, set()).add((tax.percentage / 100).quantize(_RATE))
     return seen
 
@@ -878,6 +880,7 @@ async def apply(
                 already_imported=planned.already_imported,
                 later=planned.later,
                 months=planned.months,
+                software_id=balances.software_id,
             )
         )
     if vat_filed:

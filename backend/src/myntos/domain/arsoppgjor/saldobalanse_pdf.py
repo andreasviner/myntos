@@ -10,7 +10,7 @@ to the posted ``IB`` voucher, compatible with every PDF viewer and thumbnailer.
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import datetime
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
@@ -179,9 +179,9 @@ def render_saldobalanse_pdf(
 
     # Footer on every page
     total_pages = len(pages)
-    footer_date = (archived_at.astimezone(_OSLO).date() if archived_at else date.today()).strftime(
-        "%d.%m.%Y"
-    )
+    footer_date = (
+        archived_at.astimezone(_OSLO).date() if archived_at else datetime.now(_OSLO).date()
+    ).strftime("%d.%m.%Y")
     for number, p in enumerate(pages, start=1):
         p.line(MARGIN, MARGIN + 12, _RIGHT_X, width=0.4, grey=0.75)
         p.text(

@@ -8,10 +8,16 @@ frozen file reaches the customer and how supplier EHF invoices arrive in Myntos.
 
 Peppol is not something a program joins on its own: every sender and every
 receiver goes through an access point certified by OpenPeppol. This deployment
-uses **Ademico Software** (Belgium, EEA), through its Peppol REST API
-(`https://peppol-api1.ademico-software.com/domibus` for Basic Auth,
-`https://peppol-api.ademico-software.com` for OAuth2), chosen on 2026-11-25 in
-place of Recommand (which was built 2026-11-01 as send-only).
+uses **Ademico Software** (Belgium, EEA), through its Peppol REST API V2
+(`https://peppol-api.ademico-software.com` with OAuth2 client credentials from
+`https://peppol-oauth2.ademico-software.com/oauth2/token`, scope
+`peppol/document`; legacy Basic Auth fallback uses
+`https://peppol-api1.ademico-software.com/domibus`). Every V2 request carries
+`ADEMICO_TOKEN` in the `X-ADEMICO-ENVIRONMENT-TOKEN` header rather than an
+`accessToken` query parameter, which V2 rejects. Chosen on 2026-11-25 in place
+of Recommand (which was built 2026-11-01 as send-only), migrated from V1 to V2
+on 2026-11-29 (V1 retires 2027-05-29), and switched from Basic Auth to OAuth2
+client credentials on 2026-12-01.
 
 Code:
 - `backend/src/myntos/integrations/ademico.py` (the Ademico REST client)
@@ -40,7 +46,7 @@ message telling the user to send the PDF themselves.
 
 ### The frozen XML, byte for byte
 
-`POST /api/peppol/v1/invoices/ubl-submissions` sends the stored `ehf_xml`
+`POST /api/peppol/v2/invoices/ubl-submissions` sends the stored `ehf_xml`
 unchanged as `multipart/form-data`. Ademico validates XSD/Schematron and queues
 the AS4 delivery. Nothing is regenerated from JSON.
 
@@ -107,27 +113,34 @@ data leave Myntos.
 ### A webhook, with a sweep behind it
 
 Ademico reports events for **every** legal entity under this deployment's
-credentials: deliveries (`DOCUMENT_SENT`, `DOCUMENT_SEND_FAILED`), a buyer's
-answer (`INVOICE_RESPONSE_RECEIVED`, `MLR_RECEIVED`) and received documents
-(`DOCUMENT_RECEIVED`). Until 2026-11-25 Myntos asked for them every minute
-(`GET /api/peppol/v1/notifications`). Now Ademico pushes each event to
-`POST /api/v1/webhooks/ademico` as it happens (`peppol_sync.handle_push`), and
-a slow sweep catches whatever no push brought.
+credentials: deliveries (`INVOICE_SENDING`: `DOCUMENT_SENT`,
+`DOCUMENT_SEND_FAILED`), a buyer's answer (`INVOICE_RESPONSE_RECEIVING`:
+`INVOICE_RESPONSE_RECEIVED`; `MLR_RECEIVING`: `MLR_RECEIVED`) and received
+documents (`INVOICE_RECEIVING`: `DOCUMENT_RECEIVED`). Until 2026-11-25 Myntos
+asked for them every minute (`GET …/notifications`). Now Ademico pushes each
+event to `POST /api/v1/webhooks/ademico` as it happens (`peppol_sync.handle_push`),
+and a slow sweep catches whatever no push brought.
 
-**What Ademico is told.** `PUT /api/peppol/v1/settings/webhooks` with
-`active: true`, the URL in `ADEMICO_WEBHOOK_URL`, Basic Auth with user
-`ademico` and password `ADEMICO_WEBHOOK_SECRET`, and `bulk: false`: one event
-per request, so a retry repeats only the event that could not be confirmed,
-and each request stays well inside Ademico's timeout (a received invoice costs
-Myntos two calls back to Ademico). `PUT` rather than `PATCH`, so nothing set by
-hand in Ademico's portal survives beside it. From `backend/`:
-`uv run python -m myntos.integrations.peppol_sync show|on|off`. It never prints
-the secret.
+**What Ademico is told.** `PUT /api/peppol/v2/settings/webhooks` with
+`active: true`, `payloadVersion: "V2"`, the URL in `ADEMICO_WEBHOOK_URL`,
+Basic Auth with user `ademico` and password `ADEMICO_WEBHOOK_SECRET`, and
+`bulk: false`: one event per request (a bare notification JSON object;
+`bulk: true` would wrap it in `{"pagination": …, "notifications": […]}`), so a
+503 asks Ademico to retry only the event that could not be confirmed, and each
+request stays well inside Ademico's timeout (a received invoice costs Myntos
+two calls back to Ademico). `PUT` rather than `PATCH`, so nothing set by hand
+in Ademico's portal survives beside it. When `active: true` and
+`payloadVersion: "V2"`, Ademico sends a synchronous `WEBHOOK_VERIFICATION`
+probe (carrying no `eventType` or `notificationId`) to the webhook URL before
+saving, unless `skipVerification=true` is passed. From `backend/`:
+`uv run python -m myntos.integrations.peppol_sync show|on|off` (with optional
+`--payload-version V1` to roll back during the V1 support window). It never
+prints the secret.
 
 **A push is a hint, never a fact.** Ademico cannot sign a webhook body; Basic
 Auth is all it can send. So a push only says *which document to look at*.
 Before anything is stored, that document is read back from Ademico with the
-deployment's own credentials (`GET …/documents?transmissionId=…&direction=…`),
+deployment's own credentials (`GET /api/peppol/v2/documents?transmissionId=…&direction=…`),
 and only Ademico's answer counts:
 - Its `receiver` decides whose inbox. Routing by the push's own `receiver`
   would let one forged field put one company's supplier invoice in another
@@ -136,6 +149,12 @@ and only Ademico's answer counts:
   record that says delivered. The push's `details` are only used as the
   reason the seller reads for a failure Ademico itself reports.
 - A delivery event for a send Myntos never made is not looked up at all.
+- V2's `notificationType` discriminator distinguishes invoices from non-invoice
+  types (such as `ORDER_RECEIVING`, which shares `eventType: DOCUMENT_RECEIVED`);
+  V1 webhook payloads (no `notificationType`, `sbdhTransmissionId`, offset-less
+  `receivedDate`) remain accepted so in-flight V1 deliveries keep working while
+  `payloadVersion: "V2"` propagates (Ademico notes cached settings may apply
+  for up to an hour).
 
 Mollie's webhook takes the same stance (`api/v1/ki.py`).
 
@@ -143,28 +162,29 @@ Mollie's webhook takes the same stance (`api/v1/ki.py`).
 - 503 when no secret or no access point is configured.
 - 401 without the exact credentials, logged at WARNING (anyone can knock; a
   wrong secret at Ademico shows up as the sweep's ERROR instead).
+- 200 immediately for Ademico V2's `WEBHOOK_VERIFICATION` connectivity probe,
+  without creating records or logging an error.
 - 503 when Ademico cannot confirm an event yet, so Ademico pushes it again: a
   received document its list does not show yet, a `DOCUMENT_SENT` or
   `DOCUMENT_SEND_FAILED` whose record still reads as pending, or Ademico not
   answering.
 - 200 otherwise, including for an event Myntos does not act on and for a body
   it cannot read. That last one is logged at ERROR with the body's type and
-  key names only, never its values: Ademico does not document what it pushes,
-  so this is the line that says its format is not what Myntos expects.
-- A handled event is also deleted from the pull queue, in case Ademico keeps a
-  copy there. A 404 there means it does not.
+  key names only, never its values. Returning 2xx acknowledges the pushed
+  notification at Ademico automatically (Ademico V2 explicitly instructs
+  receivers not to call `DELETE …/notifications/{id}` for pushed events).
 
-**The sweep is not optional.** Ademico documents neither the body it pushes,
-nor whether it retries a push that failed, nor whether a pushed event also
-stays in the queue, and every `./update.sh` is a window in which a push meets
-a closed port. So every `PEPPOL_SWEEP_INTERVAL_SECONDS` (900), and on
+**The sweep is not optional.** Ademico V2 retries a non-2xx webhook delivery
+every 30 minutes for up to 6 hours and retains unacknowledged notifications in
+the pull queue for 60 days, and every `./update.sh` is a window in which a push
+meets a closed port. So every `PEPPOL_SWEEP_INTERVAL_SECONDS` (900), and on
 `POST …/peppol/synkroniser` (API fallback),
 `peppol_sync.sync_once`:
-1. drains `GET …/notifications` as the old poller did, which finds everything
-   if Ademico keeps pushed events there and nothing if it does not;
+1. drains `GET /api/peppol/v2/notifications` as the old poller did, catching
+   any notification whose webhook delivery failed or exhausted retries;
 2. lists the invoices and credit notes Ademico received in the last 7 days
-   (`GET …/documents?direction=RECEIVING&startDateTime=…Z`) and stores any
-   Myntos has not;
+   (`GET /api/peppol/v2/documents?direction=RECEIVING&startDateTime=…Z`) and
+   stores any Myntos has not;
 3. asks Ademico about every send still `pending` that is between 2 minutes and
    30 days old, at most 100 a sweep.
 
@@ -172,20 +192,32 @@ Once a webhook secret is set, a background sweep that finds anything at all
 logs it at ERROR («Peppol sweep found N received documents and M delivery
 updates that no webhook brought»), which reaches `/drift/`
 ([operator.md](../operator.md)): the webhook is off at Ademico, its secret
-differs from `.env`, or the backend was down when a push came and Ademico did
-not try again. Without a secret the sweep is the only channel, and says what
-it found at INFO.
+differs from `.env`, or the backend was down when a push came and retries have
+not delivered it yet. Without a secret the sweep is the only channel, and says
+what it found at INFO.
+
+Idempotent `GET` calls to Ademico retry once after a short pause on transient
+connect/protocol errors, HTTP 502/503/504, and HTTP 404 on fixed collection or
+settings routes (`/notifications`, `/documents`, `/legal-entities`,
+`/settings/webhooks`), which return `200` when empty and only answer `404`
+during a Domibus reload (seen in production 2026-11-29) or misconfiguration. A
+persistent 404 on those routes is logged once as `AdemicoUnavailableError`
+rather than `AdemicoNotFoundError`; a `404` on `DELETE …/notifications/{id}`
+during queue draining is treated as already consumed (e.g. concurrently
+acknowledged by a webhook push). `POST`/`PUT`/`DELETE` requests are never
+retried automatically.
 
 **Storing a received document** is the same whichever channel names it. The
 single active Myntos company receiving for that `0192:<orgnr>` is found, the
-raw UBL XML is downloaded via `GET …/invoices/{transmissionId}/ubl`, parsed
-with an Expat DTD-refusing parser (`ubl_reader.py`), and stored as the frozen
-XML with its SHA-256 digest, parsed lines and VAT breakdown. The
-`transmissionId` is checked across all companies before anything is
-downloaded, every commit completes **before** `DELETE …/notifications/{id}`,
-and `uq_peppol_incoming_company_transmission` keeps one copy when a push and
-the sweep store the same document at the same moment. So the push, the queue
-and the sweep may all see one document, and it is stored once.
+raw UBL XML is downloaded via `GET /api/peppol/v2/invoices/{transmissionId}/ubl`,
+parsed with an Expat DTD-refusing parser (`ubl_reader.py`), and stored as the
+frozen XML with its SHA-256 digest, parsed lines and VAT breakdown. The
+`transmissionId` is checked across all companies before anything is downloaded,
+every commit completes **before** `DELETE /api/peppol/v2/notifications/{id}`
+(on the pull queue) or returning HTTP 200 (on a webhook), and
+`uq_peppol_incoming_company_transmission` keeps one copy when a push and the
+sweep store the same document at the same moment. So the push, the queue and
+the sweep may all see one document, and it is stored once.
 
 ### Booking received EHFs
 
@@ -204,28 +236,45 @@ status `ny`, `bokfort` or `avvist`. Nothing is ever deleted (bokføringsloven
 
 ## Configuration
 
+Preferred (OAuth2 client credentials — caches the 1-hour Bearer JWT in memory,
+refreshes 60 s before expiry and once automatically on HTTP 401):
+
 ```
-ADEMICO_USER=lindeman_technologies
-ADEMICO_PASSWORD=…
+ADEMICO_CLIENT_ID=…
+ADEMICO_CLIENT_SECRET=…
 ADEMICO_TOKEN=…
 ADEMICO_WEBHOOK_SECRET=…     # openssl rand -hex 32
+# ADEMICO_API_BASE_URL=https://peppol-api.ademico-software.com
+# ADEMICO_OAUTH2_TOKEN_URL=https://peppol-oauth2.ademico-software.com/oauth2/token
+# ADEMICO_OAUTH2_SCOPE=peppol/document
 # ADEMICO_WEBHOOK_URL=https://api.myntos.no/api/v1/webhooks/ademico
-# ADEMICO_API_BASE_URL=https://peppol-api1.ademico-software.com/domibus
 # PEPPOL_SML_ZONE=participant.sml.prod.tech.peppol.org
 # PEPPOL_SWEEP_INTERVAL_SECONDS=900
 ```
 
-All three credentials or nothing: a blank user, password or token counts as
-unconfigured (`available: false`). As with every setting, editing `.env` takes
-effect only after restarting `myntos-backend`.
+Legacy Basic Auth fallback (used only when `ADEMICO_CLIENT_ID` and
+`ADEMICO_CLIENT_SECRET` are both unset; defaults `ADEMICO_API_BASE_URL` to
+`https://peppol-api1.ademico-software.com/domibus`):
+
+```
+ADEMICO_USER=lindeman_technologies
+ADEMICO_PASSWORD=…
+ADEMICO_TOKEN=…
+```
+
+All credentials or nothing: a blank client secret, password or environment token
+counts as unconfigured (`available: false`), and half-configured OAuth2 fails
+closed rather than falling back to Basic Auth. As with every setting, editing
+`.env` takes effect only after restarting `myntos-backend`.
 
 Without `ADEMICO_WEBHOOK_SECRET` the webhook answers 503 and the sweep is the
 only channel, so invoices arrive within the sweep interval rather than at once.
-Switching the webhook on goes in this order, because Ademico starts pushing
-the moment it is told to and a backend without the secret refuses every push:
+Switching the webhook on goes in this order, because Ademico V2 sends a
+synchronous `WEBHOOK_VERIFICATION` probe before saving and starts pushing
+immediately once saved:
 1. Back up `.env`, add `ADEMICO_WEBHOOK_SECRET`, restart (`./update.sh`).
 2. `uv run python -m myntos.integrations.peppol_sync on` from `backend/`, which
-   prints what Ademico now has.
+   sets `payloadVersion: "V2"` and prints what Ademico now has.
 
 Switching it off is the reverse: `peppol_sync off`, then remove the secret.
 Changing the secret is a restart and `on` again, with the pushes in between
@@ -234,32 +283,25 @@ refused and left to the sweep.
 ## Before the first external customer
 
 1. **Test run end to end against Ademico TEST** (`secrets/ademico-test.env`,
-   `https://test-peppol-api1.ademico-software.com/domibus`) from TT02 or a
-   scratch run: register a company, send an invoice and credit note, receive it
-   through the webhook and through the sweep, and book it. The webhook needs a
-   public URL in front of a backend configured for TEST: pointed at
+   OAuth2 `https://test-peppol-api.ademico-software.com` /
+   `https://test-peppol-oauth2.ademico-software.com/oauth2/token`) from TT02 or
+   a scratch run: register a company, send an invoice and credit note, receive
+   it through the webhook and through the sweep, and book it. The webhook needs
+   a public URL in front of a backend configured for TEST: pointed at
    production's, every TEST push is read back from PROD, not found, and
-   answered 503. Look at the body Ademico actually pushes while there (see
-   Known gaps).
+   answered 503.
 2. **One real invoice in PROD** between two companies the owner controls:
    verify sending, delivery status update, receiving into `/innkommende/`, and
    booking with archived PDF.
 3. **Signed DPA (*databehandleravtale*) with Ademico Software** and EEA hosting
    confirmation before serving third-party customer companies (required by
    `/personvern/` § 6 and CLAUDE.md rule 5).
-4. **Optional hardening:** request PROD OAuth2 (`client_id`/`client_secret`)
-   credentials from Ademico Support on ticket `PEPPOLS-7735` if moving off
-   Basic Auth.
+4. **PROD + TEST OAuth2 credentials:** **done (2026-12-01)** — client
+   credentials wired into `ademico.py`, PROD configured in `.env`, TEST in
+   `secrets/ademico-test.env`.
 
 ## Known gaps
 
-- **Ademico's webhook is half documented.** The settings are; the body it
-  pushes, whether and how often it retries a push that failed, how long it
-  waits for an answer, and whether a pushed event also stays in the pull
-  queue are not. Myntos accepts a single notification, a JSON array of them,
-  or `{"notifications": [...]}`, and the sweep covers the rest. Asked on
-  ticket `PEPPOLS-7735`; narrow `ademico.notifications_from_push` once
-  answered.
 - **The sweep looks back 7 days for received documents.** One that no push,
   no queue entry and no sweep brought within a week (a backend down that
   long) is the operator's to find in Ademico's portal.

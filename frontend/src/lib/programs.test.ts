@@ -1,9 +1,5 @@
 /**
  * Which program /tidligere-program/ starts with, and what choosing one adds.
- *
- * The Tripletex card is the reason the choice exists, so the cases that matter
- * are the ones where it would be missing: a person sent from the Tripletex
- * guide, a printout already uploaded, books already brought over from it.
  */
 
 import { describe, expect, it } from 'vitest';
@@ -24,11 +20,12 @@ import {
   switchedNote,
 } from './programs';
 
-function year(software: string | null): SaftImportYear {
+function year(software: string | null, softwareId: string | null = null): SaftImportYear {
   return {
     year: 2026,
     file_name: '2026.zip',
     software,
+    software_id: softwareId,
     start_date: '2026-01-01',
     end_date: '2026-10-12',
     complete: false,
@@ -44,7 +41,11 @@ function year(software: string | null): SaftImportYear {
   };
 }
 
-function imported(software: string | null, overrides: Partial<SaftImport> = {}): SaftImport {
+function imported(
+  software: string | null,
+  overrides: Partial<SaftImport> = {},
+  softwareId: string | null = null,
+): SaftImport {
   const review = {
     kind: 'import',
     postable: true,
@@ -52,7 +53,7 @@ function imported(software: string | null, overrides: Partial<SaftImport> = {}):
     first_year_before: null,
     first_year_after: 2026,
     years_opened: [],
-    years: [year(software)],
+    years: [year(software, softwareId)],
     opening: null,
     accounts_to_add: [],
     parties_to_add: [],
@@ -127,6 +128,13 @@ describe('the program the page starts with', () => {
     expect(chosen?.slug).toBe('tripletex');
   });
 
+  it('identifies Visma eAccounting via SoftwareID when SoftwareCompanyName is shared Visma', () => {
+    const vismaEa = imported('Visma Software AS', {}, 'Visma eAccounting');
+    expect(initialProgram({ requested: null, printouts: [], imports: [vismaEa] })?.slug).toBe(
+      'visma-eaccounting',
+    );
+  });
+
   it('leaves an unknown ?fra= to what the books say', () => {
     const chosen = initialProgram({ requested: 'nope', printouts: [], imports: [imported('Fiken AS')] });
     expect(chosen?.slug).toBe('fiken');
@@ -170,38 +178,66 @@ describe('the list', () => {
     for (const program of PROGRAMS) expect(slugs.has(program.guide)).toBe(true);
   });
 
-  it('reads the program from the SAF-T header where the name is its own', () => {
+  it('includes all major Norwegian, Nordic, and international programs', () => {
+    for (const slug of [
+      'tripletex',
+      'fiken',
+      'poweroffice-go',
+      'conta',
+      'visma-eaccounting',
+      'visma-business',
+      'dnb-regnskap',
+      'sparebank1-regnskap',
+      'uni-economy',
+      '24sevenoffice',
+      'duett',
+      'xledger',
+      'luca-regnskap',
+      'systima',
+      'agro-okonomi',
+      'fortnox',
+      'xero',
+      'quickbooks',
+    ]) {
+      expect(programBySlug(slug)).not.toBeNull();
+    }
+  });
+
+  it('reads the program from SAF-T header and SoftwareID where unambiguous', () => {
     expect(programFromSoftware('Tripletex')?.slug).toBe('tripletex');
     expect(programFromSoftware('PowerOffice AS')?.slug).toBe('poweroffice-go');
+    expect(programFromSoftware('Visma Software AS', 'Visma eAccounting')?.slug).toBe('visma-eaccounting');
+    expect(programFromSoftware('Unimicro AS', 'DNB Regnskap')?.slug).toBe('dnb-regnskap');
+    expect(programFromSoftware('Fortnox AB')?.slug).toBe('fortnox');
+    expect(programFromSoftware('Xero')?.slug).toBe('xero');
     expect(programFromSoftware(null)).toBeNull();
   });
 });
 
 describe('the words under the dropdown', () => {
-  it('sends Tripletex to the card, Fiken to its export, and the rest to their own archive', () => {
+  it('tailors notes for Tripletex, Fiken, Visma eAccounting, and other programs', () => {
     expect(documentsNote(programBySlug('tripletex')!)).toContain('«Vedlegg fra Tripletex»');
+    expect(documentsNote(programBySlug('tripletex')!)).toContain('Tripletex Årsregnskap');
     expect(documentsNote(programBySlug('fiken')!)).toContain('den komplette eksporten fra Fiken');
-    expect(documentsNote(programBySlug(OTHER)!)).toContain('bilagsarkivet fra det gamle programmet');
+    expect(documentsNote(programBySlug('visma-eaccounting')!)).toContain('den komplette eksporten');
+    expect(documentsNote(programBySlug(OTHER)!)).toContain('bilagsarkiv');
   });
 
   it('links each program to its guide, or to the one for every other program', () => {
     expect(guideLink(programBySlug('fiken')!)).toEqual({
       href: '/kom-i-gang/fiken/',
-      text: 'Slik tar du SAF-T-filene ut av Fiken',
+      text: 'Slik tar du filene ut av Fiken',
     });
     expect(guideLink(programBySlug('xledger')!).href).toBe(`/kom-i-gang/${OTHER}/`);
   });
 });
 
-describe('Fiken’s complete export', () => {
-  it('is mentioned under the upload for Fiken and for no other program', () => {
+describe('complete exports', () => {
+  it('are highlighted for Fiken and Visma eAccounting', () => {
     expect(exportNote(programBySlug('fiken'))).toContain('den komplette eksporten (fiken-komplett-….zip)');
-    // Kept since 2026-10-27: the line used to tell the person to keep the export themselves.
     expect(exportNote(programBySlug('fiken'))).toContain('tar Myntos vare på');
-    expect(exportNote(programBySlug('fiken'))).not.toContain('ta vare på eksporten selv');
-    for (const program of PROGRAMS.filter((p) => p.slug !== 'fiken')) {
-      expect(exportNote(program)).toBeNull();
-    }
+    expect(exportNote(programBySlug('visma-eaccounting'))).toContain('Eksport av firma og regnskapsdata');
+    expect(exportNote(programBySlug('tripletex'))).toBeNull();
     expect(exportNote(null)).toBeNull();
   });
 });

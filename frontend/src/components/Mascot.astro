@@ -1,0 +1,59 @@
+---
+import {
+  renderMascotSvg,
+  type MascotExpression,
+  type MascotPose,
+  type MascotProp,
+} from '../lib/mascot';
+
+interface Props {
+  /** Poseringen som skal vises (se MASCOT_POSES i lib/mascot.ts). */
+  pose: MascotPose;
+  /** Overstyr ansiktsuttrykket uten å lage en ny posering. */
+  expression?: MascotExpression;
+  /** Overstyr rekvisitten, eller send null for å skjule den helt. */
+  prop?: MascotProp | null;
+  /** Overstyr helningen på mynten i grader. */
+  tilt?: number;
+  /** Vis bakkeskyggen under mynten (standard true). */
+  shadow?: boolean;
+  /** Speilvend horisontalt, for eksempel når maskoten står til venstre i et kort. */
+  flip?: boolean;
+  /** Bredde i piksler eller CSS-lengde; høyden skalerer med viewBox. */
+  width?: number | string;
+  /** Ekstra CSS-klasser. */
+  class?: string;
+  /** Tilgjengelighetsbeskrivelse; utelat når illustrasjonen bare gir luft og pynt. */
+  label?: string;
+}
+
+const {
+  pose,
+  expression,
+  prop,
+  tilt,
+  shadow,
+  flip,
+  width,
+  class: className,
+  label,
+} = Astro.props;
+
+/*
+  All SVG-geometri bor i lib/mascot.ts og bruker utelukkende CSS-variablene
+  --mascot-* fra BaseLayout.astro. Det gir samme figur i Astro-maler og i
+  klientskript, og automatisk bytte mellom lyst og mørkt tema.
+*/
+const markup = renderMascotSvg(pose, {
+  expression,
+  prop,
+  tilt,
+  shadow,
+  flip,
+  width,
+  className,
+  label,
+});
+---
+
+<Fragment set:html={markup} />

@@ -1,4 +1,5 @@
 ---
+import Mascot from '../../components/Mascot.astro';
 import BaseLayout from '../../layouts/BaseLayout.astro';
 import { guider, sjekkliste, startISteg, importStatus, SJEKKET } from '../../data/flytting';
 
@@ -22,14 +23,19 @@ const sjekketNorsk = new Date(SJEKKET).toLocaleDateString('nb-NO', {
   description="Slik henter du regnskapet ut av Fiken, Tripletex, PowerOffice Go, Conta eller et annet norsk regnskapsprogram, og hva du gjør med det i Myntos."
   width="wide"
 >
-  <div class="head">
-    <p class="pill">Kom i gang</p>
-    <h1>Ta med deg regnskapet fra der du er nå</h1>
-    <p class="lead">
-      Alle norske regnskapsprogrammer må kunne gi deg dataene dine i SAF-T-format. Guidene under
-      viser hvor knappen ligger i hvert program, hva du bør laste ned i tillegg, og hvordan du
-      begynner i Myntos uten å føre det samme året to ganger.
-    </p>
+  <div class="head page-banner">
+    <div class="page-banner-copy">
+      <p class="pill">Kom i gang</p>
+      <h1>Ta med deg regnskapet fra der du er nå</h1>
+      <p class="lead">
+        Alle norske regnskapsprogrammer må kunne gi deg dataene dine i SAF-T-format. Guidene under
+        viser hvor knappen ligger i hvert program, hva du bør laste ned i tillegg, og hvordan du
+        begynner i Myntos uten å føre det samme året to ganger.
+      </p>
+    </div>
+    <div class="page-banner-art">
+      <Mascot pose="flytting" width={164} />
+    </div>
   </div>
 
   <h2 class="section-title">Velg programmet du kommer fra</h2>
@@ -55,12 +61,34 @@ const sjekketNorsk = new Date(SJEKKET).toLocaleDateString('nb-NO', {
         </a>
       ))
     }
+    <a class="card guide-card" href="/sammenlign/">
+      <h3 class="card-title">Sammenlign programmene</h3>
+      <p class="card-hint">
+        Fiken og Tripletex side ved side med Myntos — pris, funksjoner og hva Myntos ikke gjør ennå.
+      </p>
+      <span class="guide-go" aria-hidden="true">
+        Se sammenligningen
+        <svg viewBox="0 0 16 12" focusable="false">
+          <path
+            d="M1 6h13M9.5 1.5 14 6l-4.5 4.5"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.7"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </svg>
+      </span>
+    </a>
   </div>
 
-  <div class="disclaimer">
-    <strong>{importStatus.tittel}.</strong>
-    {' '}{importStatus.tekst}
-  </div>
+  <section class="card formats-card" aria-labelledby="stottede-formater">
+    <p class="eyebrow" id="stottede-formater">{importStatus.tittel}</p>
+    <p class="formats-copy">{importStatus.tekst}</p>
+    <ul class="format-chips" aria-label="Filformater som støttes">
+      {importStatus.formater.map((fmt) => <li>{fmt}</li>)}
+    </ul>
+  </section>
 
   <h2>Før du flytter</h2>
   <p class="section-lead">
@@ -100,21 +128,27 @@ const sjekketNorsk = new Date(SJEKKET).toLocaleDateString('nb-NO', {
   </div>
 
   {/* Den innloggede har allerede konto: kortet viser dem dit filene lastes opp. */}
-  <div class="cta card" data-auth-only="ut">
-    <div>
-      <h2 class="cta-title">Klar til å begynne?</h2>
-      <p class="card-hint">
-        Opprett kontoen først, så har du et sted å legge tallene når eksporten er ferdig.
-      </p>
+  <div class="cta cta-banner card" data-auth-only="ut">
+    <div class="cta-banner-lead">
+      <Mascot pose="levert" width={92} />
+      <div class="cta-banner-copy">
+        <h2 class="cta-title">Klar til å begynne?</h2>
+        <p class="card-hint">
+          Opprett kontoen først, så har du et sted å legge tallene når eksporten er ferdig.
+        </p>
+      </div>
     </div>
     <a class="btn btn-primary btn-large" href="/registrer/">Opprett konto</a>
   </div>
-  <div class="cta card" data-auth-only="inn">
-    <div>
-      <h2 class="cta-title">Har du eksporten?</h2>
-      <p class="card-hint">
-        Last opp SAF-T-filene, én per år, så henter Myntos regnskapet, også tidligere år.
-      </p>
+  <div class="cta cta-banner card" data-auth-only="inn">
+    <div class="cta-banner-lead">
+      <Mascot pose="flytting" width={92} />
+      <div class="cta-banner-copy">
+        <h2 class="cta-title">Har du eksporten?</h2>
+        <p class="card-hint">
+          Last opp SAF-T-filene, en per år, så henter Myntos regnskapet, også tidligere år.
+        </p>
+      </div>
     </div>
     <a class="btn btn-primary btn-large" href="/tidligere-program/">Hent regnskapet</a>
   </div>
@@ -122,11 +156,14 @@ const sjekketNorsk = new Date(SJEKKET).toLocaleDateString('nb-NO', {
 
 <style>
   .head {
+    padding: 1.5rem 0 0.5rem;
+    margin-bottom: 1rem;
+  }
+  .head .page-banner-copy {
     max-width: 44rem;
-    padding: 2rem 0 0.5rem;
   }
   .section-title {
-    margin-top: 2.5rem;
+    margin-top: 2.75rem;
   }
   .section-lead {
     color: var(--muted);
@@ -135,8 +172,11 @@ const sjekketNorsk = new Date(SJEKKET).toLocaleDateString('nb-NO', {
   }
   .guide-grid {
     display: grid;
-    gap: 1rem;
-    grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr));
+    gap: 1.15rem;
+    grid-template-columns: repeat(auto-fit, minmax(min(17rem, 100%), 1fr));
+  }
+  .guide-grid > .card {
+    margin-top: 0;
   }
   .guide-card {
     display: flex;
@@ -171,6 +211,38 @@ const sjekketNorsk = new Date(SJEKKET).toLocaleDateString('nb-NO', {
   }
   .guide-card:hover .guide-go svg {
     transform: translateX(3px);
+  }
+
+  .formats-card {
+    margin-top: 1.5rem;
+    border-color: var(--accent-line);
+    background: linear-gradient(155deg, var(--accent-soft), var(--surface) 64%);
+  }
+
+  .formats-copy {
+    margin: 0.25rem 0 0.85rem;
+    color: var(--muted);
+    max-width: 65ch;
+    font-size: 0.93rem;
+  }
+
+  .format-chips {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+  }
+
+  .format-chips li {
+    padding: 0.22rem 0.62rem;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--fg);
+    font-size: 0.8rem;
+    font-weight: 600;
   }
 
   /* The counter is drawn rather than listed: a plain <ol> marker cannot be

@@ -231,6 +231,21 @@ async def _refuse_what_would_be_refused(request: Request, route: APIRoute) -> No
     """
     dependant = route.dependant
     errors: list[Any] = []
+    # Reject non-canonical integer path parameters (such as "+123" or "%20123%20")
+    # that FastAPI's lax int coercion would accept on replay while bypassing strict
+    # digit-only record lookups in approval_targets.describe().
+    for param in dependant.path_params:
+        annotation = getattr(param.field_info, "annotation", None) or getattr(param, "type_", None)
+        if annotation is int:
+            raw_param = request.path_params.get(param.alias)
+            if isinstance(raw_param, str) and (not raw_param.isascii() or not raw_param.isdigit()):
+                errors.append(
+                    {
+                        "type": "int_parsing",
+                        "loc": ("path", param.alias),
+                        "msg": "path parameter must be a canonical unsigned integer",
+                    }
+                )
     _, found = request_params_to_args(dependant.path_params, request.path_params)
     errors.extend(found)
     _, found = request_params_to_args(dependant.query_params, request.query_params)
@@ -274,12 +289,17 @@ async def hold(
 
     await enforce_pending_limits(db, company_id=key.company_id, key_id=key.id)
 
-    content_type = request.headers.get("content-type")
+    raw_content_type = request.headers.get("content-type")
+    if raw_content_type is not None:
+        media, sep, rest = raw_content_type.partition(";")
+        content_type: str | None = media.strip().lower() + (sep + rest if sep else "")
+    else:
+        content_type = None
     body: bytes | None = None
     form: str | None = None
     files: list[AgentApprovalFile] = []
     used_bytes = 0
-    if content_type and content_type.lower().startswith("multipart/form-data"):
+    if content_type and content_type.startswith("multipart/form-data"):
         fields: dict[str, list[str]] = {}
         for name, value in (await request.form()).multi_items():
             if isinstance(value, UploadFile):
@@ -601,11 +621,19 @@ async def _send(
     async def as_approved(scope: Scope, receive: Receive, send: Send) -> None:
         await app({**scope, REPLAY_SCOPE: replay}, receive, send)
 
-    transport = httpx.ASGITransport(app=as_approved, raise_app_exceptions=False)
+    # Raise only if something escapes UnhandledErrorMiddleware (e.g. post-header
+    # commit/BackgroundTasks or outer middleware), so approvals.run logs it rather
+    # than absorbing it silently into an unlogged 500.
+    transport = httpx.ASGITransport(app=as_approved, raise_app_exceptions=True)
     target = path + (f"?{query}" if query else "")
     async with httpx.AsyncClient(transport=transport, base_url="http://myntos.internal") as client:
-        if files:
-            response = await client.request(method, target, data=fields or {}, files=files)
+        if files or fields:
+            response = await client.request(
+                method,
+                target,
+                data=fields or {},
+                files=files or None,
+            )
         else:
             headers = {"content-type": content_type} if content_type else {}
             response = await client.request(method, target, content=content or b"", headers=headers)
@@ -722,14 +750,22 @@ async def run(app: ASGIApp, claimed: Claimed) -> Outcome:
             scope=raw_attach_scope if isinstance(raw_attach_scope, str) else None,
         )
         for filename, content, content_type in claimed.attachments:
-            sent = await _send(
-                app,
-                attach_replay,
-                method="POST",
-                path=path,
-                fields={"filename": [filename]},
-                files=[("file", (filename, content, content_type))],
-            )
+            try:
+                sent = await _send(
+                    app,
+                    attach_replay,
+                    method="POST",
+                    path=path,
+                    fields={"filename": [filename]},
+                    files=[("file", (filename, content, content_type))],
+                )
+            except Exception:
+                logger.exception(
+                    "approved request %s attachment could not be sent",
+                    claimed.replay.approval_id,
+                )
+                attached.append({"filename": filename, "status": 500, "body": None})
+                continue
             attached.append({"filename": filename, "status": sent.status, "body": sent.parsed()})
 
     result = json.dumps({"body": parsed, "attachments": attached}, ensure_ascii=False, default=str)

@@ -597,3 +597,45 @@ def test_mva_avstemming_permissions_agent_key_and_invalid_period(client: TestCli
         params={"aar": THIS_YEAR, "termin": 1},
     )
     assert viewer_res.status_code == 200, viewer_res.text
+
+
+def test_avstemming_does_not_flag_pre_registration_terms_as_unsettled(client: TestClient) -> None:
+    """Non-VAT postings booked before ``vat_registered_from`` must not cause earlier
+    pre-registration terms to be flagged as ``uoppgjorte_tidligere_terminer``."""
+    prior_year = THIS_YEAR - 1
+    company_id, _ = _setup_vat_company(client, first_year=prior_year)
+    updated = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{company_id}",
+        json={"vat_registered_from": f"{prior_year}-10-13"},
+    )
+    assert updated.status_code == 200, updated.text
+
+    # Non-VAT booking in August (4. termin, before registration) and VAT sale in
+    # October (5. termin).
+    _book(
+        client,
+        company_id,
+        type_code="kontorrekvisita",
+        gross_amount="1000.00",
+        occurred_on=f"{prior_year}-08-25",
+        description="Utgift før mva-registrering",
+        tax_code="0",
+    )
+    _book(
+        client,
+        company_id,
+        type_code="salg_hoy_sats",
+        gross_amount="12500.00",
+        occurred_on=f"{prior_year}-10-20",
+        description="Salg i 5. termin",
+    )
+
+    res = client.get(
+        f"/api/v1/companies/{company_id}/mva/avstemming",
+        params={"aar": prior_year, "termin": 5},
+    )
+    assert res.status_code == 200, res.text
+    codes = {item["kode"] for item in res.json()["funn"]}
+    assert "uoppgjorte_tidligere_terminer" not in codes

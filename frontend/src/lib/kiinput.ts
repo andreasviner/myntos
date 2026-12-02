@@ -4,7 +4,7 @@
  *
  * Every box where a person writes something for Myntos's KI has the same three
  * things under its text: a button that puts a picture in it, the choice of
- * level («Gratis», «Medium», «Smart»), and the page's own button. The rules
+ * level («Lite», «Medium», «Smart», «Ultra»), and the page's own button. The rules
  * are here rather than in each page, because the same box on two pages that
  * disagreed about which levels the company has would be one of them lying.
  *
@@ -16,18 +16,21 @@
  * The chosen level is remembered in this browser (`myntos.ki-niva`). It is a
  * preference about how to ask, not a fact about any company's books, so it is
  * not cleared with the company record; a level the company cannot use now is
- * shown as «Gratis» instead, and the remembered choice comes back once it can.
+ * shown as «Lite» instead, and the remembered choice comes back once it can.
  */
 
 import { ApiError, getKiStatus, readKiFile, type KiLevel, type KiStatus } from './api';
+import { currentLocale } from './i18n';
+import { formatLevelList } from './kibackend';
 
-export const KI_LEVELS: readonly KiLevel[] = ['free', 'medium', 'thinking'];
+export const KI_LEVELS: readonly KiLevel[] = ['free', 'medium', 'thinking', 'ultra'];
 
 /** The names the page shows, the same as the backend's `name` on each level. */
 export const KI_LEVEL_NAMES: Readonly<Record<KiLevel, string>> = {
-  free: 'Gratis',
+  free: 'Lite',
   medium: 'Medium',
   thinking: 'Smart',
+  ultra: 'Ultra',
 };
 
 export interface KiLevelChoice {
@@ -38,16 +41,22 @@ export interface KiLevelChoice {
 
 /** Single source of truth for the radiogroup rendered by `KiLevelPicker.astro`. */
 export const KI_LEVEL_CHOICES: readonly KiLevelChoice[] = [
-  { value: 'free', name: KI_LEVEL_NAMES.free, hint: 'Løynds egen modell. Alltid med.' },
-  { value: 'medium', name: KI_LEVEL_NAMES.medium, hint: 'En større modell. Krever KI-plan.' },
+  { value: 'free', name: KI_LEVEL_NAMES.free, hint: 'Åpen modell i Norge. Alltid med.' },
+  { value: 'medium', name: KI_LEVEL_NAMES.medium, hint: 'En større modell i Norge/EU. Krever KI-plan.' },
   {
     value: 'thinking',
     name: KI_LEVEL_NAMES.thinking,
-    hint: 'Den største modellen, som tenker før den svarer. Tregere. Krever KI-plan.',
+    hint: 'Resonnerende modell i Norge/EU. Tregere. Krever KI-plan.',
+  },
+  {
+    value: 'ultra',
+    name: KI_LEVEL_NAMES.ultra,
+    hint: 'Lukket toppmodell i EU. Krever KI Pro eller KI Ekspert.',
   },
 ];
 
 const QUOTA_SPENT_HINT = 'Ukekvoten i KI-planen er brukt opp.';
+const ULTRA_PLAN_HINT = 'Krever KI Pro eller KI Ekspert.';
 
 const STORAGE_KEY = 'myntos.ki-niva';
 
@@ -57,14 +66,19 @@ export function isKiLevel(value: unknown): value is KiLevel {
 
 /** Whether `level` answers now. Unknown status: assume it does, the server falls back. */
 export function isAvailable(level: KiLevel, status: KiStatus | null): boolean {
-  if (level === 'free' || status === null) return true;
-  return status.levels.some((row) => row.level === level && row.available);
+  if (status === null) return true;
+  const row = status.levels.find((entry) => entry.level === level);
+  if (row !== undefined) return row.available;
+  return level === 'free';
 }
 
-/** The level a box should show: the wanted one if the company can use it now, otherwise free. */
+/** The level a box should show: the wanted one if the company can use it now, otherwise Smart (from Ultra) or free. */
 export function pickLevel(wanted: KiLevel | null, status: KiStatus | null): KiLevel {
-  if (wanted === null) return 'free';
-  return isAvailable(wanted, status) ? wanted : 'free';
+  if (wanted !== null && isAvailable(wanted, status)) return wanted;
+  if (wanted === 'ultra' && isAvailable('thinking', status)) return 'thinking';
+  if (isAvailable('free', status)) return 'free';
+  const firstAvailable = status?.levels.find((row) => row.available)?.level;
+  return firstAvailable ?? 'free';
 }
 
 /**
@@ -86,10 +100,10 @@ export function formatPercent(percent: number): string {
   return `${clamped} %`;
 }
 
-/** «25. desember», in Norway's time, for when a month ends. */
+/** «25. desember» / "25 December", in Norway's time, for when a month ends. */
 export function formatDay(iso: string | null): string {
   if (iso === null) return '';
-  return new Intl.DateTimeFormat('nb-NO', {
+  return new Intl.DateTimeFormat(currentLocale(), {
     day: 'numeric',
     month: 'long',
     timeZone: 'Europe/Oslo',
@@ -109,11 +123,23 @@ export interface LevelHint {
   link: { href: string; label: string };
 }
 
-const PLANS = '/ki/about/#planer';
+const PLANS = '/planer/';
+const LEVELS_ABOUT = '/ki/about/#nivaer';
+const DEV_BACKEND = '/utvikler/#ki-backend';
 
 export function levelHint(status: KiStatus | null): LevelHint | null {
   if (!offersChoice(status) || status === null) return null;
-  const about = { href: PLANS, label: 'Om KI-nivåene' };
+  const about = { href: LEVELS_ABOUT, label: 'Om KI-nivåene' };
+
+  const custom = status.custom_backend ?? null;
+  if (custom !== null && custom.enabled && custom.levels.length > 0) {
+    const covered = formatLevelList(custom.levels);
+    const source = custom.provider === 'loynd' ? 'din egen Løynd-nøkkel' : 'egen KI-backend';
+    return {
+      text: `Bruker ${source} for ${covered}.`,
+      link: { href: DEV_BACKEND, label: 'Utviklerinnstillinger' },
+    };
+  }
 
   const sub = status.subscription;
   const weekly = status.weekly;
@@ -134,7 +160,7 @@ export function levelHint(status: KiStatus | null): LevelHint | null {
   const current = status.current;
   if (current === null) {
     return {
-      text: 'Medium og Smart krever en KI-plan.',
+      text: 'Medium, Smart og Ultra krever en KI-plan.',
       link: { href: PLANS, label: 'Se KI-planene' },
     };
   }
@@ -388,14 +414,20 @@ export interface KiInputs {
 }
 
 /**
- * Wire every `[data-ki-input]` box on the page.
+ * Wire every `[data-ki-input]` box in `scope` (the whole page by default).
  *
  * `companyId` is a function, not a number, because the company on screen can
  * move (docs/frontend-conventions.md: ask where you draw it), and a picture
  * read for the previous company would be a request `lib/api.ts` refuses anyway.
+ *
+ * When `scope` is `document`, boxes marked with `data-ki-scope` (such as the
+ * global contextual help drawer) are skipped so page scripts do not double-bind
+ * them or fetch KI status before the drawer is opened.
  */
-export function mountKiInputs(companyId: () => number): KiInputs {
-  const roots = [...document.querySelectorAll<HTMLElement>('[data-ki-input]')];
+export function mountKiInputs(companyId: () => number, scope: ParentNode = document): KiInputs {
+  const found = [...scope.querySelectorAll<HTMLElement>('[data-ki-input]')];
+  const roots =
+    scope === document ? found.filter((node) => node.dataset.kiScope === undefined) : found;
   let status: KiStatus | null = null;
   let wanted: KiLevel | null = rememberedLevel(browserStorage());
 
@@ -407,7 +439,7 @@ export function mountKiInputs(companyId: () => number): KiInputs {
     for (const root of roots) {
       for (const radio of radios(root)) {
         radio.checked = radio.value === level;
-        // So a form's reset() puts back the person's choice, not «Gratis».
+        // So a form's reset() puts back the person's choice, not «Lite».
         radio.defaultChecked = radio.checked;
       }
     }
@@ -428,7 +460,17 @@ export function mountKiInputs(companyId: () => number): KiInputs {
         const label = radio.closest('label');
         const spec = KI_LEVEL_CHOICES.find((item) => item.value === radio.value);
         if (label !== null && spec !== undefined) {
-          label.title = disabled && quotaSpent && radio.value !== 'free' ? QUOTA_SPENT_HINT : spec.hint;
+          if (disabled && quotaSpent && radio.value !== 'free') {
+            label.title = QUOTA_SPENT_HINT;
+          } else if (
+            disabled &&
+            radio.value === 'ultra' &&
+            (status?.subscription !== null || status?.current !== null)
+          ) {
+            label.title = ULTRA_PLAN_HINT;
+          } else {
+            label.title = spec.hint;
+          }
         }
       }
       // A box that reads pictures itself needs the model; one whose button is
@@ -592,11 +634,15 @@ export function mountKiInputs(companyId: () => number): KiInputs {
   }
 
   async function refresh(): Promise<void> {
+    // Re-read the browser preference so a choice made in another KI box on the
+    // same page (for example the page body vs. the help drawer) stays in step.
+    const stored = rememberedLevel(browserStorage());
+    if (stored !== null) wanted = stored;
     try {
       status = await getKiStatus(companyId());
     } catch {
       // Nothing worse than before: every level stays offered, and the server
-      // answers a paid one the company cannot use at «Gratis», with a warning.
+      // answers a paid one the company cannot use at «Lite», with a warning.
       status = null;
     }
     draw();
@@ -608,7 +654,7 @@ export function mountKiInputs(companyId: () => number): KiInputs {
       const root = roots.find((candidate) => candidate.dataset.kiInput === id);
       const checked = root?.querySelector<HTMLInputElement>('[data-ki-levels] input:checked');
       const group = root?.querySelector<HTMLElement>('[data-ki-levels]');
-      // A hidden choice is no choice: «Gratis», whatever was remembered.
+      // A hidden choice is no choice: «Lite», whatever was remembered.
       if (group?.hidden === true) return 'free';
       return isKiLevel(checked?.value) ? checked.value : 'free';
     },

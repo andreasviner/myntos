@@ -44,18 +44,21 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 
 from myntos.domain.arsoppgjor.errors import InvalidSaldobalanseError
+from myntos.saft.errors import InvalidSaftFileError
+from myntos.saft.xlsx_reader import is_xlsx, read_xlsx
 
 ZERO = Decimal("0.00")
 
-# Generous, because a saldobalanse is small: a few hundred accounts. A file
-# far bigger than that is not one, and reading it all into memory to find out
-# would be the wrong way round.
-MAX_BYTES = 2 * 1024 * 1024
+# Generous, because a saldobalanse is small: a few hundred accounts, even as an
+# Excel workbook.
+MAX_BYTES = 10 * 1024 * 1024
 
 # Spaces that appear inside Norwegian numbers: ordinary, no-break and the two
 # thin ones spreadsheet exports use as thousands separators.
 _SPACES = re.compile("[ \\u00a0\\u2009\\u202f]")
 _ACCOUNT = re.compile(r"^\d{3,10}$")
+_DOTTED_ACCOUNT = re.compile(r"^([1-8]\d{3})(?:\.\d+)+$")
+_SALDO_SHEET_KEYWORDS = ("saldobalanse", "trial balance", "trialbalance", "balanse", "saldo")
 
 
 @dataclass(frozen=True)
@@ -139,7 +142,22 @@ def _find_columns(header: list[str]) -> tuple[int, int | None, int | None, int |
     """``(account, name, amount, debit, credit)`` column indices."""
     names = [_norm(h) for h in header]
     account = next(
-        (i for i, n in enumerate(names) if n in {"konto", "kontonr", "kontonummer", "account"}),
+        (
+            i
+            for i, n in enumerate(names)
+            if n
+            in {
+                "konto",
+                "kontonr",
+                "kontonummer",
+                "account",
+                "accountcode",
+                "accountno",
+                "accountnumber",
+                "glaccount",
+                "code",
+            }
+        ),
         None,
     )
     if account is None:
@@ -149,29 +167,85 @@ def _find_columns(header: list[str]) -> tuple[int, int | None, int | None, int |
     if account is None:
         raise InvalidSaldobalanseError(
             "fant ingen kolonne for kontonummer. Første linje i filen må være overskrifter, "
-            "og én av dem må hete «Konto» eller «Kontonr»"
+            "og en av dem må hete «Konto» eller «Kontonr»"
         )
     name = next(
         (
             i
             for i, n in enumerate(names)
-            if i != account and (n in {"navn", "kontonavn", "beskrivelse", "tekst"} or "navn" in n)
+            if i != account
+            and (
+                n
+                in {
+                    "navn",
+                    "kontonavn",
+                    "beskrivelse",
+                    "tekst",
+                    "accountname",
+                    "description",
+                    "name",
+                    "title",
+                }
+                or "navn" in n
+            )
         ),
         None,
     )
-    debit = next((i for i, n in enumerate(names) if n in {"debet", "debit", "utgåendedebet"}), None)
-    credit = next(
-        (i for i, n in enumerate(names) if n in {"kredit", "credit", "utgåendekredit"}), None
+    # Prefer explicit closing debit/credit pairs (e.g. Xero YTD Debit/Credit) over period columns.
+    closing_debit = next(
+        (
+            i
+            for i, n in enumerate(names)
+            if n
+            in {
+                "utgåendedebet",
+                "utgaendedebet",
+                "ytddebit",
+                "endingdebit",
+                "closingdebit",
+                "ubdebet",
+                "debetub",
+            }
+        ),
+        None,
     )
+    closing_credit = next(
+        (
+            i
+            for i, n in enumerate(names)
+            if n
+            in {
+                "utgåendekredit",
+                "utgaendekredit",
+                "ytdcredit",
+                "endingcredit",
+                "closingcredit",
+                "ubkredit",
+                "kreditub",
+            }
+        ),
+        None,
+    )
+    if closing_debit is not None and closing_credit is not None:
+        return account, name, None, closing_debit, closing_credit
+    debit = next((i for i, n in enumerate(names) if n in {"debet", "debit"}), None)
+    credit = next((i for i, n in enumerate(names) if n in {"kredit", "credit"}), None)
     if debit is not None and credit is not None:
         return account, name, None, debit, credit
     # The closing balance, most explicit wording first. "Saldo" alone comes
     # last, because a file with both an opening and a closing column labels
     # them "Inngående saldo" and "Utgående saldo", and both contain it.
     preferences: tuple[Callable[[str], bool], ...] = (
-        lambda n: n.startswith("utgående") or n in {"ub", "utgåendebalanse"},
-        lambda n: n in {"saldo", "beløp", "belop", "balanse", "sum"},
-        lambda n: "saldo" in n and not n.startswith("inngående"),
+        lambda n: (
+            n.startswith(("utgående", "utgaende"))
+            or n in {"ub", "utgåendebalanse", "utgaendebalanse", "endingbalance", "closingbalance"}
+        ),
+        lambda n: n in {"closing", "ytd", "netbalance", "netmovement"},
+        lambda n: n in {"saldo", "beløp", "belop", "balanse", "balance", "sum", "amount"},
+        lambda n: (
+            ("saldo" in n or "balance" in n)
+            and not n.startswith(("inngående", "inngaende", "opening", "ib"))
+        ),
     )
     for wanted in preferences:
         found = next((i for i, n in enumerate(names) if i != account and wanted(n)), None)
@@ -183,30 +257,85 @@ def _find_columns(header: list[str]) -> tuple[int, int | None, int | None, int |
     )
 
 
+def _locate_header(
+    rows: list[list[str]],
+) -> tuple[int, tuple[int, int | None, int | None, int | None, int | None]]:
+    """Find the header row (skipping up to 20 report banner lines from Excel/Xero/QB exports)."""
+    for idx, row in enumerate(rows[:20]):
+        try:
+            return idx, _find_columns(row)
+        except InvalidSaldobalanseError:
+            continue
+    return 0, _find_columns(rows[0])
+
+
+def _extract_rows(content: bytes) -> list[list[str]]:
+    if len(content) > MAX_BYTES:
+        raise InvalidSaldobalanseError("filen er for stor til å være en saldobalanse")
+    if is_xlsx(content):
+        try:
+            sheets = read_xlsx(content)
+        except InvalidSaftFileError as error:
+            raise InvalidSaldobalanseError(f"Excel-filen kan ikke leses: {error}") from error
+        if not sheets:
+            raise InvalidSaldobalanseError("Excel-filen har ingen ark")
+        # Prefer sheets explicitly named Saldobalanse / Trial Balance.
+        ordered_sheets = sorted(
+            sheets,
+            key=lambda s: (
+                0 if any(kw in s.name.lower() for kw in _SALDO_SHEET_KEYWORDS) else 1,
+                s.name,
+            ),
+        )
+        for sheet in ordered_sheets:
+            non_empty = [list(r) for r in sheet.rows if any(cell.strip() for cell in r)]
+            if not non_empty:
+                continue
+            for row in non_empty[:20]:
+                try:
+                    _find_columns(row)
+                    return non_empty
+                except InvalidSaldobalanseError:
+                    continue
+        # Fall back to the preferred sheet so _find_columns gives the clearest error.
+        return [list(r) for r in ordered_sheets[0].rows if any(cell.strip() for cell in r)]
+
+    text = _decode(content)
+    reader = csv.reader(io.StringIO(text), delimiter=_dialect(text))
+    return [row for row in reader if any(cell.strip() for cell in row)]
+
+
 def parse(content: bytes) -> list[SaldoRow]:
     """Every account with a balance, in the order the file lists them.
 
+    Accepts both CSV (UTF-8 / Windows-1252, ``;`` / ``\\t`` / ``,``) and Excel
+    ``.xlsx`` workbooks, skipping report title/banner rows before the header.
     Rows whose account cell is not digits are skipped rather than refused: sum
     lines, class headings ("Eiendeler") and blank separators are in every
     export, and none of them is an account. Accounts with a zero balance are
     left out, since an opening line of nothing is not a line.
     """
-    text = _decode(content)
-    reader = csv.reader(io.StringIO(text), delimiter=_dialect(text))
-    rows = [row for row in reader if any(cell.strip() for cell in row)]
+    rows = _extract_rows(content)
     if not rows:
         raise InvalidSaldobalanseError("filen er tom")
-    account_col, name_col, amount_col, debit_col, credit_col = _find_columns(rows[0])
+    header_idx, (account_col, name_col, amount_col, debit_col, credit_col) = _locate_header(rows)
 
     def cell(row: list[str], index: int | None) -> str:
         return row[index].strip() if index is not None and index < len(row) else ""
 
     parsed: list[SaldoRow] = []
-    for line_no, row in enumerate(rows[1:], start=2):
+    for line_no, row in enumerate(rows[header_idx + 1 :], start=header_idx + 2):
         account = cell(row, account_col)
         # "1920 Bankinnskudd" in one cell is common enough to accept.
-        number, _, rest = account.partition(" ")
-        if not _ACCOUNT.match(number):
+        raw_number, _, rest = account.partition(" ")
+        dotted = _DOTTED_ACCOUNT.match(raw_number)
+        if dotted is not None:
+            number = dotted.group(1)
+            extra_tag = f" ({raw_number})"
+        elif _ACCOUNT.match(raw_number):
+            number = raw_number
+            extra_tag = ""
+        else:
             continue
         try:
             if amount_col is not None:
@@ -233,11 +362,17 @@ def parse(content: bytes) -> list[SaldoRow]:
         signed = signed.quantize(Decimal("0.01"))
         if signed == ZERO:
             continue
+        base_name = cell(row, name_col) or rest.strip() or None
+        full_name = (
+            f"{base_name}{extra_tag}"
+            if (base_name and extra_tag)
+            else (base_name or (raw_number if extra_tag else None))
+        )
         parsed.append(
             SaldoRow(
                 line_no=line_no,
                 account_number=number,
-                name=cell(row, name_col) or rest.strip() or None,
+                name=full_name,
                 debit=signed if signed > ZERO else ZERO,
                 credit=-signed if signed < ZERO else ZERO,
             )

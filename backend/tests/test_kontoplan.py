@@ -27,6 +27,7 @@ from myntos.domain.arsoppgjor import closing
 from myntos.domain.ledger import kontoplan
 from myntos.domain.ledger.chart import STANDARD_ACCOUNTS
 from myntos.domain.ledger.models import AccountGrouping, AccountType, Company, FinancialYear
+from myntos.domain.server_errors.recorder import RECORDER
 from myntos.saft import codes
 from tests.conftest import join_company, write
 from tests.test_cashflow_api import (
@@ -250,9 +251,16 @@ def test_a_chosen_grouping_is_recorded_and_carried_into_the_next_year(
 @pytest.mark.parametrize(
     ("payload", "code"),
     [
-        ({"number": "123", "description": "Kort"}, None),
+        ({"number": "", "description": "Tomt nummer"}, "invalid_account_number"),
+        ({"number": "123", "description": "Kort"}, "invalid_account_number"),
+        ({"number": "68200", "description": "Langt"}, "invalid_account_number"),
+        ({"number": "6820", "description": ""}, "invalid_account_number"),
+        ({"number": "6820", "description": "   "}, "invalid_account_number"),
         ({"number": "9100", "description": "Intern"}, "invalid_account_number"),
-        ({"number": "1580", "description": "Feil", "account_type": "kostnad"}, None),
+        (
+            {"number": "1580", "description": "Feil", "account_type": "kostnad"},
+            "invalid_account_number",
+        ),
         ({"number": "1920", "description": "Bank igjen"}, "duplicate_account"),
         (
             {
@@ -266,15 +274,62 @@ def test_a_chosen_grouping_is_recorded_and_carried_into_the_next_year(
     ],
 )
 def test_what_does_not_belong_in_a_kontoplan_is_refused(
-    client: TestClient, payload: dict[str, str], code: str | None
+    client: TestClient, payload: dict[str, str], code: str
 ) -> None:
     company = signed_in_company(client)
+    RECORDER.take()
     response = add(client, company["id"], **payload)
     assert response.status_code in {409, 422}, response.text
-    if code is not None:
-        assert response.json()["code"] == code
-    if payload["number"] == "1580":
-        assert response.json()["code"] == "invalid_account_number"
+    assert response.json()["code"] == code
+    # User-input refusals are 4xx domain errors, never logged at ERROR to /drift/.
+    assert RECORDER.take() == []
+
+
+def test_blank_rename_empty_grouping_and_short_suggestion_return_domain_422_without_error_log(
+    client: TestClient,
+) -> None:
+    company = signed_in_company(client)
+    office = account(chart(client, company["id"]), "6800")
+    RECORDER.take()
+
+    blank_rename = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{company['id']}/kontoplan/{office['id']}",
+        json={"description": ""},
+    )
+    assert blank_rename.status_code == 422
+    assert blank_rename.json()["code"] == "invalid_account_number"
+    assert blank_rename.json()["detail"] == "kontoen må ha et navn"
+
+    blank_rename_en = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{company['id']}/kontoplan/{office['id']}",
+        json={"description": ""},
+        headers={"Accept-Language": "en"},
+    )
+    assert blank_rename_en.status_code == 422
+    assert blank_rename_en.json()["code"] == "invalid_account_number"
+    assert blank_rename_en.json()["detail"] == "The account must have a name."
+
+    empty_grouping = write(
+        client,
+        "PUT",
+        f"/api/v1/companies/{company['id']}/kontoplan/{office['id']}/gruppering",
+        json={"year": THIS_YEAR, "grouping_category": "", "grouping_code": ""},
+    )
+    assert empty_grouping.status_code == 422
+    assert empty_grouping.json()["code"] == "invalid_grouping"
+
+    short_suggest = client.get(
+        f"/api/v1/companies/{company['id']}/kontoplan/forslag",
+        params={"nummer": "123", "aar": THIS_YEAR},
+    )
+    assert short_suggest.status_code == 422
+    assert short_suggest.json()["code"] == "invalid_account_number"
+
+    assert RECORDER.take() == []
 
 
 def test_a_grouping_not_in_the_list_is_refused(client: TestClient) -> None:

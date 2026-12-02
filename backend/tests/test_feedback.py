@@ -1,8 +1,9 @@
-"""Feedback from anybody, kept without a name (docs/feedback.md).
+"""Feedback from anybody, anonymous by default (docs/feedback.md).
 
-What these hold: anybody can send, nobody is identified, the reference is the
-only way back, the caps count everybody together, the operator's words are the
-only ones made public, and the request leaves no line in the access log.
+What these hold: anybody can send, nobody is identified automatically, the
+reference is the only way back, the caps count everybody together, there is no
+public listing of what people wrote (operator-only on /drift/), and the request
+leaves no line in the access log.
 """
 
 from __future__ import annotations
@@ -82,11 +83,13 @@ def test_anybody_can_send_feedback_without_signing_in(client: TestClient) -> Non
 
 
 def test_the_table_has_no_column_that_could_name_the_sender() -> None:
-    """The anonymity is the absence of these columns. Adding one is a design change.
+    """No automatic identity column exists on the table. Adding one is a design change.
 
-    If this fails because a column was added on purpose, read docs/feedback.md
-    first: everything the page and the personvernerklæring promise rests on
-    this list.
+    ``contact_email`` is strictly optional and populated only when the sender
+    voluntarily types an e-mail address in the form or API body — never read
+    from a session, company, IP address or user agent. If this fails because a
+    column was added on purpose, read docs/feedback.md first: everything the
+    page and the personvernerklæring promise rests on this list.
     """
     assert {column.name for column in Feedback.__table__.columns} == {
         "id",
@@ -96,9 +99,9 @@ def test_the_table_has_no_column_that_could_name_the_sender() -> None:
         "agent_name",
         "text",
         "page",
+        "contact_email",
         "status",
         "reply",
-        "summary",
         "created_at",
         "changed_at",
     }
@@ -118,6 +121,37 @@ def test_a_signed_in_person_and_a_key_are_not_read(client: TestClient) -> None:
 
     assert signed_in.status_code == 201, signed_in.text
     assert with_token.status_code == 201, with_token.text
+    # Even when signed in, contact_email stays null unless the sender typed one.
+    assert client.get(f"{URL}/{signed_in.json()['reference']}").json()["contact_email"] is None
+
+
+def test_optional_contact_email_is_stored_and_returned_to_sender_and_operator(
+    client: TestClient, operator: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    sent = _send(client, contact_email="  Kari.Nordmann@Example.NO  ")
+    assert sent.status_code == 201, sent.text
+    reference = sent.json()["reference"]
+
+    # Sender reads back the normalised email with their reference.
+    item = client.get(f"{URL}/{reference}").json()
+    assert item["contact_email"] == "Kari.Nordmann@example.no"
+
+    # Blank email stays anonymous (None).
+    blank = _send(client, contact_email="   ")
+    assert blank.status_code == 201, blank.text
+    assert client.get(f"{URL}/{blank.json()['reference']}").json()["contact_email"] is None
+
+    # Triage CLI shows the voluntary contact address to the operator.
+    assert operator("show", "1") == 0
+    assert "Contact:  Kari.Nordmann@example.no" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("bad_email", ["ikke-en-epost", "a@b", "kari@", f"{'a' * 250}@example.no"])
+def test_an_invalid_contact_email_is_refused(client: TestClient, bad_email: str) -> None:
+    refused = _send(client, contact_email=bad_email)
+
+    assert refused.status_code == 422, refused.text
+    assert refused.json()["code"] == "invalid_feedback"
 
 
 def test_an_agent_says_so_and_a_person_cannot_claim_a_program_name(
@@ -148,7 +182,6 @@ def test_the_sender_reads_it_back_with_the_reference(client: TestClient) -> None
     assert body["text"] == BUG["text"]
     assert body["kind"] == "bug"
     assert body["status"] == "new"
-    assert body["published"] is False
     assert body["reply"] is None
 
 
@@ -253,27 +286,13 @@ def test_the_reply_and_the_status_reach_the_sender(client: TestClient, operator:
     assert item["changed_at"] is not None
 
 
-def test_the_public_list_shows_the_operators_words_and_never_the_senders(
-    client: TestClient, operator: Any
-) -> None:
+def test_there_is_no_public_feedback_list(client: TestClient) -> None:
+    """Nothing submitted by strangers is listed publicly; only /drift/ shows all feedback."""
     _send(client, text="Kari Nordmann i Fjell AS kan ikke sende faktura 1042 til kunden.")
-    _send(client, kind="request", text="Lønn og a-melding, takk. Vi har tre ansatte.")
-    assert client.get(URL).json() == []
-
-    assert operator("publish", "1", "Faktura kunne ikke sendes fra mobil") == 0
-    assert operator("reply", "1", "Rettet 21. oktober.") == 0
 
     listed = client.get(URL)
-    assert listed.status_code == 200
-    [item] = listed.json()
-    assert item["summary"] == "Faktura kunne ikke sendes fra mobil"
-    assert item["reply"] == "Rettet 21. oktober."
-    assert item["status"] == "read"
+    assert listed.status_code == 405
     assert "Kari" not in listed.text
-    assert "text" not in item
-
-    assert operator("unpublish", "1") == 0
-    assert client.get(URL).json() == []
 
 
 def test_the_operator_can_delete_spam(client: TestClient, operator: Any) -> None:
@@ -315,7 +334,7 @@ def test_the_operator_is_told_once_per_quiet_hour_and_never_shown_the_text(
     settings_env.setenv("FEEDBACK_NOTIFY_TO", "tilbakemelding@myntos.no")
     get_settings.cache_clear()
 
-    _send(client)
+    _send(client, contact_email="hemmeligsender@example.no")
     _send(client, kind="request", text="Et ønske til, rett etter det første.")
 
     notice = outbox.only
@@ -323,6 +342,8 @@ def test_the_operator_is_told_once_per_quiet_hour_and_never_shown_the_text(
     assert "nummer 1" in notice.text
     assert "Lagre" not in notice.text
     assert "Lagre" not in notice.subject
+    assert "hemmeligsender@example.no" not in notice.text
+    assert "hemmeligsender@example.no" not in notice.subject
 
 
 def test_nobody_is_told_when_nobody_is_configured(

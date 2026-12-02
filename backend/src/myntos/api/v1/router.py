@@ -10,28 +10,46 @@ from myntos.api.v1 import (
     amelding,
     analyse,
     anlegg,
+    ansatt_ki,
+    ansattportal,
     approvals,
     arsoppgjor,
     attestering,
     auth,
+    autopost,
     avstemming,
+    avtaler,
     bank,
+    bank_payments,
     bilag,
     budsjett,
+    byraa,
     cashflow,
+    client_errors,
     companies,
+    crm,
     dimensjoner,
+    dokument_portal,
     enhetsregisteret,
     faktura,
     feedback,
+    firmakort,
+    forening,
+    fravaer,
     frister,
     health,
+    hr,
+    import_detect,
     integration_keys,
     ki,
+    ki_backend,
     klienter,
+    klima,
+    konsern,
     kontohjelp,
     kontoplan,
     laan,
+    lager,
     landbruk,
     landbruk_arsoppgjor,
     leverandorfaktura,
@@ -43,10 +61,12 @@ from myntos.api.v1 import (
     mottak,
     mva,
     mva_justering,
+    oauth_mcp,
     operator,
     oppgjor,
     organizations,
     parties,
+    passkeys,
     peppol,
     perioder,
     periodisering,
@@ -59,11 +79,14 @@ from myntos.api.v1 import (
     saft_innlesing,
     saft_vedlegg,
     skatt,
+    skatt_ekstra,
     skattemelding,
     sletting,
     systembruker,
     tilbud,
+    timelister_meg,
     timer,
+    vaktplan,
     verdipapirer,
     webhooks,
 )
@@ -71,48 +94,70 @@ from myntos.api.v1 import (
 api_router = APIRouter()
 api_router.include_router(health.router)
 api_router.include_router(auth.router)
+api_router.include_router(passkeys.router)
+api_router.include_router(oauth_mcp.router)
 api_router.include_router(organizations.router)
 # Before companies: /companies/slettede must not be read as /companies/{company_id}.
 api_router.include_router(sletting.router)
 api_router.include_router(companies.router)
 api_router.include_router(klienter.router)
+api_router.include_router(byraa.router)
 api_router.include_router(members.router)
 api_router.include_router(parties.router)
+api_router.include_router(crm.router)
 api_router.include_router(cashflow.router)
 api_router.include_router(oppgjor.router)
 api_router.include_router(faktura.router)
+api_router.include_router(dokument_portal.router)
 api_router.include_router(produkter.router)
+api_router.include_router(lager.router)
 api_router.include_router(tilbud.router)
 api_router.include_router(timer.router)
+api_router.include_router(timelister_meg.router)
+api_router.include_router(vaktplan.router)
 api_router.include_router(purring.router)
 api_router.include_router(leverandorfaktura.router)
 api_router.include_router(attestering.router)
 api_router.include_router(peppol.router)
 api_router.include_router(mottak.router)
+api_router.include_router(autopost.router)
 api_router.include_router(ki.router)
+api_router.include_router(ki_backend.router)
 api_router.include_router(enhetsregisteret.router)
 api_router.include_router(skatt.router)
 api_router.include_router(systembruker.router)
 api_router.include_router(meldinger.router)
 api_router.include_router(aksjonaer.router)
 api_router.include_router(lonn.router)
+api_router.include_router(ansattportal.router)
+api_router.include_router(ansatt_ki.router)
+api_router.include_router(fravaer.router)
+api_router.include_router(hr.router)
 api_router.include_router(amelding.router)
 api_router.include_router(aarsregnskap.router)
 api_router.include_router(mva.router)
 api_router.include_router(frister.router)
 api_router.include_router(skattemelding.router)
+api_router.include_router(skatt_ekstra.router)
 api_router.include_router(verdipapirer.router)
 api_router.include_router(saft.router)
 api_router.include_router(saft_import.router)
 api_router.include_router(saft_innlesing.router)
 api_router.include_router(saft_vedlegg.router)
+api_router.include_router(import_detect.router)
 api_router.include_router(bilag.router)
 api_router.include_router(regnskap.router)
 api_router.include_router(budsjett.router)
 api_router.include_router(likviditet.router)
 api_router.include_router(analyse.router)
+api_router.include_router(konsern.router)
+api_router.include_router(forening.router)
+api_router.include_router(avtaler.router)
+api_router.include_router(klima.router)
 api_router.include_router(account.router)
 api_router.include_router(bank.router)
+api_router.include_router(bank_payments.router)
+api_router.include_router(firmakort.router)
 api_router.include_router(arsoppgjor.router)
 api_router.include_router(avstemming.router)
 api_router.include_router(perioder.router)
@@ -131,5 +176,6 @@ api_router.include_router(agent.router)
 api_router.include_router(integration_keys.router)
 api_router.include_router(webhooks.router)
 api_router.include_router(approvals.router)
+api_router.include_router(client_errors.router)
 api_router.include_router(feedback.router)
 api_router.include_router(operator.router)

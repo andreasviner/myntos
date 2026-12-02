@@ -19,9 +19,14 @@ PDF is either a mistake or an attempt to spend our CPU.
 
 from __future__ import annotations
 
+import asyncio
+import json
 import logging
+import sys
+import weakref
 from dataclasses import dataclass
 from io import BytesIO
+from typing import Final
 
 from pypdf import PdfReader
 from pypdf.errors import PyPdfError
@@ -30,6 +35,20 @@ logger = logging.getLogger(__name__)
 
 MAX_PAGES = 5
 MAX_TEXT_CHARS = 200_000
+_CHILD_ADDRESS_SPACE: Final = 1024 * 1024 * 1024
+_CHILD_TIMEOUT_SECONDS: Final = 15.0
+_CHILD_CONCURRENCY: Final = 2
+_children: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _limiter() -> asyncio.Semaphore:
+    loop = asyncio.get_running_loop()
+    limiter = _children.get(loop)
+    if limiter is None:
+        limiter = _children[loop] = asyncio.Semaphore(_CHILD_CONCURRENCY)
+    return limiter
 
 
 @dataclass(frozen=True)
@@ -103,3 +122,83 @@ def _title(reader: PdfReader) -> str | None:
     if len(cleaned) < 3 or cleaned.casefold() in _USELESS_TITLES:
         return None
     return cleaned
+
+
+async def extract_text_isolated(content: bytes) -> ExtractedText:
+    """Extract PDF text in a memory- and time-bounded child interpreter.
+
+    Untrusted PDFs (from uploads or inbound email) can trigger parser infinite
+    loops or memory spikes in ``pypdf``; isolating the parse in a short-lived
+    child process with ``RLIMIT_AS`` and a strict timeout prevents a single
+    malformed file from freezing or OOM-killing the shared API process.
+    """
+    async with _limiter():
+        process = await asyncio.create_subprocess_exec(
+            sys.executable,
+            "-I",
+            "-m",
+            "myntos.domain.bilag.text",
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        try:
+            stdout, stderr = await asyncio.wait_for(
+                process.communicate(content), timeout=_CHILD_TIMEOUT_SECONDS
+            )
+        except TimeoutError:
+            process.kill()
+            await process.wait()
+            logger.warning("PDF text extraction timed out in isolated child process")
+            return ExtractedText(text="", page_count=0, unreadable=True)
+        except BaseException:
+            # Ensure cancelled requests / shutdowns never leave zombie pypdf children behind.
+            process.kill()
+            await process.wait()
+            raise
+    if process.returncode != 0 or not stdout:
+        logger.info(
+            "PDF text extraction failed in child (exit %s, %s)",
+            process.returncode,
+            stderr.decode(errors="replace").strip()[:80],
+        )
+        return ExtractedText(text="", page_count=0, unreadable=True)
+    try:
+        payload = json.loads(stdout.decode("utf-8"))
+        return ExtractedText(
+            text=str(payload.get("text", ""))[:MAX_TEXT_CHARS],
+            page_count=int(payload.get("page_count", 0)),
+            title=payload.get("title") if isinstance(payload.get("title"), str) else None,
+            encrypted=bool(payload.get("encrypted", False)),
+            unreadable=bool(payload.get("unreadable", False)),
+        )
+    except (ValueError, TypeError):
+        return ExtractedText(text="", page_count=0, unreadable=True)
+
+
+def _main() -> int:
+    """Child-process entry point: read PDF bytes on stdin, write JSON to stdout."""
+    import resource
+
+    resource.setrlimit(resource.RLIMIT_AS, (_CHILD_ADDRESS_SPACE, _CHILD_ADDRESS_SPACE))
+    try:
+        result = extract_text(sys.stdin.buffer.read())
+    except Exception as error:
+        print(type(error).__name__, file=sys.stderr)
+        return 1
+    out = json.dumps(
+        {
+            "text": result.text,
+            "page_count": result.page_count,
+            "title": result.title,
+            "encrypted": result.encrypted,
+            "unreadable": result.unreadable,
+        },
+        ensure_ascii=False,
+    ).encode("utf-8")
+    sys.stdout.buffer.write(out)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(_main())

@@ -2,26 +2,35 @@ import { describe, expect, it } from 'vitest';
 
 import {
   activityRows,
+  buildCompaniesOverTimeChart,
   cancelingLabel,
+  companiesGrowthSummary,
   companiesNote,
   ehfReceivedNote,
   ehfSentNote,
+  errorSourceLabel,
   forgetKey,
   formatCount,
   frameLine,
   invoicesNote,
+  isFrontendError,
   journalCommand,
   keepKey,
   keyProblem,
   kiAnalysisRows,
   kiFailuresSummary,
+  kiOutcomeLabel,
+  kiQuestionsSummary,
+  kiSurfaceLabel,
   kiWindowKinds,
   kiWindowRows,
   kiWindowStatuses,
+  matchesErrorSource,
   ownFrame,
   paidTiersSummary,
   sharePercent,
   shortType,
+  sliceCompanyHistory,
   storedKey,
   tierCountLabel,
   timesLabel,
@@ -117,6 +126,32 @@ describe('a recorded failure', () => {
     expect(journalCommand({ last_seen_at: '2026-10-28T19:47:30+00:00' })).toBe(
       'journalctl -u myntos-backend --since "2026-10-28 19:46 UTC" --until "2026-10-28 19:49 UTC"',
     );
+  });
+
+  it('distinguishes frontend browser errors from server errors and recognises Astro frames', () => {
+    const serverEntry = { logger: 'myntos.api.errors' };
+    const webEntry = { logger: 'myntos.frontend.web' };
+    const timeEntry = { logger: 'myntos.frontend.timelister' };
+    const ansattEntry = { logger: 'myntos.frontend.ansatt' };
+
+    expect(isFrontendError(serverEntry)).toBe(false);
+    expect(isFrontendError(webEntry)).toBe(true);
+    expect(errorSourceLabel(serverEntry)).toBe('Server');
+    expect(errorSourceLabel(webEntry)).toBe('Nettleser (myntos.no)');
+    expect(errorSourceLabel(timeEntry)).toBe('Nettleser (timelister)');
+    expect(errorSourceLabel(ansattEntry)).toBe('Nettleser (ansatt)');
+
+    expect(matchesErrorSource(serverEntry, 'all')).toBe(true);
+    expect(matchesErrorSource(serverEntry, 'server')).toBe(true);
+    expect(matchesErrorSource(serverEntry, 'client')).toBe(false);
+    expect(matchesErrorSource(webEntry, 'client')).toBe(true);
+    expect(matchesErrorSource(webEntry, 'server')).toBe(false);
+
+    const browserFrames = [
+      { file: '/_astro/faktura.CPaoaM5R.js', line: 42, function: 'render', code: null },
+      { file: 'vendor/chunk.js', line: 10, function: 'call', code: null },
+    ];
+    expect(ownFrame(browserFrames)?.file).toBe('/_astro/faktura.CPaoaM5R.js');
   });
 });
 
@@ -270,5 +305,119 @@ describe('deployment statistics formatting', () => {
     expect(facts[2]).toEqual({ label: 'Lagrede rapporter', value: '6 dyp · 3 KI-revisor' });
     expect(facts[3]).toEqual({ label: 'Utelatte avsnitt i dype rapporter', value: '4' });
     expect(facts[4]).toEqual({ label: 'Feil etter feilkode', value: 'ki_unavailable: 2' });
+  });
+});
+
+describe('companies over time chart', () => {
+  function dailySeries(startIso: string, days: number) {
+    const start = new Date(`${startIso}T00:00:00Z`).getTime();
+    return Array.from({ length: days }, (_, index) => {
+      const date = new Date(start + index * 86_400_000).toISOString().slice(0, 10);
+      return {
+        date,
+        active: index + 1,
+        verified: Math.floor((index + 1) / 2),
+        created: 1,
+        closed: 0,
+      };
+    });
+  }
+
+  it('handles empty history gracefully', () => {
+    expect(companiesGrowthSummary([])).toBe('Ingen selskaper ennå');
+    const chart = buildCompaniesOverTimeChart([], 'all', 'total');
+    expect(chart.x?.labels).toEqual([]);
+    expect(chart.series[0]?.values).toEqual([]);
+  });
+
+  it('summarises 30-day growth with and without closures', () => {
+    const steady = [
+      { date: '2026-11-29', active: 5, verified: 2, created: 0, closed: 0 },
+      { date: '2026-11-30', active: 5, verified: 2, created: 0, closed: 0 },
+    ];
+    expect(companiesGrowthSummary(steady)).toBe('Ingen endring siste 30 dager');
+
+    const growing = [
+      { date: '2026-11-29', active: 3, verified: 1, created: 2, closed: 0 },
+      { date: '2026-11-30', active: 4, verified: 1, created: 1, closed: 0 },
+    ];
+    expect(companiesGrowthSummary(growing)).toBe('+3 siste 30 dager');
+
+    const churned = [
+      { date: '2026-11-29', active: 3, verified: 1, created: 2, closed: 1 },
+      { date: '2026-11-30', active: 4, verified: 1, created: 1, closed: 0 },
+    ];
+    expect(companiesGrowthSummary(churned)).toBe('+3 / −1 siste 30 dager');
+  });
+
+  it('slices to the chosen day window and builds a line chart with verified series when present', () => {
+    const points = dailySeries('2026-09-01', 100);
+    expect(sliceCompanyHistory(points, 'all')).toHaveLength(100);
+    expect(sliceCompanyHistory(points, '90')).toHaveLength(90);
+    expect(sliceCompanyHistory(points, '30')).toHaveLength(30);
+
+    const chart = buildCompaniesOverTimeChart(points, '30', 'total');
+    expect(chart.view).toBe('linje');
+    expect(chart.unit).toBe('antall');
+    expect(chart.x?.kind).toBe('dato');
+    expect(chart.x?.labels).toHaveLength(30);
+    expect(chart.series.map((s) => s.label)).toEqual(['Aktive selskaper', 'Bekreftet']);
+    expect(chart.series[0]?.values.at(-1)).toBe('100');
+    expect(chart.series[1]?.values.at(-1)).toBe('50');
+    expect(chart.caption).toContain('100 aktive selskaper (50 bekreftet)');
+
+    const unverified = [{ date: '2026-11-30', active: 1, verified: 0, created: 1, closed: 0 }];
+    const single = buildCompaniesOverTimeChart(unverified, 'all', 'total');
+    expect(single.series.map((s) => s.label)).toEqual(['Aktive selskaper']);
+    expect(single.caption).toBe(
+      '1 aktivt selskap per 30. november 2026 · 1 nytt 30. november 2026.',
+    );
+  });
+
+  it('buckets new companies by day, ISO week, or month depending on range length', () => {
+    const daily = buildCompaniesOverTimeChart(dailySeries('2026-11-01', 30), 'all', 'new');
+    expect(daily.view).toBe('kolonner');
+    expect(daily.x?.kind).toBe('dato');
+    expect(daily.x?.labels).toHaveLength(30);
+    expect(daily.caption).toContain('vist per dag');
+
+    const weekly = buildCompaniesOverTimeChart(dailySeries('2026-09-07', 70), 'all', 'new');
+    expect(weekly.view).toBe('kolonner');
+    expect(weekly.x?.kind).toBe('kategori');
+    expect(weekly.x?.labels).toHaveLength(10);
+    expect(weekly.x?.labels[0]).toBe('Uke 37');
+    expect(weekly.series[0]?.values).toEqual(Array(10).fill('7'));
+    expect(weekly.caption).toContain('vist per uke');
+
+    const monthly = buildCompaniesOverTimeChart(dailySeries('2026-01-01', 220), 'all', 'new');
+    expect(monthly.view).toBe('kolonner');
+    expect(monthly.x?.kind).toBe('maned');
+    expect(monthly.x?.labels[0]).toBe('2026-01');
+    expect(monthly.series[0]?.values[0]).toBe('31');
+    expect(monthly.caption).toContain('vist per måned');
+  });
+});
+
+describe('anonymous AI question log formatting', () => {
+  it('labels surfaces and outcomes cleanly with safe fallbacks', () => {
+    expect(kiSurfaceLabel('frontpage')).toBe('Forside');
+    expect(kiSurfaceLabel('help')).toBe('Hjelp');
+    expect(kiSurfaceLabel('unknown_surface')).toBe('unknown_surface');
+    expect(kiOutcomeLabel('inline_answer')).toBe('Direktesvar');
+    expect(kiOutcomeLabel('answered')).toBe('Besvart');
+    expect(kiOutcomeLabel(null)).toBeNull();
+  });
+
+  it('summarises 7d/30d counts and surface breakdown', () => {
+    expect(
+      kiQuestionsSummary({
+        total_7d: 5,
+        total_30d: 14,
+        by_surface: { frontpage: 8, chat: 4, help: 2 },
+      }),
+    ).toBe('5 siste 7 dager · 14 siste 30 dager · 8 Forside · 4 KI-chat · 2 Hjelp');
+    expect(
+      kiQuestionsSummary({ total_7d: 0, total_30d: 0, by_surface: {} }),
+    ).toBe('0 siste 7 dager · 0 siste 30 dager');
   });
 });

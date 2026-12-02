@@ -2,36 +2,60 @@
  * Contextual help slide-over drawer controller mounted from BaseLayout.
  *
  * Opens via the top-bar «? Hjelp» button or the bare `?` keyboard shortcut on
- * signed-in pages. Works instantaneously on open using build-time embedded
- * help-article metadata and offline route fallbacks, then enriches with
- * company-aware Kontohjelp results from `/api/v1/companies/{id}/kontohjelp`
- * (or public `/api/v1/kontohjelp` when no active company is set).
+ * signed-in pages. Keeps the initial view calm and scannable:
+ *   1. Search bar at the top (Kontohjelp scenarios, NS 4102 accounts, glossary
+ *      and help articles across the whole site).
+ *   2. Centered «Mynt» mascot and KI question input in the middle, streaming
+ *      answers grounded in the active company's books when KI is enabled (or
+ *      falling back cleanly to Kontohjelp search when KI is off or read-only).
+ *   3. A compact row or two of help-article buttons for the current page at the
+ *      bottom, opening the full article inline without leaving the page.
+ *
+ * All network work (route context, KI status, full help-article search index,
+ * and chat/chart helper bundles) is loaded lazily on drawer open or interaction
+ * so public and signed-in page loads pay zero extra requests.
  */
 
 import {
+  ApiError,
+  createKiChatThread,
   getCompanyKontohjelp,
   getPublicKontohjelp,
+  streamKiChatMessage,
+  type Chart,
+  type Company,
+  type KiChatMessage,
   type KontohjelpAccount,
   type KontohjelpGlossaryTerm,
   type KontohjelpResponse,
   type KontohjelpScenario,
 } from './api';
 import { closeMenus } from './chrome';
-import { show } from './dom';
+import { reportUnexpectedError } from './clienterrors';
+import { currentCompany, loadCompanies } from './company';
+import { clearStatus, setStatus, show } from './dom';
+import type { KiInputs } from './kiinput';
 import {
   appPathLabel,
   fallbackRouteHelp,
+  mergeDrawerHelpArticles,
   normalizeRoutePath,
   parseHelpFrontmatter,
   renderMarkdownToFragment,
+  searchHelpArticles,
   searchOfflineScenarios,
   shouldHandleHelpShortcut,
   taxDeductibleLabel,
+  type HelpArticleButtonItem,
   type HelpArticleMeta,
 } from './kontohjelp';
+import { canInCompany, loadSession, safeNext } from './session';
 import { activeCompanyId } from './tenant';
 
+const INITIAL_ARTICLE_BUTTONS = 4;
+
 const articleCache = new Map<string, string>();
+let allHelpArticlesPromise: Promise<readonly HelpArticleMeta[]> | null = null;
 
 function readEmbeddedArticles(): HelpArticleMeta[] {
   const node = document.querySelector<HTMLScriptElement>('script[data-page-help-articles]');
@@ -44,7 +68,25 @@ function readEmbeddedArticles(): HelpArticleMeta[] {
   }
 }
 
+function loadAllHelpArticles(
+  fallback: readonly HelpArticleMeta[],
+): Promise<readonly HelpArticleMeta[]> {
+  if (allHelpArticlesPromise !== null) return allHelpArticlesPromise;
+  allHelpArticlesPromise = fetch('/llms/help/index.json', { credentials: 'same-origin' })
+    .then(async (res) => {
+      if (!res.ok) return fallback;
+      const parsed: unknown = await res.json();
+      return Array.isArray(parsed) ? (parsed as HelpArticleMeta[]) : fallback;
+    })
+    .catch((error: unknown) => {
+      reportUnexpectedError(error);
+      return fallback;
+    });
+  return allHelpArticlesPromise;
+}
+
 async function copyAccountNumber(accountNumber: string, button: HTMLButtonElement): Promise<void> {
+  if (!navigator.clipboard?.writeText) return;
   const original = button.textContent ?? accountNumber;
   try {
     await navigator.clipboard.writeText(accountNumber);
@@ -84,7 +126,7 @@ function buildScenarioCard(scenario: KontohjelpScenario): HTMLElement {
 
   const kontoLine = document.createElement('p');
   kontoLine.className = 'hjelp-konto-navn';
-  kontoLine.textContent = `${scenario.recommended_account} ${scenario.recommended_account_name}`;
+  kontoLine.textContent = scenario.recommended_account_name;
 
   const summary = document.createElement('p');
   summary.className = 'hjelp-kort-tekst';
@@ -134,7 +176,7 @@ function buildScenarioCard(scenario: KontohjelpScenario): HTMLElement {
 
   const link = document.createElement('a');
   link.className = 'hjelp-kort-lenke';
-  link.href = scenario.app_path;
+  link.href = safeNext(scenario.app_path);
   link.textContent = `${appPathLabel(scenario.app_path)} →`;
 
   foot.append(ref, link);
@@ -182,6 +224,23 @@ function buildCompactGlossaryRow(term: KontohjelpGlossaryTerm): HTMLElement {
   return box;
 }
 
+function buildArticleChip(
+  item: HelpArticleButtonItem,
+  onOpen: (url: string, title: string) => void,
+): HTMLButtonElement {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'hjelp-artikkel-chip';
+  btn.title = item.title;
+  const label = document.createElement('span');
+  label.textContent = item.title;
+  btn.append(label);
+  btn.addEventListener('click', () => {
+    onOpen(item.url, item.title);
+  });
+  return btn;
+}
+
 async function fetchKontohjelp(query: string, route: string): Promise<KontohjelpResponse | null> {
   const companyId = activeCompanyId();
   try {
@@ -189,13 +248,33 @@ async function fetchKontohjelp(query: string, route: string): Promise<Kontohjelp
       return await getCompanyKontohjelp(companyId, { q: query, side: route });
     }
     return await getPublicKontohjelp({ q: query, side: route });
-  } catch {
+  } catch (error) {
+    reportUnexpectedError(error);
     try {
       return await getPublicKontohjelp({ q: query, side: route });
-    } catch {
+    } catch (fallbackError) {
+      reportUnexpectedError(fallbackError);
       return null;
     }
   }
+}
+
+async function buildChartCard(chart: Chart): Promise<HTMLElement> {
+  const [{ renderChart }, { chartPeriodLabel }] = await Promise.all([
+    import('./charts'),
+    import('./kichat'),
+  ]);
+  const card = document.createElement('div');
+  card.className = 'hjelp-ki-chart-card';
+  card.append(renderChart(chart));
+  const period = chartPeriodLabel(chart);
+  if (period !== null && period !== '') {
+    const caption = document.createElement('p');
+    caption.className = 'hjelp-ki-chart-period';
+    caption.textContent = period;
+    card.append(caption);
+  }
+  return card;
 }
 
 export function initHelpDrawer(): void {
@@ -207,15 +286,24 @@ export function initHelpDrawer(): void {
   const embeddedArticles = readEmbeddedArticles();
 
   const pageTitleEl = dialog.querySelector<HTMLElement>('[data-hjelp-sidetittel]');
-  const summaryEl = dialog.querySelector<HTMLElement>('[data-hjelp-oppsummering]');
   const searchInput = dialog.querySelector<HTMLInputElement>('[data-hjelp-sok]');
-  const chipsWrap = dialog.querySelector<HTMLElement>('[data-hjelp-forslag]');
+  const scrollArea = dialog.querySelector<HTMLElement>('[data-hjelp-rull]');
   const overviewPanel = dialog.querySelector<HTMLElement>('[data-hjelp-oversikt]');
+  const kiSection = dialog.querySelector<HTMLElement>('[data-hjelp-ki-del]');
+  const mascotBlock = dialog.querySelector<HTMLElement>('[data-hjelp-maskot]');
+  const chatPanel = dialog.querySelector<HTMLElement>('[data-hjelp-ki-samtale]');
+  const chatMessages = dialog.querySelector<HTMLElement>('[data-hjelp-ki-meldinger]');
+  const chatClearBtn = dialog.querySelector<HTMLButtonElement>('[data-hjelp-ki-tom]');
+  const kiForm = dialog.querySelector<HTMLFormElement>('[data-hjelp-ki-skjema]');
+  const questionInput = dialog.querySelector<HTMLTextAreaElement>('[data-hjelp-sporsmal]');
+  const sendButton = dialog.querySelector<HTMLButtonElement>('[data-hjelp-send]');
+  const kiNoteEl = dialog.querySelector<HTMLElement>('[data-hjelp-ki-merknad]');
+  const kiErrorEl = dialog.querySelector<HTMLParagraphElement>('[data-hjelp-ki-feil]');
+  const articlesSection = dialog.querySelector<HTMLElement>('[data-hjelp-artikler-seksjon]');
+  const articlesMoreBtn = dialog.querySelector<HTMLButtonElement>('[data-hjelp-artikler-flere]');
+  const articlesList = dialog.querySelector<HTMLElement>('[data-hjelp-artikler]');
   const resultsPanel = dialog.querySelector<HTMLElement>('[data-hjelp-resultater]');
   const resultsStatus = dialog.querySelector<HTMLElement>('[data-hjelp-status]');
-  const routeScenariosWrap = dialog.querySelector<HTMLElement>('[data-hjelp-sidescenarioer]');
-  const routeScenariosSection = dialog.querySelector<HTMLElement>('[data-hjelp-sidescenarioer-seksjon]');
-  const articlesList = dialog.querySelector<HTMLElement>('[data-hjelp-artikler]');
   const readerPanel = dialog.querySelector<HTMLElement>('[data-hjelp-leser]');
   const readerTitle = dialog.querySelector<HTMLElement>('[data-hjelp-leser-tittel]');
   const readerBody = dialog.querySelector<HTMLElement>('[data-hjelp-leser-innhold]');
@@ -224,15 +312,24 @@ export function initHelpDrawer(): void {
 
   if (
     pageTitleEl === null ||
-    summaryEl === null ||
     searchInput === null ||
-    chipsWrap === null ||
+    scrollArea === null ||
     overviewPanel === null ||
+    kiSection === null ||
+    mascotBlock === null ||
+    chatPanel === null ||
+    chatMessages === null ||
+    chatClearBtn === null ||
+    kiForm === null ||
+    questionInput === null ||
+    sendButton === null ||
+    kiNoteEl === null ||
+    kiErrorEl === null ||
+    articlesSection === null ||
+    articlesMoreBtn === null ||
+    articlesList === null ||
     resultsPanel === null ||
     resultsStatus === null ||
-    routeScenariosWrap === null ||
-    routeScenariosSection === null ||
-    articlesList === null ||
     readerPanel === null ||
     readerTitle === null ||
     readerBody === null ||
@@ -243,54 +340,56 @@ export function initHelpDrawer(): void {
   }
 
   let routeLoaded = false;
+  let kiInitPromise: Promise<void> | null = null;
+  let activeCompany: Company | null = null;
+  let kiInputs: KiInputs | null = null;
+  let chatThreadId: number | null = null;
+  let chatSending = false;
+  let activeChatController: AbortController | null = null;
   let searchTimer: number | null = null;
   let activeRequestId = 0;
+  let currentArticles: HelpArticleButtonItem[] = mergeDrawerHelpArticles([], embeddedArticles);
+  let articlesExpanded = false;
 
   pageTitleEl.textContent = fallback.pageTitle;
-  summaryEl.textContent = fallback.summary;
 
-  function renderArticleButtons(articles: readonly HelpArticleMeta[]): void {
+  function canUseLiveKi(): boolean {
+    if (activeCompany === null) return false;
+    if (activeCompany.ki_enabled === false) return false;
+    return canInCompany(activeCompany, 'ledger:write');
+  }
+
+  function renderArticleButtons(articles: readonly HelpArticleButtonItem[], expanded = false): void {
     articlesList!.replaceChildren();
     if (articles.length === 0) {
-      const empty = document.createElement('p');
-      empty.className = 'hjelp-tom';
-      empty.textContent = 'Se alle hjelpeartikler på Kontohjelp-siden.';
-      articlesList!.append(empty);
+      show(articlesSection!, false);
+      show(articlesMoreBtn!, false);
       return;
     }
-    for (const article of articles) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'hjelp-artikkel-knapp';
-      const title = document.createElement('span');
-      title.className = 'hjelp-artikkel-tittel';
-      title.textContent = article.title;
-      const desc = document.createElement('span');
-      desc.className = 'hjelp-artikkel-tekst';
-      desc.textContent = article.description;
-      btn.append(title, desc);
-      btn.addEventListener('click', () => {
-        void openArticleReader(article.url, article.title);
-      });
-      articlesList!.append(btn);
+    show(articlesSection!, true);
+
+    const visible = expanded ? articles : articles.slice(0, INITIAL_ARTICLE_BUTTONS);
+    for (const article of visible) {
+      articlesList!.append(
+        buildArticleChip(article, (url, title) => {
+          void openArticleReader(url, title);
+        }),
+      );
+    }
+
+    const hasMore = articles.length > INITIAL_ARTICLE_BUTTONS;
+    show(articlesMoreBtn!, hasMore);
+    if (hasMore) {
+      articlesMoreBtn!.textContent = expanded ? 'Vis færre' : `Vis alle (${articles.length})`;
     }
   }
 
-  renderArticleButtons(embeddedArticles);
+  articlesMoreBtn.addEventListener('click', () => {
+    articlesExpanded = !articlesExpanded;
+    renderArticleButtons(currentArticles, articlesExpanded);
+  });
 
-  chipsWrap.replaceChildren();
-  for (const suggestion of fallback.suggestedQueries) {
-    const chip = document.createElement('button');
-    chip.type = 'button';
-    chip.className = 'hjelp-chip';
-    chip.textContent = suggestion;
-    chip.addEventListener('click', () => {
-      searchInput.value = suggestion;
-      showOverviewMode();
-      void runSearch(suggestion);
-    });
-    chipsWrap.append(chip);
-  }
+  renderArticleButtons(currentArticles, articlesExpanded);
 
   function showOverviewMode(): void {
     show(readerPanel!, false);
@@ -299,10 +398,21 @@ export function initHelpDrawer(): void {
     show(resultsPanel!, hasQuery);
   }
 
+  function setConversationVisible(visible: boolean): void {
+    show(mascotBlock!, !visible);
+    show(chatPanel!, visible);
+    if (visible) {
+      kiSection!.dataset.hasMessages = 'true';
+    } else {
+      delete kiSection!.dataset.hasMessages;
+    }
+  }
+
   async function openArticleReader(url: string, fallbackTitle: string): Promise<void> {
     show(overviewPanel!, false);
     show(resultsPanel!, false);
     show(readerPanel!, true);
+    scrollArea!.scrollTop = 0;
     readerTitle!.textContent = fallbackTitle;
     readerBody!.replaceChildren();
     const loading = document.createElement('p');
@@ -320,7 +430,8 @@ export function initHelpDrawer(): void {
       }
       const parsed = parseHelpFrontmatter(raw);
       readerTitle!.textContent = parsed.title || fallbackTitle;
-      readerBody!.replaceChildren(renderMarkdownToFragment(parsed.body));
+      const bodyWithoutTitle = parsed.body.replace(/^#\s+[^\n]+\r?\n+/, '');
+      readerBody!.replaceChildren(renderMarkdownToFragment(bodyWithoutTitle));
       // Intercept links to other /llms/help/... articles so reading stays inside the drawer.
       for (const anchor of readerBody!.querySelectorAll<HTMLAnchorElement>('a[href]')) {
         const href = anchor.getAttribute('href') ?? '';
@@ -345,13 +456,19 @@ export function initHelpDrawer(): void {
     scenarios: readonly KontohjelpScenario[],
     accounts: readonly KontohjelpAccount[],
     glossary: readonly KontohjelpGlossaryTerm[],
+    articles: readonly HelpArticleMeta[],
   ): void {
     resultsPanel!.replaceChildren();
-    const total = scenarios.length + accounts.length + glossary.length;
+    const total = scenarios.length + accounts.length + glossary.length + articles.length;
+    const parts: string[] = [];
+    if (scenarios.length > 0) parts.push(`${scenarios.length} kontoforslag`);
+    if (articles.length > 0) parts.push(`${articles.length} artikler`);
+    if (accounts.length > 0) parts.push(`${accounts.length} kontoer`);
+    if (glossary.length > 0) parts.push(`${glossary.length} ord`);
     resultsStatus!.textContent =
       total === 0
         ? `Ingen treff for «${query}». Prøv et kortere søkeord eller et kontonummer.`
-        : `${scenarios.length} kontoforslag · ${accounts.length} kontoer · ${glossary.length} ord`;
+        : parts.join(' · ');
     resultsPanel!.append(resultsStatus!);
 
     if (scenarios.length > 0) {
@@ -359,9 +476,26 @@ export function initHelpDrawer(): void {
       heading.className = 'hjelp-seksjon-tittel';
       heading.textContent = 'Hvilken konto?';
       resultsPanel!.append(heading);
-      for (const item of scenarios.slice(0, 6)) {
+      for (const item of scenarios.slice(0, 5)) {
         resultsPanel!.append(buildScenarioCard(item));
       }
+    }
+
+    if (articles.length > 0) {
+      const heading = document.createElement('h3');
+      heading.className = 'hjelp-seksjon-tittel';
+      heading.textContent = 'Hjelpeartikler';
+      resultsPanel!.append(heading);
+      const wrap = document.createElement('div');
+      wrap.className = 'hjelp-artikkel-knapper';
+      for (const article of articles.slice(0, 6)) {
+        wrap.append(
+          buildArticleChip({ url: article.url, title: article.title }, (url, title) => {
+            void openArticleReader(url, title);
+          }),
+        );
+      }
+      resultsPanel!.append(wrap);
     }
 
     if (accounts.length > 0) {
@@ -397,14 +531,24 @@ export function initHelpDrawer(): void {
     show(resultsPanel!, true);
     resultsStatus!.textContent = 'Søker …';
 
-    const response = await fetchKontohjelp(trimmed, route);
+    const [response, allArticles] = await Promise.all([
+      fetchKontohjelp(trimmed, route),
+      loadAllHelpArticles(embeddedArticles),
+    ]);
     if (requestId !== activeRequestId) return;
 
+    const matchedArticles = searchHelpArticles(allArticles, trimmed);
     if (response !== null) {
-      renderSearchResults(trimmed, response.scenarios, response.accounts, response.glossary);
+      renderSearchResults(
+        trimmed,
+        response.scenarios,
+        response.accounts,
+        response.glossary,
+        matchedArticles,
+      );
     } else {
       const offline = searchOfflineScenarios(trimmed);
-      renderSearchResults(trimmed, offline, [], []);
+      renderSearchResults(trimmed, offline, [], [], matchedArticles);
     }
   }
 
@@ -415,14 +559,231 @@ export function initHelpDrawer(): void {
     const ctx = response?.route_context ?? null;
     if (ctx === null) return;
     pageTitleEl!.textContent = ctx.page_title;
-    summaryEl!.textContent = ctx.summary;
+    if (ctx.help_articles.length > 0) {
+      currentArticles = mergeDrawerHelpArticles(ctx.help_articles, embeddedArticles);
+      renderArticleButtons(currentArticles, articlesExpanded);
+    }
+  }
 
-    if (ctx.scenarios.length > 0) {
-      routeScenariosWrap!.replaceChildren();
-      for (const item of ctx.scenarios.slice(0, 4)) {
-        routeScenariosWrap!.append(buildScenarioCard(item));
+  async function initKiOnce(): Promise<void> {
+    if (kiInitPromise !== null) return kiInitPromise;
+    kiInitPromise = (async () => {
+      try {
+        const session = await loadSession();
+        if (session === null) return;
+        const companies = await loadCompanies();
+        const current = currentCompany(companies);
+        if (current === undefined) return;
+        activeCompany = current;
+
+        if (!canUseLiveKi()) {
+          kiNoteEl!.textContent =
+            current.ki_enabled === false
+              ? `KI er slått av for ${current.name}. Spørsmål søker i Kontohjelp og hjelpeartikler.`
+              : 'Rollen din kan søke i Kontohjelp og hjelpeartikler, men ikke starte KI-chat.';
+          show(kiNoteEl!, true);
+          return;
+        }
+
+        const { mountKiInputs } = await import('./kiinput');
+        const companyId = current.id;
+        kiInputs = mountKiInputs(() => companyId, dialog!);
+        await kiInputs.refresh();
+      } catch (error) {
+        // Offline or unauthenticated: fallback search still works cleanly;
+        // unexpected JS runtime errors still reach /drift/.
+        reportUnexpectedError(error);
       }
-      show(routeScenariosSection!, true);
+    })();
+    return kiInitPromise;
+  }
+
+  async function createChatMessageEl(msg: KiChatMessage): Promise<HTMLElement> {
+    const [{ renderMarkdown }, { KI_LEVEL_NAMES }] = await Promise.all([
+      import('./kichat'),
+      import('./kiinput'),
+    ]);
+
+    const wrap = document.createElement('article');
+    wrap.className = `hjelp-ki-msg hjelp-ki-msg--${msg.role}`;
+
+    const bubble = document.createElement('div');
+    bubble.className = 'hjelp-ki-boble';
+    if (msg.role === 'user') {
+      bubble.textContent = msg.content;
+    } else {
+      bubble.append(renderMarkdown(msg.content));
+    }
+    wrap.append(bubble);
+
+    if (msg.charts.length > 0) {
+      const chartsWrap = document.createElement('div');
+      chartsWrap.className = 'hjelp-ki-charts';
+      for (const chart of msg.charts) {
+        chartsWrap.append(await buildChartCard(chart));
+      }
+      wrap.append(chartsWrap);
+    }
+
+    if (msg.role === 'assistant' && msg.level !== null) {
+      const meta = document.createElement('div');
+      meta.className = 'hjelp-ki-msg-meta';
+      const pill = document.createElement('span');
+      pill.className = 'hjelp-ki-level-pill';
+      pill.textContent = KI_LEVEL_NAMES[msg.level] ?? msg.level;
+      meta.append(pill);
+      wrap.append(meta);
+    }
+
+    if (msg.notices.length > 0) {
+      const notices = document.createElement('div');
+      notices.className = 'hjelp-ki-notices';
+      for (const line of msg.notices) {
+        const item = document.createElement('div');
+        item.textContent = line;
+        notices.append(item);
+      }
+      wrap.append(notices);
+    }
+
+    return wrap;
+  }
+
+  async function askQuestion(rawText: string): Promise<void> {
+    const text = rawText.trim();
+    if (text === '') return;
+
+    await initKiOnce();
+
+    if (!canUseLiveKi() || activeCompany === null) {
+      searchInput!.value = text;
+      questionInput!.value = '';
+      questionInput!.style.height = '';
+      void runSearch(text);
+      return;
+    }
+
+    if (chatSending) return;
+    chatSending = true;
+    sendButton!.disabled = true;
+    sendButton!.textContent = 'Svarer …';
+    clearStatus(kiErrorEl!);
+    setConversationVisible(true);
+
+    let targetThreadId = chatThreadId;
+    try {
+      if (targetThreadId === null) {
+        const created = await createKiChatThread(activeCompany.id);
+        targetThreadId = created.id;
+        chatThreadId = created.id;
+      }
+    } catch (error) {
+      chatSending = false;
+      sendButton!.disabled = false;
+      sendButton!.textContent = 'Spør';
+      if (chatMessages!.childElementCount === 0) {
+        setConversationVisible(false);
+      }
+      setStatus(
+        kiErrorEl!,
+        error instanceof ApiError ? error.message : 'Fikk ikke kontakt med Myntos KI akkurat nå.',
+      );
+      return;
+    }
+
+    questionInput!.value = '';
+    questionInput!.style.height = '';
+
+    const [{ renderMarkdown }, { createLoaderElement }] = await Promise.all([
+      import('./kichat'),
+      import('./mascot'),
+    ]);
+
+    const userEl = await createChatMessageEl({
+      id: 0,
+      role: 'user',
+      content: text,
+      level: null,
+      requested_level: null,
+      notices: [],
+      charts: [],
+      created_at: new Date().toISOString(),
+    });
+
+    const assistantWrap = document.createElement('article');
+    assistantWrap.className = 'hjelp-ki-msg hjelp-ki-msg--assistant';
+    const liveBubble = document.createElement('div');
+    liveBubble.className = 'hjelp-ki-boble';
+    liveBubble.append(
+      createLoaderElement({
+        variant: 'inline',
+        size: 26,
+        shadow: false,
+        label: 'Tenker og sjekker regnskapet …',
+      }),
+    );
+    const liveCharts = document.createElement('div');
+    liveCharts.className = 'hjelp-ki-charts';
+    liveCharts.hidden = true;
+    assistantWrap.append(liveBubble, liveCharts);
+    chatMessages!.append(userEl, assistantWrap);
+    scrollArea!.scrollTop = scrollArea!.scrollHeight;
+
+    let streamedText = '';
+    let streamedCharts = 0;
+    const requestedLevel = kiInputs?.level('hjelp-skuff-ki') ?? 'free';
+    const controller = new AbortController();
+    activeChatController = controller;
+
+    try {
+      const turn = await streamKiChatMessage(
+        activeCompany.id,
+        targetThreadId,
+        text,
+        requestedLevel,
+        {
+          currentPage: route,
+          surface: 'help',
+          onDelta: (piece) => {
+            if (controller.signal.aborted) return;
+            streamedText += piece;
+            show(liveBubble, true);
+            liveBubble.replaceChildren(renderMarkdown(streamedText));
+            scrollArea!.scrollTop = scrollArea!.scrollHeight;
+          },
+          onChart: (chart) => {
+            if (controller.signal.aborted) return;
+            streamedCharts += 1;
+            if (streamedText === '') show(liveBubble, false);
+            show(liveCharts, true);
+            void buildChartCard(chart).then((card) => {
+              if (controller.signal.aborted) return;
+              liveCharts.append(card);
+              scrollArea!.scrollTop = scrollArea!.scrollHeight;
+            });
+          },
+        },
+        controller.signal,
+      );
+      if (controller.signal.aborted) return;
+      assistantWrap.replaceWith(await createChatMessageEl(turn.assistant_message));
+      kiInputs?.answered(requestedLevel, turn.ki_level);
+      scrollArea!.scrollTop = scrollArea!.scrollHeight;
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') return;
+      if (streamedText === '' && streamedCharts === 0) {
+        assistantWrap.remove();
+      }
+      setStatus(
+        kiErrorEl!,
+        error instanceof ApiError ? error.message : 'Myntos KI svarte ikke akkurat nå. Prøv igjen.',
+      );
+    } finally {
+      if (activeChatController === controller) activeChatController = null;
+      chatSending = false;
+      sendButton!.disabled = false;
+      sendButton!.textContent = 'Spør';
+      questionInput!.focus();
     }
   }
 
@@ -433,11 +794,17 @@ export function initHelpDrawer(): void {
     }
     showOverviewMode();
     void loadRouteContextOnce();
+    if (kiInputs !== null) {
+      void kiInputs.refresh();
+    } else {
+      void initKiOnce();
+    }
   }
 
   for (const trigger of document.querySelectorAll<HTMLButtonElement>('[data-help-trigger]')) {
     trigger.addEventListener('click', () => {
       openDrawer();
+      questionInput.focus();
     });
   }
 
@@ -464,6 +831,35 @@ export function initHelpDrawer(): void {
     searchTimer = window.setTimeout(() => {
       void runSearch(value);
     }, 180);
+  });
+
+  kiForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    void askQuestion(questionInput.value);
+  });
+
+  questionInput.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      void askQuestion(questionInput.value);
+    }
+  });
+
+  questionInput.addEventListener('input', () => {
+    questionInput.style.height = 'auto';
+    questionInput.style.height = `${Math.min(questionInput.scrollHeight, 160)}px`;
+  });
+
+  chatClearBtn.addEventListener('click', () => {
+    if (activeChatController !== null) {
+      activeChatController.abort();
+      activeChatController = null;
+    }
+    chatThreadId = null;
+    chatMessages.replaceChildren();
+    clearStatus(kiErrorEl);
+    setConversationVisible(false);
+    questionInput.focus();
   });
 
   document.addEventListener('keydown', (event) => {

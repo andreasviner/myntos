@@ -110,6 +110,7 @@ LOCKED_ACCOUNTS: frozenset[str] = frozenset(
         closing.PRIVATE_ACCOUNT,
         closing.TAX_PAYABLE,
         closing.TAX_COST,
+        closing.DEFERRED_TAX_CHANGE,
         closing.ENK_RESULT,
         closing.AS_TRANSFER,
         closing.AS_UNCOVERED,

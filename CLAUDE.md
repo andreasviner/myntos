@@ -26,7 +26,7 @@ paragraph explaining why is the part worth keeping.
 | [docs/data-sharing.md](docs/data-sharing.md) | `Company.data_sharing`, the «Del data for å forbedre Myntos» choice, `/datadeling/`, and **anything that collects data from companies to improve Myntos**. Nothing by default; what a level covers may only narrow without asking again; the top level is the bilag as they are, in red |
 | [docs/feedback.md](docs/feedback.md) | The feedback box (`/tilbakemelding/`, `/api/v1/tilbakemeldinger`) and anything that might log, store or mail who sent it. Anonymous by construction: four things keep it so, and the access log is one of them |
 | [docs/operator.md](docs/operator.md) | The operator's page (`/drift/`, `/api/v1/drift`), its key, and **any log call at ERROR**: what fails is kept without its data, which only works while every log line is a template with its values as arguments |
-| [docs/frontend-conventions.md](docs/frontend-conventions.md) | Adding or changing a page. `hidden`, session and chrome, forms, the text rules |
+| [docs/frontend-conventions.md](docs/frontend-conventions.md) | Adding or changing a page. `hidden`, session and chrome, forms, mascot and loader, the text rules |
 | [docs/integrations/](docs/integrations/) | Maskinporten, ID-porten, Altinn (including systembruker), MVA, Aksjonærregisteroppgaven (RF-1086), SAF-T, EHF, sending and receiving EHF over Peppol (Ademico), bank statements, BankID login (Idura), Landbrukets Dataflyt, paying for KI plans (Mollie). One file per counterparty |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | Deciding what to build next: what is being built, phase by phase |
 | [docs/FEATURES.md](docs/FEATURES.md) | Choosing what to build after that: everything Fiken, Tripletex and the rest have that Myntos lacks, ranked, with sources |
@@ -51,15 +51,27 @@ paragraph explaining why is the part worth keeping.
    because bokføringsloven requires five years of primary documentation.
 4. **Money is `Decimal` end to end.** No floats anywhere near an amount.
 5. **Nothing leaves the EEA**, and nothing reaches a model unless the company
-   switched it on. See ARCHITECTURE.md § KI. Two exceptions, both written down:
+   switched it on. See ARCHITECTURE.md § KI. Three exceptions, all written down:
    account mail (address confirmation, reset, invitations), which Cloudflare
    sends without an EEA promise and which therefore never carries accounting
-   data (ARCHITECTURE.md § What the mail provider sees); and a company's own
+   data (ARCHITECTURE.md § What the mail provider sees); a company's own
    agent reading its books with a key the company chose to issue
-   (docs/agents-and-api.md rule 8).
-6. **Norwegian for the user, English for the code.** `.astro` comments are
-   bokmål; `lib/*.ts` and the whole backend are English. Never "åpen
-   kildekode": Myntos is source-available.
+   (docs/agents-and-api.md rule 8); an optional per-company custom AI
+   backend explicitly enabled by an owner or administrator under `/utvikler/`
+   after accepting privacy/EEA responsibility (ARCHITECTURE.md § KI); and
+   opt-in Google Ads conversion measurement (`PUBLIC_GOOGLE_ADS_ID`, Basic
+   Consent Mode v2) strictly on public marketing/onboarding pages after explicit
+   visitor consent, never loaded on signed-in accounting pages and carrying
+   zero accounting or personal data (`frontend/src/lib/siteprefs.ts`).
+6. **Norwegian Bokmål default with full English opt-in; English for the code.**
+   `.astro` templates and comments are written in bokmål (the prerendered HTML
+   stays Norwegian for SEO and crawlers); full English (`en`) is layered at
+   runtime via code-split bundles (`frontend/src/lib/i18n.ts`,
+   `ansatt/src/lib/i18n.ts`, `timelister/src/lib/i18n.ts`) and backend
+   localization (`backend/src/myntos/core/i18n.py`, `app_user.preferred_language`,
+   `Accept-Language: en`). `lib/*.ts` and the whole backend are English. Never
+   "åpen kildekode" or "open source": Myntos is source-available ("offentlig
+   kildekode" / "public source code").
 7. **Comments say why.** This codebase explains the decision and the failure it
    came from, not what the next line does. Match that; a change that removes a
    reason is a regression even when the code is identical.

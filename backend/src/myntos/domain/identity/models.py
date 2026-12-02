@@ -102,6 +102,10 @@ class OrganizationRole(enum.StrEnum):
     MEMBER = "member"
     VIEWER = "viewer"
     REVISOR = "revisor"
+    # Zero-books employee / time-logger role for timelister.myntos.no and
+    # ansatt.myntos.no. Holds strictly self-scoped time, employee portal, and
+    # isolated KI/agent permissions — never ledger:read or member:read.
+    EMPLOYEE = "ansatt"
 
 
 class IdentityProvider(enum.StrEnum):
@@ -155,6 +159,23 @@ class OAuthIntent(enum.StrEnum):
     LOGIN = "login"
     SIGNUP = "signup"
     LINK = "link"
+
+
+class BiometricPlatform(enum.StrEnum):
+    """Operating system of an enrolled mobile biometric device."""
+
+    IOS = "ios"
+    ANDROID = "android"
+
+
+def _biometric_platform_type() -> Enum:
+    return Enum(
+        BiometricPlatform,
+        name="biometric_platform",
+        native_enum=False,
+        length=16,
+        values_callable=lambda e: [member.value for member in e],
+    )
 
 
 def _role_type() -> Enum:
@@ -262,6 +283,10 @@ class User(Base):
         # myntos.domain.identity.service.normalise_email; this is the backstop
         # that makes the unique constraint mean what it says.
         CheckConstraint("email = lower(email)", name="email_is_lowercase"),
+        CheckConstraint(
+            "preferred_language IN ('nb', 'en')",
+            name="valid_preferred_language",
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -271,6 +296,9 @@ class User(Base):
     # password signups.
     email_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     full_name: Mapped[str] = mapped_column(String(255))
+    # UI, email, and AI response language preference ('nb' Norwegian Bokmål or
+    # 'en' English). Defaults to 'nb' for all existing accounts.
+    preferred_language: Mapped[str] = mapped_column(String(8), default="nb", server_default="nb")
     # NULL for accounts that only ever sign in through a provider. A NULL hash
     # must never authenticate — see myntos.auth.passwords.verify_password.
     password_hash: Mapped[str | None] = mapped_column(String(255))
@@ -317,6 +345,9 @@ class User(Base):
     )
     totp: Mapped[UserTotp | None] = relationship(
         back_populates="user", cascade="all, delete-orphan", uselist=False
+    )
+    biometric_devices: Mapped[list[BiometricDevice]] = relationship(
+        back_populates="user", cascade="all, delete-orphan"
     )
 
     @property
@@ -407,8 +438,9 @@ class UserGovernmentIdentity(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("app_user.id", ondelete="CASCADE"))
-    # The fødselsnummer from ID-porten's ``pid`` claim.
-    pid: Mapped[str] = mapped_column(String(11))
+    # Legacy column kept nullable for backward schema compatibility; new links
+    # do not persist plaintext fødselsnummer permanently.
+    pid: Mapped[str | None] = mapped_column(String(11), nullable=True)
     # The person's name as ID-porten gives it, which is Folkeregisteret's. NULL
     # when the deployment does not request the ``profile`` scope, and that has
     # to stay a supported state: the scope is granted per client, so a name is
@@ -533,6 +565,14 @@ class OrganizationInvitation(Base):
     # invited under rather than an empty signup form.
     full_name: Mapped[str | None] = mapped_column(String(255))
     role: Mapped[OrganizationRole] = mapped_column(_role_type())
+    # Optional payroll Employee row to auto-link when the invitee accepts, and
+    # optional target portal ("timelister", "ansatt", "regnskap") so resends
+    # preserve the invitation link destination.
+    employee_id: Mapped[int | None] = mapped_column(
+        ForeignKey("employee.id", ondelete="SET NULL", name="fk_org_inv_employee"),
+        nullable=True,
+    )
+    portal: Mapped[str | None] = mapped_column(String(24), nullable=True)
     token_hash: Mapped[str] = mapped_column(String(TOKEN_HASH_LENGTH))
     # SET NULL rather than CASCADE: deleting the admin who sent an invitation
     # must not silently delete the audit record of it having been sent.
@@ -913,6 +953,14 @@ class AgentKey(Base):
     purpose: Mapped[IntegrationPurpose | None] = mapped_column(
         _integration_purpose_type(), nullable=True
     )
+    # OAuth 2.1 client that minted this agent key, when issued via /oauth/token.
+    # Enables immediate revocation of every child key when an OAuth client is revoked.
+    oauth_client_id: Mapped[str | None] = mapped_column(
+        String(64),
+        ForeignKey("oauth_client.client_id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
 
     user: Mapped[User] = relationship()
 
@@ -1289,10 +1337,11 @@ class GovernmentLoginAttempt(Base):
     # ID-porten's own expiry for the access token. Never extended locally: a
     # token kept past it cannot do anything, so keeping it is pure liability.
     token_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    # The person's fodselsnummer, from the pid claim. Stored because Skatteetaten
-    # and Altinn identify the submitter by it and the UI must be able to show
-    # *who* is about to file - not as an identifier for anything else.
+    # Legacy plaintext pid column (kept NULL for all new rows; use sealed_pid).
     pid: Mapped[str | None] = mapped_column(String(11))
+    # Fernet-encrypted fødselsnummer from ID-porten's ``pid`` claim, sealed
+    # under GOVERNMENT_TOKEN_KEY alongside ``sealed_token``.
+    sealed_pid: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     # Level of assurance actually reached. Recorded rather than assumed: it is
     # what evidences that the submission met Skatteetaten's requirement.
     acr: Mapped[str | None] = mapped_column(String(64))
@@ -1379,6 +1428,114 @@ class TotpLoginChallenge(Base):
     token_hash: Mapped[str] = mapped_column(String(TOKEN_HASH_LENGTH))
     # Preserves the caller's ``issue_bearer_token`` choice from step 1.
     issue_bearer_token: Mapped[bool] = mapped_column(Boolean, default=False)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class IdempotencyRecord(Base):
+    """Saved outcome of an idempotent state-changing HTTP request (``Idempotency-Key``).
+
+    Scoped strictly by ``(actor_key, company_scope, method, path, idempotency_key)`` so
+    a key can never replay across companies or callers, while still surviving an agent's
+    15-minute access token rotation (``actor_key`` names ``key:<id>`` or ``user:<id>``).
+    Rows expire after 24 hours and are swept daily by ``_purge_daily``.
+    """
+
+    __tablename__ = "idempotency_record"
+    __table_args__ = (
+        UniqueConstraint(
+            "actor_key",
+            "company_scope",
+            "method",
+            "path",
+            "idempotency_key",
+            name="uq_idempotency_scope_key",
+        ),
+        CheckConstraint("state IN ('in_progress', 'completed')", name="state_valid"),
+        Index("ix_idempotency_record_expires_at", "expires_at"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    actor_key: Mapped[str] = mapped_column(String(64))
+    # Company id when the caller or path names a company, else 0.
+    company_scope: Mapped[int] = mapped_column(Integer, default=0)
+    method: Mapped[str] = mapped_column(String(10))
+    path: Mapped[str] = mapped_column(String(512))
+    idempotency_key: Mapped[str] = mapped_column(String(128))
+    request_hash: Mapped[str] = mapped_column(String(64))
+    state: Mapped[str] = mapped_column(String(16), default="in_progress")
+    status_code: Mapped[int | None] = mapped_column(Integer)
+    content_type: Mapped[str | None] = mapped_column(String(128))
+    location: Mapped[str | None] = mapped_column(String(512))
+    response_body: Mapped[bytes | None] = mapped_column(LargeBinary)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class BiometricDevice(Base):
+    """An enrolled iOS or Android device allowed to sign in with Face ID / Biometrics.
+
+    After signing in normally (password + TOTP or Google/Microsoft), the mobile
+    app generates a NIST P-256 key pair inside platform secure storage gated by
+    Face ID / Touch ID / Android BiometricPrompt and registers only the public
+    key here. The server returns a random 256-bit ``device_key_id`` once and
+    stores only its SHA-256 hash in ``key_id_hash``.
+
+    BankID accounts cannot enroll biometric devices (BankID's merchant terms
+    forbid ID-veksling). Revoking a device from ``/konto/`` or inside the app
+    stamps ``revoked_at`` and deletes its pending challenges; GDPR account
+    erasure deletes the rows outright (even when a user tombstone stays behind).
+    """
+
+    __tablename__ = "biometric_device"
+    __table_args__ = (
+        UniqueConstraint("key_id_hash", name="uq_biometric_device_key_id_hash"),
+        Index("ix_biometric_device_user_id", "user_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("app_user.id", ondelete="CASCADE"))
+    # SHA-256 hex digest of the opaque 256-bit device_key_id handed to the app once.
+    key_id_hash: Mapped[str] = mapped_column(String(TOKEN_HASH_LENGTH))
+    # Human-readable label shown on /konto/, e.g. "iPhone 16 Pro" or "Pixel 9".
+    device_name: Mapped[str] = mapped_column(String(120))
+    platform: Mapped[BiometricPlatform] = mapped_column(_biometric_platform_type())
+    # Canonical base64-encoded X.509 SPKI DER NIST P-256 public key.
+    public_key_spki: Mapped[str] = mapped_column(Text)
+    # SHA-256 hex digest of the canonical SPKI DER bytes.
+    public_key_fingerprint: Mapped[str] = mapped_column(String(TOKEN_HASH_LENGTH))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    user: Mapped[User] = relationship(back_populates="biometric_devices")
+
+
+class BiometricLoginChallenge(Base):
+    """Short-lived single-use challenge for hardware-backed biometric sign-in.
+
+    Issued by ``POST /api/v1/auth/biometric/challenge`` for two minutes. The
+    mobile app signs ``myntos-biometric-login-v1\\n{device_key_id}\\n{nonce}``
+    after Face ID / BiometricPrompt succeeds, and ``POST /api/v1/auth/biometric/
+    verify`` consumes this row atomically (``WHERE consumed_at IS NULL``) before
+    minting a regular revocable :class:`UserSession`.
+    """
+
+    __tablename__ = "biometric_login_challenge"
+    __table_args__ = (
+        UniqueConstraint("token_hash", name="uq_biometric_login_challenge_token_hash"),
+        CheckConstraint("expires_at > created_at", name="expires_after_creation"),
+        Index("ix_biometric_login_challenge_device_id", "device_id"),
+        Index("ix_biometric_login_challenge_user_id", "user_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    device_id: Mapped[int] = mapped_column(ForeignKey("biometric_device.id", ondelete="CASCADE"))
+    user_id: Mapped[int] = mapped_column(ForeignKey("app_user.id", ondelete="CASCADE"))
+    token_hash: Mapped[str] = mapped_column(String(TOKEN_HASH_LENGTH))
+    nonce: Mapped[str] = mapped_column(String(64))
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

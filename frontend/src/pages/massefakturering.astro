@@ -1,0 +1,1879 @@
+---
+import Loader from '../components/Loader.astro';
+import Mascot from '../components/Mascot.astro';
+import BaseLayout from '../layouts/BaseLayout.astro';
+---
+
+{/* Arbeidsflate for kundegrupper, massefakturering, automatisk purreplan,
+    inkassoeksport, kundelenker (/vis-dokument/), pakksedler og EØS-dokument-e-post. */}
+
+<BaseLayout
+  title="Utsendelse, kundegrupper og purreplan | Myntos"
+  description="Opprett kundegrupper for massefakturering, konfigurer automatisk purreplan, lag inkassopakke, del dokumenter med kundelenker og last ned pakksedler."
+  width="wide"
+>
+  <header class="page-head">
+    <div>
+      <p class="eyebrow" data-session-company id="company-name">Utsendelse og purreplan</p>
+      <h1>Utsendelse, kundegrupper og purreplan</h1>
+    </div>
+    <div class="head-actions">
+      <a class="btn btn-ghost" href="/faktura/">Faktura</a>
+      <a class="btn btn-ghost" href="/tilbud/">Tilbud og ordre</a>
+      <a class="btn btn-ghost" href="/parter/">Kunder</a>
+    </div>
+  </header>
+
+  <p class="lead">
+    Lag kundegrupper for massefakturering som utkast, styr planlagt purreløp etter norsk
+    inkassolovgivning, eksporter til inkasso, lag delbare kundelenker med lesebekreftelse og
+    last ned pakksedler.
+  </p>
+
+  <p class="status" id="page-status" hidden></p>
+
+  <div class="loading-box" id="loading">
+    <Loader variant="screen" label="Henter utsendelse og purreplan …" />
+  </div>
+
+  <div id="utsendelse-workspace" class="workspace-stack" hidden>
+    <div class="card readonly-note" id="readonly" hidden>
+      <h2 class="card-title">Du har lesetilgang</h2>
+      <p class="card-hint">
+        Rollen din lar deg se kundegrupper, purreplan, kundelenker og laste ned pakksedler, men
+        ikke opprette utkast, endre purreplan eller sende dokumenter.
+      </p>
+    </div>
+
+    <div class="portal-tabs" role="tablist" aria-label="Seksjoner for utsendelse">
+      <button
+        type="button"
+        role="tab"
+        class="portal-tab"
+        id="tab-grupper"
+        aria-selected="true"
+        data-portal-tab="grupper"
+      >
+        Kundegrupper og massefakturering
+      </button>
+      <button
+        type="button"
+        role="tab"
+        class="portal-tab"
+        id="tab-purreplan"
+        aria-selected="false"
+        data-portal-tab="purreplan"
+      >
+        Purreplan og inkasso <span class="tab-badge" id="due-purring-badge" hidden></span>
+      </button>
+      <button
+        type="button"
+        role="tab"
+        class="portal-tab"
+        id="tab-utsendelse"
+        aria-selected="false"
+        data-portal-tab="utsendelse"
+      >
+        Kundelenker, pakkseddel og e-post
+      </button>
+    </div>
+
+    {/* --- FANE 1: Kundegrupper og massefakturering --- */}
+    <div id="panel-grupper" class="tab-panel">
+      <div class="card" id="new-group-card">
+        <h2 class="card-title">Ny kundegruppe</h2>
+        <p class="status" id="group-form-status" hidden></p>
+        <form id="create-group-form" novalidate>
+          <div class="field-grid-3">
+            <label class="field">
+              <span>Gruppenavn</span>
+              <input
+                type="text"
+                name="name"
+                maxlength="120"
+                placeholder="F.eks. Årsmedlemmer eller Fastavtale"
+                required
+              />
+            </label>
+            <label class="field">
+              <span>Standard betalingsfrist (dager)</span>
+              <input
+                type="number"
+                name="default_payment_terms_days"
+                min="0"
+                max="365"
+                value="14"
+              />
+            </label>
+            <label class="field">
+              <span>Beskrivelse <span class="muted">(valgfritt)</span></span>
+              <input type="text" name="description" maxlength="500" placeholder="Kort notat" />
+            </label>
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary" id="create-group-btn">
+              Opprett kundegruppe
+            </button>
+          </div>
+        </form>
+      </div>
+
+      <div class="card">
+        <h2 class="card-title">Kundegrupper</h2>
+        <p class="status" id="groups-list-status" hidden></p>
+        <div id="groups-empty" class="empty-box empty-box-compact" hidden>
+          <Mascot pose="tom" width={110} />
+          <p>Ingen kundegrupper ennå. Opprett en gruppe over og legg til kunder.</p>
+        </div>
+        <div id="groups-list" class="groups-grid"></div>
+      </div>
+
+      <div class="card" id="mass-invoice-card">
+        <h2 class="card-title">Massefakturer kundegruppe</h2>
+        <p class="card-hint">
+          Lager ett fakturautkast per kunde i gruppen i samme operasjon. Fakturaene utstedes aldri
+          automatisk — du går gjennom og utsteder dem under «Faktura».
+        </p>
+        <p class="status" id="mass-status" hidden></p>
+        <div class="notice-banner" id="mass-result-banner" hidden>
+          <p id="mass-result-text"></p>
+          <a class="btn btn-primary btn-small" href="/faktura/">Åpne utkast under Faktura →</a>
+        </div>
+
+        <form id="mass-invoice-form" novalidate>
+          <div class="field-grid-3">
+            <label class="field">
+              <span>Velg kundegruppe</span>
+              <select name="group_id" id="mass-group-select"></select>
+            </label>
+            <label class="field">
+              <span>Betalingsfrist (dager) <span class="muted">(valgfritt)</span></span>
+              <input
+                type="number"
+                name="due_days"
+                id="mass-due-days"
+                min="0"
+                max="365"
+                placeholder="Bruk gruppens standard"
+              />
+            </label>
+            <label class="field">
+              <span>Ordrenummer <span class="muted">(valgfritt)</span></span>
+              <input type="text" name="order_reference" maxlength="128" placeholder="F.eks. KONT-2026" />
+            </label>
+          </div>
+
+          <div class="field-grid-2">
+            <label class="field">
+              <span>Leveringsdato <span class="muted">(valgfritt)</span></span>
+              <input type="date" name="delivery_date" id="mass-delivery-date" />
+            </label>
+            <label class="field">
+              <span>Merknad på faktura <span class="muted">(valgfritt)</span></span>
+              <input type="text" name="note" maxlength="1000" placeholder="Vises nederst på fakturaen" />
+            </label>
+          </div>
+
+          <fieldset class="lines-fieldset">
+            <legend>Fakturalinjer som legges på hvert utkast</legend>
+            <div id="mass-lines-container" class="mass-lines"></div>
+            <button type="button" class="btn btn-ghost btn-small" id="add-mass-line-btn">
+              Legg til linje
+            </button>
+          </fieldset>
+
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary" id="mass-submit-btn">
+              Opprett fakturautkast for gruppen
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    {/* --- FANE 2: Purreplan og inkasso --- */}
+    <div id="panel-purreplan" class="tab-panel" hidden>
+      <div class="card">
+        <h2 class="card-title">Automatisk purreplan</h2>
+        <p class="card-hint">
+          Planen følger norske frister i inkassoforskriften §§ 1-2 og 1-3 og inkassoloven § 9:
+          purregebyr tidligst 14 dager etter forfall og minst 14 dager mellom formell purring og
+          inkassovarsel.
+        </p>
+        <p class="status" id="purreplan-status" hidden></p>
+
+        <form id="purreplan-form" novalidate>
+          <label class="check-field">
+            <input type="checkbox" name="enabled" id="plan-enabled" />
+            <span>Aktiver planlagt purreløp</span>
+          </label>
+
+          <div class="field-grid-3">
+            <label class="field">
+              <span>Betalingspåminnelse (dager etter forfall)</span>
+              <input
+                type="number"
+                name="reminder_days_after_due"
+                id="plan-reminder-days"
+                min="1"
+                max="180"
+                value="7"
+              />
+            </label>
+            <label class="field">
+              <span>Formell purring med gebyr (minst 14 dager)</span>
+              <input
+                type="number"
+                name="purring_days_after_due"
+                id="plan-purring-days"
+                min="14"
+                max="365"
+                value="15"
+              />
+            </label>
+            <label class="field">
+              <span>Inkassovarsel (minst 14 dager etter purring)</span>
+              <input
+                type="number"
+                name="inkassovarsel_days_after_due"
+                id="plan-inkasso-days"
+                min="14"
+                max="365"
+                value="30"
+              />
+            </label>
+          </div>
+
+          <div class="check-stack">
+            <label class="check-field">
+              <input type="checkbox" name="include_default_interest" id="plan-interest" checked />
+              <span>Beregn lovbestemt forsinkelsesrente automatisk</span>
+            </label>
+            <label class="check-field">
+              <input type="checkbox" name="auto_email_via_eea" id="plan-auto-email" />
+              <span>Send varsler på e-post via EØS-post når aktivert</span>
+            </label>
+          </div>
+
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary" id="save-purreplan-btn">
+              Lagre purreplan
+            </button>
+          </div>
+        </form>
+      </div>
+
+      <div class="card">
+        <div class="section-head">
+          <div>
+            <h2 class="card-title">Forfalte fakturaer klare for neste varsel</h2>
+            <p class="card-hint">
+              Forhåndsvisning av neste lovlige purresteg. Kjøring lagrer arkiv-PDF og bokfører
+              eventuelt purregebyr og forsinkelsesrente på konto 1500 / 3900 / 8050.
+            </p>
+          </div>
+          <div class="section-actions">
+            <button type="button" class="btn btn-ghost btn-small" id="refresh-due-btn">
+              Oppdater forfalte
+            </button>
+            <button type="button" class="btn btn-primary btn-small" id="run-due-btn">
+              Kjør forfalte purringer nå
+            </button>
+          </div>
+        </div>
+
+        <p class="status" id="due-status" hidden></p>
+        <div id="due-empty" class="empty-box empty-box-compact" hidden>
+          <p>Ingen forfalte fakturaer står klare for neste varsel i dag.</p>
+        </div>
+        <div class="table-scroll" id="due-table-wrap" hidden>
+          <table class="data">
+            <thead>
+              <tr>
+                <th>Faktura</th>
+                <th>Kunde</th>
+                <th>Forfall</th>
+                <th class="num">Dager</th>
+                <th>Neste varsel</th>
+                <th class="num">Gebyr</th>
+                <th class="num">Rente</th>
+                <th class="num">Totalt</th>
+              </tr>
+            </thead>
+            <tbody id="due-table-body"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="section-head">
+          <div>
+            <h2 class="card-title">Oversendelse til inkasso</h2>
+            <p class="card-hint">
+              Lager strukturert oversendelsespakke (JSON og norsk CSV) klar for Kravia, Kredinor,
+              Intrum og Svea med hovedstol, gebyr, påløpte renter og purrehistorikk.
+            </p>
+          </div>
+          <div class="section-actions">
+            <button type="button" class="btn btn-primary btn-small" id="build-inkasso-btn">
+              Lag inkassopakke (JSON og CSV)
+            </button>
+            <button type="button" class="btn btn-ghost btn-small" id="download-inkasso-csv-btn" hidden>
+              Last ned CSV for inkasso
+            </button>
+          </div>
+        </div>
+
+        <p class="status" id="inkasso-status" hidden></p>
+        <div id="inkasso-summary" class="summary-tiles" hidden></div>
+        <div class="table-scroll" id="inkasso-table-wrap" hidden>
+          <table class="data">
+            <thead>
+              <tr>
+                <th>Faktura</th>
+                <th>Skyldner</th>
+                <th class="num">Hovedstol</th>
+                <th class="num">Gebyr og renter</th>
+                <th class="num">Totalt krav</th>
+                <th>Inkassoklar</th>
+              </tr>
+            </thead>
+            <tbody id="inkasso-table-body"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    {/* --- FANE 3: Kundelenker, pakkseddel og e-post --- */}
+    <div id="panel-utsendelse" class="tab-panel" hidden>
+      <div class="card" id="eea-status-card">
+        <div class="section-head">
+          <h2 class="card-title">Status for EØS-dokument-e-post</h2>
+          <span class="portal-badge" id="eea-status-badge">Sjekker …</span>
+        </div>
+        <p class="card-hint" id="eea-status-guidance"></p>
+      </div>
+
+      <div class="card">
+        <h2 class="card-title">Kundelenke, pakkseddel og e-postutsendelse</h2>
+        <p class="card-hint">
+          Velg en utstedt faktura eller et tilbud for å lage en delbar kundelenke til
+          <code>/vis-dokument/</code>, laste ned pakkseddel eller sende direkte via EØS-post.
+        </p>
+        <p class="status" id="share-form-status" hidden></p>
+
+        <div class="field-grid-3">
+          <label class="field">
+            <span>Dokumenttype</span>
+            <select id="share-doc-kind">
+              <option value="faktura">Faktura (utstedt)</option>
+              <option value="tilbud">Tilbud / ordrebekreftelse</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Velg dokument</span>
+            <select id="share-doc-select"></select>
+          </label>
+          <label class="field">
+            <span>Gyldig i (dager)</span>
+            <input type="number" id="share-expiry-days" min="1" max="365" value="30" />
+          </label>
+        </div>
+
+        <div class="form-actions">
+          <button type="button" class="btn btn-primary" id="create-share-link-btn">
+            Lag kundelenke
+          </button>
+          <button type="button" class="btn btn-ghost" id="download-pakkseddel-btn">
+            Last ned pakkseddel (uten priser)
+          </button>
+          <button type="button" class="btn btn-ghost" id="download-pakkseddel-priced-btn">
+            Last ned pakkseddel (med priser)
+          </button>
+        </div>
+
+        <div class="created-link-box" id="created-link-box" hidden>
+          <p class="card-hint">
+            Kundelenken vises bare denne gangen (bare en sjekksum lagres i databasen). Kopier den
+            og send til kunden:
+          </p>
+          <div class="copy-row">
+            <input type="text" id="created-link-url" readonly />
+            <button type="button" class="btn btn-primary btn-small" id="copy-link-btn">
+              Kopier lenke
+            </button>
+            <a class="btn btn-ghost btn-small" id="open-link-btn" target="_blank" rel="noopener">
+              Åpne
+            </a>
+          </div>
+        </div>
+
+        <hr class="divider" />
+
+        <h3 class="sub-heading">Send på e-post via EØS-leverandør</h3>
+        <p class="status" id="email-send-status" hidden></p>
+        <form id="send-email-form" novalidate>
+          <div class="field-grid-2">
+            <label class="field">
+              <span>Mottakerens e-postadresse</span>
+              <input
+                type="email"
+                name="recipient_email"
+                id="email-recipient"
+                maxlength="255"
+                placeholder="kunde@bedrift.no"
+                required
+              />
+            </label>
+            <label class="field">
+              <span>Emne <span class="muted">(valgfritt)</span></span>
+              <input type="text" name="subject" id="email-subject" maxlength="255" placeholder="Fylles ut automatisk hvis tomt" />
+            </label>
+          </div>
+          <label class="field">
+            <span>Melding <span class="muted">(valgfritt)</span></span>
+            <textarea name="message" id="email-message" rows="2" maxlength="4000" placeholder="Kort følgebrev til kunden"></textarea>
+          </label>
+          <div class="check-row">
+            <label class="check-field">
+              <input type="checkbox" id="email-include-pdf" checked />
+              <span>Legg ved PDF (og ekstra vedlegg på faktura)</span>
+            </label>
+            <label class="check-field">
+              <input type="checkbox" id="email-include-link" checked />
+              <span>Inkluder kundelenke med lesebekreftelse</span>
+            </label>
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary" id="send-email-btn">
+              Send dokument på e-post
+            </button>
+          </div>
+        </form>
+      </div>
+
+      <div class="card">
+        <h2 class="card-title">Kundelenker og lesebekreftelser</h2>
+        <div id="links-empty" class="empty-box empty-box-compact" hidden>
+          <p>Ingen kundelenker er opprettet ennå.</p>
+        </div>
+        <div class="table-scroll" id="links-table-wrap" hidden>
+          <table class="data">
+            <thead>
+              <tr>
+                <th>Dokument</th>
+                <th>Kunde</th>
+                <th>Status</th>
+                <th>Lesebekreftelse</th>
+                <th>Svar på tilbud</th>
+                <th>Handling</th>
+              </tr>
+            </thead>
+            <tbody id="links-table-body"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2 class="card-title">E-postlogg for utsendte dokumenter</h2>
+        <div id="logs-empty" class="empty-box empty-box-compact" hidden>
+          <p>Ingen dokumenter er sendt via EØS-dokument-e-post ennå.</p>
+        </div>
+        <div class="table-scroll" id="logs-table-wrap" hidden>
+          <table class="data">
+            <thead>
+              <tr>
+                <th>Tidspunkt</th>
+                <th>Type</th>
+                <th>Mottaker</th>
+                <th>Emne</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody id="logs-table-body"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+</BaseLayout>
+
+<style>
+  .workspace-stack,
+  .tab-panel {
+    display: grid;
+    gap: 1.25rem;
+  }
+
+  .portal-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 0.5rem;
+  }
+
+  .portal-tab {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: var(--radius-small);
+    padding: 0.5rem 0.9rem;
+    font-weight: 600;
+    color: var(--muted);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+  }
+
+  .portal-tab[aria-selected='true'] {
+    background: var(--accent-soft);
+    color: var(--accent);
+    border-color: var(--accent-line);
+  }
+
+  .tab-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 1.35rem;
+    padding: 0.05rem 0.4rem;
+    border-radius: var(--radius-pill);
+    background: var(--accent);
+    color: var(--accent-fg);
+    font-size: 0.75rem;
+  }
+
+  .section-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 0.85rem;
+    margin-bottom: 0.75rem;
+  }
+
+  .section-actions,
+  .form-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.65rem;
+    margin-top: 0.9rem;
+  }
+
+  .section-actions {
+    margin-top: 0;
+  }
+
+  .field-grid-2 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+    gap: 0.9rem;
+    margin-bottom: 0.85rem;
+  }
+
+  .field-grid-3 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+    gap: 0.9rem;
+    margin-bottom: 0.85rem;
+  }
+
+  .check-stack,
+  .check-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem 1.5rem;
+    margin: 0.65rem 0;
+  }
+
+  .check-field {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    cursor: pointer;
+    margin-bottom: 0.5rem;
+  }
+
+  .groups-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(19rem, 1fr));
+    gap: 1rem;
+  }
+
+  .groups-grid :global(.group-card) {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    padding: 1rem;
+    background: var(--surface-2);
+    display: grid;
+    gap: 0.65rem;
+  }
+
+  .groups-grid :global(.group-head) {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 0.5rem;
+  }
+
+  .groups-grid :global(.group-title) {
+    margin: 0;
+    font-size: 1rem;
+    color: var(--fg-strong);
+  }
+
+  .groups-grid :global(.group-meta) {
+    margin: 0;
+    font-size: 0.85rem;
+    color: var(--muted);
+  }
+
+  .groups-grid :global(.member-chips) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+  }
+
+  .groups-grid :global(.member-chip) {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.2rem 0.55rem;
+    border-radius: var(--radius-pill);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    font-size: 0.84rem;
+  }
+
+  .groups-grid :global(.chip-remove) {
+    border: 0;
+    background: transparent;
+    color: var(--danger);
+    cursor: pointer;
+    font-weight: 700;
+    padding: 0 0.15rem;
+  }
+
+  .groups-grid :global(.member-add-row) {
+    display: flex;
+    gap: 0.5rem;
+    align-items: center;
+  }
+
+  .groups-grid :global(.member-add-row select) {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .lines-fieldset {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    padding: 0.9rem;
+    margin: 0.75rem 0;
+  }
+
+  .lines-fieldset legend {
+    padding: 0 0.35rem;
+    font-weight: 600;
+    font-size: 0.9rem;
+  }
+
+  .mass-lines {
+    display: grid;
+    gap: 0.65rem;
+    margin-bottom: 0.75rem;
+  }
+
+  .mass-lines :global(.mass-line-row) {
+    display: grid;
+    grid-template-columns: minmax(11rem, 1.8fr) minmax(4.5rem, 0.55fr) minmax(7rem, 0.8fr) minmax(16.5rem, 1.75fr) auto;
+    gap: 0.5rem;
+    align-items: center;
+  }
+
+  @media (max-width: 52rem) {
+    .mass-lines :global(.mass-line-row) {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  .notice-banner {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.85rem 1rem;
+    border-radius: var(--radius-small);
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-line);
+    margin-bottom: 0.85rem;
+  }
+
+  .notice-banner p {
+    margin: 0;
+    color: var(--fg-strong);
+    font-weight: 500;
+  }
+
+  .summary-tiles {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+    gap: 0.75rem;
+    margin-bottom: 1rem;
+  }
+
+  .summary-tiles :global(.summary-tile) {
+    padding: 0.75rem 0.9rem;
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+  }
+
+  .summary-tiles :global(.summary-label) {
+    font-size: 0.8rem;
+    color: var(--muted);
+  }
+
+  .summary-tiles :global(.summary-val) {
+    font-size: 1.05rem;
+    font-weight: 600;
+    color: var(--fg-strong);
+    font-family: var(--font-numeric);
+  }
+
+  .portal-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.2rem 0.65rem;
+    border-radius: var(--radius-pill);
+    font-size: 0.82rem;
+    font-weight: 600;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+  }
+
+  .portal-badge[data-tone='ok'],
+  :global(.row-badge[data-tone='ok']) {
+    background: var(--accent-soft);
+    color: var(--accent);
+    border-color: var(--accent-line);
+  }
+
+  .portal-badge[data-tone='warn'],
+  :global(.row-badge[data-tone='warn']) {
+    background: var(--gold-soft);
+    color: var(--gold);
+  }
+
+  .portal-badge[data-tone='danger'],
+  :global(.row-badge[data-tone='danger']) {
+    background: var(--danger-bg);
+    color: var(--danger);
+    border-color: var(--danger-line);
+  }
+
+  :global(.row-badge) {
+    display: inline-flex;
+    padding: 0.15rem 0.55rem;
+    border-radius: var(--radius-pill);
+    font-size: 0.8rem;
+    font-weight: 600;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+  }
+
+  .created-link-box {
+    margin-top: 1rem;
+    padding: 0.9rem;
+    border-radius: var(--radius-small);
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-line);
+  }
+
+  .copy-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 0.5rem;
+  }
+
+  .copy-row input {
+    flex: 1;
+    min-width: 14rem;
+    font-family: var(--font-numeric);
+  }
+
+  .divider {
+    border: 0;
+    border-top: 1px solid var(--border);
+    margin: 1.5rem 0;
+  }
+
+  .sub-heading {
+    margin: 0 0 0.5rem;
+    font-size: 1.05rem;
+  }
+
+  .table-scroll {
+    overflow-x: auto;
+  }
+
+  table.data {
+    width: 100%;
+    border-collapse: collapse;
+  }
+
+  table.data :global(th),
+  table.data :global(td) {
+    padding: 0.6rem 0.5rem;
+    border-bottom: 1px solid var(--border);
+    text-align: left;
+    vertical-align: top;
+  }
+
+  table.data :global(.num) {
+    text-align: right;
+    font-family: var(--font-numeric);
+    white-space: nowrap;
+  }
+
+  table.data :global(.cell-sub) {
+    display: block;
+    font-size: 0.8rem;
+    color: var(--muted);
+  }
+</style>
+
+<script>
+  import { reportUnexpectedError } from '../lib/clienterrors';
+  import {
+    ApiError,
+    getFakturaCatalogue,
+    listFaktura,
+    listParties,
+    listQuotes,
+    type Company,
+    type Faktura,
+    type FakturaCatalogue,
+    type Party,
+    type QuoteResponse,
+  } from '../lib/api';
+  import {
+    addCustomerGroupMembers,
+    createCustomerGroup,
+    createMassInvoiceDrafts,
+    createShareLink,
+    deleteCustomerGroup,
+    exportInkassoBundle,
+    fetchInvoicePakkseddelPdf,
+    fetchQuotePakkseddelPdf,
+    getAutoPurringPlan,
+    getEeaEmailStatus,
+    listCustomerGroups,
+    listDocumentEmailLogs,
+    listShareLinks,
+    previewDueAutoPurring,
+    removeCustomerGroupMember,
+    revokeShareLink,
+    runDueAutoPurring,
+    sendDocumentEmail,
+    updateAutoPurringPlan,
+    type AutoPurringPreview,
+    type CustomerGroup,
+    type DocumentEmailLogItem,
+    type EeaEmailStatus,
+    type InkassoExportBundle,
+    type MassInvoiceLineInput,
+    type ShareDocumentKind,
+    type ShareLink,
+  } from '../lib/api_portal';
+  import { normaliseAmount } from '../lib/amount';
+  import { currentCompany, loadCompanies } from '../lib/company';
+  import { clearStatus, el, setStatus, show } from '../lib/dom';
+  import { isoDate, kroner } from '../lib/format';
+  import { safePortalLinkUrl } from '../lib/links';
+  import {
+    formatTimestampNb,
+    readReceiptSummary,
+    reminderKindLabel,
+    shareLinkStatusMeta,
+    summarizeInkassoCases,
+    validateAutoPurringDays,
+  } from '../lib/portal';
+  import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
+
+  const loadingBox = el('#loading');
+  const workspace = el('#utsendelse-workspace');
+  const pageStatus = el('#page-status');
+  const readonlyBanner = el('#readonly');
+
+  let activeCompany: Company | null = null;
+  let customers: Party[] = [];
+  let groups: CustomerGroup[] = [];
+  let catalogue: FakturaCatalogue | null = null;
+  let issuedInvoices: Faktura[] = [];
+  let quotes: QuoteResponse[] = [];
+  let duePreview: AutoPurringPreview | null = null;
+  let lastInkassoBundle: InkassoExportBundle | null = null;
+
+  function mayWrite(): boolean {
+    return canInCompany(activeCompany, 'ledger:write');
+  }
+
+  function triggerDownload(blob: Blob, filename: string): void {
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = filename;
+    document.body.append(anchor);
+    anchor.click();
+    anchor.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  // --- Fanestyring ---
+  const tabButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-portal-tab]'));
+  const tabPanels: Record<string, HTMLElement> = {
+    grupper: el('#panel-grupper'),
+    purreplan: el('#panel-purreplan'),
+    utsendelse: el('#panel-utsendelse'),
+  };
+
+  function selectTab(name: string): void {
+    for (const btn of tabButtons) {
+      btn.setAttribute('aria-selected', String(btn.dataset.portalTab === name));
+    }
+    for (const [key, panel] of Object.entries(tabPanels)) {
+      show(panel, key === name);
+    }
+  }
+
+  for (const btn of tabButtons) {
+    btn.addEventListener('click', () => {
+      const target = btn.dataset.portalTab;
+      if (target) selectTab(target);
+    });
+  }
+
+  // --- Fane 1: Kundegrupper og massefakturering ---
+  const groupsListEl = el('#groups-list');
+  const groupsEmptyEl = el('#groups-empty');
+  const groupsListStatus = el('#groups-list-status');
+  const massGroupSelect = el<HTMLSelectElement>('#mass-group-select');
+  const massLinesContainer = el('#mass-lines-container');
+
+  function addMassLineRow(): void {
+    const row = document.createElement('div');
+    row.className = 'mass-line-row';
+
+    const desc = document.createElement('input');
+    desc.type = 'text';
+    desc.placeholder = 'Beskrivelse, f.eks. Årskontingent 2026';
+    desc.dataset.field = 'description';
+    desc.maxLength = 500;
+
+    const qty = document.createElement('input');
+    qty.type = 'text';
+    qty.value = '1';
+    qty.placeholder = 'Antall';
+    qty.dataset.field = 'quantity';
+
+    const price = document.createElement('input');
+    price.type = 'text';
+    price.placeholder = 'Pris eks. mva';
+    price.dataset.field = 'unit_price';
+
+    const taxSelect = document.createElement('select');
+    taxSelect.dataset.field = 'tax_code';
+    const options = catalogue?.tax_options ?? [
+      { tax_code: '3', label: '25 % (alminnelig sats)', income_account: '3000', note: '', rate_percent: '25' },
+      { tax_code: '0', label: 'Ikke mva-registrert', income_account: '3100', note: '', rate_percent: '0' },
+    ];
+    for (const opt of options) {
+      const optionEl = document.createElement('option');
+      optionEl.value = opt.tax_code;
+      optionEl.textContent = `${opt.tax_code}: ${opt.label}`;
+      if (activeCompany && !activeCompany.vat_registered && opt.tax_code === '0') {
+        optionEl.selected = true;
+      }
+      taxSelect.append(optionEl);
+    }
+
+    const removeBtn = document.createElement('button');
+    removeBtn.type = 'button';
+    removeBtn.className = 'btn btn-ghost btn-small';
+    removeBtn.textContent = 'Fjern';
+    removeBtn.addEventListener('click', () => {
+      if (massLinesContainer.children.length > 1) row.remove();
+    });
+
+    row.append(desc, qty, price, taxSelect, removeBtn);
+    massLinesContainer.append(row);
+  }
+
+  function renderGroups(): void {
+    const writable = mayWrite();
+    groupsListEl.replaceChildren();
+    show(groupsEmptyEl, groups.length === 0);
+
+    // Oppdater nedtrekksliste for massefakturering
+    const prevSelected = massGroupSelect.value;
+    massGroupSelect.replaceChildren();
+    if (groups.length === 0) {
+      const opt = document.createElement('option');
+      opt.value = '';
+      opt.textContent = 'Ingen kundegrupper ennå';
+      massGroupSelect.append(opt);
+    } else {
+      for (const group of groups) {
+        const opt = document.createElement('option');
+        opt.value = String(group.id);
+        opt.textContent = `${group.name} (${group.member_count} kunder · ${group.default_payment_terms_days} dager)`;
+        massGroupSelect.append(opt);
+      }
+      if (groups.some((g) => String(g.id) === prevSelected)) {
+        massGroupSelect.value = prevSelected;
+      }
+    }
+
+    for (const group of groups) {
+      const card = document.createElement('article');
+      card.className = 'group-card';
+
+      const head = document.createElement('div');
+      head.className = 'group-head';
+      const headText = document.createElement('div');
+      const h3 = document.createElement('h3');
+      h3.className = 'group-title';
+      h3.textContent = group.name;
+      const meta = document.createElement('p');
+      meta.className = 'group-meta';
+      meta.textContent = `${group.member_count} kunder · Standard frist ${group.default_payment_terms_days} dager${group.description ? ` · ${group.description}` : ''}`;
+      headText.append(h3, meta);
+      head.append(headText);
+
+      if (writable) {
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'btn btn-ghost btn-small';
+        delBtn.textContent = 'Slett gruppe';
+        delBtn.addEventListener('click', () => {
+          if (!activeCompany) return;
+          if (!window.confirm(`Slette kundegruppen «${group.name}»? Kundene blir ikke slettet.`)) {
+            return;
+          }
+          delBtn.disabled = true;
+          clearStatus(groupsListStatus);
+          void deleteCustomerGroup(activeCompany.id, group.id)
+            .then(() => reloadGroups())
+            .catch((error: unknown) => {
+              setStatus(
+                groupsListStatus,
+                error instanceof ApiError ? error.message : 'Kunne ikke slette kundegruppen.',
+              );
+              delBtn.disabled = false;
+            });
+        });
+        head.append(delBtn);
+      }
+      card.append(head);
+
+      const chips = document.createElement('div');
+      chips.className = 'member-chips';
+      if (group.members.length === 0) {
+        const empty = document.createElement('span');
+        empty.className = 'group-meta';
+        empty.textContent = 'Ingen kunder i gruppen ennå.';
+        chips.append(empty);
+      } else {
+        for (const member of group.members) {
+          const chip = document.createElement('span');
+          chip.className = 'member-chip';
+          const nameSpan = document.createElement('span');
+          nameSpan.textContent = member.name;
+          chip.append(nameSpan);
+          if (writable) {
+            const rm = document.createElement('button');
+            rm.type = 'button';
+            rm.className = 'chip-remove';
+            rm.title = `Fjern ${member.name}`;
+            rm.setAttribute('aria-label', `Fjern ${member.name} fra ${group.name}`);
+            rm.textContent = '×';
+            rm.addEventListener('click', () => {
+              if (!activeCompany) return;
+              rm.disabled = true;
+              clearStatus(groupsListStatus);
+              void removeCustomerGroupMember(activeCompany.id, group.id, member.party_id)
+                .then(() => reloadGroups())
+                .catch((error: unknown) => {
+                  setStatus(
+                    groupsListStatus,
+                    error instanceof ApiError ? error.message : 'Kunne ikke fjerne kunden.',
+                  );
+                  rm.disabled = false;
+                });
+            });
+            chip.append(rm);
+          }
+          chips.append(chip);
+        }
+      }
+      card.append(chips);
+
+      if (writable) {
+        const existingIds = new Set(group.members.map((m) => m.party_id));
+        const available = customers.filter((c) => !existingIds.has(c.id));
+        if (available.length > 0) {
+          const addRow = document.createElement('div');
+          addRow.className = 'member-add-row';
+          const select = document.createElement('select');
+          for (const cust of available) {
+            const opt = document.createElement('option');
+            opt.value = String(cust.id);
+            opt.textContent = cust.orgnr ? `${cust.name} (${cust.orgnr})` : cust.name;
+            select.append(opt);
+          }
+          const addBtn = document.createElement('button');
+          addBtn.type = 'button';
+          addBtn.className = 'btn btn-ghost btn-small';
+          addBtn.textContent = 'Legg til';
+          addBtn.addEventListener('click', () => {
+            if (!activeCompany || !select.value) return;
+            addBtn.disabled = true;
+            clearStatus(groupsListStatus);
+            void addCustomerGroupMembers(activeCompany.id, group.id, [Number(select.value)])
+              .then(() => reloadGroups())
+              .catch((error: unknown) => {
+                setStatus(
+                  groupsListStatus,
+                  error instanceof ApiError ? error.message : 'Kunne ikke legge til kunden.',
+                );
+                addBtn.disabled = false;
+              });
+          });
+          addRow.append(select, addBtn);
+          card.append(addRow);
+        }
+      }
+
+      groupsListEl.append(card);
+    }
+  }
+
+  async function reloadGroups(): Promise<void> {
+    if (!activeCompany) return;
+    groups = await listCustomerGroups(activeCompany.id);
+    renderGroups();
+  }
+
+  el('#add-mass-line-btn').addEventListener('click', addMassLineRow);
+
+  const createGroupForm = el<HTMLFormElement>('#create-group-form');
+  createGroupForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (!activeCompany || !mayWrite()) return;
+    const statusNode = el('#group-form-status');
+    const submitBtn = el<HTMLButtonElement>('#create-group-btn');
+    clearStatus(statusNode);
+
+    const fd = new FormData(createGroupForm);
+    const name = String(fd.get('name') ?? '').trim();
+    const description = String(fd.get('description') ?? '').trim() || null;
+    const terms = Number(fd.get('default_payment_terms_days') ?? 14);
+    if (!name) {
+      setStatus(statusNode, 'Skriv inn et gruppenavn.');
+      return;
+    }
+
+    submitBtn.disabled = true;
+    void createCustomerGroup(activeCompany.id, {
+      name,
+      description,
+      default_payment_terms_days: Number.isFinite(terms) ? terms : 14,
+    })
+      .then(async () => {
+        createGroupForm.reset();
+        setStatus(statusNode, `Kundegruppen «${name}» er opprettet.`, 'ok');
+        await reloadGroups();
+      })
+      .catch((error: unknown) => {
+        setStatus(
+          statusNode,
+          error instanceof ApiError ? error.message : 'Kunne ikke opprette kundegruppen.',
+        );
+      })
+      .finally(() => {
+        submitBtn.disabled = false;
+      });
+  });
+
+  const massForm = el<HTMLFormElement>('#mass-invoice-form');
+  massForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (!activeCompany || !mayWrite()) return;
+    const statusNode = el('#mass-status');
+    const submitBtn = el<HTMLButtonElement>('#mass-submit-btn');
+    clearStatus(statusNode);
+    show(el('#mass-result-banner'), false);
+
+    const groupId = Number(massGroupSelect.value);
+    if (!groupId) {
+      setStatus(statusNode, 'Velg en kundegruppe først.');
+      return;
+    }
+
+    const lines: MassInvoiceLineInput[] = [];
+    for (const row of Array.from(massLinesContainer.querySelectorAll<HTMLElement>('.mass-line-row'))) {
+      const desc = row.querySelector<HTMLInputElement>('[data-field="description"]')?.value.trim() ?? '';
+      const qtyRaw = row.querySelector<HTMLInputElement>('[data-field="quantity"]')?.value ?? '';
+      const priceRaw = row.querySelector<HTMLInputElement>('[data-field="unit_price"]')?.value ?? '';
+      const taxCode = row.querySelector<HTMLSelectElement>('[data-field="tax_code"]')?.value ?? '3';
+      if (!desc) continue;
+      const qty = normaliseAmount(qtyRaw);
+      const price = normaliseAmount(priceRaw);
+      if (qty === null || price === null) {
+        setStatus(statusNode, 'Kontroller antall og pris på fakturalinjene.');
+        return;
+      }
+      lines.push({
+        description: desc,
+        quantity: qty,
+        unit_price: price,
+        tax_code: taxCode,
+      });
+    }
+    if (lines.length === 0) {
+      setStatus(statusNode, 'Legg inn minst en fakturalinje med beskrivelse og pris.');
+      return;
+    }
+
+    const fd = new FormData(massForm);
+    const dueDaysRaw = String(fd.get('due_days') ?? '').trim();
+    const deliveryDate = String(fd.get('delivery_date') ?? '').trim() || null;
+    const orderRef = String(fd.get('order_reference') ?? '').trim() || null;
+    const note = String(fd.get('note') ?? '').trim() || null;
+
+    submitBtn.disabled = true;
+    void createMassInvoiceDrafts(activeCompany.id, groupId, {
+      due_days: dueDaysRaw ? Number(dueDaysRaw) : null,
+      delivery_date: deliveryDate,
+      order_reference: orderRef,
+      note,
+      lines,
+    })
+      .then((res) => {
+        el('#mass-result-text').textContent =
+          `Opprettet ${res.draft_count} fakturautkast for «${res.group_name}» (samlet ${kroner(res.total_gross)}).`;
+        show(el('#mass-result-banner'), true);
+      })
+      .catch((error: unknown) => {
+        setStatus(
+          statusNode,
+          error instanceof ApiError ? error.message : 'Kunne ikke opprette fakturautkast.',
+        );
+      })
+      .finally(() => {
+        submitBtn.disabled = false;
+      });
+  });
+
+  // --- Fane 2: Automatisk purreplan og inkasso ---
+  function renderDuePreview(preview: AutoPurringPreview): void {
+    duePreview = preview;
+    const badge = el('#due-purring-badge');
+    badge.textContent = String(preview.due_count);
+    show(badge, preview.due_count > 0);
+
+    const tbody = el('#due-table-body');
+    tbody.replaceChildren();
+    show(el('#due-empty'), preview.items.length === 0);
+    show(el('#due-table-wrap'), preview.items.length > 0);
+
+    const runBtn = el<HTMLButtonElement>('#run-due-btn');
+    runBtn.disabled = !mayWrite() || preview.items.length === 0;
+
+    for (const item of preview.items) {
+      const tr = document.createElement('tr');
+      const tdNo = document.createElement('td');
+      tdNo.textContent = item.document_number;
+      const tdBuyer = document.createElement('td');
+      tdBuyer.textContent = item.buyer_name;
+      const tdDue = document.createElement('td');
+      tdDue.textContent = isoDate(item.due_date);
+      const tdDays = document.createElement('td');
+      tdDays.className = 'num';
+      tdDays.textContent = String(item.days_overdue);
+      const tdKind = document.createElement('td');
+      tdKind.textContent = reminderKindLabel(item.recommended_kind);
+      const tdFee = document.createElement('td');
+      tdFee.className = 'num';
+      tdFee.textContent = kroner(item.fee_amount);
+      const tdInt = document.createElement('td');
+      tdInt.className = 'num';
+      tdInt.textContent = kroner(item.interest_amount);
+      const tdTot = document.createElement('td');
+      tdTot.className = 'num';
+      tdTot.textContent = kroner(item.total_amount);
+      tr.append(tdNo, tdBuyer, tdDue, tdDays, tdKind, tdFee, tdInt, tdTot);
+      tbody.append(tr);
+    }
+  }
+
+  async function reloadPurreplan(): Promise<void> {
+    if (!activeCompany) return;
+    const [plan, preview] = await Promise.all([
+      getAutoPurringPlan(activeCompany.id),
+      previewDueAutoPurring(activeCompany.id),
+    ]);
+    el<HTMLInputElement>('#plan-enabled').checked = plan.enabled;
+    el<HTMLInputElement>('#plan-reminder-days').value = String(plan.reminder_days_after_due);
+    el<HTMLInputElement>('#plan-purring-days').value = String(plan.purring_days_after_due);
+    el<HTMLInputElement>('#plan-inkasso-days').value = String(plan.inkassovarsel_days_after_due);
+    el<HTMLInputElement>('#plan-interest').checked = plan.include_default_interest;
+    el<HTMLInputElement>('#plan-auto-email').checked = plan.auto_email_via_eea;
+    renderDuePreview(preview);
+  }
+
+  el<HTMLFormElement>('#purreplan-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (!activeCompany || !mayWrite()) return;
+    const statusNode = el('#purreplan-status');
+    const saveBtn = el<HTMLButtonElement>('#save-purreplan-btn');
+    clearStatus(statusNode);
+
+    const reminderDays = Number(el<HTMLInputElement>('#plan-reminder-days').value);
+    const purringDays = Number(el<HTMLInputElement>('#plan-purring-days').value);
+    const inkassovarselDays = Number(el<HTMLInputElement>('#plan-inkasso-days').value);
+    const err = validateAutoPurringDays({ reminderDays, purringDays, inkassovarselDays });
+    if (err) {
+      setStatus(statusNode, err);
+      return;
+    }
+
+    saveBtn.disabled = true;
+    void updateAutoPurringPlan(activeCompany.id, {
+      enabled: el<HTMLInputElement>('#plan-enabled').checked,
+      reminder_days_after_due: reminderDays,
+      purring_days_after_due: purringDays,
+      inkassovarsel_days_after_due: inkassovarselDays,
+      include_default_interest: el<HTMLInputElement>('#plan-interest').checked,
+      auto_email_via_eea: el<HTMLInputElement>('#plan-auto-email').checked,
+    })
+      .then(async () => {
+        setStatus(statusNode, 'Purreplanen er lagret.', 'ok');
+        await reloadPurreplan();
+      })
+      .catch((error: unknown) => {
+        setStatus(
+          statusNode,
+          error instanceof ApiError ? error.message : 'Kunne ikke lagre purreplanen.',
+        );
+      })
+      .finally(() => {
+        saveBtn.disabled = false;
+      });
+  });
+
+  el('#refresh-due-btn').addEventListener('click', () => {
+    if (!activeCompany) return;
+    const statusNode = el('#due-status');
+    clearStatus(statusNode);
+    void previewDueAutoPurring(activeCompany.id)
+      .then(renderDuePreview)
+      .catch((error: unknown) => {
+        setStatus(
+          statusNode,
+          error instanceof ApiError ? error.message : 'Kunne ikke hente forfalte fakturaer.',
+        );
+      });
+  });
+
+  el('#run-due-btn').addEventListener('click', () => {
+    if (!activeCompany || !mayWrite() || !duePreview || duePreview.items.length === 0) return;
+    const statusNode = el('#due-status');
+    const btn = el<HTMLButtonElement>('#run-due-btn');
+    clearStatus(statusNode);
+    btn.disabled = true;
+    void runDueAutoPurring(activeCompany.id, {})
+      .then(async (res) => {
+        setStatus(
+          statusNode,
+          `Opprettet ${res.created_count} varsler med arkivert PDF.`,
+          'ok',
+        );
+        await reloadPurreplan();
+      })
+      .catch((error: unknown) => {
+        setStatus(
+          statusNode,
+          error instanceof ApiError ? error.message : 'Kunne ikke kjøre forfalte purringer.',
+        );
+      })
+      .finally(() => {
+        btn.disabled = !mayWrite() || (duePreview?.items.length ?? 0) === 0;
+      });
+  });
+
+  function renderInkassoBundle(bundle: InkassoExportBundle): void {
+    lastInkassoBundle = bundle;
+    const stats = summarizeInkassoCases(bundle.cases);
+    const summaryEl = el('#inkasso-summary');
+    summaryEl.replaceChildren();
+    const tiles: [string, string][] = [
+      ['Forfalte saker', String(stats.totalCases)],
+      ['Klare for inkasso', String(stats.readyCount)],
+      ['Rest hovedstol', kroner(bundle.total_principal)],
+      ['Totalt krav', kroner(bundle.total_claim)],
+    ];
+    for (const [label, value] of tiles) {
+      const tile = document.createElement('div');
+      tile.className = 'summary-tile';
+      const lbl = document.createElement('span');
+      lbl.className = 'summary-label';
+      lbl.textContent = label;
+      const val = document.createElement('span');
+      val.className = 'summary-val';
+      val.textContent = value;
+      tile.append(lbl, val);
+      summaryEl.append(tile);
+    }
+    show(summaryEl, true);
+    show(el('#download-inkasso-csv-btn'), bundle.cases.length > 0);
+
+    const tbody = el('#inkasso-table-body');
+    tbody.replaceChildren();
+    show(el('#inkasso-table-wrap'), bundle.cases.length > 0);
+    for (const c of bundle.cases) {
+      const tr = document.createElement('tr');
+      const tdNo = document.createElement('td');
+      tdNo.textContent = c.document_number;
+      const tdDebtor = document.createElement('td');
+      tdDebtor.textContent = c.debtor_name;
+      if (c.debtor_orgnr) {
+        const sub = document.createElement('span');
+        sub.className = 'cell-sub';
+        sub.textContent = `Org.nr. ${c.debtor_orgnr}`;
+        tdDebtor.append(sub);
+      }
+      const tdPrincipal = document.createElement('td');
+      tdPrincipal.className = 'num';
+      tdPrincipal.textContent = kroner(c.remaining_principal);
+      const tdExtras = document.createElement('td');
+      tdExtras.className = 'num';
+      const extrasSum =
+        Number(c.booked_fees) + Number(c.booked_interest) + Number(c.accrued_unbilled_interest);
+      tdExtras.textContent = kroner(extrasSum.toFixed(2));
+      const tdClaim = document.createElement('td');
+      tdClaim.className = 'num';
+      tdClaim.textContent = kroner(c.total_claim_amount);
+      const tdReady = document.createElement('td');
+      const badge = document.createElement('span');
+      badge.className = 'row-badge';
+      badge.dataset.tone = c.ready_for_inkasso ? 'ok' : 'warn';
+      badge.textContent = c.ready_for_inkasso ? 'Klar' : 'Ikke klar';
+      tdReady.append(badge);
+      if (c.warnings.length > 0) {
+        const warn = document.createElement('span');
+        warn.className = 'cell-sub';
+        warn.textContent = c.warnings[0] ?? '';
+        tdReady.append(warn);
+      }
+      tr.append(tdNo, tdDebtor, tdPrincipal, tdExtras, tdClaim, tdReady);
+      tbody.append(tr);
+    }
+  }
+
+  el('#build-inkasso-btn').addEventListener('click', () => {
+    if (!activeCompany) return;
+    const statusNode = el('#inkasso-status');
+    const btn = el<HTMLButtonElement>('#build-inkasso-btn');
+    clearStatus(statusNode);
+    btn.disabled = true;
+    void exportInkassoBundle(activeCompany.id)
+      .then((bundle) => {
+        renderInkassoBundle(bundle);
+        if (bundle.case_count === 0) {
+          setStatus(statusNode, 'Ingen forfalte ubetalte fakturaer å eksportere.', 'ok');
+        } else {
+          setStatus(
+            statusNode,
+            `Bygget inkassopakke med ${bundle.case_count} saker. Klar for CSV-nedlasting.`,
+            'ok',
+          );
+        }
+      })
+      .catch((error: unknown) => {
+        setStatus(
+          statusNode,
+          error instanceof ApiError ? error.message : 'Kunne ikke lage inkassopakke.',
+        );
+      })
+      .finally(() => {
+        btn.disabled = false;
+      });
+  });
+
+  el('#download-inkasso-csv-btn').addEventListener('click', () => {
+    if (!lastInkassoBundle) return;
+    const blob = new Blob([lastInkassoBundle.csv_content], { type: 'text/csv;charset=utf-8' });
+    triggerDownload(blob, lastInkassoBundle.csv_filename);
+  });
+
+  // --- Fane 3: Kundelenker, pakkseddel og EØS-dokument-e-post ---
+  const shareKindSelect = el<HTMLSelectElement>('#share-doc-kind');
+  const shareDocSelect = el<HTMLSelectElement>('#share-doc-select');
+
+  function populateShareDocumentPicker(): void {
+    const kind = shareKindSelect.value as ShareDocumentKind;
+    shareDocSelect.replaceChildren();
+    if (kind === 'faktura') {
+      if (issuedInvoices.length === 0) {
+        const opt = document.createElement('option');
+        opt.value = '';
+        opt.textContent = 'Ingen utstedte fakturaer ennå';
+        shareDocSelect.append(opt);
+      } else {
+        for (const inv of issuedInvoices) {
+          const opt = document.createElement('option');
+          opt.value = String(inv.id);
+          opt.textContent = `Faktura ${inv.document_number ?? inv.id} – ${inv.buyer_name} (${kroner(inv.gross_total)})`;
+          shareDocSelect.append(opt);
+        }
+      }
+    } else {
+      if (quotes.length === 0) {
+        const opt = document.createElement('option');
+        opt.value = '';
+        opt.textContent = 'Ingen tilbud eller ordrer ennå';
+        shareDocSelect.append(opt);
+      } else {
+        for (const q of quotes) {
+          const opt = document.createElement('option');
+          opt.value = String(q.id);
+          opt.textContent = `${q.quote_number} – ${q.buyer_name} (${kroner(q.gross_total)})`;
+          shareDocSelect.append(opt);
+        }
+      }
+    }
+  }
+
+  shareKindSelect.addEventListener('change', populateShareDocumentPicker);
+
+  function renderEeaStatus(status: EeaEmailStatus): void {
+    const badge = el('#eea-status-badge');
+    badge.textContent = status.configured
+      ? `Aktiv (${status.provider.toUpperCase()})`
+      : 'Ikke konfigurert';
+    badge.dataset.tone = status.configured ? 'ok' : 'warn';
+    el('#eea-status-guidance').textContent = status.guidance;
+  }
+
+  function renderShareLinks(links: ShareLink[]): void {
+    const tbody = el('#links-table-body');
+    tbody.replaceChildren();
+    show(el('#links-empty'), links.length === 0);
+    show(el('#links-table-wrap'), links.length > 0);
+    const writable = mayWrite();
+
+    for (const link of links) {
+      const tr = document.createElement('tr');
+      const tdDoc = document.createElement('td');
+      const kindLabel = link.document_kind === 'faktura' ? 'Faktura' : 'Tilbud';
+      tdDoc.textContent = `${kindLabel} ${link.document_number ?? link.sales_document_id ?? link.quote_id ?? ''}`;
+
+      const tdBuyer = document.createElement('td');
+      tdBuyer.textContent = link.buyer_name ?? '–';
+
+      const tdStatus = document.createElement('td');
+      const stMeta = shareLinkStatusMeta(link);
+      const badge = document.createElement('span');
+      badge.className = 'row-badge';
+      badge.dataset.tone = stMeta.tone;
+      badge.textContent = stMeta.label;
+      tdStatus.append(badge);
+
+      const tdRead = document.createElement('td');
+      tdRead.textContent = readReceiptSummary(link);
+      if (link.last_viewed_at) {
+        const sub = document.createElement('span');
+        sub.className = 'cell-sub';
+        sub.textContent = `Sist åpnet ${formatTimestampNb(link.last_viewed_at)}`;
+        tdRead.append(sub);
+      }
+
+      const tdDecision = document.createElement('td');
+      if (link.accepted_at && link.accepted_by_name) {
+        tdDecision.textContent = `Akseptert av ${link.accepted_by_name}`;
+      } else if (link.declined_reason || (link.accepted_by_name && !link.accepted_at)) {
+        tdDecision.textContent = `Avslått${link.accepted_by_name ? ` av ${link.accepted_by_name}` : ''}`;
+      } else {
+        tdDecision.textContent = '–';
+      }
+
+      const tdAct = document.createElement('td');
+      if (writable && link.is_active) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btn btn-ghost btn-small';
+        btn.textContent = 'Trekk tilbake';
+        btn.addEventListener('click', () => {
+          if (!activeCompany) return;
+          btn.disabled = true;
+          void revokeShareLink(activeCompany.id, link.id)
+            .then(() => reloadShareLinksAndLogs())
+            .catch((error: unknown) => {
+              reportUnexpectedError(error);
+              setStatus(
+                el('#share-form-status'),
+                error instanceof ApiError
+                  ? error.message
+                  : 'Kunne ikke trekke tilbake kundelenken.',
+              );
+              btn.disabled = false;
+            });
+        });
+        tdAct.append(btn);
+      } else {
+        tdAct.textContent = '–';
+      }
+
+      tr.append(tdDoc, tdBuyer, tdStatus, tdRead, tdDecision, tdAct);
+      tbody.append(tr);
+    }
+  }
+
+  function renderEmailLogs(logs: DocumentEmailLogItem[]): void {
+    const tbody = el('#logs-table-body');
+    tbody.replaceChildren();
+    show(el('#logs-empty'), logs.length === 0);
+    show(el('#logs-table-wrap'), logs.length > 0);
+    for (const log of logs) {
+      const tr = document.createElement('tr');
+      const tdTime = document.createElement('td');
+      tdTime.textContent = formatTimestampNb(log.sent_at);
+      const tdKind = document.createElement('td');
+      tdKind.textContent = log.document_kind;
+      const tdTo = document.createElement('td');
+      tdTo.textContent = log.recipient_email;
+      const tdSubj = document.createElement('td');
+      tdSubj.textContent = log.subject;
+      const tdSt = document.createElement('td');
+      const badge = document.createElement('span');
+      badge.className = 'row-badge';
+      badge.dataset.tone = log.status === 'sendt' ? 'ok' : 'danger';
+      badge.textContent = log.status === 'sendt' ? 'Sendt' : 'Feilet';
+      tdSt.append(badge);
+      if (log.error_message) {
+        const sub = document.createElement('span');
+        sub.className = 'cell-sub';
+        sub.textContent = log.error_message;
+        tdSt.append(sub);
+      }
+      tr.append(tdTime, tdKind, tdTo, tdSubj, tdSt);
+      tbody.append(tr);
+    }
+  }
+
+  async function reloadShareLinksAndLogs(): Promise<void> {
+    if (!activeCompany) return;
+    const [eeaStatus, links, logs] = await Promise.all([
+      getEeaEmailStatus(activeCompany.id),
+      listShareLinks(activeCompany.id),
+      listDocumentEmailLogs(activeCompany.id),
+    ]);
+    renderEeaStatus(eeaStatus);
+    renderShareLinks(links);
+    renderEmailLogs(logs);
+  }
+
+  el('#create-share-link-btn').addEventListener('click', () => {
+    if (!activeCompany || !mayWrite()) return;
+    const statusNode = el('#share-form-status');
+    const btn = el<HTMLButtonElement>('#create-share-link-btn');
+    clearStatus(statusNode);
+
+    const kind = shareKindSelect.value as ShareDocumentKind;
+    const docId = Number(shareDocSelect.value);
+    if (!docId) {
+      setStatus(statusNode, 'Velg et dokument å dele først.');
+      return;
+    }
+    const expiry = Number(el<HTMLInputElement>('#share-expiry-days').value) || 30;
+    btn.disabled = true;
+    void createShareLink(activeCompany.id, {
+      document_kind: kind,
+      sales_document_id: kind === 'faktura' ? docId : null,
+      quote_id: kind === 'tilbud' ? docId : null,
+      expires_in_days: expiry,
+    })
+      .then(async (created) => {
+        const safeUrl = safePortalLinkUrl(created.portal_url);
+        el<HTMLInputElement>('#created-link-url').value = safeUrl ?? '';
+        el<HTMLAnchorElement>('#open-link-btn').href = safeUrl ?? '#';
+        show(el('#created-link-box'), safeUrl !== null);
+        setStatus(statusNode, 'Kundelenken er opprettet.', 'ok');
+        await reloadShareLinksAndLogs();
+      })
+      .catch((error: unknown) => {
+        setStatus(
+          statusNode,
+          error instanceof ApiError ? error.message : 'Kunne ikke lage kundelenke.',
+        );
+      })
+      .finally(() => {
+        btn.disabled = false;
+      });
+  });
+
+  el('#copy-link-btn').addEventListener('click', () => {
+    const url = el<HTMLInputElement>('#created-link-url').value;
+    if (!url || !navigator.clipboard?.writeText) return;
+    void navigator.clipboard.writeText(url).then(
+      () => setStatus(el('#share-form-status'), 'Lenken er kopiert til utklippstavlen.', 'ok'),
+      () => setStatus(el('#share-form-status'), 'Kunne ikke kopiere automatisk — kopier lenken manuelt.'),
+    );
+  });
+
+  async function downloadPakkseddel(includePrices: boolean): Promise<void> {
+    if (!activeCompany) return;
+    const statusNode = el('#share-form-status');
+    clearStatus(statusNode);
+    const kind = shareKindSelect.value as ShareDocumentKind;
+    const docId = Number(shareDocSelect.value);
+    if (!docId) {
+      setStatus(statusNode, 'Velg et dokument for å laste ned pakkseddel.');
+      return;
+    }
+    try {
+      const blob =
+        kind === 'faktura'
+          ? await fetchInvoicePakkseddelPdf(activeCompany.id, docId, includePrices)
+          : await fetchQuotePakkseddelPdf(activeCompany.id, docId, includePrices);
+      triggerDownload(blob, `pakkseddel-${kind}-${docId}.pdf`);
+    } catch (error: unknown) {
+      setStatus(
+        statusNode,
+        error instanceof ApiError ? error.message : 'Kunne ikke laste ned pakkseddel.',
+      );
+    }
+  }
+
+  el('#download-pakkseddel-btn').addEventListener('click', () => {
+    void downloadPakkseddel(false);
+  });
+
+  el('#download-pakkseddel-priced-btn').addEventListener('click', () => {
+    void downloadPakkseddel(true);
+  });
+
+  el<HTMLFormElement>('#send-email-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (!activeCompany || !mayWrite()) return;
+    const statusNode = el('#email-send-status');
+    const btn = el<HTMLButtonElement>('#send-email-btn');
+    clearStatus(statusNode);
+
+    const kind = shareKindSelect.value as ShareDocumentKind;
+    const docId = Number(shareDocSelect.value);
+    const recipient = el<HTMLInputElement>('#email-recipient').value.trim();
+    if (!docId) {
+      setStatus(statusNode, 'Velg et dokument å sende.');
+      return;
+    }
+    if (!recipient) {
+      setStatus(statusNode, 'Oppgi mottakerens e-postadresse.');
+      return;
+    }
+
+    btn.disabled = true;
+    void sendDocumentEmail(activeCompany.id, {
+      document_kind: kind,
+      document_ref_id: docId,
+      recipient_email: recipient,
+      subject: el<HTMLInputElement>('#email-subject').value.trim() || null,
+      message: el<HTMLTextAreaElement>('#email-message').value.trim() || null,
+      include_pdf: el<HTMLInputElement>('#email-include-pdf').checked,
+      include_share_link: el<HTMLInputElement>('#email-include-link').checked,
+    })
+      .then(async (res) => {
+        if (res.log.status === 'sendt') {
+          setStatus(statusNode, `Dokumentet er sendt til ${res.log.recipient_email}.`, 'ok');
+          el<HTMLFormElement>('#send-email-form').reset();
+        } else {
+          setStatus(
+            statusNode,
+            `Utsending feilet: ${res.log.error_message ?? 'ukjent transportfeil'}.`,
+          );
+        }
+        await reloadShareLinksAndLogs();
+      })
+      .catch((error: unknown) => {
+        setStatus(
+          statusNode,
+          error instanceof ApiError ? error.message : 'Kunne ikke sende dokumentet på e-post.',
+        );
+      })
+      .finally(() => {
+        btn.disabled = false;
+      });
+  });
+
+  // --- Oppstart ---
+  async function init(): Promise<void> {
+    const session = await loadSession();
+    if (session === null) {
+      redirectToLogin();
+      return;
+    }
+    try {
+      const companies = await loadCompanies();
+      const company = currentCompany(companies);
+      if (company === undefined) {
+        window.location.href = '/nytt-selskap/';
+        return;
+      }
+      activeCompany = company;
+
+      const writable = mayWrite();
+      show(readonlyBanner, !writable);
+      show(el('#new-group-card'), writable);
+      show(el('#mass-invoice-card'), writable);
+      el<HTMLButtonElement>('#save-purreplan-btn').disabled = !writable;
+      el<HTMLButtonElement>('#create-share-link-btn').disabled = !writable;
+      el<HTMLButtonElement>('#send-email-btn').disabled = !writable;
+
+      const [partyList, cat, invoices, quoteList] = await Promise.all([
+        listParties(company.id),
+        getFakturaCatalogue(),
+        listFaktura(company.id, 200),
+        listQuotes(company.id),
+      ]);
+      customers = partyList.filter((p) => p.party_type === 'kunde');
+      catalogue = cat;
+      issuedInvoices = invoices.filter((inv) => inv.status === 'utstedt');
+      quotes = quoteList;
+
+      addMassLineRow();
+      populateShareDocumentPicker();
+      await Promise.all([reloadGroups(), reloadPurreplan(), reloadShareLinksAndLogs()]);
+
+      show(loadingBox, false);
+      show(workspace, true);
+    } catch (error: unknown) {
+      show(loadingBox, false);
+      setStatus(
+        pageStatus,
+        error instanceof ApiError
+          ? error.message
+          : 'Vi fikk ikke lastet utsendelse og purreplan.',
+      );
+    }
+  }
+
+  void init();
+</script>

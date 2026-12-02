@@ -1,4 +1,6 @@
 ---
+import Loader from '../components/Loader.astro';
+import Mascot from '../components/Mascot.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 ---
 
@@ -25,13 +27,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   </header>
 
   <p class="lead">
-    Fire ting endrer hva selskapet skylder i merverdiavgift uten at penger går gjennom banken, og
-    mva-meldingen viser hver av dem på en egen linje. Det du fører her, kommer med i meldingen for
-    perioden datoen hører til.
+    Før uttak, tap på krav og mva-justeringer som ikke går via banken. Føringene kommer med i
+    meldingen for perioden datoen tilhører.
   </p>
 
   <p class="status" id="page-status" hidden></p>
-  <div class="empty" id="loading">Henter …</div>
+  <div class="loading-box" id="loading">
+    <Loader variant="screen" label="Henter mva-justeringer …" />
+  </div>
 
   <div id="content" hidden>
     <section class="card" id="form-card" hidden>
@@ -106,7 +109,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           <tbody id="entries"></tbody>
         </table>
       </div>
-      <p class="empty" id="entries-empty" hidden>Ingenting ført for året.</p>
+      <div class="empty-box empty-box-compact" id="entries-empty" hidden>
+        <Mascot pose="mva" width={96} />
+        <p>Ingenting ført for året.</p>
+      </div>
     </section>
   </div>
 </BaseLayout>

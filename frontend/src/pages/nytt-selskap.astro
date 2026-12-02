@@ -1,5 +1,7 @@
 ---
 import ClaimedDialog from '../components/ClaimedDialog.astro';
+import Loader from '../components/Loader.astro';
+import Mascot from '../components/Mascot.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 ---
 
@@ -20,13 +22,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   description="Sett opp regnskapet for et selskap i Myntos, og inviter kollegene dine inn."
 >
   <div class="oppsett">
-    <header class="oppsett-head">
-      <p class="eyebrow">Nytt selskap</p>
-      <h1 id="tittel">Sett opp regnskapet</h1>
-      <p class="oppsett-ingress" id="ingress">
-        Vi henter det vi kan fra Enhetsregisteret og Altinn, så du slipper å skrive inn det som
-        allerede står registrert.
-      </p>
+    <header class="oppsett-head page-banner">
+      <div class="page-banner-copy">
+        <p class="eyebrow">Nytt selskap</p>
+        <h1 id="tittel">Sett opp regnskapet</h1>
+        <p class="oppsett-ingress" id="ingress">
+          Vi henter det vi kan fra Enhetsregisteret og Altinn, så du slipper å skrive inn det som
+          allerede står registrert.
+        </p>
+      </div>
+      <div class="page-banner-art">
+        <Mascot pose="velkommen" width={132} />
+      </div>
     </header>
 
     {/* Stegene, som en liste og ikke som prikker: den som lurer på hva som
@@ -40,7 +47,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
     <p class="status" id="side-status" hidden></p>
 
-    <div class="empty" id="laster">Henter …</div>
+    <div class="loading-box" id="laster">
+      <Loader variant="screen" label="Henter oppsett …" />
+    </div>
 
     {/* Her sto en velger for hvilken konto regnskapet skulle settes opp i.
 
@@ -164,7 +173,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             før dette sto skjemaet urørt imens, og en side som ikke svarer på
             et trykk ser ut som en side som har hengt seg. */}
         <div class="oppsett-arbeider" id="oppretter" role="status" aria-live="polite" hidden>
-          <span class="oppsett-snurr" aria-hidden="true"></span>
+          <Loader variant="mark" size={48} shadow={false} label="" />
           <div>
             <p class="oppsett-arbeider-tittel" id="oppretter-tittel">Setter opp regnskapet …</p>
             <p class="card-hint">
@@ -184,17 +193,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         allerede er i gang. */}
     <section class="oppsett-steg" id="steg-ferdig" hidden>
       <div class="card oppsett-kvittering">
-        <span class="oppsett-hake" aria-hidden="true">
-          <svg viewBox="0 0 24 24" focusable="false">
-            <path
-              d="M4 12.5 9.5 18 20 6.5"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2.4"
-              stroke-linecap="round"
-              stroke-linejoin="round"></path>
-          </svg>
-        </span>
+        <Mascot pose="levert" width={92} />
         <div>
           <h2 id="ferdig-tittel">Regnskapet er satt opp</h2>
           <p class="card-hint" id="ferdig-tekst"></p>
@@ -337,10 +336,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     gap: 1rem;
     margin-top: 0.9rem;
   }
+  .oppsett .card-hint + .btn {
+    margin-top: 0.9rem;
+  }
   .oppsett-par {
     display: grid;
     gap: 1rem;
-    grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  }
+  .oppsett-par > .field {
+    min-width: 0;
   }
   .oppsett-knapper {
     display: flex;
@@ -570,7 +575,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   // The backend never reflects ID-porten's own error text, since it would be
   // attacker-influenced content rendered in our page: the callback sends a fixed
   // keyword and CALLBACK_ERRORS owns the wording.
-  import { CALLBACK_ERRORS } from '../lib/providers';
+  import { callbackErrorMessage } from '../lib/providers';
   import { loadSession, redirectToLogin, setActiveCompany } from '../lib/session';
 
   const sideStatus = el<HTMLParagraphElement>('#side-status');
@@ -1023,6 +1028,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       pause,
     ])
       .then(async ([company]) => {
+        const isFirstCompany = companies.length === 0;
         companies = [...companies, company];
         // The new books are what the rest of the site should open on, and what
         // the header should say from here on. One call for both: this is where
@@ -1034,6 +1040,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         // The cached list every other page shares is now behind what just
         // happened here.
         void loadCompanies(true).catch(() => undefined);
+        // Bare ved første selskap, uten å sende orgnr eller navn, og bare når
+        // besøkende på forhånd har godtatt annonsemåling. Lastes dynamisk så en
+        // blokkert modul aldri kan bryte opprettelsen av selskapet.
+        if (isFirstCompany) {
+          void import('../lib/siteprefs')
+            .then(({ trackFirstCompanyCreated }) => trackFirstCompanyCreated(company.orgnr))
+            .catch(() => undefined);
+        }
 
         el('#ferdig-tittel').textContent = `Regnskapet for ${company.name} er satt opp`;
         el('#ferdig-tekst').textContent =
@@ -1208,7 +1222,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   function meldFraOmInnlogging(): void {
     const marker = new URLSearchParams(window.location.search).get('error');
     if (marker === null) return;
-    setStatus(sideStatus, CALLBACK_ERRORS[marker] ?? 'Innloggingen feilet. Prøv en gang til.');
+    setStatus(
+      sideStatus,
+      callbackErrorMessage(marker) ?? 'Innloggingen feilet. Prøv en gang til.',
+    );
     const url = new URL(window.location.href);
     url.searchParams.delete('error');
     window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);

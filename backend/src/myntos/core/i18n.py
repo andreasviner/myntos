@@ -1,0 +1,152 @@
+"""Request and user language resolution for Myntos (Norwegian Bokmål and English).
+
+Myntos defaults to Norwegian Bokmål (``"nb"``) everywhere so existing API
+clients, tests, and Norwegian bookkeeping workflows see zero behaviour change.
+Clients opt into English (``"en"``) either per-request via ``X-Myntos-Language``
+or ``Accept-Language``, or persistently via ``app_user.preferred_language``
+(updated at ``PATCH /api/v1/account/preferences``).
+
+Resolution precedence for any HTTP request:
+1. Explicit ``X-Myntos-Language`` header (``nb`` or ``en``) when valid.
+2. Explicit ``Accept-Language`` header parsed per RFC 9110 q-values when it
+   names a supported language (``en*`` -> ``"en"``; ``nb*`` / ``no*`` / ``nn*`` -> ``"nb"``).
+3. Authenticated user's ``preferred_language`` when resolved in ``api.deps`` and
+   no explicit request header overrode it.
+4. Default ``"nb"``.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
+from typing import Literal
+
+from fastapi import Request, Response
+
+Language = Literal["nb", "en"]
+
+DEFAULT_LANGUAGE: Language = "nb"
+SUPPORTED_LANGUAGES: tuple[Language, ...] = ("nb", "en")
+
+_current_lang: ContextVar[Language] = ContextVar("myntos_request_language", default="nb")
+_explicit_header: ContextVar[bool] = ContextVar("myntos_language_explicit", default=False)
+
+
+def normalize_language(value: str | None) -> Language:
+    """Coerce a language tag (``"en-GB"``, ``"nb-NO"``, ``"no"``) to a supported code."""
+    parsed = parse_language_tag(value)
+    return parsed if parsed is not None else DEFAULT_LANGUAGE
+
+
+def parse_language_tag(value: str | None) -> Language | None:
+    """Map one BCP-47 primary tag to ``"nb"`` or ``"en"``, or ``None`` if unsupported."""
+    if not value:
+        return None
+    primary = value.strip().lower().replace("_", "-").split("-", 1)[0]
+    if primary == "en":
+        return "en"
+    if primary in {"nb", "no", "nn"}:
+        return "nb"
+    return None
+
+
+def parse_accept_language(header: str | None) -> Language | None:
+    """Parse an HTTP ``Accept-Language`` header (RFC 9110) into ``"nb"`` or ``"en"``.
+
+    Returns ``None`` when the header is missing, blank, or only names languages
+    Myntos does not serve (including ``*``), so callers can fall back cleanly to
+    the signed-in user's preference or ``"nb"``.
+    """
+    if not header or not header.strip():
+        return None
+
+    candidates: list[tuple[float, int, Language]] = []
+    for index, raw_part in enumerate(header.split(",")):
+        part = raw_part.strip()
+        if not part:
+            continue
+        tag_part, *params = [segment.strip() for segment in part.split(";")]
+        lang = parse_language_tag(tag_part)
+        if lang is None:
+            continue
+        quality = 1.0
+        for param in params:
+            if param.lower().startswith("q="):
+                try:
+                    quality = float(param[2:].strip())
+                except ValueError:
+                    quality = 0.0
+                break
+        if quality <= 0.0:
+            continue
+        candidates.append((min(quality, 1.0), -index, lang))
+
+    if not candidates:
+        return None
+    candidates.sort(reverse=True)
+    return candidates[0][2]
+
+
+def resolve_request_language(request: Request) -> tuple[Language, bool]:
+    """Return ``(language, was_explicit_header)`` from request headers."""
+    explicit = parse_language_tag(request.headers.get("X-Myntos-Language"))
+    if explicit is not None:
+        return explicit, True
+    from_accept = parse_accept_language(request.headers.get("Accept-Language"))
+    if from_accept is not None:
+        return from_accept, True
+    return DEFAULT_LANGUAGE, False
+
+
+def current_language() -> Language:
+    """The active language for the current async task / HTTP request."""
+    return _current_lang.get()
+
+
+def set_language_from_user(preferred_language: str | None) -> None:
+    """Apply the signed-in user's saved preference if no request header overrode it."""
+    if _explicit_header.get():
+        return
+    parsed = parse_language_tag(preferred_language)
+    if parsed is not None:
+        _current_lang.set(parsed)
+
+
+def is_english(language: Language | str | None = None) -> bool:
+    """Return True when ``language`` (or the active request language) is English."""
+    if language is None:
+        return current_language() == "en"
+    return parse_language_tag(language) == "en"
+
+
+def pick_language(
+    explicit: str | None = None,
+    *,
+    user_language: str | None = None,
+) -> Language:
+    """Choose the effective language from an explicit arg, request context, or user default."""
+    if explicit is not None:
+        parsed = parse_language_tag(explicit)
+        if parsed is not None:
+            return parsed
+    if _explicit_header.get():
+        return _current_lang.get()
+    if user_language is not None:
+        parsed_user = parse_language_tag(user_language)
+        if parsed_user is not None:
+            return parsed_user
+    return _current_lang.get()
+
+
+async def request_language_middleware(
+    request: Request, call_next: Callable[[Request], Awaitable[Response]]
+) -> Response:
+    """Bind the request's language headers into contextvars for the request lifetime."""
+    lang, explicit = resolve_request_language(request)
+    lang_token = _current_lang.set(lang)
+    explicit_token = _explicit_header.set(explicit)
+    try:
+        return await call_next(request)
+    finally:
+        _current_lang.reset(lang_token)
+        _explicit_header.reset(explicit_token)

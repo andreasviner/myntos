@@ -118,6 +118,25 @@ rather than assuming a number exists.
    waits for approval, send the file with the waiting request instead (see
    myntos-godkjenning).
 
+## Posting several manual vouchers atomically (batch)
+
+When an accountant or external system needs to post several related balanced
+manual vouchers together (for example, a monthly payroll/accrual package or a
+set of year-end adjustments), use
+`POST /api/v1/companies/{company_id}/manuelt-bilag/batch` with
+`{"vouchers": [<1 to 50 manual voucher bodies>]}`.
+
+- **All-or-nothing:** Every voucher is checked and posted inside a single
+  database transaction. If any item fails validation, the whole batch rolls back
+  with 422 `invalid_manual_voucher` and names `failed_index` (0-based) alongside
+  `findings` so you can fix that entry and retry safely (pair with an
+  `Idempotency-Key` header for retry safety).
+- **Irreversible:** Needs `post`; may answer 202 `approval_pending` (see
+  [myntos-godkjenning](https://myntos.no/llms/skills/myntos-godkjenning.md)).
+  Always show the person the full batch and wait for a yes before posting.
+- On 201, returns `{"count": N, "vouchers": [...]}` with each posted voucher's
+  assigned `MANUELT` `voucher_no`.
+
 ## Correcting a posted manual voucher
 
 1. `GET /api/v1/companies/{company_id}/manuelt-bilag/{voucher_id}`, and start

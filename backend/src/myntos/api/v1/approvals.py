@@ -20,6 +20,7 @@ The mechanism is :mod:`myntos.auth.approvals`; the rules are rule 13.
 from __future__ import annotations
 
 import json
+import logging
 from datetime import datetime, timedelta
 from typing import Annotated, Any, Literal
 from zoneinfo import ZoneInfo
@@ -64,6 +65,7 @@ from myntos.domain.identity.models import (
     AgentApprovalFile,
     AgentApprovalKind,
     AgentApprovalStatus,
+    AgentKey,
     FilingType,
     User,
 )
@@ -79,6 +81,7 @@ from myntos.domain.mva.errors import (
 from myntos.skattemelding import service as skattemelding_service
 from myntos.skattemelding.errors import SkattemeldingYearNotSupportedError
 
+logger = logging.getLogger(__name__)
 router = APIRouter(tags=["godkjenning"])
 
 _OSLO = ZoneInfo("Europe/Oslo")
@@ -164,12 +167,16 @@ class ApprovalResponse(BaseModel):
 
 
 def _body_of(approval: AgentApproval) -> Any | None:
-    if approval.body is None or "json" not in (approval.content_type or ""):
+    if approval.body is None:
         return None
-    try:
-        return json.loads(approval.body)
-    except ValueError:
-        return None
+    if "json" in (approval.content_type or "").lower():
+        try:
+            return json.loads(approval.body)
+        except ValueError:
+            pass
+    # Never leave a non-empty held body invisible on /godkjenning/.
+    preview = approval.body[:2048].decode("utf-8", errors="replace")
+    return {"_raw_body": preview}
 
 
 def _declared(app: Any, approval: AgentApproval) -> dict[str, Any]:
@@ -328,7 +335,8 @@ async def list_approvals(
     ``key_stopped`` were never run. ``running`` is a request being run right
     now, or one that stopped mid-run; check the books before asking again.
     """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
+    if not has_permission(context.membership.role, Permission.LEDGER_READ):
+        require_permission(context.membership.role, Permission.AGENT_KEY_CREATE)
     everyone = caller.key is None and has_permission(
         context.membership.role, Permission.MEMBER_MANAGE
     )
@@ -369,7 +377,8 @@ async def get_approval(
     call it directly (for a payment: the voucher, with its ``id``), and
     ``attachments`` says how each bilag added to it fared.
     """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
+    if not has_permission(context.membership.role, Permission.LEDGER_READ):
+        require_permission(context.membership.role, Permission.AGENT_KEY_CREATE)
     approval = await _visible(db, caller, context, approval_id)
     await approvals.settle_filings(db, [approval])
     await db.flush()
@@ -394,7 +403,8 @@ async def get_approval_file(
     request stays the only sub-resource in the path, which is what the company
     wall is checked on (docs/company-isolation.md).
     """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
+    if not has_permission(context.membership.role, Permission.LEDGER_READ):
+        require_permission(context.membership.role, Permission.AGENT_KEY_CREATE)
     approval = await _visible(db, caller, context, approval_id)
     item = next((each for each in approval.files if each.id == file_id), None)
     if item is None or item.content is None:
@@ -560,8 +570,12 @@ async def request_filing(
         year, period, category, label = await _mva_request(db, company, payload)
 
     waiting = await db.scalar(
-        select(AgentApproval).where(
+        select(AgentApproval)
+        .join(AgentKey, AgentKey.id == AgentApproval.key_id)
+        .where(
             AgentApproval.company_id == company.id,
+            AgentApproval.key_id == caller.key.key.id,
+            AgentKey.revoked_at.is_(None),
             AgentApproval.kind == AgentApprovalKind.FILING,
             AgentApproval.status == AgentApprovalStatus.PENDING,
             AgentApproval.filing_type == payload.type.value,
@@ -752,7 +766,44 @@ async def approve(
         raise ApprovalNotPendingError("forespørselen ble avgjort i samme øyeblikk et annet sted")
     await db.commit()
 
-    outcome = await approvals.run(app, claimed)
+    try:
+        outcome = await approvals.run(app, claimed)
+    except BaseException:
+        # Never leave an approval wedged in RUNNING (or retain uploaded bytes)
+        # if the client cancels mid-replay or the server shuts down.
+        import asyncio
+
+        async def _mark_aborted() -> None:
+            try:
+                await db.rollback()
+                await db.execute(
+                    update(AgentApproval)
+                    .where(
+                        AgentApproval.id == claimed.replay.approval_id,
+                        AgentApproval.status == AgentApprovalStatus.RUNNING,
+                    )
+                    .values(
+                        status=AgentApprovalStatus.FAILED,
+                        result_status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    )
+                    .execution_options(synchronize_session=False)
+                )
+                await db.execute(
+                    update(AgentApprovalFile)
+                    .where(AgentApprovalFile.approval_id == claimed.replay.approval_id)
+                    .values(content=None)
+                    .execution_options(synchronize_session=False)
+                )
+                await db.commit()
+            except Exception:
+                logger.warning(
+                    "Could not mark aborted approval %s as FAILED",
+                    claimed.replay.approval_id,
+                    exc_info=True,
+                )
+
+        await asyncio.shield(_mark_aborted())
+        raise
 
     await db.execute(
         update(AgentApproval)

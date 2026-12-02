@@ -19,7 +19,7 @@ Two rules from SAF-T shape the model:
 
 from __future__ import annotations
 
-from sqlalchemy import func, select
+from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -59,28 +59,56 @@ async def _balance_account(db: AsyncSession, company: Company, party_type: Party
 async def _next_party_id(db: AsyncSession, company: Company, party_type: PartyType) -> str:
     """The next free number for this type.
 
-    Counts from the highest one in use rather than from the row count, so
-    supplying your own numbers does not make the generator start colliding with
-    them.
+    Counts numerically from the highest all-digit party_id in use rather than
+    SQL string MAX, so crossing 100 000 (``"99999" > "100000"``) or having an
+    alphanumeric imported ID (``"CUST-1"``) never causes collisions.
     """
-    highest = await db.scalar(
-        select(func.max(Party.party_id)).where(
-            Party.company_id == company.id, Party.party_type == party_type
-        )
+    existing = await db.scalars(
+        select(Party.party_id).where(Party.company_id == company.id, Party.party_type == party_type)
     )
     start = _FIRST_NUMBER[party_type]
-    if highest is None or not str(highest).isdigit():
-        return str(start)
-    return str(max(int(highest) + 1, start))
+    highest = start - 1
+    for raw_id in existing:
+        text = str(raw_id)
+        if text.isdigit():
+            val = int(text)
+            if val > highest:
+                highest = val
+    return str(highest + 1)
 
 
 async def list_parties(
-    db: AsyncSession, *, company: Company, party_type: PartyType | None = None
+    db: AsyncSession,
+    *,
+    company: Company,
+    party_type: PartyType | None = None,
+    search: str | None = None,
+    orgnr: str | None = None,
+    limit: int | None = None,
+    offset: int = 0,
 ) -> list[Party]:
     query = select(Party).where(Party.company_id == company.id)
     if party_type is not None:
         query = query.where(Party.party_type == party_type)
-    result = await db.scalars(query.order_by(Party.party_type, Party.name))
+    if orgnr is not None and orgnr.strip():
+        digits = "".join(ch for ch in orgnr if ch.isdigit())
+        query = query.where(Party.orgnr == digits)
+    if search is not None and search.strip():
+        pattern = f"%{search.strip()}%"
+        query = query.where(
+            or_(
+                Party.name.ilike(pattern),
+                Party.party_id.ilike(pattern),
+                Party.orgnr.ilike(pattern),
+                Party.city.ilike(pattern),
+            )
+        )
+    query = query.order_by(Party.party_type, Party.name, Party.id)
+    if offset > 0:
+        query = query.offset(offset)
+    if limit is not None:
+        query = query.limit(limit)
+    result = await db.scalars(query)
     return list(result)
 
 

@@ -1,15 +1,21 @@
 import { describe, expect, it } from 'vitest';
 import type { CashFlowType, SupplierInvoice } from './api';
 import {
+  SUPPLIER_CURRENCY_OPTIONS,
   canApplyPrepayment,
   canPaySupplierInvoice,
   canReversePrepayment,
   canReverseSupplierInvoice,
+  estimateNokFromForeign,
+  estimateSupplierPaymentFxDiff,
+  formatCurrencyAmount,
+  formatExchangeRate,
   isOpenSupplierState,
   matchingOpenInvoicesForPrepayment,
   prepaymentStatusLabel,
   prepaymentStatusTone,
   purchaseCategories,
+  revaluationKindLabel,
   supplierStateLabel,
   supplierStateTone,
 } from './leverandorfaktura';
@@ -180,5 +186,51 @@ describe('supplier invoice presentation helpers', () => {
     expect(matchingOpenInvoicesForPrepayment({ party_id: 7 }, sampleInvoices).map((i) => i.id)).toEqual([
       1,
     ]);
+  });
+
+  it('formats foreign currencies, estimates NOK, and computes realized FX gain/loss on 8060/8160', () => {
+    expect(SUPPLIER_CURRENCY_OPTIONS.map((c) => c.code)).toContain('EUR');
+    expect(SUPPLIER_CURRENCY_OPTIONS.map((c) => c.code)).toContain('USD');
+    expect(SUPPLIER_CURRENCY_OPTIONS.map((c) => c.code)).toContain('GBP');
+
+    expect(formatCurrencyAmount('1250.50', 'EUR')).toContain('EUR');
+    expect(formatCurrencyAmount('1250.50', 'EUR')).toContain('250,50');
+    expect(formatExchangeRate('11.452500')).toBe('11,4525');
+    expect(formatExchangeRate('0.068125')).toBe('0,068125');
+
+    expect(estimateNokFromForeign('100,00', '11,4525')).toBe('1145.25');
+    expect(estimateNokFromForeign('0', '11.50')).toBeNull();
+
+    // Regular supplier invoice: lower actual NOK paid = gain on 8060; higher = loss on 8160.
+    expect(estimateSupplierPaymentFxDiff('1150.00', '1100.00', false)).toEqual({
+      kind: 'gain',
+      amount: '50.00',
+      account: '8060',
+    });
+    expect(estimateSupplierPaymentFxDiff('1150.00', '1200.00', false)).toEqual({
+      kind: 'loss',
+      amount: '50.00',
+      account: '8160',
+    });
+    expect(estimateSupplierPaymentFxDiff('1150.00', '1150.00', false)).toEqual({
+      kind: 'none',
+      amount: '0.00',
+      account: null,
+    });
+
+    // Supplier credit note: higher actual NOK refunded = gain on 8060; lower = loss on 8160.
+    expect(estimateSupplierPaymentFxDiff('1000.00', '1040.00', true)).toEqual({
+      kind: 'gain',
+      amount: '40.00',
+      account: '8060',
+    });
+    expect(estimateSupplierPaymentFxDiff('1000.00', '960.00', true)).toEqual({
+      kind: 'loss',
+      amount: '40.00',
+      account: '8160',
+    });
+
+    expect(revaluationKindLabel('kundefordring')).toBe('Kundefordring (1500)');
+    expect(revaluationKindLabel('leverandorgjeld')).toBe('Leverandørgjeld (2400)');
   });
 });

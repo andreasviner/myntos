@@ -33,7 +33,7 @@ import re
 import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from datetime import timedelta
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -69,6 +69,7 @@ from tests.conftest import (
     insert_skattemelding_filing,
     insert_skattemelding_validation_job,
     insert_system_user,
+    insert_webhook_delivery,
     is_send,
     register,
     write,
@@ -82,6 +83,35 @@ CUSTOMER_ORGNR = "915933149"
 THIS_YEAR = utc_now().year
 
 PDF_BYTES = b"%PDF-1.7\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"
+
+_CARD_CSV = (
+    "Kjøpsdato;Brukersted;Spesifikasjon;Utenlandsk beløp;Valuta;Beløp NOK\n"
+    f"14.03.{THIS_YEAR};Elkjøp;Kontorutstyr;;NOK;499,00\n"
+).encode()
+
+_AUTOPASS_CSV = (
+    "Passeringstidspunkt;Bomstasjon;Operatør;Beløp NOK\n"
+    f"14.03.{THIS_YEAR} 08:15;Oslo Bomring;Fremtind;45,50\n"
+).encode()
+
+_PAIN002_XML = (
+    b'<?xml version="1.0" encoding="UTF-8"?>'
+    b'<Document xmlns="urn:iso:std:iso:20022:tech:xsd:pain.002.001.03">'
+    b"<CstmrPmtStsRpt>"
+    b"<GrpHdr><MsgId>PSR-BOUNDARY-1</MsgId><CreDtTm>2026-03-25T10:00:00Z</CreDtTm></GrpHdr>"
+    b"<OrgnlGrpInfAndSts>"
+    b"<OrgnlMsgId>BATCH-BOUNDARY</OrgnlMsgId>"
+    b"<OrgnlMsgNmId>pain.001.001.03</OrgnlMsgNmId>"
+    b"<GrpSts>ACCP</GrpSts>"
+    b"</OrgnlGrpInfAndSts>"
+    b"</CstmrPmtStsRpt></Document>"
+)
+
+
+def _march_monday() -> date:
+    """First Monday in March of ``THIS_YEAR``, for Monday-anchored weekly routes."""
+    first = date(THIS_YEAR, 3, 1)
+    return first + timedelta(days=(7 - first.weekday()) % 7)
 
 
 @pytest.fixture(autouse=True)
@@ -1047,6 +1077,43 @@ def _a_ki_chat_thread(client: TestClient, company_id: int) -> tuple[int, Callabl
     return thread_id, readable
 
 
+def _an_employee_ki_thread(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """A private employee KI chat thread belonging to the sibling company."""
+    created = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/ansatt/ki/samtaler",
+        json={"title": "Privat ansatt-samtale"},
+    )
+    assert created.status_code == 201, created.text
+    thread_id = int(created.json()["id"])
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/ansatt/ki/samtaler/{thread_id}")
+        assert owner.status_code == 200, owner.text
+
+    return thread_id, readable
+
+
+def _an_activity_preset(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """A reusable timelister activity preset belonging to the sibling company."""
+    created = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/timer/aktiviteter",
+        json={"name": "Utvikling", "default_billable": True},
+    )
+    assert created.status_code == 201, created.text
+    preset_id = int(created.json()["id"])
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/timer/aktiviteter")
+        assert owner.status_code == 200, owner.text
+        assert any(p["id"] == preset_id for p in owner.json())
+
+    return preset_id, readable
+
+
 def _a_share_class(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
     """A share class belonging to the sibling company."""
     created = write(
@@ -1467,6 +1534,19 @@ def _a_webhook(client: TestClient, company_id: int) -> tuple[int, Callable[[], N
         assert any(item["id"] == webhook_id for item in owner.json())
 
     return webhook_id, readable
+
+
+def _a_webhook_delivery(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """An outbound webhook delivery record belonging to the sibling company."""
+    webhook_id, _ = _a_webhook(client, company_id)
+    delivery_id = insert_webhook_delivery(client, company_id, webhook_id)
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/webhooks/{webhook_id}/leveringer")
+        assert owner.status_code == 200, owner.text
+        assert any(item["id"] == delivery_id for item in owner.json())
+
+    return delivery_id, readable
 
 
 def _ensure_employee(client: TestClient, company_id: int) -> dict[str, Any]:
@@ -1986,11 +2066,1116 @@ def _a_skattemelding_year(client: TestClient, company_id: int) -> tuple[int, Cal
     return 2025, lambda: None
 
 
+# --- Waves 5-9 sub-resource factories ------------------------------------------------
+
+
+def _an_autopost_rule(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """A supplier coding rule for automatic invoice posting belonging to the sibling company."""
+    made = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/autopost/regler",
+        json={
+            "supplier_name_contains": "Hemmelig Leverandør",
+            "account_number": "6800",
+            "tax_code": "1",
+        },
+    )
+    assert made.status_code == 201, made.text
+    rule_id = int(made.json()["id"])
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/autopost/regler")
+        assert owner.status_code == 200, owner.text
+        assert rule_id in {row["id"] for row in owner.json()}
+
+    return rule_id, readable
+
+
+def _an_avtaler_contract(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """A stored contract in the sibling company's avtalearkiv."""
+    made = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/avtaler/kontrakter",
+        json={
+            "title": "Hemmelig leverandøravtale",
+            "counterparty_name": "Leverandør AS",
+            "start_date": f"{THIS_YEAR}-01-01",
+        },
+    )
+    assert made.status_code == 201, made.text
+    contract_id = int(made.json()["id"])
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/avtaler/kontrakter")
+        assert owner.status_code == 200, owner.text
+        assert contract_id in {row["id"] for row in owner.json()}
+
+    return contract_id, readable
+
+
+def _a_property_lease(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """A property lease belonging to the sibling landlord company."""
+    party_id, _ = _a_party(client, company_id)
+    made = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/avtaler/utleie",
+        json={
+            "property_name": "Hemmelig Næringsbygg",
+            "unit_label": "2. etg",
+            "tenant_party_id": party_id,
+            "start_date": f"{THIS_YEAR}-01-01",
+            "monthly_rent_nok": "15000.00",
+        },
+    )
+    assert made.status_code == 201, made.text
+    lease_id = int(made.json()["id"])
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/avtaler/utleie")
+        assert owner.status_code == 200, owner.text
+        assert lease_id in {row["id"] for row in owner.json()}
+
+    return lease_id, readable
+
+
+def _an_avtaler_checklist(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """A control/HMS checklist belonging to the sibling company."""
+    made = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/avtaler/sjekklister",
+        json={
+            "title": "Hemmelig HMS-runde",
+            "checklist_kind": "hms",
+            "prompts": ["Brannslukker kontrollert"],
+        },
+    )
+    assert made.status_code == 201, made.text
+    checklist_id = int(made.json()["id"])
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/avtaler/sjekklister")
+        assert owner.status_code == 200, owner.text
+        assert checklist_id in {row["id"] for row in owner.json()}
+
+    return checklist_id, readable
+
+
+def _an_avtaler_checklist_item(
+    client: TestClient, company_id: int
+) -> tuple[int, Callable[[], None]]:
+    """A checkpoint item inside an HMS checklist belonging to the sibling company."""
+    made = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/avtaler/sjekklister",
+        json={
+            "title": "Hemmelig HMS-runde punkt",
+            "checklist_kind": "hms",
+            "prompts": ["Nødutgang fri"],
+        },
+    )
+    assert made.status_code == 201, made.text
+    item_id = int(made.json()["items"][0]["id"])
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/avtaler/sjekklister")
+        assert owner.status_code == 200, owner.text
+        ids = {item["id"] for row in owner.json() for item in row["items"]}
+        assert item_id in ids
+
+    return item_id, readable
+
+
+def _an_ocr_file(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """An imported camt.054 / OCR file belonging to the sibling company."""
+    ref = uuid.uuid4().hex[:8]
+    camt054_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.054.001.04">'
+        "<BkToCstmrDbtCdtNtfctn>"
+        f"<GrpHdr><MsgId>OCR-{company_id}-{ref}</MsgId>"
+        f"<CreDtTm>{THIS_YEAR}-03-20T07:00:00Z</CreDtTm></GrpHdr>"
+        "<Ntfctn><Id>NTFCTN-1</Id>"
+        "<Acct><Id><IBAN>NO6515062033158</IBAN></Id><Ccy>NOK</Ccy></Acct>"
+        "<Ntry>"
+        '<Amt Ccy="NOK">1250.00</Amt>'
+        "<CdtDbtInd>CRDT</CdtDbtInd><Sts>BOOK</Sts>"
+        f"<BookgDt><Dt>{THIS_YEAR}-03-20</Dt></BookgDt>"
+        f"<ValDt><Dt>{THIS_YEAR}-03-20</Dt></ValDt>"
+        "<NtryDtls><TxDtls>"
+        f"<Refs><AcctSvcrRef>REF-{ref}</AcctSvcrRef><EndToEndId>E2E-{ref}</EndToEndId></Refs>"
+        '<Amt Ccy="NOK">1250.00</Amt>'
+        "<CdtDbtInd>CRDT</CdtDbtInd>"
+        "<RltdPties><Dbtr><Nm>Hemmelig Betaler AS</Nm></Dbtr></RltdPties>"
+        "<RmtInf><Strd><CdtrRefInf>"
+        "<Tp><CdOrPrtry><Cd>SCOR</Cd></CdOrPrtry></Tp>"
+        "<Ref>000010018</Ref>"
+        "</CdtrRefInf></Strd></RmtInf>"
+        "</TxDtls></NtryDtls>"
+        "</Ntry></Ntfctn></BkToCstmrDbtCdtNtfctn></Document>"
+    ).encode()
+    made = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/betalinger/ocr/importer",
+        files={"file": (f"ocr-{ref}.xml", camt054_xml, "application/xml")},
+    )
+    assert made.status_code == 201, made.text
+    ocr_file_id = int(made.json()["id"])
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/betalinger/ocr")
+        assert owner.status_code == 200, owner.text
+        assert ocr_file_id in {row["id"] for row in owner.json()}
+
+    return ocr_file_id, readable
+
+
+def _a_payment_batch(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """A draft ISO 20022 pain.001 payment batch belonging to the sibling company."""
+    company_resp = client.get(f"/api/v1/companies/{company_id}")
+    assert company_resp.status_code == 200, company_resp.text
+    source_bank_account_id = int(company_resp.json()["bank_accounts"][0]["id"])
+    made = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/betalinger/remittering",
+        json={
+            "source_bank_account_id": source_bank_account_id,
+            "execution_date": f"{THIS_YEAR}-03-25",
+            "require_two_person_approval": False,
+            "manual_items": [
+                {
+                    "item_kind": "manuell",
+                    "creditor_name": "Hemmelig Mottaker AS",
+                    "creditor_account": "12345678903",
+                    "amount": "500.00",
+                    "remittance_info": "Faktura 1",
+                }
+            ],
+        },
+    )
+    assert made.status_code == 201, made.text
+    batch_id = int(made.json()["id"])
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/betalinger/remittering/{batch_id}")
+        assert owner.status_code == 200, owner.text
+
+    return batch_id, readable
+
+
+def _an_aml_check(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """An AML/KYC due-diligence record belonging to the sibling company."""
+    made = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/byraa/aml",
+        json={"risk_level": "lav", "identity_verified": True},
+    )
+    assert made.status_code == 201, made.text
+    check_id = int(made.json()["id"])
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/byraa/aml")
+        assert owner.status_code == 200, owner.text
+        assert check_id in {row["id"] for row in owner.json()["checks"]}
+
+    return check_id, readable
+
+
+def _a_voucher_comment(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """A bureau review comment attached to a posted voucher belonging to the sibling company."""
+    voucher_id, _ = _a_voucher(client, company_id)
+    made = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/byraa/bilagskommentarer",
+        json={"transaction_pk": voucher_id, "body": "Hemmelig revisjonsmerknad"},
+    )
+    assert made.status_code == 201, made.text
+    comment_id = int(made.json()["id"])
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/byraa/bilagskommentarer")
+        assert owner.status_code == 200, owner.text
+        assert comment_id in {row["id"] for row in owner.json()}
+
+    return comment_id, readable
+
+
+def _an_engagement_letter(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """A GRFS engagement letter belonging to the sibling company."""
+    made = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/byraa/oppdragsavtaler",
+        json={
+            "firm_name": "Fjord Regnskap AS",
+            "firm_orgnr": CUSTOMER_ORGNR,
+            "accountant_name": "Kari Regnskapsfører",
+            "effective_from": f"{THIS_YEAR}-01-01",
+        },
+    )
+    assert made.status_code == 201, made.text
+    letter_id = int(made.json()["id"])
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/byraa/oppdragsavtaler")
+        assert owner.status_code == 200, owner.text
+        assert letter_id in {row["id"] for row in owner.json()}
+
+    return letter_id, readable
+
+
+def _a_byraa_checklist(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """A GRFS quality-control checklist belonging to the sibling company."""
+    made = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/byraa/sjekklister",
+        json={"period_label": f"{THIS_YEAR}-T1", "checklist_kind": "mva"},
+    )
+    assert made.status_code == 201, made.text
+    checklist_id = int(made.json()["id"])
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/byraa/sjekklister")
+        assert owner.status_code == 200, owner.text
+        assert checklist_id in {row["id"] for row in owner.json()["checklists"]}
+
+    return checklist_id, readable
+
+
+def _a_byraa_checklist_item(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """An item inside a GRFS quality-control checklist belonging to the sibling company."""
+    made = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/byraa/sjekklister",
+        json={"period_label": f"{THIS_YEAR}-T1", "checklist_kind": "mva"},
+    )
+    assert made.status_code == 201, made.text
+    item_id = int(made.json()["items"][0]["id"])
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/byraa/sjekklister")
+        assert owner.status_code == 200, owner.text
+        ids = {item["id"] for cl in owner.json()["checklists"] for item in cl["items"]}
+        assert item_id in ids
+
+    return item_id, readable
+
+
+def _a_crm_activity(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """A CRM follow-up activity belonging to the sibling company."""
+    made = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/crm/aktiviteter",
+        json={"activity_kind": "oppgave", "subject": "Hemmelig oppfølging"},
+    )
+    assert made.status_code == 201, made.text
+    activity_id = int(made.json()["id"])
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/crm/aktiviteter")
+        assert owner.status_code == 200, owner.text
+        assert activity_id in {row["id"] for row in owner.json()}
+
+    return activity_id, readable
+
+
+def _a_crm_contact(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """A CRM contact person linked to a party belonging to the sibling company."""
+    party_id, _ = _a_party(client, company_id)
+    made = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/crm/kontakter",
+        json={"party_id": party_id, "full_name": "Hemmelig Kontaktperson"},
+    )
+    assert made.status_code == 201, made.text
+    contact_id = int(made.json()["id"])
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/crm/kontakter")
+        assert owner.status_code == 200, owner.text
+        assert contact_id in {row["id"] for row in owner.json()}
+
+    return contact_id, readable
+
+
+def _a_crm_deal(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """A CRM sales pipeline deal belonging to the sibling company."""
+    made = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/crm/muligheter",
+        json={"title": "Hemmelig salgsmulighet", "value_nok": "75000.00"},
+    )
+    assert made.status_code == 201, made.text
+    deal_id = int(made.json()["id"])
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/crm/muligheter/{deal_id}")
+        assert owner.status_code == 200, owner.text
+
+    return deal_id, readable
+
+
+def _a_corporate_card(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """A registered corporate credit card belonging to the sibling company."""
+    made = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/firmakort/kort",
+        json={
+            "card_name": "Hemmelig Eurocard",
+            "last_four": "4821",
+            "issuer": "eurocard",
+            "holder_name": "Kari Søster",
+        },
+    )
+    assert made.status_code == 201, made.text
+    card_id = int(made.json()["id"])
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/firmakort/kort")
+        assert owner.status_code == 200, owner.text
+        assert card_id in {row["id"] for row in owner.json()["cards"]}
+
+    return card_id, readable
+
+
+def _a_card_transaction(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """An imported corporate credit card transaction belonging to the sibling company."""
+    card_id, _ = _a_corporate_card(client, company_id)
+    imp = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/firmakort/kort/{card_id}/importer",
+        files={"file": ("kort.csv", _CARD_CSV, "text/csv")},
+    )
+    assert imp.status_code == 201, imp.text
+    tx_id = int(imp.json()["transactions"][0]["id"])
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/firmakort/transaksjoner")
+        assert owner.status_code == 200, owner.text
+        assert tx_id in {row["id"] for row in owner.json()["transactions"]}
+
+    return tx_id, readable
+
+
+def _a_donor_gift(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """A registered donor gift belonging to the sibling association."""
+    made = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/forening/gaver",
+        json={
+            "donor_name": "Hemmelig Giver",
+            "gift_date": f"{THIS_YEAR}-03-10",
+            "amount_nok": "1000.00",
+        },
+    )
+    assert made.status_code == 201, made.text
+    gift_id = int(made.json()["id"])
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/forening/gaver")
+        assert owner.status_code == 200, owner.text
+        assert gift_id in {row["id"] for row in owner.json()}
+
+    return gift_id, readable
+
+
+def _an_association_member(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """An association member registered under the sibling company."""
+    made = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/forening/medlemmer",
+        json={"full_name": "Hemmelig Foreningsmedlem", "annual_dues_nok": "500.00"},
+    )
+    assert made.status_code == 201, made.text
+    member_id = int(made.json()["id"])
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/forening/medlemmer")
+        assert owner.status_code == 200, owner.text
+        assert member_id in {row["id"] for row in owner.json()}
+
+    return member_id, readable
+
+
+def _an_absence(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """An absence request belonging to an employee of the sibling company."""
+    emp = _ensure_employee(client, company_id)
+    made = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/fravaer/registreringer",
+        json={
+            "employee_id": int(emp["id"]),
+            "kind": "ferie",
+            "start_date": f"{THIS_YEAR}-07-06",
+            "end_date": f"{THIS_YEAR}-07-10",
+        },
+    )
+    assert made.status_code == 201, made.text
+    absence_id = int(made.json()["id"])
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/fravaer/registreringer/{absence_id}")
+        assert owner.status_code == 200, owner.text
+
+    return absence_id, readable
+
+
+def _an_inntektsmelding_draft(
+    client: TestClient, company_id: int
+) -> tuple[int, Callable[[], None]]:
+    """A NAV Inntektsmelding draft belonging to the sibling company."""
+    _an_employment(client, company_id)
+    emp = _ensure_employee(client, company_id)
+    made = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/fravaer/inntektsmelding",
+        json={
+            "employee_id": int(emp["id"]),
+            "ytelse": "sykepenger",
+            "first_absence_day": f"{THIS_YEAR}-03-01",
+        },
+    )
+    assert made.status_code == 201, made.text
+    draft_id = int(made.json()["id"])
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/fravaer/inntektsmelding/{draft_id}")
+        assert owner.status_code == 200, owner.text
+
+    return draft_id, readable
+
+
+def _an_hr_profile_employee(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """An employee with a saved HR personnel file under the sibling company."""
+    emp = _ensure_employee(client, company_id)
+    employee_id = int(emp["id"])
+    saved = write(
+        client,
+        "PUT",
+        f"/api/v1/companies/{company_id}/hr/profiler/{employee_id}",
+        json={"job_title": "Hemmelig Leder"},
+    )
+    assert saved.status_code == 200, saved.text
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/hr/profiler/{employee_id}")
+        assert owner.status_code == 200, owner.text
+
+    return employee_id, readable
+
+
+def _an_hr_contract(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """An aml. § 14-6 employment contract belonging to the sibling company."""
+    emp = _ensure_employee(client, company_id)
+    made = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/hr/kontrakter",
+        json={
+            "employee_id": int(emp["id"]),
+            "title": "Utvikler",
+            "start_date": f"{THIS_YEAR}-01-01",
+            "workplace": "Oslo",
+        },
+    )
+    assert made.status_code == 201, made.text
+    contract_id = int(made.json()["id"])
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/hr/kontrakter")
+        assert owner.status_code == 200, owner.text
+        assert contract_id in {row["id"] for row in owner.json()}
+
+    return contract_id, readable
+
+
+def _an_hr_certificate(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """An employee course/certificate record belonging to the sibling company."""
+    emp = _ensure_employee(client, company_id)
+    made = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/hr/sertifikater",
+        json={"employee_id": int(emp["id"]), "name": "Hemmelig HMS-kurs"},
+    )
+    assert made.status_code == 201, made.text
+    certificate_id = int(made.json()["id"])
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/hr/sertifikater")
+        assert owner.status_code == 200, owner.text
+        assert certificate_id in {row["id"] for row in owner.json()}
+
+    return certificate_id, readable
+
+
+def _an_hr_checklist_item(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """An HR onboarding checklist item belonging to the sibling company."""
+    emp = _ensure_employee(client, company_id)
+    made = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/hr/sjekkliste",
+        json={
+            "employee_id": int(emp["id"]),
+            "phase": "onboarding",
+            "title": "Hemmelig tilgangsoppgave",
+        },
+    )
+    assert made.status_code == 201, made.text
+    item_id = int(made.json()["id"])
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/hr/sjekkliste")
+        assert owner.status_code == 200, owner.text
+        assert item_id in {row["id"] for row in owner.json()}
+
+    return item_id, readable
+
+
+def _an_hr_equipment(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """A handed-out equipment record belonging to the sibling company."""
+    emp = _ensure_employee(client, company_id)
+    made = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/hr/utstyr",
+        json={
+            "employee_id": int(emp["id"]),
+            "item_name": "Hemmelig Laptop",
+            "handed_out_on": f"{THIS_YEAR}-01-15",
+        },
+    )
+    assert made.status_code == 201, made.text
+    equipment_id = int(made.json()["id"])
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/hr/utstyr")
+        assert owner.status_code == 200, owner.text
+        assert equipment_id in {row["id"] for row in owner.json()}
+
+    return equipment_id, readable
+
+
+def _a_climate_override(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """A physical-activity climate emission entry belonging to the sibling company."""
+    made = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/klima/aktiviteter",
+        json={
+            "financial_year": THIS_YEAR,
+            "scope": "scope_2",
+            "category": "strom_og_energi",
+            "description": "Kontorstrøm",
+            "activity_amount": "1000",
+            "activity_unit": "kWh",
+        },
+    )
+    assert made.status_code == 201, made.text
+    override_id = int(made.json()["id"])
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/klima/aktiviteter")
+        assert owner.status_code == 200, owner.text
+        assert override_id in {row["id"] for row in owner.json()}
+
+    return override_id, readable
+
+
+def _a_konsern_group(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """A corporate consolidation group (konsern) owned by the sibling company."""
+    made = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/konsern/grupper",
+        json={"name": f"Hemmelig Konsern {uuid.uuid4().hex[:6]}"},
+    )
+    assert made.status_code == 201, made.text
+    group_id = int(made.json()["id"])
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/konsern/grupper")
+        assert owner.status_code == 200, owner.text
+        assert group_id in {row["id"] for row in owner.json()}
+
+    return group_id, readable
+
+
+def _a_konsern_group_member(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """A member row inside a corporate group owned by the sibling company."""
+    made = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/konsern/grupper",
+        json={"name": f"Hemmelig Konsern Medlem {uuid.uuid4().hex[:6]}"},
+    )
+    assert made.status_code == 201, made.text
+    member_id = int(made.json()["members"][0]["id"])
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/konsern/grupper")
+        assert owner.status_code == 200, owner.text
+        ids = {m["id"] for g in owner.json() for m in g["members"]}
+        assert member_id in ids
+
+    return member_id, readable
+
+
+def _a_konsern_elimination(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """An intercompany elimination line in a corporate group owned by the sibling company."""
+    group_id, _ = _a_konsern_group(client, company_id)
+    made = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/konsern/grupper/{group_id}/elimineringer",
+        json={
+            "financial_year": THIS_YEAR,
+            "account_number": "3000",
+            "description": "Internsalg",
+            "debit": "5000.00",
+            "credit": "0.00",
+        },
+    )
+    assert made.status_code == 201, made.text
+    elimination_id = int(made.json()["id"])
+
+    def readable() -> None:
+        owner = client.get(
+            f"/api/v1/companies/{company_id}/konsern/grupper/{group_id}/elimineringer"
+        )
+        assert owner.status_code == 200, owner.text
+        assert elimination_id in {row["id"] for row in owner.json()}
+
+    return elimination_id, readable
+
+
+def _a_warehouse(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """A warehouse belonging to the sibling company."""
+    made = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/lager/lagre",
+        json={"code": f"WH-{uuid.uuid4().hex[:5].upper()}", "name": "Hemmelig Lager"},
+    )
+    assert made.status_code == 201, made.text
+    warehouse_id = int(made.json()["id"])
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/lager/lagre")
+        assert owner.status_code == 200, owner.text
+        assert warehouse_id in {row["id"] for row in owner.json()}
+
+    return warehouse_id, readable
+
+
+def _a_purchase_order(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """A draft purchase order belonging to the sibling company."""
+    supplier = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/parties",
+        json={"party_type": "leverandor", "name": "Hemmelig Vareleverandør AS"},
+    )
+    assert supplier.status_code == 201, supplier.text
+    supplier_id = int(supplier.json()["id"])
+    warehouse_id, _ = _a_warehouse(client, company_id)
+    made = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/lager/innkjopsordrer",
+        json={
+            "supplier_id": supplier_id,
+            "warehouse_id": warehouse_id,
+            "order_date": f"{THIS_YEAR}-03-10",
+            "lines": [{"description": "Hemmelig vare", "ordered_qty": "5", "unit_price": "200.00"}],
+        },
+    )
+    assert made.status_code == 201, made.text
+    po_id = int(made.json()["id"])
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/lager/innkjopsordrer/{po_id}")
+        assert owner.status_code == 200, owner.text
+
+    return po_id, readable
+
+
+def _a_pay_code(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """A custom payroll pay code (lønnsart) belonging to the sibling company."""
+    made = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/lonn/lonnsarter",
+        json={
+            "code": f"PC{uuid.uuid4().hex[:6].upper()}",
+            "name": "Hemmelig lønnsart",
+            "category": "tillegg",
+            "gl_account": "5000",
+        },
+    )
+    assert made.status_code == 201, made.text
+    pay_code_id = int(made.json()["id"])
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/lonn/lonnsarter")
+        assert owner.status_code == 200, owner.text
+        assert pay_code_id in {row["id"] for row in owner.json()}
+
+    return pay_code_id, readable
+
+
+def _an_employee_benefit(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """A recurring taxable benefit (naturalytelse) belonging to the sibling company."""
+    emp = _ensure_employee(client, company_id)
+    made = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/lonn/naturalytelser",
+        json={
+            "employee_id": int(emp["id"]),
+            "benefit_kind": "ekom",
+            "description": "Hemmelig mobil",
+            "start_date": f"{THIS_YEAR}-01-01",
+        },
+    )
+    assert made.status_code == 201, made.text
+    benefit_id = int(made.json()["id"])
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/lonn/naturalytelser")
+        assert owner.status_code == 200, owner.text
+        assert benefit_id in {row["id"] for row in owner.json()}
+
+    return benefit_id, readable
+
+
+def _an_employee_deduction(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """A recurring post-tax employee deduction belonging to the sibling company."""
+    emp = _ensure_employee(client, company_id)
+    made = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/lonn/trekk",
+        json={
+            "employee_id": int(emp["id"]),
+            "deduction_kind": "fagforening",
+            "creditor_name": "Hemmelig Forbund",
+            "monthly_amount": "450.00",
+            "start_date": f"{THIS_YEAR}-01-01",
+        },
+    )
+    assert made.status_code == 201, made.text
+    deduction_id = int(made.json()["id"])
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/lonn/trekk")
+        assert owner.status_code == 200, owner.text
+        assert deduction_id in {row["id"] for row in owner.json()}
+
+    return deduction_id, readable
+
+
+def _a_min_lonn_payroll_run(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """A posted payroll run readable through Ansattportal (``/min-lonn/``) on ``company_id``."""
+    run = _a_posted_payroll_run(client, company_id)
+    run_id = int(run["id"])
+    emp = _ensure_employee(client, company_id)
+    members_resp = client.get(f"/api/v1/companies/{company_id}/members")
+    assert members_resp.status_code == 200, members_resp.text
+    caller_user_id = int(members_resp.json()[0]["user_id"])
+    linked = write(
+        client,
+        "PUT",
+        f"/api/v1/companies/{company_id}/lonn/ansatte/{emp['id']}/bruker",
+        json={"user_id": caller_user_id},
+    )
+    assert linked.status_code == 200, linked.text
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/min-lonn/lonnsslipper/{run_id}/pdf")
+        assert owner.status_code == 200, owner.text
+        assert owner.content.startswith(b"%PDF-")
+
+    return run_id, readable
+
+
+def _a_timesheet_period(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """A submitted weekly timesheet period belonging to the sibling company."""
+    emp = _ensure_employee(client, company_id)
+    project_id, _ = _a_project(client, company_id)
+    monday = _march_monday()
+    sunday = monday + timedelta(days=6)
+    logged = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/timer/registreringer",
+        json={
+            "project_id": project_id,
+            "employee_id": int(emp["id"]),
+            "worked_on": monday.isoformat(),
+            "hours": "7.50",
+            "activity": "Utvikling",
+        },
+    )
+    assert logged.status_code == 201, logged.text
+    submitted = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/timer/timelister/perioder",
+        json={
+            "employee_id": int(emp["id"]),
+            "period_start": monday.isoformat(),
+            "period_end": sunday.isoformat(),
+        },
+    )
+    assert submitted.status_code == 201, submitted.text
+    period_id = int(submitted.json()["id"])
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/timer/timelister/perioder")
+        assert owner.status_code == 200, owner.text
+        assert period_id in {row["id"] for row in owner.json()}
+
+    return period_id, readable
+
+
+def _a_share_link(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """A customer portal share link (delingslenke) belonging to the sibling company."""
+    quote_id, _ = _a_quote(client, company_id)
+    made = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/utsendelse/delingslenker",
+        json={"document_kind": "tilbud", "quote_id": quote_id},
+    )
+    assert made.status_code == 201, made.text
+    link_id = int(made.json()["id"])
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/utsendelse/delingslenker")
+        assert owner.status_code == 200, owner.text
+        assert link_id in {row["id"] for row in owner.json()}
+
+    return link_id, readable
+
+
+def _an_invoice_extra_attachment(
+    client: TestClient, company_id: int
+) -> tuple[int, Callable[[], None]]:
+    """A supplementary PDF attached to a sales invoice belonging to the sibling company."""
+    document_id, _ = _a_document(client, company_id)
+    made = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/utsendelse/faktura/{document_id}/vedlegg",
+        files={"file": ("vedlegg.pdf", PDF_BYTES, "application/pdf")},
+    )
+    assert made.status_code == 201, made.text
+    attachment_id = int(made.json()["id"])
+
+    def readable() -> None:
+        owner = client.get(
+            f"/api/v1/companies/{company_id}/utsendelse/faktura/{document_id}/vedlegg/{attachment_id}"
+        )
+        assert owner.status_code == 200, owner.text
+        assert owner.content == PDF_BYTES
+
+    return attachment_id, readable
+
+
+def _a_customer_group(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """A customer group (kundegruppe) belonging to the sibling company."""
+    made = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/utsendelse/kundegrupper",
+        json={"name": f"Hemmelig Gruppe {uuid.uuid4().hex[:6]}"},
+    )
+    assert made.status_code == 201, made.text
+    group_id = int(made.json()["id"])
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/utsendelse/kundegrupper/{group_id}")
+        assert owner.status_code == 200, owner.text
+
+    return group_id, readable
+
+
+def _a_customer_group_member_party(
+    client: TestClient, company_id: int
+) -> tuple[int, Callable[[], None]]:
+    """A customer party that is a member of a customer group under the sibling company."""
+    group_id, _ = _a_customer_group(client, company_id)
+    party_id, _ = _a_party(client, company_id)
+    added = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/utsendelse/kundegrupper/{group_id}/medlemmer",
+        json={"party_ids": [party_id]},
+    )
+    assert added.status_code == 200, added.text
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/utsendelse/kundegrupper/{group_id}")
+        assert owner.status_code == 200, owner.text
+        assert party_id in {m["party_id"] for m in owner.json()["members"]}
+
+    return party_id, readable
+
+
+def _a_customs_declaration(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """An import customs declaration (codes 81-85) belonging to the sibling company."""
+    made = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/utvidet/toll",
+        json={
+            "declaration_number": f"TOLL-{company_id}-{uuid.uuid4().hex[:6]}",
+            "declaration_date": f"{THIS_YEAR}-03-10",
+            "supplier_name": "Foreign Supplier GmbH",
+            "customs_value_nok": "10000.00",
+            "mva_code": "81",
+        },
+    )
+    assert made.status_code == 201, made.text
+    declaration_id = int(made.json()["id"])
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/utvidet/toll")
+        assert owner.status_code == 200, owner.text
+        assert declaration_id in {row["id"] for row in owner.json()}
+
+    return declaration_id, readable
+
+
+def _a_work_shift(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """A scheduled work shift belonging to the sibling company."""
+    monday = _march_monday()
+    made = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/vaktplan/vakter",
+        json={
+            "shift_date": monday.isoformat(),
+            "start_time": "08:00",
+            "end_time": "16:00",
+            "role_label": "Hemmelig vakt",
+        },
+    )
+    assert made.status_code == 201, made.text
+    shift_id = int(made.json()["id"])
+
+    def readable() -> None:
+        owner = client.get(
+            f"/api/v1/companies/{company_id}/vaktplan/uke",
+            params={"uke": monday.isoformat()},
+        )
+        assert owner.status_code == 200, owner.text
+        assert shift_id in {row["id"] for row in owner.json()["shifts"]}
+
+    return shift_id, readable
+
+
+def _a_shift_swap(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """A shift swap request belonging to the sibling company."""
+    emp = _ensure_employee(client, company_id)
+    monday = _march_monday()
+    shift = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/vaktplan/vakter",
+        json={
+            "employee_id": int(emp["id"]),
+            "shift_date": monday.isoformat(),
+            "start_time": "08:00",
+            "end_time": "16:00",
+            "role_label": "Byttevakt",
+        },
+    )
+    assert shift.status_code == 201, shift.text
+    made = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/vaktplan/bytter",
+        json={
+            "shift_id": int(shift.json()["id"]),
+            "from_employee_id": int(emp["id"]),
+            "reason": "Legetime",
+        },
+    )
+    assert made.status_code == 201, made.text
+    swap_id = int(made.json()["id"])
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/vaktplan/bytter")
+        assert owner.status_code == 200, owner.text
+        assert swap_id in {row["id"] for row in owner.json()}
+
+    return swap_id, readable
+
+
+def _a_resource_allocation(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """A consultancy weekly resource allocation belonging to the sibling company."""
+    emp = _ensure_employee(client, company_id)
+    project_id, _ = _a_project(client, company_id)
+    monday = _march_monday()
+    made = write(
+        client,
+        "PUT",
+        f"/api/v1/companies/{company_id}/vaktplan/allokeringer",
+        json={
+            "employee_id": int(emp["id"]),
+            "project_id": project_id,
+            "week_start": monday.isoformat(),
+            "allocated_hours": "16.00",
+        },
+    )
+    assert made.status_code == 200, made.text
+    allocation_id = int(made.json()["id"])
+
+    def readable() -> None:
+        owner = client.get(
+            f"/api/v1/companies/{company_id}/vaktplan/kapasitet",
+            params={"fra_uke": monday.isoformat(), "uker": 1},
+        )
+        assert owner.status_code == 200, owner.text
+        ids = {
+            alloc["id"]
+            for row in owner.json()["rows"]
+            for week in row["weeks"]
+            for alloc in week["allocations"]
+        }
+        assert allocation_id in ids
+
+    return allocation_id, readable
+
+
 FACTORIES: dict[str, Callable[[TestClient, int], tuple[int | str, Callable[[], None]]]] = {
     "document_id": _a_document,
     "voucher_id": _a_voucher,
     "attachment_id": _an_attachment,
     "party_pk": _a_party,
+    "party_id": _a_party,
     "bank_account_id": _a_bank_account,
     "invitation_id": _an_invitation,
     # A person, not a record, and the one whose boundary is easiest to get
@@ -2063,18 +3248,24 @@ FACTORIES: dict[str, Callable[[TestClient, int], tuple[int | str, Callable[[], N
     "quote_id": _a_quote,
     # A travel claim / utlegg / ENK kjørebok belonging to the other client.
     "claim_id": _a_travel_claim,
-    # Time tracking projects, entries, and rebill outlays belonging to the other client.
+    # Time tracking projects, entries, rebill outlays, and timesheet periods.
     "project_id": _a_project,
+    "preset_id": _an_activity_preset,
     "entry_id": _a_time_entry,
     "expense_id": _a_rebill_expense,
-    # Outbound webhook endpoints belonging to the other client.
+    "period_id": _a_timesheet_period,
+    # Outbound webhook endpoints and deliveries belonging to the other client.
     "webhook_id": _a_webhook,
-    # Payroll and A-melding records belonging to the other client.
+    "delivery_id": _a_webhook_delivery,
+    # Payroll, A-melding, custom pay codes, benefits, and deductions.
     "employee_id": _an_employee,
     "employment_id": _an_employment,
     "payroll_run_id": _a_payroll_run,
     "payroll_line_id": _a_payroll_line,
     "amelding_id": _an_amelding,
+    "pay_code_id": _a_pay_code,
+    "benefit_id": _an_employee_benefit,
+    "deduction_id": _an_employee_deduction,
     # Purchase/expense approval rules and requests belonging to the other client.
     "attestering_rule_id": _an_attestering_rule,
     "attestering_request_id": _an_attestering_request,
@@ -2091,6 +3282,38 @@ FACTORIES: dict[str, Callable[[TestClient, int], tuple[int | str, Callable[[], N
     "valuation_id": _a_formue_valuation,
     "job_id": _a_skattemelding_validation_job,
     "year": _a_skattemelding_year,
+    # Waves 5-9: payments, bureau, CRM, corporate cards, nonprofits, absence, HR,
+    # climate, consolidation, inventory, document portal, contracts/leases, customs, shifts.
+    "absence_id": _an_absence,
+    "activity_id": _a_crm_activity,
+    "allocation_id": _a_resource_allocation,
+    "batch_id": _a_payment_batch,
+    "card_id": _a_corporate_card,
+    "certificate_id": _an_hr_certificate,
+    "check_id": _an_aml_check,
+    "checklist_id": _a_byraa_checklist,
+    "comment_id": _a_voucher_comment,
+    "contact_id": _a_crm_contact,
+    "contract_id": _an_avtaler_contract,
+    "deal_id": _a_crm_deal,
+    "declaration_id": _a_customs_declaration,
+    "draft_id": _an_inntektsmelding_draft,
+    "elimination_id": _a_konsern_elimination,
+    "equipment_id": _an_hr_equipment,
+    "gift_id": _a_donor_gift,
+    "group_id": _a_konsern_group,
+    "item_id": _an_hr_checklist_item,
+    "lease_id": _a_property_lease,
+    "letter_id": _an_engagement_letter,
+    "link_id": _a_share_link,
+    "member_id": _an_association_member,
+    "ocr_file_id": _an_ocr_file,
+    "override_id": _a_climate_override,
+    "po_id": _a_purchase_order,
+    "shift_id": _a_work_shift,
+    "swap_id": _a_shift_swap,
+    "tx_id": _a_card_transaction,
+    "warehouse_id": _a_warehouse,
 }
 
 # Two kinds of filing are both ``{filing_id}``: the MVA-melding's and the
@@ -2114,6 +3337,24 @@ FACTORIES_BY_SECTION: dict[
     ("/nedskrivning/", "event_id"): _a_writedown_event,
     # NAV refund claims share ``{claim_id}`` with travel claims, in a separate table.
     ("/lonn/nav-refusjon/", "claim_id"): _a_nav_refund,
+    # Shared parameter names across Waves 5-9 sections pointing at distinct tables:
+    ("/autopost/regler/", "rule_id"): _an_autopost_rule,
+    ("/utsendelse/faktura/", "attachment_id"): _an_invoice_extra_attachment,
+    ("/min-lonn/lonnsslipper/", "run_id"): _a_min_lonn_payroll_run,
+    ("/ansatt/ki/samtaler/", "thread_id"): _an_employee_ki_thread,
+    ("/hr/profiler/", "employee_id"): _an_hr_profile_employee,
+    ("/avtaler/kontrakter/", "contract_id"): _an_avtaler_contract,
+    ("/hr/kontrakter/", "contract_id"): _an_hr_contract,
+    ("/avtaler/sjekklister/", "checklist_id"): _an_avtaler_checklist,
+    ("/byraa/sjekklister/", "checklist_id"): _a_byraa_checklist,
+    ("/avtaler/sjekklister/", "item_id"): _an_avtaler_checklist_item,
+    ("/byraa/sjekklister/", "item_id"): _a_byraa_checklist_item,
+    ("/hr/sjekkliste/", "item_id"): _an_hr_checklist_item,
+    ("/konsern/grupper/", "group_id"): _a_konsern_group,
+    ("/utsendelse/kundegrupper/", "group_id"): _a_customer_group,
+    ("/konsern/grupper/", "member_id"): _a_konsern_group_member,
+    ("/forening/medlemmer/", "member_id"): _an_association_member,
+    ("/utsendelse/kundegrupper/", "party_id"): _a_customer_group_member_party,
 }
 
 
@@ -2205,7 +3446,28 @@ REQUESTS: dict[tuple[str, str], dict[str, Any]] = {
     ("POST", f"{_COMPANIES}/ki/samtaler/{{thread_id}}/meldinger/strom"): {
         "json": {"content": "Hva er resultatet?", "level": "free"}
     },
+    ("GET", f"{_COMPANIES}/ansatt/ki/samtaler/{{thread_id}}"): {},
+    ("DELETE", f"{_COMPANIES}/ansatt/ki/samtaler/{{thread_id}}"): {},
+    ("POST", f"{_COMPANIES}/ansatt/ki/samtaler/{{thread_id}}/meldinger"): {
+        "json": {"content": "Hvor mange timer har jeg?", "level": "free", "surface": "timelister"}
+    },
+    ("POST", f"{_COMPANIES}/ansatt/ki/samtaler/{{thread_id}}/meldinger/strom"): {
+        "json": {"content": "Hvor mange timer har jeg?", "level": "free", "surface": "timelister"}
+    },
+    ("POST", f"{_COMPANIES}/ansatt/ki/samtaler/{{thread_id}}/utfor-forslag"): {
+        "json": {"action_id": 1}
+    },
+    ("POST", f"{_COMPANIES}/ansatt/vakter/{{shift_id}}/ta"): {},
+    ("POST", f"{_COMPANIES}/ansatt/vakter/{{shift_id}}/bytte"): {
+        "json": {"reason": "Ønsker å bytte vakt"}
+    },
+    ("DELETE", f"{_COMPANIES}/ansatt/fravaer/{{absence_id}}"): {},
+    ("DELETE", f"{_COMPANIES}/ansatt/utlegg/{{claim_id}}"): {},
+    ("POST", f"{_COMPANIES}/ansatt/utlegg/{{claim_id}}/vedlegg"): {
+        "files": {"file": ("kvittering.pdf", PDF_BYTES, "application/pdf")}
+    },
     ("PUT", f"{_COMPANIES}/cashflow/{{voucher_id}}"): {"json": _CASHFLOW_BODY},
+    ("GET", f"{_COMPANIES}/bilag/{{voucher_id}}"): {},
     ("PUT", f"{_COMPANIES}/cashflow/sammensatt/{{voucher_id}}"): {"json": _COMPOSITE_BODY},
     ("POST", f"{_COMPANIES}/cashflow/{{voucher_id}}/dokument"): {
         "files": {"file": ("kvittering.pdf", PDF_BYTES, "application/pdf")}
@@ -2264,6 +3526,7 @@ REQUESTS: dict[tuple[str, str], dict[str, Any]] = {
     ("POST", f"{_COMPANIES}/faktura/{{document_id}}/tapsfor"): {
         "json": {"reclaim_vat": True, "reason": "Konkurs"}
     },
+    ("GET", f"{_COMPANIES}/produkter/{{product_id}}"): {},
     ("PATCH", f"{_COMPANIES}/produkter/{{product_id}}"): {"json": {"name": "Rettet produkt"}},
     ("DELETE", f"{_COMPANIES}/produkter/{{product_id}}"): {},
     ("GET", f"{_COMPANIES}/tilbud/{{quote_id}}"): {},
@@ -2273,6 +3536,15 @@ REQUESTS: dict[tuple[str, str], dict[str, Any]] = {
     ("POST", f"{_COMPANIES}/tilbud/{{quote_id}}/til-faktura"): {},
     ("GET", f"{_COMPANIES}/tilbud/{{quote_id}}/pdf"): {},
     ("GET", f"{_COMPANIES}/timer/prosjekter/{{project_id}}/oversikt"): {},
+    ("GET", f"{_COMPANIES}/timer/prosjekter/{{project_id}}/medlemmer"): {},
+    ("PUT", f"{_COMPANIES}/timer/prosjekter/{{project_id}}/medlemmer"): {
+        "json": {"restrict_members": False, "user_ids": []}
+    },
+    ("DELETE", f"{_COMPANIES}/timer/aktiviteter/{{preset_id}}"): {},
+    ("PATCH", f"{_COMPANIES}/timelister/meg/registreringer/{{entry_id}}"): {
+        "json": {"hours": "2.00"}
+    },
+    ("DELETE", f"{_COMPANIES}/timelister/meg/registreringer/{{entry_id}}"): {},
     ("PATCH", f"{_COMPANIES}/timer/prosjekter/{{project_id}}"): {
         "json": {"name": "Rettet prosjekt"}
     },
@@ -2286,11 +3558,13 @@ REQUESTS: dict[tuple[str, str], dict[str, Any]] = {
     ("POST", f"{_COMPANIES}/webhooks/{{webhook_id}}/roter"): {},
     ("POST", f"{_COMPANIES}/webhooks/{{webhook_id}}/test"): {},
     ("GET", f"{_COMPANIES}/webhooks/{{webhook_id}}/leveringer"): {},
+    ("POST", f"{_COMPANIES}/webhooks/{{webhook_id}}/leveringer/{{delivery_id}}/send-pa-nytt"): {},
     ("PATCH", f"{_COMPANIES}/faste-fakturaer/{{recurring_id}}"): {
         "json": {"title": "Rettet abonnement"}
     },
     ("DELETE", f"{_COMPANIES}/faste-fakturaer/{{recurring_id}}"): {},
     ("POST", f"{_COMPANIES}/faste-fakturaer/{{recurring_id}}/generer"): {},
+    ("GET", f"{_COMPANIES}/parties/{{party_pk}}"): {},
     ("PATCH", f"{_COMPANIES}/parties/{{party_pk}}"): {"json": _PARTY_BODY},
     ("PATCH", f"{_COMPANIES}/bankkontoer/{{bank_account_id}}"): {"json": _BANK_ACCOUNT_BODY},
     ("DELETE", f"{_COMPANIES}/bankkontoer/{{bank_account_id}}"): {},
@@ -2570,6 +3844,231 @@ REQUESTS: dict[tuple[str, str], dict[str, Any]] = {
     ("DELETE", f"{_COMPANIES}/verdipapirer/formue/{{valuation_id}}"): {},
     ("DELETE", f"{_COMPANIES}/skattemelding/{{year}}/vedlegg/{{attachment_id}}"): {},
     ("GET", f"{_COMPANIES}/skattemelding/{{year}}/validering-jobb/{{job_id}}"): {},
+    # Waves 5-9 routes:
+    ("PATCH", f"{_COMPANIES}/autopost/regler/{{rule_id}}"): {"json": {"priority": 50}},
+    ("DELETE", f"{_COMPANIES}/autopost/regler/{{rule_id}}"): {},
+    ("PATCH", f"{_COMPANIES}/avtaler/kontrakter/{{contract_id}}"): {
+        "json": {"title": "Rettet avtale"}
+    },
+    ("DELETE", f"{_COMPANIES}/avtaler/kontrakter/{{contract_id}}"): {},
+    ("DELETE", f"{_COMPANIES}/avtaler/sjekklister/{{checklist_id}}"): {},
+    ("PATCH", f"{_COMPANIES}/avtaler/sjekklister/{{checklist_id}}/punkter/{{item_id}}"): {
+        "json": {"result": "ok", "comment": "Kontrollert"}
+    },
+    ("POST", f"{_COMPANIES}/avtaler/sjekklister/{{checklist_id}}/signere"): {
+        "json": {"signed_by_name": "Ola Nordmann"}
+    },
+    ("PATCH", f"{_COMPANIES}/avtaler/utleie/{{lease_id}}"): {
+        "json": {"monthly_rent_nok": "16000.00"}
+    },
+    ("DELETE", f"{_COMPANIES}/avtaler/utleie/{{lease_id}}"): {},
+    ("POST", f"{_COMPANIES}/avtaler/utleie/{{lease_id}}/kpi-justering"): {
+        "json": {"new_cpi_index": "105.00"}
+    },
+    ("PATCH", f"{_COMPANIES}/betalinger/bankkonto/{{bank_account_id}}/hovedbokskonto"): {
+        "json": {"ledger_account_number": "1920", "currency": "NOK"}
+    },
+    ("POST", f"{_COMPANIES}/betalinger/ocr/{{ocr_file_id}}/bokfor"): {"json": {}},
+    ("GET", f"{_COMPANIES}/betalinger/remittering/{{batch_id}}"): {},
+    ("GET", f"{_COMPANIES}/betalinger/remittering/{{batch_id}}/pain001.xml"): {},
+    ("POST", f"{_COMPANIES}/betalinger/remittering/{{batch_id}}/godkjenn"): {},
+    ("POST", f"{_COMPANIES}/betalinger/remittering/{{batch_id}}/pain002"): {
+        "files": {"file": ("pain002.xml", _PAIN002_XML, "application/xml")}
+    },
+    ("PATCH", f"{_COMPANIES}/byraa/aml/{{check_id}}"): {"json": {"risk_level": "middels"}},
+    ("DELETE", f"{_COMPANIES}/byraa/aml/{{check_id}}"): {},
+    ("PATCH", f"{_COMPANIES}/byraa/bilagskommentarer/{{comment_id}}"): {"json": {"resolved": True}},
+    ("DELETE", f"{_COMPANIES}/byraa/bilagskommentarer/{{comment_id}}"): {},
+    ("GET", f"{_COMPANIES}/byraa/oppdragsavtaler/{{letter_id}}/pdf"): {},
+    ("PATCH", f"{_COMPANIES}/byraa/oppdragsavtaler/{{letter_id}}"): {
+        "json": {"notes": "Oppdatert oppdragsavtale"}
+    },
+    ("DELETE", f"{_COMPANIES}/byraa/oppdragsavtaler/{{letter_id}}"): {},
+    ("PATCH", f"{_COMPANIES}/byraa/sjekklister/{{checklist_id}}"): {
+        "json": {"title": "Rettet sjekkliste"}
+    },
+    ("DELETE", f"{_COMPANIES}/byraa/sjekklister/{{checklist_id}}"): {},
+    ("POST", f"{_COMPANIES}/byraa/sjekklister/{{checklist_id}}/punkter"): {
+        "json": {"title": "Nytt kontrollpunkt"}
+    },
+    ("PATCH", f"{_COMPANIES}/byraa/sjekklister/{{checklist_id}}/punkter/{{item_id}}"): {
+        "json": {"completed": True}
+    },
+    ("DELETE", f"{_COMPANIES}/byraa/sjekklister/{{checklist_id}}/punkter/{{item_id}}"): {},
+    ("PATCH", f"{_COMPANIES}/crm/aktiviteter/{{activity_id}}"): {"json": {"completed": True}},
+    ("DELETE", f"{_COMPANIES}/crm/aktiviteter/{{activity_id}}"): {},
+    ("PATCH", f"{_COMPANIES}/crm/kontakter/{{contact_id}}"): {
+        "json": {"role_title": "Daglig leder"}
+    },
+    ("DELETE", f"{_COMPANIES}/crm/kontakter/{{contact_id}}"): {},
+    ("GET", f"{_COMPANIES}/crm/muligheter/{{deal_id}}"): {},
+    ("PATCH", f"{_COMPANIES}/crm/muligheter/{{deal_id}}"): {"json": {"stage": "forhandling"}},
+    ("DELETE", f"{_COMPANIES}/crm/muligheter/{{deal_id}}"): {},
+    ("PATCH", f"{_COMPANIES}/firmakort/kort/{{card_id}}"): {"json": {"card_name": "Rettet kort"}},
+    ("DELETE", f"{_COMPANIES}/firmakort/kort/{{card_id}}"): {},
+    ("POST", f"{_COMPANIES}/firmakort/kort/{{card_id}}/importer"): {
+        "files": {"file": ("kort.csv", _CARD_CSV, "text/csv")}
+    },
+    ("POST", f"{_COMPANIES}/firmakort/kort/{{card_id}}/oppgjor"): {
+        "json": {"amount": "500.00", "settlement_date": f"{THIS_YEAR}-03-25"}
+    },
+    ("PATCH", f"{_COMPANIES}/firmakort/transaksjoner/{{tx_id}}"): {
+        "json": {"receipt_missing": False}
+    },
+    ("POST", f"{_COMPANIES}/firmakort/transaksjoner/{{tx_id}}/avkoble"): {},
+    ("POST", f"{_COMPANIES}/firmakort/transaksjoner/{{tx_id}}/bokfor"): {
+        "json": {"expense_account": "6800", "tax_code": "1"}
+    },
+    ("POST", f"{_COMPANIES}/firmakort/transaksjoner/{{tx_id}}/match"): {"json": {"voucher_id": 1}},
+    ("POST", f"{_COMPANIES}/firmakort/transaksjoner/{{tx_id}}/reverser"): {
+        "json": {"explanation": "Reverseres fordi bilaget ble bokført feil."}
+    },
+    ("DELETE", f"{_COMPANIES}/forening/gaver/{{gift_id}}"): {},
+    ("PATCH", f"{_COMPANIES}/forening/medlemmer/{{member_id}}"): {
+        "json": {"tier_name": "Støttemedlem"}
+    },
+    ("DELETE", f"{_COMPANIES}/forening/medlemmer/{{member_id}}"): {},
+    ("GET", f"{_COMPANIES}/fravaer/inntektsmelding/{{draft_id}}"): {},
+    ("PATCH", f"{_COMPANIES}/fravaer/inntektsmelding/{{draft_id}}"): {"json": {"status": "klar"}},
+    ("GET", f"{_COMPANIES}/fravaer/inntektsmelding/{{draft_id}}/pdf"): {},
+    ("GET", f"{_COMPANIES}/fravaer/inntektsmelding/{{draft_id}}/xml"): {},
+    ("GET", f"{_COMPANIES}/fravaer/registreringer/{{absence_id}}"): {},
+    ("PATCH", f"{_COMPANIES}/fravaer/registreringer/{{absence_id}}"): {
+        "json": {"notes": "Oppdatert merknad"}
+    },
+    ("DELETE", f"{_COMPANIES}/fravaer/registreringer/{{absence_id}}"): {},
+    ("POST", f"{_COMPANIES}/fravaer/registreringer/{{absence_id}}/avvis"): {
+        "json": {"reason": "Ikke kapasitet i perioden"}
+    },
+    ("POST", f"{_COMPANIES}/fravaer/registreringer/{{absence_id}}/godkjenn"): {},
+    ("POST", f"{_COMPANIES}/fravaer/registreringer/{{absence_id}}/nav-refusjon"): {"json": {}},
+    ("GET", f"{_COMPANIES}/hr/kontrakter/{{contract_id}}/pdf"): {},
+    ("PATCH", f"{_COMPANIES}/hr/kontrakter/{{contract_id}}"): {"json": {"title": "Seniorutvikler"}},
+    ("DELETE", f"{_COMPANIES}/hr/kontrakter/{{contract_id}}"): {},
+    ("GET", f"{_COMPANIES}/hr/profiler/{{employee_id}}"): {},
+    ("PUT", f"{_COMPANIES}/hr/profiler/{{employee_id}}"): {"json": {"job_title": "Daglig leder"}},
+    ("PATCH", f"{_COMPANIES}/hr/sertifikater/{{certificate_id}}"): {
+        "json": {"name": "Fornyet HMS-kurs"}
+    },
+    ("DELETE", f"{_COMPANIES}/hr/sertifikater/{{certificate_id}}"): {},
+    ("PATCH", f"{_COMPANIES}/hr/sjekkliste/{{item_id}}"): {"json": {"completed": True}},
+    ("DELETE", f"{_COMPANIES}/hr/sjekkliste/{{item_id}}"): {},
+    ("PATCH", f"{_COMPANIES}/hr/utstyr/{{equipment_id}}"): {"json": {"notes": "Innlevert"}},
+    ("DELETE", f"{_COMPANIES}/hr/utstyr/{{equipment_id}}"): {},
+    ("POST", f"{_COMPANIES}/ki/samtaler/{{thread_id}}/utfor-forslag"): {"json": {"action_id": 1}},
+    ("DELETE", f"{_COMPANIES}/klima/aktiviteter/{{override_id}}"): {},
+    ("DELETE", f"{_COMPANIES}/konsern/grupper/{{group_id}}"): {},
+    ("GET", f"{_COMPANIES}/konsern/grupper/{{group_id}}/elimineringer"): {},
+    ("POST", f"{_COMPANIES}/konsern/grupper/{{group_id}}/elimineringer"): {
+        "json": {
+            "financial_year": THIS_YEAR,
+            "account_number": "3000",
+            "description": "Eliminering",
+            "debit": "1000.00",
+            "credit": "0.00",
+        }
+    },
+    ("DELETE", f"{_COMPANIES}/konsern/grupper/{{group_id}}/elimineringer/{{elimination_id}}"): {},
+    ("GET", f"{_COMPANIES}/konsern/grupper/{{group_id}}/konsolidering"): {},
+    ("GET", f"{_COMPANIES}/konsern/grupper/{{group_id}}/konsolidering/csv"): {},
+    ("GET", f"{_COMPANIES}/konsern/grupper/{{group_id}}/konsolidering/pdf"): {},
+    ("POST", f"{_COMPANIES}/konsern/grupper/{{group_id}}/medlemmer"): {
+        "json": {"member_company_id": 1, "ownership_percent": "100.00", "role": "datter"}
+    },
+    ("DELETE", f"{_COMPANIES}/konsern/grupper/{{group_id}}/medlemmer/{{member_id}}"): {},
+    ("GET", f"{_COMPANIES}/lager/innkjopsordrer/{{po_id}}"): {},
+    ("PATCH", f"{_COMPANIES}/lager/innkjopsordrer/{{po_id}}"): {
+        "json": {"notes": "Oppdatert bestilling"}
+    },
+    ("GET", f"{_COMPANIES}/lager/innkjopsordrer/{{po_id}}/pdf"): {},
+    ("POST", f"{_COMPANIES}/lager/innkjopsordrer/{{po_id}}/mottak"): {
+        "json": {
+            "received_on": f"{THIS_YEAR}-03-15",
+            "lines": [{"line_id": 1, "receive_qty": "1"}],
+        }
+    },
+    ("POST", f"{_COMPANIES}/lager/innkjopsordrer/{{po_id}}/status"): {"json": {"status": "sendt"}},
+    ("PUT", f"{_COMPANIES}/lager/innstillinger/{{product_id}}"): {
+        "json": {
+            "track_stock": True,
+            "valuation_method": "vektet_snitt",
+            "reorder_point": "5.000",
+        }
+    },
+    ("PATCH", f"{_COMPANIES}/lager/lagre/{{warehouse_id}}"): {"json": {"name": "Rettet lager"}},
+    ("DELETE", f"{_COMPANIES}/lager/lagre/{{warehouse_id}}"): {},
+    ("GET", f"{_COMPANIES}/lager/lagre/{{warehouse_id}}/plukkliste/pdf"): {},
+    ("PUT", f"{_COMPANIES}/lonn/ansatte/{{employee_id}}/bruker"): {"json": {"user_id": None}},
+    ("PATCH", f"{_COMPANIES}/lonn/lonnsarter/{{pay_code_id}}"): {
+        "json": {"name": "Rettet lønnsart"}
+    },
+    ("DELETE", f"{_COMPANIES}/lonn/lonnsarter/{{pay_code_id}}"): {},
+    ("PATCH", f"{_COMPANIES}/lonn/naturalytelser/{{benefit_id}}"): {
+        "json": {"description": "Rettet mobil"}
+    },
+    ("DELETE", f"{_COMPANIES}/lonn/naturalytelser/{{benefit_id}}"): {},
+    ("PATCH", f"{_COMPANIES}/lonn/trekk/{{deduction_id}}"): {
+        "json": {"creditor_name": "Rettet forbund"}
+    },
+    ("DELETE", f"{_COMPANIES}/lonn/trekk/{{deduction_id}}"): {},
+    ("GET", f"{_COMPANIES}/min-lonn/lonnsslipper/{{run_id}}/pdf"): {},
+    ("POST", f"{_COMPANIES}/reise/{{claim_id}}/autopass-csv"): {
+        "files": {"file": ("autopass.csv", _AUTOPASS_CSV, "text/csv")}
+    },
+    ("GET", f"{_COMPANIES}/timer/ansatt-innstillinger/{{employee_id}}"): {},
+    ("PUT", f"{_COMPANIES}/timer/ansatt-innstillinger/{{employee_id}}"): {
+        "json": {"normal_hours_per_week": "37.50", "internal_cost_rate": "500.00"}
+    },
+    ("POST", f"{_COMPANIES}/timer/prosjekter/{{project_id}}/akonto-faktura"): {
+        "json": {"amount_nok": "10000.00", "description": "A-konto 1"}
+    },
+    ("GET", f"{_COMPANIES}/timer/prosjekter/{{project_id}}/lonnsomhet"): {},
+    ("POST", f"{_COMPANIES}/timer/timelister/perioder/{{period_id}}/avvis"): {
+        "json": {"reason": "Feil timeantall"}
+    },
+    ("POST", f"{_COMPANIES}/timer/timelister/perioder/{{period_id}}/godkjenn"): {},
+    ("POST", f"{_COMPANIES}/timer/timelister/perioder/{{period_id}}/overfor-lonn"): {"json": {}},
+    ("DELETE", f"{_COMPANIES}/utsendelse/delingslenker/{{link_id}}"): {},
+    ("GET", f"{_COMPANIES}/utsendelse/faktura/{{document_id}}/pakkseddel.pdf"): {},
+    ("GET", f"{_COMPANIES}/utsendelse/faktura/{{document_id}}/vedlegg"): {},
+    ("POST", f"{_COMPANIES}/utsendelse/faktura/{{document_id}}/vedlegg"): {
+        "files": {"file": ("vedlegg.pdf", PDF_BYTES, "application/pdf")}
+    },
+    ("GET", f"{_COMPANIES}/utsendelse/faktura/{{document_id}}/vedlegg/{{attachment_id}}"): {},
+    ("DELETE", f"{_COMPANIES}/utsendelse/faktura/{{document_id}}/vedlegg/{{attachment_id}}"): {},
+    ("GET", f"{_COMPANIES}/utsendelse/kundegrupper/{{group_id}}"): {},
+    ("PATCH", f"{_COMPANIES}/utsendelse/kundegrupper/{{group_id}}"): {
+        "json": {"name": "Rettet kundegruppe"}
+    },
+    ("DELETE", f"{_COMPANIES}/utsendelse/kundegrupper/{{group_id}}"): {},
+    ("POST", f"{_COMPANIES}/utsendelse/kundegrupper/{{group_id}}/massefakturer"): {
+        "json": {
+            "lines": [
+                {
+                    "description": "Kontingent",
+                    "quantity": "1",
+                    "unit_price": "500.00",
+                    "tax_code": "3",
+                }
+            ]
+        }
+    },
+    ("POST", f"{_COMPANIES}/utsendelse/kundegrupper/{{group_id}}/medlemmer"): {
+        "json": {"party_ids": [1]}
+    },
+    ("DELETE", f"{_COMPANIES}/utsendelse/kundegrupper/{{group_id}}/medlemmer/{{party_id}}"): {},
+    ("GET", f"{_COMPANIES}/utsendelse/tilbud/{{quote_id}}/pakkseddel.pdf"): {},
+    ("GET", f"{_COMPANIES}/utvidet/anlegg-gruppering/{{asset_id}}"): {},
+    ("PUT", f"{_COMPANIES}/utvidet/anlegg-gruppering/{{asset_id}}"): {
+        "json": {"naering_code": "01.110", "kommune_number": "0301"}
+    },
+    ("POST", f"{_COMPANIES}/utvidet/toll/{{declaration_id}}/bokfor"): {"json": {}},
+    ("DELETE", f"{_COMPANIES}/vaktplan/allokeringer/{{allocation_id}}"): {},
+    ("POST", f"{_COMPANIES}/vaktplan/bytter/{{swap_id}}/behandle"): {"json": {"approve": False}},
+    ("PATCH", f"{_COMPANIES}/vaktplan/vakter/{{shift_id}}"): {
+        "json": {"role_label": "Rettet vakt"}
+    },
+    ("DELETE", f"{_COMPANIES}/vaktplan/vakter/{{shift_id}}"): {},
 }
 
 # Path parameters that name an entry in a fixed list in the code, the same for
@@ -2586,6 +4085,12 @@ NAMES_NOT_RECORDS: dict[str, str] = {
     "year": (
         "a calendar income year (e.g. 2025/2026) on skattemelding attachment and async "
         "validation job routes; record isolation is enforced on {attachment_id} and {job_id}"
+    ),
+    "schedule_kind": (
+        "a fixed advanced-tax schedule enum (skattefunn, konsernbidrag, rentebegrensning, "
+        "deltakerfastsetting) in myntos.domain.konsern.avanser_skatt; sibling isolation is "
+        "asserted explicitly in "
+        "test_a_sibling_companys_advanced_tax_schedule_and_min_lonn_stay_isolated"
     ),
 }
 
@@ -3061,3 +4566,84 @@ def test_a_sibling_companys_budget_and_farm_tax_card_stay_isolated(client: TestC
     assert got_a.json()["saved"] is False
     assert got_a.json()["driftsenhet"] != "Hemmelig Gard B"
     assert got_a.json()["jordbrukskonto"]["aktiv"] is False
+
+
+def test_a_sibling_companys_advanced_tax_schedule_and_min_lonn_stay_isolated(
+    client: TestClient,
+) -> None:
+    """Advanced tax schedules (keyed by enum) and Ansattportal payslips stay company-isolated."""
+    mine, theirs = _two_companies(client)
+
+    saved = write(
+        client,
+        "PUT",
+        f"/api/v1/companies/{theirs['id']}/konsern/skatteberegning/skattefunn",
+        json={
+            "financial_year": THIS_YEAR,
+            "payload": {
+                "project_number": "SF-999999",
+                "project_name": "Hemmelig FoU-prosjekt",
+                "external_rd_costs": "100000.00",
+                "personnel": [
+                    {"employee_name": "Kari Forsker", "hours": "100", "hourly_rate": "700"}
+                ],
+            },
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["saved"] is True
+
+    owner_get = client.get(
+        f"/api/v1/companies/{theirs['id']}/konsern/skatteberegning/skattefunn",
+        params={"aar": THIS_YEAR},
+    )
+    assert owner_get.status_code == 200, owner_get.text
+    assert owner_get.json()["saved"] is True
+    assert owner_get.json()["data"]["input"]["project_name"] == "Hemmelig FoU-prosjekt"
+
+    sibling_get = client.get(
+        f"/api/v1/companies/{mine['id']}/konsern/skatteberegning/skattefunn",
+        params={"aar": THIS_YEAR},
+    )
+    assert sibling_get.status_code == 200, sibling_get.text
+    assert sibling_get.json()["saved"] is False
+    assert sibling_get.json()["data"] is None
+
+    key_hdr = agent_header(client, mine["id"], scopes=("read",))
+    key_own = client.get(
+        f"/api/v1/companies/{mine['id']}/konsern/skatteberegning/skattefunn",
+        params={"aar": THIS_YEAR},
+        headers=key_hdr,
+    )
+    assert key_own.status_code == 200, key_own.text
+    assert key_own.json()["saved"] is False
+    key_theirs = client.get(
+        f"/api/v1/companies/{theirs['id']}/konsern/skatteberegning/skattefunn",
+        params={"aar": THIS_YEAR},
+        headers=key_hdr,
+    )
+    assert key_theirs.status_code == 404, key_theirs.text
+
+    # Link the same user to an employee on BOTH companies, post a run on ``theirs``,
+    # and prove ``mine``'s Ansattportal still refuses ``theirs``'s payroll run id with 404.
+    theirs_run_id, readable = _a_min_lonn_payroll_run(client, theirs["id"])
+    readable()
+    mine_emp = _ensure_employee(client, mine["id"])
+    members_resp = client.get(f"/api/v1/companies/{mine['id']}/members")
+    assert members_resp.status_code == 200, members_resp.text
+    caller_user_id = int(members_resp.json()[0]["user_id"])
+    linked_mine = write(
+        client,
+        "PUT",
+        f"/api/v1/companies/{mine['id']}/lonn/ansatte/{mine_emp['id']}/bruker",
+        json={"user_id": caller_user_id},
+    )
+    assert linked_mine.status_code == 200, linked_mine.text
+
+    cross_payslip = client.get(
+        f"/api/v1/companies/{mine['id']}/min-lonn/lonnsslipper/{theirs_run_id}/pdf"
+    )
+    assert cross_payslip.status_code == 404, cross_payslip.text
+    mine_list = client.get(f"/api/v1/companies/{mine['id']}/min-lonn/lonnsslipper")
+    assert mine_list.status_code == 200, mine_list.text
+    assert mine_list.json()["payslips"] == []

@@ -99,6 +99,7 @@ def _parse_xml(content: bytes) -> ET.Element:
     try:
         parser.Parse(content, True)
     except (_DeclarationRefusedError, expat.ExpatError) as error:
+        logger.error("Peppol SMP returned unreadable XML: %s", type(error).__name__, exc_info=error)
         raise SmpLookupError("ugyldig XML fra SMP") from error
     return builder.close()
 
@@ -179,7 +180,7 @@ async def _validate_smp_target(url: str) -> None:
     try:
         resolved = await _resolve_host_ips(hostname, port)
     except (OSError, TimeoutError, ValueError) as error:
-        logger.error("Peppol SMP host DNS lookup failed: %s", type(error).__name__)
+        logger.error("Peppol SMP host DNS lookup failed: %s", type(error).__name__, exc_info=error)
         raise SmpLookupError("fikk ikke slått opp mottakerens SMP") from error
 
     if not resolved or any(not _is_global_ip(ip) for ip in resolved):
@@ -254,7 +255,14 @@ async def _resolve_smp_url(hostname: str) -> str | None:
 
 def _client() -> httpx.AsyncClient:
     """The HTTP client for SMP fetches. A function so tests can hand in a mock transport."""
-    return httpx.AsyncClient(timeout=_HTTP_TIMEOUT, follow_redirects=False)
+    from myntos.domain.webhooks.ssrf import build_ssrf_transport
+
+    return httpx.AsyncClient(
+        timeout=_HTTP_TIMEOUT,
+        follow_redirects=False,
+        transport=build_ssrf_transport(),
+        trust_env=False,
+    )
 
 
 def _supports_doctype(xml_bytes: bytes, doctype: str) -> bool:
@@ -308,8 +316,12 @@ async def can_receive(orgnr: str, *, credit_note: bool) -> bool:
                 try:
                     declared = int(content_length.strip())
                 except ValueError as error:
+                    logger.error(
+                        "Peppol SMP returned invalid Content-Length header", exc_info=error
+                    )
                     raise SmpLookupError("ugyldig Content-Length fra SMP") from error
                 if declared > MAX_SMP_XML_BYTES:
+                    logger.error("Peppol SMP declared oversized response (%d bytes)", declared)
                     raise SmpLookupError("svaret fra mottakerens SMP er for stort")
 
             async for chunk in response.aiter_bytes():
@@ -317,11 +329,19 @@ async def can_receive(orgnr: str, *, credit_note: bool) -> bool:
                     continue
                 total_bytes += len(chunk)
                 if total_bytes > MAX_SMP_XML_BYTES:
+                    logger.error("Peppol SMP response exceeded %d bytes", MAX_SMP_XML_BYTES)
                     raise SmpLookupError("svaret fra mottakerens SMP er for stort")
                 chunks.append(chunk)
-    except httpx.HTTPError as error:
+    except (httpx.HTTPError, httpx.InvalidURL) as error:
         logger.error("Peppol SMP lookup failed: %s", type(error).__name__, exc_info=error)
         raise SmpLookupError("fikk ikke svar fra mottakerens SMP") from error
+    except Exception as error:
+        from myntos.domain.webhooks.errors import InvalidWebhookUrlError
+
+        if isinstance(error, InvalidWebhookUrlError):
+            logger.warning("Refused non-global Peppol SMP target host at connect time")
+            raise SmpLookupError("SMP-adressen peker til et ikke-offentlig nettverk") from error
+        raise
 
     doctype = CREDIT_NOTE_DOCTYPE if credit_note else INVOICE_DOCTYPE
     return _supports_doctype(b"".join(chunks), doctype)

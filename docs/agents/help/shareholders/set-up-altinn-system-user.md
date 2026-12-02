@@ -34,18 +34,22 @@ not need to repeat the setup each year.
    company's organisasjonsnummer and displays «Godkjenn i Altinn ↗».
 3. Click «Godkjenn i Altinn ↗». This opens Altinn's own approval page in a new
    tab, where the company's representative signs in with ID-porten / BankID and
-   approves Myntos for «Aksjonærregisteroppgaven (RF-1086)».
-4. Return to Myntos on `/organisasjon/#altinn` and click «Sjekk status i
-   Altinn».
+   approves Myntos. In the Myntos tab, «Sjekk status i Altinn» highlights as the
+   next step.
+4. Return to Myntos on `/organisasjon/#altinn`. Myntos automatically checks
+   Altinn when you return to the tab (or when Altinn redirects you back). If it
+   has not updated yet, click «Sjekk status i Altinn» once approval is done; if
+   still unapproved, the emphasis returns to «Godkjenn i Altinn ↗» with a short
+   notice.
 5. When Altinn confirms approval, the badge changes to «Godkjent» and the
-   button «Til aksjonærregisteroppgaven →» appears.
+   buttons «Til aksjonærregisteroppgaven →» and «Til årsregnskapet →» appear.
 
 ## If something stops them
 
 | What they see | Why | What to do |
 | --- | --- | --- |
 | «Bare eiere og administratorer kan opprette eller oppdatere systembruker i Altinn.» | The signed-in user is a «Medlem» or «Leser» | Ask an «Eier» or «Administrator» on the company to create the request |
-| «Status er oppdatert, men forespørselen er ikke godkjent i Altinn ennå.» | The approval step on Altinn's page was not finished yet | Open «Godkjenn i Altinn ↗» again, finish signing in and approving in Altinn, then click «Sjekk status i Altinn» |
+| «Ikke godkjent i Altinn ennå. Åpne «Godkjenn i Altinn» for å fullføre godkjenningen.» or «Ikke oppdatert i Altinn ennå. Trykk «Sjekk status i Altinn» når du har godkjent, eller åpne lenken på nytt.» | The approval step on Altinn's page was not finished yet, or Altinn has not recorded it yet | Open «Godkjenn i Altinn ↗» again, finish signing in and approving in Altinn, then return to Myntos or click «Sjekk status i Altinn» |
 | «Altinn-systembruker er ikke satt opp i denne installasjonen ennå.» | Self-hosted or test deployment without Maskinporten / Altinn vendor configuration | Configure Maskinporten and Altinn system register settings, or contact the operator |
 
 ## Good to know

@@ -102,7 +102,7 @@ browser, so the page opens the same way next time.
   page works the same with KI switched off. With KI on, a sentence may name
   what KI read a cost to be, such as «Drivstoff har økt med 40 % fra samme
   tid i fjor.», but the amounts and percentages are still the books'.
-- The KI reading is at «Gratis» and costs nothing of the company's KI plan
+- The KI reading is at «Lite» and costs nothing of the company's KI plan
   ([What Myntos's KI does](https://myntos.no/llms/help/ai/what-myntos-ki-does.md)).
 
 ## Related

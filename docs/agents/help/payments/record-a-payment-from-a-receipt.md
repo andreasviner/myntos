@@ -46,7 +46,7 @@ counts.
    about what the payment was for, such as «Skjerm til kontoret». Myntos reads
    the bilag with that sentence in mind. See
    [Describe what a payment was for](https://myntos.no/llms/help/payments/describe-a-payment.md).
-   Under the box, «KI-nivå» chooses the model that reads it: «Gratis», or
+   Under the box, «KI-nivå» chooses the model that reads it: «Lite», or
    «Medium» or «Smart» if the company has a KI plan. Choose before picking
    the files; a change afterwards is used the next time the bilag is read or
    a question answered
@@ -101,7 +101,7 @@ counts.
 | «Vi fikk ikke lest bildene denne gangen. Prøv igjen om litt, eller fyll inn feltene selv.» | The pictures were never read: Myntos's AI did not answer just then. Nothing is known to be wrong with them | Do not retake them. Wait a minute, then write something in «Beskrivelse» or pick a file again with «Legg til flere filer»; either reads the bilag again. Or fill in the fields |
 | «Vi fikk ikke lest tekst ut av bildene. Prøv et skarpere bilde, eller fyll inn feltene selv.» | The pictures were read and no text came out of them | Take a sharper photo, or fill in the fields |
 | «KI er ikke brukt på dette bilaget, …» | The company has switched off Myntos's AI, or it was unavailable, so only the PDF's own text was read | Fill in what is missing. An administrator can switch AI back on under «Innstillinger» → «KI i Myntos» (`https://myntos.no/organisasjon/#ki`) |
-| «… svaret kommer fra den gratis modellen. …» | «Medium» or «Smart» was chosen, but the company's KI plan has ended or its weekly quota is spent, or the larger model did not answer. «Gratis» read the bilag | Check the fields as usual. See [Choose the KI level](https://myntos.no/llms/help/ai/choose-a-ki-level.md) |
+| «… svaret kommer fra «Lite». …» | «Medium» or «Smart» was chosen, but the company's KI plan has ended or its weekly quota is spent, or the larger model did not answer. «Lite» read the bilag | Check the fields as usual. See [Choose the KI level](https://myntos.no/llms/help/ai/choose-a-ki-level.md) |
 | «PDF-en er passordbeskyttet, så vi fikk ikke lest innholdet.» | The PDF is locked | Upload an unlocked copy, or fill in the fields |
 | «Vi fikk ikke lest bilaget: … Fyll ut skjemaet selv.» | The file is not a PDF or picture, is over 25 MB, or reading failed | Use a PDF or picture under 25 MB, or fill in the form |
 | «Selskapet er ikke mva-registrert, så mvaen på bilaget kan ikke trekkes fra. …» | The company is not VAT-registered, so the whole amount is the cost | Nothing; this is correct |

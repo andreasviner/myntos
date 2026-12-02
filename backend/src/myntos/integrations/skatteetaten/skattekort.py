@@ -16,6 +16,7 @@ Neither employee fødselsnummer nor raw upstream payloads are ever logged.
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -25,6 +26,8 @@ import httpx
 from myntos.core.config import Settings, get_settings
 from myntos.domain.lonn.skattetrekk import SkattekortType
 from myntos.integrations.altinn import systemregister
+
+logger = logging.getLogger(__name__)
 
 SCOPE = "skatteetaten:skattekorttilarbeidsgiver"
 RESOURCE = systemregister.SKATTEKORT_RESOURCE
@@ -125,7 +128,10 @@ def _parse_error(response: httpx.Response) -> SkatteetatenSkattekortError:
 
 def _parse_cards(payload: Any, *, default_year: int | None = None) -> tuple[FetchedTaxCard, ...]:
     if not isinstance(payload, dict):
-        return ()
+        logger.error("Skatteetaten Skattekort API returned non-object JSON")
+        raise SkatteetatenSkattekortError(
+            "Uventet svar fra Skatteetaten ved henting av skattekort."
+        )
     raw_list = (
         payload.get("arbeidstakere")
         or payload.get("skattekort")
@@ -133,7 +139,10 @@ def _parse_cards(payload: Any, *, default_year: int | None = None) -> tuple[Fetc
         or []
     )
     if not isinstance(raw_list, list):
-        return ()
+        logger.error("Skatteetaten Skattekort API returned non-list tax cards")
+        raise SkatteetatenSkattekortError(
+            "Uventet svar fra Skatteetaten ved henting av skattekort."
+        )
 
     results: list[FetchedTaxCard] = []
     for entry in raw_list:
@@ -244,16 +253,22 @@ async def order_skattekort(
         async with _client() as client:
             response = await client.post(url, json=body, headers=headers)
     except httpx.HTTPError as err:
+        logger.error("Skatteetaten Skattekort order failed: %s", type(err).__name__, exc_info=err)
         raise SkatteetatenSkattekortError(
             "Klarte ikke å nå Skatteetatens tjeneste for skattekort."
         ) from err
 
     if response.status_code >= 400:
+        if response.status_code in (401, 403):
+            logger.warning("Skatteetaten Skattekort order answered HTTP %d", response.status_code)
+        else:
+            logger.error("Skatteetaten Skattekort order answered HTTP %d", response.status_code)
         raise _parse_error(response)
 
     try:
         payload: Any = response.json()
     except ValueError as err:
+        logger.error("Skatteetaten Skattekort order returned unreadable JSON", exc_info=err)
         raise SkatteetatenSkattekortError(
             "Uventet svar fra Skatteetaten ved bestilling av skattekort.",
             status_code=response.status_code,
@@ -266,6 +281,7 @@ async def order_skattekort(
     )
     inline_cards = _parse_cards(payload, default_year=year)
     if not ref and not inline_cards:
+        logger.error("Skatteetaten Skattekort order returned neither reference nor tax cards")
         raise SkatteetatenSkattekortError(
             "Skatteetaten returnerte verken bestillingsreferanse eller skattekort.",
             status_code=response.status_code,
@@ -281,7 +297,9 @@ async def fetch_skattekort_batch(
     settings: Settings | None = None,
 ) -> tuple[FetchedTaxCard, ...]:
     """GET ``/hent/{bestillingsreferanse}`` to retrieve the ordered tax cards."""
-    url = f"{base_url(settings)}/hent/{bestillingsreferanse}"
+    from urllib.parse import quote
+
+    url = f"{base_url(settings)}/hent/{quote(bestillingsreferanse, safe='')}"
     headers = {
         "Authorization": f"Bearer {token}",
         "Accept": "application/json",
@@ -290,16 +308,28 @@ async def fetch_skattekort_batch(
         async with _client() as client:
             response = await client.get(url, headers=headers)
     except httpx.HTTPError as err:
+        logger.error(
+            "Skatteetaten Skattekort batch fetch failed: %s", type(err).__name__, exc_info=err
+        )
         raise SkatteetatenSkattekortError(
             "Klarte ikke å hente bestilte skattekort fra Skatteetaten."
         ) from err
 
     if response.status_code >= 400:
+        if response.status_code in (401, 403):
+            logger.warning(
+                "Skatteetaten Skattekort batch fetch answered HTTP %d", response.status_code
+            )
+        else:
+            logger.error(
+                "Skatteetaten Skattekort batch fetch answered HTTP %d", response.status_code
+            )
         raise _parse_error(response)
 
     try:
         payload: Any = response.json()
     except ValueError as err:
+        logger.error("Skatteetaten Skattekort batch fetch returned unreadable JSON", exc_info=err)
         raise SkatteetatenSkattekortError(
             "Uventet svar fra Skatteetaten ved henting av skattekort.",
             status_code=response.status_code,

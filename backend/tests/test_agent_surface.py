@@ -166,10 +166,44 @@ _OUTBOUND_WEBHOOKS = (
     "delivery logs controls where company events leave Myntos: an admin security boundary, never "
     "open to agent or integration keys (rule 5)."
 )
+_CUSTOM_KI_BACKEND = (
+    "Configuring, testing, or removing a company's custom AI backend controls where accounting "
+    "prompts and bilag texts are sent for inference and stores encrypted API keys: an admin "
+    "privacy and security boundary, never open to agent or integration keys (rule 5)."
+)
 _ATTESTERING_CONTROLS = (
     "Configuring purchase/expense approval rules and approving or rejecting attestering requests "
     "are human financial controls; an API key must never lower approval thresholds or self-approve "
     "a purchase (rule 5)."
+)
+_PAYMENT_APPROVAL = (
+    "Approving a payment batch for bank remittering (pain.001) moves money out of the company; "
+    "human-only four-eyes approval, never callable by API keys (rule 5)."
+)
+_CUSTOMER_PORTAL = (
+    "Unauthenticated customer-facing share link portal addressed by an opaque 256-bit token; "
+    "meant for external customers in a browser, never called by company API keys."
+)
+_AUTOPOST_SWITCH = (
+    "Enabling or disabling automatic invoice posting and setting its confidence/amount ceilings "
+    "controls whether AI posts vouchers without human review; admin-only in browser (rule 5)."
+)
+_SECURITY_POLICY = (
+    "Enforcing or relaxing a company's mandatory 2FA/passkey policy is an owner security control, "
+    "never callable by API keys (rule 5)."
+)
+_OAUTH_MCP = (
+    "OAuth 2.1 client registration, interactive user authorization, PKCE token exchange, and "
+    "the Streamable HTTP MCP transport authenticate external clients directly rather than via "
+    "a single-company REST agent key."
+)
+_SANDBOX_MGMT = (
+    "Creating, resetting, or deleting developer sandbox companies operates above a single "
+    "company's books in the user's browser account (rule 3)."
+)
+_CLIENT_ERRORS = (
+    "Anonymous browser runtime error ingestion from Myntos web frontends; origin-checked "
+    "operational telemetry, never callable by company API keys."
 )
 
 # Routes no key may ever call, so no skill teaches them, each with its reason.
@@ -177,10 +211,47 @@ _ATTESTERING_CONTROLS = (
 # siblings): see test_every_route_has_decided_about_keys.
 _NOT_FOR_AGENTS: dict[str, str] = {
     "DELETE /api/v1/companies/{company_id}/analyse/ki-data": _DELETE_KI_DATA,
+    "PUT /api/v1/companies/{company_id}/autopost/innstillinger": _AUTOPOST_SWITCH,
+    "PUT /api/v1/companies/{company_id}/sikkerhet/2fa-policy": _SECURITY_POLICY,
+    "POST /api/v1/companies/{company_id}/betalinger/remittering/{batch_id}/godkjenn": (
+        _PAYMENT_APPROVAL
+    ),
+    "POST /api/v1/companies/{company_id}/reise/{claim_id}/godkjenn": _PAYMENT_APPROVAL,
+    "POST /api/v1/auth/{provider}/link": _SIGN_IN,
+    "PUT /api/v1/companies/{company_id}/lonn/ansatte/{employee_id}/bruker": _ACCESS,
+    "GET /api/v1/companies/{company_id}/timer/prosjekter/{project_id}/medlemmer": _ACCESS,
+    "PUT /api/v1/companies/{company_id}/timer/prosjekter/{project_id}/medlemmer": _ACCESS,
+    "GET /api/v1/companies/{company_id}/timer/timelister/team": _ACCESS,
+    "GET /api/v1/vis-dokument/{token}": _CUSTOMER_PORTAL,
+    "GET /api/v1/vis-dokument/{token}/pdf": _CUSTOMER_PORTAL,
+    "GET /api/v1/vis-dokument/{token}/vedlegg/{attachment_id}": _CUSTOMER_PORTAL,
+    "POST /api/v1/vis-dokument/{token}/svar": _CUSTOMER_PORTAL,
+    "GET /api/v1/account/passkeys": _ACCOUNT,
+    "POST /api/v1/account/passkeys/register/begin": _ACCOUNT,
+    "POST /api/v1/account/passkeys/register/finish": _ACCOUNT,
+    "DELETE /api/v1/account/passkeys/{passkey_id}": _ACCOUNT,
+    "POST /api/v1/auth/passkeys/login/begin": _SIGN_IN,
+    "POST /api/v1/auth/passkeys/login/finish": _SIGN_IN,
+    "GET /api/v1/oauth/clients": _OAUTH_MCP,
+    "POST /api/v1/oauth/clients": _OAUTH_MCP,
+    "DELETE /api/v1/oauth/clients/{client_id}": _OAUTH_MCP,
+    "GET /api/v1/oauth/authorize/info": _OAUTH_MCP,
+    "POST /api/v1/oauth/authorize": _OAUTH_MCP,
+    "POST /api/v1/oauth/token": _OAUTH_MCP,
+    "POST /api/v1/mcp": _OAUTH_MCP,
+    "GET /api/v1/sandbox": _SANDBOX_MGMT,
+    "POST /api/v1/sandbox": _SANDBOX_MGMT,
+    "POST /api/v1/sandbox/{company_id}/nullstill": _SANDBOX_MGMT,
+    "DELETE /api/v1/sandbox/{company_id}": _SANDBOX_MGMT,
+    "GET /api/v1/account/devices": _ACCOUNT,
+    "POST /api/v1/account/devices": _ACCOUNT,
+    "DELETE /api/v1/account/devices/{device_id}": _ACCOUNT,
+    "POST /api/v1/account/devices/revoke-all": _ACCOUNT,
     "GET /api/v1/account/erasure": _ACCOUNT,
     "POST /api/v1/account/erasure": _ACCOUNT,
     "GET /api/v1/account/identities": _ACCOUNT,
     "DELETE /api/v1/account/identities/{provider}": _ACCOUNT,
+    "PATCH /api/v1/account/preferences": _ACCOUNT,
     "GET /api/v1/account/sessions": _ACCOUNT,
     "POST /api/v1/account/sessions/revoke-others": _ACCOUNT,
     "DELETE /api/v1/account/sessions/{session_id}": _ACCOUNT,
@@ -191,6 +262,8 @@ _NOT_FOR_AGENTS: dict[str, str] = {
     "POST /api/v1/account/totp/recovery-codes": _ACCOUNT,
     "POST /api/v1/account/totp/setup": _ACCOUNT,
     "POST /api/v1/auth/bankid/link": _SIGN_IN,
+    "POST /api/v1/auth/biometric/challenge": _SIGN_IN,
+    "POST /api/v1/auth/biometric/verify": _SIGN_IN,
     "POST /api/v1/auth/email/verification": _SIGN_IN,
     "POST /api/v1/auth/email/verify": _SIGN_IN,
     "POST /api/v1/auth/invitations/accept": _SIGN_IN,
@@ -236,6 +309,10 @@ _NOT_FOR_AGENTS: dict[str, str] = {
     "POST /api/v1/companies/{company_id}/webhooks/{webhook_id}/roter": _OUTBOUND_WEBHOOKS,
     "POST /api/v1/companies/{company_id}/webhooks/{webhook_id}/test": _OUTBOUND_WEBHOOKS,
     "GET /api/v1/companies/{company_id}/webhooks/{webhook_id}/leveringer": _OUTBOUND_WEBHOOKS,
+    (
+        "POST /api/v1/companies/{company_id}/webhooks/{webhook_id}"
+        "/leveringer/{delivery_id}/send-pa-nytt"
+    ): _OUTBOUND_WEBHOOKS,
     "GET /api/v1/companies/{company_id}/members": _ACCESS,
     "PATCH /api/v1/companies/{company_id}/members/{user_id}": _ACCESS,
     "DELETE /api/v1/companies/{company_id}/members/{user_id}": _ACCESS,
@@ -283,6 +360,10 @@ _NOT_FOR_AGENTS: dict[str, str] = {
     "POST /api/v1/webhooks/ademico": _ADEMICO_WEBHOOK,
     "PUT /api/v1/companies/{company_id}/ki/abonnement": _KI_PURCHASE,
     "DELETE /api/v1/companies/{company_id}/ki/abonnement": _KI_PURCHASE,
+    "GET /api/v1/companies/{company_id}/ki/backend": _CUSTOM_KI_BACKEND,
+    "PUT /api/v1/companies/{company_id}/ki/backend": _CUSTOM_KI_BACKEND,
+    "POST /api/v1/companies/{company_id}/ki/backend/test": _CUSTOM_KI_BACKEND,
+    "DELETE /api/v1/companies/{company_id}/ki/backend": _CUSTOM_KI_BACKEND,
     "POST /api/v1/companies/{company_id}/ki/betaling": _KI_PURCHASE,
     "GET /api/v1/companies/{company_id}/ki/betaling/{reference}": _KI_PURCHASE,
     "GET /api/v1/skatt/altinn/authorized-parties": _GOVERNMENT,
@@ -292,9 +373,11 @@ _NOT_FOR_AGENTS: dict[str, str] = {
     "GET /api/v1/skatt/status": _GOVERNMENT,
     "GET /api/v1/drift/feil": _OPERATOR,
     "PUT /api/v1/drift/feil/{number}/status": _OPERATOR,
+    "GET /api/v1/drift/ki-sporsmal": _OPERATOR,
     "GET /api/v1/drift/statistikk": _OPERATOR,
     "GET /api/v1/drift/tilbakemeldinger": _OPERATOR,
     "PUT /api/v1/drift/tilbakemeldinger/{number}/status": _OPERATOR,
+    "POST /api/v1/klientfeil": _CLIENT_ERRORS,
 }
 
 # Routes that existed without an OpenAPI description on 2026-10-10. Empty

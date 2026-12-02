@@ -1,4 +1,6 @@
 ---
+import Loader from '../components/Loader.astro';
+import Mascot from '../components/Mascot.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 ---
 
@@ -28,10 +30,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   </header>
 
   <p class="lead">
-    Meldingen bygges av det du har ført, kode for kode, og du ser hver linje før noe sendes.
-    Skatteetaten kontrollerer den først. Den sendes bare når du bekrefter beløpet du så.
-    Uttak, tap på krav og justeringer føres <a href="/mva-justeringer/">på en egen side</a> og kommer
-    med på egne linjer.
+    Kontroller og send mva-meldingen linje for linje til Skatteetaten. Uttak, tap på krav og
+    justeringer føres under <a href="/mva-justeringer/">MVA-justeringer</a>.
   </p>
 
   <p class="status" id="page-status" hidden></p>
@@ -46,7 +46,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     <a href="/organisasjon/#selskap">Selskapet</a>.
   </p>
 
-  <div class="empty" id="loading">Henter …</div>
+  <div class="loading-box" id="loading">
+    <Loader variant="screen" label="Henter mva-meldingen …" />
+  </div>
 
   <div id="content" hidden>
     <div class="card settings">
@@ -60,6 +62,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         <select id="category" hidden></select>
         <span id="category-text"></span>
       </div>
+      <div class="setting" id="vat-from-setting">
+        <label class="setting-label" for="vat-registered-from">Mva-registrert fra</label>
+        <span id="vat-from-controls" hidden>
+          <input type="date" id="vat-registered-from" />
+          <button type="button" class="btn btn-ghost btn-small" id="vat-from-clear" hidden>Fjern dato</button>
+        </span>
+        <span id="vat-from-text"></span>
+      </div>
       <div class="setting" id="vat-until-setting">
         <label class="setting-label" for="vat-registered-until">Mva-registrert til og med</label>
         <span id="vat-until-controls" hidden>
@@ -68,13 +78,19 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         </span>
         <span id="vat-until-text"></span>
       </div>
-      <p class="card-hint setting-hint">
-        Annenhver måned er det vanlige. Månedlig og årlig termin får man etter søknad hos
-        Skatteetaten. Selskaper som ikke er mva-registrert, men kjøper fjernleverbare tjenester fra
-        utlandet (mval § 3-30), velger «Omvendt avgiftsplikt» med kvartalsvis rapportering. Ved
-        utmelding av Merverdiavgiftsregisteret kan du sette utmeldingsdato slik at korreksjoner på
-        datoer til og med denne dagen beholder mva-kodene.
-      </p>
+      <details class="page-guide setting-guide">
+        <summary>Om terminlengde, omvendt avgiftsplikt og registreringsdatoer</summary>
+        <div class="page-guide-body">
+          <p>
+            Annenhver måned er det vanlige. Månedlig og årlig termin får man etter søknad hos
+            Skatteetaten. Selskaper som ikke er mva-registrert, men kjøper fjernleverbare tjenester
+            fra utlandet (mval § 3-30), velger «Omvendt avgiftsplikt» med kvartalsvis rapportering.
+            Registreringsdatoen hentes fra Enhetsregisteret og utelater terminer før selskapet ble
+            mva-registrert. Ved utmelding kan du sette utmeldingsdato slik at korreksjoner på datoer
+            til og med denne dagen beholder mva-kodene.
+          </p>
+        </div>
+      </details>
       <p class="status" id="settings-status" hidden></p>
     </div>
 
@@ -155,7 +171,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     <div class="naeringer" id="naeringer" role="group" aria-label="Melding" hidden></div>
 
     <div class="card">
-      <div class="table-scroll">
+      <div class="table-scroll" id="periods-wrap">
         <table class="data">
           <thead>
             <tr>
@@ -169,6 +185,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           <tbody id="periods"></tbody>
         </table>
       </div>
+      <p class="muted" id="periods-empty" hidden></p>
     </div>
 
     <section class="card period" id="period" hidden aria-live="polite">
@@ -246,9 +263,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           <tbody id="lines"></tbody>
         </table>
       </div>
-      <p class="empty" id="lines-empty" hidden>
-        Ingenting å rapportere i terminen. Meldingen skal likevel sendes, med null.
-      </p>
+      <div class="empty-box empty-box-compact" id="lines-empty" hidden>
+        <Mascot pose="mva" width={100} />
+        <p>Ingenting å rapportere i terminen. Meldingen skal likevel sendes, med null.</p>
+      </div>
 
       <dl class="totals">
         <dt>Utgående mva</dt>
@@ -375,6 +393,23 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     display: flex;
     flex-direction: column;
     gap: 0.25rem;
+  }
+  #vat-from-controls,
+  #vat-until-controls {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem;
+  }
+  #vat-from-controls input[type='date'],
+  #vat-until-controls input[type='date'] {
+    width: auto;
+    padding: 0.36rem 0.65rem;
+    font-size: 0.9rem;
+  }
+  .setting-guide {
+    grid-column: 1 / -1;
+    margin: 0.25rem 0 0;
   }
   .setting-label {
     font-size: 0.78rem;
@@ -541,13 +576,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     gap: 0.4rem 1rem;
     margin-top: 0.5rem;
   }
-  #periods :global(.badge[data-tone='ok']),
-  .filings :global(.badge[data-tone='ok']) {
+  #content :global(.badge[data-tone='ok']) {
     background: var(--accent-soft);
     color: var(--positive);
   }
-  #periods :global(.badge[data-tone='error']),
-  .filings :global(.badge[data-tone='error']) {
+  #content :global(.badge[data-tone='error']) {
     background: var(--danger-bg);
     color: var(--negative);
   }
@@ -668,10 +701,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     reconciliationMeta,
     reconciliationSeverityLabel,
     reconciliationSummary,
+    visibleMvaPeriods,
   } from '../lib/mva';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
   import { forgetErrand, needsGovernmentLogin, rememberErrand, takeErrand, type Errand } from '../lib/errand';
-  import { CALLBACK_ERRORS } from '../lib/providers';
+  import { callbackErrorMessage } from '../lib/providers';
   import { errorText } from '../lib/submission';
 
   const pageStatus = el<HTMLParagraphElement>('#page-status');
@@ -680,6 +714,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const submitStatus = el<HTMLParagraphElement>('#submit-status');
   const periodTypeSelect = el<HTMLSelectElement>('#period-type');
   const categorySelect = el<HTMLSelectElement>('#category');
+  const vatFromInput = el<HTMLInputElement>('#vat-registered-from');
+  const vatFromClear = el<HTMLButtonElement>('#vat-from-clear');
   const vatUntilInput = el<HTMLInputElement>('#vat-registered-until');
   const vatUntilClear = el<HTMLButtonElement>('#vat-until-clear');
   const checkForm = el<HTMLFormElement>('#check-form');
@@ -798,12 +834,44 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     show(el('#period-type-text'), !manage);
     show(categorySelect, manage && settings.categories.length > 1);
     show(el('#category-text'), !(manage && settings.categories.length > 1));
+    vatFromInput.value = company.vat_registered_from ?? '';
+    show(el('#vat-from-controls'), manage);
+    show(vatFromClear, manage && company.vat_registered_from !== null);
+    show(el('#vat-from-text'), !manage);
+    el('#vat-from-text').textContent =
+      company.vat_registered_from === null ? 'Fra regnskapets start' : isoDate(company.vat_registered_from);
     vatUntilInput.value = company.vat_registered_until ?? '';
     show(el('#vat-until-controls'), manage);
     show(vatUntilClear, manage && company.vat_registered_until !== null);
     show(el('#vat-until-text'), !manage);
     el('#vat-until-text').textContent =
       company.vat_registered_until === null ? 'Ingen sluttdato' : isoDate(company.vat_registered_until);
+  }
+
+  function saveVatFrom(value: string | null): void {
+    vatFromInput.disabled = true;
+    vatFromClear.disabled = true;
+    void updateCompany(company.id, { vat_registered_from: value })
+      .then(async (updated) => {
+        company = updated;
+        setStatus(
+          settingsStatus,
+          value === null ? 'Registreringsdato fjernet.' : 'Registreringsdato lagret.',
+          'ok',
+        );
+        await refresh();
+      })
+      .catch((error: unknown) => {
+        vatFromInput.value = company.vat_registered_from ?? '';
+        setStatus(
+          settingsStatus,
+          error instanceof ApiError ? error.message : 'Vi fikk ikke lagret registreringsdatoen.',
+        );
+      })
+      .finally(() => {
+        vatFromInput.disabled = false;
+        vatFromClear.disabled = false;
+      });
   }
 
   function saveVatUntil(value: string | null): void {
@@ -952,6 +1020,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   periodTypeSelect.addEventListener('change', () => saveSettings({ period_type: periodTypeSelect.value }));
   categorySelect.addEventListener('change', () => saveSettings({ category: categorySelect.value }));
+  vatFromInput.addEventListener('change', () => saveVatFrom(vatFromInput.value === '' ? null : vatFromInput.value));
+  vatFromClear.addEventListener('click', () => saveVatFrom(null));
   vatUntilInput.addEventListener('change', () => saveVatUntil(vatUntilInput.value === '' ? null : vatUntilInput.value));
   vatUntilClear.addEventListener('click', () => saveVatUntil(null));
 
@@ -992,7 +1062,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
     const body = el<HTMLTableSectionElement>('#periods');
     body.replaceChildren();
-    for (const row of overview.periods) {
+    const visiblePeriods = visibleMvaPeriods(overview.periods);
+    show(el('#periods-wrap'), visiblePeriods.length > 0);
+    const periodsEmpty = el('#periods-empty');
+    periodsEmpty.textContent = `Ingen terminer å vise for ${overview.year}.`;
+    show(periodsEmpty, visiblePeriods.length === 0);
+    for (const row of visiblePeriods) {
       const tr = document.createElement('tr');
       tr.dataset.open = String(open !== null && open.year === row.year && open.termin === row.termin);
       const amount = cell(
@@ -1607,7 +1682,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const marker = new URLSearchParams(window.location.search).get('error');
     if (marker !== null) {
       forgetErrand();
-      setStatus(pageStatus, CALLBACK_ERRORS[marker] ?? 'Innloggingen feilet. Prøv en gang til.');
+      setStatus(
+        pageStatus,
+        callbackErrorMessage(marker) ?? 'Innloggingen feilet. Prøv en gang til.',
+      );
       const url = new URL(window.location.href);
       url.searchParams.delete('error');
       window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);

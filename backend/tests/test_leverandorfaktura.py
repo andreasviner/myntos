@@ -266,7 +266,7 @@ def test_validation_refusals_on_register(client: TestClient) -> None:
     assert r3.status_code == 422
     assert r3.json()["code"] == "invalid_supplier_invoice"
 
-    # Non-NOK currency -> 422 invalid_supplier_invoice
+    # Unsupported currency -> 422 unsupported_currency
     r4 = write(
         client,
         "POST",
@@ -276,13 +276,13 @@ def test_validation_refusals_on_register(client: TestClient) -> None:
             "invoice_number": "4",
             "invoice_date": today.isoformat(),
             "due_date": today.isoformat(),
-            "currency": "EUR",
+            "currency": "ZZZ",
             "type_code": "varekjop",
             "gross_amount": "100.00",
         },
     )
     assert r4.status_code == 422
-    assert r4.json()["code"] == "invalid_supplier_invoice"
+    assert r4.json()["code"] == "unsupported_currency"
 
     # Sales category on supplier invoice -> 422 invalid_supplier_invoice
     r5 = write(

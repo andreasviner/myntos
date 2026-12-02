@@ -33,7 +33,7 @@ model. Every role may read them, and every key, like ``/regnskap``.
 
 **A GET that starts work** (D2, WP5b). With the company's KI on, ``GET
 …/analyse`` starts KI reading the period's vouchers in the background at
-«Gratis» when some are not read, and answers at once from what is read so
+«Lite» when some are not read, and answers at once from what is read so
 far. A cache being filled: nothing a person or the books can see changes,
 KI on is the company's consent, and the free level spends none of its plan.
 So it stays a read for ``ledger:read`` and for a key (docs/analyse.md, Runs).
@@ -152,7 +152,7 @@ class AnalysisRunResponse(BaseModel):
     step: str | None
     done: int
     total: int
-    #: The KI level asked for: ``free`` («Gratis»), ``medium`` or ``thinking``.
+    #: The KI level asked for: ``free`` («Lite»), ``medium``, ``thinking`` or ``ultra``.
     niva: str
     periode: PeriodResponse | None
     #: Bokmål notices, as a KI box shows them (why a run answered at a lower level).
@@ -202,7 +202,7 @@ class ReportSummaryResponse(BaseModel):
     run_id: int
     type: RunKind
     periode: PeriodResponse
-    #: The level that answered («free», «medium», «thinking»).
+    #: The level that answered («free», «medium», «thinking», «ultra»).
     niva: str
     requested_level: str
     overskrift: str
@@ -542,7 +542,7 @@ async def analysis(
 
     When some vouchers in the period or its comparison are not read, this
     request starts the reading in the background, at the free level
-    («Gratis»), which costs nothing of the company's KI plan, and answers at
+    («Lite»), which costs nothing of the company's KI plan, and answers at
     once from what is read so far. ``ki.lesing`` is then that reading
     (``id``, ``status`` ``queued`` or ``running``, ``step``, ``done`` and
     ``total`` vouchers) while the period has lines not read yet, or null

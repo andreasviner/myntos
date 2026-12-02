@@ -1,0 +1,606 @@
+---
+import Loader from '../components/Loader.astro';
+import Mascot from '../components/Mascot.astro';
+import BaseLayout from '../layouts/BaseLayout.astro';
+---
+
+<BaseLayout
+  title="Klimaregnskap og ESG | Myntos"
+  description="Automatisert klimaregnskap i Scope 1, 2 og 3 basert på bokførte NS 4102-kostnader og aktivitetsdata (kWh, liter drivstoff, km), med EFRAG VSME PDF og Excel CSV."
+  width="wide"
+>
+  <div class="klima-page">
+    <header class="page-head">
+      <div>
+        <p class="eyebrow">Klimaregnskap og ESG (VSME)</p>
+        <h1 data-session-company></h1>
+        <p class="muted orgnr" id="orgnr"></p>
+      </div>
+      <div class="head-actions">
+        <label class="year-pick" for="klima-year">
+          <span>Regnskapsår</span>
+          <input type="number" id="klima-year" min="2000" max="2100" />
+        </label>
+        <button type="button" class="btn btn-primary btn-small" id="klima-pdf-btn">
+          Last ned VSME PDF
+        </button>
+        <button type="button" class="btn btn-ghost btn-small" id="klima-csv-btn">
+          Last ned CSV
+        </button>
+      </div>
+    </header>
+
+    <p class="lead">
+      Få oversikt over virksomhetens klimagassutslipp i Scope 1, 2 og 3 etter GHG-protokollen og
+      EFRAG VSME. Regnskapsbaserte utslippsfaktorer per NS 4102-konto kombineres med egne
+      aktivitetsmålinger (kWh, drivstoff og reiser).
+    </p>
+
+    <p class="status" id="page-status" role="status" hidden></p>
+    <div class="loading-box" id="loading">
+      <Loader variant="screen" label="Beregner klimaregnskapet …" />
+    </div>
+
+    <div id="klima-shell" hidden>
+      {/* --- Scope 1 / 2 / 3 nøkkeltall ------------------------------------ */}
+      <section class="kpi-grid" aria-label="Nøkkeltall for klimagassutslipp">
+        <div class="kpi-card">
+          <span class="kpi-label">Scope 1 (direkte)</span>
+          <strong class="kpi-value" id="kpi-s1">0,00 kg CO2e</strong>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Scope 2 (energi)</span>
+          <strong class="kpi-value" id="kpi-s2">0,00 kg CO2e</strong>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Scope 3 (verdikjede)</span>
+          <strong class="kpi-value" id="kpi-s3">0,00 kg CO2e</strong>
+        </div>
+        <div class="kpi-card kpi-total">
+          <span class="kpi-label">Totalt utslipp</span>
+          <strong class="kpi-value" id="kpi-total">0,000 t CO2e</strong>
+          <span class="kpi-sub" id="kpi-yoy"></span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Utslippsintensitet</span>
+          <strong class="kpi-value" id="kpi-intensity">-</strong>
+          <span class="kpi-sub">kg CO2e per MNOK omsetning</span>
+        </div>
+      </section>
+
+      {/* --- Aktivitetsbaserte registreringer ------------------------------ */}
+      <section class="card" id="aktiviteter">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">Aktivitetsbaserte målinger (kWh, drivstoff, km)</h2>
+            <p class="card-hint">
+              Legg inn faktiske måledata fra strømregning, drivstofforbruk eller tjenestereiser.
+              CO2e beregnes automatisk med norske standardfaktorer dersom du lar CO2e-feltet stå
+              tomt.
+            </p>
+          </div>
+          <div class="card-actions" id="ov-write-actions" hidden>
+            <button type="button" class="btn btn-primary btn-small" id="toggle-ov-form">
+              Registrer aktivitet
+            </button>
+          </div>
+        </div>
+
+        <form id="ov-form" class="subform" novalidate hidden>
+          <h3>Ny aktivitetsregistrering</h3>
+          <div class="form-grid">
+            <label class="field">
+              <span>Enhet / aktivitetstype</span>
+              <select id="ov-unit"></select>
+            </label>
+            <label class="field">
+              <span>Scope</span>
+              <select id="ov-scope"></select>
+            </label>
+            <label class="field">
+              <span>Kategori</span>
+              <input type="text" id="ov-category" maxlength="80" value="strom_aktivitet" required />
+            </label>
+            <label class="field">
+              <span>Beskrivelse</span>
+              <input type="text" id="ov-desc" maxlength="255" placeholder="F.eks. Strømforbruk hovedkontor" required />
+            </label>
+            <label class="field">
+              <span>Mengde</span>
+              <input type="text" id="ov-amount" value="0" required />
+            </label>
+            <label class="field">
+              <span>Direkte kg CO2e (valgfritt – beregnes automatisk)</span>
+              <input type="text" id="ov-co2e" placeholder="La stå tomt for standardfaktor" />
+            </label>
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary btn-small" id="ov-save-btn">
+              Lagre aktivitet
+            </button>
+            <button type="button" class="btn btn-ghost btn-small" id="ov-cancel-btn">Avbryt</button>
+          </div>
+          <p class="status" id="ov-form-status" role="status" hidden></p>
+        </form>
+
+        <p class="status" id="ov-status" role="status" hidden></p>
+
+        <div class="table-scroll" id="ov-table-wrap" hidden>
+          <table class="data">
+            <thead>
+              <tr>
+                <th>Scope</th>
+                <th>Kategori</th>
+                <th>Beskrivelse</th>
+                <th class="num">Mengde</th>
+                <th class="num">Utslipp (kg CO2e)</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="ov-body"></tbody>
+          </table>
+        </div>
+        <p class="card-hint" id="ov-empty" hidden>
+          Ingen aktivitetsbaserte målinger lagt inn for valgt år ennå.
+        </p>
+      </section>
+
+      {/* --- Regnskapsbasert fordeling per NS 4102-konto ------------------- */}
+      <section class="card" id="regnskapsbasert">
+        <h2 class="card-title">Regnskapsbasert utslipp per NS 4102-konto</h2>
+        <p class="card-hint">
+          Beregnet automatisk fra bokførte kostnader i valgt regnskapsår (ekskl. mva., lønn og
+          avskrivninger).
+        </p>
+        <div class="table-scroll" id="spend-table-wrap" hidden>
+          <table class="data">
+            <thead>
+              <tr>
+                <th>Konto</th>
+                <th>Kategori</th>
+                <th>Scope</th>
+                <th class="num">Kostnad NOK</th>
+                <th class="num">Faktor (kg / 1 000 kr)</th>
+                <th class="num">Utslipp (kg CO2e)</th>
+              </tr>
+            </thead>
+            <tbody id="spend-body"></tbody>
+          </table>
+        </div>
+        <div class="empty-box empty-box-compact" id="spend-empty" hidden>
+          <Mascot pose="bilag" width={92} />
+          <p>Ingen bokførte kostnader med utslippsfaktor funnet for valgt år.</p>
+        </div>
+      </section>
+    </div>
+  </div>
+</BaseLayout>
+
+<style>
+  .year-pick {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    font-size: 0.88rem;
+    font-weight: 600;
+  }
+  .year-pick input {
+    width: 5.5rem;
+  }
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(11.5rem, 1fr));
+    gap: 0.75rem;
+    margin-bottom: 1.25rem;
+  }
+  .kpi-card {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    padding: 0.85rem 1rem;
+    background: var(--surface);
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+  }
+  .kpi-total {
+    border-color: var(--accent-line);
+    background: var(--accent-soft);
+  }
+  .kpi-label {
+    font-size: 0.82rem;
+    color: var(--muted);
+  }
+  .kpi-value {
+    font-size: 1.2rem;
+    font-variant-numeric: tabular-nums;
+    color: var(--fg-strong);
+  }
+  .kpi-sub {
+    font-size: 0.78rem;
+    color: var(--muted);
+  }
+  .card {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    padding: 1.15rem;
+    margin-bottom: 1.25rem;
+    background: var(--surface);
+  }
+  .card-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 1rem;
+    margin-bottom: 0.9rem;
+  }
+  .card-head > :first-child {
+    flex: 1 1 20rem;
+    min-width: 0;
+  }
+  .card-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    flex-shrink: 0;
+  }
+  .card-title {
+    margin: 0;
+    font-size: 1.15rem;
+  }
+  .card-hint {
+    margin: 0.2rem 0 0;
+    color: var(--muted);
+    font-size: 0.88rem;
+  }
+  .subform {
+    margin: 0.9rem 0 1rem;
+    padding: 1rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--bg-tint);
+  }
+  .form-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+    gap: 0.75rem 1rem;
+  }
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    font-size: 0.88rem;
+  }
+  .field > span:first-child {
+    font-weight: 600;
+  }
+  .form-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 0.9rem;
+  }
+  .table-scroll {
+    overflow-x: auto;
+  }
+  .data {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.9rem;
+  }
+  .data th,
+  .klima-page :global(.data th),
+  .klima-page :global(.data td) {
+    padding: 0.5rem 0.65rem;
+    border-bottom: 1px solid var(--border);
+    text-align: left;
+  }
+  .data th.num,
+  .klima-page :global(.data th.num),
+  .klima-page :global(.data td.num) {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+</style>
+
+<script>
+  import { normaliseAmount } from '../lib/amount';
+  import { ApiError, type Company } from '../lib/api';
+  import {
+    createClimateOverride,
+    deleteClimateOverride,
+    downloadClimateCsv,
+    downloadClimatePdf,
+    getClimateReport,
+    listClimateFactors,
+    type ActivityFactorSpec,
+    type ClimateActivityUnit,
+    type ClimateScope,
+  } from '../lib/api_spesial';
+  import { currentCompany, loadCompanies } from '../lib/company';
+  import { el, setStatus, show } from '../lib/dom';
+  import { kroner, orgnummer } from '../lib/format';
+  import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
+  import {
+    CLIMATE_SCOPE_LABELS,
+    CLIMATE_UNIT_LABELS,
+    formatKgCo2e,
+    formatPercent,
+    formatTonnesCo2e,
+    triggerBlobDownload,
+  } from '../lib/spesial';
+
+  let company: Company;
+  let activitySpecs: ActivityFactorSpec[] = [];
+  const pageStatus = el<HTMLElement>('#page-status');
+  const yearInput = el<HTMLInputElement>('#klima-year');
+
+  const ACTIVITY_QTY_FMT = new Intl.NumberFormat('nb-NO', {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 3,
+  });
+
+  const FACTOR_FMT = new Intl.NumberFormat('nb-NO', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+
+  const ACTIVITY_CATEGORY_LABELS: Record<string, string> = {
+    strom: 'Strøm',
+    strom_aktivitet: 'Strøm',
+    fjernvarme: 'Fjernvarme',
+    drivstoff: 'Drivstoff',
+    drivstoff_diesel: 'Drivstoff (diesel)',
+    drivstoff_bensin: 'Drivstoff (bensin)',
+    bil: 'Kjøring / bil',
+    bilkjoring: 'Kjøring / bil',
+    fly: 'Flyreiser',
+    flyreiser: 'Flyreiser',
+    tog: 'Tog / kollektiv',
+    hotell: 'Hotell',
+    direkte_maaling: 'Direkte måling',
+    annet: 'Annet',
+  };
+
+  const ACTIVITY_UNIT_DISPLAY: Record<string, string> = {
+    kWh: 'kWh',
+    liter_diesel: 'l diesel',
+    liter_bensin: 'l bensin',
+    km_bil: 'km',
+    km_fly: 'km',
+    kg_co2e: 'kg CO2e',
+  };
+
+  function formatActivityCategory(raw: string): string {
+    return ACTIVITY_CATEGORY_LABELS[raw.trim().toLowerCase()] ?? raw;
+  }
+
+  function formatActivityQuantity(rawAmount: string, unit: string): string {
+    const parsed = Number(rawAmount.replace(',', '.'));
+    const num = Number.isFinite(parsed)
+      ? ACTIVITY_QTY_FMT.format(parsed)
+      : rawAmount.replace('.', ',');
+    const unitLabel = ACTIVITY_UNIT_DISPLAY[unit] ?? unit;
+    return `${num} ${unitLabel}`;
+  }
+
+  function formatSpendFactor(raw: string): string {
+    const parsed = Number(raw.replace(',', '.'));
+    return Number.isFinite(parsed) ? FACTOR_FMT.format(parsed) : raw.replace('.', ',');
+  }
+
+  function mayWrite(): boolean {
+    return canInCompany(company, 'ledger:write');
+  }
+
+  function selectedYear(): number {
+    const y = Number(yearInput.value);
+    return Number.isInteger(y) && y >= 2000 && y <= 2100 ? y : new Date().getFullYear();
+  }
+
+  function populateSelects(): void {
+    const unitSel = el<HTMLSelectElement>('#ov-unit');
+    unitSel.replaceChildren();
+    for (const [u, label] of Object.entries(CLIMATE_UNIT_LABELS)) {
+      const opt = document.createElement('option');
+      opt.value = u;
+      opt.textContent = label;
+      unitSel.appendChild(opt);
+    }
+    const scopeSel = el<HTMLSelectElement>('#ov-scope');
+    scopeSel.replaceChildren();
+    for (const [s, label] of Object.entries(CLIMATE_SCOPE_LABELS)) {
+      const opt = document.createElement('option');
+      opt.value = s;
+      opt.textContent = label;
+      scopeSel.appendChild(opt);
+    }
+    scopeSel.value = 'scope_2';
+
+    unitSel.addEventListener('change', () => {
+      const match = activitySpecs.find((a) => a.unit === unitSel.value);
+      if (match) {
+        scopeSel.value = match.default_scope;
+        el<HTMLInputElement>('#ov-category').value = match.default_category;
+      }
+    });
+  }
+
+  async function refreshReport(): Promise<void> {
+    show(el('#ov-write-actions'), mayWrite());
+    const rep = await getClimateReport(company.id, selectedYear());
+
+    el('#kpi-s1').textContent = formatKgCo2e(rep.scope_1_kg);
+    el('#kpi-s2').textContent = formatKgCo2e(rep.scope_2_kg);
+    el('#kpi-s3').textContent = formatKgCo2e(rep.scope_3_kg);
+    el('#kpi-total').textContent = formatTonnesCo2e(rep.total_co2e_tonnes);
+    el('#kpi-yoy').textContent =
+      rep.yoy_change_percent !== null
+        ? `Endring mot ${rep.prior_year}: ${formatPercent(rep.yoy_change_percent)}`
+        : `Fjoråret (${rep.prior_year}): ${formatKgCo2e(rep.prior_year_total_kg)}`;
+    el('#kpi-intensity').textContent =
+      rep.intensity_kg_per_mnok !== null ? formatKgCo2e(rep.intensity_kg_per_mnok) : '-';
+
+    show(el('#ov-table-wrap'), rep.overrides.length > 0);
+    show(el('#ov-empty'), rep.overrides.length === 0);
+    const ovBody = el<HTMLTableSectionElement>('#ov-body');
+    ovBody.replaceChildren();
+    for (const ov of rep.overrides) {
+      const tr = document.createElement('tr');
+      const cols = [
+        CLIMATE_SCOPE_LABELS[ov.scope] ?? ov.scope,
+        formatActivityCategory(ov.category),
+        ov.description,
+        formatActivityQuantity(ov.activity_amount, ov.activity_unit),
+        formatKgCo2e(ov.co2e_kg),
+      ];
+      cols.forEach((val, idx) => {
+        const td = document.createElement('td');
+        if (idx >= 3) td.className = 'num';
+        td.textContent = val;
+        tr.appendChild(td);
+      });
+      const tdAct = document.createElement('td');
+      if (mayWrite()) {
+        const del = document.createElement('button');
+        del.type = 'button';
+        del.className = 'btn btn-ghost btn-small';
+        del.textContent = 'Slett';
+        del.addEventListener('click', () => {
+          void deleteClimateOverride(company.id, ov.id).then(() => refreshReport());
+        });
+        tdAct.appendChild(del);
+      }
+      tr.appendChild(tdAct);
+      ovBody.appendChild(tr);
+    }
+
+    show(el('#spend-table-wrap'), rep.spend_lines.length > 0);
+    show(el('#spend-empty'), rep.spend_lines.length === 0);
+    const spBody = el<HTMLTableSectionElement>('#spend-body');
+    spBody.replaceChildren();
+    for (const ln of rep.spend_lines) {
+      const tr = document.createElement('tr');
+      const cols = [
+        `${ln.account_number} ${ln.account_description}`,
+        ln.category_label,
+        CLIMATE_SCOPE_LABELS[ln.scope] ?? ln.scope,
+        kroner(ln.spend_nok),
+        formatSpendFactor(ln.factor_kg_per_1000_nok),
+        formatKgCo2e(ln.co2e_kg),
+      ];
+      cols.forEach((val, idx) => {
+        const td = document.createElement('td');
+        if (idx >= 3) td.className = 'num';
+        td.textContent = val;
+        tr.appendChild(td);
+      });
+      spBody.appendChild(tr);
+    }
+  }
+
+  el('#toggle-ov-form').addEventListener('click', () =>
+    show(el('#ov-form'), el('#ov-form').hidden),
+  );
+  el('#ov-cancel-btn').addEventListener('click', () => show(el('#ov-form'), false));
+
+  el('#ov-form').addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const btn = el<HTMLButtonElement>('#ov-save-btn');
+    btn.disabled = true;
+    const st = el('#ov-form-status');
+    setStatus(st, '');
+    const amtNorm = normaliseAmount(el<HTMLInputElement>('#ov-amount').value, 3);
+    if (amtNorm === null) {
+      setStatus(st, 'Oppgi en gyldig mengde (maks 3 desimaler).');
+      btn.disabled = false;
+      return;
+    }
+    const co2Raw = el<HTMLInputElement>('#ov-co2e').value.trim();
+    const co2Norm = co2Raw ? normaliseAmount(co2Raw, 2) : null;
+    void createClimateOverride(company.id, {
+      financial_year: selectedYear(),
+      scope: el<HTMLSelectElement>('#ov-scope').value as ClimateScope,
+      category: el<HTMLInputElement>('#ov-category').value.trim(),
+      description: el<HTMLInputElement>('#ov-desc').value.trim(),
+      activity_amount: amtNorm,
+      activity_unit: el<HTMLSelectElement>('#ov-unit').value as ClimateActivityUnit,
+      co2e_kg: co2Norm,
+    })
+      .then(() => {
+        el<HTMLFormElement>('#ov-form').reset();
+        show(el('#ov-form'), false);
+        setStatus(el('#ov-status'), 'Aktivitetsdata er lagret.', 'ok');
+        return refreshReport();
+      })
+      .catch((err: unknown) =>
+        setStatus(
+          st,
+          err instanceof ApiError ? err.message : 'Klarte ikke å lagre aktivitetsdata.',
+        ),
+      )
+      .finally(() => {
+        btn.disabled = false;
+      });
+  });
+
+  el('#klima-pdf-btn').addEventListener('click', () => {
+    void downloadClimatePdf(company.id, selectedYear())
+      .then((blob) =>
+        triggerBlobDownload(blob, `klimaregnskap_vsme_${company.orgnr}_${selectedYear()}.pdf`),
+      )
+      .catch((err: unknown) =>
+        setStatus(
+          pageStatus,
+          err instanceof ApiError ? err.message : 'Klarte ikke å laste ned VSME PDF.',
+        ),
+      );
+  });
+
+  el('#klima-csv-btn').addEventListener('click', () => {
+    void downloadClimateCsv(company.id, selectedYear())
+      .then((blob) =>
+        triggerBlobDownload(blob, `klimaregnskap_${company.orgnr}_${selectedYear()}.csv`),
+      )
+      .catch((err: unknown) =>
+        setStatus(
+          pageStatus,
+          err instanceof ApiError ? err.message : 'Klarte ikke å laste ned CSV.',
+        ),
+      );
+  });
+
+  yearInput.value = String(new Date().getFullYear());
+  yearInput.addEventListener('change', () => void refreshReport());
+  populateSelects();
+
+  void loadSession().then(async (session) => {
+    if (session === null) {
+      redirectToLogin();
+      return;
+    }
+    try {
+      const companies = await loadCompanies();
+      if (companies.length === 0) {
+        window.location.href = '/';
+        return;
+      }
+      const chosen = currentCompany(companies);
+      if (chosen === undefined) return;
+      company = chosen;
+      el('#orgnr').textContent = `Org.nr. ${orgnummer(company.orgnr)}`;
+      const cat = await listClimateFactors(company.id);
+      activitySpecs = cat.activity_factors;
+      await refreshReport();
+      show(el('#klima-shell'), true);
+    } catch (err: unknown) {
+      setStatus(
+        pageStatus,
+        err instanceof ApiError ? err.message : 'Klarte ikke å laste klimaregnskapet.',
+      );
+    } finally {
+      el('#loading').hidden = true;
+    }
+  });
+</script>

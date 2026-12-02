@@ -10,6 +10,7 @@
 
 import { getProviders, providerStartUrl, type ProviderIntent } from './api';
 import { maybe, setStatus } from './dom';
+import { isEnglish, t } from './i18n';
 
 /** Messages for the markers a failed callback redirects back with. */
 export const CALLBACK_ERRORS: Record<string, string> = {
@@ -72,6 +73,45 @@ export const CALLBACK_ERRORS: Record<string, string> = {
     'Bytte til BankID må startes fra «Din konto», der du bekrefter det med passordet ditt.',
 };
 
+export const CALLBACK_ERRORS_EN: Record<string, string> = {
+  innlogging_avbrutt: 'Sign-in was cancelled.',
+  innlogging_ikke_mulig:
+    'Sign-in could not be started. This is a problem on our end, not yours. We have been notified.',
+  for_lav_sikkerhet:
+    'The sign-in did not reach a high enough security level. Sign in with BankID, Buypass, or Commfides instead of MinID.',
+  innlogging_utlopt: 'Sign-in took too long. Please try again.',
+  innlogging_annen_nettleser:
+    'Sign-in was started in another browser, or you started a newer sign-in since. Please try again from here.',
+  innlogging_feilet: 'We could not verify your account with the provider. Please try again.',
+  unverified_provider_email:
+    'A Myntos account already exists with this email address, and the provider has not verified that the address is yours. Sign in with your usual method instead.',
+  account_disabled: 'This account is disabled.',
+  no_linked_account:
+    'No Myntos account is linked to this BankID yet. If you already have an account, sign in normally and switch to BankID under "Your account". Otherwise, create a new account with BankID.',
+  identity_already_linked:
+    'This sign-in is already linked to another Myntos account, or your account already has one of the same kind.',
+  kobling_annen_konto:
+    'Linking was started from a different session than the one you are currently signed in to. Start again from "Your account".',
+  innlogging_annen_konto:
+    'The ID-porten sign-in was started from a different Myntos session than your current one, so we did not use it. Please start again from here.',
+  bankid_account:
+    'This account signs in with BankID, and only with BankID. Password, Google, and Microsoft cannot be used with it.',
+  email_belongs_to_bankid_account:
+    'The account with this email address signs in with BankID. Sign in with BankID instead.',
+  bytte_ikke_bekreftet:
+    'Switching to BankID must be started from "Your account", where you confirm with your password.',
+};
+
+function ownLookup(dict: Readonly<Record<string, string>>, key: string): string | undefined {
+  return Object.hasOwn(dict, key) ? dict[key] : undefined;
+}
+
+export function callbackErrorMessage(code: string): string | undefined {
+  return isEnglish()
+    ? (ownLookup(CALLBACK_ERRORS_EN, code) ?? ownLookup(CALLBACK_ERRORS, code))
+    : ownLookup(CALLBACK_ERRORS, code);
+}
+
 function markFor(code: string): SVGElement | null {
   const template = maybe<HTMLTemplateElement>(`template[data-mark="${CSS.escape(code)}"]`);
   const mark = template?.content.firstElementChild?.cloneNode(true);
@@ -103,14 +143,27 @@ export async function renderProviderButtons(
   const status = maybe<HTMLElement>('[data-provider-status]');
   if (block === null || list === null) return;
 
-  const template = block.dataset.labelTemplate ?? 'Fortsett med %s';
+  const rawTemplate = block.dataset.labelTemplate ?? 'Fortsett med %s';
+  const template = isEnglish()
+    ? rawTemplate === 'Logg inn med %s'
+      ? 'Sign in with %s'
+      : rawTemplate === 'Fortsett med %s'
+        ? 'Continue with %s'
+        : rawTemplate
+    : rawTemplate;
 
   let providers;
   try {
     providers = (await getProviders()).providers;
   } catch {
     if (status !== null) {
-      setStatus(status, 'Vi fikk ikke hentet innloggingsmetodene. Passord virker fortsatt.');
+      setStatus(
+        status,
+        t(
+          'Vi fikk ikke hentet innloggingsmetodene. Passord virker fortsatt.',
+          'Could not load sign-in methods. Password sign-in still works.',
+        ),
+      );
     }
     return;
   }

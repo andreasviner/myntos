@@ -6,11 +6,12 @@ documented list); in production, inject real environment variables and never
 ship a ``.env`` file.
 """
 
+from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import SecretStr, field_validator
+from pydantic import SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -40,6 +41,32 @@ class Settings(BaseSettings):
     # Absolute URL of the frontend: post-login redirects and invitation links
     # are built from it, so it must be the origin a browser actually reaches.
     frontend_base_url: str = "http://localhost:4321"
+    # Optional separated portal frontends (timelister.myntos.no and
+    # ansatt.myntos.no). When set, employee invitations link directly to the
+    # matching portal and OAuth / CORS / CSRF origin checks allow them cleanly.
+    timelister_base_url: str | None = None
+    ansatt_base_url: str | None = None
+
+    @property
+    def effective_timelister_base_url(self) -> str:
+        """Base URL for timelister.myntos.no (falls back to ``frontend_base_url`` when unset)."""
+        return (self.timelister_base_url or self.frontend_base_url).rstrip("/")
+
+    @property
+    def effective_ansatt_base_url(self) -> str:
+        """Base URL for ansatt.myntos.no (falls back to ``frontend_base_url`` when unset)."""
+        return (self.ansatt_base_url or self.frontend_base_url).rstrip("/")
+
+    @property
+    def all_cors_origins(self) -> list[str]:
+        """CORS / CSRF trusted origins: ``cors_origins`` plus any configured portal URLs."""
+        origins = list(self.cors_origins)
+        for extra in (self.timelister_base_url, self.ansatt_base_url):
+            if extra:
+                cleaned = extra.rstrip("/")
+                if cleaned not in origins:
+                    origins.append(cleaned)
+        return origins
 
     session_cookie_name: str = "myntos_session"
     # Set when the API and the frontend live on different subdomains of one site
@@ -102,6 +129,17 @@ class Settings(BaseSettings):
     # Test-only override to allow non-HTTPS/loopback URLs in isolated test runs.
     # Never enabled in production.
     webhook_allow_insecure_urls: bool = False
+
+    # --- Per-company custom AI backend (Utviklerinnstillinger / Egen KI-backend) ---
+    # Fernet key used to encrypt company-provided API keys and custom headers in
+    # ``ki_custom_backend``. Falls back to ``WEBHOOK_ENCRYPTION_KEY``,
+    # ``TOTP_ENCRYPTION_KEY``, and ``GOVERNMENT_TOKEN_KEY``; fail-closed (503)
+    # when none is configured rather than storing secrets in plaintext.
+    ki_backend_encryption_key: str = ""
+    # Opt-in override for self-hosted Myntos deployments (and offline tests)
+    # that intentionally point a company's custom AI backend at local/LAN HTTP
+    # servers (e.g. Ollama on the same host). Never enabled on public myntos.no.
+    ki_backend_allow_insecure_urls: bool = False
 
     # --- Keys for agents and integrations (docs/agents-and-api.md) ---
     # What a person copies off the Tilgang page and pastes into a conversation
@@ -171,6 +209,8 @@ class Settings(BaseSettings):
     operator_key_sha256: str | None = None
     # How long a kind of failure is kept after it last happened.
     server_error_retention_days: int = 90
+    # How long anonymous, PII-redacted AI questions are kept for /drift/ review.
+    ki_question_log_retention_days: int = 30
     # Who is mailed when a kind of failure is new or open again; unset, falls
     # back to ``DEVELOPER_MAIL`` below, and if both are unset nobody is mailed
     # and the page has to be opened to be read. The mail carries the code that
@@ -500,6 +540,27 @@ class Settings(BaseSettings):
     loynd_model_medium: str = "medium"
     loynd_model_thinking: str = "high"
 
+    # --- Google Cloud Vertex AI EU (the «Ultra» level, KI Pro / KI Ekspert) ---
+    # Strictly optional and strictly pinned to the EU multi-region (`eu`) or an
+    # EU single-region (`europe-*`): `myntos.integrations.vertex` refuses any
+    # non-EU location (such as `global` or `us-*`) so accounting text never
+    # leaves the EEA (CLAUDE.md rule 5). Pictures and PDFs never go here —
+    # image/PDF OCR always stays on Løynd's own machines in Norway.
+    vertex_ai_api_key: SecretStr | None = None
+    vertex_ai_project_id: str = ""
+    vertex_ai_location: str = "eu"
+    vertex_ai_model: str = "google/gemini-4-neon"
+    # Maps OpenAI-compatible `reasoning_effort` (`low`, `medium`, `high`, or
+    # empty to omit). `low` keeps latency snappy while still using Gemini's
+    # frontier reasoning; `medium` spends more thinking tokens per answer.
+    vertex_ai_reasoning_effort: str = "low"
+    # Net (ex. VAT) NOK per 1M tokens for `ultra`, including the +10 % EU
+    # regional uplift (~11 NOK/USD for Gemini 4 Neon EU: $3.30 in, $0.165
+    # ephemeral RAM cache hit at 95 % discount, $16.50 out including reasoning).
+    vertex_ai_input_nok_per_million: Decimal = Decimal("36.30")
+    vertex_ai_cached_input_nok_per_million: Decimal = Decimal("1.82")
+    vertex_ai_output_nok_per_million: Decimal = Decimal("181.50")
+
     # --- KI reading the books (myntos.domain.analyse.jobs) ---
     # How many runs ask Løynd at once, across every company. Two cards serve
     # everyone, and a company whose page is open waits behind another
@@ -547,17 +608,57 @@ class Settings(BaseSettings):
     # has rolled over and issues the next monthly invoice. 0 disables the loop.
     ki_billing_interval_seconds: int = 3600
 
+    # --- Internal quota cost inputs (never exposed via API or UI) ---
+    # Fixed monthly per-company overhead (NOK, ex. VAT) subtracted from a plan's
+    # net monthly price before deriving its weekly usage budget (for example
+    # fixed monthly external integration fees such as bank/PSD2 connectivity).
+    # Defaults to 0 in public code; set actual operator figures in `.env`.
+    ki_quota_monthly_base_cost_nok: Decimal = Decimal("0.00")
+    # Share (0 < r <= 1) of remaining monthly net plan price (after the fixed
+    # monthly base cost) allocated to the company's weekly usage budget.
+    ki_quota_budget_ratio: Decimal = Decimal("0.75")
+    # Internal per-document cost (NOK, ex. VAT) deducted from a company's active
+    # weekly quota whenever an EHF document is sent or received over Peppol
+    # beyond ``peppol_ehf_included_monthly_count``. Defaults to 0 when unset;
+    # set actual operator figures in `.env`.
+    peppol_ehf_unit_cost_nok: Decimal = Decimal("0.00")
+    # Number of sent + received Peppol EHF documents per Norwegian calendar month
+    # pre-funded out of the plan's monthly AI budget before per-EHF deductions
+    # begin (defaults to 4: e.g. 1 monthly Myntos invoice + 3 customer/supplier
+    # EHFs without moving the user's weekly KI quota percentage). Set to 0 to
+    # deduct from the very first EHF.
+    peppol_ehf_included_monthly_count: int = 4
+    # Optional monthly EHF fair-use caps (sent + received per Norwegian calendar
+    # month). When unset, falls back to the tier defaults in
+    # ``myntos.domain.ki.plans`` (100 free, 500 Start, 1500 Pluss, 5000 Pro,
+    # 20000 Ekspert). Set to 0 to disable the cap for a tier (e.g. self-hosted).
+    peppol_ehf_free_monthly_limit: int | None = None
+    peppol_ehf_start_monthly_limit: int | None = None
+    peppol_ehf_pluss_monthly_limit: int | None = None
+    peppol_ehf_pro_monthly_limit: int | None = None
+    peppol_ehf_ekspert_monthly_limit: int | None = None
+
     # --- Ademico (the Peppol access point for sending and receiving EHF) ---
-    # Optional like Løynd: without user, password and access token nothing is
-    # sent or received, and the invoice page offers the XML to download as
-    # before. One account for the whole deployment; each Myntos company is a
-    # legal entity under it, created when an admin registers it
-    # (myntos.api.v1.peppol). Ademico Software is in Belgium and hosts in the
-    # EEA: docs/integrations/peppol.md.
+    # Optional like Løynd: without credentials and the environment token nothing
+    # is sent or received, and the invoice page offers the XML to download as
+    # before. Supports OAuth2 client credentials (preferred: ADEMICO_CLIENT_ID +
+    # ADEMICO_CLIENT_SECRET + ADEMICO_TOKEN) and legacy Basic Auth (ADEMICO_USER
+    # + ADEMICO_PASSWORD + ADEMICO_TOKEN). One account for the whole deployment;
+    # each Myntos company is a legal entity under it, created when an admin
+    # registers it (myntos.api.v1.peppol). Ademico Software is in Belgium and
+    # hosts in the EEA: docs/integrations/peppol.md.
+    ademico_client_id: str | None = None
+    ademico_client_secret: SecretStr | None = None
+    ademico_oauth2_token_url: str = "https://peppol-oauth2.ademico-software.com/oauth2/token"  # noqa: S105
+    ademico_oauth2_scope: str = "peppol/document"
     ademico_user: str | None = None
     ademico_password: SecretStr | None = None
     ademico_token: SecretStr | None = None
-    ademico_api_base_url: str = "https://peppol-api1.ademico-software.com/domibus"
+    # Explicit API base URL override. Left unset, OAuth2 uses
+    # https://peppol-api.ademico-software.com and Basic Auth uses
+    # https://peppol-api1.ademico-software.com/domibus (Ademico V2 splits hosts
+    # by auth mechanism).
+    ademico_api_base_url: str | None = None
     # OpenPeppol's production BDXL SML DNS zone, queried directly (public DNS
     # NAPTR + SMP HTTP metadata) to check whether a Norwegian buyer can receive
     # EHF before issuing an invoice. Test environments use
@@ -648,10 +749,12 @@ class Settings(BaseSettings):
             return value.strip().lower() or None
         return value
 
-    @field_validator("server_error_notify_to", "developer_mail", mode="before")
+    @field_validator(
+        "server_error_notify_to", "developer_mail", "ademico_api_base_url", mode="before"
+    )
     @classmethod
     def _blank_address_is_unset(cls, value: object) -> object:
-        """Read ``DEVELOPER_MAIL=`` or ``SERVER_ERROR_NOTIFY_TO=`` as unset."""
+        """Read blank optional address/URL env vars as unset."""
         if isinstance(value, str):
             return value.strip() or None
         return value
@@ -663,6 +766,67 @@ class Settings(BaseSettings):
         if isinstance(value, str):
             stripped = value.strip()
             return int(stripped) if stripped else None
+        return value
+
+    @field_validator("ki_quota_monthly_base_cost_nok", "peppol_ehf_unit_cost_nok", mode="before")
+    @classmethod
+    def _non_negative_cost_nok(cls, value: object) -> object:
+        """Read blank cost env vars as 0.00 NOK and refuse negative values."""
+        if isinstance(value, str):
+            stripped = value.strip().replace(",", ".")
+            if not stripped:
+                return Decimal("0.00")
+            value = Decimal(stripped)
+        if isinstance(value, Decimal | int | float) and Decimal(str(value)) < 0:
+            raise ValueError("quota cost must be >= 0")
+        return value
+
+    @field_validator("peppol_ehf_included_monthly_count", mode="before")
+    @classmethod
+    def _non_negative_ehf_included_monthly_count(cls, value: object) -> object:
+        """Read blank included EHF monthly count as default (4); refuse negatives."""
+        if isinstance(value, str):
+            stripped = value.strip()
+            if not stripped:
+                return 4
+            value = int(stripped)
+        if isinstance(value, int) and not isinstance(value, bool) and value < 0:
+            raise ValueError("peppol_ehf_included_monthly_count must be >= 0")
+        return value
+
+    @field_validator(
+        "peppol_ehf_free_monthly_limit",
+        "peppol_ehf_start_monthly_limit",
+        "peppol_ehf_pluss_monthly_limit",
+        "peppol_ehf_pro_monthly_limit",
+        "peppol_ehf_ekspert_monthly_limit",
+        mode="before",
+    )
+    @classmethod
+    def _non_negative_ehf_monthly_limit(cls, value: object) -> object:
+        """Read blank EHF monthly limits as unset (tier default); refuse negatives."""
+        if isinstance(value, str):
+            stripped = value.strip()
+            if not stripped:
+                return None
+            value = int(stripped)
+        if isinstance(value, int) and not isinstance(value, bool) and value < 0:
+            raise ValueError("EHF monthly limit must be >= 0")
+        return value
+
+    @field_validator("ki_quota_budget_ratio", mode="before")
+    @classmethod
+    def _valid_quota_budget_ratio(cls, value: object) -> object:
+        """Read blank ratio as 0.75 and require 0 < ratio <= 1."""
+        if isinstance(value, str):
+            stripped = value.strip().replace(",", ".")
+            if not stripped:
+                return Decimal("0.75")
+            value = Decimal(stripped)
+        if isinstance(value, Decimal | int | float):
+            dec = Decimal(str(value))
+            if dec <= 0 or dec > 1:
+                raise ValueError("ki_quota_budget_ratio must be in (0, 1]")
         return value
 
     @property
@@ -704,6 +868,29 @@ class Settings(BaseSettings):
         secure cookies is a deployment where someone will forget.
         """
         return self.environment != "development"
+
+    @model_validator(mode="after")
+    def _enforce_production_guardrails(self) -> "Settings":
+        """Fail closed at startup if dangerous development settings reach production."""
+        if self.environment != "production":
+            return self
+        if "*" in self.all_cors_origins:
+            raise ValueError("Wildcard CORS ('*') is forbidden in production")
+        if self.webhook_allow_insecure_urls:
+            raise ValueError("WEBHOOK_ALLOW_INSECURE_URLS must be false in production")
+        if self.ki_backend_allow_insecure_urls:
+            raise ValueError("KI_BACKEND_ALLOW_INSECURE_URLS must be false in production")
+        if (
+            self.smtp_host
+            and self.smtp_tls_mode == "none"
+            and self.smtp_host.strip().lower() not in {"localhost", "127.0.0.1", "::1"}
+        ):
+            raise ValueError("SMTP_TLS_MODE=none is forbidden for non-loopback SMTP in production")
+        if self.database_url == "postgresql+asyncpg://myntos:myntos@localhost:5432/myntos":
+            raise ValueError(
+                "Default development DATABASE_URL credentials are forbidden in production"
+            )
+        return self
 
 
 def _key_material(secret: SecretStr | None) -> bytes | None:

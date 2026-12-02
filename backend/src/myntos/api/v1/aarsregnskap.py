@@ -867,7 +867,9 @@ async def prepare_with_systembruker(
             lock=payload.laas,
         )
     except (AarsregnskapClientError, AltinnError, MaskinportenError) as err:
-        logger.error("Årsregnskap systembruker prepare failed for company %s", context.company.id)
+        logger.exception(
+            "Årsregnskap systembruker prepare failed for company %s", context.company.id
+        )
         instance_id = err.instance_id if isinstance(err, AarsregnskapClientError) else None
         hoved_id = err.hovedskjema_data_id if isinstance(err, AarsregnskapClientError) else None
         under_id = err.underskjema_data_id if isinstance(err, AarsregnskapClientError) else None
@@ -1054,7 +1056,7 @@ async def prepare_or_submit_with_idporten(
                 prepared.ref, id_porten_altinn_token=altinn_token
             )
     except (AarsregnskapClientError, AltinnError) as err:
-        logger.error("Årsregnskap ID-porten send failed for company %s", context.company.id)
+        logger.exception("Årsregnskap ID-porten send failed for company %s", context.company.id)
         instance_id = err.instance_id if isinstance(err, AarsregnskapClientError) else None
         hoved_id = err.hovedskjema_data_id if isinstance(err, AarsregnskapClientError) else None
         under_id = err.underskjema_data_id if isinstance(err, AarsregnskapClientError) else None
@@ -1268,7 +1270,7 @@ async def sign_aarsregnskap_filing(
             filing.locked_at = utc_now()
         result = await client.sign_and_submit(ref, id_porten_altinn_token=altinn_token)
     except (AarsregnskapClientError, AltinnInstanceError, AltinnError) as err:
-        logger.error("Årsregnskap signing failed for filing %s", filing.id)
+        logger.exception("Årsregnskap signing failed for filing %s", filing.id)
         filing.status = AarsregnskapFilingStatus.FEILET.value
         filing.error = str(err)[:1000]
         await db.flush()
@@ -1355,7 +1357,7 @@ async def refresh_aarsregnskap_status(
         altinn_token = (await exchange_id_porten_token(id_porten_token)).value
         result = await _client_for(app_url).fetch_status(ref, token=altinn_token)
     except (AarsregnskapClientError, AltinnInstanceError, AltinnError):
-        logger.error("Årsregnskap status poll failed for filing %s", filing.id)
+        logger.exception("Årsregnskap status poll failed for filing %s", filing.id)
         return JSONResponse(
             status_code=502,
             content={

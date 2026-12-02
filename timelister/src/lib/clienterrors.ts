@@ -1,0 +1,453 @@
+/**
+ * Anonymous, zero-PII browser error reporting to `POST /api/v1/klientfeil`
+ * for timelister.myntos.no (docs/operator.md).
+ */
+
+export type ClientApp = 'web' | 'timelister' | 'ansatt';
+
+export type ClientErrorKind =
+  | 'unhandled_error'
+  | 'unhandled_rejection'
+  | 'api_invalid_json'
+  | 'api_unexpected_5xx'
+  | 'sse_corrupt_frame'
+  | 'wrong_company'
+  | 'caught_error';
+
+export interface ClientErrorFrame {
+  file: string;
+  line: number;
+  function: string;
+}
+
+export interface ClientErrorPayload {
+  app: ClientApp;
+  kind: ClientErrorKind;
+  exception: string;
+  page: string;
+  frames: ClientErrorFrame[];
+}
+
+export interface EarlyErrorEntry {
+  kind: 'unhandled_error' | 'unhandled_rejection';
+  error?: unknown;
+  filename?: string;
+  lineno?: number;
+  message?: string;
+}
+
+declare global {
+  interface Window {
+    __myntosEarlyErrors?: EarlyErrorEntry[];
+    __myntosEarlyCleanup?: () => void;
+  }
+}
+
+const APP: ClientApp = 'timelister';
+const MAX_REPORTS_PER_LOAD = 5;
+const MAX_PENDING_BEFORE_CONSENT = 10;
+const MAX_FRAMES = 25;
+
+interface PendingReport {
+  kind: ClientErrorKind;
+  error?: unknown;
+  opts?: { filename?: string; lineno?: number; page?: string };
+}
+
+const EXCEPTION_RE = /^[A-Za-z_][A-Za-z0-9_$.]{0,119}$/;
+const FUNC_RE = /^[A-Za-z0-9_$.<>/-]{1,120}$/;
+const UUID_SEGMENT_RE =
+  /\/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(?=\/|$)/g;
+const NUMERIC_SEGMENT_RE = /\/\d+(?=\/|$)/g;
+const LONG_TOKEN_SEGMENT_RE = /\/[A-Za-z0-9_-]{20,}(?=\/|$)/g;
+const IGNORED_URL_SCHEMES = [
+  'chrome-extension:',
+  'moz-extension:',
+  'safari-extension:',
+  'safari-web-extension:',
+  'webkit-masked-url:',
+  'about:',
+  'blob:',
+  'data:',
+  'eval',
+];
+
+const DEFAULT_API_BASE_URL = (
+  import.meta.env.PUBLIC_API_BASE_URL ?? 'http://localhost:8000'
+).replace(/\/+$/, '');
+
+let installed = false;
+let configuredApiBase = DEFAULT_API_BASE_URL;
+let sentCount = 0;
+let sending = false;
+let reportingEnabled: boolean | null = null;
+const sentKeys = new Set<string>();
+const pendingQueue: PendingReport[] = [];
+
+export function setClientErrorReportingEnabled(enabled: boolean): void {
+  reportingEnabled = enabled;
+  if (!enabled) {
+    pendingQueue.length = 0;
+    return;
+  }
+  if (pendingQueue.length > 0) {
+    const queued = pendingQueue.splice(0, pendingQueue.length);
+    for (const item of queued) {
+      reportClientError(item.kind, item.error, item.opts);
+    }
+  }
+}
+
+function isAwaitingCompanyPreference(): boolean {
+  return (
+    reportingEnabled === null &&
+    typeof document !== 'undefined' &&
+    document.documentElement?.dataset?.auth === 'inn'
+  );
+}
+
+function isReportingAllowed(): boolean {
+  if (reportingEnabled === false) return false;
+  if (isAwaitingCompanyPreference()) {
+    return false;
+  }
+  return true;
+}
+
+export function sanitizePagePath(raw: string | undefined): string {
+  if (!raw) return '/';
+  let cleaned = raw.trim();
+  const qIdx = cleaned.indexOf('?');
+  if (qIdx !== -1) cleaned = cleaned.slice(0, qIdx);
+  const hIdx = cleaned.indexOf('#');
+  if (hIdx !== -1) cleaned = cleaned.slice(0, hIdx);
+  if (!cleaned.startsWith('/')) {
+    try {
+      cleaned = new URL(cleaned).pathname;
+    } catch {
+      return '/';
+    }
+  }
+  cleaned = cleaned
+    .replace(UUID_SEGMENT_RE, '/{id}')
+    .replace(NUMERIC_SEGMENT_RE, '/{id}')
+    .replace(LONG_TOKEN_SEGMENT_RE, '/{id}');
+  if (!cleaned || cleaned.includes('..') || cleaned.includes('@')) return '/';
+  return cleaned.slice(0, 200);
+}
+
+export function extractExceptionName(value: unknown): string {
+  if (typeof value === 'object' && value !== null && 'name' in value) {
+    const name = (value as { name?: unknown }).name;
+    if (typeof name === 'string') {
+      const trimmed = name.trim();
+      if (EXCEPTION_RE.test(trimmed)) return trimmed;
+    }
+  }
+  return 'Error';
+}
+
+function normalizeScriptFile(rawUrl: string, origin: string, page: string): string | null {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  const lower = trimmed.toLowerCase();
+  if (IGNORED_URL_SCHEMES.some((scheme) => lower.startsWith(scheme))) return null;
+
+  let path: string;
+  if (trimmed.startsWith('/')) {
+    path = trimmed.split('?', 1)[0].split('#', 1)[0];
+  } else {
+    try {
+      const parsed = new URL(trimmed);
+      if (origin && parsed.origin !== origin) return null;
+      path = parsed.pathname;
+    } catch {
+      return null;
+    }
+  }
+
+  if (path.includes('..') || path.includes('@')) return null;
+  if (
+    path.startsWith('/_astro/') ||
+    path.startsWith('frontend/') ||
+    path.startsWith('timelister/') ||
+    path.startsWith('ansatt/') ||
+    path === page
+  ) {
+    return path.slice(0, 200);
+  }
+  return null;
+}
+
+function sanitizeFunctionName(raw: string | undefined): string {
+  if (!raw) return '<anonymous>';
+  const cleaned = raw.trim().replace(/^async\s+/, '');
+  if (!cleaned || cleaned.includes('@') || !FUNC_RE.test(cleaned)) return '<anonymous>';
+  return cleaned;
+}
+
+export function parseStackFrames(
+  stack: string | undefined,
+  origin: string,
+  page: string,
+): ClientErrorFrame[] {
+  if (!stack) return [];
+  const frames: ClientErrorFrame[] = [];
+  for (const rawLine of stack.split('\n')) {
+    const line = rawLine.trim();
+    if (!line) continue;
+
+    let fnName: string | undefined;
+    let urlPart: string | undefined;
+    let lineNo = 0;
+
+    const v8Named = /^at\s+([^\s(]+)\s+\((.+):(\d+):(\d+)\)$/.exec(line);
+    const v8Anon = v8Named === null ? /^at\s+(.+):(\d+):(\d+)$/.exec(line) : null;
+    const gecko =
+      v8Named === null && v8Anon === null ? /^([^@]*)@(.+):(\d+):(\d+)$/.exec(line) : null;
+
+    if (v8Named !== null) {
+      fnName = v8Named[1];
+      urlPart = v8Named[2];
+      lineNo = Number.parseInt(v8Named[3], 10) || 0;
+    } else if (v8Anon !== null) {
+      urlPart = v8Anon[1];
+      lineNo = Number.parseInt(v8Anon[2], 10) || 0;
+    } else if (gecko !== null) {
+      fnName = gecko[1] || undefined;
+      urlPart = gecko[2];
+      lineNo = Number.parseInt(gecko[3], 10) || 0;
+    } else {
+      continue;
+    }
+
+    const file = normalizeScriptFile(urlPart, origin, page);
+    if (file === null) continue;
+    frames.push({
+      file,
+      line: Math.max(0, Math.min(lineNo, 1_000_000)),
+      function: sanitizeFunctionName(fnName),
+    });
+  }
+  frames.reverse();
+  return frames.slice(-MAX_FRAMES);
+}
+
+export function shouldIgnoreEvent(info: {
+  message?: string;
+  filename?: string;
+  error?: unknown;
+  origin: string;
+}): boolean {
+  const msg = (info.message ?? '').trim();
+  const lowerMsg = msg.toLowerCase();
+  if (msg === 'Script error.' || msg === 'Script error') return true;
+  if (lowerMsg.includes('resizeobserver loop')) return true;
+
+  const errName = extractExceptionName(info.error);
+  if (errName === 'AbortError') return true;
+
+  const errMsg =
+    typeof info.error === 'object' &&
+    info.error !== null &&
+    'message' in info.error &&
+    typeof (info.error as { message?: unknown }).message === 'string'
+      ? ((info.error as { message: string }).message || '').toLowerCase()
+      : '';
+  if (errMsg.includes('resizeobserver loop')) return true;
+
+  if (info.filename) {
+    const lowerFile = info.filename.toLowerCase();
+    if (IGNORED_URL_SCHEMES.some((scheme) => lowerFile.startsWith(scheme))) return true;
+    if (lowerFile.includes('googletagmanager.com') || lowerFile.includes('siteprefs')) return true;
+    if (info.origin && (lowerFile.startsWith('http://') || lowerFile.startsWith('https://'))) {
+      try {
+        if (new URL(info.filename).origin !== info.origin) return true;
+      } catch {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
+function buildPayload(
+  kind: ClientErrorKind,
+  error: unknown,
+  opts?: { filename?: string; lineno?: number; page?: string },
+): ClientErrorPayload {
+  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  const page = sanitizePagePath(
+    opts?.page ?? (typeof window !== 'undefined' ? window.location.pathname : '/'),
+  );
+  const stack =
+    typeof error === 'object' && error !== null && 'stack' in error
+      ? typeof (error as { stack?: unknown }).stack === 'string'
+        ? (error as { stack: string }).stack
+        : undefined
+      : undefined;
+  const frames = parseStackFrames(stack, origin, page);
+  if (frames.length === 0 && opts?.filename) {
+    const file = normalizeScriptFile(opts.filename, origin, page);
+    if (file !== null) {
+      frames.push({
+        file,
+        line: Math.max(0, Math.min(opts.lineno ?? 0, 1_000_000)),
+        function: '<global>',
+      });
+    }
+  }
+  return {
+    app: APP,
+    kind,
+    exception: extractExceptionName(error),
+    page,
+    frames,
+  };
+}
+
+export function reportClientError(
+  kind: ClientErrorKind,
+  error?: unknown,
+  opts?: { filename?: string; lineno?: number; page?: string },
+): void {
+  if (typeof window === 'undefined' || typeof fetch !== 'function') return;
+  if (isAwaitingCompanyPreference()) {
+    if (pendingQueue.length < MAX_PENDING_BEFORE_CONSENT) {
+      pendingQueue.push({ kind, error, opts });
+    }
+    return;
+  }
+  if (!isReportingAllowed()) return;
+  if (sending || sentCount >= MAX_REPORTS_PER_LOAD) return;
+
+  try {
+    const payload = buildPayload(kind, error, opts);
+    if (
+      (kind === 'unhandled_error' || kind === 'unhandled_rejection') &&
+      payload.frames.length === 0 &&
+      !(error instanceof Error)
+    ) {
+      return;
+    }
+    const top = payload.frames.at(-1);
+    const key = `${payload.kind}|${payload.exception}|${payload.page}|${top?.file ?? ''}:${top?.function ?? ''}`;
+    if (sentKeys.has(key)) return;
+    sentKeys.add(key);
+    sentCount += 1;
+
+    sending = true;
+    void fetch(`${configuredApiBase}/api/v1/klientfeil`, {
+      method: 'POST',
+      credentials: 'omit',
+      keepalive: true,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }).catch(() => undefined);
+  } catch {
+    // Error reporting must never crash the page or recurse.
+  } finally {
+    sending = false;
+  }
+}
+
+export function reportUnexpectedError(error: unknown): void {
+  if (typeof error === 'object' && error !== null && 'name' in error) {
+    const name = (error as { name?: unknown }).name;
+    if (name === 'ApiError' || name === 'WrongCompanyError' || name === 'AbortError') {
+      return;
+    }
+  }
+  reportClientError('caught_error', error);
+}
+
+export function installClientErrorReporting(options?: { apiBaseUrl?: string }): void {
+  if (options?.apiBaseUrl) {
+    configuredApiBase = options.apiBaseUrl.replace(/\/+$/, '');
+  }
+  if (typeof window === 'undefined' || installed) return;
+  installed = true;
+
+  const origin = window.location.origin;
+
+  if (typeof window.__myntosEarlyCleanup === 'function') {
+    try {
+      window.__myntosEarlyCleanup();
+    } catch {
+      // Ignore cleanup failures.
+    }
+    delete window.__myntosEarlyCleanup;
+  }
+
+  window.addEventListener('error', (event: ErrorEvent) => {
+    if (
+      shouldIgnoreEvent({
+        message: event.message,
+        filename: event.filename,
+        error: event.error,
+        origin,
+      })
+    ) {
+      return;
+    }
+    reportClientError('unhandled_error', event.error, {
+      filename: event.filename,
+      lineno: event.lineno,
+    });
+  });
+
+  window.addEventListener('unhandledrejection', (event: PromiseRejectionEvent) => {
+    const reason = event.reason;
+    if (typeof reason === 'object' && reason !== null && 'name' in reason) {
+      const name = (reason as { name?: unknown }).name;
+      if (name === 'ApiError' || name === 'WrongCompanyError' || name === 'AbortError') {
+        return;
+      }
+    }
+    if (shouldIgnoreEvent({ error: reason, origin })) return;
+    reportClientError('unhandled_rejection', reason);
+  });
+
+  const early = window.__myntosEarlyErrors;
+  if (Array.isArray(early) && early.length > 0) {
+    const queued = early.splice(0, early.length);
+    for (const item of queued) {
+      if (
+        item.kind === 'unhandled_rejection' &&
+        typeof item.error === 'object' &&
+        item.error !== null &&
+        'name' in item.error
+      ) {
+        const name = (item.error as { name?: unknown }).name;
+        if (name === 'ApiError' || name === 'WrongCompanyError' || name === 'AbortError') {
+          continue;
+        }
+      }
+      if (
+        shouldIgnoreEvent({
+          message: item.message,
+          filename: item.filename,
+          error: item.error,
+          origin,
+        })
+      ) {
+        continue;
+      }
+      reportClientError(item.kind, item.error, {
+        filename: item.filename,
+        lineno: item.lineno,
+      });
+    }
+  }
+}
+
+export function resetClientErrorReporting(): void {
+  installed = false;
+  configuredApiBase = DEFAULT_API_BASE_URL;
+  sentCount = 0;
+  sending = false;
+  reportingEnabled = null;
+  sentKeys.clear();
+  pendingQueue.length = 0;
+}

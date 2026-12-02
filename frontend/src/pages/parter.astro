@@ -1,4 +1,6 @@
 ---
+import Loader from '../components/Loader.astro';
+import Mascot from '../components/Mascot.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 ---
 
@@ -21,13 +23,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   </header>
 
   <p class="lead">
-    Betalingstypen forteller Skatteetaten <em>hva</em> pengene gjaldt. Kunden eller leverandøren
-    forteller <em>hvem</em> de gjaldt. Det er den delen en revisor spør etter, og den SAF-T
-    eksporterer som kunde- og leverandørreskontro.
+    Hold oversikt over kunder og leverandører til faktura, reskontro og SAF-T-eksport.
   </p>
 
   <p class="status" id="page-status" hidden></p>
-  <div class="empty" id="loading">Henter …</div>
+  <div class="loading-box" id="loading">
+    <Loader variant="screen" label="Henter kunder og leverandører …" />
+  </div>
 
   <div class="split" id="content" hidden>
     <div class="card form-card" id="form-card">
@@ -134,9 +136,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             <tbody id="parties"></tbody>
           </table>
         </div>
-        <p class="empty" id="parties-empty" hidden>
-          Ingen registrert ennå. Den første kunden eller leverandøren legges til i skjemaet.
-        </p>
+        <div class="empty-box empty-box-compact" id="parties-empty" hidden>
+          <Mascot pose="velkommen" width={100} />
+          <p>Ingen registrert ennå. Den første kunden eller leverandøren legges til i skjemaet.</p>
+        </div>
       </div>
     </div>
   </div>

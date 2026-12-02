@@ -28,6 +28,9 @@ _session_factory: async_sessionmaker[AsyncSession] | None = None
 # far end can close it underneath us. Five minutes is when Neon suspends an idle
 # compute; four gives the check somewhere to stand.
 POOL_RECYCLE_SECONDS = 240
+POOL_SIZE = 10
+POOL_MAX_OVERFLOW = 20
+POOL_TIMEOUT_SECONDS = 30
 
 
 def get_engine() -> AsyncEngine:
@@ -58,11 +61,26 @@ def get_engine() -> AsyncEngine:
     """
     global _engine
     if _engine is None:
-        _engine = create_async_engine(
-            get_settings().database_url,
-            pool_recycle=POOL_RECYCLE_SECONDS,
-        )
+        url = get_settings().database_url
+        kwargs: dict[str, object] = {"pool_recycle": POOL_RECYCLE_SECONDS}
+        if not url.startswith("sqlite"):
+            kwargs.update(
+                pool_size=POOL_SIZE,
+                max_overflow=POOL_MAX_OVERFLOW,
+                pool_timeout=POOL_TIMEOUT_SECONDS,
+            )
+        _engine = create_async_engine(url, **kwargs)
     return _engine
+
+
+async def dispose_engine() -> None:
+    """Dispose the global engine on application shutdown if it was initialized."""
+    global _engine, _session_factory
+    if _engine is not None:
+        engine = _engine
+        _engine = None
+        _session_factory = None
+        await engine.dispose()
 
 
 def get_session_factory() -> async_sessionmaker[AsyncSession]:

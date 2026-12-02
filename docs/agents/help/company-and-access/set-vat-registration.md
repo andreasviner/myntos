@@ -35,10 +35,13 @@ with the date the registration took effect.
    merverdiavgift»).
 3. Choose «Registrert i Merverdiavgiftsregisteret» or «Ikke registrert», and
    press «Lagre».
-4. When the company is registered, a line «Registrert fra» appears. It says
-   «Fra regnskapets start» until a date is set. If the registration took
-   effect after the books began, press its pencil («Endre registrert fra»),
-   type the date as ÅÅÅÅ-MM-DD (for example 2026-03-01), and press «Lagre».
+4. When the company is registered, a line «Registrert fra» appears. Myntos fills
+   it in from Enhetsregisteret's VAT registration date when fetching from the
+   register (otherwise it says «Fra regnskapets start» until a date is set). If
+   the registration took effect on a different date (for example an earlier
+   termin in Skatteetaten's vedtak), press its pencil («Endre registrert fra»),
+   type the date as ÅÅÅÅ-MM-DD (for example 2026-03-01), and press «Lagre» — or
+   adjust «Mva-registrert fra» directly on the MVA page (`https://myntos.no/mva/`).
    Leave it empty if the company was registered when the books started.
 
 ## If something stops them

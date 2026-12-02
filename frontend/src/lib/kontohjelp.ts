@@ -163,7 +163,7 @@ export const ROUTE_HELP_FALLBACK: Record<string, RouteHelpFallback> = {
   '/innkommende/': {
     route: '/innkommende/',
     pageTitle: 'Mottatt (EHF og e-post)',
-    summary: 'Kontroller og bokfør leverandørfakturaer mottatt via Peppol EHF eller e-post.',
+    summary: 'Kontroller og bokfør leverandørfakturaer mottatt som e-faktura (EHF) eller på e-post.',
     suggestedQueries: ['varekjøp', 'programvare', 'strøm', 'husleie'],
   },
   '/bank/': {
@@ -321,7 +321,7 @@ export const ROUTE_HELP_FALLBACK: Record<string, RouteHelpFallback> = {
   '/organisasjon/': {
     route: '/organisasjon/',
     pageTitle: 'Innstillinger for selskapet',
-    summary: 'Bankkontonumre, mva-status, EHF/Peppol, medlemmer, revisor, KI og API-nøkler.',
+    summary: 'Bankkontonumre, mva-status, e-faktura (EHF), medlemmer, revisor, KI og API-nøkler.',
     suggestedQueries: ['stiftelseskostnader', 'mva-oppgjør'],
   },
   '/bilag/': {
@@ -387,7 +387,7 @@ export const ROUTE_HELP_FALLBACK: Record<string, RouteHelpFallback> = {
   '/ki/': {
     route: '/ki/',
     pageTitle: 'KI-samtale med regnskapet',
-    summary: 'Still spørsmål om regnskapet i vanlig norsk. Kjører hos Løynd innenfor EØS.',
+    summary: 'Still spørsmål om regnskapet i vanlig norsk. Kjører i Norge og EU uten modelltrening.',
     suggestedQueries: ['representasjon', 'programvare utland', 'driftsmiddel'],
   },
   '/kontohjelp/': {
@@ -732,7 +732,10 @@ export function appliesToLabel(value: KontohjelpAppliesTo): string {
 }
 
 export function appPathLabel(path: string): string {
-  return APP_PATH_LABELS[normalizeRoutePath(path)] ?? `Åpne ${path}`;
+  const normalized = normalizeRoutePath(path);
+  return Object.hasOwn(APP_PATH_LABELS, normalized)
+    ? APP_PATH_LABELS[normalized]
+    : `Åpne ${path}`;
 }
 
 /**
@@ -764,17 +767,35 @@ export function shouldHandleHelpShortcut(event: {
 }
 
 /**
- * Resolve a markdown link target to a safe site-relative or https URL.
- * Rejects javascript: and other unsafe schemes.
+ * Resolve a markdown link target to a safe site-relative or http(s) URL.
+ * Rejects javascript:, data:, blob:, embedded credentials, control characters,
+ * and protocol-relative or backslash-smuggled origins.
  */
 export function safeMarkdownHref(href: string): string | null {
   const trimmed = href.trim();
-  if (trimmed.startsWith('https://myntos.no/')) {
-    return trimmed.slice('https://myntos.no'.length) || '/';
+  if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return null;
+  if (trimmed.startsWith('/')) {
+    if (trimmed.startsWith('//') || trimmed.startsWith('/\\')) return null;
+    try {
+      const base = 'https://myntos.invalid';
+      const parsed = new URL(trimmed, base);
+      if (parsed.origin !== base) return null;
+      return parsed.pathname + parsed.search + parsed.hash;
+    } catch {
+      return null;
+    }
   }
-  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return trimmed;
-  if (trimmed.startsWith('https://') || trimmed.startsWith('http://')) return trimmed;
-  return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+    if (!parsed.hostname || parsed.username !== '' || parsed.password !== '') return null;
+    if (parsed.origin === 'https://myntos.no') {
+      return parsed.pathname + parsed.search + parsed.hash;
+    }
+    return trimmed;
+  } catch {
+    return null;
+  }
 }
 
 /** Append inline markdown tokens (bold, code, links) into `parent` without innerHTML. */
@@ -964,4 +985,52 @@ export function renderMarkdownToFragment(markdown: string, doc: Document = docum
   }
 
   return fragment;
+}
+
+export interface HelpArticleButtonItem {
+  url: string;
+  title: string;
+}
+
+/**
+ * Combine curated Norwegian route articles (from the backend catalogue) with
+ * the build-time embedded articles for the current page, deduplicated by URL
+ * so curated Bokmål titles always appear first in the help drawer.
+ */
+export function mergeDrawerHelpArticles(
+  curated: readonly { title: string; path: string }[],
+  embedded: readonly HelpArticleMeta[],
+): HelpArticleButtonItem[] {
+  const seen = new Set<string>();
+  const merged: HelpArticleButtonItem[] = [];
+  for (const item of curated) {
+    const url = item.path.trim();
+    const title = item.title.trim();
+    if (url === '' || title === '' || seen.has(url)) continue;
+    seen.add(url);
+    merged.push({ url, title });
+  }
+  for (const article of embedded) {
+    if (seen.has(article.url)) continue;
+    seen.add(article.url);
+    merged.push({ url: article.url, title: article.title });
+  }
+  return merged;
+}
+
+/**
+ * Strip agent-routing clauses («Use when someone asks …») from help-article
+ * frontmatter descriptions and trim cleanly to a scannable card snippet so the
+ * in-app help drawer stays concise instead of showing raw AI routing prompts.
+ */
+export function formatArticleSummary(description: string, maxLength = 135): string {
+  const cleaned = description
+    .replace(/\s+(?:Use|Read|Consult)\s+when\b[\s\S]*$/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (cleaned.length <= maxLength) return cleaned;
+  const slice = cleaned.slice(0, maxLength - 1);
+  const boundary = slice.lastIndexOf(' ');
+  const cut = boundary > maxLength * 0.55 ? slice.slice(0, boundary) : slice;
+  return `${cut.replace(/[,;:\-–]+$/, '')} …`;
 }

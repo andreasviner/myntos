@@ -52,30 +52,81 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from myntos.aarsregnskap.models import AarsregnskapDraft, AarsregnskapFiling
 from myntos.aksjonaer.models import AksjonaerFiling, ShareClass, ShareEvent
 from myntos.amelding.models import AmeldingReconciliation, AmeldingSubmission
+from myntos.auth.oauth_models import OAuthAuthCode, OAuthClient, SandboxCompany
+from myntos.auth.passkey_models import (
+    CompanySecurityPolicy,
+    PasskeyChallenge,
+    PasskeyCredential,
+)
 from myntos.core.clock import utc_now
-from myntos.domain.anlegg.models import FixedAssetAccountingEvent
+from myntos.domain.altinn.models import CompanySystemUser
+from myntos.domain.analyse.models import KiFindingDismissal, KiRun
+from myntos.domain.anlegg.models import (
+    FixedAsset,
+    FixedAssetAccountingEvent,
+    FixedAssetOpening,
+)
+from myntos.domain.arsoppgjor.landbruk_models import FarmCount, FarmTaxCard, FarmWithdrawal
 from myntos.domain.arsoppgjor.models import FinancialYearEvent
 from myntos.domain.attestering.models import (
     AttesteringRequest,
     AttesteringRule,
     AttesteringStep,
 )
+from myntos.domain.avtaler.models import CompanyContract, ControlChecklist
 from myntos.domain.bank.models import (
     BankLineVoucherMatch,
     BankRule,
     BankStatementFile,
     BankStatementLine,
 )
+from myntos.domain.bank.payment_models import (
+    BankConsent,
+    BankVoucherSplitLine,
+    OcrImportFile,
+    PaymentBatch,
+)
 from myntos.domain.bilag.models import Attachment
+from myntos.domain.budsjett.models import Budget
+from myntos.domain.byraa.models import (
+    AmlKycCheck,
+    ClientChecklist,
+    ClientChecklistItem,
+    EngagementLetter,
+    VoucherComment,
+)
+from myntos.domain.crm.models import CrmActivity, CrmDeal
 from myntos.domain.data_sharing.models import DataSharingChoice, DataSharingLevel
 from myntos.domain.faktura.models import InvoiceReminder, RecurringInvoice, SalesDocument
+from myntos.domain.faktura.portal_models import (
+    AutoPurringPlan,
+    DocumentEmailLog,
+    DocumentShareLink,
+    InvoiceExtraAttachment,
+)
+from myntos.domain.firmakort.models import CardTransaction, CorporateCard
+from myntos.domain.forening.models import DonorGift
+from myntos.domain.fravaer.models import (
+    AbsenceRecord,
+    InntektsmeldingDraft,
+    VacationEntitlement,
+)
+from myntos.domain.frister.models import CompanyCalendarFeed
+from myntos.domain.hr.models import (
+    HrChecklistItem,
+    HrContract,
+    HrEmployeeProfile,
+)
 from myntos.domain.identity.errors import ErasureBlockedError
 from myntos.domain.identity.models import (
     AgentApproval,
     AgentApprovalFile,
+    AgentApprovalStatus,
     AgentKey,
     AgentKeyStop,
     AgentToken,
+    BiometricDevice,
+    BiometricLoginChallenge,
     CompanyMembership,
     GovernmentLoginAttempt,
     OAuthLoginAttempt,
@@ -93,6 +144,21 @@ from myntos.domain.identity.models import (
     UserTotp,
 )
 from myntos.domain.identity.service import _unique_slug, normalise_email
+from myntos.domain.ki.chat_actions import KiChatActionRecord
+from myntos.domain.ki.models import (
+    KiChatMessage,
+    KiChatScope,
+    KiChatThread,
+    KiCustomBackend,
+    KiPeriod,
+    KiSubscription,
+)
+from myntos.domain.klima.models import ClimateActivityOverride
+from myntos.domain.konsern.models import (
+    AdvancedTaxSchedule,
+    CompanyGroup,
+    IntercompanyElimination,
+)
 
 # Models only, never services, for the reason identity.service gives for
 # importing Company: whether an account may go is a question about which books
@@ -103,6 +169,7 @@ from myntos.domain.laan.models import (
     DividendDecision,
     DividendPayout,
 )
+from myntos.domain.lager.models import PurchaseOrder, StockMovement
 from myntos.domain.ledger.models import (
     Account,
     AccountGrouping,
@@ -121,15 +188,42 @@ from myntos.domain.leverandor.models import (
     SupplierPrepaymentApplication,
 )
 from myntos.domain.lonn.models import Employee, NavRefundClaim, PayrollRun, PayrollSettings
+from myntos.domain.mottak.autopost_models import AutopostSettings, SupplierCodingRule
 from myntos.domain.mottak.models import IncomingMailDocument
 from myntos.domain.mva.models import MvaFiling, MvaFilingElsewhere
 from myntos.domain.peppol.models import PeppolIncomingDocument
 from myntos.domain.periodisering.models import AccrualSchedule
 from myntos.domain.reise.models import TravelClaim
+from myntos.domain.skatt_ekstra.models import (
+    CustomsDeclaration,
+    LineQuantity,
+    LiquidationCase,
+)
 from myntos.domain.tilbud.models import Quote
-from myntos.domain.timer.models import Project, ProjectRebillExpense, TimeEntry
+from myntos.domain.timer.models import (
+    ActiveClockIn,
+    EmployeeTimeSettings,
+    Project,
+    ProjectMember,
+    ProjectMilestoneInvoice,
+    ProjectRebillExpense,
+    TimeEntry,
+    TimesheetPeriod,
+)
+from myntos.domain.vaktplan.models import (
+    ResourceAllocation,
+    ShiftSwapRequest,
+    WorkShift,
+)
+from myntos.domain.verdipapirer.models import FormueValuation, OwnedSecurity
 from myntos.domain.webhooks.models import WebhookEndpoint
-from myntos.skattemelding.models import SkattemeldingFiling
+from myntos.saft.models import ImportedDocument, SaftImport
+from myntos.skattemelding.models import (
+    SkattemeldingAttachment,
+    SkattemeldingFiling,
+    SkattemeldingValidationJob,
+)
+from myntos.storage.base import DocumentStorage
 
 # The address a tombstone is left with. ``.invalid`` is reserved (RFC 2606), so
 # it can never be delivered to, and pydantic's EmailStr refuses it, so nobody
@@ -241,6 +335,11 @@ async def has_books(db: AsyncSession, company_id: int) -> bool:
         exists().where(CompanyLoanEvent.company_id == company_id),
         exists().where(DividendDecision.company_id == company_id),
         exists().where(DividendPayout.company_id == company_id),
+        # Payment batches, OCR/camt.054 files, migrated documents, and tax attachments (§ 13).
+        exists().where(PaymentBatch.company_id == company_id),
+        exists().where(OcrImportFile.company_id == company_id),
+        exists().where(ImportedDocument.company_id == company_id),
+        exists().where(SkattemeldingAttachment.company_id == company_id),
     )
     for check in checks:
         if await db.scalar(select(check)):
@@ -349,6 +448,23 @@ async def is_named_by_records(db: AsyncSession, user_id: int) -> bool:
         exists().where(CompanyLoanEvent.created_by_user_id == user_id),
         exists().where(DividendDecision.created_by_user_id == user_id),
         exists().where(DividendPayout.created_by_user_id == user_id),
+        # Fixed asset register, agricultural tax/count records, securities/wealth valuations,
+        # SAF-T migration records, imported primary documents, and tax attachments (SEC-30).
+        exists().where(FixedAsset.created_by_user_id == user_id),
+        exists().where(FixedAssetOpening.created_by_user_id == user_id),
+        exists().where(FarmCount.created_by_user_id == user_id),
+        exists().where(FarmWithdrawal.created_by_user_id == user_id),
+        exists().where(FarmTaxCard.updated_by_user_id == user_id),
+        exists().where(OwnedSecurity.created_by_user_id == user_id),
+        exists().where(FormueValuation.created_by_user_id == user_id),
+        exists().where(ImportedDocument.kept_by_user_id == user_id),
+        exists().where(
+            or_(
+                SaftImport.created_by_user_id == user_id,
+                SaftImport.posted_by_user_id == user_id,
+            )
+        ),
+        exists().where(SkattemeldingAttachment.created_by_user_id == user_id),
     )
     for check in checks:
         if await db.scalar(select(check)):
@@ -421,13 +537,20 @@ def _refusal(plan: ErasurePlan) -> str:
     return " ".join(sentences)
 
 
-async def erase_account(db: AsyncSession, user: User) -> ErasurePlan:
+async def erase_account(
+    db: AsyncSession,
+    user: User,
+    *,
+    storage: DocumentStorage | None = None,
+) -> ErasurePlan:
     """Delete ``user``'s personal data, keeping only what the books must.
 
     Re-plans rather than trusting a plan the caller holds: membership can
     change between the confirmation page and the button, and the refusal has to
     be about the state the deletion would actually act on.
     """
+    from myntos.auth import idempotency
+
     plan = await plan_erasure(db, user)
     if plan.blocked:
         raise ErasureBlockedError(_refusal(plan))
@@ -438,12 +561,35 @@ async def erase_account(db: AsyncSession, user: User) -> ErasurePlan:
     await db.flush()
     user_id = user.id
 
-    # Books nobody else is on and nothing was entered in. The database cascades
-    # take the seeded chart, VAT codes, bank accounts, register snapshot and
-    # any pending invitations with them.
+    # Books nobody else is on and nothing was entered in. Collect any uploaded
+    # logos or extra attachments before cascade deletion so R2 objects are not
+    # orphaned (SEC-30), and purge any cached idempotency responses.
     empty = [o.company_id for o in plan.companies if o.fate is CompanyFate.DELETED]
+    orphan_storage_keys: list[str] = []
     if empty:
+        logo_keys = [
+            k
+            for k in await db.scalars(
+                select(Company.logo_storage_key).where(
+                    Company.id.in_(empty), Company.logo_storage_key.is_not(None)
+                )
+            )
+            if k
+        ]
+        extra_keys = list(
+            await db.scalars(
+                select(InvoiceExtraAttachment.storage_key).where(
+                    InvoiceExtraAttachment.company_id.in_(empty)
+                )
+            )
+        )
+        orphan_storage_keys = list(dict.fromkeys(logo_keys + extra_keys))
+        for cid in empty:
+            await idempotency.purge_for_company(db, cid)
         await db.execute(delete(Company).where(Company.id.in_(empty)))
+
+    # Purge cached idempotency responses created by this user across all companies (SEC-30).
+    await idempotency.purge_for_user(db, user_id=user_id)
 
     # Invitations addressed to this person, pending or taken up. The address is
     # theirs, and the access it led to is going anyway. Invitations they *sent*
@@ -488,19 +634,44 @@ async def erase_account(db: AsyncSession, user: User) -> ErasurePlan:
         )
     )
     # What those keys were waiting to have approved can never run now, so the
-    # files sent with it go too. The requests stay as a record of what was
-    # asked, like the keys; a request that ran left its files in the bilag
-    # archive, which is where the books keep them.
+    # files and unexecuted request payloads sent with it go too (SEC-30). The
+    # requests stay as a record of what was asked, like the keys; a request that
+    # ran left its files in the bilag archive, which is where the books keep them.
+    user_key_ids = select(AgentKey.id).where(AgentKey.user_id == user_id)
     await db.execute(
         update(AgentApprovalFile)
         .where(
             AgentApprovalFile.approval_id.in_(
-                select(AgentApproval.id)
-                .join(AgentKey, AgentKey.id == AgentApproval.key_id)
-                .where(AgentKey.user_id == user_id)
+                select(AgentApproval.id).where(AgentApproval.key_id.in_(user_key_ids))
             )
         )
         .values(content=None)
+    )
+    await db.execute(
+        update(AgentApproval)
+        .where(
+            AgentApproval.key_id.in_(user_key_ids),
+            AgentApproval.status != AgentApprovalStatus.DONE,
+        )
+        .values(body=None, form=None)
+    )
+
+    # Employee-scoped AI chat threads are strictly private personal data of the
+    # employee (separate from the company's books): delete threads, messages,
+    # and action proposals outright on account erasure (SEC-30).
+    employee_thread_ids = select(KiChatThread.id).where(
+        KiChatThread.scope == KiChatScope.EMPLOYEE.value,
+        KiChatThread.created_by_user_id == user_id,
+    )
+    await db.execute(
+        delete(KiChatActionRecord).where(KiChatActionRecord.thread_id.in_(employee_thread_ids))
+    )
+    await db.execute(delete(KiChatMessage).where(KiChatMessage.thread_id.in_(employee_thread_ids)))
+    await db.execute(
+        delete(KiChatThread).where(
+            KiChatThread.scope == KiChatScope.EMPLOYEE.value,
+            KiChatThread.created_by_user_id == user_id,
+        )
     )
 
     # Recurring invoice templates, commercial quotes, bank rules, time tracking
@@ -559,6 +730,82 @@ async def erase_account(db: AsyncSession, user: User) -> ErasurePlan:
         .where(AttesteringRule.approver_user_id == user_id)
         .values(approver_user_id=None)
     )
+    # Wave 5 & 6 operational/HR/absence/payment/portal actor FKs: detach cleanly
+    # on erasure (including tombstones where ON DELETE SET NULL would not fire).
+    for model_cls, fk_col in (
+        (PaymentBatch, PaymentBatch.created_by_user_id),
+        (PaymentBatch, PaymentBatch.approved_by_user_id),
+        (PaymentBatch, PaymentBatch.second_approved_by_user_id),
+        (PaymentBatch, PaymentBatch.exported_by_user_id),
+        (BankConsent, BankConsent.created_by_user_id),
+        (OcrImportFile, OcrImportFile.uploaded_by_user_id),
+        (OcrImportFile, OcrImportFile.settled_by_user_id),
+        (BankVoucherSplitLine, BankVoucherSplitLine.matched_by_user_id),
+        (EmployeeTimeSettings, EmployeeTimeSettings.updated_by_user_id),
+        (ActiveClockIn, ActiveClockIn.user_id),
+        (TimesheetPeriod, TimesheetPeriod.user_id),
+        (TimesheetPeriod, TimesheetPeriod.submitted_by_user_id),
+        (TimesheetPeriod, TimesheetPeriod.approved_by_user_id),
+        (ProjectMilestoneInvoice, ProjectMilestoneInvoice.created_by_user_id),
+        (VacationEntitlement, VacationEntitlement.updated_by_user_id),
+        (AbsenceRecord, AbsenceRecord.requested_by_user_id),
+        (AbsenceRecord, AbsenceRecord.approved_by_user_id),
+        (InntektsmeldingDraft, InntektsmeldingDraft.created_by_user_id),
+        (Employee, Employee.user_id),
+        (HrEmployeeProfile, HrEmployeeProfile.updated_by_user_id),
+        (HrContract, HrContract.created_by_user_id),
+        (HrChecklistItem, HrChecklistItem.completed_by_user_id),
+        (DocumentShareLink, DocumentShareLink.created_by_user_id),
+        (DocumentEmailLog, DocumentEmailLog.sent_by_user_id),
+        (InvoiceExtraAttachment, InvoiceExtraAttachment.uploaded_by_user_id),
+        (AutoPurringPlan, AutoPurringPlan.updated_by_user_id),
+        # Wave 7-9 operational actor FKs: detach cleanly on erasure.
+        (CorporateCard, CorporateCard.created_by_user_id),
+        (CardTransaction, CardTransaction.created_by_user_id),
+        (AutopostSettings, AutopostSettings.updated_by_user_id),
+        (SupplierCodingRule, SupplierCodingRule.created_by_user_id),
+        (KiChatActionRecord, KiChatActionRecord.executed_by_user_id),
+        (AmlKycCheck, AmlKycCheck.reviewed_by_user_id),
+        (EngagementLetter, EngagementLetter.created_by_user_id),
+        (ClientChecklist, ClientChecklist.created_by_user_id),
+        (ClientChecklistItem, ClientChecklistItem.completed_by_user_id),
+        (VoucherComment, VoucherComment.author_user_id),
+        (VoucherComment, VoucherComment.resolved_by_user_id),
+        (CompanySecurityPolicy, CompanySecurityPolicy.updated_by_user_id),
+        (OAuthClient, OAuthClient.created_by_user_id),
+        (SandboxCompany, SandboxCompany.created_by_user_id),
+        (CustomsDeclaration, CustomsDeclaration.created_by_user_id),
+        (LiquidationCase, LiquidationCase.updated_by_user_id),
+        (LineQuantity, LineQuantity.created_by_user_id),
+        (PurchaseOrder, PurchaseOrder.created_by_user_id),
+        (StockMovement, StockMovement.created_by_user_id),
+        (CrmDeal, CrmDeal.owner_user_id),
+        (CrmActivity, CrmActivity.created_by_user_id),
+        (WorkShift, WorkShift.created_by_user_id),
+        (ShiftSwapRequest, ShiftSwapRequest.decided_by_user_id),
+        (ResourceAllocation, ResourceAllocation.created_by_user_id),
+        (CompanyGroup, CompanyGroup.created_by_user_id),
+        (IntercompanyElimination, IntercompanyElimination.created_by_user_id),
+        (AdvancedTaxSchedule, AdvancedTaxSchedule.updated_by_user_id),
+        (DonorGift, DonorGift.created_by_user_id),
+        (CompanyContract, CompanyContract.created_by_user_id),
+        (ControlChecklist, ControlChecklist.created_by_user_id),
+        (ClimateActivityOverride, ClimateActivityOverride.created_by_user_id),
+        # Remaining operational, AI, budget, calendar, and transient actor FKs (SEC-30).
+        (KiChatThread, KiChatThread.created_by_user_id),
+        (KiChatMessage, KiChatMessage.created_by_user_id),
+        (KiRun, KiRun.requested_by_user_id),
+        (KiFindingDismissal, KiFindingDismissal.dismissed_by_user_id),
+        (KiPeriod, KiPeriod.bought_by_user_id),
+        (KiSubscription, KiSubscription.activated_by_user_id),
+        (KiCustomBackend, KiCustomBackend.updated_by_user_id),
+        (CompanySystemUser, CompanySystemUser.requested_by_user_id),
+        (Budget, Budget.created_by_user_id),
+        (CompanyCalendarFeed, CompanyCalendarFeed.created_by_user_id),
+        (AgentApproval, AgentApproval.decided_by_user_id),
+        (SkattemeldingValidationJob, SkattemeldingValidationJob.created_by_user_id),
+    ):
+        await db.execute(update(model_cls).where(fk_col == user_id).values({fk_col.key: None}))
 
     # Everything that is the person rather than the books. Sessions go
     # entirely, not merely revoked: "when was I logged out, and from where" is
@@ -574,6 +821,15 @@ async def erase_account(db: AsyncSession, user: User) -> ErasurePlan:
         (TotpLoginChallenge, TotpLoginChallenge.user_id),
         (UserRecoveryCode, UserRecoveryCode.user_id),
         (UserTotp, UserTotp.user_id),
+        # Enrolled mobile biometric device keys and in-flight login challenges
+        # belong strictly to the person and must be gone on tombstones too.
+        (BiometricLoginChallenge, BiometricLoginChallenge.user_id),
+        (BiometricDevice, BiometricDevice.user_id),
+        # WebAuthn passkeys, challenges and ephemeral OAuth 2.1 authorization codes
+        # belong strictly to the person and must be gone on tombstones too.
+        (PasskeyChallenge, PasskeyChallenge.user_id),
+        (PasskeyCredential, PasskeyCredential.user_id),
+        (OAuthAuthCode, OAuthAuthCode.user_id),
         # Every provider alike, BankID included: the row is the person's way
         # in, and for BankID it is also the broker's pseudonym for them.
         (UserIdentity, UserIdentity.user_id),
@@ -582,6 +838,7 @@ async def erase_account(db: AsyncSession, user: User) -> ErasurePlan:
         (OAuthLoginAttempt, OAuthLoginAttempt.user_id),
         (UserGovernmentIdentity, UserGovernmentIdentity.user_id),
         (GovernmentLoginAttempt, GovernmentLoginAttempt.user_id),
+        (ProjectMember, ProjectMember.user_id),
         (CompanyMembership, CompanyMembership.user_id),
     ):
         await db.execute(delete(table).where(column == user_id))
@@ -604,6 +861,9 @@ async def erase_account(db: AsyncSession, user: User) -> ErasurePlan:
         await db.execute(delete(User).where(User.id == user_id))
         db.expunge(user)
     await db.flush()
+    if storage is not None:
+        for key in orphan_storage_keys:
+            await storage.delete(key)
     return plan
 
 

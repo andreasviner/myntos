@@ -50,6 +50,9 @@ All paths are on `https://api.myntos.no`.
    `unit_code` (the UN/ECE Rec 20 code used on invoice lines, such as `EA` for
    `stk` or `HUR` for `time`), `unit_price`, `cost_price`, `tax_code`,
    `sales_account_number`, `active`, `created_at` and `updated_at`.
+   To fetch one product directly by its id, call
+   `GET /api/v1/companies/{company_id}/produkter/{product_id}` (404
+   `product_not_found` if absent).
 
 2. **Create a product.**
    `POST /api/v1/companies/{company_id}/produkter`

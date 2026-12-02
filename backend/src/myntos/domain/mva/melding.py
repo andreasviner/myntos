@@ -41,6 +41,7 @@ either.
 
 from __future__ import annotations
 
+import logging
 import xml.etree.ElementTree as ET
 from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
@@ -522,10 +523,14 @@ class Valideringsresultat:
         return bool(self.avvik) or self.status.lower() != "ingen avvik"
 
 
+logger = logging.getLogger(__name__)
+
+
 def parse_validation(content: bytes) -> Valideringsresultat:
     try:
         root = ET.fromstring(content)  # noqa: S314 - see _parse_note
     except ET.ParseError:
+        logger.exception("Skatteetaten MVA validation XML could not be parsed")
         return Valideringsresultat(status="uleselig svar", readable=False)
 
     status = _text(root, "avvikVedMeldingslevering") or _text(root, "status")
@@ -557,6 +562,7 @@ def parse_validation(content: bytes) -> Valideringsresultat:
                 )
             )
     if status is None:
+        logger.error("Skatteetaten MVA validation XML had no status element")
         return Valideringsresultat(status="uleselig svar", avvik=tuple(findings), readable=False)
     return Valideringsresultat(status=status, avvik=tuple(findings))
 
@@ -576,6 +582,7 @@ def parse_payment(content: bytes) -> Betalingsinformasjon:
     try:
         root = ET.fromstring(content)  # noqa: S314 - see _parse_note
     except ET.ParseError as error:
+        logger.exception("Skatteetaten MVA payment XML could not be parsed")
         raise MeldingError("betalingsinformasjonen fra Skatteetaten kunne ikke leses") from error
 
     amount_text = _text(root, "beloep")

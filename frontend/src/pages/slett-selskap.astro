@@ -1,4 +1,5 @@
 ---
+import Loader from '../components/Loader.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 ---
 
@@ -16,14 +17,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   description="Last ned SAF-T-filene og slett selskapet fra Myntos. Regnskapet oppbevares låst så lenge bokføringsloven krever, og slettes for godt etterpå."
 >
   <header class="page-head">
-    <p class="eyebrow">Slett selskapet</p>
-    {/* Selskapet er overskriften: det er disse bøkene som forsvinner. */}
-    <h1 data-session-company></h1>
-    <p class="muted" id="orgnr"></p>
+    <div>
+      <p class="eyebrow">Slett selskapet</p>
+      {/* Selskapet er overskriften: det er disse bøkene som forsvinner. */}
+      <h1 data-session-company></h1>
+      <p class="muted" id="orgnr"></p>
+    </div>
   </header>
 
   <p class="status" id="page-status" hidden></p>
-  <p class="empty" id="loading">Henter …</p>
+  <div class="loading-box" id="loading">
+    <Loader variant="screen" label="Henter selskapsopplysninger …" />
+  </div>
 
   <section class="card" id="ikke-eier" hidden>
     <p>

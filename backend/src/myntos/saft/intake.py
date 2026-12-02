@@ -38,17 +38,19 @@ instead, and the sweep deletes what it left (:func:`myntos.saft.jobs.sweep`).
 from __future__ import annotations
 
 import asyncio
+import io
+import json
 import logging
 import zipfile
 import zlib
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass
-from typing import IO
+from typing import IO, BinaryIO
 
 from starlette.datastructures import UploadFile
 
 from myntos.saft import archive as export_archive
-from myntos.saft import move, printout, reader
+from myntos.saft import formats, move, printout, reader
 from myntos.saft.errors import InvalidPrintoutError, InvalidSaftFileError, SaftNotPrintoutError
 from myntos.saft.models import FileKind, ImportPurpose
 from myntos.storage.working import Stored, WorkingStore
@@ -68,6 +70,25 @@ _STEP = 4 * 1024 * 1024
 
 _ZIP = b"PK\x03\x04"
 
+#: Prefix written ahead of a non-SAF-T ledger payload in the working store when
+#: the caller passed an explicit format or software hint, so ``jobs.read`` and
+#: ``jobs.post`` (including after a restart) parse with the same hints without a
+#: schema column. Pure SAF-T XML never carries this prefix.
+META_PREFIX = b"\x1eMYNTOS_META:"
+
+_NON_SAFT_LEDGER_EXTS = (".se", ".si", ".gbat", ".txt", ".csv", ".xlsx")
+_DOC_EXTS = (".pdf", ".jpg", ".jpeg", ".png", ".webp", ".gif", ".heic", ".heif")
+_TRIPLETEX_REPORT_PREFIXES = (
+    "kontospesifikasjon",
+    "bilagsoversikt",
+    "saldobalanse",
+    "kundespesifikasjon",
+    "leverandørspesifikasjon",
+    "leverandorspesifikasjon",
+    "ansattspesifikasjon",
+)
+_MAX_SNIFF_XLSX_BYTES = 50 * 1024 * 1024
+
 
 @dataclass(frozen=True)
 class KeptFile:
@@ -81,17 +102,40 @@ class KeptFile:
 
 
 async def keep_saft_files(
-    store: WorkingStore, purpose: ImportPurpose, uploads: Sequence[UploadFile]
+    store: WorkingStore,
+    purpose: ImportPurpose,
+    uploads: Sequence[UploadFile],
+    *,
+    format_override: str = "auto",
+    software_hint: str | None = None,
 ) -> list[KeptFile]:
-    """Every SAF-T file in ``uploads``, stored as gzip-compressed XML."""
+    """Store every ledger export in ``uploads`` (SAF-T, Tripletex CSV, SIE4, GBAT10, CSV/XLSX)."""
     if not uploads:
-        raise InvalidSaftFileError("velg SAF-T-filene fra det gamle programmet først")
+        raise InvalidSaftFileError("velg regnskapsfilene fra det gamle programmet først")
+    fmt = (format_override or "auto").strip().lower()
+    if fmt not in formats.LEDGER_FORMAT_OVERRIDES:
+        raise InvalidSaftFileError(f"ukjent eksportformat: «{format_override}»")
     for upload in uploads:
         _check_size(upload, MAX_UPLOAD_BYTES, InvalidSaftFileError)
     kept: list[KeptFile] = []
     try:
-        for upload in uploads:
-            await _keep_saft(store, purpose, upload, kept)
+        remaining = list(uploads)
+        # If the user unpacked Tripletex's «Årsregnskap» ZIP and dropped the
+        # loose monthly CSVs together, bundle them into one ZIP so
+        # Kontospesifikasjon, Bilagsoversikt and Saldobalanse cross-join cleanly.
+        if fmt in {"auto", "tripletex_csv"} and len(remaining) > 1:
+            remaining = await _bundle_loose_tripletex_csvs(
+                store, purpose, remaining, kept, format_override=fmt, software_hint=software_hint
+            )
+        for upload in remaining:
+            await _keep_saft(
+                store,
+                purpose,
+                upload,
+                kept,
+                format_override=fmt,
+                software_hint=software_hint,
+            )
         _check_count(purpose, _read(kept))
     except Exception:
         await forget(store, [file.key for file in kept])
@@ -114,10 +158,18 @@ async def keep_printouts(store: WorkingStore, uploads: Sequence[UploadFile]) -> 
     kept: list[KeptFile] = []
     try:
         for index, upload in enumerate(uploads):
-            stored = await store.save(_pieces(upload.file))
+            filename = upload.filename or f"utskrift-{index + 1}.pdf"
+            stored = await store.save(
+                _pieces(
+                    upload.file,
+                    max_bytes=printout.MAX_UPLOAD_BYTES,
+                    error_cls=InvalidPrintoutError,
+                    name=filename,
+                )
+            )
             kept.append(
                 KeptFile(
-                    filename=upload.filename or f"utskrift-{index + 1}.pdf",
+                    filename=filename,
                     key=stored.key,
                     size=stored.size,
                 )
@@ -128,13 +180,30 @@ async def keep_printouts(store: WorkingStore, uploads: Sequence[UploadFile]) -> 
     return kept
 
 
-async def forget(store: WorkingStore, keys: Sequence[str]) -> None:
-    """Delete ``keys`` from the store, as far as it goes: the sweep takes what is left."""
+async def forget(store: WorkingStore, keys: Sequence[str], *, raise_on_error: bool = False) -> int:
+    """Delete ``keys`` from the store, returning how many were removed.
+
+    Interactive callers leave ``raise_on_error=False`` because the daily sweep
+    retries failed deletes; the daily sweep itself sets ``raise_on_error=True``
+    so a broken R2 delete permission reaches ``/drift/``.
+    """
+    deleted = 0
+    first_error: Exception | None = None
     for key in keys:
         try:
             await store.delete(key)
-        except Exception:
-            logger.warning("Could not delete working copy %s; the sweep will", key, exc_info=True)
+            deleted += 1
+        except Exception as error:
+            if raise_on_error:
+                if first_error is None:
+                    first_error = error
+            else:
+                logger.warning(
+                    "Could not delete working copy %s; the sweep will", key, exc_info=True
+                )
+    if first_error is not None:
+        raise first_error
+    return deleted
 
 
 def _check_size(
@@ -173,26 +242,357 @@ def _check_count(purpose: ImportPurpose, count: int) -> None:
         )
 
 
+def _meta_header(format_override: str, software_hint: str | None) -> bytes:
+    if format_override == "auto" and not software_hint:
+        return b""
+    payload = json.dumps(
+        {"format": format_override, "software": software_hint}, ensure_ascii=True
+    ).encode("utf-8")
+    return META_PREFIX + payload + b"\n"
+
+
+def _is_tripletex_companion_csv(name: str, sample: bytes) -> bool:
+    if formats.is_tripletex_ledger_csv(sample):
+        return True
+    base = name.rsplit("/", 1)[-1].lower()
+    return base.endswith(".csv") and base.startswith(_TRIPLETEX_REPORT_PREFIXES)
+
+
+async def _bundle_loose_tripletex_csvs(
+    store: WorkingStore,
+    purpose: ImportPurpose,
+    uploads: list[UploadFile],
+    kept: list[KeptFile],
+    *,
+    format_override: str,
+    software_hint: str | None,
+) -> list[UploadFile]:
+    """Bundle loose Tripletex report CSVs uploaded together into one ZIP."""
+    tagged: list[tuple[UploadFile, bool, bool]] = []
+    for upload in uploads:
+        name = upload.filename or ""
+        head = await asyncio.to_thread(_peek, upload.file, 8192)
+        if head.startswith(_ZIP) or head.startswith(b"%PDF"):
+            tagged.append((upload, False, False))
+            continue
+        is_ledger = formats.is_tripletex_ledger_csv(head)
+        is_companion = is_ledger or _is_tripletex_companion_csv(name, head)
+        tagged.append((upload, is_ledger, is_companion))
+    has_ledger = any(is_ledger for _, is_ledger, _ in tagged)
+    companions = [u for u, _, is_comp in tagged if is_comp]
+    if not has_ledger or len(companions) < 2:
+        return uploads
+    _check_count(purpose, _read(kept) + 1)
+    buf = io.BytesIO()
+    total_raw = 0
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for idx, upload in enumerate(companions):
+            member_name = (upload.filename or f"tripletex-{idx + 1}.csv").rsplit("/", 1)[-1]
+            remaining = reader.MAX_UPLOAD_BYTES - total_raw
+            data = await asyncio.to_thread(_read_bounded_seek0, upload.file, remaining)
+            if data is None:
+                raise InvalidSaftFileError(
+                    "Tripletex CSV-filene er til sammen større enn 200 MB. "
+                    "Last opp ett år om gangen"
+                )
+            total_raw += len(data)
+            zf.writestr(member_name, data)
+    buf.seek(0)
+    prefix = _meta_header(
+        "tripletex_csv" if format_override == "tripletex_csv" else "auto",
+        software_hint,
+    )
+    stored, size = await _gzipped_into(store, buf, "tripletex-csv-eksport.zip", prefix=prefix)
+    kept.append(KeptFile(filename="tripletex-csv-eksport.zip", key=stored.key, size=size))
+    companion_ids = {id(u) for u in companions}
+    return [u for u in uploads if id(u) not in companion_ids]
+
+
+def _has_binary_documents(archive: zipfile.ZipFile) -> bool:
+    for info in archive.infolist():
+        if info.is_dir() or "__MACOSX/" in info.filename:
+            continue
+        if info.filename.lower().endswith(_DOC_EXTS):
+            return True
+    return False
+
+
+_MAX_SNIFF_MEMBERS = 20
+_MAX_SNIFF_TOTAL_BYTES = 64 * 1024 * 1024
+
+
+def _read_bounded_seek0(file: BinaryIO, max_bytes: int) -> bytes | None:
+    """Read ``file`` in 64 KiB chunks, aborting immediately past ``max_bytes`` (SEC-11)."""
+    file.seek(0)
+    pieces: list[bytes] = []
+    total = 0
+    while chunk := file.read(65536):
+        total += len(chunk)
+        if total > max_bytes:
+            file.seek(0)
+            return None
+        pieces.append(chunk)
+    file.seek(0)
+    return b"".join(pieces)
+
+
+def _non_saft_zip_members(archive: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
+    """Find non-SAF-T ledger files inside a ZIP (SIE4, GBAT10, journal CSV/XLSX)."""
+    found: list[zipfile.ZipInfo] = []
+    probed = 0
+    total_sniffed = 0
+    for info in sorted(archive.infolist(), key=lambda item: item.filename):
+        name = info.filename
+        if info.is_dir() or "__MACOSX/" in name or info.flag_bits & 0x1:
+            continue
+        if not name.lower().endswith(_NON_SAFT_LEDGER_EXTS):
+            continue
+        if info.file_size == 0 or info.file_size > _MAX_SNIFF_XLSX_BYTES:
+            continue
+        if probed >= _MAX_SNIFF_MEMBERS or total_sniffed >= _MAX_SNIFF_TOTAL_BYTES:
+            break
+        probed += 1
+        try:
+            with archive.open(info) as member:
+                if name.lower().endswith(".xlsx"):
+                    budget = min(_MAX_SNIFF_XLSX_BYTES, _MAX_SNIFF_TOTAL_BYTES - total_sniffed)
+                    sample = member.read(budget + 1)
+                    if len(sample) > budget:
+                        continue
+                else:
+                    sample = member.read(65536)
+        except (zipfile.BadZipFile, EOFError, zlib.error, RuntimeError, NotImplementedError):
+            continue
+        total_sniffed += len(sample)
+        if formats.can_parse_as_ledger(sample) is not None:
+            found.append(info)
+            if len(found) > move.MAX_FILES:
+                break
+    return found
+
+
 async def _keep_saft(
-    store: WorkingStore, purpose: ImportPurpose, upload: UploadFile, kept: list[KeptFile]
+    store: WorkingStore,
+    purpose: ImportPurpose,
+    upload: UploadFile,
+    kept: list[KeptFile],
+    *,
+    format_override: str = "auto",
+    software_hint: str | None = None,
 ) -> None:
-    """Store the SAF-T files of one upload, appending each to ``kept`` as it is stored."""
+    """Store the ledger files of one upload, appending each to ``kept`` as it is stored."""
     name = upload.filename or "saft.xml"
-    if await asyncio.to_thread(_head, upload.file) != _ZIP:
-        # Before anything is stored: a printout or a bank statement sent here
-        # is told what it is (reader.refuse_unless_saft).
+    head = await asyncio.to_thread(_head, upload.file)
+    if head != _ZIP:
+        if head == b"%PDF":
+            # Printouts go to «Vedlegg fra Tripletex» with printout_not_saft.
+            await asyncio.to_thread(reader.refuse_unless_saft, upload.file, f"«{name}»")
+            return
+        element = await asyncio.to_thread(_sniff_xml_root, upload.file)
+        if element is not None:
+            # XML file: must be AuditFile (SAF-T). Camt / EHF / other XML
+            # produce their specific Norwegian refusals.
+            await asyncio.to_thread(reader.refuse_unless_saft, upload.file, f"«{name}»")
+            stored, size = await _gzipped_into(store, upload.file, name)
+            kept.append(KeptFile(filename=name, key=stored.key, size=size))
+            return
+        if format_override != "saft":
+            sample = await asyncio.to_thread(_peek, upload.file, 65536)
+            detected = await asyncio.to_thread(formats.can_parse_as_ledger, sample)
+            explicit_text = format_override in {"tripletex_csv", "sie4", "gbat10", "journal_csv"}
+            if detected is not None or explicit_text:
+                _check_size(upload, reader.MAX_UPLOAD_BYTES, InvalidSaftFileError)
+                _check_count(purpose, _read(kept) + 1)
+                prefix = _meta_header(format_override, software_hint)
+                stored, size = await _gzipped_into(store, upload.file, name, prefix=prefix)
+                kept.append(KeptFile(filename=name, key=stored.key, size=size))
+                return
+        # Not XML and not a recognised non-SAF-T ledger export: keep exact refusal.
         await asyncio.to_thread(reader.refuse_unless_saft, upload.file, f"«{name}»")
-        stored, size = await _gzipped_into(store, upload.file, name)
-        kept.append(KeptFile(filename=name, key=stored.key, size=size))
         return
+
     try:
         archive = await asyncio.to_thread(zipfile.ZipFile, upload.file)
     except zipfile.BadZipFile as error:
         raise InvalidSaftFileError(
             f"«{name}» kan ikke åpnes som ZIP. Last den ned på nytt"
         ) from error
-    members = await asyncio.to_thread(reader.saft_members, archive)
-    if not members:
+
+    try:
+        # 1. Standard SAF-T XML(s) directly inside the ZIP (Tripletex, Fiken, etc.)
+        members = await asyncio.to_thread(reader.saft_members, archive)
+        if members:
+            # Counted before anything is unpacked: a ZIP of a thousand SAF-T files is
+            # refused for being a thousand, not after the first ten are stored.
+            _check_count(purpose, _read(kept) + len(members))
+            for info in members:
+                member_name = info.filename.rsplit("/", 1)[-1]
+                try:
+                    member = await asyncio.to_thread(archive.open, info)
+                    with member:
+                        stored, size = await _gzipped_into(store, member, member_name)
+                except (
+                    zipfile.BadZipFile,
+                    EOFError,
+                    zlib.error,
+                    RuntimeError,
+                    NotImplementedError,
+                ) as error:
+                    raise InvalidSaftFileError(
+                        f"«{member_name}» i «{name}» kan ikke pakkes ut. Last ZIP-filen ned på nytt"
+                    ) from error
+                kept.append(KeptFile(filename=member_name, key=stored.key, size=size))
+            if purpose is ImportPurpose.IMPORT and await asyncio.to_thread(
+                export_archive.has_documents, archive, members
+            ):
+                # After the SAF-T files, so a ZIP refused for them is never copied.
+                await asyncio.to_thread(upload.file.seek, 0)
+                stored = await store.save(
+                    _pieces(
+                        upload.file,
+                        max_bytes=MAX_UPLOAD_BYTES,
+                        error_cls=InvalidSaftFileError,
+                        name=name,
+                    )
+                )
+                kept.append(
+                    KeptFile(filename=name, key=stored.key, size=stored.size, kind=FileKind.EXPORT)
+                )
+            return
+
+        # 2. One-level nested SAF-T ZIPs (e.g. Visma eAccounting complete export)
+        nested = await asyncio.to_thread(reader.nested_saft_members, archive)
+        if nested:
+            _check_count(purpose, _read(kept) + len(nested))
+            for item in nested:
+                try:
+                    with reader.open_nested_saft_stream(archive, item) as nested_stream:
+                        stored, size = await _gzipped_into(store, nested_stream, item.display_name)
+                except (
+                    zipfile.BadZipFile,
+                    EOFError,
+                    zlib.error,
+                    RuntimeError,
+                    NotImplementedError,
+                ) as error:
+                    raise InvalidSaftFileError(
+                        f"«{item.display_name}» i «{name}» kan ikke pakkes ut. "
+                        "Last ZIP-filen ned på nytt"
+                    ) from error
+                kept.append(KeptFile(filename=item.display_name, key=stored.key, size=size))
+            outer_taken = [item.outer for item in nested]
+            if purpose is ImportPurpose.IMPORT and await asyncio.to_thread(
+                export_archive.has_documents, archive, outer_taken
+            ):
+                await asyncio.to_thread(upload.file.seek, 0)
+                stored = await store.save(
+                    _pieces(
+                        upload.file,
+                        max_bytes=MAX_UPLOAD_BYTES,
+                        error_cls=InvalidSaftFileError,
+                        name=name,
+                    )
+                )
+                kept.append(
+                    KeptFile(filename=name, key=stored.key, size=stored.size, kind=FileKind.EXPORT)
+                )
+            return
+
+        # 3. Non-SAF-T ledger formats packaged as ZIP/OOXML (XLSX, Tripletex CSV, zipped ledger)
+        if format_override != "saft":
+            lower_names = [info.filename.lower() for info in archive.infolist()]
+            is_workbook = "xl/workbook.xml" in lower_names
+            if is_workbook:
+                raw_xlsx = await asyncio.to_thread(
+                    _read_bounded_seek0, upload.file, _MAX_SNIFF_XLSX_BYTES
+                )
+                if raw_xlsx is not None:
+                    detected = await asyncio.to_thread(formats.can_parse_as_ledger, raw_xlsx)
+                    if detected == "journal_xlsx" or format_override == "journal_xlsx":
+                        _check_count(purpose, _read(kept) + 1)
+                        prefix = _meta_header(format_override, software_hint)
+                        stored, size = await _gzipped_into(
+                            store, io.BytesIO(raw_xlsx), name, prefix=prefix
+                        )
+                        kept.append(KeptFile(filename=name, key=stored.key, size=size))
+                        return
+            elif format_override == "tripletex_csv" or await asyncio.to_thread(
+                formats.is_tripletex_dump_zip, archive
+            ):
+                _check_size(upload, reader.MAX_UPLOAD_BYTES, InvalidSaftFileError)
+                _check_count(purpose, _read(kept) + 1)
+                await asyncio.to_thread(upload.file.seek, 0)
+                prefix = _meta_header(format_override, software_hint)
+                stored, size = await _gzipped_into(store, upload.file, name, prefix=prefix)
+                kept.append(KeptFile(filename=name, key=stored.key, size=size))
+                if purpose is ImportPurpose.IMPORT and await asyncio.to_thread(
+                    _has_binary_documents, archive
+                ):
+                    await asyncio.to_thread(upload.file.seek, 0)
+                    exp_stored = await store.save(
+                        _pieces(
+                            upload.file,
+                            max_bytes=MAX_UPLOAD_BYTES,
+                            error_cls=InvalidSaftFileError,
+                            name=name,
+                        )
+                    )
+                    kept.append(
+                        KeptFile(
+                            filename=name,
+                            key=exp_stored.key,
+                            size=exp_stored.size,
+                            kind=FileKind.EXPORT,
+                        )
+                    )
+                return
+            else:
+                ledger_members = await asyncio.to_thread(_non_saft_zip_members, archive)
+                if ledger_members:
+                    _check_count(purpose, _read(kept) + len(ledger_members))
+                    prefix = _meta_header(format_override, software_hint)
+                    for info in ledger_members:
+                        member_name = info.filename.rsplit("/", 1)[-1]
+                        try:
+                            member = await asyncio.to_thread(archive.open, info)
+                            with member:
+                                stored, size = await _gzipped_into(
+                                    store, member, member_name, prefix=prefix
+                                )
+                        except (
+                            zipfile.BadZipFile,
+                            EOFError,
+                            zlib.error,
+                            RuntimeError,
+                            NotImplementedError,
+                        ) as error:
+                            raise InvalidSaftFileError(
+                                f"«{member_name}» i «{name}» kan ikke pakkes ut. "
+                                "Last ZIP-filen ned på nytt"
+                            ) from error
+                        kept.append(KeptFile(filename=member_name, key=stored.key, size=size))
+                    if purpose is ImportPurpose.IMPORT and await asyncio.to_thread(
+                        export_archive.has_documents, archive, ledger_members
+                    ):
+                        await asyncio.to_thread(upload.file.seek, 0)
+                        exp_stored = await store.save(
+                            _pieces(
+                                upload.file,
+                                max_bytes=MAX_UPLOAD_BYTES,
+                                error_cls=InvalidSaftFileError,
+                                name=name,
+                            )
+                        )
+                        kept.append(
+                            KeptFile(
+                                filename=name,
+                                key=exp_stored.key,
+                                size=exp_stored.size,
+                                kind=FileKind.EXPORT,
+                            )
+                        )
+                    return
+
         reason = reader.without_saft(archive)
         if name.lower().startswith("fiken-"):
             # Fiken's own names: fiken-bilag-…, fiken-dokumenter-…, fiken-lønn-…
@@ -202,33 +602,26 @@ async def _keep_saft(
                 "regnskapet i seg"
             )
         raise InvalidSaftFileError(f"«{name}» {reason}")
-    # Counted before anything is unpacked: a ZIP of a thousand SAF-T files is
-    # refused for being a thousand, not after the first ten are stored.
-    _check_count(purpose, _read(kept) + len(members))
-    for info in members:
-        member_name = info.filename.rsplit("/", 1)[-1]
-        try:
-            member = await asyncio.to_thread(archive.open, info)
-            with member:
-                stored, size = await _gzipped_into(store, member, member_name)
-        except (zipfile.BadZipFile, EOFError, zlib.error) as error:
-            raise InvalidSaftFileError(
-                f"«{member_name}» i «{name}» kan ikke pakkes ut. Last ZIP-filen ned på nytt"
-            ) from error
-        kept.append(KeptFile(filename=member_name, key=stored.key, size=size))
-    if purpose is ImportPurpose.IMPORT and await asyncio.to_thread(
-        export_archive.has_documents, archive, members
-    ):
-        # After the SAF-T files, so a ZIP refused for them is never copied.
-        await asyncio.to_thread(upload.file.seek, 0)
-        stored = await store.save(_pieces(upload.file))
-        kept.append(KeptFile(filename=name, key=stored.key, size=stored.size, kind=FileKind.EXPORT))
+    finally:
+        await asyncio.to_thread(archive.close)
 
 
 def _head(source: IO[bytes]) -> bytes:
     head = source.read(4)
     source.seek(0)
     return head
+
+
+def _peek(source: IO[bytes], size: int) -> bytes:
+    data = source.read(size)
+    source.seek(0)
+    return data
+
+
+def _sniff_xml_root(source: IO[bytes]) -> tuple[str, str] | None:
+    element = reader.document_element(source)
+    source.seek(0)
+    return element
 
 
 def _refuse_unless_pdf(source: IO[bytes], name: str) -> None:
@@ -246,13 +639,17 @@ def _refuse_unless_pdf(source: IO[bytes], name: str) -> None:
     raise InvalidPrintoutError(f"«{name}» er ikke en PDF. Last opp utskriften av bilagene som PDF")
 
 
-async def _gzipped_into(store: WorkingStore, source: IO[bytes], name: str) -> tuple[Stored, int]:
-    """Copy ``source`` into the store gzip-compressed: what was stored, and the XML's size."""
+async def _gzipped_into(
+    store: WorkingStore, source: reader.Readable, name: str, *, prefix: bytes = b""
+) -> tuple[Stored, int]:
+    """Copy ``source`` into the store gzip-compressed: stored copy and uncompressed size."""
     read = 0
 
     async def pieces() -> AsyncIterator[bytes]:
         nonlocal read
         compressor = zlib.compressobj(1, zlib.DEFLATED, 31)
+        if prefix and (head_piece := await asyncio.to_thread(compressor.compress, prefix)):
+            yield head_piece
         while raw := await asyncio.to_thread(source.read, _STEP):
             read += len(raw)
             if read > reader.MAX_DOCUMENT_BYTES:
@@ -270,6 +667,23 @@ async def _gzipped_into(store: WorkingStore, source: IO[bytes], name: str) -> tu
     return stored, read
 
 
-async def _pieces(source: IO[bytes]) -> AsyncIterator[bytes]:
+async def _pieces(
+    source: IO[bytes],
+    *,
+    max_bytes: int | None = None,
+    error_cls: type[InvalidSaftFileError | InvalidPrintoutError] = InvalidSaftFileError,
+    name: str = "filen",
+) -> AsyncIterator[bytes]:
+    total = 0
     while piece := await asyncio.to_thread(source.read, _STEP):
+        total += len(piece)
+        if max_bytes is not None and total > max_bytes:
+            if error_cls is InvalidPrintoutError:
+                raise error_cls(
+                    f"«{name}» er større enn {_size(max_bytes)}. "
+                    "Skriv ut en kortere periode om gangen"
+                )
+            raise error_cls(
+                f"«{name}» er større enn {_size(max_bytes)}, det største Myntos tar imot"
+            )
         yield piece

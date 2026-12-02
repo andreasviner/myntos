@@ -237,6 +237,41 @@ mistaken for anything at all.
 
 ---
 
+## Employee (`ansatt`) zero-books isolation
+
+Alongside company-to-company isolation, Myntos enforces a strict **role & data
+wall** between accounting books (`myntos.no`) and the standalone employee
+portals (`timelister.myntos.no` and `ansatt.myntos.no`):
+
+- **Role `OrganizationRole.EMPLOYEE` (`ansatt`)** holds ONLY
+  `time:self:read`, `time:self:write`, `employee:self:read`,
+  `employee:self:write`, `employee:ki`, and `agent_key:create` — never
+  `ledger:read`, `ledger:write`, `ledger:close`, `member:read`,
+  `organization:read`, or `billing:manage`.
+- **Every books route refuses `ansatt` with 403**, verified exhaustively against
+  the live OpenAPI schema for both browser sessions and AI agent keys in
+  `backend/tests/test_employee_isolation.py`.
+- **Self-scoped endpoints strip all financial & colleague fields**:
+  `GET /companies` redacts bank accounts, VAT/register metadata, and data
+  sharing when the caller lacks `ledger:read`; `/timelister/meg/*` exposes only
+  allowed active project identities & own hours (zero rates, budgets, NOK
+  totals, or colleagues); `/ansatt/*` and `/min-lonn/*` resolve strictly by
+  `Employee.user_id == current_user.id` and `created_by_user_id == user.id`.
+- **Employee KI isolation (`KiChatScope.EMPLOYEE`)**: employees share the
+  company's live KI models and weekly quota, while chat threads are tagged
+  `scope='employee'` and filtered strictly by `created_by_user_id == user.id`
+  (404 on any `scope='books'` thread or another employee's thread). Prompts are
+  built exclusively by `domain/ki/employee_chat.py` (which never imports ledger,
+  voucher, invoice, bank, or colleague queries), and confirm-before-creating
+  proposals accept only `registrer_timer`.
+- **Remote MCP isolation**: `tools/list` omits all 7 accounting tools for
+  callers without `ledger:read`, exposing only the 8 self-scoped employee and
+  timelister tools (`list_my_projects`, `get_my_week`, `log_my_hours`,
+  `start_my_clock`, `stop_my_clock`, `get_my_shifts`, `get_my_vacation_balance`,
+  `list_my_payslips`).
+
+---
+
 ## Gaps
 
 - **The frontend tests reach `src/lib/` and no further.** `pnpm test` runs

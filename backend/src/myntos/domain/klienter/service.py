@@ -28,6 +28,7 @@ from myntos.domain.altinn.models import CompanySystemUser
 from myntos.domain.faktura.models import DocumentType, InvoiceStatus, SalesDocument
 from myntos.domain.faktura.totals import totals as invoice_totals
 from myntos.domain.frister import service as frister_service
+from myntos.domain.identity.access import Permission, has_permission
 from myntos.domain.identity.models import CompanyMembership, OrganizationRole
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.chart import BAD_DEBT_VOUCHER_TYPE, REMINDER_VOUCHER_TYPE
@@ -40,8 +41,7 @@ from myntos.domain.ledger.models import (
 )
 from myntos.domain.ledger.posting import ZERO
 from myntos.domain.leverandor.models import SupplierInvoice
-from myntos.domain.mottak.models import IncomingMailDocument, MailDocumentStatus
-from myntos.domain.peppol.models import IncomingStatus, PeppolIncomingDocument
+from myntos.domain.mottak import service as mottak_service
 
 _OSLO = ZoneInfo("Europe/Oslo")
 
@@ -166,33 +166,7 @@ async def _approved_system_users(db: AsyncSession, company_ids: Sequence[int]) -
 
 
 async def _unbooked_incoming_counts(db: AsyncSession, company_ids: Sequence[int]) -> dict[int, int]:
-    counts: dict[int, int] = {}
-    peppol_rows = (
-        await db.execute(
-            select(PeppolIncomingDocument.company_id, func.count())
-            .where(
-                PeppolIncomingDocument.company_id.in_(list(company_ids)),
-                PeppolIncomingDocument.status == IncomingStatus.NY,
-            )
-            .group_by(PeppolIncomingDocument.company_id)
-        )
-    ).all()
-    for cid, count in peppol_rows:
-        counts[int(cid)] = counts.get(int(cid), 0) + int(count)
-
-    mail_rows = (
-        await db.execute(
-            select(IncomingMailDocument.company_id, func.count())
-            .where(
-                IncomingMailDocument.company_id.in_(list(company_ids)),
-                IncomingMailDocument.status == MailDocumentStatus.NY,
-            )
-            .group_by(IncomingMailDocument.company_id)
-        )
-    ).all()
-    for cid, count in mail_rows:
-        counts[int(cid)] = counts.get(int(cid), 0) + int(count)
-    return counts
+    return await mottak_service.count_unbooked_incoming_by_company(db, company_ids)
 
 
 async def _last_voucher_dates(
@@ -392,9 +366,31 @@ async def overview_for_user(
 ) -> ClientOverview:
     """Assemble the multi-client overview for every open company ``user_id`` may access."""
     as_of = today or today_in_norway()
-    pairs: list[tuple[Company, CompanyMembership]] = await ledger_service.list_companies(
+    all_pairs: list[tuple[Company, CompanyMembership]] = await ledger_service.list_companies(
         db, user_id=user_id
     )
+    # Only companies where the caller can read the books belong in the client
+    # accounting overview; zero-books ``ansatt`` memberships must never leak
+    # receivables, payables, unbooked invoices, or filing deadlines.
+    pairs = [
+        (company, membership)
+        for company, membership in all_pairs
+        if has_permission(membership.role, Permission.LEDGER_READ)
+    ]
+    # Also hide financial metrics for companies whose mandatory 2FA policy the
+    # caller does not yet satisfy (SEC-02).
+    if pairs:
+        from myntos.auth import passkeys as passkey_auth
+        from myntos.domain.identity.models import User
+
+        user = await db.get(User, user_id)
+        if user is not None:
+            compliant_pairs: list[tuple[Company, CompanyMembership]] = []
+            for company, membership in pairs:
+                compliance = await passkey_auth.evaluate_company_2fa_compliance(db, company, user)
+                if compliance.compliant:
+                    compliant_pairs.append((company, membership))
+            pairs = compliant_pairs
     if search:
         pairs = [
             (company, membership)

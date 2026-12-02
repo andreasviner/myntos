@@ -3,7 +3,7 @@
  * Tekstboksen for KI, lik på hver side.
  *
  * Hver boks der noen skriver noe til Myntos sin KI, har de samme tre tingene
- * under teksten: en knapp som legger et bilde i den, valget av nivå («Gratis»,
+ * under teksten: en knapp som legger et bilde i den, valget av nivå («Lite»,
  * «Medium», «Smart») fra `KiLevelPicker.astro`, og sidens egen knapp. Siden
  * legger sin egen textarea inn i boksen (standardsporet) og sin egen knapp i
  * sporet «actions», så id-er og skript på sidene står som før. Reglene for
@@ -29,9 +29,11 @@ interface Props {
   attachFor?: string;
   /** Teksten på bildeknappen. */
   attachLabel?: string;
+  /** Vis nivåvalget («Lite», «Medium», «Smart», «Ultra») synlig også før innlogging / KI-status. */
+  showLevelsByDefault?: boolean;
 }
 
-const { id, attachFor, attachLabel = 'Legg ved bilde' } = Astro.props;
+const { id, attachFor, attachLabel = 'Legg ved bilde', showLevelsByDefault = false } = Astro.props;
 const fileId = `${id}-bilde`;
 ---
 
@@ -92,7 +94,7 @@ const fileId = `${id}-bilde`;
 
       {/* Radioknapper fra KiLevelPicker, så alle KI-bokser og flater deler ett
           nivåvalg og samme liste med nivånavn. */}
-      <KiLevelPicker id={id} inline />
+      <KiLevelPicker id={id} inline visibleByDefault={showLevelsByDefault} />
 
       <span class="ki-input-actions"><slot name="actions" /></span>
     </div>
@@ -121,18 +123,18 @@ const fileId = `${id}-bilde`;
 
   .ki-input-box:focus-within {
     border-color: var(--accent);
-    box-shadow: 0 0 0 1px var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-soft);
   }
 
   /* Tekstfeltet er sidens eget element, og sidens stil når ikke hit, og
      komponentens stil når ikke dit uten :global(). Rammen er boksens, så
-     feltet mister sin egen. */
+     feltet mister sin egen bakgrunn og fokusring (også i mørkt tema). */
   .ki-input-box :global(textarea) {
     display: block;
     width: 100%;
     border: 0;
     border-radius: var(--radius-small) var(--radius-small) 0 0;
-    background: transparent;
+    background: transparent !important;
     resize: vertical;
     font: inherit;
     min-height: 4.5rem;
@@ -140,9 +142,11 @@ const fileId = `${id}-bilde`;
 
   .ki-input-box :global(textarea:focus-visible) {
     outline: none;
+    box-shadow: none;
   }
 
   .ki-input-bar {
+    position: relative;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -209,6 +213,7 @@ const fileId = `${id}-bilde`;
     .ki-input-actions {
       margin-left: 0;
       width: 100%;
+      justify-content: flex-end;
     }
   }
 </style>

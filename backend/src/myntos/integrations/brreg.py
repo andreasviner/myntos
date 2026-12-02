@@ -329,6 +329,7 @@ def _unit_from(payload: dict[str, Any], *, is_subunit: bool = False) -> Register
     orgnr = payload.get("organisasjonsnummer")
     name = payload.get("navn")
     if not isinstance(orgnr, str) or not isinstance(name, str):
+        logger.error("Enhetsregisteret returned an entry missing organisasjonsnummer or navn")
         raise RegisterUnavailableError("Enhetsregisteret svarte ikke som forventet")
 
     form_code, form_description = _code_pair(payload.get("organisasjonsform"))
@@ -381,6 +382,7 @@ def _unit_from(payload: dict[str, Any], *, is_subunit: bool = False) -> Register
         ),
         registered_in_vat_register_on=_text(
             payload.get("registreringsdatoMerverdiavgiftsregisteret")
+            or payload.get("registreringsdatoMerverdiavgiftsregisteretEnhetsregisteret")
         ),
         last_submitted_annual_accounts=_text(payload.get("sisteInnsendteAarsregnskap")),
         # The register used to answer a deleted unit with 410 and now answers
@@ -446,7 +448,10 @@ async def _fetch(http: httpx.AsyncClient, url: str) -> dict[str, Any] | None:
     except ValueError as error:
         logger.error("Enhetsregisteret returned unreadable JSON", exc_info=error)
         raise RegisterUnavailableError("Enhetsregisteret svarte ikke som forventet") from error
-    return payload if isinstance(payload, dict) else None
+    if not isinstance(payload, dict):
+        logger.error("Enhetsregisteret returned non-object JSON")
+        raise RegisterUnavailableError("Enhetsregisteret svarte ikke som forventet")
+    return payload
 
 
 def _client() -> httpx.AsyncClient:
@@ -466,10 +471,13 @@ async def lookup_unit(orgnr: str) -> RegisteredUnit:
     round trip, and there is no point spending one on a number whose check digit
     proves it was never issued.
     """
+    from urllib.parse import quote
+
     base = get_settings().brreg_api_base_url.rstrip("/")
+    safe_orgnr = quote(orgnr, safe="")
     async with _client() as http:
         for collection in _COLLECTIONS:
-            payload = await _fetch(http, f"{base}/{collection}/{orgnr}")
+            payload = await _fetch(http, f"{base}/{collection}/{safe_orgnr}")
             if payload is not None:
                 return _unit_from(payload, is_subunit=collection == "underenheter")
     raise UnitNotFoundError("fant ingen enhet med dette organisasjonsnummeret")
@@ -598,8 +606,10 @@ async def fetch_roles(orgnr: str, *, parent_orgnr: str | None = None) -> list[Ro
     so is a 404, which is why that is not raised as "no such unit": the caller
     already has the unit, and what is absent is its role list.
     """
+    from urllib.parse import quote
+
     base = get_settings().brreg_api_base_url.rstrip("/")
-    target = parent_orgnr or orgnr
+    target = quote(parent_orgnr or orgnr, safe="")
     async with _client() as http:
         payload = await _fetch(http, f"{base}/enheter/{target}/roller")
     if payload is None:

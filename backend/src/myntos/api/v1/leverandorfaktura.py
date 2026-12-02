@@ -15,7 +15,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, File, Form, Query, UploadFile, status
+from fastapi import APIRouter, BackgroundTasks, File, Form, Query, Request, UploadFile, status
 from pydantic import BaseModel, Field
 
 from myntos.api.deps import (
@@ -25,15 +25,17 @@ from myntos.api.deps import (
     DbSession,
     Storage,
     key_post,
-    key_write,
 )
 from myntos.domain.bilag import service as bilag_service
 from myntos.domain.bilag.models import Attachment
+from myntos.domain.faktura import service as faktura_service
 from myntos.domain.identity.access import Permission, require_permission
+from myntos.domain.identity.errors import NotForAgentKeysError
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.cashflow import CASH_FLOW_TYPES
 from myntos.domain.ledger.service import PaymentMethod
 from myntos.domain.leverandor import prepayments as prepayments_service
+from myntos.domain.leverandor import revaluation as revaluation_service
 from myntos.domain.leverandor import service as leverandor_service
 from myntos.domain.leverandor.errors import InvalidSupplierInvoiceError
 from myntos.domain.leverandor.models import SupplierInvoice
@@ -41,12 +43,18 @@ from myntos.domain.leverandor.prepayments import (
     PrepaymentView,
     SupplierPrepaymentStatus,
 )
+from myntos.domain.leverandor.revaluation import (
+    FxRevaluationBooked,
+    FxRevaluationKind,
+    FxRevaluationPreview,
+)
 from myntos.domain.leverandor.service import (
     MAX_SUPPLIER_INVOICE_LINES,
     SupplierInvoiceLineInput,
     SupplierPaymentState,
     SupplierSettlement,
 )
+from myntos.domain.webhooks import service as webhook_service
 
 router = APIRouter(tags=["leverandørfaktura"])
 
@@ -79,6 +87,8 @@ class CreateSupplierInvoiceRequest(BaseModel):
     payment_reference: str | None = Field(default=None, max_length=64)
     supplier_bank_account: str | None = Field(default=None, max_length=32)
     currency: str = Field(default="NOK", min_length=3, max_length=3)
+    exchange_rate: Decimal | None = Field(default=None, gt=0)
+    exchange_rate_date: date | None = None
     is_credit_note: bool = False
     description: str | None = Field(default=None, max_length=255)
     # Multi-line payload (preferred for bills spanning several accounts or VAT rates).
@@ -99,6 +109,8 @@ class SupplierPaymentRequest(BaseModel):
     paid_on: date
     amount: Decimal = Field(gt=0)
     payment_method: PaymentMethod = PaymentMethod.BANK
+    nok_paid_amount: Decimal | None = Field(default=None, gt=0)
+    payment_exchange_rate: Decimal | None = Field(default=None, gt=0)
 
 
 class SupplierInvoiceLineResponse(BaseModel):
@@ -112,6 +124,7 @@ class SupplierInvoiceLineResponse(BaseModel):
     tax_code: str | None
     description: str
     dimension_value_ids: list[int] = []
+    currency_amount: Decimal | None = None
 
 
 class SupplierPaymentResponse(BaseModel):
@@ -120,6 +133,9 @@ class SupplierPaymentResponse(BaseModel):
     paid_on: date
     amount: Decimal
     payment_account: str
+    paid_nok: Decimal = Decimal("0.00")
+    settled_nok: Decimal = Decimal("0.00")
+    fx_gain_loss: Decimal = Decimal("0.00")
 
 
 class SupplierAttachmentResponse(BaseModel):
@@ -142,7 +158,14 @@ class SupplierInvoiceResponse(BaseModel):
     payment_reference: str | None
     supplier_bank_account: str | None
     currency: str
+    exchange_rate: Decimal
+    exchange_rate_date: date | None
     gross_amount: Decimal
+    net_total: Decimal
+    vat_total: Decimal
+    nok_net_total: Decimal
+    nok_vat_total: Decimal
+    nok_gross_total: Decimal
     is_credit_note: bool
     description: str
     voucher_id: int
@@ -153,6 +176,8 @@ class SupplierInvoiceResponse(BaseModel):
     updated_at: datetime
     paid_amount: Decimal
     outstanding: Decimal
+    paid_nok: Decimal
+    outstanding_nok: Decimal
     payment_state: SupplierPaymentState
     overdue: bool
     reversed_by_voucher_id: int | None
@@ -184,6 +209,18 @@ def _invoice_response(
     attachments: list[Attachment] | None = None,
     created_by_name: str | None = None,
 ) -> SupplierInvoiceResponse:
+    net_total, vat_total, _ = leverandor_service.document_totals_of(invoice)
+    nok_gross = leverandor_service.effective_nok_gross(invoice)
+    nok_net = (
+        net_total
+        if invoice.currency == "NOK" and invoice.nok_gross_total == Decimal("0.00")
+        else invoice.nok_net_total
+    )
+    nok_vat = (
+        vat_total
+        if invoice.currency == "NOK" and invoice.nok_gross_total == Decimal("0.00")
+        else invoice.nok_vat_total
+    )
     return SupplierInvoiceResponse(
         id=invoice.id,
         company_id=invoice.company_id,
@@ -196,7 +233,14 @@ def _invoice_response(
         payment_reference=invoice.payment_reference,
         supplier_bank_account=invoice.supplier_bank_account,
         currency=invoice.currency,
+        exchange_rate=invoice.exchange_rate,
+        exchange_rate_date=invoice.exchange_rate_date,
         gross_amount=invoice.gross_amount,
+        net_total=net_total,
+        vat_total=vat_total,
+        nok_net_total=nok_net,
+        nok_vat_total=nok_vat,
+        nok_gross_total=nok_gross,
         is_credit_note=invoice.is_credit_note,
         description=invoice.description,
         voucher_id=invoice.transaction_pk,
@@ -207,6 +251,8 @@ def _invoice_response(
         updated_at=invoice.updated_at,
         paid_amount=settlement.paid_amount,
         outstanding=settlement.outstanding,
+        paid_nok=settlement.paid_nok,
+        outstanding_nok=settlement.outstanding_nok,
         payment_state=settlement.payment_state,
         overdue=settlement.overdue,
         reversed_by_voucher_id=settlement.reversed_by_voucher_id,
@@ -217,6 +263,9 @@ def _invoice_response(
                 paid_on=p.paid_on,
                 amount=p.amount,
                 payment_account=p.payment_account,
+                paid_nok=p.paid_nok,
+                settled_nok=p.settled_nok,
+                fx_gain_loss=p.fx_gain_loss,
             )
             for p in settlement.payments
         ],
@@ -232,6 +281,7 @@ def _invoice_response(
                 tax_code=line.tax_code,
                 description=line.description,
                 dimension_value_ids=list(line.dimension_value_ids),
+                currency_amount=line.currency_amount,
             )
             for line in leverandor_service.lines_of(invoice)
         ],
@@ -344,6 +394,8 @@ async def list_supplier_invoices(
 )
 async def create_supplier_invoice(
     payload: CreateSupplierInvoiceRequest,
+    request: Request,
+    background: BackgroundTasks,
     context: CurrentCompany,
     user: CurrentUser,
     db: DbSession,
@@ -357,16 +409,27 @@ async def create_supplier_invoice(
     cost account(s) and 2710).
 
     Supply either ``lines`` (one or more cost categories, each with its own
-    gross amount, VAT code, optional account override and dimensions) or the
-    single-line shorthand ``type_code`` + ``gross_amount``. ``party_id`` must
-    refer to a party of type ``leverandor`` in this company. Only ``NOK`` is
-    accepted. ``supplier_bank_account`` is mod-11 validated when supplied.
+    gross amount in ``currency``, VAT code, optional account override and
+    dimensions) or the single-line shorthand ``type_code`` + ``gross_amount``.
+    ``party_id`` must refer to a party of type ``leverandor`` in this company.
+    Supports ``NOK`` and ISO 4217 foreign currencies (``EUR``, ``USD``, ``GBP``,
+    ``SEK``, ``DKK``, ``CHF``, etc.): for foreign currencies, omit
+    ``exchange_rate`` to auto-fetch Norges Bank's midkurs on ``invoice_date``
+    (or ``exchange_rate_date``), or supply an explicit NOK-per-unit rate. The
+    ``KJOP`` voucher is posted in NOK with SAF-T foreign-currency metadata on
+    ``2400`` and cost lines. ``supplier_bank_account`` is mod-11 validated when
+    supplied.
 
     To attach the supplier's PDF or receipt afterwards, upload to
     ``POST …/leverandorfakturaer/{supplier_invoice_id}/dokument``. Amounts are
     decimal strings. Needs ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    if context.agent_key is not None and (payload.supplier_bank_account or "").strip():
+        raise NotForAgentKeysError(
+            "en API-nøkkel kan ikke sette leverandørens bankkontonummer (regel 5). "
+            "Utelat supplier_bank_account eller la personen legge inn kontonummer selv."
+        )
     lines = _extract_lines(payload)
     invoice = await leverandor_service.register_supplier_invoice(
         db,
@@ -380,11 +443,22 @@ async def create_supplier_invoice(
         payment_reference=payload.payment_reference,
         supplier_bank_account=payload.supplier_bank_account,
         currency=payload.currency,
+        exchange_rate=payload.exchange_rate,
+        exchange_rate_date=payload.exchange_rate_date,
         is_credit_note=payload.is_credit_note,
         created_by_user_id=user.id,
     )
     settlement = await leverandor_service.settlement_of(
         db, company=context.company, invoice=invoice
+    )
+    await webhook_service.schedule_event(
+        db,
+        request,
+        background,
+        company_id=context.company.id,
+        event_type="leverandorfaktura.bokfort",
+        resource_type="supplier_invoice",
+        resource_id=invoice.id,
     )
     return _invoice_response(
         invoice,
@@ -434,7 +508,7 @@ async def get_supplier_invoice(
 @router.post(
     "/companies/{company_id}/leverandorfakturaer/{supplier_invoice_id}/dokument",
     status_code=status.HTTP_201_CREATED,
-    openapi_extra=key_write("legge ved bilag til en leverandørfaktura"),
+    openapi_extra=key_post("legge ved bilag til en leverandørfaktura"),
 )
 async def attach_supplier_invoice_document(
     supplier_invoice_id: int,
@@ -482,6 +556,8 @@ async def attach_supplier_invoice_document(
 async def register_supplier_payment(
     supplier_invoice_id: int,
     payload: SupplierPaymentRequest,
+    request: Request,
+    background: BackgroundTasks,
     context: CurrentCompany,
     user: CurrentUser,
     db: DbSession,
@@ -493,6 +569,12 @@ async def register_supplier_payment(
     1900 Kontant). For a supplier credit note, debits bank/cash and credits
     2400. No VAT lines are posted here because VAT was recorded on the purchase
     voucher.
+
+    For foreign-currency invoices, ``amount`` is the amount settled in the
+    invoice's currency. Pass ``nok_paid_amount`` (the exact NOK debited on the
+    bank statement) or ``payment_exchange_rate`` to post realized FX gain to
+    ``8060 Valutagevinst`` (Cr, VAT-free) or loss to ``8160 Valutatap`` (Dr,
+    VAT-free). Final settlement relieves the exact remaining NOK on ``2400``.
 
     Refuses overpayment (422 ``payment_exceeds_outstanding``), a future date
     (422 ``payment_in_future``), a reversed or already settled invoice (409
@@ -509,12 +591,23 @@ async def register_supplier_payment(
         paid_on=payload.paid_on,
         amount=payload.amount,
         payment_method=payload.payment_method,
+        nok_paid_amount=payload.nok_paid_amount,
+        payment_exchange_rate=payload.payment_exchange_rate,
         created_by_user_id=user.id,
     )
     attachments = await bilag_service.list_attachments(
         db, company=context.company, voucher_pks=[invoice.transaction_pk]
     )
     authors = await ledger_service._author_names(db, [invoice.created_by_user_id])
+    await webhook_service.schedule_event(
+        db,
+        request,
+        background,
+        company_id=context.company.id,
+        event_type="leverandorfaktura.betalt",
+        resource_type="supplier_invoice",
+        resource_id=invoice.id,
+    )
     return _invoice_response(
         invoice,
         settlement,
@@ -870,3 +963,275 @@ async def reverse_supplier_prepayment(
         created_by_user_id=user.id,
     )
     return _prepayment_response(view)
+
+
+# --- Foreign-currency rate lookup & year-end FX revaluation (valutavurdering) ----
+
+
+class SupplierExchangeRateResponse(BaseModel):
+    """Norges Bank published midkurs (NOK per 1 unit of foreign currency)."""
+
+    currency_code: str
+    quoted_on: date
+    exchange_rate: Decimal
+
+
+class FxClosingRateResponse(BaseModel):
+    """Closing exchange rate applied for one foreign currency on ``as_of_date``."""
+
+    currency: str
+    closing_rate: Decimal
+    quoted_on: date
+    source: Literal["norges_bank", "manuell"]
+
+
+class FxRevaluationItemResponse(BaseModel):
+    """One open foreign-currency receivable (1500) or payable (2400) item."""
+
+    kind: FxRevaluationKind
+    account_number: str
+    document_id: int
+    document_number: str
+    document_date: date
+    party_id: int | None
+    party_name: str
+    is_credit_note: bool
+    currency: str
+    open_foreign_amount: Decimal
+    carrying_rate: Decimal
+    carrying_nok: Decimal
+    closing_rate: Decimal
+    closing_nok: Decimal
+    unrealized_gain: Decimal
+    unrealized_loss: Decimal
+    fx_difference: Decimal
+
+
+class FxRevaluationVoucherLineResponse(BaseModel):
+    """One balanced double-entry line in the year-end FX revaluation voucher."""
+
+    account_number: str
+    account_description: str
+    party_id: int | None
+    party_name: str | None
+    description: str
+    debit: Decimal
+    credit: Decimal
+
+
+class FxRevaluationPreviewResponse(BaseModel):
+    """Read-only preview of unrealized FX gains (8060) and losses (8160) per closing date."""
+
+    company_id: int
+    as_of_date: date
+    closing_rates: list[FxClosingRateResponse]
+    items: list[FxRevaluationItemResponse]
+    total_unrealized_gain: Decimal
+    total_unrealized_loss: Decimal
+    net_fx_effect: Decimal
+    total_debit: Decimal
+    total_credit: Decimal
+    lines: list[FxRevaluationVoucherLineResponse]
+    warnings: list[str]
+
+
+class PostFxRevaluationRequest(BaseModel):
+    """Post a single balanced VAT-free year-end FX revaluation voucher on ``as_of_date``."""
+
+    as_of_date: date
+    rates: dict[str, Decimal] | None = None
+    description: str | None = Field(default=None, max_length=255)
+
+
+class FxRevaluationBookedResponse(FxRevaluationPreviewResponse):
+    """Posted year-end FX revaluation voucher plus its full item breakdown."""
+
+    voucher_id: int
+    voucher_no: str
+    journal_id: str
+    voucher_type: str
+    description: str
+
+
+def _revaluation_preview_response(
+    company_id: int, preview: FxRevaluationPreview
+) -> FxRevaluationPreviewResponse:
+    return FxRevaluationPreviewResponse(
+        company_id=company_id,
+        as_of_date=preview.as_of_date,
+        closing_rates=[
+            FxClosingRateResponse(
+                currency=r.currency,
+                closing_rate=r.closing_rate,
+                quoted_on=r.quoted_on,
+                source=r.source,
+            )
+            for r in preview.closing_rates
+        ],
+        items=[
+            FxRevaluationItemResponse(
+                kind=item.kind,
+                account_number=item.account_number,
+                document_id=item.document_id,
+                document_number=item.document_number,
+                document_date=item.document_date,
+                party_id=item.party_id,
+                party_name=item.party_name,
+                is_credit_note=item.is_credit_note,
+                currency=item.currency,
+                open_foreign_amount=item.open_foreign_amount,
+                carrying_rate=item.carrying_rate,
+                carrying_nok=item.carrying_nok,
+                closing_rate=item.closing_rate,
+                closing_nok=item.closing_nok,
+                unrealized_gain=item.unrealized_gain,
+                unrealized_loss=item.unrealized_loss,
+                fx_difference=item.fx_difference,
+            )
+            for item in preview.items
+        ],
+        total_unrealized_gain=preview.total_unrealized_gain,
+        total_unrealized_loss=preview.total_unrealized_loss,
+        net_fx_effect=preview.net_fx_effect,
+        total_debit=preview.total_debit,
+        total_credit=preview.total_credit,
+        lines=[
+            FxRevaluationVoucherLineResponse(
+                account_number=ln.account_number,
+                account_description=ln.account_description,
+                party_id=ln.party_id,
+                party_name=ln.party_name,
+                description=ln.description,
+                debit=ln.debit,
+                credit=ln.credit,
+            )
+            for ln in preview.lines
+        ],
+        warnings=list(preview.warnings),
+    )
+
+
+def _revaluation_booked_response(
+    company_id: int, booked: FxRevaluationBooked
+) -> FxRevaluationBookedResponse:
+    base = _revaluation_preview_response(company_id, booked.preview)
+    return FxRevaluationBookedResponse(
+        **base.model_dump(),
+        voucher_id=booked.voucher_id,
+        voucher_no=booked.voucher_no,
+        journal_id=booked.journal_id,
+        voucher_type=booked.voucher_type,
+        description=booked.description,
+    )
+
+
+@router.get(
+    "/companies/{company_id}/leverandorfaktura/valutakurs",
+    summary="Hent valutakurs fra Norges Bank",
+    openapi_extra=KEY_READ,
+)
+async def get_supplier_exchange_rate(
+    context: CurrentCompany,
+    valuta: Annotated[str, Query(min_length=3, max_length=3)],
+    dato: Annotated[date | None, Query()] = None,
+) -> SupplierExchangeRateResponse:
+    """Look up Norges Bank's published midkurs for foreign-currency supplier invoices.
+
+    Returns NOK per 1 unit of ``valuta`` on or before ``dato`` (defaulting to
+    today in Norway), automatically looking back up to 10 days over weekends
+    and Norwegian public holidays and dividing out Norges Bank's ``UNIT_MULT``
+    (e.g. JPY and ISK quoted per 100 units).
+
+    Refusals: 422 ``unsupported_currency`` for unknown currency codes, and 502
+    ``exchange_rate_unavailable`` when Norges Bank cannot be reached or has no
+    published rate around ``dato``. Needs ``ledger:read``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_READ)
+    rate = await faktura_service.lookup_exchange_rate(
+        valuta, on=dato or leverandor_service.today_in_norway()
+    )
+    return SupplierExchangeRateResponse(
+        currency_code=rate.currency_code,
+        quoted_on=rate.quoted_on,
+        exchange_rate=rate.kroner_per_unit,
+    )
+
+
+@router.get(
+    "/companies/{company_id}/leverandorfaktura/valutavurdering",
+    summary="Forhåndsvis årsavslutning: valutavurdering",
+    openapi_extra=KEY_READ,
+)
+async def preview_fx_revaluation_endpoint(
+    context: CurrentCompany,
+    db: DbSession,
+    as_of_date: Annotated[date | None, Query()] = None,
+) -> FxRevaluationPreviewResponse:
+    """Preview year-end unrealized FX revaluation (regnskapsloven § 5-9) without posting.
+
+    Scans all open foreign-currency customer invoices (``1500 Kundefordringer``)
+    and open foreign-currency supplier invoices/credit notes (``2400 Leverandørgjeld``)
+    as of ``as_of_date`` (defaulting to ``YYYY-12-31`` of the current year),
+    fetches Norges Bank's closing midkurs per currency, compares carrying NOK
+    against closing-date NOK per open item, and separates gross unrealized FX
+    gain (``8060 Valutagevinst``, Cr) from gross unrealized FX loss
+    (``8160 Valutatap``, Dr), VAT-free.
+
+    Read-only: writes nothing to the database. Also surfaces period-lock,
+    closed-year, and duplicate-revaluation warnings. Needs ``ledger:read``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_READ)
+    closing_date = as_of_date or date(leverandor_service.today_in_norway().year, 12, 31)
+    preview = await revaluation_service.preview_fx_revaluation(
+        db,
+        company=context.company,
+        as_of_date=closing_date,
+    )
+    return _revaluation_preview_response(context.company.id, preview)
+
+
+@router.post(
+    "/companies/{company_id}/leverandorfaktura/valutavurdering",
+    status_code=status.HTTP_201_CREATED,
+    summary="Bokfør årsavslutning: valutavurdering",
+    openapi_extra=key_post("bokføre valutavurdering"),
+)
+async def post_fx_revaluation_endpoint(
+    payload: PostFxRevaluationRequest,
+    context: CurrentCompany,
+    user: CurrentUser,
+    db: DbSession,
+) -> FxRevaluationBookedResponse:
+    """Post a single balanced VAT-free year-end FX revaluation voucher (regnskapsloven § 5-9).
+
+    Revalues all open foreign-currency customer receivables (``1500``) and
+    supplier payables/credit notes (``2400``) as of ``as_of_date`` using
+    caller-supplied ``rates`` (optional ``{ISO_CODE: nok_per_unit}`` dict) and
+    Norges Bank's published closing midkurs for any remaining currencies.
+
+    Posts one immutable VAT-free voucher in journal ``BILAG`` with
+    ``voucher_type="valutavurdering"``: each open item with a non-zero NOK
+    difference adjusts ``1500`` or ``2400`` (with its counterparty ``party_id``
+    and without altering invoice payment status), with gross unrealized gains
+    credited to ``8060 Valutagevinst`` and gross unrealized losses debited to
+    ``8160 Valutatap``. Enforces financial-year and monthly period locks, and
+    can be undone via standard voucher reversal
+    (``POST /api/v1/companies/{company_id}/cashflow/{voucher_id}/reversal``).
+
+    Refusals: 422 ``invalid_supplier_invoice`` when there are no unrealized FX
+    differences to book, 422 ``unsupported_currency`` / ``invalid_exchange_rate``,
+    502 ``exchange_rate_unavailable``, 409 ``period_locked`` /
+    ``closed_financial_year``, 403 ``permission_denied``. Needs ``ledger:write``
+    and ``post`` scope.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    booked = await revaluation_service.post_fx_revaluation(
+        db,
+        company=context.company,
+        as_of_date=payload.as_of_date,
+        rates=payload.rates,
+        description=payload.description,
+        created_by_user_id=user.id,
+        agent_key_id=context.agent_key.id if context.agent_key is not None else None,
+    )
+    return _revaluation_booked_response(context.company.id, booked)

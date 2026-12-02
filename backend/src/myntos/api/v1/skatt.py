@@ -199,9 +199,40 @@ async def _active_attempt(db: DbSession, user: User) -> GovernmentLoginAttempt |
     return None
 
 
+def open_attempt_pid(attempt: GovernmentLoginAttempt | None) -> str | None:
+    """Return the 11-digit fødselsnummer from ``attempt``, decrypting ``sealed_pid``."""
+    if attempt is None:
+        return None
+    sealed = getattr(attempt, "sealed_pid", None)
+    if sealed:
+        try:
+            return open_sealed(sealed)
+        except IdPortenError:
+            logger.warning("Could not decrypt stored ID-porten pid for attempt", exc_info=True)
+            return None
+    legacy = getattr(attempt, "pid", None)
+    return str(legacy) if legacy else None
+
+
+def mask_pid(pid: str | None) -> str | None:
+    """Return ``DDMMYY *****`` so browser status responses never expose full national IDs."""
+    if not pid:
+        return None
+    digits = pid.strip()
+    if len(digits) == 11 and digits.isascii() and digits.isdigit():
+        return f"{digits[:6]} *****"
+    return "****** *****"
+
+
 @router.get("/status")
 async def government_login_status(user: CurrentUser, db: DbSession) -> GovernmentLoginStatus:
-    """Whether this user may submit something right now."""
+    """Report whether this user currently holds a live ID-porten login for government filings.
+
+    Returns whether ID-porten is configured in this deployment (``available``),
+    whether a usable login token is active (``logged_in``), and whether the
+    user's national identity is linked (``linked``). Browser sessions only; closed
+    to API keys (403 ``not_for_agent_keys``).
+    """
     available = is_configured() and vault_is_configured()
     # The link is reported whether or not ID-porten is configured *now*: a
     # deployment that turns the feature off does not un-prove what somebody
@@ -230,7 +261,7 @@ async def government_login_status(user: CurrentUser, db: DbSession) -> Governmen
     return GovernmentLoginStatus(
         available=True,
         logged_in=True,
-        pid=attempt.pid,
+        pid=mask_pid(open_attempt_pid(attempt)),
         acr=attempt.acr,
         expires_at=(
             as_utc(attempt.token_expires_at).isoformat()
@@ -381,8 +412,10 @@ async def government_login_for(
     try:
         return attempt, open_sealed(attempt.sealed_token)
     except TokenVaultError:
-        # The key changed under a stored row. Treated as "log in again", which
-        # is what actually fixes it, rather than as a 500 nobody can act on.
+        # The key changed under a stored row or ciphertext is corrupted. Log at
+        # ERROR so a misconfigured key reaches /drift/, while still asking the
+        # user to log in again (which recovers the session).
+        logger.exception("Could not unseal ID-porten token from vault")
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="innloggingen i ID-porten må gjøres på nytt",
@@ -564,9 +597,22 @@ async def idporten_start(
     db.add(attempt)
     await db.flush()
 
-    url = await get_client().authorization_url(
-        state=attempt.state, nonce=attempt.nonce, code_challenge=pkce.challenge
-    )
+    from myntos.core.i18n import pick_language
+
+    ui_locales = pick_language(user_language=user.preferred_language)
+    if ui_locales != "nb":
+        url = await get_client().authorization_url(
+            state=attempt.state,
+            nonce=attempt.nonce,
+            code_challenge=pkce.challenge,
+            ui_locales=ui_locales,
+        )
+    else:
+        url = await get_client().authorization_url(
+            state=attempt.state,
+            nonce=attempt.nonce,
+            code_challenge=pkce.challenge,
+        )
     # 303: follow with GET however this was reached.
     response = RedirectResponse(url, status_code=status.HTTP_303_SEE_OTHER)
     bind_flow(response, attempt.state, ATTEMPT_LIFETIME)
@@ -607,15 +653,38 @@ async def idporten_callback(
     came_from = attempt.redirect_to if attempt is not None else None
 
     if error is not None:
-        # ``error_description`` is written by ID-porten for us, not for the
-        # person: it names scopes and client ids. Logged, never rendered.
-        logger.warning(
-            "ID-porten refused the authorization request: error=%s description=%s",
-            error,
-            error_description,
+        safe_error = "".join(ch for ch in error[:64] if ch.isalnum() or ch in ("_", "-", "."))
+        safe_desc = (
+            " ".join(error_description.splitlines())[:200] if error_description is not None else ""
         )
-        if error in _USER_CANCELLED:
+        verified_flow = (
+            attempt is not None
+            and state is not None
+            and attempt.consumed_at is None
+            and started_here(request, state)
+        )
+        # ``error_description`` is written by ID-porten for us, not for the
+        # person: it names scopes and client ids. Only elevate to ERROR when
+        # the callback matches a live browser-bound flow so unauthenticated
+        # probes cannot inject /drift/ rows or arm the 1-hour alert window.
+        if not verified_flow:
+            logger.warning(
+                "Ignored unverified ID-porten callback error: error=%s",
+                safe_error or "<invalid>",
+            )
             return _failed("innlogging_avbrutt", redirect_to=came_from)
+        if error in _USER_CANCELLED:
+            logger.warning(
+                "ID-porten login cancelled by user: error=%s description=%s",
+                safe_error,
+                safe_desc,
+            )
+            return _failed("innlogging_avbrutt", redirect_to=came_from)
+        logger.error(
+            "ID-porten refused the authorization request: error=%s description=%s",
+            safe_error or "<invalid>",
+            safe_desc,
+        )
         return _failed("innlogging_ikke_mulig", redirect_to=came_from)
 
     if code is None or state is None:
@@ -684,9 +753,14 @@ async def idporten_callback(
         )
         return _failed("for_lav_sikkerhet", redirect_to=attempt.redirect_to)
 
-    attempt.sealed_token = seal(login.access_token)
+    try:
+        attempt.sealed_token = seal(login.access_token)
+        attempt.sealed_pid = seal(login.pid) if login.pid else None
+    except IdPortenError as failure:
+        logger.error("ID-porten vault failed to seal token: %s", failure, exc_info=failure)
+        return _failed("innlogging_feilet", redirect_to=attempt.redirect_to)
     attempt.token_expires_at = login.expires_at
-    attempt.pid = login.pid
+    attempt.pid = None
     attempt.acr = login.acr
     # And remember *who this account belongs to*, beyond the hour this token
     # lives. The attempt is an authorization and expires like one; the link is a

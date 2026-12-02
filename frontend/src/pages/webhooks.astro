@@ -1,4 +1,6 @@
 ---
+import Loader from '../components/Loader.astro';
+import Mascot from '../components/Mascot.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 ---
 
@@ -13,18 +15,20 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       <h1>Utgående webhooks</h1>
     </div>
     <div class="head-actions">
+      <a class="btn btn-ghost" href="/api/#webhooks">API-dokumentasjon</a>
+      <a class="btn btn-ghost" href="/utvikler/">Utviklerinnstillinger</a>
       <a class="btn btn-ghost" href="/organisasjon/#selskap">Innstillinger for selskapet</a>
     </div>
   </header>
 
   <p class="lead">
-    Få automatiske, signerte HTTPS-varsler til dine egne systemer når viktige hendelser skjer i
-    regnskapet. Webhooks administreres kun av selskapets eier eller administrator, og kan ikke
-    opprettes via API-nøkler.
+    Motta signerte HTTPS-varsler til dine egne systemer når viktige hendelser skjer i regnskapet.
   </p>
 
   <p class="status" id="page-status" hidden></p>
-  <div class="empty" id="loading">Henter …</div>
+  <div class="loading-box" id="loading">
+    <Loader variant="screen" label="Henter webhooks …" />
+  </div>
 
   <div class="card" id="no-access" hidden>
     <h2 class="card-title">Krever administrator- eller eierrolle</h2>
@@ -124,9 +128,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         <div class="card">
           <h2 class="card-title">Registrerte endepunkter</h2>
           <div class="endpoints-list" id="endpoints-list"></div>
-          <p class="empty" id="endpoints-empty" hidden>
-            Ingen webhook-endepunkter registrert ennå. Opprett et i skjemaet til venstre.
-          </p>
+          <div class="empty-box empty-box-compact" id="endpoints-empty" hidden>
+            <Mascot pose="tom" width={92} />
+            <p>Ingen webhook-endepunkter registrert ennå. Opprett et i skjemaet til venstre.</p>
+          </div>
         </div>
 
         <div class="card deliveries-card" id="deliveries-card" hidden>
@@ -152,15 +157,19 @@ import BaseLayout from '../layouts/BaseLayout.astro';
                   <th>Resultat</th>
                   <th class="num">Forsøk</th>
                   <th>Nyttelast</th>
+                  <th>Handling</th>
                 </tr>
               </thead>
               <tbody id="deliveries-body"></tbody>
             </table>
           </div>
-          <p class="empty" id="deliveries-empty" hidden>
-            Ingen leveringer registrert for dette endepunktet ennå. Trykk «Send test-hendelse» for å
-            teste mottakeren.
-          </p>
+          <div class="empty-box empty-box-compact" id="deliveries-empty" hidden>
+            <Mascot pose="tom" width={88} />
+            <p>
+              Ingen leveringer registrert for dette endepunktet ennå. Trykk «Send test-hendelse» for å
+              teste mottakeren.
+            </p>
+          </div>
         </div>
       </div>
     </div>
@@ -249,6 +258,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     display: flex;
     flex-direction: column;
     gap: 1.5rem;
+    min-width: 0;
+  }
+  .right-col > .card {
+    min-width: 0;
   }
   .events-fieldset {
     border: 0;
@@ -390,6 +403,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     padding-top: 0.5rem;
     border-top: 1px solid var(--border);
   }
+  #endpoints-list :global(.btn-link-danger) {
+    color: var(--danger);
+    margin-left: auto;
+    padding: 0.15rem 0.35rem;
+    border-radius: var(--radius-small);
+    transition: background-color 120ms ease, color 120ms ease;
+  }
+  #endpoints-list :global(.btn-link-danger:hover) {
+    background: var(--danger-bg);
+    color: var(--danger);
+  }
   #endpoints-list :global(.badge-ok),
   #deliveries-table :global(.badge-ok) {
     background: var(--accent-soft);
@@ -398,7 +422,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   #endpoints-list :global(.badge-err),
   #deliveries-table :global(.badge-err) {
     background: var(--danger-bg);
-    color: var(--danger-fg);
+    color: var(--danger);
   }
   #endpoints-list :global(.badge-muted),
   #deliveries-table :global(.badge-muted) {
@@ -423,6 +447,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     deleteWebhook,
     listWebhookDeliveries,
     listWebhooks,
+    retryWebhookDelivery,
     rotateWebhookSecret,
     sendWebhookTest,
     updateWebhook,
@@ -459,12 +484,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const copyStatus = el<HTMLParagraphElement>('#copy-status');
 
   const endpointsList = el<HTMLDivElement>('#endpoints-list');
-  const endpointsEmpty = el<HTMLParagraphElement>('#endpoints-empty');
+  const endpointsEmpty = el<HTMLDivElement>('#endpoints-empty');
 
   const deliveriesCard = el<HTMLDivElement>('#deliveries-card');
   const deliveriesTitle = el<HTMLHeadingElement>('#deliveries-title');
   const deliveriesBody = el<HTMLTableSectionElement>('#deliveries-body');
-  const deliveriesEmpty = el<HTMLParagraphElement>('#deliveries-empty');
+  const deliveriesEmpty = el<HTMLDivElement>('#deliveries-empty');
   const deliveriesRefreshBtn = el<HTMLButtonElement>('#deliveries-refresh');
   const deliveriesCloseBtn = el<HTMLButtonElement>('#deliveries-close');
 
@@ -672,7 +697,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
       const delBtn = document.createElement('button');
       delBtn.type = 'button';
-      delBtn.className = 'btn-link';
+      delBtn.className = 'btn-link btn-link-danger';
       delBtn.textContent = 'Slett';
       delBtn.addEventListener('click', () => {
         void handleDelete(ep);
@@ -730,10 +755,48 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       details.append(summary, pre);
       payloadCell.append(details);
 
-      row.append(timeCell, eventCell, statusCell, resultCell, attemptsCell, payloadCell);
+      const actionCell = document.createElement('td');
+      if (deliv.status !== 'delivered') {
+        const retryBtn = document.createElement('button');
+        retryBtn.type = 'button';
+        retryBtn.className = 'btn-link';
+        retryBtn.textContent = 'Send på nytt';
+        retryBtn.addEventListener('click', () => {
+          void handleRetryDelivery(deliv, retryBtn);
+        });
+        actionCell.append(retryBtn);
+      } else {
+        actionCell.textContent = '-';
+      }
+
+      row.append(timeCell, eventCell, statusCell, resultCell, attemptsCell, payloadCell, actionCell);
       deliveriesBody.append(row);
     }
     show(deliveriesEmpty, deliveries.length === 0);
+  }
+
+  async function handleRetryDelivery(
+    deliv: WebhookDelivery,
+    button: HTMLButtonElement,
+  ): Promise<void> {
+    setStatus(pageStatus, '');
+    button.disabled = true;
+    try {
+      const updated = await retryWebhookDelivery(company.id, deliv.endpoint_id, deliv.id);
+      const msg =
+        updated.status === 'delivered'
+          ? `Hendelsen ble levert på nytt (HTTP ${updated.http_status ?? 200}).`
+          : `Nytt forsøk feilet: ${deliveryErrorLabel(updated.error_code, updated.http_status)}.`;
+      setStatus(pageStatus, msg, updated.status === 'delivered' ? 'ok' : 'error');
+      await refreshEndpoints();
+    } catch (error: unknown) {
+      setStatus(
+        pageStatus,
+        error instanceof ApiError ? error.message : 'Kunne ikke sende hendelsen på nytt.',
+      );
+    } finally {
+      button.disabled = false;
+    }
   }
 
   async function openDeliveries(ep: WebhookEndpoint): Promise<void> {

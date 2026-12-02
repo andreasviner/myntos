@@ -2,12 +2,11 @@
  * The programs a person can say they are moving from on /tidligere-program/,
  * and which one the page picks before they say.
  *
- * Every program's books come over the same way, as SAF-T files, so the choice
- * only ever adds: the move guide for that program, and for Tripletex the card
- * for its printout of the vouchers, the one place the documents behind the
- * vouchers come from (docs/integrations/saf-t.md). With that card on the page
- * for everyone, a person moving from Fiken read about a printout they cannot
- * make, next to the upload they came for.
+ * Every program's books come over through the same atomic review and posting
+ * flow — via SAF-T Financial, Tripletex Årsregnskap CSV dumps, Nordic SIE4,
+ * Norwegian GBAT10, or Hovedbok CSV/Excel — so choosing a program only adds
+ * tailored guidance: the export path for that program, its move guide link,
+ * and for Tripletex the card for its PDF printout of vouchers with attachments.
  */
 
 import type { DocumentImport, SaftImport } from './api';
@@ -17,23 +16,29 @@ export interface Program {
   slug: string;
   /** In the dropdown and in running text. */
   name: string;
-  /** The move guide under /kom-i-gang/ that says where its SAF-T export is. */
+  /** The move guide under /kom-i-gang/ that says where its exports are. */
   guide: string;
   /** Whether Myntos reads this program's printout of the vouchers with their attachments. */
   printout: boolean;
   /**
-   * The program's own export with every year's SAF-T file in one ZIP, and its
-   * file name, when there is one: the upload reads such a ZIP as it is
-   * (backend `saft/intake.py`). Said on the page only for that program; the
-   * ZIP is read whatever was chosen.
+   * The program's own export with every year's SAF-T file (and documents) in
+   * one ZIP, and its name, when there is one: the upload reads such a ZIP as
+   * it is (backend `saft/intake.py`).
    */
   completeExport?: string;
   /**
-   * Lower case, looked for in the SAF-T header's SoftwareCompanyName
-   * («Tripletex»). Left out where the name is shared: Visma's programs, and
-   * the banks' and Uni Economy's, which are all Unimicro underneath.
+   * Lower case tokens matched against SAF-T SoftwareCompanyName / SIE #PROGRAM
+   * when the vendor name alone identifies the product. Left out where the
+   * vendor name is shared across products (Visma, Unimicro).
    */
   software?: string;
+  /**
+   * Lower case tokens matched against SAF-T SoftwareID (and more specific
+   * program strings) to distinguish products sharing a vendor platform.
+   */
+  softwareId?: readonly string[];
+  /** Concise Norwegian hint listing supported export options for this program. */
+  exportSummary: string;
 }
 
 /** The program for everything not in the list: its guide says how to find the file anywhere. */
@@ -41,19 +46,163 @@ export const OTHER = 'annet-program';
 
 /** Alphabetical, so a name is found where it is looked for, and «Et annet program» last. */
 export const PROGRAMS: readonly Program[] = [
-  { slug: '24sevenoffice', name: '24SevenOffice', guide: OTHER, printout: false, software: '24sevenoffice' },
-  { slug: 'conta', name: 'Conta', guide: 'conta', printout: false, software: 'conta' },
-  { slug: 'dnb-regnskap', name: 'DNB Regnskap', guide: OTHER, printout: false },
-  { slug: 'duett', name: 'Duett', guide: OTHER, printout: false, software: 'duett' },
-  { slug: 'fiken', name: 'Fiken', guide: 'fiken', printout: false, software: 'fiken', completeExport: 'fiken-komplett-….zip' },
-  { slug: 'poweroffice-go', name: 'PowerOffice Go', guide: 'poweroffice-go', printout: false, software: 'poweroffice' },
-  { slug: 'sparebank1-regnskap', name: 'SpareBank 1 Regnskap', guide: OTHER, printout: false },
-  { slug: 'tripletex', name: 'Tripletex', guide: 'tripletex', printout: true, software: 'tripletex' },
-  { slug: 'uni-economy', name: 'Uni Economy', guide: OTHER, printout: false },
-  { slug: 'visma-business', name: 'Visma Business', guide: OTHER, printout: false },
-  { slug: 'visma-eaccounting', name: 'Visma eAccounting', guide: OTHER, printout: false },
-  { slug: 'xledger', name: 'Xledger', guide: OTHER, printout: false, software: 'xledger' },
-  { slug: OTHER, name: 'Et annet program', guide: OTHER, printout: false },
+  {
+    slug: '24sevenoffice',
+    name: '24SevenOffice / Finago',
+    guide: OTHER,
+    printout: false,
+    software: '24sevenoffice',
+    softwareId: ['finago', '24sevenoffice'],
+    exportSummary: 'SAF-T (XML/ZIP), SIE4, hovedbok/saldobalanse (CSV/Excel) og bilagsarkiv (ZIP).',
+  },
+  {
+    slug: 'agro-okonomi',
+    name: 'Agro Økonomi / Matrix / Centiga',
+    guide: OTHER,
+    printout: false,
+    software: 'agro',
+    softwareId: ['agro', 'matrix', 'centiga'],
+    exportSummary: 'SAF-T (XML/ZIP), GBAT10, hovedbok/saldobalanse (CSV/Excel) og bilagsarkiv (ZIP).',
+  },
+  {
+    slug: 'conta',
+    name: 'Conta',
+    guide: 'conta',
+    printout: false,
+    software: 'conta',
+    exportSummary: 'SAF-T (ZIP), hovedbok/saldobalanse (CSV/Excel), kontakt-/produktlister og bilagsarkiv (ZIP).',
+  },
+  {
+    slug: 'dnb-regnskap',
+    name: 'DNB Regnskap',
+    guide: OTHER,
+    printout: false,
+    softwareId: ['dnb regnskap', 'dnb_regnskap'],
+    exportSummary: 'SAF-T (ZIP/XML fra Importsentral), hovedbok/saldobalanse (CSV/Excel) og bilagsarkiv (ZIP).',
+  },
+  {
+    slug: 'duett',
+    name: 'Duett',
+    guide: OTHER,
+    printout: false,
+    software: 'duett',
+    exportSummary: 'SAF-T (ZIP/XML), GBAT10, hovedbok/saldobalanse (CSV/Excel) og bilagsarkiv (ZIP).',
+  },
+  {
+    slug: 'fiken',
+    name: 'Fiken',
+    guide: 'fiken',
+    printout: false,
+    software: 'fiken',
+    completeExport: 'fiken-komplett-….zip',
+    exportSummary: 'Komplett eksport (ZIP med SAF-T og vedlegg), SAF-T per år, Excel-eksport og bilags-ZIP.',
+  },
+  {
+    slug: 'fortnox',
+    name: 'Fortnox / Bokio (SIE4)',
+    guide: OTHER,
+    printout: false,
+    software: 'fortnox',
+    softwareId: ['fortnox', 'bokio', 'björn lundén', 'bjorn lunden'],
+    exportSummary: 'Nordisk SIE4 (.se/.si), hovedbok/saldobalanse (CSV/Excel) og bilagsarkiv (ZIP).',
+  },
+  {
+    slug: 'luca-regnskap',
+    name: 'Luca Regnskap',
+    guide: OTHER,
+    printout: false,
+    software: 'luca',
+    exportSummary: 'SAF-T (ZIP/XML), Excel-eksport (hovedbok/saldobalanse), lister og bilagsarkiv (ZIP).',
+  },
+  {
+    slug: 'poweroffice-go',
+    name: 'PowerOffice Go',
+    guide: 'poweroffice-go',
+    printout: false,
+    software: 'poweroffice',
+    exportSummary: 'SAF-T (ZIP/XML), hovedbok/saldobalanse (Excel/CSV), kontakt-/produktlister og bilags-ZIP.',
+  },
+  {
+    slug: 'quickbooks',
+    name: 'QuickBooks',
+    guide: OTHER,
+    printout: false,
+    software: 'quickbooks',
+    exportSummary: 'General Ledger og Trial Balance (CSV/Excel), kunde-/leverandør- og produktlister.',
+  },
+  {
+    slug: 'sparebank1-regnskap',
+    name: 'SpareBank 1 Regnskap',
+    guide: OTHER,
+    printout: false,
+    softwareId: ['sparebank 1', 'sparebank1', 'sb1 regnskap'],
+    exportSummary: 'SAF-T (ZIP/XML fra Importsentral), hovedbok/saldobalanse (CSV/Excel) og bilagsarkiv (ZIP).',
+  },
+  {
+    slug: 'systima',
+    name: 'Systima',
+    guide: OTHER,
+    printout: false,
+    software: 'systima',
+    exportSummary: 'SAF-T (ZIP/XML), GBAT10, hovedbok/saldobalanse (CSV/Excel) og bilagsarkiv (ZIP).',
+  },
+  {
+    slug: 'tripletex',
+    name: 'Tripletex',
+    guide: 'tripletex',
+    printout: true,
+    software: 'tripletex',
+    exportSummary:
+      'SAF-T (ZIP/XML), Årsregnskap CSV-eksport (ZIP eller løse CSV-er), bilagsutskrift (PDF), GBAT10 og lister.',
+  },
+  {
+    slug: 'uni-economy',
+    name: 'Uni Economy (Unimicro)',
+    guide: OTHER,
+    printout: false,
+    softwareId: ['uni economy', 'uni v3', 'soft rig'],
+    exportSummary: 'SAF-T (ZIP/XML fra Importsentral), hovedbok/saldobalanse (Excel/CSV) og bilagsarkiv (ZIP).',
+  },
+  {
+    slug: 'visma-business',
+    name: 'Visma Business / Global / .net / Mamut',
+    guide: OTHER,
+    printout: false,
+    softwareId: ['visma business', 'visma global', 'visma.net', 'vismanet', 'mamut'],
+    exportSummary: 'SAF-T (XML/ZIP), GBAT10, SIE4, hovedbok/saldobalanse (CSV/Excel) og bilagsarkiv (ZIP).',
+  },
+  {
+    slug: 'visma-eaccounting',
+    name: 'Visma eAccounting (Spiris)',
+    guide: OTHER,
+    printout: false,
+    completeExport: 'Eksport av firma og regnskapsdata (.zip)',
+    softwareId: ['eaccounting', 'spiris'],
+    exportSummary: 'Komplett firmaeksport (ZIP med SAF-T og vedlegg), SAF-T per år, SIE4 (.se) og Excel/CSV.',
+  },
+  {
+    slug: 'xero',
+    name: 'Xero',
+    guide: OTHER,
+    printout: false,
+    software: 'xero',
+    exportSummary: 'Account Transactions og Trial Balance (CSV/Excel), kontakter (Contacts) og produkter (Items).',
+  },
+  {
+    slug: 'xledger',
+    name: 'Xledger',
+    guide: OTHER,
+    printout: false,
+    software: 'xledger',
+    exportSummary: 'SAF-T (XML/ZIP), hovedbok/saldobalanse (Excel/CSV), lister og bilagsarkiv (ZIP).',
+  },
+  {
+    slug: OTHER,
+    name: 'Et annet program',
+    guide: OTHER,
+    printout: false,
+    exportSummary: 'SAF-T (XML/ZIP), SIE4 (.se/.si), GBAT10, hovedbok/saldobalanse (CSV/Excel), lister og bilags-ZIP.',
+  },
 ];
 
 const BY_SLUG = new Map(PROGRAMS.map((program) => [program.slug, program]));
@@ -62,8 +211,21 @@ export function programBySlug(slug: string | null | undefined): Program | null {
   return (slug && BY_SLUG.get(slug)) || null;
 }
 
-/** The program a SAF-T file says made it, when its name says so alone. */
-export function programFromSoftware(software: string | null): Program | null {
+/**
+ * The program an export says made it, from SoftwareCompanyName and/or SoftwareID.
+ * Checks product-specific `softwareId` tokens first so «Visma Software AS» +
+ * «Visma eAccounting» resolves cleanly while ambiguous «Visma Software AS» alone
+ * stays null.
+ */
+export function programFromSoftware(
+  software: string | null,
+  softwareId?: string | null,
+): Program | null {
+  const combined = `${softwareId ?? ''} ${software ?? ''}`.trim().toLowerCase();
+  if (!combined) return null;
+  for (const program of PROGRAMS) {
+    if (program.softwareId?.some((token) => combined.includes(token))) return program;
+  }
   if (software === null) return null;
   const name = software.toLowerCase();
   return PROGRAMS.find((program) => program.software !== undefined && name.includes(program.software)) ?? null;
@@ -71,15 +233,6 @@ export function programFromSoftware(software: string | null): Program | null {
 
 /**
  * The program the page starts with, before the person chooses.
- *
- * What was asked for comes first: `?fra=` is put there by the move guide they
- * came from (/kom-i-gang/tripletex/ links with ?fra=tripletex), and by the page
- * itself when they choose, so a reload keeps it. Then an upload of printouts,
- * which only the program that prints can have made, and which must not vanish
- * behind the page's guess. Then what the SAF-T files already read say made
- * them, newest upload first, so a person coming back to books brought over
- * from Tripletex finds the card where they left it. Otherwise nothing: a
- * guess would show a card about another program's files.
  */
 export function initialProgram(options: {
   requested: string | null;
@@ -101,7 +254,7 @@ export function programFromImport(job: SaftImport): Program | null {
   if (job.purpose !== 'import') return null;
   const review = job.result ?? (job.review?.kind === 'import' ? job.review : null);
   for (const year of review?.years ?? []) {
-    const program = programFromSoftware(year.software);
+    const program = programFromSoftware(year.software, year.software_id);
     if (program !== null) return program;
   }
   return null;
@@ -114,9 +267,7 @@ export function switchedNote(program: Program): string {
 
 /**
  * The line under the upload for a program whose complete export the upload
- * reads as it is, or null. Fiken's: the person need not unpack it or pick the
- * SAF-T files out, and the documents in it are kept with the books (since
- * 2026-10-27; before, this line told them to keep the export themselves).
+ * reads as it is, or null.
  */
 export function exportNote(program: Program | null): string | null {
   if (program?.completeExport === undefined) return null;
@@ -127,15 +278,7 @@ export function exportNote(program: Program | null): string | null {
   );
 }
 
-/**
- * Whether the printout card is on the page: when the chosen program prints.
- *
- * The choice alone decides. Keeping the card for an upload not yet archived,
- * whatever was chosen, kept it on screen after a person chose Fiken, which
- * reads as a dropdown that does nothing; an upload waiting for its button is
- * found anyway, since it makes the page start with Tripletex chosen
- * (`initialProgram`).
- */
+/** Whether the Tripletex printout card is shown on the page. */
 export function showsPrintouts(program: Program | null): boolean {
   return program?.printout === true;
 }
@@ -145,34 +288,33 @@ function called(program: Program): string {
   return program.slug === OTHER ? 'det gamle programmet' : program.name;
 }
 
-/** The link to the move guide, which says where the SAF-T export is. */
+/** The link to the move guide, which says where the exports are. */
 export function guideLink(program: Program): { href: string; text: string } {
   const text =
     program.guide === OTHER
-      ? `Slik finner du SAF-T-filene i ${called(program)}`
-      : `Slik tar du SAF-T-filene ut av ${program.name}`;
+      ? `Slik finner du eksportfilene i ${called(program)}`
+      : `Slik tar du filene ut av ${program.name}`;
   return { href: `/kom-i-gang/${program.guide}/`, text };
 }
 
-/** What becomes of the documents behind the vouchers, the part SAF-T does not carry. */
+/** What becomes of the documents behind the vouchers and what exports work for this program. */
 export function documentsNote(program: Program): string {
   if (program.printout) {
     return (
-      'Kvitteringene og fakturaene bak bilagene er ikke i SAF-T-filene. Dem henter du fra ' +
-      `utskriften av bilagene i ${program.name}, i kortet «Vedlegg fra ${program.name}» under.`
+      'Myntos leser både SAF-T og Tripletex Årsregnskap (ZIP/CSV). ' +
+      'Kvitteringene og fakturaene bak bilagene henter du fra utskriften av bilagene i ' +
+      `${program.name}, i kortet «Vedlegg fra ${program.name}» under, eller som bilags-ZIP.`
     );
   }
   if (program.completeExport !== undefined) {
-    // Kept, but on no voucher: the export does not say which voucher each
-    // document is behind (backend saft/archive.py).
     return (
-      'Kvitteringene og fakturaene bak bilagene er ikke i SAF-T-filene, men de er i den komplette ' +
-      `eksporten fra ${program.name}. Laster du opp den, tar Myntos vare på dem med mappen de lå ` +
-      'i. De legges ikke på hvert sitt bilag.'
+      'Kvitteringene og fakturaene bak bilagene er med i den komplette eksporten fra ' +
+      `${program.name}. Laster du opp den, tar Myntos vare på dem med mappen de lå i. ` +
+      'Du kan også slippe et separat bilagsarkiv (ZIP) rett på siden.'
     );
   }
   return (
-    'Kvitteringene og fakturaene bak bilagene er ikke i SAF-T-filene, og Myntos kan bare hente ' +
-    `dem fra Tripletex. Ta vare på bilagsarkivet fra ${called(program)}.`
+    `Støttede eksporter for ${called(program)}: ${program.exportSummary} ` +
+    'Har du et bilagsarkiv (ZIP med PDF/bilder), kan du slippe det rett i opplastingsfeltet.'
   );
 }

@@ -750,7 +750,17 @@ async def register_payment(
             # differences from earlier partial settlements never leave dust.
             settled_nok = settlement.outstanding_nok
         else:
-            settled_nok = min(quantize_money(settled_foreign * rate), settlement.outstanding_nok)
+            # Reserve at least 1 øre on 1500 while foreign balance remains so a
+            # partial payment cannot exhaust NOK carrying value and strand the
+            # final settlement with settled_nok == 0.
+            max_partial_nok = (
+                settlement.outstanding_nok - Decimal("0.01")
+                if settlement.outstanding_nok > Decimal("0.01")
+                else settlement.outstanding_nok
+            )
+            settled_nok = min(quantize_money(settled_foreign * rate), max_partial_nok)
+            if settled_nok <= ZERO and settlement.outstanding_nok > ZERO:
+                settled_nok = min(Decimal("0.01"), settlement.outstanding_nok)
         fx_gain_loss_nok = actual_paid_nok - settled_nok
 
     transaction = await ledger_service.record_invoice_payment(

@@ -56,8 +56,12 @@ class LocalDocumentStorage:
         # Written beside and renamed over, so a reader never sees half a
         # thumbnail while two requests are making the same one.
         partial = path.with_name(f".{path.name}.{uuid.uuid4().hex}")
-        partial.write_bytes(content)
-        partial.replace(path)
+        try:
+            partial.write_bytes(content)
+            partial.replace(path)
+        except BaseException:
+            partial.unlink(missing_ok=True)
+            raise
 
     async def delete(self, key: str) -> None:
         # Only the retention purge calls this (DocumentStorage.delete).

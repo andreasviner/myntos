@@ -47,6 +47,8 @@ from datetime import timedelta
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from myntos.auth.oauth_models import OAuthAuthCode
+from myntos.auth.passkey_models import PasskeyChallenge, PasskeyCredential
 from myntos.auth.passwords import hashed, validate_password
 from myntos.auth.tokens import generate_token, hash_token
 from myntos.core.clock import as_utc, utc_now
@@ -59,12 +61,16 @@ from myntos.domain.identity.errors import (
     InvalidEmailTokenError,
 )
 from myntos.domain.identity.models import (
+    BiometricDevice,
+    BiometricLoginChallenge,
     EmailTokenPurpose,
     IdentityProvider,
     TotpLoginChallenge,
     User,
     UserEmailToken,
     UserIdentity,
+    UserRecoveryCode,
+    UserTotp,
 )
 from myntos.domain.identity.service import get_user_by_email, is_bankid_account
 
@@ -277,22 +283,36 @@ async def reset_password(db: AsyncSession, *, token: str, new_password: str) -> 
         )
     user.password_hash = await hashed(new_password)
     if user.email_verified_at is None:
-        # Until now nobody had shown the address was theirs, so any provider
-        # on the account was linked by whoever made it: a Microsoft login, say,
-        # whose unverified address was this one. A Google or Microsoft login is
-        # matched on its own subject and never on the address, so leaving it
-        # would let the squatter straight back in after the owner had taken
-        # the account back. The owner links their own again from «Din konto».
+        # Until now nobody had shown the address was theirs, so any provider,
+        # passkey or TOTP secret on the account was linked by whoever squatted
+        # it. A Google/Microsoft login or passkey does not check the password,
+        # and a squatter's TOTP secret would lock the real owner out; strip all
+        # of them when the real owner reclaims the address.
         await db.execute(delete(UserIdentity).where(UserIdentity.user_id == user.id))
+        await db.execute(delete(UserRecoveryCode).where(UserRecoveryCode.user_id == user.id))
+        await db.execute(delete(UserTotp).where(UserTotp.user_id == user.id))
+        await db.execute(delete(PasskeyCredential).where(PasskeyCredential.user_id == user.id))
         user.email_verified_at = utc_now()
     user.failed_login_attempts = 0
     user.locked_until = None
-    # Two-factor authentication (user_totp and user_recovery_code) is
-    # deliberately kept intact on a password reset: silently turning off 2FA
-    # from a mailed reset link would let a compromised email inbox bypass the
-    # second factor. Only in-flight login challenges minted under the old
-    # password are cleared.
+    # On already-verified accounts, two-factor authentication (user_totp and
+    # user_recovery_code) and enrolled passkeys are deliberately kept intact on
+    # a password reset so a compromised email inbox cannot silently weaken MFA.
+    # Only in-flight login challenges and pending OAuth authorization codes
+    # minted under the old password are cleared.
     await db.execute(delete(TotpLoginChallenge).where(TotpLoginChallenge.user_id == user.id))
+    await db.execute(delete(PasskeyChallenge).where(PasskeyChallenge.user_id == user.id))
+    await db.execute(delete(OAuthAuthCode).where(OAuthAuthCode.user_id == user.id))
+    # Revoke enrolled mobile biometric devices on password reset so recovery
+    # cleanly forces re-enrollment on mobile devices too.
+    await db.execute(
+        delete(BiometricLoginChallenge).where(BiometricLoginChallenge.user_id == user.id)
+    )
+    await db.execute(
+        update(BiometricDevice)
+        .where(BiometricDevice.user_id == user.id, BiometricDevice.revoked_at.is_(None))
+        .values(revoked_at=utc_now())
+    )
     await _retire_live_links(db, user.id, EmailTokenPurpose.RESET_PASSWORD)
     return user
 

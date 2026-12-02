@@ -1,4 +1,6 @@
 ---
+import Loader from '../components/Loader.astro';
+import Mascot from '../components/Mascot.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 ---
 
@@ -24,7 +26,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   </p>
 
   <p class="status" id="page-status" role="status" hidden></p>
-  <div class="empty" id="loading">Henter …</div>
+  <div class="loading-box" id="loading">
+    <Loader variant="screen" label="Henter regnskapet …" />
+  </div>
 
   <div id="reports-shell" hidden>
     {/* Faner for de fem lovpålagte rapportene. */}
@@ -166,7 +170,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         </p>
       </div>
 
-      <div class="card" id="rb-empty" hidden>
+      <div class="card empty-box" id="rb-empty" hidden>
+        <Mascot pose="bilag" width={120} />
         <h2 class="card-title">Ingenting er ført ennå</h2>
         <p class="card-hint">
           Når det er ført bilag, står resultatet og balansen for hvert år her. Kommer du fra et
@@ -230,7 +235,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             <tbody id="sb-body"></tbody>
           </table>
         </div>
-        <p class="empty" id="sb-empty" hidden>Ingen saldoer eller bevegelser i valgt periode.</p>
+        <div class="empty-box empty-box-compact" id="sb-empty" hidden>
+          <Mascot pose="tom" width={92} />
+          <p>Ingen saldoer eller bevegelser i valgt periode.</p>
+        </div>
       </section>
     </div>
 
@@ -279,7 +287,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       <section class="card" id="hb-result" hidden>
         <div class="summary-strip" id="hb-summary"></div>
         <div id="hovedbok-list"></div>
-        <p class="empty" id="hb-empty" hidden>Ingen kontobevegelser i valgt periode.</p>
+        <div class="empty-box empty-box-compact" id="hb-empty" hidden>
+          <Mascot pose="tom" width={92} />
+          <p>Ingen kontobevegelser i valgt periode.</p>
+        </div>
       </section>
     </div>
 
@@ -346,7 +357,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             <tbody id="res-body"></tbody>
           </table>
         </div>
-        <p class="empty" id="res-empty" hidden>Ingen parter med åpne poster eller bevegelser.</p>
+        <div class="empty-box empty-box-compact" id="res-empty" hidden>
+          <Mascot pose="tom" width={92} />
+          <p>Ingen parter med åpne poster eller bevegelser.</p>
+        </div>
       </section>
     </div>
 
@@ -400,7 +414,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               <tbody id="mva-summary-body"></tbody>
             </table>
           </div>
-          <p class="empty" id="mva-empty" hidden>Ingen mva-kodede posteringer i valgt periode.</p>
+          <div class="empty-box empty-box-compact" id="mva-empty" hidden>
+            <Mascot pose="mva" width={92} />
+            <p>Ingen mva-kodede posteringer i valgt periode.</p>
+          </div>
         </section>
 
         <section class="card" id="mva-lines-card" hidden>

@@ -30,6 +30,7 @@
 
 import type { Chart, ChartAxis, ChartSeries, ChartSlice, ChartUnit, ChartView } from './api';
 import { kroner } from './format';
+import { isEnglish } from './i18n';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const MINUS = '−';
@@ -52,6 +53,8 @@ const CHAR = 6.8;
 
 /** Month labels closer than this are thinned to every second, third, … month. */
 const MIN_LABEL_SPACING = 36;
+/** Short Norwegian date labels («28. nov.») need room so adjacent ticks never touch. */
+const MIN_DATE_LABEL_SPACING = 72;
 
 /** kolonner and linje: the plot's vertical frame, in px of the viewBox. */
 const SERIES_HEIGHT = 236;
@@ -98,9 +101,35 @@ export function monthLong(label: string): string {
   return parsed === null ? label : `${MONTHS_LONG[parsed.month] ?? label} ${parsed.year}`;
 }
 
+function parseDate(label: string): { year: string; month: number; day: number } | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(label);
+  if (match === null) return null;
+  const month = Number(match[2]) - 1;
+  const day = Number(match[3]);
+  return month >= 0 && month < 12 && day >= 1 && day <= 31
+    ? { year: match[1] ?? '', month, day }
+    : null;
+}
+
+/** `'2026-10-05'` as an axis label: «5. okt.». Non-dates come back unchanged. */
+export function dateShort(label: string): string {
+  const parsed = parseDate(label);
+  return parsed === null ? label : `${parsed.day}. ${MONTHS_SHORT[parsed.month] ?? label}`;
+}
+
+/** `'2026-10-05'` as the table and the tooltips name it: «5. oktober 2026». */
+export function dateLong(label: string): string {
+  const parsed = parseDate(label);
+  return parsed === null
+    ? label
+    : `${parsed.day}. ${MONTHS_LONG[parsed.month] ?? label} ${parsed.year}`;
+}
+
 function xName(axis: ChartAxis, index: number): string {
   const label = axis.labels[index] ?? '';
-  return axis.kind === 'maned' ? monthLong(label) : label;
+  if (axis.kind === 'maned') return monthLong(label);
+  if (axis.kind === 'dato') return dateLong(label);
+  return label;
 }
 
 // --- Figures as text ----------------------------------------------------------------
@@ -258,22 +287,27 @@ export function niceTicks(min: number, max: number, count = 5, integer = false):
   return ticks;
 }
 
-const TICK = new Intl.NumberFormat('nb-NO', { maximumFractionDigits: 2 });
-const TICK_PERCENT = new Intl.NumberFormat('nb-NO', { style: 'percent', maximumFractionDigits: 1 });
+const TICK_NB = new Intl.NumberFormat('nb-NO', { maximumFractionDigits: 2 });
+const TICK_EN = new Intl.NumberFormat('en-GB', { maximumFractionDigits: 2 });
+const TICK_PERCENT_NB = new Intl.NumberFormat('nb-NO', { style: 'percent', maximumFractionDigits: 1 });
+const TICK_PERCENT_EN = new Intl.NumberFormat('en-GB', { style: 'percent', maximumFractionDigits: 1 });
 
 /**
- * Tick labels: «40 000», or «1,2 mill.» for the whole axis once its largest
+ * Tick labels: «40 000», or «1,2 mill.» / "1.2M" for the whole axis once its largest
  * tick reaches a million, so one axis never mixes the two. These are the
  * round numbers the grid is drawn at, not figures from the books, which is why
  * they may go through `Intl` as numbers.
  */
 export function tickTexts(ticks: number[], unit: ChartUnit): string[] {
   const largest = Math.max(0, ...ticks.map((tick) => Math.abs(tick)));
+  const en = isEnglish();
+  const tickFmt = en ? TICK_EN : TICK_NB;
+  const pctFmt = en ? TICK_PERCENT_EN : TICK_PERCENT_NB;
   return ticks.map((tick) => {
     if (tick === 0) return '0';
-    if (unit === 'prosent') return TICK_PERCENT.format(tick);
-    if (largest >= 1e6) return `${TICK.format(tick / 1e6)}${NBSP}mill.`;
-    return TICK.format(tick);
+    if (unit === 'prosent') return pctFmt.format(tick);
+    if (largest >= 1e6) return en ? `${tickFmt.format(tick / 1e6)}M` : `${tickFmt.format(tick / 1e6)}${NBSP}mill.`;
+    return tickFmt.format(tick);
   });
 }
 
@@ -385,10 +419,26 @@ export interface SeriesLayout {
  */
 function xLabels(axis: ChartAxis, slotWidth: number): Array<string[] | null> {
   if (axis.kind === 'kategori') {
-    const every = Math.max(1, Math.ceil(MIN_LABEL_SPACING / slotWidth));
+    const longest = Math.max(0, ...axis.labels.map((label) => label.length));
+    const spacing = Math.max(MIN_LABEL_SPACING, Math.min(64, longest * CHAR + 8));
+    const every = Math.max(1, Math.ceil(spacing / slotWidth));
     return axis.labels.map((label, index) =>
       index % every === 0 ? [truncate(label, slotWidth * every - 6)] : null,
     );
+  }
+  if (axis.kind === 'dato') {
+    const every = Math.max(1, Math.ceil(MIN_DATE_LABEL_SPACING / slotWidth));
+    let lastYear: string | null = null;
+    return axis.labels.map((label, index) => {
+      if (index % every !== 0) return null;
+      const parsed = parseDate(label);
+      const lines = [dateShort(label)];
+      if (parsed !== null && parsed.year !== lastYear) {
+        lines.push(parsed.year);
+        lastYear = parsed.year;
+      }
+      return lines;
+    });
   }
   const every = [1, 2, 3, 6, 12].find((k) => k * slotWidth >= MIN_LABEL_SPACING) ?? 12;
   const months = axis.labels.map(parseMonth);
@@ -950,15 +1000,15 @@ export function dataTable(chart: Chart, caption = true): HTMLTableElement {
   }
 
   const axis = chart.x;
-  headerCell(head, axis?.kind === 'maned' ? 'Måned' : 'Navn');
+  headerCell(head, axis?.kind === 'maned' ? 'Måned' : axis?.kind === 'dato' ? 'Dato' : 'Navn');
   for (const series of chart.series) headerCell(head, series.label, true);
   const texts = chart.series.map((series) => columnTexts(chart.unit, series.values));
   const rows = axis?.labels.length ?? Math.max(0, ...chart.series.map((series) => series.values.length));
   for (let index = 0; index < rows; index++) {
     const row = htmlNode('tr', '', undefined, body);
-    // «september 2026» on one line: a table of months that wrap is twice as tall.
-    const month = axis?.kind === 'maned' ? 'chart-month' : '';
-    htmlNode('th', month, axis === null ? String(index + 1) : xName(axis, index), row).setAttribute('scope', 'row');
+    // «september 2026» / «30. november 2026» on one line: a table of dates that wrap is twice as tall.
+    const nowrap = axis?.kind === 'maned' || axis?.kind === 'dato' ? 'chart-month' : '';
+    htmlNode('th', nowrap, axis === null ? String(index + 1) : xName(axis, index), row).setAttribute('scope', 'row');
     texts.forEach((column) => {
       const text = column[index] ?? null;
       htmlNode('td', text === null ? 'num chart-none' : 'num', text ?? NO_BOOKS, row);
@@ -1006,6 +1056,16 @@ export function gist(chart: Chart): string {
       range = a !== null && b !== null && a.year === b.year
         ? `, ${MONTHS_LONG[a.month]} til ${monthLong(last)}`
         : `, ${monthLong(first)} til ${monthLong(last)}`;
+    } else if (axis.kind === 'dato' && first !== '' && last !== '') {
+      const a = parseDate(first);
+      const b = parseDate(last);
+      if (first === last) {
+        range = `, ${dateLong(first)}`;
+      } else if (a !== null && b !== null && a.year === b.year) {
+        range = `, ${a.day}. ${MONTHS_LONG[a.month]} til ${dateLong(last)}`;
+      } else {
+        range = `, ${dateLong(first)} til ${dateLong(last)}`;
+      }
     }
     const parts = [`${chart.title}${range}.`];
     if (main !== undefined) {

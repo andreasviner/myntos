@@ -1,4 +1,6 @@
 ---
+import Loader from '../components/Loader.astro';
+import Mascot from '../components/Mascot.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 ---
 
@@ -20,19 +22,22 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     </header>
 
     <p class="lead">
-      Send månedlig a-melding (A02) innen den 5. neste måned, hent A03-tilbakemelding med KID og
-      forfallsdatoer, avstem A07 mot lønnskontoene i regnskapet og last ned årlig
-      sammenstillingsoppgave til hver ansatt.
+      Send månedlig a-melding (A02) innen den 5., hent A03-tilbakemelding, avstem A07 og last ned
+      årlig sammenstillingsoppgave.
     </p>
 
-    <aside class="notice notice-warn" role="note">
-      <strong>Betaling til Skatteetaten (7694 05 24802):</strong>
-      <span id="reform-info"></span>
-      <span class="notice-sub" id="bank-kid-warning"></span>
-    </aside>
+    <details class="page-guide">
+      <summary>Betaling til Skatteetaten (7694 05 24802)</summary>
+      <div class="page-guide-body">
+        <p id="reform-info"></p>
+        <p id="bank-kid-warning"></p>
+      </div>
+    </details>
 
     <p class="status" id="page-status" role="status" hidden></p>
-    <div class="empty" id="loading">Henter a-meldingsoversikt …</div>
+    <div class="loading-box" id="loading">
+      <Loader variant="screen" label="Henter a-meldingsoversikt …" />
+    </div>
 
     <div id="content" hidden>
       {/* --- Forhåndsvis og send a-melding -------------------------------- */}
@@ -64,18 +69,30 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         <ul class="findings notes" id="am-notes" hidden></ul>
 
         <dl class="totals" id="am-totals">
-          <dt>Opplysningspliktig / virksomhet</dt>
-          <dd id="am-orgnrs"></dd>
-          <dt>Sum bruttolønn</dt>
-          <dd id="am-total-gross"></dd>
-          <dt>Sum forskuddstrekk</dt>
-          <dd id="am-total-tax"></dd>
-          <dt>Sum arbeidsgiveravgift</dt>
-          <dd id="am-total-aga"></dd>
-          <dt>Forventet forfall forskuddstrekk</dt>
-          <dd id="am-tax-due"></dd>
-          <dt>Forventet forfall AGA</dt>
-          <dd id="am-aga-due"></dd>
+          <div>
+            <dt>Opplysningspliktig / virksomhet</dt>
+            <dd id="am-orgnrs"></dd>
+          </div>
+          <div>
+            <dt>Sum bruttolønn</dt>
+            <dd id="am-total-gross"></dd>
+          </div>
+          <div>
+            <dt>Sum forskuddstrekk</dt>
+            <dd id="am-total-tax"></dd>
+          </div>
+          <div>
+            <dt>Sum arbeidsgiveravgift</dt>
+            <dd id="am-total-aga"></dd>
+          </div>
+          <div>
+            <dt>Forventet forfall forskuddstrekk</dt>
+            <dd id="am-tax-due"></dd>
+          </div>
+          <div>
+            <dt>Forventet forfall AGA</dt>
+            <dd id="am-aga-due"></dd>
+          </div>
         </dl>
 
         <div class="table-scroll" id="am-recipients-wrap" hidden>
@@ -92,9 +109,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             <tbody id="am-recipients-body"></tbody>
           </table>
         </div>
-        <p class="empty" id="am-recipients-empty" hidden>
-          Ingen aktive arbeidsforhold eller bokførte lønnskjøringer for valgt måned.
-        </p>
+        <div class="empty-box empty-box-compact" id="am-recipients-empty" hidden>
+          <Mascot pose="mva" width={96} />
+          <p>Ingen aktive arbeidsforhold eller bokførte lønnskjøringer for valgt måned.</p>
+        </div>
 
         <div class="form-actions" id="am-send-actions" hidden>
           <a class="btn btn-ghost btn-small" id="am-download-xml" href="#">Last ned A02 XML</a>
@@ -123,7 +141,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         </div>
         <p class="status" id="subs-status" role="status" hidden></p>
         <div id="subs-list" class="subs-list"></div>
-        <p class="empty" id="subs-empty" hidden>Ingen a-meldinger er sendt fra Myntos ennå.</p>
+        <div class="empty-box empty-box-compact" id="subs-empty" hidden>
+          <Mascot pose="tom" width={88} />
+          <p>Ingen a-meldinger er sendt fra Myntos ennå.</p>
+        </div>
       </section>
 
       {/* --- A07 avstemming mot regnskap ---------------------------------- */}
@@ -213,9 +234,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             <tbody id="sam-body"></tbody>
           </table>
         </div>
-        <p class="empty" id="sam-empty" hidden>
-          Ingen bokførte lønnskjøringer for valgt inntektsår.
-        </p>
+        <div class="empty-box empty-box-compact" id="sam-empty" hidden>
+          <Mascot pose="tom" width={88} />
+          <p>Ingen bokførte lønnskjøringer for valgt inntektsår.</p>
+        </div>
       </section>
     </div>
   </div>
@@ -306,13 +328,22 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     gap: 0.2rem;
     font-size: 0.82rem;
   }
+  .inline-field input,
+  .inline-field select {
+    padding: 0.42rem 0.65rem;
+    font-size: 0.9rem;
+    line-height: 1.2;
+  }
   .inline-field input[type='number'] {
     width: 5.5rem;
   }
+  .inline-field select {
+    width: auto;
+  }
   .totals {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
-    gap: 0.35rem 1.25rem;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+    gap: 0.65rem 1.25rem;
     margin: 0 0 0.9rem;
     padding: 0.75rem;
     background: var(--bg-tint);
@@ -324,7 +355,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     font-size: 0.82rem;
   }
   .totals dd {
-    margin: 0 0 0.35rem;
+    margin: 0.1rem 0 0;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
   }
@@ -341,7 +372,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   .findings.notes {
     background: var(--gold-soft);
   }
-  .form-actions {
+  .form-actions,
+  .amelding-page :global(.form-actions) {
     display: flex;
     flex-wrap: wrap;
     gap: 0.5rem;

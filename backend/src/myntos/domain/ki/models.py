@@ -30,10 +30,13 @@ from sqlalchemy import (
     JSON,
     BigInteger,
     Boolean,
+    CheckConstraint,
     Date,
     DateTime,
     ForeignKey,
     Index,
+    Integer,
+    LargeBinary,
     Numeric,
     String,
     Text,
@@ -169,6 +172,10 @@ class KiSubscription(Base):
     activated_by_user_id: Mapped[int | None] = mapped_column(
         ForeignKey("app_user.id", ondelete="SET NULL")
     )
+    # Audit trail of explicit contract & terms acceptance (ehandelsloven §§ 11-12)
+    # recorded whenever an owner confirms a subscription activation or plan change.
+    terms_accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    terms_version: Mapped[str | None] = mapped_column(String(32))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
@@ -250,14 +257,45 @@ class KiBillingInvoice(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class KiChatScope(enum.StrEnum):
+    """Data boundary for a KI chat thread.
+
+    - ``books``: full accounting chat over the company's ledger (requires
+      ``ledger:read`` / ``ledger:write``).
+    - ``employee``: strictly private, per-user employee/timelister chat sharing
+      the company's KI quota and models but seeing ONLY the caller's own hours,
+      shifts, vacation, payslips, and allowed project names — never books or
+      colleagues.
+    """
+
+    BOOKS = "books"
+    EMPLOYEE = "employee"
+
+
 class KiChatThread(Base):
-    """One saved KI chat conversation about a company's books."""
+    """One saved KI chat conversation (either books-scoped or private employee-scoped)."""
 
     __tablename__ = "ki_chat_thread"
-    __table_args__ = (Index("ix_ki_chat_thread_company_updated", "company_id", "updated_at"),)
+    __table_args__ = (
+        CheckConstraint("scope IN ('books', 'employee')", name="scope_valid"),
+        Index("ix_ki_chat_thread_company_updated", "company_id", "updated_at"),
+        Index(
+            "ix_ki_chat_thread_scope_user",
+            "company_id",
+            "scope",
+            "created_by_user_id",
+            "updated_at",
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     company_id: Mapped[int] = mapped_column(ForeignKey("company.id", ondelete="CASCADE"))
+    scope: Mapped[str] = mapped_column(
+        String(16),
+        nullable=False,
+        default=KiChatScope.BOOKS.value,
+        server_default=KiChatScope.BOOKS.value,
+    )
     title: Mapped[str] = mapped_column(String(160), default="Ny samtale")
     created_by_user_id: Mapped[int | None] = mapped_column(
         ForeignKey("app_user.id", ondelete="SET NULL")
@@ -298,3 +336,80 @@ class KiChatMessage(Base):
         ForeignKey("app_user.id", ondelete="SET NULL")
     )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class KiBackendProvider(enum.StrEnum):
+    """Preset style for a company's custom AI backend."""
+
+    # Company's own Løynd API key (loynd.no/developers) or Løynd on-prem deployment.
+    LOYND = "loynd"
+    # Any OpenAI-compatible /v1/chat/completions endpoint (Ollama, vLLM, llama.cpp, etc.).
+    CUSTOM = "custom"
+
+
+class KiCustomBackend(Base):
+    """Per-company custom OpenAI-compatible AI backend configuration.
+
+    Lets a company's owner or administrator route «Medium» and «Smart» (and
+    optionally «Lite» in Advanced settings) to their own Løynd key, a
+    self-hosted model, or another OpenAI-compatible endpoint without needing a
+    Myntos KI subscription plan. Image/PDF OCR stays on Myntos's built-in Løynd.
+
+    Every secret (API keys and custom HTTP headers) is stored strictly as Fernet
+    ciphertext (``*_encrypted``) with only a short masked hint kept for UI
+    identification. Scoped to ``company_id`` with ``ON DELETE CASCADE``.
+    """
+
+    __tablename__ = "ki_custom_backend"
+    __table_args__ = (UniqueConstraint("company_id", name="uq_ki_custom_backend_company_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("company.id", ondelete="CASCADE"))
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    provider: Mapped[str] = mapped_column(String(32), default=KiBackendProvider.CUSTOM.value)
+
+    # Shared base URL and encrypted API key (used by every tier unless overridden).
+    base_url: Mapped[str | None] = mapped_column(String(500))
+    api_key_encrypted: Mapped[bytes | None] = mapped_column(LargeBinary)
+    api_key_hint: Mapped[str | None] = mapped_column(String(24))
+
+    # «Medium» tier model name and optional dedicated URL/key override.
+    medium_model: Mapped[str | None] = mapped_column(String(160))
+    medium_base_url: Mapped[str | None] = mapped_column(String(500))
+    medium_api_key_encrypted: Mapped[bytes | None] = mapped_column(LargeBinary)
+    medium_api_key_hint: Mapped[str | None] = mapped_column(String(24))
+
+    # «Smart» (Level.THINKING) tier model name and optional dedicated URL/key override.
+    smart_model: Mapped[str | None] = mapped_column(String(160))
+    smart_base_url: Mapped[str | None] = mapped_column(String(500))
+    smart_api_key_encrypted: Mapped[bytes | None] = mapped_column(LargeBinary)
+    smart_api_key_hint: Mapped[str | None] = mapped_column(String(24))
+
+    # Optional override for «Lite» (Level.FREE). NULL keeps built-in Løynd in Norway.
+    free_model: Mapped[str | None] = mapped_column(String(160))
+    free_base_url: Mapped[str | None] = mapped_column(String(500))
+    free_api_key_encrypted: Mapped[bytes | None] = mapped_column(LargeBinary)
+    free_api_key_hint: Mapped[str | None] = mapped_column(String(24))
+
+    # Advanced settings: non-secret JSON parameters merged into /chat/completions
+    # body, Fernet-encrypted custom HTTP headers JSON plus header names for UI display,
+    # and optional read timeout override (10..600 s).
+    extra_body: Mapped[dict[str, Any]] = mapped_column(
+        JSON_DOCUMENT, default=dict, server_default=text("'{}'")
+    )
+    extra_headers_encrypted: Mapped[bytes | None] = mapped_column(LargeBinary)
+    extra_header_names: Mapped[list[str]] = mapped_column(
+        JSON_DOCUMENT, default=list, server_default=text("'[]'")
+    )
+    timeout_seconds: Mapped[int | None] = mapped_column(Integer)
+
+    # Recorded when an owner/admin explicitly accepts privacy/EEA responsibility
+    # for sending prompts to their chosen endpoint.
+    privacy_acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    updated_by_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("app_user.id", ondelete="SET NULL")
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )

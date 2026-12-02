@@ -35,7 +35,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, Request, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -56,7 +56,8 @@ from myntos.core.clock import utc_now
 from myntos.core.config import get_settings
 from myntos.domain.faktura.models import DocumentType
 from myntos.domain.identity.access import Permission, require_permission
-from myntos.domain.identity.errors import NotForIntegrationKeysError
+from myntos.domain.identity.errors import NotForAgentKeysError, NotForIntegrationKeysError
+from myntos.domain.ki import service as ki_service
 from myntos.domain.ledger import vatstatus
 from myntos.domain.ledger.service import PaymentMethod
 from myntos.domain.leverandor import service as leverandor_service
@@ -78,6 +79,7 @@ from myntos.domain.peppol.models import (
     PeppolTransmission,
     TransmissionStatus,
 )
+from myntos.domain.webhooks import service as webhook_service
 from myntos.integrations import ademico, peppol_smp, peppol_sync
 
 router = APIRouter(tags=["e-faktura"])
@@ -88,6 +90,15 @@ _SAFE_XML_FILENAME = re.compile(r"[^A-Za-z0-9æøåÆØÅ._-]+")
 SyncSessions = Annotated[async_sessionmaker[AsyncSession], Depends(get_import_sessions)]
 
 logger = logging.getLogger(__name__)
+
+
+class EhfMonthlyUsageResponse(BaseModel):
+    used: int
+    sent: int
+    received: int
+    limit: int | None
+    remaining: int | None
+    resets_at: datetime
 
 
 class PeppolStandingResponse(BaseModel):
@@ -105,6 +116,9 @@ class PeppolStandingResponse(BaseModel):
     can_send: bool
     # Published in SML/SMP (ELMA) through Ademico to receive supplier EHFs.
     can_receive: bool
+    # Current Norwegian calendar month's sent + received EHF count and fair-use
+    # limit (None when Peppol is not configured on this deployment).
+    monthly_usage: EhfMonthlyUsageResponse | None = None
 
 
 class PeppolRegistrationResponse(PeppolStandingResponse):
@@ -240,9 +254,7 @@ def transmission_response(transmission: PeppolTransmission) -> TransmissionRespo
 
 def _require_access_point() -> None:
     if not ademico.is_configured():
-        raise PeppolNotAvailableError(
-            "e-faktura over Peppol er ikke satt opp i denne installasjonen av Myntos"
-        )
+        raise PeppolNotAvailableError("e-faktura er ikke satt opp i denne installasjonen av Myntos")
 
 
 def _refused(
@@ -320,10 +332,12 @@ def _incoming_detail(
     try:
         raw_lines = json.loads(doc.lines_json)
     except ValueError:
+        logger.exception("Corrupted lines_json on incoming EHF %s", doc.id)
         raw_lines = []
     try:
         raw_subtotals = json.loads(doc.tax_subtotals_json)
     except ValueError:
+        logger.exception("Corrupted tax_subtotals_json on incoming EHF %s", doc.id)
         raw_subtotals = []
     lines = [
         IncomingLineResponse(
@@ -393,6 +407,17 @@ async def _ensure_remote_entity(
     return remote, recorded
 
 
+def _monthly_usage_response(quota: peppol_service.EhfMonthlyQuota) -> EhfMonthlyUsageResponse:
+    return EhfMonthlyUsageResponse(
+        used=quota.used,
+        sent=quota.sent,
+        received=quota.received,
+        limit=quota.limit,
+        remaining=quota.remaining,
+        resets_at=quota.resets_at,
+    )
+
+
 @router.get("/companies/{company_id}/peppol", openapi_extra=KEY_READ)
 async def peppol_standing(context: CurrentCompany, db: DbSession) -> PeppolStandingResponse:
     """Whether this company can send and receive invoices as EHF over Peppol.
@@ -406,12 +431,20 @@ async def peppol_standing(context: CurrentCompany, db: DbSession) -> PeppolStand
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
     registration = await peppol_service.get_registration(db, company=context.company)
+    available = ademico.is_configured()
     standing = peppol_service.Standing(
-        available=ademico.is_configured(),
+        available=available,
         company_confirmed=context.company.is_verified,
         registration=registration,
     )
-    return PeppolStandingResponse(**_standing_fields(standing))
+    usage = (
+        _monthly_usage_response(
+            await peppol_service.monthly_ehf_quota(db, company_id=context.company.id)
+        )
+        if available
+        else None
+    )
+    return PeppolStandingResponse(**_standing_fields(standing), monthly_usage=usage)
 
 
 @router.post("/companies/{company_id}/peppol")
@@ -440,7 +473,12 @@ async def register_peppol(context: CurrentCompany, db: DbSession) -> PeppolRegis
     standing = peppol_service.Standing(
         available=True, company_confirmed=True, registration=registration
     )
-    return PeppolRegistrationResponse(**_standing_fields(standing), verification_url=None)
+    usage = _monthly_usage_response(
+        await peppol_service.monthly_ehf_quota(db, company_id=context.company.id)
+    )
+    return PeppolRegistrationResponse(
+        **_standing_fields(standing), monthly_usage=usage, verification_url=None
+    )
 
 
 @router.put("/companies/{company_id}/peppol/mottak")
@@ -509,7 +547,10 @@ async def set_peppol_receiving(
     standing = peppol_service.Standing(
         available=True, company_confirmed=True, registration=registration
     )
-    return PeppolStandingResponse(**_standing_fields(standing))
+    usage = _monthly_usage_response(
+        await peppol_service.monthly_ehf_quota(db, company_id=company.id)
+    )
+    return PeppolStandingResponse(**_standing_fields(standing), monthly_usage=usage)
 
 
 @router.get(
@@ -550,7 +591,11 @@ async def peppol_recipient(
     openapi_extra=key_send("sende fakturaen som EHF til kunden") | FAKTURA_INTEGRATION,
 )
 async def send_faktura(
-    document_id: int, context: CurrentCompany, db: DbSession
+    document_id: int,
+    request: Request,
+    background: BackgroundTasks,
+    context: CurrentCompany,
+    db: DbSession,
 ) -> TransmissionResponse:
     """Send an issued invoice or credit note to the customer as EHF over Peppol.
 
@@ -578,6 +623,7 @@ async def send_faktura(
         db, company=context.company, document_pk=document_id
     )
     peppol_service.require_verified(sendable.registration)
+    await peppol_service.require_ehf_monthly_quota(db, company_id=context.company.id)
     # The owner's line for integrations was invoices, not credit notes: a
     # server that may make and send invoices has no business sending a credit
     # note somebody else made, which cannot be called back either.
@@ -598,7 +644,7 @@ async def send_faktura(
         sent = await ademico.send(xml=sendable.xml, filename=filename)
     except ademico.RecipientUnreachableError as error:
         raise RecipientNotOnPeppolError(
-            "kunden kan ikke motta EHF over Peppol, så ingenting ble sendt. "
+            "kunden kan ikke motta e-faktura (EHF), så ingenting ble sendt. "
             "Send PDF-en til kunden selv"
         ) from error
     except (ademico.AdemicoRefusedError, ademico.ParticipantConflictError) as error:
@@ -620,6 +666,17 @@ async def send_faktura(
         status=TransmissionStatus(sent.delivery.status),
         failure_category=sent.delivery.failure_category,
         failure_message=sent.delivery.failure_message,
+    )
+    if transmission.status != TransmissionStatus.FAILED:
+        await ki_service.record_peppol_ehf_usage(db, company_id=context.company.id)
+    await webhook_service.schedule_event(
+        db,
+        request,
+        background,
+        company_id=context.company.id,
+        event_type="faktura.sendt",
+        resource_type="sales_document",
+        resource_id=sendable.document.id,
     )
     return transmission_response(transmission)
 
@@ -651,7 +708,14 @@ async def faktura_transmission(
     if latest.status == TransmissionStatus.PENDING and ademico.is_configured():
         try:
             delivery = await ademico.delivery(latest.remote_document_id)
-        except ademico.AdemicoError:
+        except ademico.AdemicoError as error:
+            if not getattr(error, "logged", False):
+                logger.error(
+                    "Could not refresh Peppol delivery status for transmission %s (%s)",
+                    latest.id,
+                    type(error).__name__,
+                    exc_info=error,
+                )
             return transmission_response(latest)
         await peppol_service.record_delivery(
             db,
@@ -693,15 +757,18 @@ async def ademico_webhook(request: Request, sessions: SyncSessions) -> Response:
 
     Server to server: a delivery, a buyer's answer, or a received EHF for any
     company under this deployment, pushed with the Basic Auth credentials Myntos
-    gave Ademico (user ``ademico``, password ``ADEMICO_WEBHOOK_SECRET``). The
+    gave Ademico (user ``ademico``, password ``ADEMICO_WEBHOOK_SECRET``). Accepts
+    both V2 and V1 notification shapes during migration, plus Ademico V2's
+    ``WEBHOOK_VERIFICATION`` probe before saving active V2 webhook settings. The
     body only names documents; each is read back from Ademico before anything
     is stored (myntos.integrations.peppol_sync).
 
     503 when no secret or no access point is configured, and when Ademico could
     not confirm an event yet, so it pushes again. 401 on wrong credentials. 200
-    otherwise, including for an event that is not ours and for a body with
-    nothing readable in it: no retry changes either, and the sweep behind the
-    webhook finds whatever was in it.
+    otherwise (which Ademico treats as acknowledgement of a pushed event),
+    including for ``WEBHOOK_VERIFICATION``, an event that is not ours, and a
+    body with nothing readable in it: no retry changes the latter, and the sweep
+    behind the webhook finds whatever was in it.
     """
     settings = get_settings()
     if (
@@ -721,11 +788,16 @@ async def ademico_webhook(request: Request, sessions: SyncSessions) -> Response:
         body: object = json.loads(await request.body())
     except ValueError:
         body = None
+    if ademico.is_webhook_verification(body):
+        # V2 settings updates with active=true and payloadVersion=V2 send a
+        # synchronous WEBHOOK_VERIFICATION probe (no eventType/notificationId)
+        # before saving; answer 200 without creating records or logging errors.
+        logger.info("Acknowledged Ademico webhook verification request")
+        return Response(status_code=status.HTTP_200_OK)
+
     notifications = ademico.notifications_from_push(body)
     if not notifications:
-        # Ademico's push format is undocumented, so this is the line that says
-        # it is not what Myntos expects. Key names only: values may name
-        # companies or documents (docs/operator.md).
+        # Log key names only: values may name companies or documents (docs/operator.md).
         keys = sorted(body)[:20] if isinstance(body, dict) else []
         logger.error(
             "Ademico webhook body had no notification Myntos could read (type=%s keys=%s)",
@@ -922,6 +994,11 @@ async def book_incoming_ehf(
     ``tax_code_not_allowed``).
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    if context.agent_key is not None and (payload.supplier_bank_account or "").strip():
+        raise NotForAgentKeysError(
+            "en API-nøkkel kan ikke overstyre leverandørens bankkontonummer fra EHF-fakturaen "
+            "(regel 5). Utelat supplier_bank_account for å bruke kontonummeret i EHF-filen."
+        )
     doc, _ = await peppol_service.book_incoming(
         db,
         storage,

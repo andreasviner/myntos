@@ -207,7 +207,7 @@ def test_a_completed_login_is_usable_and_names_the_person(
     body = client.get("/api/v1/skatt/status").json()
     assert body["available"] is True
     assert body["logged_in"] is True
-    assert body["pid"] == PID
+    assert body["pid"] == f"{PID[:6]} *****"
     assert body["acr"] == "idporten-loa-high"
 
 

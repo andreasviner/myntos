@@ -43,6 +43,16 @@ which is why the level's text says «i nettleseren». So a collector for
 a column because a company chose to share: the moment it names a company, it
 is no longer something every company can be given without asking.
 
+**Anonymous AI questions are not a level either.** `ki_question_log`
+([operator.md](operator.md)) records what users type into Myntos's interactive
+AI surfaces (`frontpage`, `chat`, `help`, `faktura`, `bilag`, `timelister`,
+`ansatt`) strictly *after* deterministic PII and figure redaction (company
+name, user name, party names, emails, orgnrs, national IDs, bank accounts/IBANs,
+phone numbers, external URLs, and monetary amounts). Like `server_error`, it
+carries zero `company_id`, `user_id`, IP, or foreign keys, runs through the
+single centralized `KiRequest.finish` hook, is readable only with the operator
+key on `/drift/`, trains no model, and auto-purges after 30 days.
+
 ## The promises
 
 Each is said to the person on `/datadeling/` or in the personvernerklæring, so

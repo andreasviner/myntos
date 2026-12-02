@@ -76,6 +76,7 @@ from myntos.domain.analyse.models import (
     TagOrigin,
 )
 from myntos.domain.analyse.revisor import review
+from myntos.domain.ki import backend as ki_backend
 from myntos.domain.ki import service as ki_service
 from myntos.domain.ki.errors import KiModelUnavailableError, KiTurnedOffError
 from myntos.domain.ledger.chart import CLOSING_JOURNAL_ID, OPENING_JOURNAL_ID
@@ -88,7 +89,7 @@ from myntos.domain.ledger.models import (
     TransactionLine,
 )
 from myntos.domain.ledger.report import group_of
-from myntos.integrations.loynd import Level
+from myntos.integrations.loynd import CustomEndpointConfig, Level
 
 logger = logging.getLogger(__name__)
 
@@ -187,17 +188,40 @@ class Asker(Protocol):
 
 @dataclass(frozen=True)
 class Ki:
-    """What a run needs of Løynd, handed in by whoever starts or resumes it."""
+    """What a run needs of Løynd (or a company's custom backend), handed in by the caller."""
 
     #: A handle at the level a run was resolved to.
     model: Callable[[Level], Asker]
     #: Which concrete model answers at each level today (``loynd.current_models``).
     current: Callable[[], Awaitable[Mapping[str, freshness.Served]]]
-    #: Whether there is a model at all. A deployment without one starts no run.
+    #: Whether there is a built-in model at all. A deployment without one starts no run
+    #: unless the company has its own custom AI backend enabled.
     configured: Callable[[], bool] = lambda: True
     #: What an ask raises when the model did not answer. Ends the run as
     #: :data:`KI_UNAVAILABLE` rather than as our failure.
     unavailable: tuple[type[BaseException], ...] = ()
+    #: Optional factory for company-configured custom OpenAI-compatible endpoints.
+    custom_model: (
+        Callable[[Level, CustomEndpointConfig, CustomEndpointConfig | None], Asker] | None
+    ) = None
+
+
+def _asker_for(ki: Ki, resolution: ki_service.Resolution) -> Asker:
+    """Build an :class:`Asker` for ``resolution``, routing to custom backend when active."""
+    if resolution.custom_target is not None and ki.custom_model is not None:
+        return ki.custom_model(
+            resolution.level, resolution.custom_target, resolution.custom_free_target
+        )
+    return ki.model(resolution.level)
+
+
+async def _can_run_level(
+    db: AsyncSession, ki: Ki, company_id: int, resolution: ki_service.Resolution
+) -> bool:
+    """Whether ``resolution`` has a usable model (custom backend or built-in Løynd)."""
+    if resolution.custom_target is not None and ki.custom_model is not None:
+        return True
+    return ki.configured() or await ki_backend.has_active_custom_backend(db, company_id)
 
 
 # --- Reading runs -----------------------------------------------------------------------
@@ -592,7 +616,9 @@ async def start_merking(
     ``background`` when a route hands its ``BackgroundTasks`` in (it starts
     when the response is sent), else on a task of its own.
     """
-    if not company.ki_enabled or not ki.configured():
+    if not company.ki_enabled:
+        return None
+    if not ki.configured() and not await ki_backend.has_active_custom_backend(db, company.id):
         return None
     moment = now or utc_now()
     active = await active_run(db, company.id)
@@ -701,7 +727,7 @@ async def start_dyp(
         if cached is not None:
             return None, cached
 
-    if not ki.configured():
+    if not await _can_run_level(db, ki, company.id, resolution):
         raise KiModelUnavailableError("KI er ikke tilgjengelig akkurat nå")
 
     run = KiRun(
@@ -786,7 +812,7 @@ async def start_revisor(
         if cached is not None:
             return None, cached
 
-    if not ki.configured():
+    if not await _can_run_level(db, ki, company.id, resolution):
         raise KiModelUnavailableError("KI er ikke tilgjengelig akkurat nå")
 
     run = KiRun(
@@ -958,7 +984,9 @@ async def start_topup_stale_free(
     or ``None`` when there is nothing to refresh or a ``merking`` run is
     already active.
     """
-    if not company.ki_enabled or not ki.configured():
+    if not company.ki_enabled:
+        return None
+    if not ki.configured() and not await ki_backend.has_active_custom_backend(db, company.id):
         return None
     moment = now or utc_now()
     if await active_run(db, company.id, kind=RunKind.MERKING) is not None:
@@ -967,7 +995,13 @@ async def start_topup_stale_free(
         return None
     try:
         current = await ki.current()
-    except ki.unavailable:
+    except ki.unavailable as error:
+        if not getattr(error, "logged", False):
+            logger.error(
+                "Could not fetch current KI models when planning top-up (%s)",
+                type(error).__name__,
+                exc_info=error,
+            )
         return None
     stale = await plan_topup_stale_free(
         db,
@@ -1160,6 +1194,7 @@ async def _tag_period(
     await _ensure_seeds(sessions, company)
     async with sessions() as db:
         vocab = tagging.Vocabulary(await vocabulary.load(db, company.id))
+        tag_resolution = await ki_service.resolve(db, company.id, level)
         found = await plan(
             db,
             company.id,
@@ -1174,7 +1209,7 @@ async def _tag_period(
         await db.commit()
     settings = get_settings()
     budget = settings.ki_analysis_answer_tokens
-    asker = ki.model(level)
+    asker = _asker_for(ki, tag_resolution)
     if as_tagging_step:
         work.tagging_asker = asker
     else:
@@ -1262,11 +1297,11 @@ async def _read(sessions: Sessions, ki: Ki, work: _Work) -> None:
             raise _Stop(RunStatus.CANCELLED, None)
         if not company.ki_enabled:
             raise _Stop(RunStatus.CANCELLED, KI_TURNED_OFF)
-        if not ki.configured():
-            logger.error("KI run %s failed (%s): no model configured", work.run_id, KI_UNAVAILABLE)
-            raise _Stop(RunStatus.FAILED, KI_UNAVAILABLE)
         wanted = Level(run.requested_level)
         resolution = await ki_service.resolve(db, company.id, wanted)
+        if not await _can_run_level(db, ki, company.id, resolution):
+            logger.error("KI run %s failed (%s): no model configured", work.run_id, KI_UNAVAILABLE)
+            raise _Stop(RunStatus.FAILED, KI_UNAVAILABLE)
         work.period_id = resolution.period_id
         work.week_start = resolution.week_start
         work.notices = [resolution.notice] if resolution.notice else []
@@ -1300,7 +1335,7 @@ async def _read(sessions: Sessions, ki: Ki, work: _Work) -> None:
                 if fresh is not None and fresh.ki_enabled:
                     await start_rydding(db, sessions, ki, fresh, level=Level.FREE)
         except Exception:
-            logger.warning(
+            logger.exception(
                 "KI run %s: could not schedule automatic vocabulary consolidation",
                 work.run_id,
             )
@@ -1399,6 +1434,12 @@ async def _run_topup_stale_free(sessions: Sessions, ki: Ki, work: _Work) -> None
         await _store(sessions, work, outcomes, vocab)
         if stopped is not None:
             if isinstance(stopped, ki.unavailable):
+                logger.error(
+                    "KI top-up run %s failed (%s): Løynd did not answer (%s)",
+                    work.run_id,
+                    KI_UNAVAILABLE,
+                    type(stopped).__name__,
+                )
                 raise _Stop(RunStatus.FAILED, KI_UNAVAILABLE) from None
             raise stopped
         if len(vocab.tags) != before:
@@ -1439,8 +1480,8 @@ async def _run_rydding(sessions: Sessions, ki: Ki, work: _Work) -> None:
         await db.commit()
     merged_total = det_result.total_merged
 
-    # Phase 2: optional model-assisted near-duplicate merges when Løynd is configured.
-    if ki.configured():
+    # Phase 2: optional model-assisted near-duplicate merges when a model is configured.
+    if ki.configured() or (resolution.custom_target is not None and ki.custom_model is not None):
         async with sessions() as db:
             fresh_tags = await vocabulary.load(db, company.id)
             raw_usage = await consolidation.line_usage_counts(db, company.id)
@@ -1461,7 +1502,7 @@ async def _run_rydding(sessions: Sessions, ki: Ki, work: _Work) -> None:
             )
         ]
         if facets_to_ask:
-            asker = ki.model(resolution.level)
+            asker = _asker_for(ki, resolution)
             work.asker = asker
             planned_model: list[consolidation.MergeDecision] = []
             for facet in facets_to_ask:
@@ -1507,11 +1548,11 @@ async def _run_dyp(sessions: Sessions, ki: Ki, work: _Work) -> None:
             raise _Stop(RunStatus.CANCELLED, None)
         if not company.ki_enabled:
             raise _Stop(RunStatus.CANCELLED, KI_TURNED_OFF)
-        if not ki.configured():
-            logger.error("KI run %s failed (%s): no model configured", work.run_id, KI_UNAVAILABLE)
-            raise _Stop(RunStatus.FAILED, KI_UNAVAILABLE)
         wanted = Level(run.requested_level)
         resolution = await ki_service.resolve(db, company.id, wanted)
+        if not await _can_run_level(db, ki, company.id, resolution):
+            logger.error("KI run %s failed (%s): no model configured", work.run_id, KI_UNAVAILABLE)
+            raise _Stop(RunStatus.FAILED, KI_UNAVAILABLE)
         work.period_id = resolution.period_id
         work.week_start = resolution.week_start
         work.notices = [resolution.notice] if resolution.notice else []
@@ -1580,7 +1621,7 @@ async def _run_dyp(sessions: Sessions, ki: Ki, work: _Work) -> None:
         await db.execute(update(KiRun).where(KiRun.id == work.run_id).values(step=asking_step))
         await db.commit()
 
-    asker = ki.model(resolution.level)
+    asker = _asker_for(ki, resolution)
     work.asker = asker
     async with _limit():
         await _check(sessions, work)
@@ -1592,7 +1633,6 @@ async def _run_dyp(sessions: Sessions, ki: Ki, work: _Work) -> None:
                 work.run_id,
                 KI_UNAVAILABLE,
                 type(error).__name__,
-                exc_info=error,
             )
             raise _Stop(RunStatus.FAILED, KI_UNAVAILABLE) from None
         except report.InvalidReportError as error:
@@ -1651,11 +1691,11 @@ async def _run_revisor(sessions: Sessions, ki: Ki, work: _Work) -> None:
             raise _Stop(RunStatus.CANCELLED, None)
         if not company.ki_enabled:
             raise _Stop(RunStatus.CANCELLED, KI_TURNED_OFF)
-        if not ki.configured():
-            logger.error("KI run %s failed (%s): no model configured", work.run_id, KI_UNAVAILABLE)
-            raise _Stop(RunStatus.FAILED, KI_UNAVAILABLE)
         wanted = Level(run.requested_level)
         resolution = await ki_service.resolve(db, company.id, wanted)
+        if not await _can_run_level(db, ki, company.id, resolution):
+            logger.error("KI run %s failed (%s): no model configured", work.run_id, KI_UNAVAILABLE)
+            raise _Stop(RunStatus.FAILED, KI_UNAVAILABLE)
         work.period_id = resolution.period_id
         work.week_start = resolution.week_start
         work.notices = [resolution.notice] if resolution.notice else []
@@ -1722,7 +1762,7 @@ async def _run_revisor(sessions: Sessions, ki: Ki, work: _Work) -> None:
         await db.execute(update(KiRun).where(KiRun.id == work.run_id).values(step=asking_step))
         await db.commit()
 
-    asker = ki.model(resolution.level)
+    asker = _asker_for(ki, resolution)
     work.asker = asker
     async with _limit():
         await _check(sessions, work)
@@ -1734,7 +1774,6 @@ async def _run_revisor(sessions: Sessions, ki: Ki, work: _Work) -> None:
                 work.run_id,
                 KI_UNAVAILABLE,
                 type(error).__name__,
-                exc_info=error,
             )
             raise _Stop(RunStatus.FAILED, KI_UNAVAILABLE) from None
         except review.InvalidReviewError as error:
@@ -1795,8 +1834,11 @@ async def _finish(
 ) -> None:
     """Close the run and count what it spent, once, however it ended."""
     notices = list(work.notices)
-    if work.asker is not None and work.asker.fell_back:
-        notices.append(ki_service.REFUSED)
+    if work.asker is not None:
+        if getattr(work.asker, "custom_fell_back", False):
+            notices.append(ki_service.CUSTOM_REFUSED)
+        elif work.asker.fell_back:
+            notices.append(ki_service.REFUSED)
     async with sessions() as db:
         run = await db.get(KiRun, work.run_id)
         if run is None:
@@ -1868,6 +1910,8 @@ async def execute(sessions: Sessions, ki: Ki, run_id: int) -> None:
             await _finish(sessions, work, RunStatus.FAILED, INTERNAL_ERROR)
             return
         await _finish(sessions, work, RunStatus.DONE, None)
+    except Exception:
+        logger.exception("KI run %s crashed outside main handler", run_id)
     finally:
         _executing.discard(run_id)
 
@@ -1897,9 +1941,21 @@ async def resume(sessions: Sessions, ki: Ki) -> None:
                 )
             ).all()
         )
-    await asyncio.gather(
-        *(execute(sessions, ki, run_id) for run_id in stopped if run_id not in _executing)
+    run_ids = [run_id for run_id in stopped if run_id not in _executing]
+    if not run_ids:
+        return
+    results = await asyncio.gather(
+        *(execute(sessions, ki, run_id) for run_id in run_ids),
+        return_exceptions=True,
     )
+    for run_id, res in zip(run_ids, results, strict=True):
+        if isinstance(res, BaseException) and not isinstance(res, asyncio.CancelledError):
+            logger.error(
+                "Resumed KI analysis run %s failed unexpectedly (%s)",
+                run_id,
+                type(res).__name__,
+                exc_info=res,
+            )
 
 
 #: How long after startup :func:`resume_in_background` looks for stopped runs.

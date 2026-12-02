@@ -497,6 +497,9 @@ async def apply_prepayment(
     invoice = await leverandor_service.get_supplier_invoice(
         db, company=company, supplier_invoice_id=supplier_invoice_id
     )
+    from myntos.domain.attestering import service as attestering_service
+
+    await attestering_service.assert_supplier_invoice_approved_for_payment(db, company, invoice)
 
     if prepayment.reversed_by_voucher_id is not None:
         raise PrepaymentAlreadyReversedError(
@@ -523,6 +526,11 @@ async def apply_prepayment(
         )
 
     settlement = await leverandor_service.settlement_of(db, company=company, invoice=invoice)
+    if invoice.currency != "NOK":
+        raise SupplierInvoiceNotPayableError(
+            f"leverandørfaktura {invoice.invoice_number} er i {invoice.currency} og kan ikke "
+            "avregnes direkte mot et NOK-leverandørforskudd uten valutakursberegning"
+        )
     if settlement.payment_state is SupplierPaymentState.REVERSERT:
         raise SupplierInvoiceNotPayableError(
             "leverandørfakturaen er reversert og kan ikke avregnes"

@@ -51,6 +51,14 @@ All paths are on `https://api.myntos.no`.
 - Send `Myntos-Note: <one sentence for the person>` on every write or post.
 - **Amounts are decimal strings** (`"1250.00"`), never floats.
 
+## Quick check: how many unhandled invoices are waiting
+
+Call `GET /api/v1/companies/{company_id}/mottak/antall` (needs `read`) to check
+whether anything is waiting in **Mottatt** without downloading full invoice
+lists. Answers `{"total": N, "ehf": E, "epost": M}`, counting only `status:
+"ny"` invoices across both channels (the same count shown as the red badge
+beside «Mottatt» in the top menu).
+
 ## Part A: E-faktura (EHF over Peppol)
 
 1. **Check whether Peppol receiving is enabled.**

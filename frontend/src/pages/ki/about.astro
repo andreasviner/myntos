@@ -1,378 +1,1147 @@
 ---
-import { KI_PLANS, planPrice } from '../../data/kiplaner';
+import Mascot from '../../components/Mascot.astro';
+import UltraBadge from '../../components/UltraBadge.astro';
+import { KI_PLANS_FROM } from '../../data/kiplaner';
 import BaseLayout from '../../layouts/BaseLayout.astro';
 
 /**
- * Hvem som kjører KI-en i Myntos, nivåene, ukentlige kvoter (vist i prosent) og
- * månedlig fakturerte KI-planer.
+ * Offentlig oversiktsside for kunstig intelligens i Myntos (/ki/about/).
  *
- * Flyttet fra /ki/ da /ki/ ble KI-chat, mens av/på-bryteren for KI for
- * selskapet flyttet til Innstillinger for selskapet (/organisasjon/#ki).
+ * Forklarer personverngarantiene (alltid i Norge/EU, ingen modelltrening,
+ * ingen lagring hos KI-leverandører), hvordan bilag og regnskapsdata flyter,
+ * forskjellen på de fire KI-nivåene (åpne modeller i Norge/EU pluss lukket
+ * toppmodell på «Ultra» i EU) og nøyaktig hvilke felter som sendes.
  *
- * Prisene og planbeskrivelsene er en kopi av backendens (data/kiplaner.ts),
- * skrevet inn i HTML-en så de kan leses uten å logge inn. Underleverandører som
- * OVHcloud nevnes ikke her, bare i personvernerklæringen.
+ * Holder seg til Myntos sin rolige grønne og nøytrale palett; bare toppnivået
+ * «Ultra» bærer det blå Ultra-merket, likt /planer/ og /priser/.
  */
+
+const heroPoints = [
+  'Alltid i Norge & EU',
+  'Ingen modelltrening',
+  'Ingen lagring hos KI',
+  'Du godkjenner alt',
+] as const;
+
+const guarantees = [
+  {
+    title: 'Alltid innenfor EØS',
+    body: '«Lite» og all bildelesing kjører i Norge. Større modeller og «Ultra» kjører utelukkende i EU.',
+    icon: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Zm-8.5 9h17M12 3a13.5 13.5 0 0 1 0 18M12 3a13.5 13.5 0 0 0 0 18',
+  },
+  {
+    title: 'Ingen trening eller lagring',
+    body: 'Tallene dine trener aldri modeller og lagres ikke på disk hos leverandørene (på «Ultra» kun flyktig RAM).',
+    icon: 'M12 3 5 6v6c0 4.6 3 8.2 7 9.5 4-1.3 7-4.9 7-9.5V6l-7-3Zm-2.5 9.2 1.8 1.8 3.6-3.8',
+  },
+  {
+    title: 'Myntos regner, ikke modellen',
+    body: 'Beløp, mva-satser og grafer hentes fra bøkene av koden i Myntos. Modellen gjetter aldri et tall.',
+    icon: 'M4 19h16M7 16V9m5 7V5m5 11v-4',
+  },
+  {
+    title: 'Du bestemmer',
+    body: 'Ingenting bokføres uten ditt ja. Eier eller administrator kan slå av all KI og slette lagrede analyser når som helst.',
+    icon: 'M7 11V8a5 5 0 0 1 10 0v3m-11 0h12a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2Z',
+  },
+] as const;
+
+const pipelineSteps = [
+  {
+    step: '1',
+    title: 'Du laster opp eller spør',
+    text: 'PDF, bilde av kvittering, kunde-e-post eller et spørsmål i KI-chat.',
+  },
+  {
+    step: '2',
+    title: 'Tekst og tall leses i Norge',
+    text: 'Myntos leser beløp og datoer selv. Bilder transkriberes alltid på norske servere.',
+  },
+  {
+    step: '3',
+    title: 'Behandling på valgt nivå',
+    text: 'Bare nødvendig tekst sendes i Norge/EU. Ingen websøk, ingen trening og ingen disklagring.',
+  },
+  {
+    step: '4',
+    title: 'Forslag til godkjenning',
+    text: 'Du ser hele forslaget i skjemaet, retter om nødvendig og bekrefter før bokføring.',
+  },
+] as const;
+
+const surfaces = [
+  {
+    title: 'Bilagslesing',
+    text: 'Last opp PDF eller bilde, så foreslås konto, beskrivelse og mva.',
+    href: '/kontantstrom/',
+    linkLabel: 'Betaling og bilag',
+    icon: 'M5 4h14v16l-3-2-4 2-4-2-3 2V4Zm3 5h8M8 13h5',
+  },
+  {
+    title: 'KI-chat mot regnskapet',
+    text: 'Still spørsmål i vanlig norsk om tall, ubetalte fakturaer og frister.',
+    href: '/ki/',
+    linkLabel: 'Åpne KI-chat',
+    icon: 'M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9l-5 3V6Z',
+  },
+  {
+    title: 'Fakturaforslag',
+    text: 'Lim inn en kunde-e-post og få kunde, forfall og ferdige linjer.',
+    href: '/faktura/',
+    linkLabel: 'Faktura',
+    icon: 'M6 3h9l4 4v14H6V3Zm8 1v4h4M9 12h6M9 16h4',
+  },
+  {
+    title: 'Kostnadsfordeling',
+    text: 'Grupperer bilag i Analyse etter hva utgiften gjaldt, på «Lite» i Norge.',
+    href: '#analyse',
+    linkLabel: 'Se hva som sendes',
+    icon: 'M4 19h16M7 16V10m5 6V5m5 11v-7',
+  },
+  {
+    title: 'Dyp KI-analyse',
+    text: 'Finner trender, faste kostnader og avvik mot fjoråret med tall rett fra bøkene.',
+    href: '#analyse',
+    linkLabel: 'Om Dyp KI-analyse',
+    icon: 'M11 4a7 7 0 1 0 4.9 12l4.1 4.1M11 8v6M8 11h6',
+  },
+  {
+    title: 'KI-revisor',
+    text: 'Kombinerer faste regnskapskontroller med prioritert gjennomgang av funn.',
+    href: '#analyse',
+    linkLabel: 'Om KI-revisor',
+    icon: 'M9 11.5 11.2 13.7 15.5 9M12 3 5 6v6c0 4.6 3 8.2 7 9.5 4-1.3 7-4.9 7-9.5V6l-7-3Z',
+  },
+] as const;
+
+const levels = [
+  {
+    name: 'Lite',
+    badge: '0 kr · Ubegrenset',
+    modelType: 'Åpen modell · Norge (Løynd)',
+    requires: 'Inkludert for alle selskaper',
+    description:
+      'Kjører på norske servere uten kostnad og uten grense. Svarer automatisk når ingenting annet er valgt, og tar all bilde-OCR og bakgrunnslesing i Analyse.',
+  },
+  {
+    name: 'Medium',
+    badge: 'Alle KI-planer',
+    modelType: 'Større åpen modell · Norge & EU',
+    requires: 'KI Start, Pluss, Pro eller Ekspert',
+    description:
+      'Større og raskere modell som fanger flere detaljer i lange e-poster, rotete bilag og vanlige regnskapsspørsmål.',
+  },
+  {
+    name: 'Smart',
+    badge: 'Alle KI-planer',
+    modelType: 'Resonnerende modell · Norge & EU',
+    requires: 'KI Start, Pluss, Pro eller Ekspert',
+    description:
+      'Tenker gjennom regnskapsreglene før den svarer. Sterk på mva-tvil, «Dyp KI-analyse» og «KI-revisor».',
+  },
+  {
+    name: 'Ultra',
+    badge: 'KI Pro & KI Ekspert',
+    modelType: 'Lukket toppmodell · EU (Vertex AI)',
+    requires: 'Eksklusivt i KI Pro og KI Ekspert',
+    isUltra: true,
+    description:
+      'Google Gemini på Google Cloud Vertex AI i EU-multiregion, uten trening og uten disklagring. Inngår i KI Pro og KI Ekspert på grunn av høyere driftskostnad.',
+  },
+] as const;
 ---
 
 <BaseLayout
-  title="Om KI i Myntos: Løynd, nivåene og KI-planene"
-  description="KI-en i Myntos kjøres av Løynd i Norge og EU. «Gratis» er ubegrenset, og KI-planer gir ukentlige kvoter (vist i prosent) og månedlig faktura. Ingenting trener en modell."
+  title="Om KI i Myntos: personvern i EU, nivåer og modeller"
+  description="Slik bruker Myntos KI i Norge og EU: ingen modelltrening, ingen lagring hos KI-leverandører, og lukket toppmodell på Ultra. Du godkjenner alltid alt."
+  width="wide"
 >
-  <p class="pill">Kunstig intelligens</p>
+  <header class="page-banner ki-hero" id="oversikt">
+    <div class="page-banner-copy">
+      <p class="pill">Myntos KI</p>
+      <h1>Innebygd KI i Norge og EU, med personvern først</h1>
+      <p class="lead">
+        All innebygd KI i Myntos kjører innenfor <strong>Norge og EU/EØS</strong>, uten
+        modelltrening og uten lagring hos leverandørene. «Lite» er med for alle; valgfrie
+        KI-planer gir større åpne modeller og den lukkede toppmodellen «Ultra» i EU.
+      </p>
+      <div class="actions">
+        <a class="btn btn-primary" href="/planer/">Se KI-planer</a>
+        <a class="btn btn-soft" href="/ki/" data-auth-only="inn">Åpne KI-chat</a>
+        <a class="btn btn-ghost" href="/personvern/">Personvernerklæring</a>
+      </div>
+      <ul class="trust-strip" aria-label="Nøkkelgarantier">
+        {heroPoints.map((point) => <li>{point}</li>)}
+      </ul>
+    </div>
+    <div class="page-banner-art">
+      <Mascot pose="ki" width={172} />
+    </div>
+  </header>
 
-  <section class="card headline">
-    <span class="loynd-mark" role="img" aria-label="Løynd"></span>
-    <h1>All KI i Myntos kjøres av Løynd</h1>
-    <p class="lead">
-      Myntos bruker Løynd, en norsk KI-tjeneste. Bilagene og regnskapstallene dine forlater aldri
-      EØS, Løynd lagrer dem ikke, og de trener ingen modell. Det er hele grunnen til at et bilag i
-      det hele tatt får forlate programmet.
-    </p>
-    <ul class="ticks">
-      <li>Beløp leser vi alltid selv, rett fra teksten. Modellen skriver aldri et tall i regnskapet.</li>
-      <li>Ingenting bokføres automatisk. Du ser og bekrefter hvert forslag.</li>
-      <li>
-        KI brukes i <a href="/ki/">KI-chat</a>, når du laster opp et bilag, ber om et
-        fakturaforslag eller starter «Dyp KI-analyse» eller «KI-revisor», og i bakgrunnen når noen
-        åpner «Analyse» for å fordele inntekter og kostnader (<a href="#analyse">hva som følger med</a>).
-      </li>
-      <li>
-        Bilder leses alltid på Løynds egne maskiner i Norge, uansett nivå. Et fotografert
-        kvitteringsbilde blir til tekst der, og de større modellene ser bare teksten.
-      </li>
-      <li>
-        Er noe uklart, spør vi heller enn å gjette. Svarer du, får modellen svaret ditt, og
-        forslaget fylles ut på nytt uten at bilaget leses en gang til.
-      </li>
-    </ul>
-    <p class="actions">
-      <a class="btn btn-primary" href="/ki/" data-auth-only="inn">Åpne KI-chat</a>
-      <a class="btn btn-primary" href="https://loynd.no" rel="noopener" data-auth-only="ut">Mer om Løynd</a>
-      <a class="btn btn-ghost" href="https://loynd.no" rel="noopener" data-auth-only="inn">Mer om Løynd</a>
-      <a class="btn btn-ghost" href="/personvern/">Personvern</a>
-    </p>
+  <nav class="jump-bar" aria-label="Hopp til seksjon">
+    <a href="#personvern">Personvern</a>
+    <a href="#slik-virker-det">Slik virker det</a>
+    <a href="#bruksomrader">Hvor KI hjelper</a>
+    <a href="#nivaer">Fire nivåer</a>
+    <a href="#sammenligning">Sammenligning</a>
+    <a href="#data-og-personvern">Hva som sendes</a>
+    <a href="#sporsmal">Spørsmål</a>
+  </nav>
+
+  <section class="ki-section" id="personvern">
+    <div class="section-head">
+      <p class="eyebrow">Personvern som standard</p>
+      <h2>Fire løfter på alle nivåer</h2>
+    </div>
+
+    <div class="pillars-grid">
+      {
+        guarantees.map((item) => (
+          <article class="card pillar-card">
+            <span class="tile-icon" aria-hidden="true">
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d={item.icon}></path>
+              </svg>
+            </span>
+            <h3>{item.title}</h3>
+            <p>{item.body}</p>
+          </article>
+        ))
+      }
+    </div>
   </section>
 
-  <section class="card" id="planer">
-    <h2>Tre nivåer, og KI-planene</h2>
-    <p>
-      Under hver KI-boks og i KI-chat står «KI-nivå», med tre valg. Nivået gjelder det du ber om i
-      den boksen, og de samme opplysningene sendes på alle tre.
-    </p>
-    <dl class="levels">
-      <div>
-        <dt>Gratis</dt>
-        <dd>
-          Løynds egen modell, på Løynds egne maskiner i Norge. Med for alle, helt uten grense, og
-          den som svarer når ingenting annet er valgt.
-        </dd>
-      </div>
-      <div>
-        <dt>Medium</dt>
-        <dd>
-          En større modell, som får med seg mer fra et rotete bilag, en lang e-post eller et
-          spørsmål om regnskapet. Kjører på Løynds egne maskiner i Norge når de er ledige, og ellers
-          på ekstra KI-kapasitet i EU som Løynd bruker.
-        </dd>
-      </div>
-      <div>
-        <dt>Smart</dt>
-        <dd>
-          Den største modellen. Den tenker før den svarer, så den er tregere, men best på det som
-          er vanskelig å avgjøre. Kjører samme sted som «Medium».
-        </dd>
-      </div>
-    </dl>
-    <p>
-      «Medium» og «Smart» krever en KI-plan, fordi Løynd tar betalt for hver bruk av de større
-      modellene. Hver plan gir en fast <strong>ukentlig kvote</strong> (vist i prosent) som
-      nullstilles hver mandag kl. 00:00 norsk tid, og faktureres månedlig uten bindingstid. «Medium»
-      bruker mindre av kvoten per svar enn «Smart», som tenker lenger før den svarer. Er ukekvoten
-      brukt opp, svarer «Gratis» resten av uken uten ekstra kostnad.
-    </p>
+  <section class="card pipeline-card" id="slik-virker-det">
+    <div class="section-head">
+      <p class="eyebrow">Dataflyt</p>
+      <h2>Slik flyter et bilag eller spørsmål</h2>
+      <p class="section-lead">
+        Modellen får bare teksten som trengs for oppgaven — aldri råbilder utenfor Norge, aldri hele
+        databasen og aldri tilgang til nettsøk.
+      </p>
+    </div>
 
-    <div class="plans">
+    <ol class="pipeline-steps">
       {
-        KI_PLANS.map((plan) => (
-          <article class="plan" data-plan-card={plan.code}>
-            <div class="plan-head">
-              <h3 class="plan-name">{plan.name}</h3>
-              <span class="plan-badge" data-plan-badge={plan.code} hidden>Aktiv</span>
+        pipelineSteps.map((item) => (
+          <li class="pipeline-step">
+            <span class="pipeline-num" aria-hidden="true">{item.step}</span>
+            <h3>{item.title}</h3>
+            <p>{item.text}</p>
+          </li>
+        ))
+      }
+    </ol>
+  </section>
+
+  <section class="ki-section" id="bruksomrader">
+    <div class="section-head">
+      <p class="eyebrow">I hverdagen</p>
+      <h2>Hvor KI hjelper deg i Myntos</h2>
+      <p class="section-lead">
+        KI-en sitter rett ved siden av skjemaene du allerede bruker. Er noe uklart på et bilag, spør
+        vi heller enn å gjette.
+      </p>
+    </div>
+
+    <div class="surfaces-grid">
+      {
+        surfaces.map((item) => (
+          <a class="card surface-card" href={item.href}>
+            <span class="tile-icon" aria-hidden="true">
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d={item.icon}></path>
+              </svg>
+            </span>
+            <h3>{item.title}</h3>
+            <p>{item.text}</p>
+            <span class="surface-link">{item.linkLabel} →</span>
+          </a>
+        ))
+      }
+    </div>
+  </section>
+
+  <section class="ki-section" id="nivaer">
+    <div class="section-head">
+      <p class="eyebrow">Fire KI-nivåer</p>
+      <h2>Velg riktig modell til oppgaven</h2>
+      <p class="section-lead">
+        Velg «KI-nivå» under hver KI-boks og i KI-chat. Full funksjonalitet i hele Myntos virker
+        uten plan, og bilder leses alltid i Norge uansett nivå.
+      </p>
+    </div>
+
+    <div class="levels-grid">
+      {
+        levels.map((level) => (
+          <article
+            class="card level-card"
+            data-ultra={'isUltra' in level && level.isUltra ? 'true' : undefined}
+          >
+            <div class="level-head">
+              <h3>{level.name}</h3>
+              {'isUltra' in level && level.isUltra ? (
+                <UltraBadge label="Lukket toppmodell" />
+              ) : (
+                <span class="level-pill">{level.badge}</span>
+              )}
             </div>
-            <p class="plan-price">
-              <span class="plan-amount">{planPrice(plan.priceExclVat)}</span>
-              <span class="plan-unit">/ md eks. mva</span>
-            </p>
-            <p class="plan-incl">{planPrice(plan.priceInclVat)} med mva</p>
-            <p class="plan-tokens">{plan.quotaLabel}</p>
-            <p class="plan-summary">{plan.summary}</p>
-            <button type="button" class="btn btn-primary btn-block" data-choose={plan.code} hidden>
-              Velg {plan.name}
-            </button>
+            <p class="level-meta">{level.modelType}</p>
+            <p class="level-desc">{level.description}</p>
+            <p class="level-req">{level.requires}</p>
           </article>
         ))
       }
     </div>
 
-    <div class="plan-company" id="plan-company" hidden>
-      <p class="plan-month" id="plan-month"></p>
-      <meter id="plan-meter" min="0" max="1" value="0" hidden></meter>
-      <p class="plan-next" id="plan-next" hidden></p>
-      <p class="plan-note" id="plan-note"></p>
-      <div class="plan-manage" id="plan-manage" hidden>
-        <label class="plan-email-field">
-          <span>E-postadresse for kopi av månedsfaktura (PDF)</span>
-          <input
-            type="email"
-            id="plan-billing-email"
-            placeholder="faktura@selskap.no"
-            autocomplete="email"
-          />
-        </label>
-        <div class="plan-manage-actions">
-          <button type="button" class="btn btn-ghost btn-small" id="plan-cancel" hidden>
-            Avslutt abonnement
-          </button>
+    <div class="cta-banner card plans-bridge" id="planer">
+      <div class="cta-banner-lead">
+        <Mascot pose="levert" width={92} />
+        <div class="cta-banner-copy">
+          <div class="bridge-eyebrow">
+            <UltraBadge />
+            <span class="bridge-price-note">Fra {KI_PLANS_FROM}/md eks. mva · uten bindingstid</span>
+          </div>
+          <h3>Vil du ha sterkere modeller eller kjøre dine egne?</h3>
+          <p class="card-hint">
+            KI-planene gir større ukekvote og sterkere modeller (aldri låste funksjoner). Du kan også
+            selvhoste egne åpne modeller til 0 kr.
+          </p>
         </div>
       </div>
-    </div>
-    <p class="status" id="plan-status" role="status" hidden></p>
-    <p class="plan-pay" id="plan-pay-note">
-      KI-planer faktureres månedlig fra Lindeman Technologies AS etter bokføringsforskriften § 5-1.
-      Fakturaen sendes som EHF over Peppol når selskapet kan motta EHF, og som PDF på e-post. Alle
-      fakturaer ligger også klare til nedlasting her.
-    </p>
-
-    <div class="plan-invoices" id="plan-invoices" hidden>
-      <h3>Fakturaer for KI-plan</h3>
-      <div class="invoice-table-wrap">
-        <table class="invoice-table">
-          <thead>
-            <tr>
-              <th>Fakturanr.</th>
-              <th>Plan og periode</th>
-              <th>Beløp inkl. mva</th>
-              <th>Forfall</th>
-              <th>Levering</th>
-              <th></th>
-            </tr>
-          </thead>
-          <tbody id="plan-invoices-body"></tbody>
-        </table>
+      <div class="bridge-actions">
+        <a class="btn btn-primary" href="/planer/">Se KI-planer →</a>
+        <a class="btn btn-ghost" href="/ki/selvhosting/">Selvhost egen modell</a>
       </div>
     </div>
   </section>
 
-  <section class="card" id="chat">
-    <h2>Hva som følger med i KI-chat</h2>
-    <p>
-      På <a href="/ki/">KI</a> kan du stille spørsmål rett til regnskapet ditt. Når du sender et
-      spørsmål, setter Myntos sammen et oppdatert sammendrag av selskapets tall og finner automatisk
-      frem de mest relevante bokførte bilagene for spørsmålet ditt:
-    </p>
-    <ul class="ticks">
-      <li>
-        <strong>Dette sendes til Løynd:</strong> resultatregnskap og balanse per år, månedlig
-        utvikling siste 12 måneder, største kunder, leverandører og faste kostnader, ubetalte
-        fakturaer, ubehandlede innkommende bilag, kommende frister og inntil 25 relevante bokførte
-        bilag (dato, bilagsnummer, beskrivelse, kontoer, beløp og motpart). Selve PDF-ene og
-        bildene sendes ikke.
-      </li>
-      <li>
-        <strong>Samtalene lagres per selskap:</strong> tidligere samtaler lagres i databasen vår i
-        EØS slik at du kan finne dem igjen i sidemenyen. Du kan slette en samtale når som helst, og
-        alt slettes sammen med selskapet.
-      </li>
-      <li>
-        <strong>Samme nivåer og kvoter:</strong> «Gratis» er alltid ubegrenset i Norge; «Medium» og
-        «Smart» teller mot selskapets ukentlige kvote (vist i prosent).
-      </li>
-    </ul>
+  <section class="card ki-section" id="sammenligning">
+    <div class="section-head section-head-tight">
+      <p class="eyebrow">Oversikt</p>
+      <h2>Innebygd KI, egen modell eller egen assistent</h2>
+    </div>
+    <div class="table-scroll ki-compare-wrap">
+      <table class="data ki-compare">
+        <thead>
+          <tr>
+            <th>Alternativ</th>
+            <th>Modelltype og sted</th>
+            <th>Pris hos Myntos</th>
+            <th>Passer best når</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><span class="table-tag table-tag-accent">Lite</span></td>
+            <td>Åpen modell på norske servere (Løynd)</td>
+            <td>0 kr, ubegrenset</td>
+            <td>Daglig bilagslesing, fakturaforslag, Analyse og KI-chat</td>
+          </tr>
+          <tr>
+            <td><span class="table-tag">Medium &amp; Smart</span></td>
+            <td>Større åpne modeller i Norge og EU (Løynd)</td>
+            <td><a href="/planer/">KI-plan</a> (ukekvote i %)</td>
+            <td>Rotete bilag, dyp KI-analyse, KI-revisor og mva-tvil</td>
+          </tr>
+          <tr>
+            <td><UltraBadge label="Ultra" /></td>
+            <td>Google Gemini på Vertex AI i EU (kun RAM-buffer)</td>
+            <td><a href="/planer/">KI Pro / KI Ekspert</a></td>
+            <td>De mest krevende bilagene og komplekse spørsmål</td>
+          </tr>
+          <tr>
+            <td><span class="table-tag">Egen KI-backend</span></td>
+            <td>Din egen OpenAI-kompatible server (Ollama, vLLM)</td>
+            <td>0 kr hos Myntos</td>
+            <td>Egen maskinvare (<a href="/utvikler/#ki-backend">Utviklerinnstillinger</a> · <a href="/ki/selvhosting/">guide</a>)</td>
+          </tr>
+          <tr>
+            <td><span class="table-tag">Egen assistent</span></td>
+            <td>ChatGPT, Claude eller lokal modell via API-nøkkel</td>
+            <td>0 kr hos Myntos</td>
+            <td>Jobb rett fra din egen assistent med <a href="/godkjenning/">Godkjenning</a></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
   </section>
 
-  <section class="card">
-    <h2>Hva som følger med bilaget</h2>
-    <p>
-      Modellen trenger å vite hva slags virksomhet den leser for. Et skjermkort er varekjøp
-      hos en som bygger datamaskiner og et privatuttak hos en frisør, og kvitteringen er den
-      samme i begge tilfeller. Derfor sendes dette sammen med dokumentene:
-    </p>
-    <ul class="ticks">
-      <li>
-        <strong>Selskapsnavn, organisasjonsnummer, vedtektsfestet formål og registrert aktivitet</strong>,
-        slik de står i Enhetsregisteret. Offentlige opplysninger vi allerede har hentet, som gjør at
-        modellen vet hvilken part på fakturaen som er ditt selskap og hva det driver med.
-      </li>
-      <li>
-        <strong>Næringskode, og om selskapet er mva-registrert.</strong> Det siste avgjør om
-        fradrag i det hele tatt er mulig.
-      </li>
-      <li>
-        <strong>Retning (penger inn eller ut), hvis du valgte den</strong>, for eksempel ved å
-        trykke «Registrer betaling» eller «Registrer inntekt» på oversikten.
-      </li>
-      <li>
-        <strong>Beskrivelsen i skjemaet.</strong> Den er for bilagene papiret ikke kan
-        avgjøre: 3 000 kroner inn fra en privatkonto er innskudd fra eier, et
-        tilbakebetalt lån eller et salg, og bare du vet hvilket.
-      </li>
-      <li>
-        <strong>Svarene dine på spørsmålene våre</strong>, sammen med spørsmålet, så
-        modellen vet hva den spurte om. Mens du svarer, holdes teksten fra bilaget i
-        minnet hos oss i høyst ti minutter etter siste svar, så bilaget ikke må leses på
-        nytt. Svarene lagres ikke.
-      </li>
-    </ul>
-    <p>
-      Beskrivelsen er <strong>ett felt, ikke to</strong>. Modellen skriver et forslag i
-      det, og retter du det, får modellen setningen din. Da fyller resten av skjemaet
-      seg ut ut fra det du vet. Det er også teksten som havner på
-      bilaget i hovedboken, så den <strong>lagres og bokføres</strong>, i motsetning til
-      resten av det vi sender modellen.
-    </p>
-    <p>
-      Den kan likevel ikke fylle ut et felt på egen hånd: navn, datoer og valuta godtar
-      vi bare når de står i selve dokumentet, og det du skriver i beskrivelsen er ikke
-      dokumentet.
-    </p>
+  <section class="card ki-section" id="data-og-personvern">
+    <div class="section-head section-head-tight">
+      <p class="eyebrow">Åpenhet i detalj</p>
+      <h2>Nøyaktig hva som sendes for hvert verktøy</h2>
+      <p class="section-lead">
+        Åpne hvert område for teknisk oversikt over hvilke felter som sendes og hva som lagres i din
+        egen database i EØS.
+      </p>
+    </div>
+
+    <div class="ki-details-list">
+      <details id="chat">
+        <summary>
+          <span class="ki-detail-head">
+            <span class="ki-detail-title">KI-chat — hva som følger med</span>
+            <span class="ki-detail-hint">Regnskapssammendrag og inntil 25 relevante bilag, aldri PDF eller bilder</span>
+          </span>
+        </summary>
+        <div class="ki-detail-body">
+          <ul class="ticks">
+            <li>
+              <strong>Sendes til modellen:</strong> resultat og balanse per år, månedstall siste 12
+              måneder, største parter og faste kostnader, ubetalte fakturaer, mottatte bilag,
+              kommende frister og inntil 25 relevante bokførte bilag (dato, nummer, beskrivelse,
+              konto, beløp og motpart). Selve filene sendes ikke.
+            </li>
+            <li>
+              <strong>Behandlingssted:</strong> «Lite», «Medium» og «Smart» hos Løynd i Norge/EU;
+              «Ultra» hos Google Cloud Vertex AI i EU.
+            </li>
+            <li>
+              <strong>Lagring:</strong> tidligere samtaler lagres per selskap i databasen vår i EØS
+              og kan slettes enkeltvis eller sammen med selskapet.
+            </li>
+          </ul>
+        </div>
+      </details>
+
+      <details id="bilag-data">
+        <summary>
+          <span class="ki-detail-head">
+            <span class="ki-detail-title">Bilagslesing — hva som følger med dokumentet</span>
+            <span class="ki-detail-hint">Offentlige Brreg-opplysninger, retning, beskrivelse og oppfølgingssvar</span>
+          </span>
+        </summary>
+        <div class="ki-detail-body">
+          <p>
+            Modellen trenger virksomhetskontekst for å foreslå riktig konto (et skjermkort er
+            varekjøp for en PC-bygger, men ikke for en frisør):
+          </p>
+          <ul class="ticks">
+            <li>
+              <strong>Fra Enhetsregisteret:</strong> selskapsnavn, org.nr., formål, næringskode og
+              mva-registrering.
+            </li>
+            <li>
+              <strong>Fra skjemaet:</strong> valgt retning (inn/ut) og beskrivelsen du eventuelt
+              skriver. Beskrivelsen er samme felt som bokføres på bilaget.
+            </li>
+            <li>
+              <strong>Oppfølgingssvar:</strong> holdes i minnet i høyst ti minutter mens du svarer,
+              og lagres ikke. Navn, datoer og valuta godtas bare når de står i selve dokumentet.
+            </li>
+          </ul>
+        </div>
+      </details>
+
+      <details id="analyse">
+        <summary>
+          <span class="ki-detail-head">
+            <span class="ki-detail-title">Analyse, Dyp KI-analyse og KI-revisor</span>
+            <span class="ki-detail-hint">Bakgrunnslesing på «Lite» i Norge, sammendrag og sletting av lagrede analyser</span>
+          </span>
+        </summary>
+        <div class="ki-detail-body">
+          <ul class="ticks">
+            <li>
+              <strong>Bakgrunnslesing i Analyse:</strong> når KI er på, leses bilagsmetadata i valgt
+              periode (dato, beløp, konto, beskrivelse og motpartsnavn — aldri PDF/bilder) alltid på
+              «Lite» i Norge. Korte sammendrag og merker lagres i EØS så bilag bare leses en gang.
+            </li>
+            <li>
+              <strong>Dyp KI-analyse:</strong> startes manuelt av en med skrivetilgang og kjører på
+              valgt KI-nivå med et sammenstilt tallsammendrag. Alle diagrammer fylles rett fra
+              bøkene, og rapporten mellomlagres i EØS til tallene endres.
+            </li>
+            <li>
+              <strong>KI-revisor:</strong> kjører først faste regelkontroller, og sender funn og
+              sammendrag på valgt nivå for å forklare og prioritere. Ikke revisjon etter
+              revisorloven, og endrer aldri regnskapet. Funn merket «Dette er riktig» utelates senere.
+            </li>
+            <li>
+              <strong>Slå av eller slett:</strong> skru av KI under
+              <a href="/organisasjon/#ki">Innstillinger for selskapet</a>, eller slett alle lagrede
+              KI-analyser nederst på <a href="/analyse/">Analyse</a> uten å røre regnskapet.
+            </li>
+          </ul>
+        </div>
+      </details>
+
+      <details id="egen-assistent">
+        <summary>
+          <span class="ki-detail-head">
+            <span class="ki-detail-title">Egen KI-assistent via API-nøkkel (ChatGPT, Claude eller lokal modell)</span>
+            <span class="ki-detail-hint">Assistenten henter selv, med godkjenning for alt som forlater Myntos</span>
+          </span>
+        </summary>
+        <div class="ki-detail-body">
+          <p>
+            Gir du din egen assistent en nøkkel under
+            <a href="/organisasjon/#tilgang">Innstillinger for selskapet → Tilgang → Inviter en KI</a>,
+            er det assistenten som henter regnskapet, og modellen du valgte avgjør hvor dataene
+            havner. En lokal modell holder dem hos deg.
+          </p>
+          <p>
+            Du velger selv rettighetene per nøkkel. Alt en nøkkel vil sende til Skatteetaten venter
+            alltid på deg under <a href="/godkjenning/">Godkjenning</a>, og ingen nøkkel kan flytte
+            penger eller endre kontonummer.
+          </p>
+        </div>
+      </details>
+    </div>
   </section>
 
-  <section class="card" id="analyse">
-    <h2>Hva som følger med en analyse</h2>
-    <p>
-      Når KI er på og noen i selskapet åpner «Analyse», leser Myntos bilagene i perioden i
-      bakgrunnen for å finne ut hva hver inntekt og kostnad gjaldt (for eksempel «Drivstoff»
-      eller «Husleie og lokaler»), i stedet for å fordele bare etter konto. Modellen regner ikke
-      ut tallene: alle beløp på «Analyse» kommer rett fra regnskapet.
-    </p>
-    <ul class="ticks">
-      <li>
-        <strong>Dette sendes til Løynd:</strong> dato, beløp, konto, beskrivelse og linjetekst fra
-        bilagene i perioden (og teksten fra «Beskriv bilaget» dersom den er fylt ut), motpartens
-        navn der bilaget har en, og de samme offentlige opplysningene om selskapet fra
-        Enhetsregisteret. Selve PDF-ene og bildene i bilagsarkivet sendes ikke. Merk at
-        motpartsnavn og bilagstekster kan inneholde personopplysninger, for eksempel navnet på et
-        enkeltpersonforetak eller en privatperson.
-      </li>
-      <li>
-        <strong>Kjører alltid på «Gratis» i Norge:</strong> lesingen skjer på Løynds egne maskiner
-        i Norge, uten lagring og uten trening hos Løynd, og bruker ingenting av selskapets KI-plan.
-      </li>
-      <li>
-        <strong>Leses en gang og lagres hos Myntos:</strong> for å slippe å spørre om det samme
-        bilaget på nytt, lagrer Myntos et kort sammendrag og merker per bilag i databasen vår i
-        EØS. Opplysningene brukes bare til selskapets egen analyse, deles ikke, og slettes sammen
-        med selskapet.
-      </li>
-    </ul>
-    <p>
-      <strong>Dyp KI-analyse</strong> starter bare når en person med skrivetilgang trykker «Dyp
-      KI-analyse» på «Analyse». Først leses eventuelle uleste bilag i perioden (og
-      sammenligningsperioden) på nivået «Gratis» i Norge, uten at det teller mot en KI-plan.
-      Selve analysen kjører på KI-nivået du har valgt («Gratis» i Norge, eller «Medium» eller
-      «Smart» med en <a href="#planer">KI-plan</a>, som teller mot ukekvoten). Til selve analysen
-      sendes et sammenstilt sammendrag av periodens tall, fordelinger, største motparter, faste
-      kostnader og sammendrag av de største bilagene, ikke PDF-ene eller bildene. Alle diagrammer i
-      rapporten fylles med tall rett fra regnskapet. Den ferdige rapporten lagres i databasen vår i
-      EØS (brukes bare av selskapet, deles ikke, og slettes sammen med selskapet), slik at et nytt
-      trykk for samme uendrede periode og nivå hentes uten å spørre modellen på nytt.
-    </p>
-    <p>
-      <strong>KI-revisor</strong> starter bare når en person med skrivetilgang trykker «KI-revisor»
-      på «Analyse». Først leses eventuelle uleste bilag i perioden på nivået «Gratis» i Norge.
-      Deretter kjører Myntos faste, regelbaserte regnskapskontroller på tallene og bilagene, og
-      sender funnene fra kontrollene sammen med det sammenstilte sammendraget for perioden (aldri
-      PDF-ene eller bildene) på valgt KI-nivå for å forklare og prioritere hva som bør sjekkes.
-      Funn du markerer som «Dette er riktig» lagres på selskapet og sendes ikke til modellen i
-      senere kjøringer. Dette er en KI-gjennomgang av regnskapet, ikke revisjon etter revisorloven.
-      Den kan ta feil, og den endrer ingenting i regnskapet.
-    </p>
-    <p>
-      Myntos leser ikke hele regnskapet på forhånd: bare bilag i perioden som åpnes på «Analyse»
-      (og sammenligningsperioden året før), og bare bilag som ikke er lest fra før. Slår du av KI
-      under <a href="/organisasjon/#ki">Innstillinger for selskapet</a>, stopper lesingen og
-      pågående analyser, «Dyp KI-analyse», «KI-revisor» og KI-chat kan ikke brukes, og det som ble
-      lest tidligere brukes ikke så lenge KI er av. En eier eller administrator kan også slette alle
-      lagrede KI-analyser (merker, bilagsoppsummeringer, rapporter, avviste funn og kjøringer) når
-      som helst med «Slett KI-analysene» nederst på <a href="/analyse/">Analyse</a>, uten at
-      regnskapet røres.
-    </p>
+  <section class="ki-faq-section" id="sporsmal">
+    <div class="section-head">
+      <p class="eyebrow">Spørsmål og svar</p>
+      <h2>Vanlige spørsmål om KI i Myntos</h2>
+    </div>
+
+    <div class="faq-accordion">
+      <details open>
+        <summary>Trenes noen modeller på regnskapet mitt, eller forlater data EU?</summary>
+        <div class="faq-answer">
+          <p>
+            Nei. Ingen innebygde KI-nivåer trener på dataene dine, og all behandling skjer i Norge og
+            EU/EØS (bilder alltid i Norge). På «Ultra» brukes Google Gemini på Vertex AI i
+            EU-multiregion med flyktig RAM-buffer uten disklagring og uten websøk. Full oversikt
+            står i <a href="/personvern/">personvernerklæringen</a>.
+          </p>
+        </div>
+      </details>
+      <details>
+        <summary>Hvorfor inngår «Ultra» bare i KI Pro og KI Ekspert?</summary>
+        <div class="faq-answer">
+          <p>
+            «Lite», «Medium» og «Smart» kjører åpne modeller, mens «Ultra» kjører en lukket
+            toppmodell (Google Gemini på Vertex AI i EU) med høyere kostnad per svar. Derfor inngår
+            «Ultra» kun i <strong>KI Pro</strong> og <strong>KI Ekspert</strong> på
+            <a href="/planer/">KI-planer</a>.
+          </p>
+        </div>
+      </details>
+      <details>
+        <summary>Trenger jeg en KI-plan for å få full funksjonalitet i Myntos?</summary>
+        <div class="faq-answer">
+          <p>
+            Nei. Hele regnskapsprogrammet og alle KI-verktøy virker uten plan på nivået «Lite».
+            Ukekvoten på en KI-plan dekker løpende driftskostnader for betalt KI og direkte
+            integrasjoner som bank og Peppol. Du kan også
+            <a href="/ki/selvhosting/">selvhoste egne modeller</a> gratis.
+          </p>
+        </div>
+      </details>
+      <details>
+        <summary>Kan jeg slå av KI helt, eller slette lagrede KI-analyser?</summary>
+        <div class="faq-answer">
+          <p>
+            Ja. Slå av KI under <a href="/organisasjon/#ki">Innstillinger for selskapet → KI i Myntos</a>,
+            så forlater ingenting Myntos. Lagrede analyser kan slettes når som helst nederst på
+            <a href="/analyse/">Analyse</a> uten å påvirke regnskapet.
+          </p>
+        </div>
+      </details>
+      <details>
+        <summary>Hvordan faktureres en KI-plan, og er det bindingstid?</summary>
+        <div class="faq-answer">
+          <p>
+            Månedlig faktura fra Lindeman Technologies AS som EHF eller PDF, helt uten bindingstid.
+            Bytt plan eller avslutt når du vil på <a href="/planer/">KI-planer</a>. Er ukekvoten
+            brukt opp, svarer «Lite» resten av uken.
+          </p>
+        </div>
+      </details>
+      <details>
+        <summary>Kan jeg bruke min egen KI-modell eller selvhostet server?</summary>
+        <div class="faq-answer">
+          <p>
+            Ja. Under <a href="/utvikler/#ki-backend">Utviklerinnstillinger</a> kobler du til egen
+            OpenAI-kompatibel server (Ollama, vLLM) eller egen Løynd-nøkkel til 0 kr. Se
+            <a href="/ki/selvhosting/">selvhostingsguiden</a>.
+          </p>
+        </div>
+      </details>
+      <details>
+        <summary>Er «KI-revisor» det samme som revisjon etter revisorloven?</summary>
+        <div class="faq-answer">
+          <p>
+            Nei. «KI-revisor» kombinerer regelkontroller med en KI-gjennomgang for å hjelpe deg å
+            prioritere kontroller. Den kan ta feil og endrer aldri noe i regnskapet.
+          </p>
+        </div>
+      </details>
+    </div>
   </section>
 
-  <section class="card">
-    <h2>Bruk din egen KI-assistent</h2>
-    <p>
-      Vil du heller at ChatGPT, Claude eller en modell du kjører selv skal hjelpe deg med
-      regnskapet, kan du gi den en nøkkel. Da er det assistenten din som henter regnskapet, ikke
-      Myntos som sender det, og det er modellen du har valgt som bestemmer hvor opplysningene
-      havner. En modell du kjører selv holder dem hos deg.
-    </p>
-    <p>
-      Trykk «Inviter en KI» under
-      <a href="/organisasjon/#tilgang">Innstillinger for selskapet → Tilgang</a>. Det samme gjelder et
-      program eller et skript du eller en utvikler har laget. Du velger for hver nøkkel hva den får
-      gjøre selv, og hva den må spørre deg om først; det den spør om, godkjenner du under
-      <a href="/godkjenning/">Godkjenning</a>. Alt en nøkkel vil sende til Skatteetaten, venter på at
-      du godkjenner det, hver gang. Ingen nøkkel kan flytte penger eller endre kontonummer.
-    </p>
-  </section>
-
-  <section class="card" data-auth-only="inn">
-    <h2>Slå KI av eller på</h2>
-    <p>
-      Bryteren for å slå all KI helt av eller på for selskapet ligger under
-      <a href="/organisasjon/#ki">Innstillinger for selskapet → KI i Myntos</a>. Når KI er av,
-      forlater ingen dokumenter eller regnskapsopplysninger Myntos.
-    </p>
+  <section class="card control-card" data-auth-only="inn">
+    <div>
+      <h2>Slå KI av eller på for selskapet</h2>
+      <p>
+        Bryteren ligger under <a href="/organisasjon/#ki">Innstillinger for selskapet → KI i Myntos</a>.
+      </p>
+    </div>
+    <div class="control-actions">
+      <a class="btn btn-primary" href="/planer/">Administrer KI-plan</a>
+      <a class="btn btn-ghost" href="/organisasjon/#ki">KI-innstillinger</a>
+    </div>
   </section>
 
   <section class="card signed-out" data-auth-only="ut">
     <p>
-      <a href="/logg-inn/">Logg inn</a> for å bruke KI-chat, velge en KI-plan eller slå KI av eller
-      på for et selskap.
+      <a href="/logg-inn/?neste=/planer/">Logg inn</a> for å bruke KI-chat, velge en KI-plan eller
+      slå KI av eller på for selskapet ditt.
     </p>
   </section>
 </BaseLayout>
 
 <style>
-  .headline {
-    text-align: center;
+  /* --- Hero --------------------------------------------------------------- */
+  .ki-hero {
+    padding: 1.5rem 0 0.5rem;
+    margin-bottom: 1.5rem;
+    scroll-margin-top: 5.5rem;
   }
 
-  .loynd-mark {
-    width: 96px;
-    height: 96px;
-    margin: 0 auto 1rem;
-    display: block;
-    background: url('/loynd-logo-on-light.svg') center / contain no-repeat;
-  }
-
-  :global(:root[data-theme='dark']) .loynd-mark {
-    background-image: url('/loynd-logo-on-dark.svg');
-  }
-
-  .headline h1 {
+  .ki-hero h1 {
     margin-top: 0;
   }
 
-  .headline .lead {
-    max-width: 46ch;
-    margin-inline: auto;
+  .ki-hero .lead {
+    max-width: 50ch;
+    margin-bottom: 0;
+  }
+
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.65rem;
+    margin: 1.35rem 0 0;
+  }
+
+  .trust-strip {
+    list-style: none;
+    padding: 0;
+    margin: 1.15rem 0 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem 1.25rem;
+    color: var(--muted);
+    font-size: 0.87rem;
+    font-weight: 560;
+  }
+
+  .trust-strip li {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+  }
+
+  .trust-strip li::before {
+    content: '';
+    width: 0.36rem;
+    height: 0.36rem;
+    border-radius: var(--radius-pill);
+    background: var(--accent);
+    opacity: 0.75;
+  }
+
+  /* --- Klebrig navigasjon ------------------------------------------------- */
+  .jump-bar {
+    position: sticky;
+    top: 3.55rem;
+    z-index: 20;
+    display: flex;
+    align-items: center;
+    gap: 0.3rem;
+    overflow-x: auto;
+    scrollbar-width: none;
+    margin: 0 0 2.25rem;
+    padding: 0.45rem 0.6rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: color-mix(in srgb, var(--surface) 92%, transparent);
+    backdrop-filter: blur(12px);
+    box-shadow: var(--shadow);
+  }
+
+  .jump-bar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .jump-bar a {
+    flex: none;
+    display: inline-block;
+    padding: 0.36rem 0.76rem;
+    border: 1px solid transparent;
+    border-radius: var(--radius-pill);
+    color: var(--muted);
+    font-size: 0.85rem;
+    font-weight: 560;
+    text-decoration: none;
+    white-space: nowrap;
+    transition:
+      border-color 120ms ease,
+      color 120ms ease,
+      background-color 120ms ease;
+  }
+
+  .jump-bar a:hover,
+  .jump-bar a:focus-visible,
+  .jump-bar a[aria-current='location'] {
+    border-color: var(--accent-line);
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+
+  .ki-section,
+  .card[id],
+  .ki-faq-section {
+    scroll-margin-top: 8.25rem;
+  }
+
+  .ki-section {
+    margin-bottom: 2.5rem;
+  }
+
+  .section-head {
+    max-width: 46rem;
+    margin-bottom: 1.25rem;
+  }
+
+  .section-head-tight {
+    margin-bottom: 1rem;
+  }
+
+  .section-head h2 {
+    margin-top: 0.2rem;
+    margin-bottom: 0.4rem;
+  }
+
+  .section-lead {
+    margin: 0;
+    color: var(--muted);
+    font-size: 0.96rem;
+  }
+
+  /* --- Felles rolig ikonbrikke (samme uttrykk som forsiden) --------------- */
+  .tile-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.2rem;
+    height: 2.2rem;
+    border-radius: var(--radius-small);
+    background: var(--accent-soft);
+    color: var(--accent);
+    flex: none;
+  }
+
+  .tile-icon svg {
+    width: 1.15rem;
+    height: 1.15rem;
+  }
+
+  /* --- Fire løfter -------------------------------------------------------- */
+  .pillars-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 1rem;
+  }
+
+  .pillars-grid > .card {
+    margin-top: 0;
+  }
+
+  .pillar-card {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    padding: 1.25rem;
+  }
+
+  .pillar-card h3 {
+    margin: 0.2rem 0 0;
+    font-size: 1rem;
+  }
+
+  .pillar-card p {
+    margin: 0;
+    font-size: 0.89rem;
+    line-height: 1.5;
+    color: var(--muted);
+  }
+
+  /* --- Dataflyt ----------------------------------------------------------- */
+  .pipeline-card {
+    margin-bottom: 2.5rem;
+  }
+
+  .pipeline-steps {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.9rem;
+  }
+
+  .pipeline-step {
+    padding: 1rem 1.05rem;
+    border-radius: var(--radius-small);
+    border: 1px solid var(--border);
+    background: var(--bg);
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+  }
+
+  .pipeline-num {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.7rem;
+    height: 1.7rem;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--accent-line);
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-size: 0.82rem;
+    font-weight: 740;
+    margin-bottom: 0.1rem;
+  }
+
+  .pipeline-step h3 {
+    margin: 0;
+    font-size: 0.95rem;
+  }
+
+  .pipeline-step p {
+    margin: 0;
+    font-size: 0.86rem;
+    line-height: 1.48;
+    color: var(--muted);
+  }
+
+  /* --- Bruksområder ------------------------------------------------------- */
+  .surfaces-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 1rem;
+  }
+
+  .surfaces-grid > .card {
+    margin-top: 0;
+  }
+
+  .surface-card {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+    padding: 1.25rem;
+    text-decoration: none;
+    color: inherit;
+    transition:
+      border-color 140ms ease,
+      transform 140ms ease,
+      box-shadow 140ms ease;
+  }
+
+  .surface-card:hover {
+    border-color: var(--accent-line);
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-lifted);
+  }
+
+  .surface-card h3 {
+    margin: 0.2rem 0 0;
+    font-size: 1rem;
+    color: var(--fg-strong);
+  }
+
+  .surface-card p {
+    margin: 0;
+    font-size: 0.89rem;
+    line-height: 1.5;
+    color: var(--muted);
+    flex: 1;
+  }
+
+  .surface-link {
+    margin-top: 0.35rem;
+    font-size: 0.86rem;
+    font-weight: 640;
+    color: var(--accent);
+  }
+
+  /* --- Fire KI-nivåer (rolige kort; kun Ultra har blått merke) ------------ */
+  .levels-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 1rem;
+    margin-bottom: 1.35rem;
+  }
+
+  .levels-grid > .card {
+    margin-top: 0;
+  }
+
+  .level-card {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+    padding: 1.25rem;
+    overflow: hidden;
+  }
+
+  .level-card[data-ultra='true'] {
+    border-color: var(--ultra-line);
+  }
+
+  .level-card[data-ultra='true']::before {
+    content: '';
+    position: absolute;
+    inset: 0 0 auto 0;
+    height: 3px;
+    background: var(--ultra);
+  }
+
+  .level-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+  }
+
+  .level-head h3 {
+    margin: 0;
+    font-size: 1.12rem;
+    font-weight: 740;
+  }
+
+  .level-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.16rem 0.58rem;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--muted);
+    font-size: 0.74rem;
+    font-weight: 660;
+    white-space: nowrap;
+  }
+
+  .level-meta {
+    margin: 0;
+    font-size: 0.8rem;
+    font-weight: 620;
+    color: var(--accent);
+  }
+
+  .level-card[data-ultra='true'] .level-meta {
+    color: var(--ultra-ink);
+  }
+
+  .level-desc {
+    margin: 0;
+    font-size: 0.88rem;
+    line-height: 1.5;
+    color: var(--muted);
+    flex: 1;
+  }
+
+  .level-req {
+    margin: 0.35rem 0 0;
+    padding-top: 0.55rem;
+    border-top: 1px solid var(--border);
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--fg);
+  }
+
+  /* --- Brokort til /planer/ ----------------------------------------------- */
+  .plans-bridge {
+    border-color: var(--accent-line);
+    background: linear-gradient(155deg, var(--accent-soft), var(--surface) 60%);
+    scroll-margin-top: 8.25rem;
+  }
+
+  .bridge-eyebrow {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.6rem;
+    margin-bottom: 0.4rem;
+  }
+
+  .bridge-price-note {
+    font-size: 0.84rem;
+    font-weight: 620;
+    color: var(--muted);
+  }
+
+  .plans-bridge h3 {
+    font-size: 1.18rem;
+    margin: 0 0 0.25rem;
+  }
+
+  .bridge-actions {
+    flex: 0 1 auto;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+    align-items: center;
+  }
+
+  /* --- Sammenligningstabell ----------------------------------------------- */
+  .ki-compare-wrap {
+    margin-top: 0.75rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--bg);
+  }
+
+  .ki-compare {
+    min-width: 40rem;
+  }
+
+  .table-tag {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.16rem 0.58rem;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--fg);
+    font-size: 0.76rem;
+    font-weight: 680;
+    white-space: nowrap;
+  }
+
+  .table-tag-accent {
+    border-color: var(--accent-line);
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+
+  /* --- Teknisk oversikt (trekkspill) -------------------------------------- */
+  .ki-details-list {
+    display: grid;
+    gap: 0.65rem;
+  }
+
+  .ki-details-list details {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--bg);
+    scroll-margin-top: 8.25rem;
+    transition: border-color 140ms ease;
+  }
+
+  .ki-details-list details:hover,
+  .ki-details-list details[open] {
+    border-color: var(--border-strong);
+  }
+
+  .ki-details-list summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0.9rem 1.1rem;
+    cursor: pointer;
+    list-style: none;
+  }
+
+  .ki-details-list summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .ki-details-list summary::after {
+    content: '+';
+    flex: none;
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.5rem;
+    height: 1.5rem;
+    border-radius: var(--radius-pill);
+    background: var(--surface-2);
+    color: var(--muted);
+    font-size: 1rem;
+    line-height: 1;
+  }
+
+  .ki-details-list details[open] summary::after {
+    content: '−';
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+
+  .ki-detail-head {
+    display: flex;
+    flex-direction: column;
+    gap: 0.18rem;
+    min-width: 0;
+  }
+
+  .ki-detail-title {
+    font-weight: 660;
+    color: var(--fg-strong);
+    font-size: 0.95rem;
+  }
+
+  .ki-detail-hint {
+    font-size: 0.84rem;
+    color: var(--muted);
+  }
+
+  .ki-detail-body {
+    padding: 0 1.1rem 1.1rem;
+    border-top: 1px solid var(--border);
+  }
+
+  .ki-detail-body > p,
+  .ki-detail-body > .ticks {
+    max-width: 65ch;
+  }
+
+  .ki-detail-body > p:first-child,
+  .ki-detail-body > .ticks:first-child {
+    margin-top: 0.9rem;
   }
 
   .ticks {
     list-style: none;
     padding: 0;
-    margin: 1.5rem auto;
-    max-width: 52ch;
-    text-align: left;
+    margin: 0.85rem 0 0;
     display: grid;
-    gap: 0.6rem;
+    gap: 0.55rem;
+    font-size: 0.93rem;
+    line-height: 1.52;
   }
 
   .ticks li {
-    padding-left: 1.6rem;
+    padding-left: 1.45rem;
     position: relative;
   }
 
@@ -381,517 +1150,128 @@ import BaseLayout from '../../layouts/BaseLayout.astro';
     position: absolute;
     left: 0;
     color: var(--accent);
-    font-weight: 600;
+    font-weight: 700;
   }
 
-  .actions {
+  /* --- FAQ & bunnkort ----------------------------------------------------- */
+  .ki-faq-section {
+    margin-top: 2.5rem;
+  }
+
+  .control-card {
+    margin-top: 2rem;
     display: flex;
     flex-wrap: wrap;
-    gap: 0.75rem;
-    justify-content: center;
-    margin-bottom: 0;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem 2rem;
+    border-color: var(--accent-line);
+    background: linear-gradient(155deg, var(--accent-soft), var(--surface) 60%);
+  }
+
+  .control-card h2 {
+    margin-top: 0;
+    margin-bottom: 0.25rem;
+    font-size: 1.15rem;
+  }
+
+  .control-card p {
+    margin: 0;
+    color: var(--muted);
+  }
+
+  .control-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem;
   }
 
   .signed-out {
+    margin-top: 2rem;
     text-align: center;
   }
 
-  .levels {
-    display: grid;
-    gap: 0.6rem;
-    margin: 1rem 0 1.25rem;
-  }
-
-  .levels > div {
-    display: grid;
-    grid-template-columns: 6.5rem 1fr;
-    gap: 0.75rem;
-  }
-
-  .levels dt {
-    font-weight: 700;
-  }
-
-  .levels dd {
+  .signed-out p {
     margin: 0;
   }
 
-  @media (max-width: 30rem) {
-    .levels > div {
-      grid-template-columns: 1fr;
-      gap: 0.15rem;
+  /* --- Responsivt rutenett ------------------------------------------------ */
+  @media (max-width: 64rem) {
+    .pillars-grid,
+    .pipeline-steps,
+    .levels-grid,
+    .surfaces-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
     }
   }
 
-  .plans {
-    display: grid;
-    gap: 1rem;
-    grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
-    margin: 1.25rem 0 1rem;
-  }
-
-  .plan {
-    display: flex;
-    flex-direction: column;
-    gap: 0.35rem;
-    padding: 1rem 1.1rem 1.1rem;
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-small);
-    background: var(--surface-2);
-  }
-
-  .plan[data-active='true'] {
-    border-color: var(--accent);
-  }
-
-  .plan p,
-  .plan h3 {
-    margin: 0;
-  }
-
-  .plan-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.5rem;
-  }
-
-  .plan-name {
-    font-size: 1.05rem;
-  }
-
-  .plan-badge {
-    font-size: 0.75rem;
-    font-weight: 700;
-    padding: 0.12rem 0.5rem;
-    border-radius: var(--radius-pill);
-    background: var(--accent);
-    color: var(--accent-fg);
-  }
-
-  .plan-price {
-    display: flex;
-    align-items: baseline;
-    flex-wrap: wrap;
-    gap: 0.35rem;
-  }
-
-  .plan-amount {
-    font-size: 1.6rem;
-    font-weight: 800;
-    letter-spacing: -0.02em;
-    color: var(--fg-strong);
-  }
-
-  .plan-unit,
-  .plan-incl {
-    color: var(--muted);
-    font-size: 0.85rem;
-  }
-
-  .plan-tokens {
-    font-weight: 600;
-  }
-
-  .plan-summary {
-    flex: 1;
-    font-size: 0.92rem;
-    color: var(--muted);
-  }
-
-  .plan .btn {
-    margin-top: 0.5rem;
-  }
-
-  .plan-company {
-    padding: 0.9rem 1rem;
-    border-radius: var(--radius-small);
-    background: var(--surface-2);
-    margin-bottom: 1rem;
-  }
-
-  .plan-company p {
-    margin: 0;
-  }
-
-  .plan-company p + p,
-  .plan-company meter + p {
-    margin-top: 0.4rem;
-  }
-
-  .plan-month {
-    font-weight: 600;
-  }
-
-  .plan-company meter {
-    display: block;
-    width: 100%;
-    height: 0.6rem;
-    margin-top: 0.5rem;
-  }
-
-  .plan-manage {
-    margin-top: 0.85rem;
-    padding-top: 0.75rem;
-    border-top: 1px solid var(--border);
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-end;
-    justify-content: space-between;
-    gap: 0.75rem;
-  }
-
-  .plan-email-field {
-    display: flex;
-    flex-direction: column;
-    gap: 0.25rem;
-    font-size: 0.85rem;
-    color: var(--muted);
-    min-width: 15rem;
-    flex: 1;
-  }
-
-  .plan-email-field input {
-    max-width: 22rem;
-  }
-
-  .plan-manage-actions {
-    display: flex;
-    gap: 0.5rem;
-  }
-
-  .plan-note,
-  .plan-pay {
-    font-size: 0.88rem;
-    color: var(--muted);
-  }
-
-  .plan-pay {
-    margin: 0;
-  }
-
-  .plan-invoices {
-    margin-top: 1.4rem;
-    padding-top: 1rem;
-    border-top: 1px solid var(--border);
-  }
-
-  .plan-invoices h3 {
-    margin: 0 0 0.65rem;
-    font-size: 1rem;
-  }
-
-  .invoice-table-wrap {
-    overflow-x: auto;
-  }
-
-  .invoice-table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: 0.88rem;
-  }
-
-  .invoice-table th,
-  .invoice-table :global(td) {
-    text-align: left;
-    padding: 0.5rem 0.6rem;
-    border-bottom: 1px solid var(--border);
-    white-space: nowrap;
-  }
-
-  .invoice-table th {
-    color: var(--muted);
-    font-weight: 600;
+  @media (max-width: 36rem) {
+    .pillars-grid,
+    .pipeline-steps,
+    .levels-grid,
+    .surfaces-grid {
+      grid-template-columns: 1fr;
+    }
   }
 </style>
 
 <script>
-  import {
-    ApiError,
-    cancelKiSubscription,
-    getKiPurchase,
-    getKiStatus,
-    kiInvoicePdfUrl,
-    listKiInvoices,
-    setKiSubscription,
-    startKiPurchase,
-    type Company,
-    type KiBillingInvoice,
-    type KiStatus,
-  } from '../../lib/api';
-  import { currentCompany, loadCompanies } from '../../lib/company';
-  import { el, setStatus, show } from '../../lib/dom';
-  import { formatDay } from '../../lib/kiinput';
-  import { safeExternalHttpsUrl } from '../../lib/links';
-  import {
-    buyNote,
-    deliveryLabel,
-    mayBuy,
-    mayManageSubscription,
-    monthLine,
-    nextLine,
-    purchaseOutcome,
-    returnedReference,
-    STILL_OPEN,
-  } from '../../lib/kiplan';
-  import { loadSession } from '../../lib/session';
+  import { returnedReference } from '../../lib/kiplan';
 
-  const planStatus = el<HTMLParagraphElement>('#plan-status');
-  const chooseButtons = [...document.querySelectorAll<HTMLButtonElement>('[data-choose]')];
-  const cancelBtn = el<HTMLButtonElement>('#plan-cancel');
-  const billingEmailInput = el<HTMLInputElement>('#plan-billing-email');
-
-  let activeKiStatus: KiStatus | null = null;
-
-  function formatIsoDate(iso: string): string {
-    const parts = iso.split('-');
-    if (parts.length !== 3) return iso;
-    return `${parts[2]}.${parts[1]}.${parts[0]}`;
+  /* Eldre Mollie-returlenker til /ki/about/?betaling=... sendes videre til /planer/. */
+  const legacyRef = returnedReference(window.location.search);
+  if (legacyRef !== null) {
+    window.location.replace(`/planer/?betaling=${encodeURIComponent(legacyRef)}`);
   }
 
-  function formatAmount(value: string): string {
-    const num = Number(value);
-    if (Number.isNaN(num)) return `${value} kr`;
-    return `${new Intl.NumberFormat('nb-NO', {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    }).format(num)} kr`;
-  }
-
-  function drawInvoices(companyId: number, invoices: KiBillingInvoice[]): void {
-    const box = el('#plan-invoices');
-    const tbody = el('#plan-invoices-body');
-    tbody.replaceChildren();
-    show(box, invoices.length > 0);
-    for (const inv of invoices) {
-      const tr = document.createElement('tr');
-      const cells: Array<string | HTMLElement> = [
-        inv.invoice_number ?? `#${inv.id}`,
-        `${inv.plan_name} (${formatIsoDate(inv.period_start)}–${formatIsoDate(inv.period_end)})`,
-        formatAmount(inv.amount_incl_vat),
-        formatIsoDate(inv.due_date),
-        deliveryLabel(inv),
-      ];
-      for (const value of cells) {
-        const td = document.createElement('td');
-        td.textContent = typeof value === 'string' ? value : '';
-        tr.append(td);
-      }
-      const actionTd = document.createElement('td');
-      if (inv.has_pdf) {
-        const link = document.createElement('a');
-        link.href = kiInvoicePdfUrl(companyId, inv.id);
-        link.target = '_blank';
-        link.rel = 'noopener';
-        link.className = 'btn btn-ghost btn-small';
-        link.textContent = 'Last ned PDF';
-        actionTd.append(link);
-      }
-      tr.append(actionTd);
-      tbody.append(tr);
-    }
-  }
-
-  function drawPlans(company: Company, ki: KiStatus): void {
-    activeKiStatus = ki;
-    el('#plan-month').textContent = monthLine(ki);
-    const meter = el<HTMLMeterElement>('#plan-meter');
-    if (ki.weekly !== null) {
-      meter.max = 100;
-      meter.value = Math.max(0, Math.min(100, ki.weekly.remaining_percent));
-      meter.setAttribute('aria-label', 'Kvote igjen denne uken i prosent');
-      show(meter, true);
-    } else if (ki.current !== null) {
-      meter.max = 100;
-      meter.value = Math.max(0, Math.min(100, ki.current.remaining_percent));
-      meter.setAttribute('aria-label', 'Kvote igjen denne måneden i prosent');
-      show(meter, true);
+  /* Åpner et lukket <details>-element automatisk når et anker peker på det (f.eks. #analyse). */
+  function openHashedDetails(): void {
+    const hash = window.location.hash.slice(1);
+    if (!hash) return;
+    const target = document.getElementById(hash);
+    if (target instanceof HTMLDetailsElement) {
+      target.open = true;
     } else {
-      show(meter, false);
+      const parent = target?.closest('details');
+      if (parent instanceof HTMLDetailsElement) parent.open = true;
     }
+  }
 
-    const next = nextLine(ki);
-    el('#plan-next').textContent = next ?? '';
-    show(el('#plan-next'), next !== null);
-    el('#plan-note').textContent = buyNote(ki, company.name);
-    show(el('#plan-company'), true);
+  openHashedDetails();
+  window.addEventListener('hashchange', openHashedDetails);
 
-    const activeCode = ki.subscription?.plan ?? null;
-    const canSub = mayManageSubscription(ki);
-    const canAny = mayBuy(ki);
+  /* Fremhev gjeldende seksjon i klebrig navigasjonslinje ved rulling. */
+  const jumpLinks = [...document.querySelectorAll<HTMLAnchorElement>('.jump-bar a[href^="#"]')];
+  const jumpTargets = jumpLinks
+    .map((link) => {
+      const id = link.getAttribute('href')?.slice(1) ?? '';
+      const target = id ? document.getElementById(id) : null;
+      return target ? { id, link, target } : null;
+    })
+    .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
 
-    show(el('#plan-manage'), canSub);
-    if (ki.subscription?.billing_email && billingEmailInput.value === '') {
-      billingEmailInput.value = ki.subscription.billing_email;
-    }
-    show(cancelBtn, canSub && ki.subscription !== null && !ki.subscription.cancel_at_period_end);
-
-    for (const card of document.querySelectorAll<HTMLElement>('[data-plan-card]')) {
-      const code = card.dataset.planCard ?? '';
-      const isCurrent = activeCode === code;
-      card.dataset.active = isCurrent ? 'true' : 'false';
-      const badge = card.querySelector<HTMLElement>(`[data-plan-badge="${code}"]`);
-      if (badge !== null) {
-        badge.textContent =
-          isCurrent && ki.subscription?.cancel_at_period_end ? 'Avsluttes' : 'Aktiv';
-        show(badge, isCurrent);
-      }
-    }
-
-    for (const button of chooseButtons) {
-      const code = button.dataset.choose ?? '';
-      const isCurrent = activeCode === code;
-      if (canSub) {
-        if (isCurrent && !ki.subscription?.cancel_at_period_end) {
-          show(button, false);
-        } else if (isCurrent && ki.subscription?.cancel_at_period_end) {
-          button.textContent = 'Fortsett abonnementet';
-          show(button, true);
-        } else if (activeCode !== null) {
-          button.textContent = `Bytt til ${button.closest('.plan')?.querySelector('.plan-name')?.textContent ?? code}`;
-          show(button, true);
+  if (jumpTargets.length > 0 && 'IntersectionObserver' in window) {
+    const markJump = (activeId: string): void => {
+      for (const entry of jumpTargets) {
+        if (entry.id === activeId) {
+          entry.link.setAttribute('aria-current', 'location');
         } else {
-          button.textContent = `Velg ${button.closest('.plan')?.querySelector('.plan-name')?.textContent ?? code}`;
-          show(button, true);
+          entry.link.removeAttribute('aria-current');
         }
-      } else if (canAny) {
-        button.textContent = `Kjøp ${button.closest('.plan')?.querySelector('.plan-name')?.textContent ?? code}`;
-        show(button, true);
-      } else {
-        show(button, false);
       }
-    }
+    };
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const visible = entries
+          .filter((entry) => entry.isIntersecting)
+          .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
+        const first = visible[0];
+        if (first?.target.id) markJump(first.target.id);
+      },
+      { rootMargin: '-20% 0px -65% 0px', threshold: 0 },
+    );
+
+    for (const entry of jumpTargets) observer.observe(entry.target);
   }
-
-  async function refreshPlans(company: Company): Promise<void> {
-    try {
-      const [ki, invoices] = await Promise.all([
-        getKiStatus(company.id),
-        listKiInvoices(company.id).catch(() => [] as KiBillingInvoice[]),
-      ]);
-      drawPlans(company, ki);
-      drawInvoices(company.id, invoices);
-    } catch {
-      show(el('#plan-company'), false);
-    }
-  }
-
-  const pause = (ms: number): Promise<void> =>
-    new Promise((resolve) => window.setTimeout(resolve, ms));
-
-  async function settleReturn(company: Company, reference: string): Promise<void> {
-    window.history.replaceState(null, '', `${window.location.pathname}#planer`);
-    el('#planer').scrollIntoView();
-    for (let attempt = 0; attempt < 6; attempt += 1) {
-      try {
-        const outcome = purchaseOutcome(await getKiPurchase(company.id, reference));
-        setStatus(planStatus, outcome.text, outcome.tone);
-        if (outcome.settled) return;
-      } catch (error) {
-        setStatus(
-          planStatus,
-          error instanceof ApiError && error.status === 404
-            ? `Fant ingen betaling for ${company.name} med den lenken. Kjøpte du for et annet selskap, bytt til det i toppen av siden.`
-            : 'Fikk ikke sjekket betalingen. Last siden på nytt om litt.',
-        );
-        return;
-      }
-      await pause(2000);
-    }
-    setStatus(planStatus, STILL_OPEN, 'ok');
-  }
-
-  async function mount(): Promise<void> {
-    const session = await loadSession();
-    if (session === null) return;
-    if (billingEmailInput.value === '' && session.user.email) {
-      billingEmailInput.value = session.user.email;
-    }
-
-    const companies = await loadCompanies();
-    const company = currentCompany(companies);
-    if (company === undefined) return;
-
-    for (const button of chooseButtons) {
-      button.addEventListener('click', async () => {
-        const plan = button.dataset.choose;
-        if (plan === undefined || activeKiStatus === null) return;
-        for (const other of chooseButtons) other.disabled = true;
-        cancelBtn.disabled = true;
-
-        try {
-          if (activeKiStatus.subscription_available) {
-            setStatus(planStatus, 'Aktiverer KI-plan …', 'ok');
-            const email = billingEmailInput.value.trim() || null;
-            const result = await setKiSubscription(company.id, plan, email);
-            const invNote =
-              result.invoice !== null
-                ? ` Faktura nr. ${result.invoice.invoice_number ?? result.invoice.id} er opprettet (${deliveryLabel(result.invoice).toLowerCase()}).`
-                : ' Ny ukekvote gjelder med en gang.';
-            setStatus(planStatus, `${result.subscription.plan_name} er aktiv for ${company.name}.${invNote}`, 'ok');
-            await refreshPlans(company);
-          } else {
-            setStatus(planStatus, 'Sender deg til Mollie for å betale …', 'ok');
-            const { checkout_url } = await startKiPurchase(company.id, plan);
-            const safeCheckoutUrl = safeExternalHttpsUrl(checkout_url);
-            if (safeCheckoutUrl === null) {
-              setStatus(planStatus, 'Ugyldig betalingslenke fra betalingstjenesten.');
-              return;
-            }
-            window.location.assign(safeCheckoutUrl);
-            return;
-          }
-        } catch (error) {
-          setStatus(
-            planStatus,
-            error instanceof ApiError && error.status === 403
-              ? `Bare eieren av ${company.name} kan endre KI-plan.`
-              : error instanceof ApiError
-                ? `Kunne ikke oppdatere planen: ${error.message}`
-                : 'Kunne ikke oppdatere planen. Prøv igjen.',
-          );
-        } finally {
-          for (const other of chooseButtons) other.disabled = false;
-          cancelBtn.disabled = false;
-        }
-      });
-    }
-
-    cancelBtn.addEventListener('click', async () => {
-      if (
-        !window.confirm(
-          `Avslutte KI-abonnementet for ${company.name}? Planen fortsetter ut inneværende periode, og det sendes ingen ny faktura etter det.`,
-        )
-      ) {
-        return;
-      }
-      cancelBtn.disabled = true;
-      for (const other of chooseButtons) other.disabled = true;
-      try {
-        const sub = await cancelKiSubscription(company.id);
-        setStatus(
-          planStatus,
-          `Abonnementet er sagt opp og avsluttes ${formatDay(sub.current_period_end)}. Ingen ny faktura blir sendt.`,
-          'ok',
-        );
-        await refreshPlans(company);
-      } catch (error) {
-        setStatus(
-          planStatus,
-          error instanceof ApiError
-            ? `Kunne ikke avslutte abonnementet: ${error.message}`
-            : 'Kunne ikke avslutte abonnementet. Prøv igjen.',
-        );
-      } finally {
-        cancelBtn.disabled = false;
-        for (const other of chooseButtons) other.disabled = false;
-      }
-    });
-
-    const reference = returnedReference(window.location.search);
-    if (reference !== null) await settleReturn(company, reference);
-    await refreshPlans(company);
-  }
-
-  void mount();
 </script>

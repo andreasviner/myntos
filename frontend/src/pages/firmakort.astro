@@ -1,0 +1,1493 @@
+---
+import Loader from '../components/Loader.astro';
+import Mascot from '../components/Mascot.astro';
+import BaseLayout from '../layouts/BaseLayout.astro';
+---
+
+<BaseLayout
+  title="Firmakort og kortavstemming | Myntos"
+  description="Registrer firmakort, importer kontoutskrifter fra Eurocard, Mastercard, Visa, Pleo og Mynt, følg opp manglende kvitteringer, bokfør kjøp og avstem månedlig kortoppgjør."
+  width="wide"
+>
+  <header class="page-head">
+    <div>
+      <p class="eyebrow">Firmakort og kortavstemming</p>
+      {/* Selskapet er overskriften: firmakort og kortbilag hører til ett bestemt regnskap. */}
+      <h1 data-session-company></h1>
+      <p class="muted orgnr" id="orgnr"></p>
+    </div>
+  </header>
+
+  <p class="lead">
+    Hold oversikt over bedriftens kreditt- og utleggskort, importer kortutskrifter som CSV med
+    automatisk duplikatsjekk, følg opp manglende kvitteringer per kortholder og bokfør kjøp og
+    månedlig kortoppgjør (konto <code>2385</code> mot <code>1920</code>) i journal
+    <code>KORT</code>.
+  </p>
+
+  <p class="status" id="page-status" hidden></p>
+  <div class="loading-box" id="loading">
+    <Loader variant="screen" label="Henter firmakort og korttransaksjoner …" />
+  </div>
+
+  <div id="firmakort-body" hidden>
+    {/* Nøkkeltall og kvitteringsstatus for hele selskapet. */}
+    <section class="card" id="summary-card">
+      <div class="card-head">
+        <h2 class="card-title">Oversikt og kvitteringskontroll</h2>
+      </div>
+      <div class="kpi-grid" id="summary-kpis"></div>
+
+      <div id="cardholders-wrap" hidden>
+        <h3 class="sub">Status per kortholder</h3>
+        <div class="table-scroll">
+          <table class="data">
+            <thead>
+              <tr>
+                <th>Kort</th>
+                <th>Kortholder</th>
+                <th>Gjeldskonto</th>
+                <th class="num">Uavstemte</th>
+                <th class="num">Mangler kvittering</th>
+                <th class="num">Kortgjeld (hovedbok)</th>
+              </tr>
+            </thead>
+            <tbody id="cardholders-body"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    {/* Kortregister: legg til, rediger eller deaktiver firmakort. */}
+    <section class="card" id="cards-card">
+      <div class="card-head">
+        <h2 class="card-title">Firmakortregister</h2>
+        <button type="button" class="btn btn-primary btn-small" id="btn-toggle-new-card" hidden>
+          + Registrer firmakort
+        </button>
+      </div>
+
+      <p class="card-hint" id="readonly-hint" hidden>
+        Du har lesetilgang til dette regnskapet. Medlemmer med skrivetilgang kan registrere kort,
+        importere CSV-utskrifter, matche, bokføre og gjøre opp firmakort.
+      </p>
+
+      <form id="new-card-form" class="sub-panel" novalidate hidden>
+        <h3 class="sub">Nytt firmakort</h3>
+        <p class="field-hint">
+          Lagre bare de siste fire sifrene for gjenkjenning – aldri fullt kortnummer eller CVC.
+          Standard gjeldskonto <code>2385 Kredittkortgjeld</code> opprettes automatisk ved behov.
+        </p>
+        <div class="form-grid">
+          <label class="field">
+            <span>Kortnavn</span>
+            <input
+              type="text"
+              id="c-name"
+              maxlength="120"
+              placeholder="For eksempel Eurocard Daglig leder"
+              required
+            />
+          </label>
+          <label class="field">
+            <span>Siste 4 siffer</span>
+            <input
+              type="text"
+              id="c-last-four"
+              maxlength="4"
+              inputmode="numeric"
+              placeholder="4821"
+              required
+            />
+          </label>
+          <label class="field">
+            <span>Utsteder</span>
+            <select id="c-issuer">
+              <option value="eurocard">Eurocard</option>
+              <option value="mastercard">Mastercard</option>
+              <option value="visa">Visa</option>
+              <option value="pleo">Pleo</option>
+              <option value="mynt">Mynt</option>
+              <option value="annet">Annet firmakort</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Kortholder</span>
+            <input
+              type="text"
+              id="c-holder"
+              maxlength="160"
+              placeholder="Navn på ansatt eller leder"
+              required
+            />
+          </label>
+          <label class="field" id="c-employee-wrap" hidden>
+            <span>Koblet ansatt (valgfritt)</span>
+            <select id="c-employee">
+              <option value="">Ingen ansatt valgt</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Gjeldskonto (NS 4102)</span>
+            <input type="text" id="c-liability" maxlength="4" value="2385" />
+          </label>
+        </div>
+        <div class="actions">
+          <button type="submit" class="btn btn-primary" id="btn-save-card">Lagre firmakort</button>
+          <button type="button" class="btn btn-ghost" id="btn-cancel-card">Avbryt</button>
+        </div>
+        <p class="status" id="card-form-status" hidden></p>
+      </form>
+
+      <div class="empty-box empty-box-compact" id="no-cards" hidden>
+        <Mascot pose="bank" width={96} />
+        <p>
+          Ingen firmakort registrert ennå. Klikk «+ Registrer firmakort» for å legge til bedriftens
+          første kort.
+        </p>
+      </div>
+      <div class="cards-grid" id="cards-list"></div>
+    </section>
+
+    {/* CSV-import og månedlig kortoppgjør side om side. */}
+    <div class="two-col" id="ops-grid" hidden>
+      <section class="card" id="import-card">
+        <h2 class="card-title">Importer kortutskrift (CSV)</h2>
+        <p class="card-hint">
+          Gjenkjenner automatisk Eurocard, Mastercard, Visa, Pleo, Mynt og norske kortutskrifter
+          (UTF-8 og Windows-1252, semikolon og komma). Duplikatlinjer hoppes over automatisk.
+        </p>
+
+        <form id="import-form" novalidate>
+          <div class="form-grid">
+            <label class="field">
+              <span>Velg firmakort</span>
+              <select id="imp-card"></select>
+            </label>
+          </div>
+
+          <div class="dropzone" id="csv-dropzone" tabindex="0" role="button" aria-label="Velg eller slipp CSV-fil">
+            <input type="file" id="imp-file" accept=".csv,text/csv" hidden />
+            <p class="drop-title" id="drop-label">Slipp CSV-fil her eller klikk for å velge fil</p>
+            <p class="field-hint">Maks 5 MB. Støtter beløp i NOK og originalvaluta.</p>
+          </div>
+
+          <label class="check">
+            <input type="checkbox" id="imp-invert" />
+            <span>Inverter fortegn (bruk hvis banken eksporterer kortkjøp som negative tall)</span>
+          </label>
+
+          <div class="actions">
+            <button type="submit" class="btn btn-primary" id="btn-import-csv">
+              Importer transaksjoner
+            </button>
+          </div>
+          <p class="status" id="import-status" hidden></p>
+        </form>
+      </section>
+
+      <section class="card" id="settle-card">
+        <h2 class="card-title">Månedlig kortoppgjør (2385 mot 1920)</h2>
+        <p class="card-hint">
+          Når månedens kortfaktura betales fra driftskonto, fører du oppgjøret her:
+          Debet <code>2385 Kredittkortgjeld</code> / Kredit <code>1920 Bankinnskudd</code> (mva-fritt).
+        </p>
+
+        <form id="settle-form" novalidate>
+          <div class="form-grid">
+            <label class="field">
+              <span>Firmakort</span>
+              <select id="settle-card-select"></select>
+            </label>
+            <label class="field">
+              <span>Oppgjørsdato</span>
+              <input type="date" id="settle-date" required />
+            </label>
+            <label class="field">
+              <span>Betalt beløp (kr)</span>
+              <input
+                type="text"
+                id="settle-amount"
+                inputmode="decimal"
+                placeholder="12 450,00"
+                required
+              />
+            </label>
+            <label class="field">
+              <span>Bilagstekst (valgfritt)</span>
+              <input
+                type="text"
+                id="settle-desc"
+                maxlength="255"
+                placeholder="Kortfaktura mars 2026"
+              />
+            </label>
+          </div>
+          <div class="actions">
+            <button type="submit" class="btn btn-primary" id="btn-settle-card">
+              Bokfør kortoppgjør
+            </button>
+          </div>
+          <p class="status" id="settle-status" hidden></p>
+        </form>
+      </section>
+    </div>
+
+    {/* Transaksjonsliste med filter, mangler kvittering, 1-klikks bokføring og matching. */}
+    <section class="card" id="tx-card">
+      <div class="card-head">
+        <h2 class="card-title">Korttransaksjoner</h2>
+        <div class="filter-bar">
+          <label class="inline-field">
+            <span>Kort</span>
+            <select id="filter-card">
+              <option value="">Alle kort</option>
+            </select>
+          </label>
+          <label class="check">
+            <input type="checkbox" id="filter-missing-receipt" />
+            <span>Vis bare manglende kvittering</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="filter-tabs" id="tx-status-filters" role="group" aria-label="Filtrer etter status">
+        <button type="button" class="btn btn-ghost btn-small" data-status="" aria-pressed="true">
+          Alle
+        </button>
+        <button type="button" class="btn btn-ghost btn-small" data-status="uavstemt" aria-pressed="false">
+          Uavstemt
+        </button>
+        <button type="button" class="btn btn-ghost btn-small" data-status="matchet" aria-pressed="false">
+          Matchet
+        </button>
+        <button type="button" class="btn btn-ghost btn-small" data-status="bokfort" aria-pressed="false">
+          Bokført
+        </button>
+        <button type="button" class="btn btn-ghost btn-small" data-status="ignorert" aria-pressed="false">
+          Ignorert
+        </button>
+      </div>
+
+      <p class="status" id="tx-status" hidden></p>
+      <div class="empty-box empty-box-compact" id="no-tx" hidden>
+        <Mascot pose="bilag" width={96} />
+        <p>Ingen korttransaksjoner funnet for valgt filter.</p>
+      </div>
+      <div id="tx-list"></div>
+    </section>
+  </div>
+</BaseLayout>
+
+<style>
+  .page-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-end;
+    gap: 1rem;
+    margin-bottom: 0.75rem;
+  }
+  .page-head h1 {
+    margin: 0;
+    font-size: clamp(1.6rem, 1.2rem + 1.6vw, 2.2rem);
+  }
+  .orgnr {
+    margin: 0.2rem 0 0;
+  }
+  .lead {
+    max-width: 58rem;
+  }
+  .card + .card,
+  .two-col,
+  .two-col + .card {
+    margin-top: 1.2rem;
+  }
+  .card-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.75rem;
+    margin-bottom: 0.75rem;
+  }
+  .sub {
+    font-size: 1rem;
+    margin: 0.9rem 0 0.5rem;
+  }
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+    gap: 0.85rem;
+    margin-bottom: 0.75rem;
+  }
+  #summary-kpis :global(.kpi-tile) {
+    padding: 0.85rem 1rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+  }
+  #summary-kpis :global(.kpi-label) {
+    display: block;
+    font-size: 0.82rem;
+    color: var(--muted);
+    margin-bottom: 0.25rem;
+  }
+  #summary-kpis :global(.kpi-value) {
+    font-size: 1.35rem;
+    font-weight: 700;
+    color: var(--fg-strong);
+  }
+  #summary-kpis :global(.kpi-sub) {
+    display: block;
+    font-size: 0.82rem;
+    color: var(--muted);
+    margin-top: 0.2rem;
+  }
+  .sub-panel {
+    margin: 0.85rem 0 1rem;
+    padding: 1rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+  }
+  .form-grid,
+  #tx-list :global(.form-grid) {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+    gap: 0.45rem 1rem;
+    align-items: start;
+  }
+  .two-col {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
+    gap: 1.2rem;
+  }
+  .two-col > .card {
+    margin-top: 0;
+  }
+  .dropzone {
+    margin: 0.75rem 0;
+    padding: 1.2rem;
+    border: 2px dashed var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+    text-align: center;
+    cursor: pointer;
+    transition: border-color 120ms ease, background 120ms ease;
+  }
+  .dropzone:hover,
+  .dropzone.dragover {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .drop-title {
+    margin: 0 0 0.25rem;
+    font-weight: 600;
+    color: var(--fg-strong);
+  }
+  .check,
+  #tx-list :global(.check) {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    cursor: pointer;
+    font-size: 0.92rem;
+    margin-top: 0.35rem;
+  }
+  .cards-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+    gap: 0.9rem;
+    margin-top: 0.75rem;
+  }
+  #cards-list :global(.corp-card) {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    padding: 0.95rem 1rem;
+    background: var(--surface-2);
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+  }
+  #cards-list :global(.corp-card-top) {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 0.5rem;
+  }
+  #cards-list :global(.corp-card-title) {
+    margin: 0;
+    font-size: 1.02rem;
+  }
+  #cards-list :global(.corp-card-meta) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.35rem 0.75rem;
+    font-size: 0.88rem;
+  }
+  #cards-list :global(.corp-card-actions),
+  #tx-list :global(.tx-actions) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    align-items: center;
+  }
+  .filter-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.85rem;
+  }
+  .inline-field {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    font-size: 0.9rem;
+  }
+  .filter-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    margin-bottom: 0.85rem;
+  }
+  .filter-tabs button[aria-pressed='true'] {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    color: var(--fg-strong);
+    font-weight: 600;
+  }
+  #tx-list :global(.tx-row) {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    padding: 0.85rem 1rem;
+    margin-bottom: 0.65rem;
+    background: var(--surface);
+  }
+  #tx-list :global(.tx-top) {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 0.65rem;
+  }
+  #tx-list :global(.tx-main) {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+  }
+  #tx-list :global(.tx-merchant) {
+    font-weight: 650;
+    color: var(--fg-strong);
+  }
+  #tx-list :global(.tx-sub) {
+    font-size: 0.86rem;
+    color: var(--muted);
+  }
+  #tx-list :global(.tx-amount-col) {
+    text-align: right;
+  }
+  #tx-list :global(.tx-amount) {
+    font-size: 1.05rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+  #tx-list :global(.tx-amount.refund) {
+    color: var(--accent);
+  }
+  #tx-list :global(.badges),
+  #cards-list :global(.badges) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    margin-top: 0.2rem;
+  }
+  #tx-list :global(.badge),
+  #cards-list :global(.badge) {
+    display: inline-block;
+    padding: 0.14rem 0.5rem;
+    font-size: 0.78rem;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+  }
+  #tx-list :global(.badge[data-tone='ok']),
+  #cards-list :global(.badge[data-tone='ok']) {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    color: var(--fg-strong);
+  }
+  #tx-list :global(.badge[data-tone='warn']),
+  #cards-list :global(.badge[data-tone='warn']) {
+    border-color: var(--danger);
+    color: var(--danger);
+  }
+  #tx-list :global(.inline-panel) {
+    margin-top: 0.75rem;
+    padding: 0.85rem;
+    border-top: 1px solid var(--border);
+    background: var(--surface-2);
+    border-radius: var(--radius-small);
+  }
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+    margin-top: 0.85rem;
+  }
+  .table-scroll {
+    overflow-x: auto;
+  }
+</style>
+
+<script>
+  import { normaliseAmount } from '../lib/amount';
+  import {
+    ApiError,
+    getKontoplan,
+    listEmployees,
+    type Company,
+    type Employee,
+    type LedgerAccount,
+  } from '../lib/api';
+  import {
+    bookCardTransaction,
+    createCorporateCard,
+    deleteCorporateCard,
+    getFirmakortSummary,
+    importCorporateCardCsv,
+    listCardTransactions,
+    listCorporateCards,
+    matchCardTransaction,
+    reverseCardTransaction,
+    settleCorporateCard,
+    unmatchCardTransaction,
+    updateCardTransaction,
+    updateCorporateCard,
+    type CardIssuer,
+    type CardTransaction,
+    type CardTxStatus,
+    type CorporateCard,
+    type FirmakortSummary,
+  } from '../lib/api_firmakort';
+  import { currentCompany, loadCompanies } from '../lib/company';
+  import { clearStatus, el, setStatus, show } from '../lib/dom';
+  import {
+    CARD_BOOKING_TAX_CODES,
+    cleanLastFour,
+    formatForeignMeta,
+    isRefundTransaction,
+    issuerLabel,
+    kortVoucherUrl,
+    maskCardNumber,
+    suggestBookingDefaults,
+    txStatusLabel,
+    txStatusTone,
+  } from '../lib/firmakort';
+  import { isoDate, kroner, orgnummer, todayIso } from '../lib/format';
+  import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
+
+  const pageStatus = el<HTMLParagraphElement>('#page-status');
+  const cardFormStatus = el<HTMLParagraphElement>('#card-form-status');
+  const importStatus = el<HTMLParagraphElement>('#import-status');
+  const settleStatus = el<HTMLParagraphElement>('#settle-status');
+  const txStatus = el<HTMLParagraphElement>('#tx-status');
+
+  const newCardForm = el<HTMLFormElement>('#new-card-form');
+  const impCardSelect = el<HTMLSelectElement>('#imp-card');
+  const settleCardSelect = el<HTMLSelectElement>('#settle-card-select');
+  const filterCardSelect = el<HTMLSelectElement>('#filter-card');
+  const filterMissingCheck = el<HTMLInputElement>('#filter-missing-receipt');
+  const impFileInput = el<HTMLInputElement>('#imp-file');
+  const dropZone = el<HTMLDivElement>('#csv-dropzone');
+  const dropLabel = el<HTMLParagraphElement>('#drop-label');
+
+  let company: Company;
+  let summaryData: FirmakortSummary | null = null;
+  let cardsList: CorporateCard[] = [];
+  let txList: CardTransaction[] = [];
+  let employeesList: Employee[] = [];
+  let expenseAccounts: LedgerAccount[] = [];
+  let selectedFile: File | null = null;
+  let activeStatusFilter: CardTxStatus | '' = '';
+
+  const mayWrite = (): boolean => canInCompany(company, 'ledger:write');
+
+  function errMessage(error: unknown, fallback: string): string {
+    return error instanceof ApiError ? error.message : fallback;
+  }
+
+  function cell(text: string, numeric = false): HTMLTableCellElement {
+    const td = document.createElement('td');
+    td.textContent = text;
+    if (numeric) td.className = 'num';
+    return td;
+  }
+
+  function buildField(labelText: string, control: HTMLElement): HTMLLabelElement {
+    const lbl = document.createElement('label');
+    lbl.className = 'field';
+    const span = document.createElement('span');
+    span.textContent = labelText;
+    lbl.append(span, control);
+    return lbl;
+  }
+
+  // --- Sammendrag og kortholderoversikt -----------------------------------------
+
+  function renderSummary(): void {
+    if (!summaryData) return;
+    const s = summaryData;
+    const tiles: Array<[string, string, string]> = [
+      [
+        'Uavstemte transaksjoner',
+        String(s.unreconciled_count),
+        kroner(s.unreconciled_amount),
+      ],
+      [
+        'Mangler kvittering',
+        String(s.missing_receipt_count),
+        kroner(s.missing_receipt_amount),
+      ],
+      [
+        'Bokførte / matchede',
+        `${s.booked_count} / ${s.matched_count}`,
+        `${s.active_cards} av ${s.total_cards} kort aktive`,
+      ],
+      [
+        'Samlet kortgjeld (hovedbok)',
+        kroner(s.total_liability_balance),
+        s.liability_accounts.map((a) => `${a.account_number}: ${kroner(a.balance)}`).join(' · ') ||
+          'Konto 2385',
+      ],
+    ];
+
+    el('#summary-kpis').replaceChildren(
+      ...tiles.map(([label, value, sub]) => {
+        const div = document.createElement('div');
+        div.className = 'kpi-tile';
+        const l = document.createElement('span');
+        l.className = 'kpi-label';
+        l.textContent = label;
+        const v = document.createElement('span');
+        v.className = 'kpi-value';
+        v.textContent = value;
+        const subEl = document.createElement('span');
+        subEl.className = 'kpi-sub';
+        subEl.textContent = sub;
+        div.append(l, v, subEl);
+        return div;
+      }),
+    );
+
+    show(el('#cardholders-wrap'), s.cardholders.length > 0);
+    el('#cardholders-body').replaceChildren(
+      ...s.cardholders.map((ch) => {
+        const tr = document.createElement('tr');
+        tr.append(
+          cell(`${ch.card_name} (${maskCardNumber(ch.last_four)})`),
+          cell(ch.holder_name),
+          cell(ch.liability_account),
+          cell(`${ch.unreconciled_count} (${kroner(ch.unreconciled_amount)})`, true),
+          cell(`${ch.missing_receipt_count} (${kroner(ch.missing_receipt_amount)})`, true),
+          cell(kroner(ch.liability_balance), true),
+        );
+        return tr;
+      }),
+    );
+  }
+
+  // --- Kortregister -------------------------------------------------------------
+
+  function populateCardSelects(): void {
+    const activeCards = cardsList.filter((c) => c.active);
+    const makeOpts = (items: CorporateCard[]) =>
+      items.map((c) => {
+        const opt = document.createElement('option');
+        opt.value = String(c.id);
+        opt.textContent = `${c.card_name} (${maskCardNumber(c.last_four)}) – ${c.holder_name}`;
+        return opt;
+      });
+
+    const prevImp = impCardSelect.value;
+    impCardSelect.replaceChildren(...makeOpts(activeCards.length > 0 ? activeCards : cardsList));
+    if (prevImp && cardsList.some((c) => String(c.id) === prevImp)) impCardSelect.value = prevImp;
+
+    const prevSettle = settleCardSelect.value;
+    settleCardSelect.replaceChildren(
+      ...makeOpts(activeCards.length > 0 ? activeCards : cardsList),
+    );
+    if (prevSettle && cardsList.some((c) => String(c.id) === prevSettle)) {
+      settleCardSelect.value = prevSettle;
+    }
+
+    const prevFilter = filterCardSelect.value;
+    const allOpt = document.createElement('option');
+    allOpt.value = '';
+    allOpt.textContent = 'Alle kort';
+    filterCardSelect.replaceChildren(allOpt, ...makeOpts(cardsList));
+    if (prevFilter && cardsList.some((c) => String(c.id) === prevFilter)) {
+      filterCardSelect.value = prevFilter;
+    }
+
+    show(el('#ops-grid'), cardsList.length > 0 && mayWrite());
+  }
+
+  function renderCards(): void {
+    const write = mayWrite();
+    show(el('#btn-toggle-new-card'), write);
+    show(el('#readonly-hint'), !write);
+    show(el('#no-cards'), cardsList.length === 0);
+
+    el('#cards-list').replaceChildren(
+      ...cardsList.map((card) => {
+        const box = document.createElement('article');
+        box.className = 'corp-card';
+
+        const top = document.createElement('div');
+        top.className = 'corp-card-top';
+        const titleWrap = document.createElement('div');
+        const h3 = document.createElement('h3');
+        h3.className = 'corp-card-title';
+        h3.textContent = `${card.card_name} (${maskCardNumber(card.last_four)})`;
+        const badges = document.createElement('div');
+        badges.className = 'badges';
+        const issBadge = document.createElement('span');
+        issBadge.className = 'badge';
+        issBadge.textContent = issuerLabel(card.issuer);
+        const stBadge = document.createElement('span');
+        stBadge.className = 'badge';
+        stBadge.dataset.tone = card.active ? 'ok' : 'muted';
+        stBadge.textContent = card.active ? 'Aktivt' : 'Deaktivert';
+        badges.append(issBadge, stBadge);
+        titleWrap.append(h3, badges);
+        top.append(titleWrap);
+
+        const meta = document.createElement('div');
+        meta.className = 'corp-card-meta';
+        meta.innerHTML = '';
+        const pairs: Array<[string, string]> = [
+          ['Kortholder', card.holder_name],
+          ['Gjeldskonto', card.liability_account],
+          ['Uavstemte', `${card.unreconciled_count} (${kroner(card.unreconciled_amount)})`],
+          ['Mangler kvittering', `${card.missing_receipt_count}`],
+          ['Kortgjeld (hovedbok)', kroner(card.liability_balance)],
+          ['Totalt linjer', String(card.total_transactions)],
+        ];
+        for (const [k, v] of pairs) {
+          const item = document.createElement('div');
+          const lbl = document.createElement('span');
+          lbl.className = 'muted';
+          lbl.textContent = `${k}: `;
+          const val = document.createElement('strong');
+          val.textContent = v;
+          item.append(lbl, val);
+          meta.append(item);
+        }
+
+        const actions = document.createElement('div');
+        actions.className = 'corp-card-actions';
+        const filterBtn = document.createElement('button');
+        filterBtn.type = 'button';
+        filterBtn.className = 'btn btn-ghost btn-small';
+        filterBtn.textContent = 'Vis transaksjoner';
+        filterBtn.addEventListener('click', () => {
+          filterCardSelect.value = String(card.id);
+          void refreshTransactions();
+          el('#tx-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+        });
+        actions.append(filterBtn);
+
+        if (write) {
+          const toggleBtn = document.createElement('button');
+          toggleBtn.type = 'button';
+          toggleBtn.className = 'btn btn-ghost btn-small';
+          toggleBtn.textContent = card.active ? 'Deaktiver' : 'Aktiver';
+          toggleBtn.addEventListener('click', () => {
+            toggleBtn.disabled = true;
+            void updateCorporateCard(company.id, card.id, { active: !card.active })
+              .then(() => refreshAll())
+              .catch((err: unknown) => setStatus(pageStatus, errMessage(err, 'Kunne ikke oppdatere kortet.')))
+              .finally(() => {
+                toggleBtn.disabled = false;
+              });
+          });
+          actions.append(toggleBtn);
+
+          if (card.total_transactions === 0) {
+            const delBtn = document.createElement('button');
+            delBtn.type = 'button';
+            delBtn.className = 'btn btn-ghost btn-small';
+            delBtn.textContent = 'Slett';
+            delBtn.addEventListener('click', () => {
+              if (!window.confirm(`Slette firmakortet «${card.card_name}»?`)) return;
+              delBtn.disabled = true;
+              void deleteCorporateCard(company.id, card.id)
+                .then(() => refreshAll())
+                .catch((err: unknown) => setStatus(pageStatus, errMessage(err, 'Kunne ikke slette kortet.')))
+                .finally(() => {
+                  delBtn.disabled = false;
+                });
+            });
+            actions.append(delBtn);
+          }
+        }
+
+        box.append(top, meta, actions);
+        return box;
+      }),
+    );
+
+    populateCardSelects();
+  }
+
+  // --- Transaksjoner: 1-klikks bokføring, match, kvittering og reversering ------
+
+  function openBookPanel(host: HTMLDivElement, tx: CardTransaction): void {
+    const panel = document.createElement('div');
+    panel.className = 'inline-panel';
+    const defaults = suggestBookingDefaults(tx, company.vat_registered);
+
+    const accSelect = document.createElement('select');
+    const pool = expenseAccounts.length > 0
+      ? expenseAccounts
+      : [
+          { number: '6800', description: 'Kontorrekvisita' },
+          { number: '6810', description: 'Datakostnad og programvare' },
+          { number: '6900', description: 'Telefon og internett' },
+          { number: '7000', description: 'Drivstoff og bilkostnad' },
+          { number: '7140', description: 'Reisekostnad' },
+          { number: '7320', description: 'Reklame og markedsføring' },
+          { number: '7790', description: 'Annen driftskostnad' },
+        ];
+    for (const acc of pool) {
+      const opt = document.createElement('option');
+      opt.value = acc.number;
+      opt.textContent = `${acc.number} ${acc.description}`;
+      accSelect.append(opt);
+    }
+    if (pool.some((a) => a.number === defaults.expenseAccount)) {
+      accSelect.value = defaults.expenseAccount;
+    }
+
+    const vatSelect = document.createElement('select');
+    for (const tc of CARD_BOOKING_TAX_CODES) {
+      if (!company.vat_registered && tc.code !== '0') continue;
+      const opt = document.createElement('option');
+      opt.value = tc.code;
+      opt.textContent = tc.label;
+      vatSelect.append(opt);
+    }
+    vatSelect.value = company.vat_registered ? defaults.taxCode : '0';
+
+    const dateIn = document.createElement('input');
+    dateIn.type = 'date';
+    dateIn.value = tx.tx_date;
+
+    const descIn = document.createElement('input');
+    descIn.type = 'text';
+    descIn.maxLength = 255;
+    descIn.value = `${tx.merchant} – ${tx.description}`.slice(0, 255);
+
+    const receiptCheck = document.createElement('input');
+    receiptCheck.type = 'checkbox';
+    receiptCheck.checked = !tx.receipt_missing;
+    const receiptLbl = document.createElement('label');
+    receiptLbl.className = 'check';
+    const receiptSpan = document.createElement('span');
+    receiptSpan.textContent = 'Kvittering er mottatt og kontrollert';
+    receiptLbl.append(receiptCheck, receiptSpan);
+
+    const confirmBtn = document.createElement('button');
+    confirmBtn.type = 'button';
+    confirmBtn.className = 'btn btn-primary btn-small';
+    confirmBtn.textContent = 'Bekreft bokføring';
+
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'btn btn-ghost btn-small';
+    cancelBtn.textContent = 'Avbryt';
+    cancelBtn.addEventListener('click', () => host.replaceChildren());
+
+    confirmBtn.addEventListener('click', () => {
+      confirmBtn.disabled = true;
+      clearStatus(txStatus);
+      void bookCardTransaction(company.id, tx.id, {
+        expense_account: accSelect.value,
+        tax_code: vatSelect.value,
+        posting_date: dateIn.value || null,
+        description: descIn.value.trim() || null,
+        receipt_received: receiptCheck.checked,
+      })
+        .then(async (res) => {
+          setStatus(
+            txStatus,
+            `Transaksjonen er bokført som bilag ${res.voucher_no} i journal ${res.journal}.`,
+            'ok',
+          );
+          await refreshAll();
+        })
+        .catch((err: unknown) => {
+          setStatus(txStatus, errMessage(err, 'Kunne ikke bokføre korttransaksjonen.'));
+        })
+        .finally(() => {
+          confirmBtn.disabled = false;
+        });
+    });
+
+    const grid = document.createElement('div');
+    grid.className = 'form-grid';
+    grid.append(
+      buildField('Kostnads-/eiendelskonto', accSelect),
+      buildField('Mva-kode', vatSelect),
+      buildField('Bokføringsdato', dateIn),
+      buildField('Bilagstekst', descIn),
+    );
+    const acts = document.createElement('div');
+    acts.className = 'actions';
+    acts.append(confirmBtn, cancelBtn);
+    panel.append(grid, receiptLbl, acts);
+    host.replaceChildren(panel);
+  }
+
+  function openMatchPanel(host: HTMLDivElement, tx: CardTransaction): void {
+    const panel = document.createElement('div');
+    panel.className = 'inline-panel';
+
+    const voucherIn = document.createElement('input');
+    voucherIn.type = 'number';
+    voucherIn.min = '1';
+    voucherIn.placeholder = 'Bilags-ID fra bilagsregisteret';
+
+    const receiptCheck = document.createElement('input');
+    receiptCheck.type = 'checkbox';
+    receiptCheck.checked = true;
+    const receiptLbl = document.createElement('label');
+    receiptLbl.className = 'check';
+    const receiptSpan = document.createElement('span');
+    receiptSpan.textContent = 'Marker kvittering som mottatt';
+    receiptLbl.append(receiptCheck, receiptSpan);
+
+    const confirmBtn = document.createElement('button');
+    confirmBtn.type = 'button';
+    confirmBtn.className = 'btn btn-primary btn-small';
+    confirmBtn.textContent = 'Match mot bilag';
+
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'btn btn-ghost btn-small';
+    cancelBtn.textContent = 'Avbryt';
+    cancelBtn.addEventListener('click', () => host.replaceChildren());
+
+    confirmBtn.addEventListener('click', () => {
+      const vid = Number(voucherIn.value);
+      if (!Number.isInteger(vid) || vid < 1) {
+        setStatus(txStatus, 'Oppgi en gyldig bilags-ID.');
+        return;
+      }
+      confirmBtn.disabled = true;
+      clearStatus(txStatus);
+      void matchCardTransaction(company.id, tx.id, {
+        voucher_id: vid,
+        receipt_received: receiptCheck.checked,
+      })
+        .then(async () => {
+          setStatus(txStatus, 'Korttransaksjonen er matchet mot eksisterende bilag.', 'ok');
+          await refreshAll();
+        })
+        .catch((err: unknown) => {
+          setStatus(txStatus, errMessage(err, 'Kunne ikke matche mot bilaget.'));
+        })
+        .finally(() => {
+          confirmBtn.disabled = false;
+        });
+    });
+
+    const acts = document.createElement('div');
+    acts.className = 'actions';
+    acts.append(confirmBtn, cancelBtn);
+    panel.append(buildField('Bilags-ID', voucherIn), receiptLbl, acts);
+    host.replaceChildren(panel);
+  }
+
+  function openReversePanel(host: HTMLDivElement, tx: CardTransaction): void {
+    const panel = document.createElement('div');
+    panel.className = 'inline-panel';
+
+    const reasonIn = document.createElement('textarea');
+    reasonIn.rows = 2;
+    reasonIn.maxLength = 4000;
+    reasonIn.placeholder = 'Begrunnelse for reversering (minst 10 tegn, bokføringsforskriften § 5-12)';
+
+    const confirmBtn = document.createElement('button');
+    confirmBtn.type = 'button';
+    confirmBtn.className = 'btn btn-primary btn-small';
+    confirmBtn.textContent = 'Bekreft reversering';
+
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'btn btn-ghost btn-small';
+    cancelBtn.textContent = 'Avbryt';
+    cancelBtn.addEventListener('click', () => host.replaceChildren());
+
+    confirmBtn.addEventListener('click', () => {
+      const reason = reasonIn.value.trim();
+      if (reason.length < 10) {
+        setStatus(txStatus, 'Begrunnelsen må være minst 10 tegn.');
+        return;
+      }
+      confirmBtn.disabled = true;
+      clearStatus(txStatus);
+      void reverseCardTransaction(company.id, tx.id, reason)
+        .then(async (res) => {
+          setStatus(
+            txStatus,
+            `Bilaget er reversert (${res.voucher_no}) og transaksjonen er tilbake i uavstemt.`,
+            'ok',
+          );
+          await refreshAll();
+        })
+        .catch((err: unknown) => {
+          setStatus(txStatus, errMessage(err, 'Kunne ikke reversere bilaget.'));
+        })
+        .finally(() => {
+          confirmBtn.disabled = false;
+        });
+    });
+
+    const acts = document.createElement('div');
+    acts.className = 'actions';
+    acts.append(confirmBtn, cancelBtn);
+    panel.append(buildField('Begrunnelse for reversering', reasonIn), acts);
+    host.replaceChildren(panel);
+  }
+
+  function renderTransactions(): void {
+    const write = mayWrite();
+    show(el('#no-tx'), txList.length === 0);
+
+    el('#tx-list').replaceChildren(
+      ...txList.map((tx) => {
+        const card = document.createElement('article');
+        card.className = 'tx-row';
+
+        const top = document.createElement('div');
+        top.className = 'tx-top';
+
+        const main = document.createElement('div');
+        main.className = 'tx-main';
+        const merchant = document.createElement('div');
+        merchant.className = 'tx-merchant';
+        merchant.textContent = `${isoDate(tx.tx_date)} · ${tx.merchant}`;
+        const sub = document.createElement('div');
+        sub.className = 'tx-sub';
+        const fx = formatForeignMeta(tx);
+        sub.textContent = [
+          tx.description !== tx.merchant ? tx.description : '',
+          `${tx.card_name} (${maskCardNumber(tx.last_four)}) – ${tx.holder_name}`,
+          fx ? `Originalbeløp: ${fx}` : '',
+        ]
+          .filter(Boolean)
+          .join(' · ');
+
+        const badges = document.createElement('div');
+        badges.className = 'badges';
+        const stBadge = document.createElement('span');
+        stBadge.className = 'badge';
+        stBadge.dataset.tone = txStatusTone(tx.status);
+        stBadge.textContent = txStatusLabel(tx.status);
+        badges.append(stBadge);
+
+        if (tx.receipt_missing && tx.status !== 'ignorert') {
+          const missBadge = document.createElement('span');
+          missBadge.className = 'badge';
+          missBadge.dataset.tone = 'warn';
+          missBadge.textContent = 'Mangler kvittering';
+          badges.append(missBadge);
+        }
+        if (tx.voucher_no) {
+          const vLink = document.createElement('a');
+          vLink.className = 'badge';
+          vLink.href = kortVoucherUrl(tx.voucher_no);
+          vLink.textContent = `Bilag ${tx.voucher_no}`;
+          badges.append(vLink);
+        }
+        main.append(merchant, sub, badges);
+
+        const amtCol = document.createElement('div');
+        amtCol.className = 'tx-amount-col';
+        const amt = document.createElement('div');
+        amt.className = isRefundTransaction(tx) ? 'tx-amount refund' : 'tx-amount';
+        amt.textContent = kroner(tx.amount);
+        amtCol.append(amt);
+        top.append(main, amtCol);
+
+        const actions = document.createElement('div');
+        actions.className = 'tx-actions';
+        const inlineHost = document.createElement('div');
+
+        if (write) {
+          if (tx.status === 'uavstemt') {
+            const bookBtn = document.createElement('button');
+            bookBtn.type = 'button';
+            bookBtn.className = 'btn btn-primary btn-small';
+            bookBtn.textContent = 'Bokfør';
+            bookBtn.addEventListener('click', () => openBookPanel(inlineHost, tx));
+
+            const matchBtn = document.createElement('button');
+            matchBtn.type = 'button';
+            matchBtn.className = 'btn btn-ghost btn-small';
+            matchBtn.textContent = 'Match bilag';
+            matchBtn.addEventListener('click', () => openMatchPanel(inlineHost, tx));
+
+            const ignBtn = document.createElement('button');
+            ignBtn.type = 'button';
+            ignBtn.className = 'btn btn-ghost btn-small';
+            ignBtn.textContent = 'Ignorer';
+            ignBtn.addEventListener('click', () => {
+              ignBtn.disabled = true;
+              void updateCardTransaction(company.id, tx.id, { ignore: true })
+                .then(() => refreshAll())
+                .catch((err: unknown) => setStatus(txStatus, errMessage(err, 'Kunne ikke ignorere.')))
+                .finally(() => {
+                  ignBtn.disabled = false;
+                });
+            });
+            actions.append(bookBtn, matchBtn, ignBtn);
+          } else if (tx.status === 'matchet') {
+            const unmatchBtn = document.createElement('button');
+            unmatchBtn.type = 'button';
+            unmatchBtn.className = 'btn btn-ghost btn-small';
+            unmatchBtn.textContent = 'Avkoble';
+            unmatchBtn.addEventListener('click', () => {
+              unmatchBtn.disabled = true;
+              void unmatchCardTransaction(company.id, tx.id)
+                .then(() => refreshAll())
+                .catch((err: unknown) => setStatus(txStatus, errMessage(err, 'Kunne ikke avkoble.')))
+                .finally(() => {
+                  unmatchBtn.disabled = false;
+                });
+            });
+            actions.append(unmatchBtn);
+          } else if (tx.status === 'bokfort') {
+            const revBtn = document.createElement('button');
+            revBtn.type = 'button';
+            revBtn.className = 'btn btn-ghost btn-small';
+            revBtn.textContent = 'Reverser';
+            revBtn.addEventListener('click', () => openReversePanel(inlineHost, tx));
+            actions.append(revBtn);
+          } else if (tx.status === 'ignorert') {
+            const reopenBtn = document.createElement('button');
+            reopenBtn.type = 'button';
+            reopenBtn.className = 'btn btn-ghost btn-small';
+            reopenBtn.textContent = 'Gjenåpne';
+            reopenBtn.addEventListener('click', () => {
+              reopenBtn.disabled = true;
+              void updateCardTransaction(company.id, tx.id, { ignore: false })
+                .then(() => refreshAll())
+                .catch((err: unknown) => setStatus(txStatus, errMessage(err, 'Kunne ikke gjenåpne.')))
+                .finally(() => {
+                  reopenBtn.disabled = false;
+                });
+            });
+            actions.append(reopenBtn);
+          }
+
+          if (tx.status !== 'ignorert') {
+            const rcptBtn = document.createElement('button');
+            rcptBtn.type = 'button';
+            rcptBtn.className = 'btn btn-ghost btn-small';
+            rcptBtn.textContent = tx.receipt_missing
+              ? 'Marker kvittering mottatt'
+              : 'Marker mangler kvittering';
+            rcptBtn.addEventListener('click', () => {
+              rcptBtn.disabled = true;
+              void updateCardTransaction(company.id, tx.id, {
+                receipt_missing: !tx.receipt_missing,
+              })
+                .then(() => refreshAll())
+                .catch((err: unknown) =>
+                  setStatus(txStatus, errMessage(err, 'Kunne ikke oppdatere kvitteringsstatus.')),
+                )
+                .finally(() => {
+                  rcptBtn.disabled = false;
+                });
+            });
+            actions.append(rcptBtn);
+          }
+        }
+
+        card.append(top);
+        if (actions.childElementCount > 0) card.append(actions);
+        card.append(inlineHost);
+        return card;
+      }),
+    );
+  }
+
+  // --- Datalasting --------------------------------------------------------------
+
+  async function refreshTransactions(): Promise<void> {
+    const cardVal = filterCardSelect.value;
+    const res = await listCardTransactions(company.id, {
+      card_id: cardVal ? Number(cardVal) : null,
+      status: activeStatusFilter,
+      mangler_kvittering: filterMissingCheck.checked ? true : null,
+    });
+    txList = res.transactions;
+    renderTransactions();
+  }
+
+  async function refreshAll(): Promise<void> {
+    const [sumRes, cardsRes] = await Promise.all([
+      getFirmakortSummary(company.id),
+      listCorporateCards(company.id),
+    ]);
+    summaryData = sumRes;
+    cardsList = cardsRes.cards;
+    renderSummary();
+    renderCards();
+    await refreshTransactions();
+  }
+
+  // --- Hendelser ----------------------------------------------------------------
+
+  el('#btn-toggle-new-card').addEventListener('click', () => {
+    show(newCardForm, newCardForm.hidden);
+    clearStatus(cardFormStatus);
+  });
+  el('#btn-cancel-card').addEventListener('click', () => {
+    show(newCardForm, false);
+    clearStatus(cardFormStatus);
+  });
+
+  newCardForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    clearStatus(cardFormStatus);
+    const cardName = el<HTMLInputElement>('#c-name').value.trim();
+    const lastFour = cleanLastFour(el<HTMLInputElement>('#c-last-four').value);
+    const issuer = el<HTMLSelectElement>('#c-issuer').value as CardIssuer;
+    const holderName = el<HTMLInputElement>('#c-holder').value.trim();
+    const empRaw = el<HTMLSelectElement>('#c-employee').value;
+    const liab = el<HTMLInputElement>('#c-liability').value.trim() || '2385';
+
+    if (!cardName || !holderName) {
+      setStatus(cardFormStatus, 'Fyll ut både kortnavn og kortholder.');
+      return;
+    }
+    if (!lastFour) {
+      setStatus(cardFormStatus, 'Oppgi nøyaktig 4 siffer for siste fire siffer på kortet.');
+      return;
+    }
+    const btn = el<HTMLButtonElement>('#btn-save-card');
+    btn.disabled = true;
+    void createCorporateCard(company.id, {
+      card_name: cardName,
+      last_four: lastFour,
+      issuer,
+      holder_name: holderName,
+      employee_id: empRaw ? Number(empRaw) : null,
+      liability_account: liab,
+    })
+      .then(async () => {
+        newCardForm.reset();
+        el<HTMLInputElement>('#c-liability').value = '2385';
+        show(newCardForm, false);
+        setStatus(pageStatus, `Firmakort «${cardName}» er registrert.`, 'ok');
+        await refreshAll();
+      })
+      .catch((err: unknown) => {
+        setStatus(cardFormStatus, errMessage(err, 'Kunne ikke lagre firmakortet.'));
+      })
+      .finally(() => {
+        btn.disabled = false;
+      });
+  });
+
+  dropZone.addEventListener('click', () => impFileInput.click());
+  dropZone.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      impFileInput.click();
+    }
+  });
+  dropZone.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    dropZone.classList.add('dragover');
+  });
+  dropZone.addEventListener('dragleave', () => dropZone.classList.remove('dragover'));
+  dropZone.addEventListener('drop', (e) => {
+    e.preventDefault();
+    dropZone.classList.remove('dragover');
+    const file = e.dataTransfer?.files?.[0] ?? null;
+    if (file) {
+      selectedFile = file;
+      dropLabel.textContent = `Valgt fil: ${file.name}`;
+    }
+  });
+  impFileInput.addEventListener('change', () => {
+    const file = impFileInput.files?.[0] ?? null;
+    selectedFile = file;
+    dropLabel.textContent = file
+      ? `Valgt fil: ${file.name}`
+      : 'Slipp CSV-fil her eller klikk for å velge fil';
+  });
+
+  el('#import-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    clearStatus(importStatus);
+    const cardId = Number(impCardSelect.value);
+    if (!Number.isInteger(cardId) || cardId < 1) {
+      setStatus(importStatus, 'Velg et firmakort først.');
+      return;
+    }
+    if (!selectedFile) {
+      setStatus(importStatus, 'Velg eller slipp en CSV-fil først.');
+      return;
+    }
+    const invert = el<HTMLInputElement>('#imp-invert').checked;
+    const btn = el<HTMLButtonElement>('#btn-import-csv');
+    btn.disabled = true;
+    void importCorporateCardCsv(company.id, cardId, selectedFile, invert)
+      .then(async (res) => {
+        selectedFile = null;
+        impFileInput.value = '';
+        dropLabel.textContent = 'Slipp CSV-fil her eller klikk for å velge fil';
+        setStatus(
+          importStatus,
+          `Importerte ${res.imported_count} nye transaksjoner (${res.skipped_duplicates} duplikater hoppet over, gjenkjent som ${issuerLabel(res.detected_issuer)}).`,
+          'ok',
+        );
+        await refreshAll();
+      })
+      .catch((err: unknown) => {
+        setStatus(importStatus, errMessage(err, 'Kunne ikke importere CSV-filen.'));
+      })
+      .finally(() => {
+        btn.disabled = false;
+      });
+  });
+
+  el('#settle-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    clearStatus(settleStatus);
+    const cardId = Number(settleCardSelect.value);
+    const settleDate = el<HTMLInputElement>('#settle-date').value;
+    const amt = normaliseAmount(el<HTMLInputElement>('#settle-amount').value, 2);
+    const desc = el<HTMLInputElement>('#settle-desc').value.trim() || null;
+
+    if (!Number.isInteger(cardId) || cardId < 1 || !settleDate || amt === null || Number(amt) <= 0) {
+      setStatus(settleStatus, 'Oppgi firmakort, oppgjørsdato og et gyldig beløp over 0 kr.');
+      return;
+    }
+    const btn = el<HTMLButtonElement>('#btn-settle-card');
+    btn.disabled = true;
+    void settleCorporateCard(company.id, cardId, {
+      amount: amt,
+      settlement_date: settleDate,
+      description: desc,
+    })
+      .then(async (res) => {
+        el<HTMLInputElement>('#settle-amount').value = '';
+        el<HTMLInputElement>('#settle-desc').value = '';
+        setStatus(
+          settleStatus,
+          `Kortoppgjør bokført som bilag ${res.voucher_no} (Debet ${res.liability_account} / Kredit ${res.bank_account}). Gjenstående kortgjeld: ${kroner(res.remaining_liability_balance)}.`,
+          'ok',
+        );
+        await refreshAll();
+      })
+      .catch((err: unknown) => {
+        setStatus(settleStatus, errMessage(err, 'Kunne ikke bokføre kortoppgjøret.'));
+      })
+      .finally(() => {
+        btn.disabled = false;
+      });
+  });
+
+  filterCardSelect.addEventListener('change', () => {
+    void refreshTransactions();
+  });
+  filterMissingCheck.addEventListener('change', () => {
+    void refreshTransactions();
+  });
+
+  for (const btn of el('#tx-status-filters').querySelectorAll<HTMLButtonElement>('button')) {
+    btn.addEventListener('click', () => {
+      activeStatusFilter = (btn.dataset.status ?? '') as CardTxStatus | '';
+      for (const other of el('#tx-status-filters').querySelectorAll<HTMLButtonElement>('button')) {
+        other.setAttribute('aria-pressed', other === btn ? 'true' : 'false');
+      }
+      void refreshTransactions();
+    });
+  }
+
+  // --- Oppstart -----------------------------------------------------------------
+
+  async function mount(): Promise<void> {
+    const session = await loadSession();
+    if (session === null) {
+      redirectToLogin();
+      return;
+    }
+    const companies = await loadCompanies();
+    const active = currentCompany(companies);
+    if (active === undefined) {
+      show(el('#loading'), false);
+      setStatus(pageStatus, 'Opprett et selskap før du bruker firmakort og kortavstemming.');
+      return;
+    }
+    company = active;
+    el('#orgnr').textContent = `Org.nr. ${orgnummer(company.orgnr)}`;
+    el<HTMLInputElement>('#settle-date').value = todayIso();
+
+    try {
+      const [empRes, chartRes] = await Promise.all([
+        listEmployees(company.id, false).catch(() => [] as Employee[]),
+        getKontoplan(company.id, new Date().getFullYear()).catch(() => null),
+      ]);
+      employeesList = empRes;
+      if (chartRes) {
+        expenseAccounts = chartRes.accounts.filter(
+          (a) =>
+            a.is_active &&
+            (a.account_type === 'kostnad' || a.account_type === 'eiendel') &&
+            a.number !== '2710' &&
+            !a.number.startsWith('83') &&
+            !a.number.startsWith('88') &&
+            !a.number.startsWith('89'),
+        );
+      }
+
+      if (employeesList.length > 0) {
+        const empSelect = el<HTMLSelectElement>('#c-employee');
+        const noneOpt = document.createElement('option');
+        noneOpt.value = '';
+        noneOpt.textContent = 'Ingen ansatt valgt';
+        empSelect.replaceChildren(
+          noneOpt,
+          ...employeesList.map((emp) => {
+            const opt = document.createElement('option');
+            opt.value = String(emp.id);
+            opt.textContent = `${emp.full_name} (${emp.fnr_masked})`;
+            return opt;
+          }),
+        );
+        empSelect.addEventListener('change', () => {
+          const picked = employeesList.find((e) => String(e.id) === empSelect.value);
+          if (picked) el<HTMLInputElement>('#c-holder').value = picked.full_name;
+        });
+        show(el('#c-employee-wrap'), true);
+      }
+
+      await refreshAll();
+      show(el('#firmakort-body'), true);
+    } catch (error: unknown) {
+      setStatus(pageStatus, errMessage(error, 'Kunne ikke hente firmakort og transaksjoner.'));
+    } finally {
+      show(el('#loading'), false);
+    }
+  }
+
+  void mount();
+</script>

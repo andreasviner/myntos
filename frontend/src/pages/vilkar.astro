@@ -1,4 +1,5 @@
 ---
+import Mascot from '../components/Mascot.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 
 /**
@@ -10,28 +11,70 @@ import BaseLayout from '../layouts/BaseLayout.astro';
  *   /personvern = hva vi lagrer om deg
  * Ansvarsavsnittet nedenfor gjentar derfor ikke /ansvar, det inkorporerer den.
  */
-const oppdatert = '25. november 2026';
+const oppdatert = '30. november 2026';
+
+const toc = [
+  { id: 'avtalen', label: '1. Avtalen' },
+  { id: 'kontoen', label: '2. Kontoen din' },
+  { id: 'tjenesten', label: '3. Hva tjenesten er' },
+  { id: 'pris', label: '4. Pris' },
+  { id: 'dine-data', label: '5. Dine data' },
+  { id: 'bruk', label: '6. Slik skal tjenesten ikke brukes' },
+  { id: 'innlevering', label: '7. Innlevering til myndighetene' },
+  { id: 'endringer-tjenesten', label: '8. Endringer i tjenesten' },
+  { id: 'oppsigelse', label: '9. Oppsigelse' },
+  { id: 'ansvar', label: '10. Ansvar' },
+  { id: 'lisens', label: '11. Rettigheter til programvaren' },
+  { id: 'endringer-vilkar', label: '12. Endringer i vilkårene' },
+  { id: 'lovvalg', label: '13. Lovvalg og tvister' },
+  { id: 'kontakt', label: '14. Kontakt' },
+];
 ---
 
 <BaseLayout
   title="Bruksvilkår | Myntos"
   description="Vilkårene for å bruke Myntos: kontoen din, hva tjenesten er, hva den koster, og hva som gjelder ved oppsigelse."
+  width="wide"
 >
-  <p class="pill">Vilkår</p>
-  <h1>Bruksvilkår</h1>
-  <p class="lead">
-    Dette er avtalen mellom deg og oss om bruk av Myntos slik vi drifter det på myntos.no. Den er
-    skrevet for å kunne leses, ikke for å være lang.
-  </p>
-  <p class="meta-line">Sist oppdatert {oppdatert}.</p>
+  <header class="page-banner legal-head">
+    <div class="page-banner-copy">
+      <p class="pill">Vilkår</p>
+      <h1>Bruksvilkår</h1>
+      <p class="lead">
+        Dette er avtalen mellom deg og oss om bruk av Myntos slik vi drifter det på myntos.no. Den er
+        skrevet for å kunne leses, ikke for å være lang.
+      </p>
+      <p class="meta-line">Sist oppdatert {oppdatert}.</p>
+    </div>
+    <div class="page-banner-art">
+      <Mascot pose="skatt" width={140} />
+    </div>
+  </header>
 
+  <div class="legal-layout">
+    <aside class="legal-toc-col">
+      <nav class="legal-toc" aria-labelledby="toc-tittel">
+        <p class="legal-toc-title" id="toc-tittel">Innholdsfortegnelse</p>
+        <ol class="legal-toc-list">
+          {
+            toc.map((item) => (
+              <li>
+                <a href={`#${item.id}`}>{item.label}</a>
+              </li>
+            ))
+          }
+        </ol>
+      </nav>
+    </aside>
+
+    <div class="legal-body">
   <aside class="disclaimer" role="note" aria-label="Merk">
     Myntos leveres uten garanti og kan, som all programvare, inneholde feil, også i
     regnskapslogikk. Les <a href="/ansvar/">ansvarsfraskrivelsen</a> før du flytter et helt
     regnskap hit.
   </aside>
 
-  <h2>1. Avtalen</h2>
+  <h2 id="avtalen">1. Avtalen</h2>
   <p>
     Tjenesten leveres av <strong>Lindeman Technologies</strong> («vi», «oss»). Ved å opprette en
     konto eller bruke tjenesten inngår du denne avtalen. Aksepterer du ikke vilkårene, skal du ikke
@@ -47,7 +90,7 @@ const oppdatert = '25. november 2026';
     ingen driftsavtale med deg.
   </p>
 
-  <h2>2. Kontoen din</h2>
+  <h2 id="kontoen">2. Kontoen din</h2>
   <ul>
     <li>Du må være myndig og kunne inngå avtale på egen eller virksomhetens hånd.</li>
     <li>Opplysningene du registrerer, skal være riktige og holdes oppdatert.</li>
@@ -65,7 +108,7 @@ const oppdatert = '25. november 2026';
     </li>
   </ul>
 
-  <h2>3. Hva tjenesten er</h2>
+  <h2 id="tjenesten">3. Hva tjenesten er</h2>
   <p>
     Myntos er et regnskapsprogram for norske forhold: føring med dobbel bokføring, bilagsarkiv,
     faktura, merverdiavgift, SAF-T-eksport og innlevering via Altinn. Hva tjenesten omfatter, står
@@ -80,7 +123,7 @@ const oppdatert = '25. november 2026';
   {/*
     Til 2026-11-25 sa dette avsnittet at vi aldri ville ta betalt for noen
     funksjon. KI-planene er en slik funksjon, så løftet er skrevet om, ikke
-    strøket: regnskapsprogrammet er fortsatt gratis for alltid, og «Gratis»-
+    strøket: regnskapsprogrammet er fortsatt gratis for alltid, og «Lite»-
     nivået på KI er med for alle. Avsnitt 12 krever e-post til registrerte
     brukere før en endring av betydning trer i kraft, og dette er en.
   */}
@@ -88,46 +131,61 @@ const oppdatert = '25. november 2026';
   <p>
     Regnskapsprogrammet koster <strong>0 kr</strong>, og det skal alltid være gratis. Vi tar ikke
     betalt for føring, bilagsarkiv, faktura, merverdiavgift, innlevering eller noe annet i
-    regnskapsprogrammet, heller ikke for det som kommer senere, og KI-en på nivået «Gratis» er med
+    regnskapsprogrammet, heller ikke for det som kommer senere, og KI-en på nivået «Lite» er med
     for alle. Se <a href="/priser/">prissiden</a> for hva vi mener med det. Du kan dessuten alltid
     ta hele regnskapet med deg ut samme dag, fordi eksport er et lovkrav og ikke en funksjon vi kan
     låse.
   </p>
-  {/* 28. november 2026: Oppdatert for ukentlige kvoter i prosent (beregnet fra
-      faktisk forbruk på betalte nivåer) og månedlig fakturering av KI-abonnement
-      (EHF og e-post med PDF). Ordlyden gjennomgås av eieren før publisering. */}
+  {/* 30. november 2026: Oppdatert med «Ultra» (KI Pro / KI Ekspert), «KI Ekspert» og presisering av hva ukekvoten omfatter. */}
   <p id="ki-planer">
     Det eneste som koster penger, er en <strong>KI-plan</strong>: de større KI-nivåene «Medium» og
-    «Smart» for et selskap. Den er et valg, og ingenting i regnskapsprogrammet krever den. For en
-    KI-plan gjelder dette:
+    «Smart», samt toppnivået «Ultra» i KI Pro og KI Ekspert, for et selskap. Planen er et valg, og
+    ingenting i regnskapsprogrammet krever den. For en KI-plan gjelder dette:
   </p>
   <ul>
     <li>
-      En KI-plan er et månedlig abonnement for ett selskap med en fast ukentlig kvote på «Medium» og
-      «Smart» (vist i prosent på <a href="/ki/about/#planer">siden om KI</a>). Ukekvoten nullstilles
-      hver mandag kl. 00:00 norsk tid.
+      <strong>Ukentlig kvote:</strong> En KI-plan er et månedlig abonnement for ett selskap med en
+      fast ukentlig kvote for «Medium» og «Smart» (og i KI Pro og KI Ekspert også «Ultra»), vist i
+      prosent på <a href="/planer/">KI-planer</a>. Ukekvoten gjenspeiler løpende kostnader Myntos
+      har for selskapet, først og fremst bruk av betalte KI-modeller, men også andre direkte
+      integrasjonskostnader som bankintegrasjoner og EHF over Peppol. Ukekvoten nullstilles hver
+      mandag kl. 00:00 norsk tid.
     </li>
     <li>
-      Prisen er den som står ved planen, med 25 % merverdiavgift, og faktureres månedlig på
-      forskudd fra Lindeman Technologies AS. Fakturaen sendes som EHF over Peppol når selskapet kan
-      motta EHF, og som PDF på e-post (samt tilgjengelig i Myntos). Endrer vi prisene, varsles det
-      før neste fakturaperiode.
+      <strong>Pris og fakturering:</strong> Prisen er den som står ved planen, med 25 %
+      merverdiavgift, og faktureres månedlig på forskudd med 14 dagers forfall fra
+      <strong>Lindeman Technologies AS (org.nr. 938 193 045)</strong>. Fakturaen utstedes etter
+      bokføringsforskriften § 5-1, sendes som e-faktura (EHF) når selskapet kan motta EHF, og som
+      PDF på e-post (samt tilgjengelig i Myntos). Endrer vi prisene, varsles det før neste
+      fakturaperiode.
     </li>
     <li>
-      Du kan bytte plan eller si opp abonnementet når som helst uten bindingstid. Ved oppsigelse
-      beholder selskapet planen ut inneværende fakturaperiode, og det utstedes ingen ny faktura.
+      <strong>Endring og oppsigelse:</strong> Du kan bytte plan eller si opp abonnementet når som
+      helst uten bindingstid. Oppgraderer du til en større plan midt i en måned, gjelder den høyere
+      ukekvoten med en gang og mellomlegget for inneværende periode faktureres umiddelbart. Bytter
+      du til en rimeligere plan, gjelder den nye prisen fra neste fakturaperiode uten ekstra kostnad
+      nå. Ved oppsigelse beholder selskapet planen ut inneværende fakturaperiode, og det utstedes
+      ingen ny faktura. Allerede påbegynt periode og mellomlegg ved oppgradering refunderes ikke.
     </li>
     <li>
-      Er ukekvoten brukt opp, svarer «Gratis» resten av uken uten ekstra kostnad. Ubrukt kvote fra
-      en uke overføres ikke til neste uke.
+      <strong>EHF fair-use-grense:</strong> For å hindre misbruk gjelder en månedlig fair-use-grense
+      for sending og mottak av EHF over Peppol per kalendermåned: inntil 100 EHF uten betalt plan,
+      og høyere grenser med KI-plan (inntil 500 på KI Start, 1 500 på KI Pluss, 5 000 på KI Pro og
+      20 000 på KI Ekspert). Innkommende leverandørfakturaer blir aldri avvist selv om grensen nås,
+      og du kan alltid laste ned PDF- og EHF-filene uten grense.
     </li>
     <li>
-      Bare eieren av selskapet kan aktivere, endre eller si opp en KI-plan, og abonnementet er
-      selskapets.
+      <strong>Når kvoten er brukt opp:</strong> Svarer «Lite» resten av uken uten ekstra kostnad.
+      Ubrukt kvote fra en uke overføres ikke til neste uke.
+    </li>
+    <li>
+      <strong>Hvem som kan bestille:</strong> Bare eieren av selskapet kan inngå, endre eller si opp
+      en KI-plan. Ved bestilling bekrefter eieren fullmakt til å binde selskapet og godtar vilkårene
+      før abonnementet aktiveres.
     </li>
   </ul>
 
-  <h2>5. Dine data</h2>
+  <h2 id="dine-data">5. Dine data</h2>
   <p>
     Alt du legger inn, enten det er bilag, føringer, kunder eller leverandører, er ditt. Vi tar
     ikke eierskap til noe av det, og vi bruker det ikke til egne formål: ikke annonser, ikke videresalg, ikke
@@ -146,7 +204,7 @@ const oppdatert = '25. november 2026';
     misbruk.
   </p>
 
-  <h2>6. Slik skal tjenesten ikke brukes</h2>
+  <h2 id="bruk">6. Slik skal tjenesten ikke brukes</h2>
   <p>Du skal ikke:</p>
   <ul>
     <li>bruke tjenesten til noe ulovlig, eller til å skjule eller forberede noe ulovlig,</li>
@@ -170,7 +228,7 @@ const oppdatert = '25. november 2026';
     andres data, er velkomne.
   </p>
 
-  <h2>7. Innlevering til myndighetene</h2>
+  <h2 id="innlevering">7. Innlevering til myndighetene</h2>
   <p>
     Programvaren forbereder meldinger, men <strong>innsendingen og innholdet er ditt</strong>.
     Innlevering krever din egen pålogging med ID-porten, og du må kontrollere hver innlevering før
@@ -178,14 +236,14 @@ const oppdatert = '25. november 2026';
     for eventuelle konsekvenser av at det ikke er det.
   </p>
 
-  <h2>8. Endringer i tjenesten</h2>
+  <h2 id="endringer-tjenesten">8. Endringer i tjenesten</h2>
   <p>
     Vi utvikler Myntos fortløpende og kan endre, legge til eller fjerne funksjoner. Fjerner vi noe
     du er avhengig av, forsøker vi å varsle registrerte brukere i rimelig tid på forhånd.
     Eksportmulighetene er det siste vi ville fjerne. De er det som gjør at du kan gå.
   </p>
 
-  <h2>9. Oppsigelse</h2>
+  <h2 id="oppsigelse">9. Oppsigelse</h2>
   <p>
     Du kan slutte når som helst: last ned SAF-T-filene, slett selskapet, og slett kontoen. Det er
     ingen bindingstid og ingenting å si opp skriftlig. Et selskap med noe ført i oppbevares låst
@@ -203,7 +261,7 @@ const oppdatert = '25. november 2026';
     eksportere alt du har.
   </p>
 
-  <h2>10. Ansvar</h2>
+  <h2 id="ansvar">10. Ansvar</h2>
   <p>
     <a href="/ansvar/">Ansvarsfraskrivelsen og ansvarsbegrensningen</a> er en del av disse
     vilkårene. Kort sagt: tjenesten leveres «som den er», uten garanti; ingenting programmet
@@ -227,31 +285,130 @@ const oppdatert = '25. november 2026';
     foran.
   </p>
 
-  <h2>12. Endringer i vilkårene</h2>
+  <h2 id="endringer-vilkar">12. Endringer i vilkårene</h2>
   <p>
     Vi kan endre vilkårene. Datoen øverst viser når de sist ble endret, og ved endringer av betydning
     varsler vi registrerte brukere på e-post før de trer i kraft. Fortsatt bruk etter at en endring
     har trådt i kraft, regnes som aksept. Er du uenig, kan du eksportere dataene dine og slutte.
   </p>
 
-  <h2>13. Lovvalg og tvister</h2>
+  <h2 id="lovvalg">13. Lovvalg og tvister</h2>
   <p>
     Avtalen er underlagt <strong>norsk rett</strong>. Vi prøver å løse uenighet ved en e-post først;
     lykkes ikke det, er verneting Oslo tingrett, med mindre ufravikelig lovgivning gir deg rett til
     et annet.
   </p>
 
-  <h2>14. Kontakt</h2>
+  <h2 id="kontakt">14. Kontakt</h2>
   <p>
     <a href="mailto:kontakt@myntos.no">kontakt@myntos.no</a>. Det er også adressen for innsyn,
     sletting og alt annet som står i <a href="/personvern/">personvernerklæringen</a>.
   </p>
+    </div>
+  </div>
 </BaseLayout>
 
 <style>
+  .legal-head {
+    padding: 1.5rem 0 0.5rem;
+    margin-bottom: 1.5rem;
+  }
+  .legal-head h1 {
+    margin-top: 0;
+  }
   .meta-line {
     color: var(--faint);
     font-size: 0.88rem;
-    margin: 0.4rem 0 1.5rem;
+    margin: 0.5rem 0 0;
+  }
+  .legal-layout {
+    display: grid;
+    grid-template-columns: 16rem minmax(0, 1fr);
+    gap: 2.25rem 3.25rem;
+    align-items: start;
+  }
+  .legal-toc-col {
+    position: sticky;
+    top: 5.25rem;
+  }
+  .legal-toc {
+    padding: 1.1rem 1.15rem;
+    border-radius: var(--radius);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    box-shadow: var(--shadow);
+    max-height: calc(100vh - 6.75rem);
+    overflow-y: auto;
+  }
+  .legal-toc-title {
+    margin: 0 0 0.65rem;
+    font-size: 0.74rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--faint);
+  }
+  .legal-toc-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 0.15rem;
+  }
+  .legal-toc-list a {
+    display: block;
+    padding: 0.34rem 0.55rem;
+    border-radius: var(--radius-small);
+    font-size: 0.86rem;
+    line-height: 1.35;
+    color: var(--muted);
+    text-decoration: none;
+    transition:
+      background-color 120ms ease,
+      color 120ms ease;
+  }
+  .legal-toc-list a:hover,
+  .legal-toc-list a:focus-visible {
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  .legal-body {
+    min-width: 0;
+  }
+  .legal-body > p,
+  .legal-body > ul,
+  .legal-body > h2,
+  .legal-body > .disclaimer {
+    max-width: 65ch;
+  }
+  .legal-body > .disclaimer {
+    margin-top: 0;
+  }
+  h2 {
+    margin-top: 2.4rem;
+    scroll-margin-top: 5.5rem;
+  }
+  p[id] {
+    scroll-margin-top: 5.5rem;
+  }
+  ul {
+    display: grid;
+    gap: 0.45rem;
+  }
+  @media (width < 60rem) {
+    .legal-layout {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 1.75rem;
+    }
+    .legal-toc-col {
+      position: static;
+    }
+    .legal-toc {
+      max-height: none;
+    }
+    .legal-toc-list {
+      grid-template-columns: repeat(auto-fill, minmax(13.5rem, 1fr));
+      gap: 0.2rem 0.75rem;
+    }
   }
 </style>

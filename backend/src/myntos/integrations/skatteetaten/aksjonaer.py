@@ -19,12 +19,15 @@ Every endpoint requires a Maskinporten systembruker access token carrying
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from typing import Any
 
 import httpx
 
 from myntos.core.config import Settings, get_settings
+
+logger = logging.getLogger(__name__)
 
 SCOPE = "skatteetaten:innrapporteringaksjonaerregisteroppgave"
 _BASE_PATH = "/api/aksjonaerregister/v1"
@@ -196,30 +199,53 @@ async def submit_hovedskjema(
         async with _client() as client:
             response = await client.post(url, content=xml.encode("utf-8"), headers=headers)
     except httpx.HTTPError as err:
+        logger.error(
+            "Skatteetaten RF-1086 hovedskjema POST failed: %s", type(err).__name__, exc_info=err
+        )
         raise SkatteetatenAksjonaerError(
             "Klarte ikke å nå Skatteetatens tjeneste for aksjonærregisteroppgaven."
         ) from err
 
     if response.status_code >= 400:
+        if response.status_code >= 500:
+            logger.error("Skatteetaten RF-1086 hovedskjema answered HTTP %d", response.status_code)
         raise _parse_error(response)
 
     try:
-        body = response.json()
+        body: Any = response.json()
     except ValueError as err:
+        logger.error("Skatteetaten RF-1086 hovedskjema returned unreadable JSON", exc_info=err)
         raise SkatteetatenAksjonaerError(
             "Uventet svar fra Skatteetaten ved innsending av hovedskjema.",
             status_code=response.status_code,
         ) from err
 
+    if not isinstance(body, dict):
+        logger.error("Skatteetaten RF-1086 hovedskjema returned non-object JSON")
+        raise SkatteetatenAksjonaerError(
+            "Uventet svar fra Skatteetaten ved innsending av hovedskjema.",
+            status_code=response.status_code,
+        )
+
     # OpenAPI schema spells ``hovedskjemaId``; Skatteetaten's prose example uses
     # lowercase ``hovedskjemaid``. Accept both.
     hoved_id = body.get("hovedskjemaId") or body.get("hovedskjemaid")
     if not isinstance(hoved_id, str) or not hoved_id.strip():
+        logger.error("Skatteetaten RF-1086 hovedskjema returned no hovedskjemaId")
         raise SkatteetatenAksjonaerError(
             "Skatteetaten returnerte ingen hovedskjemaId etter innsending av hovedskjema.",
             status_code=response.status_code,
         )
     return hoved_id.strip()
+
+
+def _safe_int(value: Any, default: int) -> int:
+    if value is None or isinstance(value, bool):
+        return default
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
 
 
 async def submit_underskjema(
@@ -232,7 +258,9 @@ async def submit_underskjema(
     settings: Settings | None = None,
 ) -> None:
     """POST ``/{year}/{hovedskjema_id}/1086U`` for one shareholder."""
-    url = f"{base_url(settings)}/{year}/{hovedskjema_id}/1086U"
+    from urllib.parse import quote
+
+    url = f"{base_url(settings)}/{year}/{quote(hovedskjema_id, safe='')}/1086U"
     headers = {
         "Authorization": f"Bearer {token}",
         "idempotencyKey": idempotency_key,
@@ -243,11 +271,16 @@ async def submit_underskjema(
         async with _client() as client:
             response = await client.post(url, content=xml.encode("utf-8"), headers=headers)
     except httpx.HTTPError as err:
+        logger.error(
+            "Skatteetaten RF-1086 underskjema POST failed: %s", type(err).__name__, exc_info=err
+        )
         raise SkatteetatenAksjonaerError(
             "Klarte ikke å sende underskjema til Skatteetaten."
         ) from err
 
     if response.status_code >= 400:
+        if response.status_code >= 500:
+            logger.error("Skatteetaten RF-1086 underskjema answered HTTP %d", response.status_code)
         raise _parse_error(response)
 
 
@@ -260,7 +293,9 @@ async def confirm_submission(
     settings: Settings | None = None,
 ) -> Leveransebekreftelse:
     """POST ``/{year}/{hovedskjema_id}/bekreft?antall_underskjema={n}``."""
-    url = f"{base_url(settings)}/{year}/{hovedskjema_id}/bekreft"
+    from urllib.parse import quote
+
+    url = f"{base_url(settings)}/{year}/{quote(hovedskjema_id, safe='')}/bekreft"
     headers = {
         "Authorization": f"Bearer {token}",
         "Accept": "application/json",
@@ -273,20 +308,32 @@ async def confirm_submission(
                 headers=headers,
             )
     except httpx.HTTPError as err:
+        logger.error(
+            "Skatteetaten RF-1086 confirm POST failed: %s", type(err).__name__, exc_info=err
+        )
         raise SkatteetatenAksjonaerError(
             "Klarte ikke å bekrefte innsendingen hos Skatteetaten."
         ) from err
 
     if response.status_code >= 400:
+        if response.status_code >= 500:
+            logger.error("Skatteetaten RF-1086 confirm answered HTTP %d", response.status_code)
         raise _parse_error(response)
 
     try:
-        body = response.json()
+        body: Any = response.json()
     except ValueError as err:
+        logger.error("Skatteetaten RF-1086 confirm returned unreadable JSON", exc_info=err)
         raise SkatteetatenAksjonaerError(
             "Uventet svar fra Skatteetaten ved bekreftelse av innsendingen.",
             status_code=response.status_code,
         ) from err
+    if not isinstance(body, dict):
+        logger.error("Skatteetaten RF-1086 confirm returned non-object JSON")
+        raise SkatteetatenAksjonaerError(
+            "Uventet svar fra Skatteetaten ved bekreftelse av innsendingen.",
+            status_code=response.status_code,
+        )
 
     return Leveransebekreftelse(
         leveranse_referanse=(
@@ -308,7 +355,9 @@ async def fetch_prefill(
     settings: Settings | None = None,
 ) -> PrefillPage | None:
     """GET ``/prefill/{year}/{orgnr}?page={page}``, returning ``None`` on 404."""
-    url = f"{base_url(settings)}/prefill/{year}/{orgnr}"
+    from urllib.parse import quote
+
+    url = f"{base_url(settings)}/prefill/{year}/{quote(orgnr, safe='')}"
     headers = {
         "Authorization": f"Bearer {token}",
         "Accept": "application/json",
@@ -317,20 +366,32 @@ async def fetch_prefill(
         async with _client() as client:
             response = await client.get(url, params={"page": page}, headers=headers)
     except httpx.HTTPError as err:
+        logger.error(
+            "Skatteetaten RF-1086 prefill GET failed: %s", type(err).__name__, exc_info=err
+        )
         raise SkatteetatenAksjonaerError("Klarte ikke å hente prefill fra Skatteetaten.") from err
 
     if response.status_code == 404:
         return None
     if response.status_code >= 400:
+        if response.status_code >= 500:
+            logger.error("Skatteetaten RF-1086 prefill answered HTTP %d", response.status_code)
         raise _parse_error(response)
 
     try:
-        body = response.json()
+        body: Any = response.json()
     except ValueError as err:
+        logger.error("Skatteetaten RF-1086 prefill returned unreadable JSON", exc_info=err)
         raise SkatteetatenAksjonaerError(
             "Uventet svar fra Skatteetaten ved henting av prefill.",
             status_code=response.status_code,
         ) from err
+    if not isinstance(body, dict):
+        logger.error("Skatteetaten RF-1086 prefill returned non-object JSON")
+        raise SkatteetatenAksjonaerError(
+            "Uventet svar fra Skatteetaten ved henting av prefill.",
+            status_code=response.status_code,
+        )
 
     docs: list[PrefillDocument] = []
     for item in body.get("dokumenter") or []:
@@ -350,9 +411,9 @@ async def fetch_prefill(
         )
 
     return PrefillPage(
-        total_items=int(body.get("totalItems") or len(docs)),
-        total_pages=int(body.get("totalPages") or 1),
-        current_page=int(body.get("currentPage") or page),
+        total_items=_safe_int(body.get("totalItems"), len(docs)),
+        total_pages=max(1, _safe_int(body.get("totalPages"), 1)),
+        current_page=_safe_int(body.get("currentPage"), page),
         oppgave_status=(
             str(body["oppgaveStatus"]) if body.get("oppgaveStatus") is not None else None
         ),
@@ -393,7 +454,9 @@ async def fetch_documents(
     settings: Settings | None = None,
 ) -> DokumentPage:
     """GET ``/{year}/forsendelser/{forsendelse_id}/dokumenter``."""
-    url = f"{base_url(settings)}/{year}/forsendelser/{forsendelse_id}/dokumenter"
+    from urllib.parse import quote
+
+    url = f"{base_url(settings)}/{year}/forsendelser/{quote(forsendelse_id, safe='')}/dokumenter"
     headers = {
         "Authorization": f"Bearer {token}",
         "Accept": "application/json",
@@ -402,19 +465,37 @@ async def fetch_documents(
         async with _client() as client:
             response = await client.get(url, params={"page": page, "size": size}, headers=headers)
     except httpx.HTTPError as err:
+        logger.error(
+            "Skatteetaten RF-1086 documents GET failed: %s", type(err).__name__, exc_info=err
+        )
         raise SkatteetatenAksjonaerError(
             "Klarte ikke å hente arkiverte dokumenter fra Skatteetaten."
         ) from err
 
     if response.status_code >= 400:
+        if response.status_code >= 500:
+            logger.error("Skatteetaten RF-1086 documents answered HTTP %d", response.status_code)
         raise _parse_error(response)
 
-    body = response.json()
+    try:
+        body: Any = response.json()
+    except ValueError as err:
+        logger.error("Skatteetaten RF-1086 documents returned unreadable JSON", exc_info=err)
+        raise SkatteetatenAksjonaerError(
+            "Uventet svar fra Skatteetaten ved henting av arkiverte dokumenter.",
+            status_code=response.status_code,
+        ) from err
+    if not isinstance(body, dict):
+        logger.error("Skatteetaten RF-1086 documents returned non-object JSON")
+        raise SkatteetatenAksjonaerError(
+            "Uventet svar fra Skatteetaten ved henting av arkiverte dokumenter.",
+            status_code=response.status_code,
+        )
     docs = tuple(str(item) for item in (body.get("dokumenter") or []) if isinstance(item, str))
     return DokumentPage(
-        total_items=int(body.get("totalItems") or len(docs)),
-        total_pages=int(body.get("totalPages") or 1),
-        current_page=int(body.get("currentPage") or page),
+        total_items=_safe_int(body.get("totalItems"), len(docs)),
+        total_pages=max(1, _safe_int(body.get("totalPages"), 1)),
+        current_page=_safe_int(body.get("currentPage"), page),
         dokumenter=docs,
     )
 
@@ -428,17 +509,26 @@ async def fetch_document(
     settings: Settings | None = None,
 ) -> tuple[bytes, str]:
     """GET ``/{year}/forsendelser/{forsendelse_id}/dokumenter/{dokument_id}``."""
-    url = f"{base_url(settings)}/{year}/forsendelser/{forsendelse_id}/dokumenter/{dokument_id}"
+    from urllib.parse import quote
+
+    safe_f = quote(forsendelse_id, safe="")
+    safe_d = quote(dokument_id, safe="")
+    url = f"{base_url(settings)}/{year}/forsendelser/{safe_f}/dokumenter/{safe_d}"
     headers = {"Authorization": f"Bearer {token}"}
     try:
         async with _client() as client:
             response = await client.get(url, headers=headers)
     except httpx.HTTPError as err:
+        logger.error(
+            "Skatteetaten RF-1086 document GET failed: %s", type(err).__name__, exc_info=err
+        )
         raise SkatteetatenAksjonaerError(
             "Klarte ikke å hente dokumentet fra Skatteetaten."
         ) from err
 
     if response.status_code >= 400:
+        if response.status_code >= 500:
+            logger.error("Skatteetaten RF-1086 document answered HTTP %d", response.status_code)
         raise _parse_error(response)
 
     media = (response.headers.get("content-type") or "application/octet-stream").split(";")[0]

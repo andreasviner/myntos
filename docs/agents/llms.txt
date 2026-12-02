@@ -15,13 +15,13 @@
 Each line repeats what the linked public page says. When the page and this list disagree, the page is newer: quote it.
 
 - **What it is.** A web-based regnskapsprogram (accounting program) for Norwegian companies, for an AS or an ENK and for the regnskapsfører who keeps their books. Double-entry bookkeeping with a bilag archive; payments in and out with the receipt read into the form; sales invoices checked against bokføringsforskriften § 5-1, with the EHF file made at issue, sent to business customers over Peppol and customer payments tracked against each invoice; supplier invoices and accounts payable on account 2400 (leverandørreskontro) with due dates, partial and full payments, and bank reconciliation matching; incoming supplier e-invoices (EHF over Peppol) and e-mailed PDF/image invoices in Mottatt; statutory accounting reports (resultatregnskap, balanse, saldobalanse, hovedbok, aged kunde- og leverandørreskontro, MVA-spesifikasjon) with PDF and Excel CSV export; VAT codes with date-dependent rates and the MVA-melding per period; bank statements (camt.053) matched against the books; opening balance, year-end closing and a fixed-asset register; income, costs and result before tax per month, per account and (with KI on) by what the money was for, against the same dates a year earlier; an aksjeselskap's shareholder register (aksjeeierbok) and Aksjonærregisteroppgaven (RF-1086) filed via Altinn 3 systembruker; an aksjeselskap's annual accounts (årsregnskap, RR-0002) with mandatory small-company notes, board and general-meeting minutes PDFs, and Altinn 3 filing to Regnskapsregisteret; an aksjeselskap's (AS) or enkeltpersonforetak's (ENK) skattemelding with næringsspesifikasjon (including beregnet personinntekt and hand-off to skatteetaten.no for ENK), built from a closed year; the SAF-T Financial export, complete ZIP data export and § 7-5 EEA notification letter; and optional TOTP two-factor authentication for password accounts. [Funksjoner](https://myntos.no/funksjoner/) describes each part and ends with «Det Myntos ikke gjør ennå».
-- **Price.** The accounting program is 0 kr, for good: every function, filing to the authorities and the KI level «Gratis» included (unlimited), with no trial period, and no card needed to use it. The one thing for sale is a KI plan, for the larger KI models «Medium» and «Smart»: monthly subscription with weekly quotas (shown in percent, resetting every Monday), from 49 kr a month excluding VAT, billed monthly by Norwegian invoice (EHF and PDF e-mail), cancel any time. A company that uses none loses nothing. [Priser](https://myntos.no/priser/), [Om KI](https://myntos.no/ki/about/#planer)
+- **Price.** The accounting program is 0 kr, for good: every function, filing to the authorities, up to 100 Peppol EHF documents per month (fair-use cap; higher caps on paid plans and unlimited PDF/EHF file downloads), and the KI level «Lite» included (unlimited), with no trial period, and no card needed to use it. The one thing for sale is a KI plan, for the larger KI models «Medium» and «Smart» (and closed-weights «Ultra» on Google Cloud Vertex AI in the EU for KI Pro and KI Ekspert) plus higher monthly EHF fair-use caps (500 / 1 500 / 5 000 / 20 000): monthly subscription with weekly quotas (shown in percent, resetting every Monday) reflecting ongoing running costs for the company (mainly paid KI usage, and other direct integration costs such as bank integrations and Peppol/EHF), from 49 kr a month excluding VAT, billed monthly by Norwegian invoice (EHF and PDF e-mail), cancel any time. A company that uses none loses nothing. [Priser](https://myntos.no/priser/), [KI-planer](https://myntos.no/planer/), [Om KI](https://myntos.no/ki/about/)
 - **Status.** Both an aksjeselskap's (AS) and an enkeltpersonforetak's (ENK) skattemelding with næringsspesifikasjon are built from the books, checked by Skatteetaten and filed through Altinn from Myntos on the person's own ID-porten login (AS on orgnr, proven end to end in Skatteetaten's test environment; ENK on the owner's fødselsnummer with beregnet personinntekt, personal posts preserved untouched, and hand-off to finish personal items on skatteetaten.no). Aksjeeierbok and Aksjonærregisteroppgaven (RF-1086) with prefill and Altinn 3 systembruker submission are built against Skatteetaten's RF-1086 API v1.3.0 and official XSDs. Annual accounts (årsregnskap, RR-0002) with comparative prior-year figures, mandatory small-company notes, minutes PDFs, and Altinn 3 submission (`brg/aarsregnskap-vanlig-202406`, systembruker preparation + ID-porten board signing) are built and validated against Brønnøysundregistrene's official XSDs. The MVA-melding is made from the books, checked by Skatteetaten's validation and filed through Altinn from Myntos on the person's own ID-porten login, the first from production on 2026-11-02; it can also be downloaded as XML and uploaded in Skatteetaten's portal. Sending and receiving EHF over Peppol through Ademico is built, alongside per-company `@myntos.no` e-mail invoice intake with sender verification, unified in the Mottatt inbox. Fixed-salary payroll (`lønn`) and A-melding (`A02`/`A03`/`A07`) with 2026 forskuddstrekk reform rules (no 1950 skattetrekkskonto; direct payment to Skatteetaten 7694 05 24802), 2026 tabelltrekk/AGA zones/feriepenger/OTP, electronic Skattekort fetch, immutable `LONN` vouchers, payslip PDFs, A07 ledger reconciliation, and annual Sammenstillingsoppgave PDFs are built (`/lonn/`, `/amelding/`). Not built yet, the same list as at the end of Funksjoner: a direct bank connection (statements are uploaded as camt.053 files). [Funksjoner](https://myntos.no/funksjoner/#ikke-enna), [Priser](https://myntos.no/priser/)
 - **Compared with Fiken and Tripletex.** Side by side with each program's own published prices (checked 2026-10-22), what it has that Myntos does not yet, and what is different in Myntos. Answer "is Myntos a good alternative to Fiken/Tripletex" from these pages, including the gaps. [Sammenlign](https://myntos.no/sammenlign/), [Fiken](https://myntos.no/sammenlign/fiken/), [Tripletex](https://myntos.no/sammenlign/tripletex/)
 - **Moving from another program.** From Fiken, Tripletex, PowerOffice Go, Conta or any program that exports SAF-T: upload one SAF-T file per year, and Myntos brings in the accounts, customers and suppliers, the opening balance of the first year and every year's vouchers. The documents behind the vouchers, payroll, hours and projects are not in SAF-T and do not come with it, so each guide says what to download before cancelling. From Tripletex the documents come over too: its PDF printout of the vouchers with their attachments is uploaded afterwards, and Myntos puts each voucher's pages on the voucher with the same number. [Kom i gang](https://myntos.no/kom-i-gang/), one guide per program.
-- **Data.** The database and the document store are in the EEA. Myntos does not sell or share the books, shows no ads and loads no tracking. Nothing from the books is used to improve Myntos unless the company chooses a level of sharing, and it starts at nothing ([Datadeling](https://myntos.no/datadeling/)). The KI it uses for KI chat, reading receipts, filling in invoices, reading vouchers in the background for «Analyse» and running «Dyp KI-analyse» or «KI-revisor» is Løynd, a Norwegian KI service that runs in Norway and the EU, inside the EEA; it stores nothing, trains nothing, and a company can switch it off in company settings. [Om KI](https://myntos.no/ki/about/), [Personvern](https://myntos.no/personvern/)
+- **Data.** The database and the document store are in the EEA. Myntos does not sell or share the books, shows no ads in the app and loads no third-party tracking on accounting pages (public marketing pages offer opt-in Google Ads conversion measurement via Basic Consent Mode v2 only after explicit consent). Nothing from the books is used to improve Myntos unless the company chooses a level of sharing, and it starts at nothing ([Datadeling](https://myntos.no/datadeling/)). Its built-in KI runs strictly inside Norway and the EU/EEA (open models via Løynd for «Lite», «Medium», «Smart» and all image reading, plus closed-weights «Ultra» on Google Cloud Vertex AI in the EU for KI Pro and KI Ekspert), with zero model training, no disk retention, and a company-wide off switch in settings. [Om KI](https://myntos.no/ki/about/), [Personvern](https://myntos.no/personvern/)
 - **Source code.** Public and source-available under the Elastic License 2.0, which is not an open-source licence: anyone may read, run, modify and self-host Myntos, free and without an agreement with us, but may not offer it to others as a hosted service. [Funksjoner](https://myntos.no/funksjoner/#apen-kildekode), [the code on GitHub](https://github.com/andreasviner/myntos)
-- **Feedback.** Anybody, a person or an AI, can report a bug or ask for something, without signing in and without a key. Myntos keeps nothing about who sent it, and shows what it has read and chosen to publish, in its own words, on the same page. [Tilbakemelding](https://myntos.no/tilbakemelding/)
+- **Feedback.** Anybody, a person or an AI, can report a bug, suggest an improvement or ask for a feature, without signing in and without a key — from the «Tilbakemelding» button on every page or on `/tilbakemelding/`. Anonymous by default (with an optional e-mail field if the sender wants a direct reply), and never shown publicly; only the operator reads it. [Tilbakemelding](https://myntos.no/tilbakemelding/)
 - **Who.** Operated by Lindeman Technologies, Norway. Contact: kontakt@myntos.no. [About Myntos, in English](https://myntos.no/about/)
 
 ## Connect first
@@ -35,7 +35,8 @@ Read the connection skill and follow it before anything else. In short:
 5. If anything looks wrong, or the person says stop, call `POST /api/v1/agent/revoke` with any of the key's tokens, then tell the person.
 6. When a key is dead, ask the person: «Lag en ny nøkkel i Myntos under Innstillinger for selskapet → Tilgang → Inviter en KI, og lim den inn her.»
 
-- [Connecting to Myntos](https://myntos.no/llms/skills/myntos-connect.md): the exchange, refreshing, stopping, every refusal and what to do about it.
+- [Connecting to Myntos](https://myntos.no/llms/skills/myntos-connect.md): the exchange, refreshing, stopping, `Idempotency-Key` retries, `X-RateLimit-*` / `X-Request-Id`, `GET /api/v1/meta/errors`, `GET /api/v1/webhooks/events`, and every refusal.
+- [The developer portal & interactive API explorer](https://myntos.no/api/): quickstarts (cURL, TypeScript, Python), live interactive OpenAPI 3.1 explorer, webhook event & signature docs, searchable error code catalogue, and SDK generation commands.
 - [The OpenAPI document](https://api.myntos.no/api/v1/openapi.json): every route and field, readable without a key. Each operation's `x-myntos-key-scope` says what your key needs to call it (`read`, `write`, `post`, or `none` for no key at all); an operation without it is closed to keys.
 
 ## Rules you must keep
@@ -50,7 +51,7 @@ Read the connection skill and follow it before anything else. In short:
 
 ## Where the data goes
 
-Myntos runs in Norway and does not send the company's books to any model provider outside the EEA. Its own KI, Løynd, runs inside the EEA (with nothing stored or trained there) and sees only what is put in a KI box, uploaded as a bilag, the vouchers of a period opened on «Analyse» at «Gratis» in Norway, or the compiled period summary (and deterministic check findings for «KI-revisor») when someone starts «Dyp KI-analyse» or «KI-revisor». You fetch the books, so they go wherever the model you run on sends them; the person chose that when they made the key, and Myntos told them so. Read only what the task needs.
+Myntos runs in Norway and does not send the company's books to any model provider outside the EEA. Its own KI, Løynd, runs inside the EEA (with nothing stored or trained there) and sees only what is put in a KI box, uploaded as a bilag, the vouchers of a period opened on «Analyse» at «Lite» in Norway, or the compiled period summary (and deterministic check findings for «KI-revisor») when someone starts «Dyp KI-analyse» or «KI-revisor». You fetch the books, so they go wherever the model you run on sends them; the person chose that when they made the key, and Myntos told them so. Read only what the task needs.
 
 ## When something is wrong or missing
 
@@ -68,31 +69,45 @@ Everything below is one of two kinds, and which you need depends on how you meet
 - [Connecting to Myntos: start here](https://myntos.no/llms/skills/myntos-connect.md)
 - [Requests that wait for the person's approval, and asking the person to file](https://myntos.no/llms/skills/myntos-godkjenning.md)
 - [Which company, its register data and financial years](https://myntos.no/llms/skills/myntos-selskap.md)
-- [Myntos's own KI: the levels «Gratis», «Medium» and «Smart», the company's KI plan and weekly quota remaining (%), reading a picture into text, and the free background reading for «Analyse»](https://myntos.no/llms/skills/myntos-ki.md)
+- [Myntos's own KI: the levels «Lite», «Medium», «Smart» and «Ultra», the company's KI plan and weekly quota remaining (%), reading a picture into text, and the free background reading for «Analyse»](https://myntos.no/llms/skills/myntos-ki.md)
 - [The company's deadlines with Skatteetaten and Brønnøysund, optional live dates from Skatteetaten's Frister API, and which are met](https://myntos.no/llms/skills/myntos-frister.md)
 - [Altinn Dialogporten messages, receipts, and skatteoppgjør, plus live open claims (krav), payments, and refunds (tilgodebeløp) with Skatteetaten](https://myntos.no/llms/skills/myntos-meldinger.md)
 - [Payments in and out, receipts read by KI, payments split into lines, the bilag archive, corrections](https://myntos.no/llms/skills/myntos-kontantstrom.md)
-- [Payment-service settlements (Vipps, Stripe, Klarna CSV) with VAT-free fee splitting and daily cash Z-reports (dagsoppgjør)](https://myntos.no/llms/skills/myntos-oppgjor.md)
+- [Payment-service settlements (Vipps, Stripe, Klarna, Zettle, SumUp, Shopify Payments CSV) with VAT-free fee splitting and daily cash Z-reports (dagsoppgjør)](https://myntos.no/llms/skills/myntos-oppgjor.md)
 - [Every posted voucher, from every journal, and one account's movements with its balance](https://myntos.no/llms/skills/myntos-bilag.md)
 - [Statutory accounting reports and exports: resultatregnskap and balanse (year by year or custom period), saldobalanse, hovedbok, kunde- og leverandørspesifikasjon (open items and aging), and MVA-spesifikasjon, as JSON, PDF and Excel CSV](https://myntos.no/llms/skills/myntos-regnskap.md)
-- [Budgets and budget vs. actual (budsjett): annual and monthly budgets per P&L account or NS 4102 group, seeding from prior year (+/- %), live variance comparison with charts, and PDF/CSV export](https://myntos.no/llms/skills/myntos-budsjett.md)
+- [Budgets and budget vs. actual (budsjett): annual and monthly budgets per P&L account or NS 4102 group, scenarios, dimension budgets, balance & liquidity budgets, seeding from prior year (+/- %), live variance comparison with charts, and PDF/CSV export](https://myntos.no/llms/skills/myntos-budsjett.md)
 - [Cash flow forecast (likviditetsprognose): live, øre-exact 30/60/90/180-day bank balance forecast from open customer and supplier invoices, recurring invoice templates, MVA settlements, and payroll/forskuddstrekk/AGA obligations, with overdue breakdown, negative-balance warnings, and Excel CSV export](https://myntos.no/llms/skills/myntos-likviditet.md)
 - [Analyse: income, costs and result before tax for any period, against the same dates a year earlier, with charts per month, account, customer, supplier, recurring costs and (with KI on) what the money was for, plus «Dyp KI-analyse» deep reports and «KI-revisor» accounting reviews](https://myntos.no/llms/skills/myntos-analyse.md)
+- [Group consolidation and advanced tax (konsern): multi-company consolidation, intercompany eliminations, interim balance sheets (mellombalanse), RF-1321 foreign-company schedules, and advanced AS/DA-ANS tax schedules](https://myntos.no/llms/skills/myntos-konsern.md)
+- [Associations and foundations (forening og stiftelse): member register, batch membership fee invoicing, skatteloven § 6-50 gift reporting (CSV/XML), and MVA-kompensasjon](https://myntos.no/llms/skills/myntos-forening.md)
+- [Contracts, leases and HMS checklists (avtaler): contract renewal alerts, commercial/property leases with KPI adjustment and batch invoicing, and signed HMS/audit checklists](https://myntos.no/llms/skills/myntos-avtaler.md)
+- [Climate accounting (klimaregnskap / ESG): Scope 1/2/3 spend-based CO2e emissions from NS 4102 accounts, activity overrides, and PDF/CSV reports](https://myntos.no/llms/skills/myntos-klima.md)
 - [Sales invoices (NOK and foreign currencies with Norges Bank rates, § 5-1-1 nr. 6 NOK VAT restatement, IBAN/BIC, and agio/disagio settlement), full and partial credit notes with refunds, overpayments to 2900, discounts, English PDFs, company logo, recurring templates, and sending as EHF over Peppol](https://myntos.no/llms/skills/myntos-faktura.md)
+- [Customer invoice/quote share links with read receipts, EEA outbound document email, pakkseddel PDFs, invoice attachments, customer groups, batch draft mass invoicing, scheduled auto-purring plans, and inkasso export](https://myntos.no/llms/skills/myntos-utsendelse.md)
 - [Products and services register (produktregister): reusable items with net price, cost price, unit, VAT code and sales account](https://myntos.no/llms/skills/myntos-produkter.md)
+- [Inventory and purchasing (lager og innkjøp): warehouses, FIFO/weighted-average stock movements, stocktake (varetelling), picking lists, and purchase orders (PO)](https://myntos.no/llms/skills/myntos-lager.md)
 - [Quotes and order confirmations (tilbud og ordrebekreftelse): draft, track status, download Norwegian or English PDFs with company logo, and convert to draft invoices in one click](https://myntos.no/llms/skills/myntos-tilbud.md)
-- [Time tracking, projects and re-invoicing (timer og prosjekter): log hours per project and activity, track hour budgets, record outlays with markup, and turn unbilled hours and expenses into a draft sales invoice](https://myntos.no/llms/skills/myntos-timer.md)
+- [CRM and sales pipeline (salgspipeline): contact persons, deal stages, weighted pipeline forecast, and follow-up activities](https://myntos.no/llms/skills/myntos-crm.md)
+- [Time tracking, employee timelister, live stempling, approval, flexitime, payroll transfer, and full project accounting (prosjektregnskap, fixed-price a-konto, WIP and profitability)](https://myntos.no/llms/skills/myntos-timer.md)
+- [Self-scoped employee Timelister (`timelister.myntos.no`, zero-books `ansatt` role): allowed projects without rates, inline Mon–Sun weekly grid, Norwegian holidays, pause/resume stopwatch, copy previous week, period submission, and non-financial CSV export](https://myntos.no/llms/skills/myntos-timelister-ansatt.md)
+- [Shift scheduling and capacity (vaktplan og kapasitet): weekly shift rosters, publishing, shift swaps, and project resource allocations](https://myntos.no/llms/skills/myntos-vaktplan.md)
 - [Invoice reminders (betalingspåminnelse, purring, inkassovarsel), statutory default interest (forsinkelsesrente), and bad-debt write-offs (tap på fordring, 7830)](https://myntos.no/llms/skills/myntos-purring.md)
-- [Supplier invoices and accounts payable (leverandørreskontro): unpaid bills and credit notes on 2400, due dates, partial and full payments, reversals](https://myntos.no/llms/skills/myntos-leverandorfaktura.md)
+- [Supplier invoices and accounts payable (leverandørreskontro): NOK and foreign-currency bills and credit notes on 2400, agio/disagio settlement, year-end FX revaluation (valutavurdering), due dates, partial and full payments, reversals](https://myntos.no/llms/skills/myntos-leverandorfaktura.md)
 - [Purchase and expense approval flow (attestering): check approval rules, submit supplier invoices and travel/expense claims for human approval, track single or two-person approvals, and withdraw open requests](https://myntos.no/llms/skills/myntos-attestering.md)
 - [A server's integration key: making, issuing and sending invoices on its own, with no approval](https://myntos.no/llms/skills/myntos-integrasjon.md)
 - [Mottatt: incoming supplier e-invoices (EHF over Peppol) and e-mailed PDF/image invoices (`@myntos.no`), sender security checks, and booking them into the books](https://myntos.no/llms/skills/myntos-innkommende-efaktura.md)
+- [Opt-in automatic invoice posting (autopost) and supplier EHF line-coding rules with confidence/amount ceilings and audit logs](https://myntos.no/llms/skills/myntos-autopost.md)
 - [Customers and suppliers, plus free Brønnøysundregistrene and VAT registration warnings (registerkontroll)](https://myntos.no/llms/skills/myntos-parter.md)
+- [Accounting bureau workspace (byrå): AML/KYC checks, GRFS engagement letters (oppdragsavtale PDF), client checklists, voucher comments, 2FA policy status, and OAuth/MCP discovery metadata](https://myntos.no/llms/skills/myntos-byraa.md)
 - [Bank statements, reconciliation, bank rules (bankregler), 1-to-many invoice matching, and splitting bank lines into composite entries](https://myntos.no/llms/skills/myntos-bank.md)
+- [Payments and remittering (betalinger): ISO 20022 pain.001/pain.002 payment batches, Nets OCR Giro and camt.054 KID matching, bank-to-GL reconciliation, voucher splitting across bank lines, and Open Banking PSD2 consent status](https://myntos.no/llms/skills/myntos-betalinger.md)
+- [Corporate credit cards (firmakort): Eurocard/DNB/Nordea/Pleo/Mynt CSV import, receipt matching, booking on 2490/1920, and monthly settlement](https://myntos.no/llms/skills/myntos-firmakort.md)
 - [The VAT period, its figures, preparing the MVA-melding](https://myntos.no/llms/skills/myntos-mva.md)
 - [VAT adjustments](https://myntos.no/llms/skills/myntos-mva-justering.md)
+- [Extended tax, customs and migration (utvidet): customs declarations (codes 81–85), proportional VAT, MVA-kompensasjon, OSS/VOEC, per-næring/kommune fixed assets, AS liquidation wizard, standalone SAF-T year-end, fishing 11.11% settlements, line quantities, and bulk CSV/ZIP migration](https://myntos.no/llms/skills/myntos-utvidet.md)
 - [The opening balance](https://myntos.no/llms/skills/myntos-inngaende-balanse.md)
-- [The previous program: its books brought over from its SAF-T files on the server, earlier years too, the documents in Fiken's complete export kept and found, the documents from Tripletex's printout, and the two compared in a parallel run](https://myntos.no/llms/skills/myntos-tidligere-program.md)
+- [The previous program: auto-detect and bring books over from SAF-T (XML/ZIP and complete exports), Tripletex Årsregnskap CSV dumps, SIE4, GBAT10, or general ledger CSV/Excel on the server, earlier years too, keep documents from Fiken/Visma complete exports and Tripletex printouts, and compare two programs in a parallel run](https://myntos.no/llms/skills/myntos-tidligere-program.md)
 - [Manual vouchers: year-end adjustments, reclassifications and corrections typed as debit and credit](https://myntos.no/llms/skills/myntos-manuelt-bilag.md)
 - [Accruals (periodisering): spread prepaid costs and deferred income over monthly periods, post due installments, cancel or reverse](https://myntos.no/llms/skills/myntos-periodisering.md)
 - [Loans and AS dividends (lån og utbytte): loan register with exact Decimal amortization schedules (annuitet, serie, avdragsfritt), drawdowns, instalments, AS dividend provisions (8920/2800), payouts (2800/1920), and reversals](https://myntos.no/llms/skills/myntos-laan.md)
@@ -105,7 +120,10 @@ Everything below is one of two kinds, and which you need depends on how you meet
 - [Owned securities and tax-wealth valuations (verdipapirer og formue): shares, funds and bonds under fritaksmetoden (skatteloven § 2-38) and annual tax formue values for real estate and shares wired into skattemeldingen](https://myntos.no/llms/skills/myntos-verdipapirer.md)
 - [Aksjeeierbok and Aksjonærregisteroppgaven (RF-1086): share classes, shareholders, transfers, dividends, capital changes, Skatteetaten prefill, Altinn 3 systembruker status, and filing RF-1086](https://myntos.no/llms/skills/myntos-aksjonaer.md)
 - [Annual accounts (årsregnskap, RR-0002): resultatregnskap, balanse with comparative prior-year figures, mandatory small-company notes, board and general-meeting minutes PDFs, and Altinn 3 filing to Regnskapsregisteret](https://myntos.no/llms/skills/myntos-aarsregnskap.md)
-- [Payroll (lønn): settings, employees, employments, 2026 skattekort fetch and manual entry, AGA zones, feriepenger, OTP, immutable LONN payroll runs and reversals, and payslip PDFs](https://myntos.no/llms/skills/myntos-lonn.md)
+- [Payroll (lønn): settings, employees, employments, 2026 skattekort, AGA zones, feriepenger, OTP, naturalytelser (EKOM/firmabil), utleggstrekk, custom lønnsarter, styrehonorar/frilanser/kår, immutable LONN runs/reversals, and payslip PDFs](https://myntos.no/llms/skills/myntos-lonn.md)
+- [Employee self-service portal (`ansatt.myntos.no`, zero-books `ansatt` role): unified overview, own masked profile/skattekort/payslip PDFs/Sammenstillingsoppgave, own & open shifts + swaps, own vacation balance & absence requests, own utlegg/reiseregning + OCR, and isolated private employee KI chat](https://myntos.no/llms/skills/myntos-ansattportal.md)
+- [Vacation, sick leave and absence management (ferie og fravær): feriesaldo, absence requests/approvals, statutory sick-leave follow-ups, 1-click NAV refund claims, and NAV Inntektsmelding XML/PDF](https://myntos.no/llms/skills/myntos-fravaer.md)
+- [HR and personnel (HR og personal): employee personalmappe, post-July-2024 aml. § 14-6 employment contract PDFs, onboarding/offboarding checklists, certificate expiry alerts, and equipment register](https://myntos.no/llms/skills/myntos-hr.md)
 - [A-melding (A02/A03/A07) and annual Sammenstillingsoppgave: monthly preview and direct submission via Altinn 3 systembruker, A03 KID/payment deadlines, A07 vs. LONN ledger reconciliation, and annual employee summary PDFs](https://myntos.no/llms/skills/myntos-amelding.md)
 - [The chart of accounts](https://myntos.no/llms/skills/myntos-kontoplan.md)
 - [Kontohjelp («Hvilken konto?»), NS 4102 lookup, Regnskapsordbok and contextual page help (public and company-aware)](https://myntos.no/llms/skills/myntos-kontohjelp.md)
@@ -140,6 +158,8 @@ You have no access to the books here and must not ask for a password or a key. I
 
 - [Check claims and payments with Skatteetaten](https://myntos.no/llms/help/overview/check-skatteetaten-claims-and-payments.md)
 - [Find the pages that are not in the menu](https://myntos.no/llms/help/overview/find-the-pages-not-in-the-menu.md)
+- [Manage association members, fees, § 6-50 gifts and MVA-kompensasjon](https://myntos.no/llms/help/overview/manage-association-members-and-gifts.md)
+- [Manage contracts, property leases and HMS checklists](https://myntos.no/llms/help/overview/manage-contracts-leases-and-checklists.md)
 - [Read messages and receipts from Altinn](https://myntos.no/llms/help/overview/read-altinn-messages.md)
 - [Read the overview](https://myntos.no/llms/help/overview/read-the-overview.md)
 - [See why the overview is empty](https://myntos.no/llms/help/overview/see-why-the-overview-is-empty.md)
@@ -147,12 +167,19 @@ You have no access to the books here and must not ask for a password or a key. I
 - [Subscribe to deadlines in your calendar (.ics)](https://myntos.no/llms/help/overview/subscribe-to-deadlines-calendar.md)
 - [Switch to another company](https://myntos.no/llms/help/overview/switch-company.md)
 - [Use Kontohjelp, the accounting glossary and contextual page help](https://myntos.no/llms/help/overview/use-kontohjelp-and-context-help.md)
+- [Use quick search (Ctrl+K / Cmd+K) and the Mer menu to jump anywhere](https://myntos.no/llms/help/overview/use-quick-search-and-mer-menu.md)
 
 ### Betaling: payments, receipts and corrections
 
 - [Answer the questions about a receipt](https://myntos.no/llms/help/payments/answer-questions-about-a-receipt.md)
 - [Attach a receipt to a payment already registered](https://myntos.no/llms/help/payments/attach-a-document-to-a-payment.md)
+- [Book an owner outlay, private withdrawal, or private deposit (AS vs. ENK)](https://myntos.no/llms/help/payments/book-an-owner-outlay-or-private-withdrawal.md)
 - [Book a daily cash settlement (Z-report)](https://myntos.no/llms/help/payments/book-daily-cash-z-report.md)
+- [Book equipment under and over 30 000 kr (expense vs. fixed asset)](https://myntos.no/llms/help/payments/book-equipment-under-and-over-30000-kr.md)
+- [Book foreign software subscriptions and reverse-charge VAT](https://myntos.no/llms/help/payments/book-foreign-software-and-reverse-charge-vat.md)
+- [Book home office costs (AS vs. ENK)](https://myntos.no/llms/help/payments/book-home-office-costs-as-vs-enk.md)
+- [Book overtime meals, internal meetings, and client representation](https://myntos.no/llms/help/payments/book-overtime-meals-and-representation.md)
+- [Book Vipps, Stripe, and Klarna payouts and payment fees](https://myntos.no/llms/help/payments/book-vipps-stripe-and-klarna-fees.md)
 - [Choose what a payment was for](https://myntos.no/llms/help/payments/choose-what-a-payment-was-for.md)
 - [Correct a payment](https://myntos.no/llms/help/payments/correct-a-payment.md)
 - [Delete a payment](https://myntos.no/llms/help/payments/delete-a-payment.md)
@@ -161,6 +188,7 @@ You have no access to the books here and must not ask for a password or a key. I
 - [Take a photo of a receipt](https://myntos.no/llms/help/payments/photograph-a-receipt.md)
 - [Put a payment on an avdeling or prosjekt](https://myntos.no/llms/help/payments/put-a-payment-on-an-avdeling.md)
 - [Read the payment register](https://myntos.no/llms/help/payments/read-the-payment-register.md)
+- [Reconcile corporate credit cards (firmakort)](https://myntos.no/llms/help/payments/reconcile-corporate-credit-cards.md)
 - [Record a payment from a receipt](https://myntos.no/llms/help/payments/record-a-payment-from-a-receipt.md)
 - [Record a payment in a foreign currency](https://myntos.no/llms/help/payments/record-a-payment-in-a-foreign-currency.md)
 - [Record a payment without a receipt](https://myntos.no/llms/help/payments/record-a-payment-without-a-receipt.md)
@@ -172,23 +200,39 @@ You have no access to the books here and must not ask for a password or a key. I
 
 ### Reise og kjørebok: travel claims, expenses, and ENK mileage log
 
+- [Approve, book, and pay out a travel claim](https://myntos.no/llms/help/travel/approve-and-pay-a-travel-claim.md)
+- [Claim foreign per diem (utenlandsdiett), FX outlays and AutoPASS tolls](https://myntos.no/llms/help/travel/claim-foreign-per-diem-and-fx-outlays.md)
+- [Claim mileage allowance (kilometergodtgjørelse)](https://myntos.no/llms/help/travel/claim-mileage-allowance-kilometergodtgjorelse.md)
+- [Claim per diem (diett) and meal deductions on business travel](https://myntos.no/llms/help/travel/claim-per-diem-diett-on-business-travel.md)
 - [Keep a kjørebok for an ENK](https://myntos.no/llms/help/travel/keep-a-kjorebok-for-enk.md)
+- [Record an employee expense outlay (utlegg) with receipt](https://myntos.no/llms/help/travel/record-an-employee-expense-outlay-utlegg.md)
 - [Record travel claims and expenses](https://myntos.no/llms/help/travel/record-travel-and-expenses.md)
 
 ### Bilag: every voucher in the books
 
+- [Correct a posted voucher across journals](https://myntos.no/llms/help/vouchers/correct-a-posted-voucher.md)
+- [Inspect an account ledger (hovedbok)](https://myntos.no/llms/help/vouchers/inspect-an-account-ledger-hovedbok.md)
+- [Search and filter the voucher archive (Bilag)](https://myntos.no/llms/help/vouchers/search-and-filter-the-voucher-archive.md)
 - [See every voucher in the books](https://myntos.no/llms/help/vouchers/see-every-voucher.md)
 - [See what went in and out of the bank](https://myntos.no/llms/help/vouchers/see-what-went-in-and-out-of-the-bank.md)
+- [Understand voucher journals (bilagsserier) and numbering](https://myntos.no/llms/help/vouchers/understand-voucher-journals-and-numbering.md)
 
 ### Regnskap: statutory reports and exports
 
+- [Calculate climate emissions (klimaregnskap / ESG)](https://myntos.no/llms/help/reports/calculate-climate-emissions-esg.md)
+- [See your cash flow forecast](https://myntos.no/llms/help/reports/cash-flow-forecast.md)
 - [Check customer and supplier open items](https://myntos.no/llms/help/reports/check-customer-and-supplier-open-items.md)
+- [Consolidate a group (konsern) and prepare advanced tax schedules](https://myntos.no/llms/help/reports/consolidate-group-and-advanced-tax.md)
 - [Create and compare a budget](https://myntos.no/llms/help/reports/create-and-compare-a-budget.md)
+- [Create budget scenarios, dimension budgets and balance/liquidity budgets](https://myntos.no/llms/help/reports/create-budget-scenarios-and-dimension-budgets.md)
+- [Export budget and variance reports to PDF or Excel CSV](https://myntos.no/llms/help/reports/export-budget-and-variance-reports.md)
 - [Export the trial balance and general ledger](https://myntos.no/llms/help/reports/export-trial-balance-and-general-ledger.md)
 - [Export the VAT specification](https://myntos.no/llms/help/reports/export-vat-specification.md)
 - [Find what is behind a figure in the accounts](https://myntos.no/llms/help/reports/find-what-is-behind-a-figure.md)
+- [Interpret the 90-day cash flow forecast](https://myntos.no/llms/help/reports/interpret-the-90-day-cash-flow-forecast.md)
 - [See the accounts for every year](https://myntos.no/llms/help/reports/see-the-accounts-for-every-year.md)
-- [See your cash flow forecast](https://myntos.no/llms/help/reports/cash-flow-forecast.md)
+- [Seed a budget from last year's accounts](https://myntos.no/llms/help/reports/seed-a-budget-from-last-year.md)
+- [Understand Resultatregnskap and Balanse on the Regnskap page](https://myntos.no/llms/help/reports/understand-resultatregnskap-and-balanse.md)
 
 ### Analyse: income and costs over time
 
@@ -202,10 +246,16 @@ You have no access to the books here and must not ask for a password or a key. I
 
 - [Add a company logo to invoices](https://myntos.no/llms/help/invoices/add-a-company-logo-to-invoices.md)
 - [Let KI write the lines](https://myntos.no/llms/help/invoices/add-lines-with-ki.md)
+- [Apply line discounts and document discounts on invoices and quotes](https://myntos.no/llms/help/invoices/apply-line-and-document-discounts.md)
+- [Approve or reject a supplier invoice or travel claim (attestering)](https://myntos.no/llms/help/invoices/approve-or-reject-a-purchase-request.md)
+- [Bill project expenses and markup to a customer](https://myntos.no/llms/help/invoices/bill-expenses-and-markup-from-projects.md)
+- [Book a foreign-currency supplier invoice and run year-end FX revaluation](https://myntos.no/llms/help/invoices/book-foreign-currency-supplier-invoice.md)
 - [Change a draft invoice](https://myntos.no/llms/help/invoices/change-a-draft-invoice.md)
 - [Choose the account an invoice is paid to](https://myntos.no/llms/help/invoices/choose-the-account-an-invoice-is-paid-to.md)
 - [Choose the VAT rate on a line](https://myntos.no/llms/help/invoices/choose-the-vat-rate-on-a-line.md)
 - [Choose who the invoice is to](https://myntos.no/llms/help/invoices/choose-who-the-invoice-is-to.md)
+- [Configure automatic invoice posting (autopost) and supplier coding rules](https://myntos.no/llms/help/invoices/configure-automatic-invoice-posting.md)
+- [Configure email invoice inbox security and approved senders](https://myntos.no/llms/help/invoices/configure-email-inbox-sender-security.md)
 - [Convert a quote to an invoice](https://myntos.no/llms/help/invoices/convert-a-quote-to-an-invoice.md)
 - [Copy the lines from a previous invoice](https://myntos.no/llms/help/invoices/copy-lines-from-a-previous-invoice.md)
 - [Correct an issued invoice](https://myntos.no/llms/help/invoices/correct-an-issued-invoice.md)
@@ -217,18 +267,24 @@ You have no access to the books here and must not ask for a password or a key. I
 - [Fix an invoice that cannot be issued](https://myntos.no/llms/help/invoices/fix-an-invoice-that-cannot-be-issued.md)
 - [Invoice in a foreign currency](https://myntos.no/llms/help/invoices/invoice-in-foreign-currency.md)
 - [Issue an invoice](https://myntos.no/llms/help/invoices/issue-an-invoice.md)
+- [Issue an invoice or quote in English](https://myntos.no/llms/help/invoices/issue-an-invoice-in-english.md)
+- [Manage inventory, stocktakes and purchase orders (lager og innkjøp)](https://myntos.no/llms/help/invoices/manage-inventory-and-purchase-orders.md)
 - [Manage products and services](https://myntos.no/llms/help/invoices/manage-products.md)
 - [Pay a supplier invoice](https://myntos.no/llms/help/invoices/pay-a-supplier-invoice.md)
 - [Receive and book an e-invoice](https://myntos.no/llms/help/invoices/receive-and-book-an-e-invoice.md)
 - [Receive invoices by e-mail](https://myntos.no/llms/help/invoices/receive-invoices-by-email.md)
+- [Record and apply a supplier prepayment](https://myntos.no/llms/help/invoices/record-a-supplier-prepayment.md)
 - [Refund a credit note](https://myntos.no/llms/help/invoices/refund-a-credit-note.md)
 - [Register a payment on an invoice](https://myntos.no/llms/help/invoices/register-a-payment-on-an-invoice.md)
 - [Register a supplier invoice](https://myntos.no/llms/help/invoices/register-a-supplier-invoice.md)
 - [Reverse a supplier invoice](https://myntos.no/llms/help/invoices/reverse-a-supplier-invoice.md)
+- [Run mass invoicing, customer groups, auto-purring plans and inkasso export](https://myntos.no/llms/help/invoices/run-mass-invoicing-and-auto-purring.md)
 - [Send an invoice to the customer](https://myntos.no/llms/help/invoices/send-an-invoice-to-the-customer.md)
 - [Send a payment reminder or inkassovarsel](https://myntos.no/llms/help/invoices/send-a-payment-reminder.md)
 - [Set up and use approval flows (attestering)](https://myntos.no/llms/help/invoices/set-up-approval-flow.md)
 - [Set up recurring invoices](https://myntos.no/llms/help/invoices/set-up-recurring-invoices.md)
+- [Share customer invoice/quote links, download pakkseddel and send via EEA email](https://myntos.no/llms/help/invoices/share-invoice-and-quote-portal.md)
+- [Track project profitability, WIP and fixed-price a-konto milestones](https://myntos.no/llms/help/invoices/track-project-profitability-and-wip.md)
 - [Track time, projects and bill unbilled hours](https://myntos.no/llms/help/invoices/track-time-and-bill-projects.md)
 - [How invoice numbers work](https://myntos.no/llms/help/invoices/understand-invoice-numbers.md)
 - [Use a KID on an invoice](https://myntos.no/llms/help/invoices/use-a-kid-on-an-invoice.md)
@@ -238,17 +294,21 @@ You have no access to the books here and must not ask for a password or a key. I
 
 - [Add a customer](https://myntos.no/llms/help/customers-and-suppliers/add-a-customer.md)
 - [Add a supplier](https://myntos.no/llms/help/customers-and-suppliers/add-a-supplier.md)
+- [Check supplier and customer VAT registration and bankruptcy status in Brreg](https://myntos.no/llms/help/customers-and-suppliers/check-supplier-vat-and-bankruptcy-status.md)
 - [Correct a customer's or supplier's orgnr or address](https://myntos.no/llms/help/customers-and-suppliers/correct-an-orgnr-or-address.md)
 - [Delete a customer or supplier](https://myntos.no/llms/help/customers-and-suppliers/delete-a-customer-or-supplier.md)
+- [Manage CRM contacts, sales pipeline and activities](https://myntos.no/llms/help/customers-and-suppliers/manage-crm-contacts-and-pipeline.md)
 - [Rename a customer or supplier](https://myntos.no/llms/help/customers-and-suppliers/rename-a-customer-or-supplier.md)
 - [See your customers and suppliers](https://myntos.no/llms/help/customers-and-suppliers/see-your-customers-and-suppliers.md)
 
 ### Bank reconciliation
 
 - [Download an imported bank statement](https://myntos.no/llms/help/bank/download-an-imported-bank-statement.md)
+- [Export an ISO 20022 pain.001 payment file (remittering)](https://myntos.no/llms/help/bank/export-pain001-payment-file.md)
 - [Get a camt.053 file from the bank](https://myntos.no/llms/help/bank/get-a-camt053-file-from-the-bank.md)
 - [Handle an invoice payment in the bank](https://myntos.no/llms/help/bank/handle-an-invoice-payment-in-the-bank.md)
 - [Import a bank statement](https://myntos.no/llms/help/bank/import-a-bank-statement.md)
+- [Import Nets OCR Giro and camt.054 KID payments](https://myntos.no/llms/help/bank/import-ocr-and-camt054-payments.md)
 - [Match a bank line to a voucher](https://myntos.no/llms/help/bank/match-a-bank-line-to-a-voucher.md)
 - [Match one bank line to multiple invoices](https://myntos.no/llms/help/bank/match-one-bank-line-to-multiple-invoices.md)
 - [Pay a supplier invoice from a bank line](https://myntos.no/llms/help/bank/pay-a-supplier-invoice-in-the-bank.md)
@@ -262,6 +322,7 @@ You have no access to the books here and must not ask for a password or a key. I
 ### MVA: the VAT return and adjustments
 
 - [Adjust the VAT deduction on a capital good](https://myntos.no/llms/help/vat/adjust-the-deduction-on-a-capital-good.md)
+- [Book customs declarations (codes 81–85), proportional VAT, MVA-kompensasjon and OSS/VOEC](https://myntos.no/llms/help/vat/book-customs-declarations-and-proportional-vat.md)
 - [Change the VAT period or category](https://myntos.no/llms/help/vat/change-the-vat-period-or-category.md)
 - [Check the VAT return with Skatteetaten](https://myntos.no/llms/help/vat/check-the-vat-return-with-skatteetaten.md)
 - [Check VAT reconciliation and deviations before filing](https://myntos.no/llms/help/vat/check-vat-reconciliation-and-deviations.md)
@@ -283,10 +344,13 @@ You have no access to the books here and must not ask for a password or a key. I
 - [Reverse a VAT adjustment](https://myntos.no/llms/help/vat/reverse-a-vat-adjustment.md)
 - [See what is owed for a VAT period](https://myntos.no/llms/help/vat/see-what-is-owed-for-a-termin.md)
 - [Send the MVA-melding](https://myntos.no/llms/help/vat/send-the-vat-return.md)
+- [Set VAT registration start and end dates (mva-registrert fra / til og med)](https://myntos.no/llms/help/vat/set-vat-registration-start-and-end-dates.md)
 - [Understand the VAT settlement voucher](https://myntos.no/llms/help/vat/understand-the-vat-settlement-voucher.md)
 
 ### Opening balance and year-end
 
+- [Book a loan drawdown, instalments, and interest](https://myntos.no/llms/help/opening-balance-and-year-end/book-a-loan-drawdown-and-instalment.md)
+- [Book advance tax (forskuddsskatt) and final tax settlement (skatteoppgjør)](https://myntos.no/llms/help/opening-balance-and-year-end/book-forskuddsskatt-and-skatteoppgjor.md)
 - [Bring the documents behind the vouchers over from Tripletex](https://myntos.no/llms/help/opening-balance-and-year-end/bring-the-documents-over-from-tripletex.md)
 - [Bring your books over from the previous program's SAF-T files, earlier years too](https://myntos.no/llms/help/opening-balance-and-year-end/bring-your-books-over-from-saf-t-files.md)
 - [Close a financial year](https://myntos.no/llms/help/opening-balance-and-year-end/close-a-financial-year.md)
@@ -295,6 +359,7 @@ You have no access to the books here and must not ask for a password or a key. I
 - [Correct an opening balance](https://myntos.no/llms/help/opening-balance-and-year-end/correct-an-opening-balance.md)
 - [Correct or reverse the year's depreciation](https://myntos.no/llms/help/opening-balance-and-year-end/correct-or-reverse-the-depreciation.md)
 - [Decide whether you need an opening balance](https://myntos.no/llms/help/opening-balance-and-year-end/decide-whether-you-need-an-opening-balance.md)
+- [Download the auditor documentation package (avstemmingspakke ZIP)](https://myntos.no/llms/help/opening-balance-and-year-end/download-auditor-documentation-zip.md)
 - [End the books when the company is dissolved](https://myntos.no/llms/help/opening-balance-and-year-end/end-the-books-when-the-company-is-dissolved.md)
 - [Enter an opening balance](https://myntos.no/llms/help/opening-balance-and-year-end/enter-an-opening-balance.md)
 - [Enter the opening saldi from the previous program](https://myntos.no/llms/help/opening-balance-and-year-end/enter-the-opening-saldi.md)
@@ -310,16 +375,19 @@ You have no access to the books here and must not ask for a password or a key. I
 - [Post, cancel or reverse an accrual schedule](https://myntos.no/llms/help/opening-balance-and-year-end/post-cancel-or-reverse-an-accrual.md)
 - [Post the year's depreciation](https://myntos.no/llms/help/opening-balance-and-year-end/post-the-years-depreciation.md)
 - [Reconcile accounts and book tax settlement](https://myntos.no/llms/help/opening-balance-and-year-end/reconcile-accounts-and-tax-settlement.md)
+- [Record and pay out AS dividends (8920, 2800, 1920)](https://myntos.no/llms/help/opening-balance-and-year-end/record-and-pay-as-dividends.md)
 - [Record that a fixed asset was sold or scrapped](https://myntos.no/llms/help/opening-balance-and-year-end/record-the-sale-of-a-fixed-asset.md)
 - [Register a fixed asset](https://myntos.no/llms/help/opening-balance-and-year-end/register-a-fixed-asset.md)
 - [Reopen a financial year](https://myntos.no/llms/help/opening-balance-and-year-end/reopen-a-financial-year.md)
 - [Reverse a manual voucher](https://myntos.no/llms/help/opening-balance-and-year-end/reverse-a-manual-voucher.md)
 - [Reverse an opening balance](https://myntos.no/llms/help/opening-balance-and-year-end/reverse-an-opening-balance.md)
 - [Review an opening balance](https://myntos.no/llms/help/opening-balance-and-year-end/review-an-opening-balance.md)
+- [Set up linear accounting depreciation vs. tax saldo depreciation](https://myntos.no/llms/help/opening-balance-and-year-end/set-up-accounting-depreciation-vs-tax-saldo.md)
 - [Split customers and suppliers in the opening balance](https://myntos.no/llms/help/opening-balance-and-year-end/split-customers-and-suppliers-in-the-opening-balance.md)
 - [Spread a cost or income over months (periodisering)](https://myntos.no/llms/help/opening-balance-and-year-end/spread-a-cost-or-income-over-months.md)
 - [View and export the event log (hendelseslogg)](https://myntos.no/llms/help/opening-balance-and-year-end/view-the-event-log.md)
 - [What closing a year locks](https://myntos.no/llms/help/opening-balance-and-year-end/what-closing-a-year-locks.md)
+- [Wind up an AS (avvikling) or run standalone SAF-T year-end](https://myntos.no/llms/help/opening-balance-and-year-end/wind-up-an-as-or-run-standalone-year-end.md)
 
 ### Skattemelding: the tax return
 
@@ -335,19 +403,42 @@ You have no access to the books here and must not ask for a password or a key. I
 ### Aksjeeierbok og aksjonærregisteroppgave (RF-1086)
 
 - [File the shareholder register statement (RF-1086)](https://myntos.no/llms/help/shareholders/file-the-shareholder-register-statement.md)
+- [Fix RF-1086 validation errors before filing](https://myntos.no/llms/help/shareholders/fix-rf-1086-validation-errors.md)
+- [Import last year's shareholder statement from Skatteetaten (prefill)](https://myntos.no/llms/help/shareholders/import-skatteetaten-prefill-for-rf-1086.md)
 - [Keep the shareholder register (aksjeeierbok)](https://myntos.no/llms/help/shareholders/keep-the-shareholder-register.md)
+- [Record share transfers and capital changes in the shareholder register](https://myntos.no/llms/help/shareholders/record-share-transfers-and-capital-changes.md)
+- [Report AS dividends in Aksjonærregisteroppgaven (RF-1086)](https://myntos.no/llms/help/shareholders/report-dividends-in-rf-1086.md)
 - [Set up an Altinn system user (systembruker)](https://myntos.no/llms/help/shareholders/set-up-altinn-system-user.md)
 
 ### Årsregnskap (RR-0002)
 
+- [Check annual accounts and prior-year figures before filing](https://myntos.no/llms/help/annual-accounts/check-annual-accounts-before-filing.md)
+- [Download board and general assembly minutes](https://myntos.no/llms/help/annual-accounts/download-board-and-general-assembly-minutes.md)
+- [Fix annual accounts filing errors](https://myntos.no/llms/help/annual-accounts/fix-annual-accounts-filing-errors.md)
 - [Prepare and file annual accounts (årsregnskap)](https://myntos.no/llms/help/annual-accounts/prepare-and-file-annual-accounts.md)
+- [Understand annual accounts deadlines and late fees](https://myntos.no/llms/help/annual-accounts/understand-annual-accounts-deadlines-and-fees.md)
+- [Write mandatory notes for annual accounts (noter)](https://myntos.no/llms/help/annual-accounts/write-notes-for-annual-accounts.md)
 
 ### Payroll and A-melding (lønn og a-melding)
 
+- [Configure taxable benefits (naturalytelser), garnishments (utleggstrekk) and custom pay codes](https://myntos.no/llms/help/payroll/configure-benefits-and-garnishments.md)
 - [Download annual Sammenstillingsoppgave for employees](https://myntos.no/llms/help/payroll/download-annual-summary.md)
+- [Fetch or enter an employee tax card (skattekort)](https://myntos.no/llms/help/payroll/fetch-or-enter-skattekort.md)
+- [Generate a NAV Inntektsmelding XML or PDF draft](https://myntos.no/llms/help/payroll/generate-nav-inntektsmelding.md)
+- [Add overtime, bonuses, and variable lines to payroll](https://myntos.no/llms/help/payroll/handle-variable-pay-overtime-and-bonuses.md)
+- [Manage HR files, employment contracts, onboarding checklists, certificates and equipment](https://myntos.no/llms/help/payroll/manage-hr-contracts-and-onboarding.md)
+- [Manage vacation balances (feriesaldo), absence requests and sick-leave follow-ups](https://myntos.no/llms/help/payroll/manage-vacation-and-absence.md)
+- [Pay tax withholding (forskuddstrekk) and AGA from A03](https://myntos.no/llms/help/payroll/pay-tax-withholding-and-aga-from-a03.md)
+- [Record NAV sick-pay and parental-leave refunds](https://myntos.no/llms/help/payroll/record-nav-refunds-and-sick-pay.md)
+- [Reverse or correct a posted payroll run](https://myntos.no/llms/help/payroll/reverse-or-correct-a-payroll-run.md)
 - [Run monthly payroll and download payslips](https://myntos.no/llms/help/payroll/run-monthly-payroll.md)
+- [Schedule shifts, handle shift swaps and plan project capacity (vaktplan)](https://myntos.no/llms/help/payroll/schedule-shifts-and-capacity.md)
+- [Set AGA zone and employer contributions (arbeidsgiveravgift)](https://myntos.no/llms/help/payroll/set-aga-zone-and-employer-contributions.md)
 - [Set up payroll, employees, tax cards and employments](https://myntos.no/llms/help/payroll/set-up-payroll-and-employees.md)
+- [Submit, approve and transfer employee timesheets (timelister) and stempling to payroll](https://myntos.no/llms/help/payroll/submit-and-approve-timesheets.md)
 - [Submit A-melding, check A03 payment info, and reconcile A07](https://myntos.no/llms/help/payroll/submit-a-melding-and-reconcile.md)
+- [Understand feriepenger and June holiday pay settlement](https://myntos.no/llms/help/payroll/understand-feriepenger-and-holiday-pay.md)
+- [Use the employee self-service portal (Min lønn)](https://myntos.no/llms/help/payroll/use-employee-self-service-portal.md)
 
 ### The chart of accounts
 
@@ -407,6 +498,7 @@ You have no access to the books here and must not ask for a password or a key. I
 - [Invite a colleague](https://myntos.no/llms/help/company-and-access/invite-a-colleague.md)
 - [Invite an auditor (revisor)](https://myntos.no/llms/help/company-and-access/invite-an-auditor-revisor.md)
 - [Link your ID-porten login](https://myntos.no/llms/help/company-and-access/link-your-id-porten-login.md)
+- [Manage bureau AML/KYC checks, GRFS engagement letters, checklists and voucher comments](https://myntos.no/llms/help/company-and-access/manage-bureau-aml-and-checklists.md)
 - [Read the board list and its access marks](https://myntos.no/llms/help/company-and-access/read-the-board-list.md)
 - [Remove a bank account](https://myntos.no/llms/help/company-and-access/remove-a-bank-account.md)
 - [Remove a member](https://myntos.no/llms/help/company-and-access/remove-a-member.md)
@@ -427,15 +519,20 @@ You have no access to the books here and must not ask for a password or a key. I
 - [Choose the KI level, and add a picture to a KI box](https://myntos.no/llms/help/ai/choose-a-ki-level.md)
 - [Choose what an AI may do on its own](https://myntos.no/llms/help/ai/choose-what-an-ai-may-do.md)
 - [Configure outbound webhooks](https://myntos.no/llms/help/ai/configure-outbound-webhooks.md)
+- [Configure your own AI backend (Egen KI-backend)](https://myntos.no/llms/help/ai/configure-custom-ai-backend.md)
+- [Connect OAuth 2.1 clients, Remote MCP and developer sandboxes](https://myntos.no/llms/help/ai/connect-oauth-and-mcp-clients.md)
 - [Connect your own program or script](https://myntos.no/llms/help/ai/connect-your-own-program.md)
+- [Create invoice, payment and voucher drafts from KI chat](https://myntos.no/llms/help/ai/create-drafts-from-ki-chat.md)
 - [Decline what an AI asks to do](https://myntos.no/llms/help/ai/decline-what-an-ai-asks.md)
 - [File what your AI prepared: the VAT return or the tax return](https://myntos.no/llms/help/ai/file-what-an-ai-asks-you-to-file.md)
 - [Invite an AI to work in the books](https://myntos.no/llms/help/ai/invite-an-ai.md)
 - [Make an integration key for a server that invoices on its own](https://myntos.no/llms/help/ai/make-an-integration-key.md)
 - [See and stop an AI's key](https://myntos.no/llms/help/ai/see-and-stop-keys.md)
+- [Self-host an AI model for Myntos](https://myntos.no/llms/help/ai/self-host-an-ai-model.md)
 - [Stop an integration key](https://myntos.no/llms/help/ai/stop-an-integration-key.md)
 - [Turn Myntos's KI on or off](https://myntos.no/llms/help/ai/turn-myntos-ki-on-or-off.md)
 - [Turn off keys for the company](https://myntos.no/llms/help/ai/turn-off-keys-for-the-company.md)
+- [Use the Myntos API and developer portal](https://myntos.no/llms/help/ai/use-the-api-and-developer-docs.md)
 - [What an AI's key can never do](https://myntos.no/llms/help/ai/what-a-key-can-never-do.md)
 - [What Myntos's own KI does](https://myntos.no/llms/help/ai/what-myntos-ki-does.md)
 - [When an AI's key stops working](https://myntos.no/llms/help/ai/when-a-key-stops-working.md)
@@ -443,19 +540,22 @@ You have no access to the books here and must not ask for a password or a key. I
 
 ### Your account
 
+- [Change language between Norwegian and English](https://myntos.no/llms/help/your-account/change-language.md)
 - [Change or set your password](https://myntos.no/llms/help/your-account/change-or-set-your-password.md)
 - [Change your name or e-mail address](https://myntos.no/llms/help/your-account/change-your-name-or-email-address.md)
 - [Delete your account](https://myntos.no/llms/help/your-account/delete-your-account.md)
 - [Link Google or Microsoft to your account](https://myntos.no/llms/help/your-account/link-google-or-microsoft.md)
+- [Manage mobile devices with Face ID or biometric login](https://myntos.no/llms/help/your-account/manage-mobile-biometric-devices.md)
+- [Manage WebAuthn passkeys (passnøkler) for passwordless login](https://myntos.no/llms/help/your-account/manage-passkeys.md)
 - [Open a deleted company again](https://myntos.no/llms/help/your-account/open-a-deleted-company-again.md)
 - [Remove Google or Microsoft sign-in](https://myntos.no/llms/help/your-account/remove-google-or-microsoft.md)
 - [See where you are signed in, and sign out other devices](https://myntos.no/llms/help/your-account/sign-out-other-devices.md)
 - [Switch from BankID to e-mail and password](https://myntos.no/llms/help/your-account/switch-from-bankid-to-email.md)
 - [Switch your account to BankID](https://myntos.no/llms/help/your-account/switch-to-bankid.md)
 - [Turn on or manage two-factor authentication (2FA)](https://myntos.no/llms/help/your-account/turn-on-two-factor-authentication.md)
+- [Use and regenerate two-factor authentication (2FA) recovery codes](https://myntos.no/llms/help/your-account/use-two-factor-recovery-codes.md)
 
 ### Feedback: bugs, improvements and wishes
 
 - [Follow up on what you reported](https://myntos.no/llms/help/feedback/follow-up-on-what-you-reported.md)
 - [Report a bug or ask for something](https://myntos.no/llms/help/feedback/report-a-bug-or-ask-for-something.md)
-- [See what others have reported](https://myntos.no/llms/help/feedback/see-what-others-have-reported.md)

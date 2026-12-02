@@ -1,30 +1,32 @@
 /**
- * What a file dropped on /tidligere-program/ is, from its first bytes, and
- * which of the page's uploads it belongs in.
+ * Client-side sniffing and routing helpers for /tidligere-program/.
  *
- * The page has two uploads, the SAF-T files and, for Tripletex, the printout
- * of the vouchers, and a person drops whatever they downloaded on whichever is
- * nearer: Fiken's export page alone offers four ZIPs and an Excel workbook
- * beside the SAF-T files. Rather than send the wrong file and show the
- * server's refusal, the page looks at the start of each file and puts it where
- * it belongs, or says what it is and leaves it out (docs/frontend-conventions.md,
- * «Don't warn where you can decide»). It also notices when the files say which
- * program made them, so the choice above can follow.
- *
- * The server checks the same things again (backend `saft/intake.py`), for
- * everything sent without this page; here it decides only where a file goes.
+ * The backend auto-detector (`POST /api/v1/companies/{id}/import/gjenkjenn`)
+ * inspects ZIP central directories, Excel sheets, CSV columns, SIE4/GBAT10
+ * headers, and PDF cover pages with full fidelity. This module provides instant
+ * local classification for very large files (> 40 MB, e.g. 500 MB Fiken
+ * complete exports) so the browser never uploads a huge archive twice just to
+ * identify it, plus format override options and Norwegian labels.
  */
 
+import type { ImportTargetRoute, LedgerFormatOverride } from './api';
 import { PROGRAMS, programBySlug, programFromSoftware, type Program } from './programs';
 
 export type UploadKind =
   /** XML whose document element is AuditFile, and who made it if the header says so early. */
-  | { kind: 'saft'; software: string | null }
-  /** A ZIP: a zipped SAF-T file, or an export with SAF-T files and documents in it. */
-  | { kind: 'zip'; fikenExport: boolean }
-  /** A PDF: the only thing the printout upload takes. */
+  | { kind: 'saft'; software: string | null; softwareId?: string | null }
+  /** A ZIP: a zipped SAF-T file, a complete export, Tripletex CSV dump, or bilag archive. */
+  | { kind: 'zip'; fikenExport: boolean; tripletexDump?: boolean }
+  /** A PDF: Tripletex printout of vouchers with attachments. */
   | { kind: 'printout' }
+  /** Nordic SIE4 accounting file (.se / .si starting with #FLAGGA). */
+  | { kind: 'sie4'; software: string | null }
+  /** Norwegian GBAT10 voucher batch file (starting with GBAT10;). */
+  | { kind: 'gbat10' }
+  /** Excel workbook (.xlsx): hovedbok, saldobalanse, contacts, or products. */
   | { kind: 'spreadsheet' }
+  /** CSV / tabular text file: Tripletex CSV, hovedbok, saldobalanse, contacts, or products. */
+  | { kind: 'csv'; tripletexCsv: boolean }
   | { kind: 'other-xml'; element: string; namespace: string }
   | { kind: 'unknown' };
 
@@ -39,7 +41,42 @@ export interface Placement {
   program: Program | null;
 }
 
-/** As much of a file as is read: the SAF-T header, with the program's name, is in it. */
+/** Explicit export format override choices for «Flere valg» on /tidligere-program/. */
+export const LEDGER_FORMAT_OPTIONS: readonly { value: LedgerFormatOverride; label: string }[] = [
+  { value: 'auto', label: 'Automatisk gjenkjenning (anbefalt)' },
+  { value: 'saft', label: 'SAF-T Financial (XML / ZIP)' },
+  { value: 'tripletex_csv', label: 'Tripletex Årsregnskap (CSV / ZIP)' },
+  { value: 'sie4', label: 'Nordisk SIE4 (.se / .si)' },
+  { value: 'gbat10', label: 'Norsk GBAT10' },
+  { value: 'journal_csv', label: 'Hovedbok / bilagsjournal (CSV)' },
+  { value: 'journal_xlsx', label: 'Hovedbok / bilagsjournal (Excel .xlsx)' },
+];
+
+/** Short Norwegian badge label for a backend-detected target route. */
+export function routeLabel(route: ImportTargetRoute): string {
+  switch (route) {
+    case 'ledger_import':
+      return 'Regnskap';
+    case 'printout_vedlegg':
+      return 'Tripletex-vedlegg';
+    case 'bilag_zip':
+      return 'Bilagsarkiv';
+    case 'saldobalanse':
+      return 'Saldobalanse';
+    case 'parties':
+      return 'Kunder / leverandører';
+    case 'products':
+      return 'Produkter';
+    case 'bank':
+      return 'Bank (camt.053)';
+    case 'ehf':
+      return 'EHF-faktura';
+    case 'unsupported':
+      return 'Ikke gjenkjent';
+  }
+}
+
+/** As much of a file as is read locally: the SAF-T header and CSV/SIE4 headers fit inside. */
 const HEAD_BYTES = 64 * 1024;
 
 export async function classify(file: File): Promise<UploadKind> {
@@ -50,20 +87,44 @@ export async function classify(file: File): Promise<UploadKind> {
 export function classifyHead(name: string, head: Uint8Array): UploadKind {
   if (startsWith(head, [0x25, 0x50, 0x44, 0x46])) return { kind: 'printout' };
   if (startsWith(head, [0x50, 0x4b, 0x03, 0x04])) {
-    // An Excel workbook is a ZIP too; its name is the cheap way to tell.
     if (/\.(xlsx|xlsm|ods)$/i.test(name)) return { kind: 'spreadsheet' };
-    return { kind: 'zip', fikenExport: /^fiken-komplett/i.test(name) };
+    return {
+      kind: 'zip',
+      fikenExport: /^fiken-komplett/i.test(name),
+      tripletexDump: /[åa]rsregnskap.*20\d{2}/i.test(name),
+    };
   }
   const text = decode(head);
   const element = documentElement(text);
-  if (element === null) return { kind: 'unknown' };
-  if (element.local !== 'AuditFile') {
-    return { kind: 'other-xml', element: element.local, namespace: element.namespace };
+  if (element !== null) {
+    if (element.local !== 'AuditFile') {
+      return { kind: 'other-xml', element: element.local, namespace: element.namespace };
+    }
+    return { kind: 'saft', software: softwareIn(text), softwareId: softwareIdIn(text) };
   }
-  return { kind: 'saft', software: softwareIn(text) };
+  const firstLine = text
+    .replace(/^\uFEFF/, '')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .find((line) => line.length > 0);
+  if (firstLine === undefined) return { kind: 'unknown' };
+
+  if (firstLine.toUpperCase().startsWith('#FLAGGA')) {
+    return { kind: 'sie4', software: sieProgramIn(text) };
+  }
+  if (/^"?GBAT10"?[;\t]/i.test(firstLine)) {
+    return { kind: 'gbat10' };
+  }
+  if (/\.csv$/i.test(name) || ((firstLine.includes(';') || firstLine.includes(',')) && text.includes('\n'))) {
+    const low = firstLine.toLowerCase();
+    const tripletexCsv =
+      low.includes('bilagsnummer') && low.includes('kontonummer') && (low.includes('bilagsår') || low.includes('bilagsar'));
+    return { kind: 'csv', tripletexCsv };
+  }
+  return { kind: 'unknown' };
 }
 
-/** Where a file goes when it was dropped on `droppedOn` while `chosen` is the program chosen. */
+/** Where a file goes when classified locally without hitting the server detector. */
 export function place(
   name: string,
   kind: UploadKind,
@@ -74,18 +135,27 @@ export function place(
     program !== null && program.slug !== chosen?.slug ? program : null;
   switch (kind.kind) {
     case 'saft':
-    case 'zip': {
-      const program =
-        kind.kind === 'saft'
-          ? programFromSoftware(kind.software)
-          : kind.fikenExport
-            ? programBySlug('fiken')
-            : null;
+    case 'zip':
+    case 'sie4':
+    case 'gbat10':
+    case 'spreadsheet':
+    case 'csv': {
+      let program: Program | null = null;
+      if (kind.kind === 'saft') {
+        program = programFromSoftware(kind.software, kind.softwareId);
+      } else if (kind.kind === 'sie4') {
+        program = programFromSoftware(kind.software);
+      } else if (kind.kind === 'zip') {
+        if (kind.fikenExport) program = programBySlug('fiken');
+        else if (kind.tripletexDump) program = programBySlug('tripletex');
+      } else if (kind.kind === 'csv' && kind.tripletexCsv) {
+        program = programBySlug('tripletex');
+      }
       return {
         box: 'saft',
         note:
           droppedOn === 'printout'
-            ? `«${name}» er en SAF-T-fil, ikke en utskrift av bilag. Den er lagt til SAF-T-filene over.`
+            ? `«${name}» er en regnskapsfil, ikke en utskrift av bilag. Den er lagt til regnskapsfilene over.`
             : null,
         program: differs(program),
       };
@@ -96,8 +166,8 @@ export function place(
         return {
           box: null,
           note:
-            `«${name}» er en PDF, ikke en SAF-T-fil. Myntos henter dokumentene bak bilagene bare ` +
-            `fra utskriften av bilagene i ${PRINTER.name}. Ta vare på dem fra ${chosen.name} selv.`,
+            `«${name}» er en PDF. Myntos leser samlet bilagsutskrift (PDF) fra ${PRINTER.name}. ` +
+            `Har du bilagsvedlegg fra ${chosen.name} som ZIP-arkiv, kan du slippe ZIP-en rett i feltet over.`,
           program: null,
         };
       }
@@ -105,20 +175,18 @@ export function place(
         box: 'printout',
         note:
           droppedOn === 'saft'
-            ? `«${name}» er en utskrift av bilag, ikke en SAF-T-fil. Den er lagt i «Vedlegg fra ${printer.name}» under.`
+            ? `«${name}» er en utskrift av bilag, ikke en regnskapsfil. Den er lagt i «Vedlegg fra ${printer.name}» under.`
             : null,
         program: differs(printer),
       };
     }
-    case 'spreadsheet':
-      return refused(`«${name}» er et regneark, ikke en SAF-T-fil. Last opp SAF-T-filen (XML eller ZIP).`);
     case 'other-xml':
       return refused(otherXml(name, kind.element, kind.namespace));
     case 'unknown':
       return refused(
         droppedOn === 'printout'
           ? `«${name}» er ikke en PDF. Last opp utskriften av bilagene som PDF.`
-          : `«${name}» er verken en SAF-T-fil (XML eller ZIP) eller en utskrift av bilag (PDF).`,
+          : `«${name}» ble ikke gjenkjent som SAF-T, Tripletex CSV, SIE4, GBAT10, Excel/CSV eller PDF-utskrift.`,
       );
   }
 }
@@ -132,10 +200,10 @@ function refused(note: string): Placement {
 
 function otherXml(name: string, element: string, namespace: string): string {
   if (element === 'Document' && namespace.includes('camt.05')) {
-    return `«${name}» er en kontoutskrift fra banken, ikke en SAF-T-fil.`;
+    return `«${name}» er en kontoutskrift fra banken (camt.053). Importer den under Bank.`;
   }
   if (element === 'Invoice' || element === 'CreditNote') {
-    return `«${name}» er en EHF-faktura, ikke en SAF-T-fil.`;
+    return `«${name}» er en EHF-faktura. Importer den under Innkommende.`;
   }
   return `«${name}» er en XML-fil, men ikke en SAF-T-fil.`;
 }
@@ -145,7 +213,6 @@ function startsWith(head: Uint8Array, magic: number[]): boolean {
 }
 
 function decode(head: Uint8Array): string {
-  // SAF-T is UTF-8; a UTF-16 file says so with its byte order mark.
   if (head[0] === 0xff && head[1] === 0xfe) return new TextDecoder('utf-16le').decode(head);
   if (head[0] === 0xfe && head[1] === 0xff) return new TextDecoder('utf-16be').decode(head);
   return new TextDecoder('utf-8').decode(head);
@@ -153,7 +220,7 @@ function decode(head: Uint8Array): string {
 
 /** The document element's local name and namespace, past the declaration and any comments. */
 function documentElement(text: string): { local: string; namespace: string } | null {
-  let rest = text.replace(/^﻿/, '');
+  let rest = text.replace(/^\uFEFF/, '');
   for (;;) {
     rest = rest.trimStart();
     const skip = rest.startsWith('<?')
@@ -164,7 +231,6 @@ function documentElement(text: string): { local: string; namespace: string } | n
           ? rest.indexOf('>') + 1
           : 0;
     if (skip === 0) break;
-    // indexOf's -1 plus the marker's length: the marker never closed.
     if (skip < 3) return null;
     rest = rest.slice(skip);
   }
@@ -180,5 +246,17 @@ function documentElement(text: string): { local: string; namespace: string } | n
 /** SoftwareCompanyName from the SAF-T header, which comes before anything large. */
 function softwareIn(text: string): string | null {
   const match = /<(?:[\w.-]+:)?SoftwareCompanyName>\s*([^<]*?)\s*</.exec(text);
+  return match === null || match[1] === '' ? null : match[1];
+}
+
+/** SoftwareID from the SAF-T header (distinguishes Visma eAccounting, DNB, SB1, Uni). */
+function softwareIdIn(text: string): string | null {
+  const match = /<(?:[\w.-]+:)?SoftwareID>\s*([^<]*?)\s*</.exec(text);
+  return match === null || match[1] === '' ? null : match[1];
+}
+
+/** #PROGRAM name from a SIE4 header. */
+function sieProgramIn(text: string): string | null {
+  const match = /^#PROGRAM\s+"([^"]+)"/im.exec(text) ?? /^#PROGRAM\s+(\S+)/im.exec(text);
   return match === null || match[1] === '' ? null : match[1];
 }

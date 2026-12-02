@@ -2,7 +2,7 @@
 
 The rule a person can hold in their head, and the one ``/ki/about/`` states:
 
-- **«Gratis» is always unlimited** while KI is turned on for the company.
+- **«Lite» is always unlimited** while KI is turned on for the company.
 - **«Medium» and «Smart»** require an active KI plan (either a monthly
   invoiced subscription or a paid one-off month) with quota left in this
   week's allowance (resets every Monday at 00:00 Norwegian time).
@@ -15,7 +15,7 @@ The rule a person can hold in their head, and the one ``/ki/about/`` states:
 
 Every paid request is counted once after it finishes against the week (and
 period, if any) it started in. One request can overshoot what is left and still
-completes; the next request is the one that falls back to «Gratis».
+completes; the next request is the one that falls back to «Lite».
 """
 
 from __future__ import annotations
@@ -29,11 +29,14 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, cast
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import CursorResult, select, update
+from sqlalchemy import CursorResult, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.core.clock import as_utc, utc_now
+from myntos.core.config import get_settings
+from myntos.core.i18n import Language, current_language
+from myntos.domain.ki import backend as ki_backend
 from myntos.domain.ki import plans as ki_plans
 from myntos.domain.ki.errors import KiSubscriptionNotFoundError
 from myntos.domain.ki.models import (
@@ -44,7 +47,13 @@ from myntos.domain.ki.models import (
     KiWeeklyUsage,
 )
 from myntos.domain.ki.plans import CURRENCY, Plan
-from myntos.integrations.loynd import Level
+from myntos.domain.peppol.models import (
+    PeppolIncomingDocument,
+    PeppolTransmission,
+    TransmissionStatus,
+)
+from myntos.integrations import vertex
+from myntos.integrations.loynd import CustomEndpointConfig, Level
 from myntos.integrations.mollie import MolliePayment
 
 _OSLO = ZoneInfo("Europe/Oslo")
@@ -68,32 +77,147 @@ _MONTHS_NB = (
 
 #: Said when a paid level was asked for and the free one answered. Bokmål,
 #: because the pages show it as it is.
-NO_PLAN = (
-    "«{level}» krever en KI-plan. Svaret kommer fra den gratis modellen. "
+NO_PLAN = "«{level}» krever en KI-plan. Svaret kommer fra «Lite». Du kan velge en plan under Om KI."
+ULTRA_NO_PLAN = (
+    "«Ultra» krever KI Pro eller KI Ekspert. Svaret kommer fra «Lite». "
     "Du kan velge en plan under Om KI."
 )
+ULTRA_PLAN_REQUIRED = (
+    "«Ultra» krever KI Pro eller KI Ekspert. Svaret kommer fra «Smart». "
+    "Du kan oppgradere planen under Om KI."
+)
+ULTRA_UNAVAILABLE = (
+    "«Ultra» er ikke aktivert i denne installasjonen av Myntos. Svaret kommer fra «Smart»."
+)
 SPENT = (
-    "Kvoten i KI-planen er brukt opp for denne måneden, så svaret kommer fra den "
-    "gratis modellen. Du kan velge en ny plan under Om KI."
+    "Kvoten i KI-planen er brukt opp for denne måneden, så svaret kommer fra "
+    "«Lite». Du kan velge en ny plan under Om KI."
 )
 WEEKLY_SPENT = (
-    "Ukekvoten i KI-planen er brukt opp, så svaret kommer fra den gratis "
-    "modellen. Kvoten nullstilles mandag {reset}, eller du kan bytte til en større "
+    "Ukekvoten i KI-planen er brukt opp, så svaret kommer fra «Lite». "
+    "Kvoten nullstilles mandag {reset}, eller du kan bytte til en større "
     "plan under Om KI."
 )
 #: Not «ingenting ble trukket»: a bilag asks several questions, and those the
 #: paid model answered before it stopped answering are counted.
 REFUSED = (
-    "Den betalte modellen svarte ikke akkurat nå, så svaret kommer fra den gratis "
-    "modellen, som ikke teller mot kvoten."
+    "Den betalte modellen svarte ikke akkurat nå, så svaret kommer fra «Lite», "
+    "som ikke teller mot kvoten."
+)
+#: Said when a company's own custom AI backend failed and built-in Løynd «Lite»
+#: answered instead.
+CUSTOM_REFUSED = (
+    "Den egne KI-modellen svarte ikke akkurat nå, så svaret kommer fra «Lite». "
+    "Sjekk oppsettet under Utviklerinnstillinger."
 )
 
-_LEVEL_NAMES = {Level.FREE: "Gratis", Level.MEDIUM: "Medium", Level.THINKING: "Smart"}
+_MONTHS_EN = (
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+)
+
+NO_PLAN_EN = (
+    "'{level}' requires an AI plan. The answer comes from 'Lite'. "
+    "You can choose a plan under About AI."
+)
+ULTRA_NO_PLAN_EN = (
+    "'Ultra' requires AI Pro or AI Expert. The answer comes from 'Lite'. "
+    "You can choose a plan under About AI."
+)
+ULTRA_PLAN_REQUIRED_EN = (
+    "'Ultra' requires AI Pro or AI Expert. The answer comes from 'Smart'. "
+    "You can upgrade your plan under About AI."
+)
+ULTRA_UNAVAILABLE_EN = (
+    "'Ultra' is not enabled in this Myntos deployment. The answer comes from 'Smart'."
+)
+SPENT_EN = (
+    "This month's AI plan quota has been used, so the answer comes from 'Lite'. "
+    "You can choose a new plan under About AI."
+)
+WEEKLY_SPENT_EN = (
+    "This week's AI plan quota has been used, so the answer comes from 'Lite'. "
+    "Quota resets on Monday {reset}, or you can upgrade under About AI."
+)
+REFUSED_EN = (
+    "The paid model did not respond right now, so the answer comes from 'Lite', "
+    "which does not count toward your quota."
+)
+CUSTOM_REFUSED_EN = (
+    "Your custom AI backend did not respond right now, so the answer comes from 'Lite'. "
+    "Check your setup under Developer settings."
+)
+
+_LEVEL_NAMES = {
+    Level.FREE: "Lite",
+    Level.MEDIUM: "Medium",
+    Level.THINKING: "Smart",
+    Level.ULTRA: "Ultra",
+}
+_LEVEL_NAMES_EN = {
+    Level.FREE: "Lite",
+    Level.MEDIUM: "Medium",
+    Level.THINKING: "Smart",
+    Level.ULTRA: "Ultra",
+}
 
 
-def level_name(level: Level) -> str:
+def level_name(level: Level, *, language: Language = "nb") -> str:
     """The level as the page names it."""
-    return _LEVEL_NAMES[level]
+    return (_LEVEL_NAMES_EN if language == "en" else _LEVEL_NAMES)[level]
+
+
+def format_day(day: date, *, language: Language = "nb") -> str:
+    """``date(2026, 5, 4)`` -> ``'4. mai'`` (nb) or ``'4 May'`` (en)."""
+    if language == "en":
+        return f"{day.day} {_MONTHS_EN[day.month - 1]}"
+    return format_norwegian_day(day)
+
+
+def localize_notice(notice: str | None, *, language: Language | None = None) -> str | None:
+    """Return an English version of a KI fallback notice when ``language == 'en'``."""
+    if notice is None:
+        return None
+    lang = language or current_language()
+    if lang != "en":
+        return notice
+    if notice == ULTRA_NO_PLAN:
+        return ULTRA_NO_PLAN_EN
+    if notice == ULTRA_PLAN_REQUIRED:
+        return ULTRA_PLAN_REQUIRED_EN
+    if notice == ULTRA_UNAVAILABLE:
+        return ULTRA_UNAVAILABLE_EN
+    if notice == SPENT:
+        return SPENT_EN
+    if notice == REFUSED:
+        return REFUSED_EN
+    if notice == CUSTOM_REFUSED:
+        return CUSTOM_REFUSED_EN
+    return notice
+
+
+def plan_allows_level(plan_code: str | None, level: Level) -> bool:
+    """Whether ``plan_code`` grants access to ``level``."""
+    if not level.is_paid:
+        return True
+    if plan_code is None:
+        return False
+    plan = ki_plans.by_code(plan_code)
+    if plan is None:
+        return False
+    if level is Level.ULTRA:
+        return plan.includes_ultra
+    return True
 
 
 def format_norwegian_day(day: date) -> str:
@@ -188,6 +312,12 @@ class Resolution:
     subscription_id: int | None = None
     #: Why the level is lower than the one asked for, in bokmål, or nothing.
     notice: str | None = None
+    #: Resolved custom OpenAI-compatible target when routed to the company's own
+    #: AI backend (unlocks «Medium» / «Smart» without a Myntos KI plan or quota).
+    custom_target: CustomEndpointConfig | None = None
+    #: Optional custom target configured for «Lite»; its presence prevents
+    #: silent fallback to built-in Løynd if a custom paid model fails.
+    custom_free_target: CustomEndpointConfig | None = None
 
 
 def is_period_running(period: KiPeriod, now: datetime) -> bool:
@@ -281,6 +411,18 @@ async def weekly_value_used_nok(
     return _to_micro_nok(used)
 
 
+def _subscription_weekly_allowance(sub: KiSubscription) -> Decimal:
+    """Weekly NOK budget for ``sub`` using current ``.env`` cost settings.
+
+    Falls back to the row's snapshotted ``weekly_value_nok`` only when the
+    plan code has been retired from :mod:`myntos.domain.ki.plans`.
+    """
+    plan = ki_plans.by_code(sub.plan)
+    if plan is not None:
+        return _to_micro_nok(ki_plans.effective_weekly_value_nok(plan))
+    return _to_micro_nok(sub.weekly_value_nok)
+
+
 async def weekly_quota(
     db: AsyncSession,
     company_id: int,
@@ -298,13 +440,15 @@ async def weekly_quota(
     )
     allowance: Decimal | None = None
     if sub is not None and is_subscription_active(sub, moment):
-        allowance = _to_micro_nok(sub.weekly_value_nok)
+        allowance = _subscription_weekly_allowance(sub)
     else:
         running = period if period is not None else await current(db, company_id, now=moment)
         if running is not None and _is_running(running, moment):
             plan = ki_plans.by_code(running.plan)
             period_budget = _to_micro_nok(running.value_allowance_nok)
-            weekly_cap = plan.weekly_value_nok if plan is not None else period_budget
+            weekly_cap = (
+                ki_plans.effective_weekly_value_nok(plan) if plan is not None else period_budget
+            )
             allowance = min(_to_micro_nok(weekly_cap), period_budget)
     if allowance is None:
         return None
@@ -322,8 +466,19 @@ async def resolve(
     db: AsyncSession, company_id: int, wanted: Level, *, now: datetime | None = None
 ) -> Resolution:
     """The level a question asked for at ``wanted`` gets."""
+    custom_targets = await ki_backend.resolve_custom_targets(db, company_id)
+    custom_free = custom_targets.get(Level.FREE)
+    if wanted in custom_targets:
+        # Company's own AI backend covers this level directly: no Myntos KI plan
+        # required and no weekly Myntos quota deducted.
+        return Resolution(
+            wanted,
+            custom_target=custom_targets[wanted],
+            custom_free_target=custom_free,
+        )
+
     if not wanted.is_paid:
-        return Resolution(Level.FREE)
+        return Resolution(Level.FREE, custom_free_target=custom_free)
     moment = now or utc_now()
     start, _ = week_bounds(moment)
     next_monday = start + timedelta(days=7)
@@ -333,40 +488,112 @@ async def resolve(
 
     if sub is not None:
         used = await weekly_value_used_nok(db, company_id, week_start=start)
-        if used >= _to_micro_nok(sub.weekly_value_nok):
+        lang = current_language()
+        if used >= _subscription_weekly_allowance(sub):
+            tpl = WEEKLY_SPENT_EN if lang == "en" else WEEKLY_SPENT
             return Resolution(
                 Level.FREE,
-                notice=WEEKLY_SPENT.format(reset=format_norwegian_day(next_monday)),
+                notice=tpl.format(reset=format_day(next_monday, language=lang)),
+                custom_target=custom_free,
+                custom_free_target=custom_free,
             )
+        if wanted is Level.ULTRA:
+            if not plan_allows_level(sub.plan, Level.ULTRA):
+                return Resolution(
+                    Level.THINKING,
+                    period_id=period.id if period is not None else None,
+                    company_id=company_id,
+                    week_start=start,
+                    subscription_id=sub.id,
+                    notice=ULTRA_PLAN_REQUIRED_EN if lang == "en" else ULTRA_PLAN_REQUIRED,
+                    custom_target=custom_targets.get(Level.THINKING),
+                    custom_free_target=custom_free,
+                )
+            if not vertex.is_configured():
+                return Resolution(
+                    Level.THINKING,
+                    period_id=period.id if period is not None else None,
+                    company_id=company_id,
+                    week_start=start,
+                    subscription_id=sub.id,
+                    notice=ULTRA_UNAVAILABLE_EN if lang == "en" else ULTRA_UNAVAILABLE,
+                    custom_target=custom_targets.get(Level.THINKING),
+                    custom_free_target=custom_free,
+                )
         return Resolution(
             wanted,
             period_id=period.id if period is not None else None,
             company_id=company_id,
             week_start=start,
             subscription_id=sub.id,
+            custom_free_target=custom_free,
         )
 
+    lang = current_language()
     if period is None:
-        return Resolution(Level.FREE, notice=NO_PLAN.format(level=level_name(wanted)))
+        return Resolution(
+            Level.FREE,
+            notice=(
+                (ULTRA_NO_PLAN_EN if lang == "en" else ULTRA_NO_PLAN)
+                if wanted is Level.ULTRA
+                else (NO_PLAN_EN if lang == "en" else NO_PLAN).format(
+                    level=level_name(wanted, language=lang)
+                )
+            ),
+            custom_target=custom_free,
+            custom_free_target=custom_free,
+        )
     period_allowance = _to_micro_nok(period.value_allowance_nok)
     period_used = _to_micro_nok(period.value_used_nok)
     if period_used >= period_allowance:
-        return Resolution(Level.FREE, notice=SPENT)
+        return Resolution(
+            Level.FREE,
+            notice=SPENT_EN if lang == "en" else SPENT,
+            custom_target=custom_free,
+            custom_free_target=custom_free,
+        )
     plan = ki_plans.by_code(period.plan)
     weekly_cap = (
-        min(_to_micro_nok(plan.weekly_value_nok), period_allowance) if plan else period_allowance
+        min(_to_micro_nok(ki_plans.effective_weekly_value_nok(plan)), period_allowance)
+        if plan
+        else period_allowance
     )
     used = await weekly_value_used_nok(db, company_id, week_start=start)
     if used >= weekly_cap:
+        tpl = WEEKLY_SPENT_EN if lang == "en" else WEEKLY_SPENT
         return Resolution(
             Level.FREE,
-            notice=WEEKLY_SPENT.format(reset=format_norwegian_day(next_monday)),
+            notice=tpl.format(reset=format_day(next_monday, language=lang)),
+            custom_target=custom_free,
+            custom_free_target=custom_free,
         )
+    if wanted is Level.ULTRA:
+        if not plan_allows_level(period.plan, Level.ULTRA):
+            return Resolution(
+                Level.THINKING,
+                period_id=period.id,
+                company_id=company_id,
+                week_start=start,
+                notice=ULTRA_PLAN_REQUIRED_EN if lang == "en" else ULTRA_PLAN_REQUIRED,
+                custom_target=custom_targets.get(Level.THINKING),
+                custom_free_target=custom_free,
+            )
+        if not vertex.is_configured():
+            return Resolution(
+                Level.THINKING,
+                period_id=period.id,
+                company_id=company_id,
+                week_start=start,
+                notice=ULTRA_UNAVAILABLE_EN if lang == "en" else ULTRA_UNAVAILABLE,
+                custom_target=custom_targets.get(Level.THINKING),
+                custom_free_target=custom_free,
+            )
     return Resolution(
         wanted,
         period_id=period.id,
         company_id=company_id,
         week_start=start,
+        custom_free_target=custom_free,
     )
 
 
@@ -437,6 +664,122 @@ async def record_usage(
     await db.flush()
 
 
+async def record_external_usage(
+    db: AsyncSession,
+    company_id: int,
+    cost_nok: Decimal,
+    *,
+    now: datetime | None = None,
+) -> Decimal:
+    """Deduct a non-AI operational cost (e.g. Peppol EHF) from the company's active quota.
+
+    Never blocks the underlying accounting action. No-op when ``cost_nok <= 0``
+    or when the company has no active subscription or paid period.
+    """
+    cost = _to_micro_nok(cost_nok)
+    if cost <= 0:
+        return _ZERO_NOK
+    moment = now or utc_now()
+    sub = await active_subscription(db, company_id, now=moment)
+    period = await current(db, company_id, now=moment)
+    if sub is None and period is None:
+        return _ZERO_NOK
+    start, _ = week_bounds(moment)
+    await record_usage(
+        db,
+        period.id if period is not None else None,
+        cost,
+        company_id=company_id,
+        week_start=start,
+    )
+    return cost
+
+
+def _month_bounds(now: datetime | None = None) -> tuple[datetime, datetime]:
+    """Start and end (UTC) of the current Norwegian calendar month."""
+    moment = as_utc(now or utc_now()).astimezone(_OSLO)
+    start_local = datetime(moment.year, moment.month, 1, tzinfo=_OSLO)
+    if moment.month == 12:
+        next_local = datetime(moment.year + 1, 1, 1, tzinfo=_OSLO)
+    else:
+        next_local = datetime(moment.year, moment.month + 1, 1, tzinfo=_OSLO)
+    return start_local.astimezone(UTC), next_local.astimezone(UTC)
+
+
+async def monthly_peppol_ehf_count(
+    db: AsyncSession, company_id: int, *, now: datetime | None = None
+) -> int:
+    """Count non-failed sent + received Peppol EHFs for ``company_id`` this Oslo month."""
+    month_start, month_end = _month_bounds(now)
+    sent_count = int(
+        (
+            await db.scalar(
+                select(func.count(PeppolTransmission.id)).where(
+                    PeppolTransmission.company_id == company_id,
+                    PeppolTransmission.status != TransmissionStatus.FAILED,
+                    PeppolTransmission.sent_at >= month_start,
+                    PeppolTransmission.sent_at < month_end,
+                )
+            )
+        )
+        or 0
+    )
+    received_count = int(
+        (
+            await db.scalar(
+                select(func.count(PeppolIncomingDocument.id)).where(
+                    PeppolIncomingDocument.company_id == company_id,
+                    PeppolIncomingDocument.created_at >= month_start,
+                    PeppolIncomingDocument.created_at < month_end,
+                )
+            )
+        )
+        or 0
+    )
+    return sent_count + received_count
+
+
+async def record_peppol_ehf_usage(
+    db: AsyncSession,
+    company_id: int,
+    *,
+    now: datetime | None = None,
+) -> Decimal:
+    """Deduct ``PEPPOL_EHF_UNIT_COST_NOK`` once monthly EHFs exceed the included buffer.
+
+    The first ``PEPPOL_EHF_INCLUDED_MONTHLY_COUNT`` (default 4) sent/received
+    EHF documents each Norwegian calendar month are pre-funded out of the plan's
+    monthly AI budget (:func:`myntos.domain.ki.plans.effective_weekly_value_nok`),
+    so they do not drop the user's weekly KI quota percentage. Callers invoke
+    this right after flushing the new ``PeppolTransmission`` or
+    ``PeppolIncomingDocument`` row: counts ``1..included`` deduct ``0`` and
+    counts ``> included`` deduct ``PEPPOL_EHF_UNIT_COST_NOK``.
+    """
+    settings = get_settings()
+    cost = _to_micro_nok(settings.peppol_ehf_unit_cost_nok)
+    if cost <= 0:
+        return _ZERO_NOK
+    moment = as_utc(now or utc_now())
+    sub = await active_subscription(db, company_id, now=moment)
+    period = await current(db, company_id, now=moment)
+    if sub is None and period is None:
+        return _ZERO_NOK
+    included = max(settings.peppol_ehf_included_monthly_count, 0)
+    if included > 0:
+        used_this_month = await monthly_peppol_ehf_count(db, company_id, now=moment)
+        if used_this_month <= included:
+            return _ZERO_NOK
+    start, _ = week_bounds(moment)
+    await record_usage(
+        db,
+        period.id if period is not None else None,
+        cost,
+        company_id=company_id,
+        week_start=start,
+    )
+    return cost
+
+
 def add_month(moment: datetime) -> datetime:
     """The same time one calendar month later, on the month's last day if need be.
 
@@ -465,6 +808,8 @@ async def activate_subscription(
     plan: Plan,
     user_id: int | None,
     billing_email: str | None = None,
+    terms_accepted_at: datetime | None = None,
+    terms_version: str | None = None,
     now: datetime | None = None,
 ) -> tuple[KiSubscription, SubscriptionChange]:
     """Start or change a company's monthly KI subscription.
@@ -475,6 +820,7 @@ async def activate_subscription(
     tier (``DOWNGRADE``), or kept the same tier (``UNCHANGED``).
     """
     moment = as_utc(now or utc_now())
+    accepted_at = as_utc(terms_accepted_at) if terms_accepted_at is not None else None
     existing = await get_subscription(db, company_id)
 
     if existing is not None and is_subscription_active(existing, moment):
@@ -493,7 +839,7 @@ async def activate_subscription(
 
         existing.plan = plan.code
         existing.status = KiSubscriptionStatus.ACTIVE.value
-        existing.weekly_value_nok = plan.weekly_value_nok
+        existing.weekly_value_nok = ki_plans.effective_weekly_value_nok(plan)
         existing.price_excl_vat = plan.price_excl_vat
         existing.vat_amount = plan.vat
         existing.price_incl_vat = plan.price_incl_vat
@@ -503,6 +849,10 @@ async def activate_subscription(
         existing.cancel_at_period_end = False
         existing.canceled_at = None
         existing.activated_by_user_id = user_id
+        if accepted_at is not None:
+            existing.terms_accepted_at = accepted_at
+        if terms_version is not None:
+            existing.terms_version = terms_version
         existing.updated_at = moment
         await db.flush()
         return existing, change
@@ -511,7 +861,7 @@ async def activate_subscription(
     if existing is not None:
         existing.plan = plan.code
         existing.status = KiSubscriptionStatus.ACTIVE.value
-        existing.weekly_value_nok = plan.weekly_value_nok
+        existing.weekly_value_nok = ki_plans.effective_weekly_value_nok(plan)
         existing.price_excl_vat = plan.price_excl_vat
         existing.vat_amount = plan.vat
         existing.price_incl_vat = plan.price_incl_vat
@@ -523,6 +873,10 @@ async def activate_subscription(
         existing.cancel_at_period_end = False
         existing.canceled_at = None
         existing.activated_by_user_id = user_id
+        if accepted_at is not None:
+            existing.terms_accepted_at = accepted_at
+        if terms_version is not None:
+            existing.terms_version = terms_version
         existing.updated_at = moment
         await db.flush()
         return existing, SubscriptionChange.NEW_PERIOD
@@ -531,7 +885,7 @@ async def activate_subscription(
         company_id=company_id,
         plan=plan.code,
         status=KiSubscriptionStatus.ACTIVE.value,
-        weekly_value_nok=plan.weekly_value_nok,
+        weekly_value_nok=ki_plans.effective_weekly_value_nok(plan),
         price_excl_vat=plan.price_excl_vat,
         vat_amount=plan.vat,
         price_incl_vat=plan.price_incl_vat,
@@ -543,6 +897,8 @@ async def activate_subscription(
         cancel_at_period_end=False,
         canceled_at=None,
         activated_by_user_id=user_id,
+        terms_accepted_at=accepted_at,
+        terms_version=terms_version,
         updated_at=moment,
     )
     db.add(created)
@@ -579,7 +935,7 @@ async def start_purchase(
         amount=plan.price_incl_vat,
         vat_amount=plan.vat,
         currency=CURRENCY,
-        value_allowance_nok=plan.monthly_value_nok,
+        value_allowance_nok=ki_plans.effective_monthly_value_nok(plan),
         value_used_nok=_ZERO_NOK,
         tokens_used=0,
         bought_by_user_id=user_id,
@@ -635,6 +991,16 @@ async def settle(
     return in either order: a row already paid is left as it is, so a month is
     opened once however many times it is reported.
     """
+    # Lock the period row before checking status so concurrent Mollie webhook
+    # and browser return-URL calls cannot race on period stacking.
+    locked = await db.scalar(
+        select(KiPeriod)
+        .where(KiPeriod.id == period.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if locked is not None:
+        period = locked
     if period.status == KiPeriodStatus.PAID.value:
         return period
     if (

@@ -17,6 +17,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Chart } from './api';
 import {
   dataTable,
+  dateLong,
+  dateShort,
   donutAngles,
   gist,
   layoutBars,
@@ -731,5 +733,55 @@ describe('stacked columns (WP6 hva_per_maned)', () => {
     expect(keyItems).toHaveLength(3);
     const marks = byClass(figure, 'chart-mark');
     expect(marks).toHaveLength(6);
+  });
+});
+
+describe('dates (dato axis)', () => {
+  it('formats short and long Norwegian dates and leaves non-dates unchanged', () => {
+    expect(dateShort('2026-10-05')).toBe('5. okt.');
+    expect(dateShort('2026-03-19')).toBe('19. mars');
+    expect(dateLong('2026-10-05')).toBe('5. oktober 2026');
+    expect(dateShort('Uke 42')).toBe('Uke 42');
+    expect(dateLong('2026-13-01')).toBe('2026-13-01');
+  });
+
+  it('thins daily date ticks so labels never collide and marks year changes', () => {
+    const labels: string[] = [];
+    const start = new Date(Date.UTC(2026, 11, 20)); // 2026-12-20
+    for (let i = 0; i < 30; i += 1) {
+      const dt = new Date(start.getTime() + i * 86_400_000);
+      labels.push(dt.toISOString().slice(0, 10));
+    }
+    const dailyChart: Chart = {
+      id: 'drift-selskaper',
+      view: 'linje',
+      title: 'Selskaper over tid',
+      caption: null,
+      unit: 'antall',
+      x: { kind: 'dato', labels },
+      series: [{ key: 'active', label: 'Aktive selskaper', role: 'hoved', values: labels.map((_, i) => String(i + 1)) }],
+      slices: null,
+      total: null,
+      dataset: { name: 'drift_selskaper_over_tid', params: {} },
+    };
+
+    const wide = layoutSeries(dailyChart, 760);
+    const shownWide = wide.slots.filter((slot) => slot.label !== null);
+    expect(shownWide[0]?.label).toEqual(['20. des.', '2026']);
+    expect(shownWide.some((slot) => slot.label?.[1] === '2027')).toBe(true);
+
+    const phone = layoutSeries(dailyChart, 280);
+    const shownPhone = phone.slots.filter((slot) => slot.label !== null);
+    expect(shownPhone.length).toBeLessThanOrEqual(5);
+    const xs = shownPhone.map((slot) => slot.labelX);
+    xs.slice(1).forEach((x, index) => expect(x - (xs[index] ?? 0)).toBeGreaterThanOrEqual(50));
+
+    expect(plain(gist(dailyChart))).toBe(
+      'Selskaper over tid, 20. desember 2026 til 18. januar 2027. Høyest 18. januar 2027: 30.',
+    );
+
+    const table = dataTable(dailyChart) as unknown as FakeElement;
+    expect(byTag(table, 'th')[0]?.textContent).toBe('Dato');
+    expect(byTag(byTag(table, 'tbody')[0] as FakeElement, 'th')[0]?.textContent).toBe('20. desember 2026');
   });
 });

@@ -14,6 +14,8 @@
  */
 
 import { ApiError, getSession, logout, type Company, type Session } from './api';
+import { reportUnexpectedError, setClientErrorReportingEnabled } from './clienterrors';
+import { syncLanguageFromSession, t } from './i18n';
 import {
   activeCompany,
   activeCompanyMovedElsewhere,
@@ -42,8 +44,12 @@ function storage(): Storage | null {
 export function rememberAuth(state: AuthState): void {
   const store = storage();
   if (store === null) return;
-  if (state === 'inn') store.setItem(HINT_KEY, '1');
-  else store.removeItem(HINT_KEY);
+  try {
+    if (state === 'inn') store.setItem(HINT_KEY, '1');
+    else store.removeItem(HINT_KEY);
+  } catch {
+    // Locked-down or full storage must not break sign-in or sign-out.
+  }
 }
 
 export function setAuthState(state: AuthState): void {
@@ -70,8 +76,9 @@ async function fetchSession(): Promise<Session | null> {
   } catch (error) {
     // 401 is the ordinary answer for a visitor, not a failure. Anything else,
     // such as the API being down or CORS being wrong, is also not a reason to claim the
-    // user is signed in, so both land here.
+    // user is signed in, so both land here; unexpected JS bugs are still reported.
     if (error instanceof ApiError && error.isUnauthenticated) return null;
+    reportUnexpectedError(error);
     return null;
   }
 }
@@ -101,7 +108,11 @@ export function applyChrome(session: Session | null): void {
     // were working on.
     forgetChrome();
     forgetActiveCompanyName();
+    for (const badge of document.querySelectorAll<HTMLElement>('[data-session-sandbox]')) {
+      badge.hidden = true;
+    }
   } else {
+    syncLanguageFromSession(session.user.preferred_language);
     for (const node of document.querySelectorAll<HTMLElement>('[data-session-name]')) {
       node.textContent = session.user.full_name || session.user.email;
     }
@@ -130,13 +141,69 @@ export function applyChrome(session: Session | null): void {
   document.dispatchEvent(new CustomEvent<Session | null>(SESSION_EVENT, { detail: session }));
 }
 
+/**
+ * Whether an organisation number belongs to Myntos Developer Sandbox
+ * (synthetic `999xxxxxx` range, never a real Brønnøysund entity).
+ */
+export function isSandboxOrgnr(orgnr: string | null | undefined): boolean {
+  return /^999\d{6}$/.test((orgnr ?? '').replace(/\s+/g, ''));
+}
+
+function createSandboxBadge(): HTMLSpanElement {
+  const badge = document.createElement('span');
+  badge.className = 'nav-sandbox-badge';
+  badge.dataset.sandboxBadge = 'true';
+  badge.textContent = t('Sandkasse', 'Sandbox');
+  badge.title = t(
+    'Sandkasse-selskap for testing og utvikling (orgnr i 999-serien).',
+    'Sandbox company for testing and development (org. no. in the 999 series).',
+  );
+  return badge;
+}
+
+/**
+ * Decorate any sandbox company rows (`999xxxxxx` orgnr) rendered inside the
+ * header company switcher list so test books are visibly distinguished from
+ * production books.
+ */
+export function annotateSandboxCompanyRows(list: ParentNode | null): void {
+  if (list === null) return;
+  for (const row of list.querySelectorAll<HTMLElement>('.nav-selskap-rad')) {
+    const orgnrEl = row.querySelector<HTMLElement>('.nav-selskap-orgnr');
+    const nameEl = row.querySelector<HTMLElement>('.nav-selskap-navn');
+    if (orgnrEl === null || nameEl === null) continue;
+    const sandbox = isSandboxOrgnr(orgnrEl.textContent);
+    const existing = nameEl.querySelector<HTMLElement>('[data-sandbox-badge]');
+    if (sandbox && existing === null) {
+      nameEl.append(createSandboxBadge());
+    } else if (!sandbox && existing !== null) {
+      existing.remove();
+    }
+  }
+}
+
+function watchCompanyListForSandbox(): void {
+  const list = document.querySelector<HTMLElement>('[data-company-list]');
+  if (list === null) return;
+  annotateSandboxCompanyRows(list);
+  if (typeof MutationObserver === 'undefined') return;
+  const observer = new MutationObserver(() => {
+    annotateSandboxCompanyRows(list);
+  });
+  observer.observe(list, { childList: true });
+}
+
 /** Wire up the shared header. Called once from the layout on every page. */
 export function bootstrapChrome(): void {
-  const signOutButton = document.querySelector<HTMLButtonElement>('[data-sign-out]');
-  signOutButton?.addEventListener('click', () => {
-    void signOut();
-  });
+  for (const signOutButton of document.querySelectorAll<HTMLButtonElement>(
+    '[data-sign-out], [data-logout]',
+  )) {
+    signOutButton.addEventListener('click', () => {
+      void signOut();
+    });
+  }
 
+  watchCompanyListForSandbox();
   watchForForeignSwitch();
   void loadSession().then(applyChrome);
 }
@@ -167,15 +234,52 @@ function watchForForeignSwitch(): void {
   });
 }
 
+function clearAnalyseCache(): void {
+  const store = storage();
+  if (store === null) return;
+  try {
+    const stale: string[] = [];
+    for (let i = 0; i < store.length; i += 1) {
+      const key = store.key(i);
+      if (key !== null && key.startsWith('myntos.analyse.')) stale.push(key);
+    }
+    for (const key of stale) store.removeItem(key);
+  } catch {
+    // Ignore locked-down storage errors.
+  }
+}
+
+function clearSessionStorageKeys(): void {
+  try {
+    window.sessionStorage.removeItem('myntos.pending-invite');
+    window.sessionStorage.removeItem('myntos.pending-signup');
+  } catch {
+    // Ignore locked-down storage errors.
+  }
+}
+
+/**
+ * Scrub all client-side session hints and caches when sessions end (sign-out,
+ * password reset, account erasure, or switching login method).
+ */
+export function clearClientSessionState(options: { keepCompanyId?: boolean } = {}): void {
+  rememberAuth('ut');
+  if (typeof document !== 'undefined') setAuthState('ut');
+  if (options.keepCompanyId) forgetActiveCompanyName();
+  else clearActiveCompany();
+  forgetChrome();
+  clearAnalyseCache();
+  clearSessionStorageKeys();
+  setClientErrorReportingEnabled(false);
+}
+
 export async function signOut(): Promise<void> {
   try {
     await logout();
   } finally {
     // Even if the call failed, the local hint must go: leaving it set would
     // show the signed-in shell to whoever opens the browser next.
-    rememberAuth('ut');
-    clearActiveCompany();
-    forgetChrome();
+    clearClientSessionState();
     window.location.href = '/';
   }
 }
@@ -198,9 +302,7 @@ export async function signInAgain(): Promise<void> {
   try {
     await logout();
   } finally {
-    rememberAuth('ut');
-    forgetActiveCompanyName();
-    forgetChrome();
+    clearClientSessionState({ keepCompanyId: true });
     window.location.href = `/logg-inn/?neste=${encodeURIComponent(target)}`;
   }
 }
@@ -267,7 +369,8 @@ const NEXT_BASE = 'https://myntos.invalid';
  */
 export function setActiveCompany(company: Company): void {
   writeActiveCompany(company);
-  paintCompany(company.name, company.verified);
+  setClientErrorReportingEnabled(Boolean(company.data_sharing && company.data_sharing !== 'none'));
+  paintCompany(company.name, company.verified, isSandboxOrgnr(company.orgnr));
 }
 
 /**
@@ -278,10 +381,10 @@ export function setActiveCompany(company: Company): void {
  * been chosen: the next page load must not read this back as a company.
  */
 export function showCompanyName(name: string): void {
-  paintCompany(name, true);
+  paintCompany(name, true, false);
 }
 
-function paintCompany(name: string, verified: boolean): void {
+function paintCompany(name: string, verified: boolean, sandbox = false): void {
   for (const node of document.querySelectorAll<HTMLElement>('[data-session-company]')) {
     node.textContent = name;
   }
@@ -289,6 +392,9 @@ function paintCompany(name: string, verified: boolean): void {
     // Hidden when there is no company at all: there is nothing to confirm yet,
     // and «ubekreftet» about nothing reads as a fault.
     mark.hidden = verified || name === '';
+  }
+  for (const badge of document.querySelectorAll<HTMLElement>('[data-session-sandbox]')) {
+    badge.hidden = !sandbox || name === '';
   }
 }
 
@@ -398,5 +504,9 @@ export function rememberChrome(session: Session, companyCount: number): void {
 }
 
 export function forgetChrome(): void {
-  storage()?.removeItem(CHROME_KEY);
+  try {
+    storage()?.removeItem(CHROME_KEY);
+  } catch {
+    // Ignore locked-down storage errors.
+  }
 }

@@ -35,10 +35,10 @@ independently of this endpoint.
 import logging
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Literal
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, File, Query, Response, UploadFile, status
+from fastapi import APIRouter, BackgroundTasks, File, Query, Request, Response, UploadFile, status
 from pydantic import BaseModel, Field, model_validator
 
 from myntos.api.deps import (
@@ -53,7 +53,7 @@ from myntos.api.deps import (
     key_write,
 )
 from myntos.api.files import file_response
-from myntos.api.v1.ki import ki_request
+from myntos.api.v1.ki import KiQuestionMeta, ki_request
 from myntos.api.v1.peppol import TransmissionResponse, transmission_response
 from myntos.core.clock import as_utc, utc_now
 from myntos.domain.faktura import compliance, drafting, kid
@@ -78,6 +78,8 @@ from myntos.domain.faktura.models import (
 from myntos.domain.faktura.service import CreditSummary, LineInput
 from myntos.domain.faktura.totals import nok_restatement, totals
 from myntos.domain.identity.access import Permission, require_permission
+from myntos.domain.ki import backend as ki_backend
+from myntos.domain.ki_questions.models import KiQuestionSurface
 from myntos.domain.ledger import parties as party_service
 from myntos.domain.ledger import vatstatus
 from myntos.domain.ledger.chart import TAX_CODES_BY_CODE
@@ -87,6 +89,7 @@ from myntos.domain.ledger.service import PaymentMethod
 from myntos.domain.peppol import service as peppol_service
 from myntos.domain.peppol.models import PeppolTransmission
 from myntos.domain.server_errors.recorder import ROUTE_ATTRIBUTE
+from myntos.domain.webhooks import service as webhook_service
 from myntos.integrations import ademico, brreg, loynd
 
 logger = logging.getLogger(__name__)
@@ -541,10 +544,11 @@ class DraftRequest(BaseModel):
     level: loynd.Level = Field(
         default=loynd.Level.FREE,
         description=(
-            "How much model to ask: `free` (always there), `medium` or `thinking` (while the "
-            "company has a KI plan with tokens left; see `GET …/ki`). A paid level without one "
-            "is answered at `free`, with a warning, never refused. `ki_level` in the answer "
-            "says which level answered."
+            "How much model to ask: `free` (always there), `medium` or `thinking` (any active "
+            "KI plan with weekly quota left; see `GET …/ki`), or `ultra` (Google Cloud Vertex AI "
+            "in EU; requires `pro` or `ekspert`). A paid level the company cannot use right now "
+            "falls back cleanly with a warning, never refused. `ki_level` in the answer says "
+            "which level answered."
         ),
     )
 
@@ -922,6 +926,15 @@ async def list_faktura(
     # the response codes. Annotated rather than a plain default so the Query()
     # call is metadata rather than an argument default.
     status_filter: Annotated[InvoiceStatus | None, Query(alias="status")] = None,
+    document_type: Annotated[DocumentType | None, Query()] = None,
+    party_id: Annotated[int | None, Query()] = None,
+    payment_state: Annotated[
+        Literal["ubetalt", "delvis_betalt", "betalt", "kreditert", "tapsfort"] | None, Query()
+    ] = None,
+    overdue_only: Annotated[bool, Query()] = False,
+    fra: Annotated[date | None, Query()] = None,
+    til: Annotated[date | None, Query()] = None,
+    sok: Annotated[str | None, Query(max_length=120)] = None,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> list[FakturaResponse]:
@@ -938,17 +951,34 @@ async def list_faktura(
     ``kreditert``), ``paid_amount``, ``outstanding``, ``overdue`` and the
     ``payments`` registered with ``POST …/faktura/{document_id}/innbetalinger``.
 
-    ``status=utkast`` lists only drafts: no number, not in the books, free to
-    change or discard. ``status=utstedt`` lists only issued documents: numbered,
-    posted, and final. ``limit`` (1 to 500, default 100) and ``offset`` page
-    through the rest.
+    Optional query filters: ``status`` (``utkast`` or ``utstedt``),
+    ``document_type`` (``faktura`` or ``kreditnota``), ``party_id`` (customer
+    id), ``payment_state`` (``ubetalt``, ``delvis_betalt``, ``betalt``, or
+    ``kreditert``), ``overdue_only=true`` (unpaid invoices past due date),
+    issue-date range ``fra`` / ``til``, and ``sok`` (case-insensitive search
+    across invoice number, buyer name, buyer orgnr, KID, ``buyer_reference``,
+    and ``order_reference``). Paginate with ``limit`` (1 to 500, default 100)
+    and ``offset``.
 
     Any role that may read the books may call it. Only this company's documents
     are ever listed.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
+    needs_derived_filter = payment_state is not None or overdue_only
+    effective_status = (
+        InvoiceStatus.UTSTEDT if needs_derived_filter and status_filter is None else status_filter
+    )
     documents = await faktura_service.list_documents(
-        db, company=context.company, status=status_filter, limit=limit, offset=offset
+        db,
+        company=context.company,
+        status=effective_status,
+        document_type=document_type,
+        party_pk=party_id,
+        from_date=fra,
+        to_date=til,
+        search=sok,
+        limit=None if needs_derived_filter else limit,
+        offset=0 if needs_derived_filter else offset,
     )
     summaries = await faktura_service.credit_summaries(db, [d.id for d in documents])
     sent = await peppol_service.latest_transmissions(
@@ -965,7 +995,7 @@ async def list_faktura(
         db, company=context.company, documents=documents
     )
     setup_required = await _peppol_setup_required(db, context.company)
-    return [
+    items = [
         _faktura_response(
             document,
             credit_summary=summaries.get(document.id),
@@ -976,6 +1006,13 @@ async def list_faktura(
         )
         for document in documents
     ]
+    if payment_state is not None:
+        items = [item for item in items if item.payment_state == payment_state]
+    if overdue_only:
+        items = [item for item in items if item.overdue]
+    if needs_derived_filter:
+        items = items[offset : offset + limit]
+    return items
 
 
 @router.post(
@@ -986,7 +1023,21 @@ async def list_faktura(
 async def create_faktura(
     payload: CreateFakturaRequest, context: CurrentCompany, db: DbSession
 ) -> FakturaResponse:
-    """Start a draft. Nothing is numbered, posted or sent until it is issued."""
+    """Create a draft sales invoice (fakturautkast). Nothing is numbered, posted, or sent yet.
+
+    Supply buyer details (either ``party_id`` from ``GET …/parties`` or inline
+    buyer fields) and one or more ``lines`` with ``description``, ``quantity``,
+    ``unit_price`` (decimal string), and ``tax_code`` (from ``GET /api/v1/faktura/katalog``).
+    Supports NOK and foreign currencies (with Norges Bank rates), line/document
+    discounts, Norwegian or English PDFs (``language``), and automatic KID
+    generation (``payment_reference_auto``).
+
+    Returns the saved draft including live ``violations`` (the same compliance
+    findings as ``GET …/faktura/{document_id}/kontroll``). Free to edit or delete
+    until issued with ``POST …/faktura/{document_id}/utsted``. Refusals: 422
+    ``invalid_line``, ``invalid_discount``, ``unsupported_currency``,
+    ``unsupported_sales_tax_code``, or ``not_a_customer``. Needs ``ledger:write``.
+    """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     document = await faktura_service.create_draft(
         db,
@@ -1246,22 +1297,40 @@ async def draft_faktura(
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     if not context.company.ki_enabled:
         return FakturaDraftResponse.nothing(_KI_OFF)
-    if not loynd.is_configured():
+    has_custom = await ki_backend.has_active_custom_backend(db, context.company.id)
+    if not loynd.is_configured() and not has_custom:
         return FakturaDraftResponse.nothing(_NO_MODEL)
-    ki = await ki_request(db, context.company.id, payload.level)
+    customers = await party_service.list_parties(
+        db, company=context.company, party_type=PartyType.KUNDE
+    )
+    ki = await ki_request(
+        db,
+        context.company.id,
+        payload.level,
+        question=KiQuestionMeta(
+            surface=KiQuestionSurface.FAKTURA,
+            text=payload.text,
+            outcome="draft",
+            route_href="/faktura/",
+            company_name=context.company.name,
+            party_names=[c.name for c in customers],
+        ),
+    )
+    if ki.model.custom is None and not loynd.is_configured():
+        return FakturaDraftResponse.nothing(_NO_MODEL)
     try:
         proposal = await _proposal(payload.text, context.company, model=ki.model)
     except loynd.LoyndError as error:
         # Not an error for the user: the form is untouched and still theirs to
         # fill in. Logged at ERROR so Løynd outages still reach /drift/.
         if not error.logged and not isinstance(error, loynd.LoyndNotConfiguredError):
+            # Omit exc_info because LoyndError messages may echo customer text.
             logger.error(
                 "Løynd did not answer invoice draft request (%s)",
                 type(error).__name__,
-                exc_info=error,
                 extra={ROUTE_ATTRIBUTE: "POST /api/v1/companies/{company_id}/faktura/forslag"},
             )
-        await ki.finish(db)
+        await ki.finish(db, outcome="error")
         return FakturaDraftResponse.nothing(_NO_ANSWER)
 
     header = proposal.header
@@ -1271,9 +1340,6 @@ async def draft_faktura(
     warnings.extend(proposal.header_warnings)
     # Scoped to the company by list_parties: a customer of another set of books
     # is not a candidate, however well its name fits.
-    customers = await party_service.list_parties(
-        db, company=context.company, party_type=PartyType.KUNDE
-    )
     party, how, said = drafting.match_customer(
         customers, name=header.buyer_name, orgnr=header.buyer_orgnr
     )
@@ -1369,24 +1435,44 @@ async def draft_faktura_lines(
             lines=[],
             warnings=["KI er slått av for dette selskapet, så linjene må skrives for hånd."],
         )
-    if not loynd.is_configured():
+    has_custom = await ki_backend.has_active_custom_backend(db, context.company.id)
+    if not loynd.is_configured() and not has_custom:
         return LineDraftResponse(
             lines=[],
             warnings=[
                 "Denne installasjonen har ikke satt opp Løynd, så linjene må skrives for hånd."
             ],
         )
-    ki = await ki_request(db, context.company.id, payload.level)
+    ki = await ki_request(
+        db,
+        context.company.id,
+        payload.level,
+        question=KiQuestionMeta(
+            surface=KiQuestionSurface.FAKTURA,
+            text=payload.text,
+            outcome="lines",
+            route_href="/faktura/",
+            company_name=context.company.name,
+        ),
+    )
+    if ki.model.custom is None and not loynd.is_configured():
+        return LineDraftResponse(
+            lines=[],
+            warnings=[
+                "Valgt KI-nivå er ikke satt opp på egen KI-backend, så linjene må skrives for hånd."
+            ],
+        )
     try:
         proposal = await _proposal(payload.text, context.company, model=ki.model)
     except loynd.LoyndError as error:
         if not error.logged and not isinstance(error, loynd.LoyndNotConfiguredError):
+            # Omit exc_info because LoyndError messages may echo customer text.
             logger.error(
                 "Løynd did not answer invoice lines request (%s)",
                 type(error).__name__,
                 extra={ROUTE_ATTRIBUTE: "POST /api/v1/companies/{company_id}/faktura/linjeforslag"},
             )
-        await ki.finish(db)
+        await ki.finish(db, outcome="error")
         return LineDraftResponse(
             lines=[],
             warnings=["Vi fikk ikke svar fra Løynd nå. Skriv linjene selv, eller prøv igjen."],
@@ -1470,7 +1556,18 @@ async def update_faktura(
     context: CurrentCompany,
     db: DbSession,
 ) -> FakturaResponse:
-    """Change a draft. Refused once the document has been issued."""
+    """Update a draft sales invoice (fakturautkast) before it is issued.
+
+    Only fields provided in the request are replaced; pass ``lines`` to replace
+    the line list. Returns the updated draft with recalculated totals and live
+    § 5-1 compliance ``violations``.
+
+    Refused with 409 ``invoice_not_draft`` once the invoice has been issued
+    (bokføringsforskriften § 5-2-7: issued documents are immutable and corrected
+    with a credit note via ``POST …/faktura/{document_id}/kreditnota``), 404
+    ``invoice_not_found``, or 422 on invalid lines, discounts, or currency.
+    Needs ``ledger:write``.
+    """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     document = await faktura_service.update_draft(
         db,
@@ -1551,6 +1648,8 @@ async def check_faktura(
 )
 async def issue_faktura(
     document_id: int,
+    request: Request,
+    background: BackgroundTasks,
     context: CurrentCompany,
     user: CurrentUser,
     db: DbSession,
@@ -1579,6 +1678,15 @@ async def issue_faktura(
     settlement = await faktura_payments.settlement_of(
         db, company=context.company, document=document
     )
+    await webhook_service.schedule_event(
+        db,
+        request,
+        background,
+        company_id=context.company.id,
+        event_type="faktura.utstedt",
+        resource_type="sales_document",
+        resource_id=document.id,
+    )
     return _faktura_response(
         document, credit_summary=summaries.get(document.id), settlement=settlement
     )
@@ -1592,6 +1700,8 @@ async def issue_faktura(
 async def credit_faktura(
     document_id: int,
     payload: CreditNoteRequest,
+    request: Request,
+    background: BackgroundTasks,
     context: CurrentCompany,
     user: CurrentUser,
     db: DbSession,
@@ -1630,6 +1740,15 @@ async def credit_faktura(
     refund_settlement = await faktura_payments.refund_settlement_of(
         db, company=context.company, document=document
     )
+    await webhook_service.schedule_event(
+        db,
+        request,
+        background,
+        company_id=context.company.id,
+        event_type="faktura.kreditert",
+        resource_type="sales_document",
+        resource_id=document.id,
+    )
     return _faktura_response(document, refund_settlement=refund_settlement)
 
 
@@ -1641,6 +1760,8 @@ async def credit_faktura(
 async def register_payment(
     document_id: int,
     payload: RegisterPaymentRequest,
+    request: Request,
+    background: BackgroundTasks,
     context: CurrentCompany,
     user: CurrentUser,
     db: DbSession,
@@ -1685,6 +1806,15 @@ async def register_payment(
     summaries = await faktura_service.credit_summaries(db, [document.id])
     settlement = await faktura_payments.settlement_of(
         db, company=context.company, document=document
+    )
+    await webhook_service.schedule_event(
+        db,
+        request,
+        background,
+        company_id=context.company.id,
+        event_type="faktura.betalt",
+        resource_type="sales_document",
+        resource_id=document.id,
     )
     return _faktura_response(
         document, credit_summary=summaries.get(document.id), settlement=settlement

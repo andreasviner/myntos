@@ -58,13 +58,15 @@ from typing import Annotated, Any, NoReturn
 from fastapi import Depends, HTTPException, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from myntos.auth import agent_keys, approvals, integration_keys
+from myntos.auth import agent_keys, approvals, idempotency, integration_keys
 from myntos.auth.agent_keys import KeyAccess
 from myntos.auth.operator import NotTheOperatorError, OperatorPageOffError, is_operator_key
 from myntos.auth.sessions import resolve_session
 from myntos.auth.tokens import hash_token
 from myntos.core.config import get_settings
+from myntos.core.i18n import current_language, set_language_from_user
 from myntos.core.mail import Mailer, build_mailer
+from myntos.core.security import origin_allowed_for_path
 from myntos.db.session import get_session
 from myntos.domain.identity import service
 from myntos.domain.identity.agent_key_mail import integration_key_stopped_mail, key_stopped_mail
@@ -81,6 +83,7 @@ from myntos.domain.identity.models import (
     AgentKeyStop,
     CompanyMembership,
     OrganizationMembership,
+    OrganizationRole,
     User,
     UserSession,
 )
@@ -228,7 +231,7 @@ def key_scope_of(route: object) -> AgentKeyScope | None:
 def _unauthenticated() -> HTTPException:
     return HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="ikke innlogget",
+        detail="Not signed in." if current_language() == "en" else "ikke innlogget",
         headers={"WWW-Authenticate": "Bearer"},
     )
 
@@ -278,16 +281,12 @@ def _require_trusted_origin(request: Request) -> None:
     closed when a browser sends no ``Origin`` on a state-changing request.
 
     ``Origin`` is set by the browser and cannot be forged by page script, which
-    is what makes it usable as evidence.
+    is what makes it usable as evidence. Separated portal origins
+    (``ansatt``/``timelister``) are restricted to their portal endpoints (SEC-31).
     """
     settings = get_settings()
-    allowed = set(settings.cors_origins)
-    if "*" in allowed:
-        # An open CORS policy makes origin checking meaningless; do not pretend
-        # otherwise. Such a deployment must use bearer tokens.
-        return
     origin = request.headers.get("Origin")
-    if origin is None or origin not in allowed:
+    if not origin_allowed_for_path(origin, request.url.path, settings):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="forespørselen kom fra et ukjent opphav",
@@ -332,6 +331,8 @@ async def refuse_key(
         agent_keys.stop_key(key, AgentKeyStop.REFUSALS)
         await db.commit()
         if post.configured:
+            from myntos.core.i18n import normalize_language
+
             mail = integration_key_stopped_mail if key.is_integration else key_stopped_mail
             section = "#integrasjoner" if key.is_integration else "#tilgang"
             await post.send(
@@ -342,6 +343,7 @@ async def refuse_key(
                     company_name=access.company_name,
                     reason=AgentKeyStop.REFUSALS,
                     url=_frontend_url("/organisasjon/" + section),
+                    language=normalize_language(access.user.preferred_language),
                 )
             )
     raise error
@@ -402,18 +404,20 @@ async def _admit_key(request: Request, db: AsyncSession, post: Mailer, access: K
                 "med mer tilgang under Innstillinger for selskapet → Tilgang i Myntos."
             ),
         )
-    if not agent_keys.admit_request(key.id):
+    rate = agent_keys.check_rate_limit(key.id)
+    request.state.rate_limit = rate
+    if not rate.allowed:
         raise AgentRateLimitedError(
             "for mange forespørsler med denne nøkkelen det siste minuttet. Vent litt og prøv igjen."
         )
-    if _is_preview(route) or (needed in key.scope_set and not _is_send(route)):
-        return
-    # Held, never run, so the company wall a route would apply is applied
-    # here: a request stored for another company's path would show the person
-    # an id from books the key cannot see.
     company_id = request.path_params.get("company_id")
     if company_id is not None and str(company_id) != str(key.company_id):
         await refuse_key(db, post, access, CompanyNotFoundError("finner ikke selskapet"))
+    await idempotency.claim_or_replay(
+        request, actor_key=f"key:{key.id}", company_scope=key.company_id
+    )
+    if _is_preview(route) or (needed in key.scope_set and not _is_send(route)):
+        return
     label = approval_label_of(route)
     if label is None:
         # A writing route without a label is a test failure
@@ -467,10 +471,18 @@ async def _admit_integration_key(
                 "sende fakturaer, og lese hva som skjedde med dem."
             ),
         )
-    if not agent_keys.admit_request(key.id):
+    rate = agent_keys.check_rate_limit(key.id)
+    request.state.rate_limit = rate
+    if not rate.allowed:
         raise AgentRateLimitedError(
             "for mange forespørsler med denne nøkkelen det siste minuttet. Vent litt og prøv igjen."
         )
+    company_id = request.path_params.get("company_id")
+    if company_id is not None and str(company_id) != str(key.company_id):
+        await refuse_key(db, post, access, CompanyNotFoundError("finner ikke selskapet"))
+    await idempotency.claim_or_replay(
+        request, actor_key=f"key:{key.id}", company_scope=key.company_id
+    )
 
 
 async def get_caller(request: Request, db: DbSession, post: OutgoingMail) -> Caller:
@@ -540,6 +552,50 @@ async def get_caller(request: Request, db: DbSession, post: OutgoingMail) -> Cal
     session = await resolve_session(db, token)
     if session is None:
         raise _unauthenticated()
+    user = await db.get(User, session.user_id)
+    if user is None or not user.is_active:
+        raise _unauthenticated()
+    raw_company = request.path_params.get("company_id")
+    company_scope = 0
+    if isinstance(raw_company, int):
+        company_scope = max(0, raw_company)
+    elif isinstance(raw_company, str):
+        try:
+            parsed_company = int(raw_company.strip())
+        except ValueError:
+            parsed_company = 0
+        if parsed_company > 0:
+            company_scope = parsed_company
+
+    has_idempotency_key = request.headers.get("idempotency-key") is not None
+    if has_idempotency_key and company_scope > 0 and "/companies/slettede/" not in request.url.path:
+        # Verify active membership, non-closed company, and mandatory 2FA BEFORE
+        # idempotency replay so removed members, non-2FA members, or closed
+        # companies can never replay cached 2xx bodies.
+        company, _ = await ledger_service.get_company_for_user(
+            db, company_id=company_scope, user_id=session.user_id
+        )
+        policy_path = f"/api/v1/companies/{company_scope}/sikkerhet/2fa-policy"
+        if not (request.method == "GET" and request.url.path.rstrip("/") == policy_path):
+            from myntos.auth import passkeys as passkey_auth
+
+            await passkey_auth.assert_company_2fa_satisfied(db, company, user)
+    elif has_idempotency_key and "organization_id" in request.path_params:
+        raw_org = request.path_params.get("organization_id")
+        org_id = 0
+        if isinstance(raw_org, int):
+            org_id = max(0, raw_org)
+        elif isinstance(raw_org, str):
+            try:
+                org_id = max(0, int(raw_org.strip()))
+            except ValueError:
+                org_id = 0
+        if org_id > 0:
+            await service.get_membership(db, organization_id=org_id, user_id=session.user_id)
+
+    await idempotency.claim_or_replay(
+        request, actor_key=f"user:{session.user_id}", company_scope=company_scope
+    )
     return Caller(session=session, key=None)
 
 
@@ -564,11 +620,13 @@ CurrentSession = Annotated[UserSession, Depends(get_current_session)]
 async def get_current_user(caller: CurrentCaller, db: DbSession) -> User:
     """The person behind the request: the session's account, or the key's person."""
     if caller.key is not None:
+        set_language_from_user(caller.key.user.preferred_language)
         return caller.key.user
     assert caller.session is not None  # noqa: S101 - Caller holds exactly one
     user = await db.get(User, caller.session.user_id)
     if user is None or not user.is_active:
         raise _unauthenticated()
+    set_language_from_user(user.preferred_language)
     return user
 
 
@@ -655,7 +713,12 @@ class CompanyContext:
 
 
 async def get_company_context(
-    company_id: int, caller: CurrentCaller, user: CurrentUser, db: DbSession, post: OutgoingMail
+    request: Request,
+    company_id: int,
+    caller: CurrentCaller,
+    user: CurrentUser,
+    db: DbSession,
+    post: OutgoingMail,
 ) -> CompanyContext:
     """Resolve the path's company through the caller's company memberships.
 
@@ -673,6 +736,47 @@ async def get_company_context(
     company, membership = await ledger_service.get_company_for_user(
         db, company_id=company_id, user_id=user.id
     )
+    # Enforce per-company mandatory 2FA policy (SEC-02). Only GET .../sikkerhet/2fa-policy
+    # stays readable so non-compliant members can see why access is blocked.
+    normalized_path = request.url.path.rstrip("/")
+    company_prefix = f"/api/v1/companies/{company_id}"
+    policy_path = f"{company_prefix}/sikkerhet/2fa-policy"
+    if not (request.method == "GET" and normalized_path == policy_path):
+        from myntos.auth import passkeys as passkey_auth
+        from myntos.domain.identity.errors import TwoFactorRequiredError
+
+        try:
+            await passkey_auth.assert_company_2fa_satisfied(db, company, user)
+        except TwoFactorRequiredError as refusal:
+            if caller.key is not None:
+                await refuse_key(db, post, caller.key, refusal)
+            raise
+
+    # Structural zero-books wall for OrganizationRole.EMPLOYEE (ansatt): refuse
+    # every non-portal company route inside the dependency layer before body
+    # validation so no accounting route can ever leak or fall back to 422.
+    if membership.role is OrganizationRole.EMPLOYEE:
+        subpath = normalized_path.removeprefix(company_prefix)
+        allowed_employee = (
+            (request.method == "GET" and subpath in ("", "/sikkerhet/2fa-policy"))
+            or subpath == "/timelister/meg"
+            or subpath.startswith("/timelister/meg/")
+            or subpath == "/ansatt"
+            or subpath.startswith("/ansatt/")
+            or subpath == "/min-lonn"
+            or subpath.startswith("/min-lonn/")
+            or subpath == "/agent-keys"
+            or subpath.startswith("/agent-keys/")
+            or subpath == "/godkjenninger"
+            or subpath.startswith("/godkjenninger/")
+        )
+        if not allowed_employee:
+            from myntos.domain.identity.errors import PermissionDeniedError
+
+            refusal_err = PermissionDeniedError("role 'ansatt' lacks access to accounting routes")
+            if caller.key is not None:
+                await refuse_key(db, post, caller.key, refusal_err)
+            raise refusal_err
     return CompanyContext(
         company=company,
         membership=membership,
@@ -751,7 +855,8 @@ def _flow_cookie(digest: str) -> str:
     # One cookie per flow rather than one for all of them: a person who starts
     # a Google link and then the switch to BankID before finishing the first
     # must still be able to finish it. Each lapses with its attempt.
-    return f"myntos_flow_{digest[:16]}"
+    prefix = "__Host-" if get_settings().session_cookie_secure else ""
+    return f"{prefix}myntos_flow_{digest[:16]}"
 
 
 def bind_flow(response: Response, state: str, lifetime: timedelta) -> None:
@@ -762,14 +867,16 @@ def bind_flow(response: Response, state: str, lifetime: timedelta) -> None:
     the state itself, which the callback URL already carries in the clear.
     """
     digest = hash_token(state)
+    secure = get_settings().session_cookie_secure
     response.set_cookie(
         key=_flow_cookie(digest),
         value=digest,
         max_age=int(lifetime.total_seconds()),
         httponly=True,
-        secure=get_settings().session_cookie_secure,
+        secure=secure,
         samesite="lax",
-        path="/api/v1/",
+        # __Host- cookies require Path=/ and no Domain attribute.
+        path="/" if secure else "/api/v1/",
     )
 
 

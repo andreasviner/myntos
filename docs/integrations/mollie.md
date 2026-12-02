@@ -1,7 +1,7 @@
 # Mollie: paying for a KI plan
 
 Mollie takes the money for a month of a KI plan, and nothing else. The
-accounting program has no price, and «Gratis» has none either; the one thing
+accounting program has no price, and «Lite» has none either; the one thing
 Myntos sells is a month of the paid KI levels («Medium» and «Smart»). What
 the levels and plans are, and why a request is never refused for want of
 quota, is in
@@ -99,7 +99,7 @@ is the dashboard's decision, not the code's.
 The Løynd key Myntos uses must have prepaid credit for the paid models (402
 otherwise), and must not be one Løynd keeps in Norway (403 for the paid
 models, which may run in the EU). Either refusal makes every paid answer fall
-back to «Gratis» with a warning, so a misconfigured key shows up as companies
+back to «Lite» with a warning, so a misconfigured key shows up as companies
 that paid getting «Den betalte modellen svarte ikke akkurat nå…» on every
 answer.
 

@@ -68,13 +68,16 @@ Then, under «Slik starter du i Myntos»:
    Myntos.
 7. **«Last opp SAF-T-filene under «Hent regnskapet fra et annet program»».**
    One file per year, as far back as they want the books in Myntos, and the
-   running year's file up to today. Myntos reads them on its server, so the
+   running year's file up to today — SAF-T (XML/ZIP), Fiken or Visma
+   eAccounting complete exports, Tripletex Årsregnskap dumps (ZIP/CSV), SIE4,
+   GBAT10, or general ledger CSV/Excel (`.xlsx`); Myntos auto-detects the
+   format and program. Myntos reads them on its server, so the
    page can be closed while it works, and shows what will be posted: the
    opening balance from the earliest file, each year's vouchers, and the
    accounts and customers and suppliers it will add:
    [Bring your books over from the previous program's SAF-T files](https://myntos.no/llms/help/opening-balance-and-year-end/bring-your-books-over-from-saf-t-files.md).
-   With only a saldobalanse, or to type it in, the opening balance alone goes
-   on «Inngående balanse»:
+   With only a saldobalanse (CSV or Excel `.xlsx`), or to type it in, the
+   opening balance alone goes on «Inngående balanse»:
    [Enter an opening balance](https://myntos.no/llms/help/opening-balance-and-year-end/enter-an-opening-balance.md).
 8. **«Se over og før».** Everything is posted in one go after a yes, under the
    old program's voucher numbers; the vouchers are then on «Bilag». In a

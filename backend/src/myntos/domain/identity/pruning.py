@@ -40,9 +40,12 @@ from datetime import datetime
 from sqlalchemy import delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from myntos.auth.oauth_models import OAuthAuthCode
+from myntos.auth.passkey_models import PasskeyChallenge
 from myntos.core.clock import utc_now
 from myntos.domain.identity import erasure
 from myntos.domain.identity.models import (
+    BiometricLoginChallenge,
     GovernmentLoginAttempt,
     OAuthLoginAttempt,
     PendingProviderSignup,
@@ -59,6 +62,9 @@ class PruneResult:
     government_attempts: int = 0
     pending_signups: int = 0
     totp_challenges: int = 0
+    biometric_challenges: int = 0
+    passkey_challenges: int = 0
+    oauth_auth_codes: int = 0
     tombstones: int = 0
 
     @property
@@ -68,6 +74,9 @@ class PruneResult:
             + self.government_attempts
             + self.pending_signups
             + self.totp_challenges
+            + self.biometric_challenges
+            + self.passkey_challenges
+            + self.oauth_auth_codes
             + self.tombstones
         )
 
@@ -129,6 +138,29 @@ async def prune_totp_login_challenges(db: AsyncSession, *, now: datetime | None 
     return _rowcount(result)
 
 
+async def prune_biometric_login_challenges(db: AsyncSession, *, now: datetime | None = None) -> int:
+    """Delete ``BiometricLoginChallenge`` rows whose two-minute login window has expired."""
+    cutoff = now or utc_now()
+    result = await db.execute(
+        delete(BiometricLoginChallenge).where(BiometricLoginChallenge.expires_at <= cutoff)
+    )
+    return _rowcount(result)
+
+
+async def prune_passkey_challenges(db: AsyncSession, *, now: datetime | None = None) -> int:
+    """Delete ``PasskeyChallenge`` rows whose five-minute WebAuthn window has expired."""
+    cutoff = now or utc_now()
+    result = await db.execute(delete(PasskeyChallenge).where(PasskeyChallenge.expires_at <= cutoff))
+    return _rowcount(result)
+
+
+async def prune_oauth_auth_codes(db: AsyncSession, *, now: datetime | None = None) -> int:
+    """Delete ``OAuthAuthCode`` rows whose short-lived PKCE exchange window has expired."""
+    cutoff = now or utc_now()
+    result = await db.execute(delete(OAuthAuthCode).where(OAuthAuthCode.expires_at <= cutoff))
+    return _rowcount(result)
+
+
 async def prune_expired_tombstones(db: AsyncSession) -> int:
     """Delete erased-user tombstones no longer referenced by any retained record.
 
@@ -159,5 +191,8 @@ async def prune_expired(db: AsyncSession, *, now: datetime | None = None) -> Pru
         government_attempts=await prune_government_login_attempts(db, now=cutoff),
         pending_signups=await prune_pending_provider_signups(db, now=cutoff),
         totp_challenges=await prune_totp_login_challenges(db, now=cutoff),
+        biometric_challenges=await prune_biometric_login_challenges(db, now=cutoff),
+        passkey_challenges=await prune_passkey_challenges(db, now=cutoff),
+        oauth_auth_codes=await prune_oauth_auth_codes(db, now=cutoff),
         tombstones=await prune_expired_tombstones(db),
     )

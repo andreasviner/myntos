@@ -1,4 +1,6 @@
 ---
+import Loader from '../components/Loader.astro';
+import Mascot from '../components/Mascot.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 ---
 
@@ -14,18 +16,21 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       <h1 data-session-company></h1>
       <p class="muted orgnr" id="orgnr"></p>
     </div>
+    <div class="head-actions">
+      <a class="btn btn-ghost" href="/manuelt-bilag/">Manuelt bilag</a>
+      <a class="btn btn-ghost" href="/periodisering/">Periodisering</a>
+    </div>
   </header>
 
   <p class="lead">
-    Alt som er ført, uansett hvor det kom fra: betalinger, fakturaer, mva-oppgjør, inngående
-    balanse, bilag hentet fra det gamle programmet,
-    <a href="/manuelt-bilag/">manuelle bilag</a>,
-    <a href="/periodisering/">periodiseringer</a> og årsavslutningen. Velg en
-    konto for å se hva som har gått inn og ut av den, med saldo.
+    Alt som er ført i regnskapet, med bilagslinjer og kontobevegelser. Velg en konto for å se saldo
+    og historikk.
   </p>
 
   <p class="status" id="page-status" hidden></p>
-  <div class="empty" id="loading">Henter …</div>
+  <div class="loading-box" id="loading">
+    <Loader variant="screen" label="Henter bilag …" />
+  </div>
 
   {/* Utvalget. Står i adressen også, så en lenke fra innlesingen
       (?journal=IMPORT) eller fra oversikten (?konto=1920) åpner riktig utvalg. */}
@@ -88,7 +93,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         <tbody id="vouchers-body"></tbody>
       </table>
     </div>
-    <p class="empty" id="none" hidden>Ingen bilag i utvalget.</p>
+    <div class="empty-box empty-box-compact" id="none" hidden>
+      <Mascot pose="tom" width={100} />
+      <p>Ingen bilag i utvalget.</p>
+    </div>
     <div class="actions">
       <button type="button" class="btn btn-ghost" id="more" hidden>Vis flere</button>
     </div>

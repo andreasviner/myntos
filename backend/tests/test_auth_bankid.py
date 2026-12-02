@@ -323,14 +323,18 @@ def _sign_up(
 
 
 def _switch_url(
-    client: TestClient, *, password: str | None = PASSWORD, redirect_to: str = "/konto/"
+    client: TestClient,
+    *,
+    password: str | None = PASSWORD,
+    totp_code: str | None = None,
+    redirect_to: str = "/konto/",
 ) -> str:
     """Start the switch to BankID from /konto/ and return the BankID URL."""
     started = write(
         client,
         "POST",
         "/api/v1/auth/bankid/link",
-        json={"password": password, "redirect_to": redirect_to},
+        json={"password": password, "totp_code": totp_code, "redirect_to": redirect_to},
     )
     assert started.status_code == 200, started.text
     url: str = started.json()["authorization_url"]
@@ -343,9 +347,10 @@ def _link(
     claims: dict[str, Any],
     *,
     password: str | None = PASSWORD,
+    totp_code: str | None = None,
 ) -> httpx.Response:
     """Switch the signed-in account to BankID: confirm, authenticate, come back."""
-    callback = broker.login(_switch_url(client, password=password), claims)
+    callback = broker.login(_switch_url(client, password=password, totp_code=totp_code), claims)
     response: httpx.Response = client.get(
         "/api/v1/auth/bankid/callback", params=callback, follow_redirects=False
     )
@@ -357,13 +362,23 @@ def _google(client: TestClient, **params: str) -> httpx.Response:
 
     A refusal at the start comes back as it is, without a trip to Google.
     """
-    started: httpx.Response = client.get(
-        "/api/v1/auth/google/start", params=params, follow_redirects=False
-    )
-    assert started.status_code == 303, started.text
-    location = started.headers["location"]
-    if not location.startswith("https://google.test/"):
-        return started
+    if params.get("intent") == "link":
+        started = write(
+            client,
+            "POST",
+            "/api/v1/auth/google/link",
+            json={"password": PASSWORD, "redirect_to": params.get("redirect_to")},
+        )
+        assert started.status_code == 200, started.text
+        location = started.json()["authorization_url"]
+    else:
+        started_get: httpx.Response = client.get(
+            "/api/v1/auth/google/start", params=params, follow_redirects=False
+        )
+        assert started_get.status_code == 303, started_get.text
+        location = started_get.headers["location"]
+        if not location.startswith("https://google.test/"):
+            return started_get
     state = parse_qs(urlparse(location).query)["state"][0]
     response: httpx.Response = client.get(
         "/api/v1/auth/google/callback",
@@ -696,10 +711,16 @@ def test_google_cannot_be_linked_to_a_bankid_account(
 ) -> None:
     _sign_up(client, broker, KARI_BANKID, "kari@example.no")
 
-    refused = client.get(
+    # Bare GET intent=link is refused for all providers (SEC-06); POST /google/link refuses BankID.
+    get_refused = client.get(
         "/api/v1/auth/google/start", params={"intent": "link"}, follow_redirects=False
     )
-    assert refused.headers["location"] == "https://app.example/konto/?error=bankid_account"
+    assert (
+        get_refused.headers["location"] == "https://app.example/konto/?error=bytte_ikke_bekreftet"
+    )
+    refused = write(client, "POST", "/api/v1/auth/google/link", json={})
+    assert refused.status_code == 409
+    assert refused.json()["code"] == "bankid_account"
     # Refused before the trip to Google, not after it.
     assert (
         scalar(database, "SELECT count(*) FROM oauth_login_attempt WHERE provider = 'google'") == 0
@@ -712,10 +733,14 @@ def test_a_google_link_started_before_the_switch_is_refused_after_it(
 ) -> None:
     """The callback asks again: the account may have become a BankID account in between."""
     register(client, "kari@example.no")
-    started = client.get(
-        "/api/v1/auth/google/start", params={"intent": "link"}, follow_redirects=False
+    started = write(
+        client,
+        "POST",
+        "/api/v1/auth/google/link",
+        json={"password": PASSWORD},
     )
-    state = parse_qs(urlparse(started.headers["location"]).query)["state"][0]
+    assert started.status_code == 200, started.text
+    state = parse_qs(urlparse(started.json()["authorization_url"]).query)["state"][0]
 
     _link(client, broker, KARI_BANKID)
     response = client.get(

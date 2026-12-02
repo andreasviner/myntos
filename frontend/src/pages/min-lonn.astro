@@ -1,0 +1,33 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import { ANSATT_BASE_URL } from '../lib/api';
+
+const ansattTarget = `${ANSATT_BASE_URL}/lonn/`;
+---
+
+<BaseLayout
+  title="Ansattportalen har flyttet til ansatt.myntos.no | Myntos"
+  description="Min lønn, vaktplan, ferie, utlegg og ansatt-KI er nå samlet på ansatt.myntos.no."
+  chrome="minimal"
+>
+  <section class="card" style="max-width: 34rem; margin: 2.5rem auto; text-align: center;">
+    <p class="eyebrow">Myntos Ansattportal</p>
+    <h1 style="margin: 0.3rem 0 0.75rem;">Min lønn har flyttet til Ansattportalen</h1>
+    <p class="muted" style="margin-bottom: 1.4rem;">
+      Lønnsslipper, skattekort, sammenstillingsoppgave, vakter, ferie og utlegg er nå samlet på
+      <strong>ansatt.myntos.no</strong> — helt adskilt fra selskapets regnskap.
+    </p>
+    <a class="btn btn-primary" id="go-ansatt" href={ansattTarget}>
+      Åpne ansatt.myntos.no →
+    </a>
+  </section>
+
+  <script is:inline define:vars={{ ansattTarget }}>
+    (function () {
+      var target = ansattTarget + window.location.search + window.location.hash;
+      var link = document.getElementById('go-ansatt');
+      if (link) link.setAttribute('href', target);
+      window.location.replace(target);
+    })();
+  </script>
+</BaseLayout>

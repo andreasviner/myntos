@@ -1,12 +1,14 @@
 /**
- * What /ki/about/ says about a company's KI subscription, weekly quota (%),
+ * What /planer/ says about a company's KI subscription, weekly quota (%),
  * invoices, and legacy Mollie checkout return.
  *
  * Kept out of the page so every sentence can be unit-tested: they carry dates,
  * weekly quota percentages, and billing terms that must match the backend.
  */
 
+import { planPrice, type PrintedKiPlan } from '../data/kiplaner';
 import type { KiBillingInvoice, KiPeriod, KiStatus } from './api';
+import { formatLevelList } from './kibackend';
 import { formatDay, formatPercent } from './kiinput';
 
 /** What the page says when the browser comes back from Mollie. */
@@ -80,7 +82,7 @@ export function monthLine(status: KiStatus): string {
     if (weekly.remaining_percent <= 0) {
       return (
         `${sub.plan_name}: ukekvoten er brukt opp (0 % igjen). ` +
-        `«Gratis» svarer til mandag ${resetDay}.${renewal}`
+        `«Lite» svarer til mandag ${resetDay}.${renewal}`
       );
     }
     return (
@@ -90,19 +92,27 @@ export function monthLine(status: KiStatus): string {
   }
 
   const current = status.current;
-  if (current === null) return 'Selskapet har ingen KI-plan nå. «Gratis» er alltid med, uten grense.';
+  if (current === null) {
+    const custom = status.custom_backend ?? null;
+    if (custom !== null && custom.enabled && custom.levels.length > 0) {
+      const covered = formatLevelList(custom.levels);
+      const source = custom.provider === 'loynd' ? 'din egen Løynd-nøkkel' : 'egen KI-backend';
+      return `Selskapet bruker ${source} for ${covered} (uten KI-plan i Myntos).`;
+    }
+    return 'Selskapet har ingen KI-plan nå. «Lite» er alltid med, uten grense.';
+  }
   const until = formatDay(current.ends_at);
   const test = current.test ? TEST_NOTE : '';
   if (weekly !== null && weekly.remaining_percent <= 0 && current.remaining_percent > 0) {
     return (
       `${current.plan_name}: ukekvoten er brukt opp (0 % igjen). ` +
-      `«Gratis» svarer til mandag ${formatDay(weekly.resets_at)}.${test}`
+      `«Lite» svarer til mandag ${formatDay(weekly.resets_at)}.${test}`
     );
   }
   if (current.remaining_percent <= 0) {
     return (
       `${current.plan_name}: kvoten for måneden er brukt opp (0 % igjen). ` +
-      `«Gratis» svarer til måneden er over, ${until}.${test}`
+      `«Lite» svarer til måneden er over, ${until}.${test}`
     );
   }
   if (weekly !== null) {
@@ -153,22 +163,29 @@ export function buyNote(status: KiStatus, companyName: string): string {
     return `KI er slått av for ${companyName}. Slå på KI under Innstillinger for selskapet før du velger en plan.${running}`;
   }
   if (status.subscription_available) {
+    if (status.is_billing_company === true) {
+      return (
+        `${companyName} er faktureringsselskapet i denne installasjonen. ` +
+        'Du kan velge, bytte og teste planer fritt, uten at det utstedes faktura eller sendes EHF.'
+      );
+    }
     const sub = status.subscription;
     if (sub !== null && sub.cancel_at_period_end) {
       return (
         `Abonnementet for ${companyName} er sagt opp og avsluttes ${formatDay(sub.current_period_end)}. ` +
-        'Velger du en plan nå, fortsetter abonnementet videre uten ny faktura før neste periode.'
+        'Velger du samme eller rimeligere plan nå, fortsetter abonnementet uten ny faktura før neste periode.'
       );
     }
     if (sub !== null) {
       return (
-        `Du kan bytte plan når som helst for ${companyName}. Ny ukekvote gjelder med en gang, ` +
-        `og ny pris kommer først på neste månedlige faktura (${formatDay(sub.current_period_end)}).`
+        `Du kan bytte plan når som helst for ${companyName}. Oppgraderer du midt i en måned, ` +
+        'faktureres mellomlegget med en gang og den høyere ukekvoten gjelder umiddelbart. ' +
+        `Bytter du til en rimeligere plan, koster det 0 kr nå og ny pris gjelder fra ${formatDay(sub.current_period_end)}.`
       );
     }
     return (
-      `Velger du en plan for ${companyName}, starter den med en gang med en ukentlig kvote ` +
-      'som nullstilles hver mandag. Første månedsfaktura sendes som EHF (når selskapet mottar EHF) og på e-post.'
+      `Velger du en plan for ${companyName}, åpnes en avtaleoversikt du bekrefter før noe aktiveres. ` +
+      'Første månedsfaktura sendes som EHF (når selskapet mottar EHF) og som PDF på e-post.'
     );
   }
   const end = lastPaidEnd(status);
@@ -189,4 +206,214 @@ export function deliveryLabel(invoice: KiBillingInvoice): string {
   }
   if (invoice.delivery_method === 'email') return 'Sendt på e-post';
   return 'Klar for nedlasting';
+}
+
+/** Parse a NOK decimal string ("149.00", "61.25") into exact integer øre (no floats). */
+export function parseOre(amount: string): number {
+  const cleaned = amount.trim().replace(',', '.');
+  const match = /^(-)?(\d+)(?:\.(\d+))?$/.exec(cleaned);
+  if (match === null) return 0;
+  const sign = match[1] === '-' ? -1 : 1;
+  const kroner = Number.parseInt(match[2] ?? '0', 10);
+  const frac = (match[3] ?? '').padEnd(2, '0').slice(0, 2);
+  const ore = Number.parseInt(frac, 10);
+  return sign * (kroner * 100 + ore);
+}
+
+/** Add 25 % Norwegian VAT to an exact integer øre amount, rounded half-up to whole øre. */
+export function addVatOre(exclVatOre: number): number {
+  if (exclVatOre <= 0) return 0;
+  return Math.floor((exclVatOre * 125 + 50) / 100);
+}
+
+/** Format non-negative integer øre as «100 kr» or «437,50 kr». */
+export function formatOreKr(ore: number): string {
+  const abs = Math.abs(ore);
+  const kroner = Math.floor(abs / 100);
+  const rest = abs % 100;
+  const whole = kroner.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+  return rest === 0 ? `${whole} kr` : `${whole},${String(rest).padStart(2, '0')} kr`;
+}
+
+/** Format signed integer øre with «+» or Unicode minus «−». */
+export function formatSignedOreKr(ore: number): string {
+  if (ore > 0) return `+${formatOreKr(ore)}`;
+  if (ore < 0) return `−${formatOreKr(ore)}`;
+  return '0 kr';
+}
+
+export type PlanChangeKind = 'new' | 'upgrade' | 'downgrade' | 'reactivate' | 'same';
+
+/** Exact pricing delta and agreement copy for choosing ``plan`` given ``status``. */
+export interface PlanChangeQuote {
+  kind: PlanChangeKind;
+  isBillingCompany: boolean;
+  monthlyDeltaExclOre: number | null;
+  dueNowExclOre: number;
+  dueNowInclOre: number;
+  /** Pill shown on non-active plan cards when another plan is active (e.g. «+100 kr / md»). */
+  cardDeltaBadge: string | null;
+  /** Clarifying line under the price on the plan card when another plan is active. */
+  cardDeltaNote: string | null;
+  /** Label on the plan card's action button. */
+  buttonLabel: string;
+  /** Heading inside the contract confirmation dialog. */
+  dialogTitle: string;
+  /** «Faktureres nå» row inside the confirmation dialog. */
+  dueNowLine: string;
+  /** «Månedspris videre» row inside the confirmation dialog. */
+  monthlyLine: string;
+  /** Primary submit button inside the confirmation dialog (explicit payment obligation). */
+  confirmButtonLabel: string;
+}
+
+/**
+ * Compute exact price differences (relative to any running subscription) and
+ * Norwegian agreement summary text for a candidate plan.
+ */
+export function planChangeQuote(plan: PrintedKiPlan, status: KiStatus): PlanChangeQuote {
+  const sub = status.subscription;
+  const isBillingCompany = status.is_billing_company === true;
+  const targetExclOre = parseOre(plan.priceExclVat);
+  const targetInclOre = parseOre(plan.priceInclVat);
+
+  if (sub === null) {
+    return {
+      kind: 'new',
+      isBillingCompany,
+      monthlyDeltaExclOre: null,
+      dueNowExclOre: isBillingCompany ? 0 : targetExclOre,
+      dueNowInclOre: isBillingCompany ? 0 : targetInclOre,
+      cardDeltaBadge: null,
+      cardDeltaNote: null,
+      buttonLabel: `Velg ${plan.name}`,
+      dialogTitle: `Bekreft ${plan.name}`,
+      dueNowLine: isBillingCompany
+        ? '0 kr (ingen faktura)'
+        : `${planPrice(plan.priceExclVat)} eks. mva (${planPrice(plan.priceInclVat)} inkl. mva)`,
+      monthlyLine: isBillingCompany
+        ? '0 kr / md (ingen faktura)'
+        : `${planPrice(plan.priceExclVat)} / md eks. mva (${planPrice(plan.priceInclVat)} inkl. mva)`,
+      confirmButtonLabel: isBillingCompany
+        ? `Aktiver ${plan.name}`
+        : `Bekreft bestilling (${planPrice(plan.priceInclVat)}/md inkl. mva)`,
+    };
+  }
+
+  const nextPeriodDay = formatDay(sub.current_period_end);
+  const currentExclOre = parseOre(sub.price_excl_vat);
+  const monthlyDeltaExclOre = targetExclOre - currentExclOre;
+
+  if (sub.plan === plan.code) {
+    if (sub.cancel_at_period_end) {
+      return {
+        kind: 'reactivate',
+        isBillingCompany,
+        monthlyDeltaExclOre: 0,
+        dueNowExclOre: 0,
+        dueNowInclOre: 0,
+        cardDeltaBadge: null,
+        cardDeltaNote: `0 kr nå, fortsetter etter ${nextPeriodDay}`,
+        buttonLabel: 'Fortsett abonnementet',
+        dialogTitle: `Fortsett ${plan.name}`,
+        dueNowLine: isBillingCompany ? '0 kr (ingen faktura)' : '0 kr nå',
+        monthlyLine: isBillingCompany
+          ? '0 kr / md (ingen faktura)'
+          : `${planPrice(plan.priceExclVat)} / md eks. mva fra ${nextPeriodDay}`,
+        confirmButtonLabel: isBillingCompany
+          ? `Fortsett ${plan.name}`
+          : `Fortsett abonnement (${planPrice(plan.priceInclVat)}/md fra ${nextPeriodDay})`,
+      };
+    }
+    return {
+      kind: 'same',
+      isBillingCompany,
+      monthlyDeltaExclOre: 0,
+      dueNowExclOre: 0,
+      dueNowInclOre: 0,
+      cardDeltaBadge: null,
+      cardDeltaNote: null,
+      buttonLabel: plan.name,
+      dialogTitle: plan.name,
+      dueNowLine: '0 kr nå',
+      monthlyLine: `${planPrice(plan.priceExclVat)} / md eks. mva (${planPrice(plan.priceInclVat)} inkl. mva)`,
+      confirmButtonLabel: `Bekreft ${plan.name}`,
+    };
+  }
+
+  if (targetExclOre > currentExclOre) {
+    const billedOre =
+      sub.billed_excl_vat !== undefined ? parseOre(sub.billed_excl_vat) : currentExclOre;
+    const coveredOre = Math.max(billedOre, currentExclOre);
+    const diffNowExclOre = Math.max(0, targetExclOre - coveredOre);
+    const diffNowInclOre = addVatOre(diffNowExclOre);
+    const dueNowExclOre = isBillingCompany ? 0 : diffNowExclOre;
+    const dueNowInclOre = isBillingCompany ? 0 : diffNowInclOre;
+
+    const cardDeltaBadge = `${formatSignedOreKr(monthlyDeltaExclOre)} / md`;
+    const cardDeltaNote = isBillingCompany
+      ? `${formatSignedOreKr(monthlyDeltaExclOre)} / md (ingen faktura)`
+      : dueNowExclOre > 0
+        ? `+${formatOreKr(dueNowExclOre)} eks. mva (+${formatOreKr(dueNowInclOre)} med mva) nå`
+        : `0 kr ekstra nå, ny pris fra ${nextPeriodDay}`;
+
+    const buttonLabel =
+      !isBillingCompany && dueNowExclOre === 0
+        ? `Bytt til ${plan.name}`
+        : `Oppgrader til ${plan.name}`;
+
+    const dueNowLine = isBillingCompany
+      ? `0 kr (ingen faktura, prisforskjell ${formatSignedOreKr(monthlyDeltaExclOre)}/md)`
+      : dueNowExclOre > 0
+        ? `+${formatOreKr(dueNowExclOre)} eks. mva (+${formatOreKr(dueNowInclOre)} inkl. mva) i mellomlegg`
+        : '0 kr nå (allerede fakturert denne perioden)';
+
+    const confirmButtonLabel = isBillingCompany
+      ? `Oppgrader til ${plan.name}`
+      : dueNowInclOre > 0
+        ? `Bekreft oppgradering (+${formatOreKr(dueNowInclOre)} inkl. mva nå)`
+        : `Bekreft bytte til ${plan.name} (0 kr nå)`;
+
+    return {
+      kind: 'upgrade',
+      isBillingCompany,
+      monthlyDeltaExclOre,
+      dueNowExclOre,
+      dueNowInclOre,
+      cardDeltaBadge,
+      cardDeltaNote,
+      buttonLabel,
+      dialogTitle: `Oppgrader til ${plan.name}`,
+      dueNowLine,
+      monthlyLine: isBillingCompany
+        ? '0 kr / md (ingen faktura)'
+        : `${planPrice(plan.priceExclVat)} / md eks. mva (${planPrice(plan.priceInclVat)} inkl. mva) fra ${nextPeriodDay}`,
+      confirmButtonLabel,
+    };
+  }
+
+  // Downgrade (targetExclOre < currentExclOre)
+  const cardDeltaBadge = `${formatSignedOreKr(monthlyDeltaExclOre)} / md`;
+  const cardDeltaNote = isBillingCompany
+    ? `${formatSignedOreKr(monthlyDeltaExclOre)} / md (ingen faktura)`
+    : `0 kr nå, ny pris fra ${nextPeriodDay}`;
+
+  return {
+    kind: 'downgrade',
+    isBillingCompany,
+    monthlyDeltaExclOre,
+    dueNowExclOre: 0,
+    dueNowInclOre: 0,
+    cardDeltaBadge,
+    cardDeltaNote,
+    buttonLabel: `Bytt til ${plan.name}`,
+    dialogTitle: `Bytt til ${plan.name}`,
+    dueNowLine: isBillingCompany ? '0 kr (ingen faktura)' : '0 kr nå',
+    monthlyLine: isBillingCompany
+      ? '0 kr / md (ingen faktura)'
+      : `${planPrice(plan.priceExclVat)} / md eks. mva (${planPrice(plan.priceInclVat)} inkl. mva) fra ${nextPeriodDay}`,
+    confirmButtonLabel: isBillingCompany
+      ? `Bytt til ${plan.name}`
+      : `Bekreft bytte til ${plan.name} (0 kr nå)`,
+  };
 }

@@ -1,0 +1,71 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import {
+  extractExceptionName,
+  parseStackFrames,
+  reportClientError,
+  reportUnexpectedError,
+  resetClientErrorReporting,
+  sanitizePagePath,
+  setClientErrorReportingEnabled,
+} from './clienterrors';
+
+afterEach(() => {
+  resetClientErrorReporting();
+  vi.unstubAllGlobals();
+});
+
+describe('ansatt clienterrors', () => {
+  it('sanitizes paths and reports with app=ansatt and credentials omit', () => {
+    const fetchMock = vi.fn(() => Promise.resolve(new Response(null, { status: 204 })));
+    vi.stubGlobal('window', {
+      location: { origin: 'https://ansatt.myntos.no', pathname: '/lonn/2026/?ref=abc' },
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    expect(sanitizePagePath('/lonn/2026/?ref=abc')).toBe('/lonn/{id}/');
+    expect(extractExceptionName(new ReferenceError('hidden'))).toBe('ReferenceError');
+
+    const err = new ReferenceError('hidden');
+    err.stack =
+      'ReferenceError: hidden\n    at loadPayslips (https://ansatt.myntos.no/_astro/lonn.1234ABCD.js:51:2)';
+    expect(parseStackFrames(err.stack, 'https://ansatt.myntos.no', '/lonn/')).toEqual([
+      { file: '/_astro/lonn.1234ABCD.js', line: 51, function: 'loadPayslips' },
+    ]);
+
+    reportClientError('unhandled_error', err);
+    reportUnexpectedError({ name: 'ApiError', message: 'HTTP 403' });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(init.credentials).toBe('omit');
+    expect(JSON.parse(String(init.body))).toMatchObject({
+      app: 'ansatt',
+      kind: 'unhandled_error',
+      exception: 'ReferenceError',
+      page: '/lonn/{id}/',
+    });
+  });
+
+  it('holds errors on authenticated pages until data_sharing preference resolves', () => {
+    const fetchMock = vi.fn(() => Promise.resolve(new Response(null, { status: 204 })));
+    vi.stubGlobal('window', {
+      location: { origin: 'https://ansatt.myntos.no', pathname: '/lonn/' },
+    });
+    vi.stubGlobal('document', {
+      documentElement: { dataset: { auth: 'inn' } },
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    reportClientError('unhandled_error', new TypeError('before-optout'));
+    expect(fetchMock).toHaveBeenCalledTimes(0);
+    setClientErrorReportingEnabled(false);
+    expect(fetchMock).toHaveBeenCalledTimes(0);
+
+    resetClientErrorReporting();
+    reportClientError('unhandled_error', new RangeError('before-optin'));
+    expect(fetchMock).toHaveBeenCalledTimes(0);
+    setClientErrorReportingEnabled(true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});

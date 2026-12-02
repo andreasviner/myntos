@@ -395,5 +395,9 @@ async def reverse_adjustment(
     if found is None:
         raise AdjustmentNotFoundError("finner ikke mva-føringen")
     return await ledger_service.reverse_cash_flow(
-        db, company=company, voucher_pk=voucher_pk, created_by_user_id=created_by_user_id
+        db,
+        company=company,
+        voucher_pk=voucher_pk,
+        created_by_user_id=created_by_user_id,
+        allow_mvaj=True,
     )

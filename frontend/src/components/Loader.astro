@@ -1,0 +1,76 @@
+---
+import { renderLoaderSvg } from '../lib/mascot';
+
+interface Props {
+  /**
+   * Visningsform:
+   * - `mark`: bare det animerte merket (f.eks. i en knapp eller liten boks)
+   * - `inline`: horisontal rad med merke + tekst (f.eks. i et kort mens KI leser et bilag)
+   * - `screen`: sentrert lasteskjerm for hel side eller Altinn-kontroll
+   */
+  variant?: 'mark' | 'inline' | 'screen';
+  /** Synlig statuslinje på bokmål (f.eks. «Henter regnskapet …»). */
+  label?: string;
+  /** Valgfri forklarende undertekst. */
+  hint?: string;
+  /** Vis rolig fremdriftslinje under teksten. */
+  progress?: boolean;
+  /** Størrelse på selve myntmerket i piksler. */
+  size?: number;
+  /** Vis bakkeskyggen under merket (standard på ved size >= 64). */
+  shadow?: boolean;
+  /** Ekstra CSS-klasser på ytterelementet. */
+  class?: string;
+}
+
+const {
+  variant = 'screen',
+  label,
+  hint,
+  progress = false,
+  size = variant === 'screen' ? 128 : variant === 'inline' ? 48 : 84,
+  shadow,
+  class: className,
+} = Astro.props;
+
+/*
+  Animasjonen kjører helt i CSS (BaseLayout.astro) og slås automatisk av ved
+  prefers-reduced-motion: reduce. Når komponenten har synlig tekst, får selve
+  SVG-en tomt merke så skjermleseren ikke leser «Laster» to ganger.
+*/
+const hasVisibleText = Boolean(label || hint);
+const svgMarkup = renderLoaderSvg({
+  size,
+  shadow,
+  label: hasVisibleText ? '' : (label ?? 'Laster'),
+});
+const wrapClass = ['myntos-loader-wrap', `myntos-loader-${variant}`, className]
+  .filter(Boolean)
+  .join(' ');
+---
+
+{
+  variant === 'mark' && !hasVisibleText && !progress ? (
+    <Fragment set:html={renderLoaderSvg({ size, shadow, label: label ?? 'Laster', className })} />
+  ) : (
+    <div class={wrapClass} role="status" aria-live="polite">
+      <Fragment set:html={svgMarkup} />
+      {hasVisibleText ? (
+        <div class="myntos-loader-copy">
+          {label && <p class="myntos-loader-text">{label}</p>}
+          {hint && <p class="myntos-loader-hint">{hint}</p>}
+          {progress && variant === 'inline' && (
+            <div class="myntos-loader-bar" aria-hidden="true">
+              <div class="myntos-loader-bar-fill" />
+            </div>
+          )}
+        </div>
+      ) : null}
+      {progress && (variant !== 'inline' || !hasVisibleText) && (
+        <div class="myntos-loader-bar" aria-hidden="true">
+          <div class="myntos-loader-bar-fill" />
+        </div>
+      )}
+    </div>
+  )
+}

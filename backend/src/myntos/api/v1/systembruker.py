@@ -233,7 +233,7 @@ async def create_system_user_request(
         systemuser.SystemUserError,
         systemregister.NotConfiguredError,
     ) as err:
-        logger.error("Altinn system-user request failed for company %s", context.company.id)
+        logger.exception("Altinn system-user request failed for company %s", context.company.id)
         raise SystemUserRemoteError(
             "Altinn avslo forespørselen om systembruker. Kontroller organisasjonsnummeret og "
             "prøv igjen."
@@ -292,7 +292,9 @@ async def refresh_system_user_status(
         token = await get_token_provider().get_access_token([systemuser.SCOPE_READ])
         remote = await systemuser.get_request(token, row.altinn_request_id, settings=settings)
     except (MaskinportenError, systemuser.SystemUserError) as err:
-        logger.error("Altinn system-user status refresh failed for company %s", context.company.id)
+        logger.exception(
+            "Altinn system-user status refresh failed for company %s", context.company.id
+        )
         raise SystemUserRemoteError(
             "klarte ikke å hente status for systembruker fra Altinn"
         ) from err

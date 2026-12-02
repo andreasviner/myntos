@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo
 from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.posting import ZERO
 from myntos.domain.reise.models import ClaimStatus, ClaimType, ItemKind
-from myntos.domain.reise.rates import RATES_2026, RateScheme
+from myntos.domain.reise.rates import FOREIGN_DIETT_BY_CODE, RATES_2026, RateScheme
 from myntos.domain.reise.service import ClaimItemView, ClaimView
 
 PAGE_WIDTH = 595
@@ -297,6 +297,9 @@ def _item_detail(item: ClaimItemView) -> str:
             if item.diett_type is not None and item.diett_type in RATES_2026.diett
             else item.description
         )
+        if item.country_code and item.country_code in FOREIGN_DIETT_BY_CODE:
+            dest_label = FOREIGN_DIETT_BY_CODE[item.country_code].label
+            base = f"{dest_label} - {base}"
         meals: list[str] = []
         if item.breakfast_covered:
             meals.append("frokost -20 %")
@@ -310,8 +313,16 @@ def _item_detail(item: ClaimItemView) -> str:
     if item.item_kind is ItemKind.NATTILLEGG:
         qty_part = f" ({item.quantity} netter)" if item.quantity > 1 else " (1 natt)"
         return f"{item.description}{qty_part}"
+    fx_part = ""
+    if item.currency != "NOK" and item.foreign_amount is not None:
+        rate_str = (
+            f" @ {format(item.exchange_rate.normalize(), 'f').replace('.', ',')}"
+            if item.exchange_rate is not None
+            else ""
+        )
+        fx_part = f" ({_kroner(item.foreign_amount)} {item.currency}{rate_str})"
     vat_part = f" (mva-kode {item.tax_code})" if item.tax_code and item.tax_code != "0" else ""
-    return f"{item.description}{vat_part}"
+    return f"{item.description}{fx_part}{vat_part}"
 
 
 def _draw_header(

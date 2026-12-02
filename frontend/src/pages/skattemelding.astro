@@ -1,4 +1,6 @@
 ---
+import Loader from '../components/Loader.astro';
+import Mascot from '../components/Mascot.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 ---
 
@@ -28,14 +30,35 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   </header>
 
   <p class="lead" id="lead">
-    Skattemeldingen for et aksjeselskap lages av regnskapet for et avsluttet år: resultatet og
-    balansen post for post (næringsspesifikasjonen), saldoene fra anleggsregisteret og formuen.
-    Skatteetaten kontrollerer den og regner ut skatten før noe sendes, og den sendes bare når du
-    bekrefter det skattemessige resultatet du så.
+    Lag, valider og send skattemeldingen med næringsspesifikasjon direkte til Skatteetaten.
   </p>
+  <details class="page-guide">
+    <summary>Slik lages og sendes skattemeldingen</summary>
+    <div class="page-guide-body">
+      <p id="guide-text">
+        Skattemeldingen bygges fra det avsluttede regnskapet, saldogruppene i anleggsregisteret og
+        formuesverdier. Skatteetaten kontrollerer den og regner ut skatten før noe sendes, og
+        ingenting leveres før du bekrefter resultatet.
+      </p>
+    </div>
+  </details>
 
   <p class="status" id="page-status" hidden></p>
-  <div class="empty" id="loading">Henter …</div>
+  <div class="loading-box" id="loading">
+    <Loader variant="screen" label="Henter skattemeldingen …" />
+  </div>
+
+  <section class="card missing-year-card" id="missing-year" hidden>
+    <div class="empty-box empty-box-compact">
+      <Mascot pose="skatt" width={100} />
+      <h2 class="card-title" id="missing-year-title"></h2>
+      <p class="card-hint" id="missing-year-text"></p>
+      <div class="missing-year-actions">
+        <button type="button" class="btn btn-primary" id="missing-year-jump" hidden></button>
+        <a class="btn btn-ghost" href="/arsavslutning/">Se regnskapsår under Årsavslutning</a>
+      </div>
+    </div>
+  </section>
 
   <div id="content" hidden>
     {/* Et oppløst selskaps siste år: skattemeldingen sendes før den ordinære
@@ -172,7 +195,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           <tbody id="posts"></tbody>
         </table>
       </div>
-      <p class="empty" id="posts-empty" hidden>Ingen poster: det er ikke ført noe i året.</p>
+      <div class="empty-box empty-box-compact" id="posts-empty" hidden>
+        <Mascot pose="skatt" width={100} />
+        <p>Ingen poster: det er ikke ført noe i året.</p>
+      </div>
 
       <div id="saldi-block" hidden>
         <h3>Saldoavskrivninger</h3>
@@ -375,6 +401,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
       <div class="handoff" id="async-job-box" hidden>
         <h3>Kontroll pågår hos Skatteetaten</h3>
+        <Loader variant="inline" size={40} progress label="Kontrollerer hos Skatteetaten …" />
         <p id="async-job-text"></p>
         <button type="button" class="btn btn-ghost btn-small" id="async-job-poll">
           Sjekk status nå
@@ -472,10 +499,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   .card {
     margin-bottom: 1.5rem;
   }
-  /* Merkelappen får bryte linjen på en smal skjerm; beløpet aldri. */
+  /* Merkelappen får bryte linjen på en smal skjerm; lange verdier i landbruk
+     får også bryte i stedet for å presse kortet bredere. */
   .totals {
     display: grid;
-    grid-template-columns: minmax(0, max-content) max-content;
+    grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
     gap: 0.3rem 1.5rem;
     margin: 0.5rem 0 1rem;
     font-variant-numeric: tabular-nums;
@@ -487,7 +515,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     margin: 0;
     text-align: right;
   }
-  .totals .grand {
+  @media (max-width: 36rem) {
+    .totals {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 0.15rem;
+    }
+    .totals :global(dd) {
+      text-align: left;
+      margin-bottom: 0.45rem;
+    }
+  }
+  .totals :global(.grand) {
     font-weight: 700;
     font-size: 1.15rem;
   }
@@ -571,6 +609,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     align-items: center;
     gap: 0.75rem;
     margin-top: 0.75rem;
+  }
+  .vedlegg-form input[type='file'] {
+    width: auto;
+    flex: 1 1 16rem;
+    min-width: 0;
+    max-width: 100%;
   }
   .question {
     border: 0;
@@ -670,6 +714,23 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     background: var(--danger-bg);
     color: var(--negative);
   }
+  .missing-year-card .empty-box {
+    padding: 1.5rem 1rem;
+  }
+  .missing-year-card .card-title {
+    margin: 0.35rem 0 0;
+  }
+  .missing-year-card .card-hint {
+    max-width: 38rem;
+    margin: 0.25rem auto 0;
+  }
+  .missing-year-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.65rem;
+    margin-top: 1rem;
+  }
 </style>
 
 <script>
@@ -683,6 +744,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     getSkattemeldingYear,
     governmentLoginStartUrl,
     isSkattemeldingValidationJob,
+    listFinancialYears,
     pollSkattemeldingValidationJob,
     skattemeldingDocumentUrl,
     submitSkattemelding,
@@ -734,6 +796,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   let company: Company;
   // Null til første svar: da velger API-et året (i fjor, når det kan sendes).
   let year: number | null = null;
+  let companyYears: number[] = [];
   let view: SkattemeldingYear | null = null;
   let government: GovernmentLoginStatus = {
     available: false,
@@ -809,6 +872,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   function renderFigures(current: SkattemeldingYear): void {
     const isEnk = current.er_enk === true;
     el('#lead').textContent = isEnk
+      ? 'Lag, kontroller og send næringsdelen av skattemeldingen for enkeltpersonforetaket til Skatteetaten.'
+      : 'Lag, kontroller og send skattemeldingen med næringsspesifikasjon for aksjeselskapet til Skatteetaten.';
+    el('#guide-text').textContent = isEnk
       ? 'Skattemeldingen for et enkeltpersonforetak lages av regnskapet for et avsluttet år: ' +
         'næringsspesifikasjonen, beregnet personinntekt og næringsformue. Næringsdelen sendes ' +
         'til din personlige skattemelding på ditt fødselsnummer, uten å røre lønn, bank, lån eller ' +
@@ -1526,12 +1592,63 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       });
   });
 
+  function defaultDisplayYear(): number {
+    return new Date().getFullYear() - 1;
+  }
+
+  function formatErrorText(message: string): string {
+    const trimmed = message.trim();
+    return trimmed ? trimmed.charAt(0).toUpperCase() + trimmed.slice(1) : message;
+  }
+
+  function pickJumpYear(missingYear: number): number | null {
+    const later = companyYears.find((y) => y > missingYear);
+    if (later !== undefined) return later;
+    const earlier = [...companyYears].reverse().find((y) => y < missingYear);
+    if (earlier !== undefined) return earlier;
+    if (missingYear < new Date().getFullYear()) return missingYear + 1;
+    return null;
+  }
+
+  function renderMissingYear(missingYear: number): void {
+    view = null;
+    year = missingYear;
+    el('#year').textContent = String(missingYear);
+    const minYear = Math.min(2020, ...companyYears);
+    const maxYear = Math.max(new Date().getFullYear(), ...companyYears);
+    el<HTMLButtonElement>('#year-prev').disabled = missingYear <= minYear;
+    el<HTMLButtonElement>('#year-next').disabled = missingYear >= maxYear;
+
+    show(el('#content'), false);
+    setStatus(pageStatus, '');
+    el('#missing-year-title').textContent = `Ingen regnskapsår for ${missingYear}`;
+    el('#missing-year-text').textContent =
+      `Selskapet har ikke noe regnskapsår for ${missingYear} i Myntos ennå. ` +
+      'Velg et annet inntektsår for å se skattemeldingen.';
+
+    const jumpBtn = el<HTMLButtonElement>('#missing-year-jump');
+    const targetYear = pickJumpYear(missingYear);
+    if (targetYear !== null) {
+      jumpBtn.dataset.targetYear = String(targetYear);
+      jumpBtn.textContent =
+        targetYear > missingYear ? `Bytt til ${targetYear} →` : `← Bytt til ${targetYear}`;
+      show(jumpBtn, true);
+    } else {
+      delete jumpBtn.dataset.targetYear;
+      show(jumpBtn, false);
+    }
+    show(el('#missing-year'), true);
+  }
+
   function render(current: SkattemeldingYear): void {
     view = current;
     year = current.year;
     el('#year').textContent = String(current.year);
     el<HTMLButtonElement>('#year-prev').disabled = !current.supported_years.includes(current.year - 1);
     el<HTMLButtonElement>('#year-next').disabled = !current.supported_years.includes(current.year + 1);
+    setStatus(pageStatus, '');
+    show(el('#missing-year'), false);
+    show(el('#content'), true);
     renderFindings(current);
     renderFigures(current);
     renderPosts(current);
@@ -1543,7 +1660,24 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   async function refresh(): Promise<void> {
-    render(await getSkattemeldingYear(company.id, year ?? undefined));
+    const requestedYear = year ?? defaultDisplayYear();
+    el('#year').textContent = String(requestedYear);
+    setStatus(pageStatus, '');
+    try {
+      const data = await getSkattemeldingYear(company.id, year ?? undefined);
+      render(data);
+    } catch (error: unknown) {
+      if (error instanceof ApiError && error.status === 404) {
+        const match = /\b(20\d{2})\b/.exec(error.message);
+        const missingYear = year ?? (match ? Number(match[1]) : requestedYear);
+        renderMissingYear(missingYear);
+        return;
+      }
+      year = requestedYear;
+      el('#year').textContent = String(requestedYear);
+      show(el('#missing-year'), false);
+      throw error;
+    }
   }
 
   checkForm.addEventListener('submit', (event) => {
@@ -1683,27 +1817,36 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       });
   });
 
-  function changeYear(step: number): void {
-    if (year === null) return;
-    year += step;
-    history.replaceState(null, '', `/skattemelding/#${year}`);
+  function selectYear(nextYear: number): void {
+    year = nextYear;
+    el('#year').textContent = String(nextYear);
+    history.replaceState(null, '', `/skattemelding/#${nextYear}`);
     setStatus(actionStatus, '');
     setStatus(submitStatus, '');
     void refresh().catch((error: unknown) => {
-      setStatus(pageStatus, error instanceof ApiError ? error.message : 'Vi fikk ikke hentet året.');
+      setStatus(
+        pageStatus,
+        error instanceof ApiError ? formatErrorText(error.message) : 'Vi fikk ikke hentet året.',
+      );
     });
+  }
+
+  function changeYear(step: number): void {
+    const base = year ?? defaultDisplayYear();
+    selectYear(base + step);
   }
 
   el('#year-prev').addEventListener('click', () => changeYear(-1));
   el('#year-next').addEventListener('click', () => changeYear(1));
+  el('#missing-year-jump').addEventListener('click', () => {
+    const target = Number(el<HTMLButtonElement>('#missing-year-jump').dataset.targetYear);
+    if (Number.isInteger(target)) selectYear(target);
+  });
 
   window.addEventListener('hashchange', () => {
     const wanted = yearFromHash(window.location.hash);
     if (wanted === null || wanted === year) return;
-    year = wanted;
-    void refresh().catch((error: unknown) => {
-      setStatus(pageStatus, error instanceof ApiError ? error.message : 'Vi fikk ikke hentet året.');
-    });
+    selectYear(wanted);
   });
 
   void loadSession().then(async (session) => {
@@ -1721,15 +1864,25 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       if (current === undefined) return;
       company = current;
       el('#orgnr').textContent = `Org.nr. ${orgnummer(company.orgnr)}`;
-      // Stille ved feil: statusen bestemmer bare hvilke knapper som tilbys.
-      government = await getGovernmentLoginStatus().catch(() => government);
       year = yearFromHash(window.location.hash);
+      el('#year').textContent = String(year ?? defaultDisplayYear());
+      // Stille ved feil: statusen bestemmer bare hvilke knapper som tilbys.
+      const [gov, years] = await Promise.all([
+        getGovernmentLoginStatus().catch(() => government),
+        listFinancialYears(company.id).catch(() => []),
+      ]);
+      government = gov;
+      companyYears = [...new Set(years.map((item) => item.year))].sort((a, b) => a - b);
       await refresh();
       el('#loading').hidden = true;
-      el('#content').hidden = false;
     } catch (error: unknown) {
       el('#loading').hidden = true;
-      setStatus(pageStatus, error instanceof ApiError ? error.message : 'Vi fikk ikke hentet skattemeldingen.');
+      setStatus(
+        pageStatus,
+        error instanceof ApiError
+          ? formatErrorText(error.message)
+          : 'Vi fikk ikke hentet skattemeldingen.',
+      );
     }
   });
 </script>

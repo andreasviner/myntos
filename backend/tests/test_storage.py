@@ -36,10 +36,12 @@ VECTOR_SIGNATURE = "5fa00fa31553b73ebf1942676e86291e8372ff2a2260956d9b8aae1d763f
 
 
 def test_new_key_is_opaque_and_year_bucketed() -> None:
+    before = datetime.now(UTC).year
     key = new_key("application/pdf")
+    after = datetime.now(UTC).year
     assert KEY_PATTERN.match(key), key
     assert key.endswith(".pdf")
-    assert key.startswith(f"{datetime.now(UTC).year}/")
+    assert any(key.startswith(f"{year}/") for year in (before, after))
 
 
 def test_an_unknown_content_type_is_not_guessed_at() -> None:

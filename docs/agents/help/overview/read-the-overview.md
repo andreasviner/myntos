@@ -42,7 +42,26 @@ account with no company yet sees «Ingen regnskap ennå» instead:
    chosen, for a sale paid by Vipps, card or cash, and «Registrer betaling»
    goes to the same form with «Penger ut» already chosen, so both the form and
    Myntos's AI read the bilag as a payment out.
-3. The four cards:
+3. Directly below the heading (whenever KI is switched on for the company): the
+   Myntos mascot beside «Hva kan jeg hjelpe med?» and a KI input box with
+   **Send**, «Legg ved bilde» (for roles that can register entries), and the
+   «KI-nivå» selector. Typing a request answers directly or takes the person to
+   the right place:
+   - Direct questions about deadlines (including whether an MVA return is already
+     filed and paid), unpaid invoices, VAT/bank balance, or accounting rules are
+     answered right below the box together with clickable links to the relevant
+     Myntos page (for example `/frister/`) and a «Fortsett i KI-chat →» button.
+   - Requests for graphs/charts or deeper comparisons open KI chat
+     (`https://myntos.no/ki/`) and send the question right away
+     ([Ask Myntos KI anything about your books](https://myntos.no/llms/help/ai/ask-ki-about-your-books.md)).
+   - Asking to send an invoice, create a quote/order, record a payment or
+     expense, or post a manual voucher with details opens the right page
+     (`/faktura/`, `/tilbud/`, `/kontantstrom/`, or `/manuelt-bilag/`) and fills
+     in the draft fields for review — nothing is ever sent or posted
+     automatically.
+   - Asking to open another page (such as the VAT return, bank reconciliation,
+     payroll, or import from another program) goes straight to that page.
+4. The four cards:
    - «Inn i år» and «Ut i år»: money in and out of the bank accounts and cash
      box this calendar year. That is 1920 and 1900, and any account marked as
      a bank account on «Kontoplan». It is money, not income: an invoice is
@@ -60,19 +79,19 @@ account with no company yet sees «Ingen regnskap ennå» instead:
      kjent: regnskapet slutter …»: the payment or refund due then is missing,
      so no figure for today can be read off the books. «Mva-meldingen →» opens
      the VAT return.
-4. «Neste frister» shows the next three deadlines with Skatteetaten and
+5. «Neste frister» shows the next three deadlines with Skatteetaten and
    Brønnøysund, anything «Over fristen» first. «Alle frister →» opens the
    whole year:
    [See your deadlines](https://myntos.no/llms/help/overview/see-your-deadlines.md).
-5. «Siste bevegelser» lists the latest payments: «Dato», «Beskrivelse»,
+6. «Siste bevegelser» lists the latest payments: «Dato», «Beskrivelse»,
    «Type», «Beløp». A corrected payment is one line with «Rettet. 2 eldre
    bilag.» under it; a reversed one is struck through with «Motpostert …
    Går i null.». «Se hele kontantstrømmen →» opens the full register, and
    «Se alle bilag →» every voucher in the books, including those brought over
    from another program, which the payments list never shows.
-6. «Største poster i år» lists the largest types of income and cost this
+7. «Største poster i år» lists the largest types of income and cost this
    year, each marked «Inn» or «Ut», with «Antall» and «Sum».
-7. The note at the bottom links to the pages that are not in the top menu:
+8. The note at the bottom links to the pages that are not in the top menu:
    «Mva-melding», «SAF-T», «Bankavstemming», «Regnskapet år for år», «Hent
    regnskapet fra et annet program», «Inngående balanse», «Årsavslutning»,
    «Skattemelding», «Frister» and «KI i Myntos», among others:

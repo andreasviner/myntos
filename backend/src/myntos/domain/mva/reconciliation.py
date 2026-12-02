@@ -485,7 +485,9 @@ async def reconcile_term(
     setup = await naering_module.load(db, company)
     chosen = setup.get(naering)
     termin = chosen.termin(year, termin_index)
-    as_of = today or date.today()
+    from myntos.domain.faktura.payments import today_in_norway
+
+    as_of = today or today_in_norway()
 
     try:
         melding: Melding | None = await mva_service.build_melding(
@@ -590,6 +592,10 @@ async def reconcile_term(
     if (registered_in_termin or is_omvendt) and termin.index > 1:
         earliest = await _earliest_posting_date(db, company)
         if earliest is not None:
+            snapshot = await ledger_service.get_register_snapshot(db, company=company)
+            snapshot_unit = (
+                snapshot.unit if snapshot is not None and isinstance(snapshot.unit, dict) else None
+            )
             closing_year = await mva_service.closing_filings(
                 db, company, chosen, setup, [termin.year]
             )
@@ -600,6 +606,12 @@ async def reconcile_term(
                 if chosen.valid_from is not None and prior.end < chosen.valid_from:
                     continue
                 if prior.end >= as_of:
+                    continue
+                # Do not flag terms from before the company was VAT-registered
+                # (or after deregistration).
+                if not is_omvendt and not vatstatus.was_registered_during(
+                    company, prior.start, prior.end, register_unit=snapshot_unit
+                ):
                     continue
                 # Do not flag terms from before the company had any books at all.
                 if earliest > prior.end:

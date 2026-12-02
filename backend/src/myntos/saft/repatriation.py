@@ -165,7 +165,7 @@ async def _load_or_missing(
     try:
         return await storage.load(storage_key), None
     except ObjectNotFoundError:
-        logger.warning("Missing document storage object during complete export: %s", label)
+        logger.exception("Missing document storage object during complete export: %s", label)
         note = (
             f"Kunne ikke hente filen fra dokumentlageret ({label}).\n"
             "Ta kontakt med kontakt@myntos.no dersom du trenger bistand.\n"

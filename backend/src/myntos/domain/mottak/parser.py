@@ -15,6 +15,7 @@ Security properties:
 from __future__ import annotations
 
 import email
+import email.errors
 import email.policy
 import hashlib
 import re
@@ -205,6 +206,13 @@ def _parse_auth_results(
     if len(segments) < 2:
         return None, None, None, False
 
+    # Validate authserv-id against trusted inbound MX (Cloudflare Email Routing)
+    # so a forged Authentication-Results header from an upstream relay is ignored (SEC-41).
+    authserv_tokens = segments[0].strip().lower().split()
+    authserv_id = authserv_tokens[0].rstrip(".") if authserv_tokens else ""
+    if not (authserv_id == "mx.cloudflare.net" or authserv_id.endswith(".cloudflare.net")):
+        return None, None, None, False
+
     found: dict[str, str] = {}
     dkim_aligned = False
     target_domain = (from_domain or "").strip().lower().rstrip(".")
@@ -346,34 +354,47 @@ def parse_inbound_email(raw_mime: bytes, *, envelope_from: str) -> ParsedEmail:
 
     try:
         msg = email.message_from_bytes(raw_mime, policy=email.policy.default)
+        _, env_addr = _extract_address(envelope_from)
+        sender_name, header_from, has_header_from = _extract_single_from_header(msg)
+        sender_email = header_from or env_addr
+        if not sender_email:
+            raise InvalidInboundEmailError("e-posten mangler avsenderadresse")
+
+        _, reply_to_addr = _extract_address(msg.get("Reply-To"))
+        reply_to = reply_to_addr or None
+
+        raw_msg_id = _clean_single_line(msg.get("Message-ID"), limit=255)
+        if raw_msg_id:
+            message_id = raw_msg_id
+        else:
+            digest = hashlib.sha256(raw_mime).hexdigest()
+            message_id = f"<sha256:{digest}@myntos.local>"
+
+        subject = _clean_single_line(msg.get("Subject"), limit=500)
+        parts = _bounded_parts(msg)
+        body_excerpt = _extract_body_excerpt(parts)
+        from_domain = address_rules.email_domain(sender_email)
+        spf, dkim, dmarc, dkim_aligned = _parse_auth_results(msg, from_domain=from_domain)
+        candidates = _collect_candidate_parts(parts)
+    except InvalidInboundEmailError:
+        raise
     except RecursionError as error:
         raise InvalidInboundEmailError("e-posten har for dyp MIME-struktur") from error
-
-    _, env_addr = _extract_address(envelope_from)
-    sender_name, header_from, has_header_from = _extract_single_from_header(msg)
-    sender_email = header_from or env_addr
-    if not sender_email:
-        raise InvalidInboundEmailError("e-posten mangler avsenderadresse")
-
-    _, reply_to_addr = _extract_address(msg.get("Reply-To"))
-    reply_to = reply_to_addr or None
-
-    raw_msg_id = _clean_single_line(msg.get("Message-ID"), limit=255)
-    if raw_msg_id:
-        message_id = raw_msg_id
-    else:
-        digest = hashlib.sha256(raw_mime).hexdigest()
-        message_id = f"<sha256:{digest}@myntos.local>"
-
-    subject = _clean_single_line(msg.get("Subject"), limit=500)
-    parts = _bounded_parts(msg)
-    body_excerpt = _extract_body_excerpt(parts)
-    from_domain = address_rules.email_domain(sender_email)
-    spf, dkim, dmarc, dkim_aligned = _parse_auth_results(msg, from_domain=from_domain)
+    except (
+        email.errors.MessageError,
+        ValueError,
+        KeyError,
+        TypeError,
+        LookupError,
+        UnicodeError,
+    ) as error:
+        raise InvalidInboundEmailError(
+            "e-posten har ugyldige MIME-headere eller struktur"
+        ) from error
 
     attachments: list[ParsedAttachment] = []
     skipped = 0
-    for candidate in _collect_candidate_parts(parts):
+    for candidate in candidates:
         if len(attachments) >= MAX_ATTACHMENTS_PER_EMAIL:
             skipped += 1
             continue

@@ -1,0 +1,1244 @@
+---
+import PortalLayout from '../layouts/PortalLayout.astro';
+---
+
+<PortalLayout title="Min uke | Myntos Timelister">
+  <div id="status-banner" class="notice" hidden></div>
+
+  <section id="no-company" class="card" hidden>
+    <h2>Ingen selskaper knyttet til kontoen din ennå</h2>
+    <p class="muted">
+      Be lederen din om å sende deg en invitasjon til Myntos Timelister for å registrere timer.
+    </p>
+  </section>
+
+  <div id="workspace" hidden>
+    <!-- Live stempling (persistent stopwatch med pause/gjenoppta) -->
+    <section class="card clock-card" aria-label="Live stempling">
+      <div class="clock-row">
+        <div class="clock-left">
+          <div class="clock-label">Live stempling</div>
+          <div id="clock-display" class="clock-time num">00:00:00</div>
+          <div id="clock-meta" class="muted-sm">Ingen aktiv stempling</div>
+        </div>
+
+        <div id="clock-start-controls" class="clock-controls">
+          <select id="clock-project" class="input" aria-label="Prosjekt for stempling"></select>
+          <input
+            id="clock-activity"
+            class="input"
+            type="text"
+            placeholder="Aktivitet (f.eks. Utvikling)"
+            maxlength="80"
+          />
+          <select id="clock-kind" class="input" aria-label="Timetype">
+            <option value="normal">Normaltid</option>
+            <option value="overtid_50">Overtid 50 %</option>
+            <option value="overtid_100">Overtid 100 %</option>
+            <option value="kveld_helg">Kveld / helg</option>
+            <option value="avspasering">Avspasering</option>
+          </select>
+          <button id="btn-clock-start" class="btn btn-primary" type="button">▶ Start</button>
+        </div>
+
+        <div id="clock-running-controls" class="clock-controls" hidden>
+          <input
+            id="clock-stop-break"
+            class="input"
+            type="number"
+            min="0"
+            max="480"
+            value="0"
+            style="max-width: 115px;"
+            title="Ekstra pause i minutter ved stopp"
+            placeholder="Pause min"
+          />
+          <button id="btn-clock-pause" class="btn btn-gold" type="button">⏸ Pause</button>
+          <button id="btn-clock-resume" class="btn btn-primary" type="button" hidden>
+            ▶ Gjenoppta
+          </button>
+          <button id="btn-clock-stop" class="btn btn-danger" type="button">⏹ Stopp og lagre</button>
+        </div>
+      </div>
+      <div id="clock-presets" class="chip-row" style="margin-top: 0.6rem;"></div>
+    </section>
+
+    <!-- Uke-header og handlinger -->
+    <section class="week-toolbar">
+      <div class="week-nav">
+        <button id="btn-prev-week" class="btn btn-ghost btn-sm" type="button">← Forrige uke</button>
+        <button id="btn-today-week" class="btn btn-ghost btn-sm" type="button">I dag</button>
+        <button id="btn-next-week" class="btn btn-ghost btn-sm" type="button">Neste uke →</button>
+        <strong id="week-heading" class="week-heading">Laster uke …</strong>
+        <span id="week-status-badge" class="badge">Ikke sendt</span>
+      </div>
+
+      <div class="week-actions">
+        <button id="btn-copy-prev" class="btn btn-ghost btn-sm" type="button">
+          Kopier forrige uke
+        </button>
+        <button id="btn-submit-week" class="btn btn-primary btn-sm" type="button">
+          Send inn uke til godkjenning
+        </button>
+      </div>
+    </section>
+
+    <div id="rejection-banner" class="notice notice-err" hidden></div>
+    <div id="warnings-banner" class="notice notice-warn" hidden></div>
+
+    <!-- KPI-kort (strengt ikke-finansielle: kun timer og fleksitid) -->
+    <section class="kpi-grid" aria-label="Ukens nøkkeltall">
+      <div class="kpi">
+        <div class="kpi-label">Ført denne uken</div>
+        <div id="kpi-total" class="kpi-value num">0,00 t</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">Normal arbeidstid</div>
+        <div id="kpi-normal" class="kpi-value num">37,50 t</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">Overtid / kveld-helg</div>
+        <div id="kpi-overtime" class="kpi-value num">0,00 t</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">Fleksitidssaldo</div>
+        <div id="kpi-flex" class="kpi-value num">0,00 t</div>
+      </div>
+    </section>
+
+    <!-- Redigerbart ukesskjema (Man–Søn) -->
+    <section class="card">
+      <div class="card-head">
+        <h2>Ukesskjema (Man–Søn)</h2>
+        <div class="grid-add-bar">
+          <select id="grid-add-project" class="input" style="max-width: 240px;"></select>
+          <input
+            id="grid-add-activity"
+            class="input"
+            type="text"
+            placeholder="Aktivitet"
+            maxlength="80"
+            style="max-width: 180px;"
+          />
+          <select id="grid-add-kind" class="input" style="max-width: 150px;">
+            <option value="normal">Normaltid</option>
+            <option value="overtid_50">Overtid 50 %</option>
+            <option value="overtid_100">Overtid 100 %</option>
+            <option value="kveld_helg">Kveld / helg</option>
+            <option value="avspasering">Avspasering</option>
+          </select>
+          <button id="btn-add-row" class="btn btn-ghost btn-sm" type="button">+ Legg til rad</button>
+        </div>
+      </div>
+
+      <div id="no-projects-hint" class="notice notice-warn" hidden>
+        Det finnes ingen aktive prosjekter du kan føre timer på ennå. Be lederen din om å opprette
+        et prosjekt eller gi deg tilgang.
+      </div>
+
+      <div class="table-wrap">
+        <table class="data-table week-grid" id="week-grid-table">
+          <thead>
+            <tr id="week-grid-head"></tr>
+          </thead>
+          <tbody id="week-grid-body"></tbody>
+          <tfoot>
+            <tr id="week-grid-foot"></tr>
+          </tfoot>
+        </table>
+      </div>
+      <p class="muted-sm" style="margin: 0.65rem 0 0;">
+        Tips: Skriv timer direkte i en celle (f.eks. <code>7,5</code>) og trykk Enter eller Tab for
+        å lagre. Sett <code>0</code> for å fjerne registreringen. Røde dager er norske helligdager.
+      </p>
+    </section>
+
+    <!-- Hurtigregistrering (støtter både desimaltimer og Fra–Til klokkeslett) -->
+    <section class="card">
+      <div class="card-head">
+        <h2>Detaljregistrering (desimal eller fra–til)</h2>
+        <div id="entry-presets" class="chip-row"></div>
+      </div>
+      <form id="quick-entry-form" class="entry-form">
+        <div class="field">
+          <label for="qe-project">Prosjekt</label>
+          <select id="qe-project" class="input" required></select>
+        </div>
+        <div class="field">
+          <label for="qe-date">Dato</label>
+          <input id="qe-date" class="input" type="date" required />
+        </div>
+        <div class="field">
+          <label for="qe-activity">Aktivitet</label>
+          <input id="qe-activity" class="input" type="text" placeholder="F.eks. Utvikling" required maxlength="80" />
+        </div>
+        <div class="field">
+          <label for="qe-kind">Timetype</label>
+          <select id="qe-kind" class="input">
+            <option value="normal">Normaltid</option>
+            <option value="overtid_50">Overtid 50 %</option>
+            <option value="overtid_100">Overtid 100 %</option>
+            <option value="kveld_helg">Kveld / helg</option>
+            <option value="avspasering">Avspasering</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="qe-hours">Timer (eller bruk fra–til)</label>
+          <input id="qe-hours" class="input num" type="text" inputmode="decimal" placeholder="7,5" />
+        </div>
+        <div class="field">
+          <label for="qe-start">Fra (kl.)</label>
+          <input id="qe-start" class="input num" type="time" />
+        </div>
+        <div class="field">
+          <label for="qe-end">Til (kl.)</label>
+          <input id="qe-end" class="input num" type="time" />
+        </div>
+        <div class="field">
+          <label for="qe-break">Pause (min)</label>
+          <input id="qe-break" class="input num" type="number" min="0" max="480" value="30" />
+        </div>
+        <div class="field entry-desc">
+          <label for="qe-desc">Beskrivelse (valgfri)</label>
+          <input id="qe-desc" class="input" type="text" maxlength="500" placeholder="Hva jobbet du med?" />
+        </div>
+        <div class="entry-submit-row">
+          <label class="checkbox-inline">
+            <input id="qe-billable" type="checkbox" checked />
+            Fakturerbar tid
+          </label>
+          <span id="qe-preview" class="muted-sm num"></span>
+          <button class="btn btn-primary" type="submit">Lagre timeregistrering</button>
+        </div>
+      </form>
+    </section>
+
+    <!-- Ukens enkeltrad-detaljer -->
+    <section class="card">
+      <div class="card-head">
+        <h2>Registreringer denne uken</h2>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Dato</th>
+              <th>Prosjekt</th>
+              <th>Aktivitet</th>
+              <th>Type</th>
+              <th>Timer</th>
+              <th>Beskrivelse</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="week-entries-body"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Oppsummering & CSV-eksport + innsendte perioder -->
+    <section class="two-col">
+      <div class="card">
+        <div class="card-head">
+          <h2>Egen oppsummering &amp; CSV</h2>
+          <button id="btn-export-csv" class="btn btn-ghost btn-sm" type="button">
+            Last ned CSV
+          </button>
+        </div>
+        <div class="summary-filters">
+          <input id="sum-from" class="input" type="date" aria-label="Fra dato" />
+          <input id="sum-to" class="input" type="date" aria-label="Til dato" />
+          <button id="btn-load-summary" class="btn btn-ghost btn-sm" type="button">Vis</button>
+        </div>
+        <div id="summary-content" class="muted-sm" style="margin-top: 0.75rem;"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>Mine innsendte perioder</h2>
+        </div>
+        <div id="periods-list" class="muted-sm">Laster …</div>
+      </div>
+    </section>
+  </div>
+</PortalLayout>
+
+<script>
+  import {
+    ApiError,
+    api,
+    type Company,
+    type EntryKind,
+    type SelfActiveClock,
+    type SelfProject,
+    type SelfSummary,
+    type SelfTimeEntry,
+    type SelfTimesheetPeriod,
+    type SelfWeeklyTimesheet,
+  } from '../lib/api';
+  import {
+    addDaysIso,
+    computeRangeHours,
+    entryKindLabel,
+    escapeHtml,
+    fmtDateNo,
+    fmtDurationClock,
+    fmtHours,
+    fmtHoursUnit,
+    fmtShortDateNo,
+    fmtSignedHoursUnit,
+    isoDate,
+    parseHoursInput,
+    periodStatusLabel,
+    weekdayShort,
+  } from '../lib/format';
+  import { LANG_EVENT, t } from '../lib/i18n';
+  import { requirePortalContext } from '../lib/session';
+
+  interface GridRow {
+    key: string;
+    project_id: number;
+    project_code: string;
+    project_name: string;
+    activity: string;
+    entry_kind: EntryKind;
+    billable: boolean;
+    byDate: Record<string, SelfTimeEntry[]>;
+  }
+
+  let company: Company | null = null;
+  let projects: SelfProject[] = [];
+  let weekly: SelfWeeklyTimesheet | null = null;
+  let cachedPeriods: SelfTimesheetPeriod[] | null = null;
+  let cachedSummary: SelfSummary | null = null;
+  let activeClock: SelfActiveClock | null = null;
+  let clockFetchedAt = Date.now();
+  let clockTimer: number | null = null;
+  let currentDateIso = isoDate(new Date());
+  let bannerSeq = 0;
+  const draftRows: GridRow[] = [];
+
+  const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+
+  function showBanner(msg: string, kind: 'ok' | 'warn' | 'err' = 'ok') {
+    const el = $('status-banner');
+    const seq = ++bannerSeq;
+    el.className = `notice notice-${kind}`;
+    el.textContent = msg;
+    el.hidden = false;
+    window.setTimeout(() => {
+      if (bannerSeq === seq) el.hidden = true;
+    }, 6000);
+  }
+
+  function populateProjectSelects() {
+    const ids = ['clock-project', 'grid-add-project', 'qe-project'];
+    for (const id of ids) {
+      const sel = $<HTMLSelectElement>(id);
+      const prev = sel.value;
+      sel.innerHTML = '';
+      for (const p of projects) {
+        const opt = document.createElement('option');
+        opt.value = String(p.id);
+        opt.setAttribute('data-no-translate', '');
+        opt.textContent = `${p.code} — ${p.name}`;
+        sel.appendChild(opt);
+      }
+      if (prev && projects.some((p) => String(p.id) === prev)) {
+        sel.value = prev;
+      }
+    }
+    $('no-projects-hint').hidden = projects.length > 0;
+    renderPresetChips('clock-project', 'clock-presets', 'clock-activity');
+    renderPresetChips('qe-project', 'entry-presets', 'qe-activity', 'qe-billable');
+  }
+
+  function renderPresetChips(
+    projectSelectId: string,
+    containerId: string,
+    activityInputId: string,
+    billableId?: string,
+  ) {
+    const sel = $<HTMLSelectElement>(projectSelectId);
+    const box = $(containerId);
+    const proj = projects.find((p) => String(p.id) === sel.value);
+    box.innerHTML = '';
+    if (!proj || proj.activities.length === 0) return;
+    for (const act of proj.activities) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'chip';
+      btn.setAttribute('data-no-translate', '');
+      btn.textContent = act.name;
+      btn.onclick = () => {
+        $<HTMLInputElement>(activityInputId).value = act.name;
+        if (billableId) {
+          $<HTMLInputElement>(billableId).checked = act.default_billable;
+        }
+      };
+      box.appendChild(btn);
+    }
+  }
+
+  function renderClock() {
+    const display = $('clock-display');
+    const meta = $('clock-meta');
+    const startCtrl = $('clock-start-controls');
+    const runCtrl = $('clock-running-controls');
+    const pauseBtn = $('btn-clock-pause');
+    const resumeBtn = $('btn-clock-resume');
+
+    if (clockTimer !== null) {
+      window.clearInterval(clockTimer);
+      clockTimer = null;
+    }
+
+    if (!activeClock) {
+      display.textContent = '00:00:00';
+      meta.textContent = t(
+        'Velg prosjekt og trykk Start for å stemple inn.',
+        'Select a project and press Start to clock in.',
+      );
+      startCtrl.hidden = false;
+      runCtrl.hidden = true;
+      return;
+    }
+
+    startCtrl.hidden = true;
+    runCtrl.hidden = false;
+    pauseBtn.hidden = activeClock.is_paused;
+    resumeBtn.hidden = !activeClock.is_paused;
+    meta.innerHTML =
+      `<span data-no-translate>${escapeHtml(activeClock.project_code)} ${escapeHtml(activeClock.project_name)} · ${escapeHtml(activeClock.activity)}</span>` +
+      (activeClock.is_paused ? escapeHtml(t(' (på pause)', ' (paused)')) : '');
+
+    const updateTick = () => {
+      if (!activeClock) return;
+      const extra = activeClock.is_paused ? 0 : Math.floor((Date.now() - clockFetchedAt) / 1000);
+      display.textContent = fmtDurationClock(activeClock.elapsed_seconds + extra);
+    };
+    updateTick();
+    if (!activeClock.is_paused) {
+      clockTimer = window.setInterval(updateTick, 1000);
+    }
+  }
+
+  function buildGridRows(w: SelfWeeklyTimesheet): GridRow[] {
+    const map = new Map<string, GridRow>();
+    for (const day of w.days) {
+      for (const e of day.entries) {
+        const key = `${e.project_id}|${e.activity}|${e.entry_kind}|${e.billable}`;
+        let row = map.get(key);
+        if (!row) {
+          row = {
+            key,
+            project_id: e.project_id,
+            project_code: e.project_code,
+            project_name: e.project_name,
+            activity: e.activity,
+            entry_kind: e.entry_kind,
+            billable: e.billable,
+            byDate: {},
+          };
+          map.set(key, row);
+        }
+        (row.byDate[day.worked_on] ??= []).push(e);
+      }
+    }
+    for (const dr of draftRows) {
+      if (!map.has(dr.key)) map.set(dr.key, { ...dr, byDate: {} });
+    }
+    if (map.size === 0 && projects.length > 0) {
+      const first = projects[0];
+      const defaultAct = first.activities[0]?.name ?? t('Arbeid', 'Work');
+      const key = `${first.id}|${defaultAct}|normal|true`;
+      map.set(key, {
+        key,
+        project_id: first.id,
+        project_code: first.code,
+        project_name: first.name,
+        activity: defaultAct,
+        entry_kind: 'normal',
+        billable: true,
+        byDate: {},
+      });
+    }
+    return Array.from(map.values());
+  }
+
+  function renderWeek() {
+    if (!weekly || !company) return;
+    const w = weekly;
+    const cid = company.id;
+
+    $('week-heading').textContent = `${t('Uke', 'Week')} ${w.iso_week} · ${fmtShortDateNo(w.week_start)}–${fmtDateNo(w.week_end)}`;
+    const status = w.period?.status ?? 'ikke_sendt';
+    const badge = $('week-status-badge');
+    badge.textContent = periodStatusLabel(status);
+    badge.className =
+      status === 'godkjent' || status === 'overfort_lonn'
+        ? 'badge badge-ok'
+        : status === 'innsendt'
+          ? 'badge badge-warn'
+          : status === 'avvist'
+            ? 'badge badge-err'
+            : 'badge';
+
+    const lockedWeek = status === 'godkjent' || status === 'overfort_lonn';
+    const submitBtn = $<HTMLButtonElement>('btn-submit-week');
+    submitBtn.disabled = lockedWeek || status === 'innsendt';
+    submitBtn.textContent =
+      status === 'innsendt'
+        ? t('Sendt til godkjenning', 'Submitted for approval')
+        : lockedWeek
+          ? t('Godkjent og låst', 'Approved & locked')
+          : t('Send inn uke til godkjenning', 'Submit week for approval');
+
+    const rej = $('rejection-banner');
+    if (status === 'avvist' && w.period?.rejection_reason) {
+      rej.textContent = t(
+        `Timelisten ble avvist: ${w.period.rejection_reason}. Rett opp timene og send inn på nytt.`,
+        `The timesheet was rejected: ${w.period.rejection_reason}. Correct the hours and submit again.`,
+      );
+      rej.hidden = false;
+    } else {
+      rej.hidden = true;
+    }
+
+    const warnBox = $('warnings-banner');
+    if (w.warnings.length > 0) {
+      warnBox.innerHTML = w.warnings.map((msg) => `<div>⚠ ${escapeHtml(msg)}</div>`).join('');
+      warnBox.hidden = false;
+    } else {
+      warnBox.hidden = true;
+    }
+
+    $('kpi-total').textContent = fmtHoursUnit(w.total_worked_hours);
+    $('kpi-normal').textContent = fmtHoursUnit(w.normal_hours_per_week);
+    const otSum =
+      Number(w.overtime_50_hours) + Number(w.overtime_100_hours) + Number(w.evening_weekend_hours);
+    $('kpi-overtime').textContent = fmtHoursUnit(otSum);
+    $('kpi-flex').textContent = fmtSignedHoursUnit(w.flexitime_balance_hours);
+
+    // Table header
+    const head = $('week-grid-head');
+    head.innerHTML =
+      `<th>${escapeHtml(t('Prosjekt / aktivitet', 'Project / activity'))}</th>` +
+      w.days
+        .map(
+          (d, idx) =>
+            `<th class="day-col ${d.is_public_holiday ? 'is-holiday' : ''}" title="${escapeHtml(d.holiday_name ?? '')}">
+              <div>${weekdayShort(idx)}</div>
+              <div class="day-sub">${fmtShortDateNo(d.worked_on)}${d.is_public_holiday ? ' ★' : ''}</div>
+            </th>`,
+        )
+        .join('') +
+      `<th class="num" style="text-align:right;">${escapeHtml(t('Sum', 'Total'))}</th>`;
+
+    // Table rows
+    const rows = buildGridRows(w);
+    const body = $('week-grid-body');
+    body.innerHTML = '';
+
+    for (const row of rows) {
+      const tr = document.createElement('tr');
+      let rowTotal = 0;
+
+      const labelTd = document.createElement('td');
+      labelTd.innerHTML = `
+        <div class="row-proj" data-no-translate>${escapeHtml(row.project_code)} — ${escapeHtml(row.project_name)}</div>
+        <div class="row-meta"><span data-no-translate>${escapeHtml(row.activity)}</span> · ${escapeHtml(entryKindLabel(row.entry_kind))}${row.billable ? '' : escapeHtml(t(' · Ikke fakturerbar', ' · Non-billable'))}</div>
+      `;
+      tr.appendChild(labelTd);
+
+      for (const day of w.days) {
+        const cellEntries = row.byDate[day.worked_on] ?? [];
+        const cellSum = cellEntries.reduce((acc, item) => acc + Number(item.hours), 0);
+        rowTotal += cellSum;
+        const anyLocked = lockedWeek || cellEntries.some((item) => item.locked);
+        const multiEntry = cellEntries.length > 1;
+
+        const td = document.createElement('td');
+        td.className = `day-cell${day.is_public_holiday ? ' is-holiday' : ''}`;
+
+        const input = document.createElement('input');
+        input.type = 'text';
+        input.inputMode = 'decimal';
+        input.className = 'grid-cell-input num';
+        input.value = cellSum > 0 ? fmtHours(cellSum) : '';
+        input.placeholder = '0';
+        input.disabled = anyLocked || multiEntry;
+        if (anyLocked) input.title = t('Låst (godkjent eller fakturert)', 'Locked (approved or invoiced)');
+        else if (multiEntry)
+          input.title = t(
+            'Flere registreringer denne dagen — rediger i listen under',
+            'Multiple entries on this day — edit in the list below',
+          );
+
+        input.addEventListener('keydown', (ev) => {
+          if (ev.key === 'Enter') input.blur();
+        });
+
+        input.addEventListener('blur', async () => {
+          const raw = input.value.trim();
+          const prevStr = cellSum > 0 ? fmtHours(cellSum) : '';
+          if (raw === prevStr || (raw === '' && cellSum === 0)) return;
+          const parsed = raw === '' ? '0.00' : parseHoursInput(raw);
+          if (parsed === null) {
+            showBanner(
+              t(
+                'Ugyldig timetall. Skriv et tall mellom 0 og 24 (f.eks. 7,5).',
+                'Invalid hours. Enter a number between 0 and 24 (e.g. 7.5).',
+              ),
+              'err',
+            );
+            input.value = prevStr;
+            return;
+          }
+          const numVal = Number(parsed);
+          try {
+            if (cellEntries.length === 1) {
+              if (numVal === 0) {
+                await api.deleteMyEntry(cid, cellEntries[0].id);
+              } else {
+                await api.updateMyEntry(cid, cellEntries[0].id, { hours: parsed });
+              }
+            } else if (cellEntries.length === 0 && numVal > 0) {
+              await api.createMyEntry(cid, {
+                project_id: row.project_id,
+                worked_on: day.worked_on,
+                hours: parsed,
+                activity: row.activity || t('Arbeid', 'Work'),
+                entry_kind: row.entry_kind,
+                billable: row.billable,
+              });
+            }
+            await refreshWeek();
+          } catch (err) {
+            showBanner(
+              err instanceof Error ? err.message : t('Kunne ikke lagre timer.', 'Could not save hours.'),
+              'err',
+            );
+            input.value = prevStr;
+          }
+        });
+
+        td.appendChild(input);
+        tr.appendChild(td);
+      }
+
+      const sumTd = document.createElement('td');
+      sumTd.className = 'num';
+      sumTd.style.textAlign = 'right';
+      sumTd.style.fontWeight = '700';
+      sumTd.textContent = fmtHours(rowTotal);
+      tr.appendChild(sumTd);
+      body.appendChild(tr);
+    }
+
+    // Footer totals
+    const foot = $('week-grid-foot');
+    foot.innerHTML =
+      `<td><strong>${escapeHtml(t('Sum per dag', 'Daily total'))}</strong></td>` +
+      w.days
+        .map(
+          (d) =>
+            `<td class="num" style="text-align:center;"><strong>${fmtHours(d.total_worked_hours)}</strong></td>`,
+        )
+        .join('') +
+      `<td class="num" style="text-align:right;"><strong>${fmtHoursUnit(w.total_worked_hours)}</strong></td>`;
+
+    // Detailed entries table
+    const entriesBody = $('week-entries-body');
+    const allEntries = w.days.flatMap((d) => d.entries);
+    if (allEntries.length === 0) {
+      entriesBody.innerHTML =
+        `<tr><td colspan="7" class="muted">${escapeHtml(t('Ingen timer registrert i denne uken ennå.', 'No hours logged this week yet.'))}</td></tr>`;
+    } else {
+      entriesBody.innerHTML = allEntries
+        .map(
+          (e) => `
+          <tr>
+            <td class="num">${fmtDateNo(e.worked_on)}</td>
+            <td data-no-translate>${escapeHtml(e.project_code)} — ${escapeHtml(e.project_name)}</td>
+            <td data-no-translate>${escapeHtml(e.activity)}</td>
+            <td>${escapeHtml(entryKindLabel(e.entry_kind))}</td>
+            <td class="num"><strong>${fmtHoursUnit(e.hours)}</strong></td>
+            <td class="muted-sm" data-no-translate>${escapeHtml(e.description || '—')}</td>
+            <td style="text-align:right;">
+              ${
+                e.locked || lockedWeek
+                  ? `<span class="badge">${escapeHtml(t('Låst', 'Locked'))}</span>`
+                  : `<button class="btn btn-ghost btn-sm" type="button" data-del-entry="${e.id}">${escapeHtml(t('Slett', 'Delete'))}</button>`
+              }
+            </td>
+          </tr>`,
+        )
+        .join('');
+      entriesBody.querySelectorAll<HTMLButtonElement>('[data-del-entry]').forEach((btn) => {
+        btn.onclick = async () => {
+          const entryId = Number(btn.dataset.delEntry);
+          try {
+            await api.deleteMyEntry(cid, entryId);
+            showBanner(t('Timeregistreringen ble slettet.', 'The time entry was deleted.'));
+            await refreshWeek();
+          } catch (err) {
+            showBanner(
+              err instanceof Error ? err.message : t('Kunne ikke slette.', 'Could not delete.'),
+              'err',
+            );
+          }
+        };
+      });
+    }
+  }
+
+  async function refreshWeek() {
+    if (!company) return;
+    weekly = await api.getMyWeek(company.id, currentDateIso);
+    renderWeek();
+    await loadPeriods();
+  }
+
+  async function refreshClock() {
+    if (!company) return;
+    const res = await api.getMyClock(company.id);
+    activeClock = res.clock;
+    clockFetchedAt = Date.now();
+    renderClock();
+  }
+
+  function renderPeriods() {
+    if (cachedPeriods === null) return;
+    const box = $('periods-list');
+    if (cachedPeriods.length === 0) {
+      box.textContent = t(
+        'Du har ikke sendt inn noen timelister ennå.',
+        'You have not submitted any timesheets yet.',
+      );
+      return;
+    }
+    box.innerHTML = `<table class="data-table"><thead><tr><th>${escapeHtml(t('Periode', 'Period'))}</th><th>${escapeHtml(t('Timer', 'Hours'))}</th><th>Status</th></tr></thead><tbody>${cachedPeriods
+      .slice(0, 12)
+      .map(
+        (p) =>
+          `<tr>
+            <td class="num">${fmtDateNo(p.period_start)} – ${fmtDateNo(p.period_end)}</td>
+            <td class="num">${fmtHoursUnit(p.hours.total_worked_hours)}</td>
+            <td><span class="badge ${p.status === 'godkjent' || p.status === 'overfort_lonn' ? 'badge-ok' : p.status === 'avvist' ? 'badge-err' : 'badge-warn'}">${escapeHtml(periodStatusLabel(p.status))}</span></td>
+          </tr>`,
+      )
+      .join('')}</tbody></table>`;
+  }
+
+  async function loadPeriods() {
+    if (!company) return;
+    cachedPeriods = await api.listMyPeriods(company.id);
+    renderPeriods();
+  }
+
+  function renderSummary() {
+    if (cachedSummary === null) return;
+    const sum = cachedSummary;
+    const box = $('summary-content');
+    if (sum.entry_count === 0) {
+      box.textContent = t(
+        'Ingen registrerte timer i valgt tidsrom.',
+        'No logged hours in the selected period.',
+      );
+      return;
+    }
+    const entryWord =
+      sum.entry_count === 1 ? t('føring', 'entry') : t('føringer', 'entries');
+    box.innerHTML = `
+      <div style="margin-bottom:0.6rem;"><strong>${escapeHtml(t('Totalt', 'Total'))} ${fmtHoursUnit(sum.total_worked_hours)}</strong> (${sum.entry_count} ${escapeHtml(entryWord)} · ${fmtHoursUnit(sum.billable_hours)} ${escapeHtml(t('fakturerbar', 'billable'))})</div>
+      <table class="data-table">
+        <thead><tr><th>${escapeHtml(t('Prosjekt', 'Project'))}</th><th class="num">${escapeHtml(t('Timer', 'Hours'))}</th><th class="num">${escapeHtml(t('Fakturerbar', 'Billable'))}</th></tr></thead>
+        <tbody>
+          ${sum.by_project
+            .map(
+              (r) =>
+                `<tr><td data-no-translate>${escapeHtml(r.project_code)} — ${escapeHtml(r.project_name)}</td><td class="num">${fmtHoursUnit(r.total_hours)}</td><td class="num">${fmtHoursUnit(r.billable_hours)}</td></tr>`,
+            )
+            .join('')}
+        </tbody>
+      </table>
+    `;
+  }
+
+  async function loadSummary() {
+    if (!company) return;
+    const fra = $<HTMLInputElement>('sum-from').value;
+    const til = $<HTMLInputElement>('sum-to').value;
+    if (!fra || !til) return;
+    cachedSummary = await api.getMySummary(company.id, fra, til);
+    renderSummary();
+  }
+
+  function updateRangePreview() {
+    const s = $<HTMLInputElement>('qe-start').value;
+    const e = $<HTMLInputElement>('qe-end').value;
+    const brk = Number($<HTMLInputElement>('qe-break').value || '0');
+    const preview = $('qe-preview');
+    if (s && e) {
+      const hrs = computeRangeHours(s, e, brk);
+      preview.textContent =
+        hrs !== null
+          ? `${t('Beregnet', 'Calculated')}: ${fmtHoursUnit(hrs)}`
+          : t('Slutt må være etter start', 'End time must be after start time');
+    } else {
+      preview.textContent = '';
+    }
+  }
+
+  function wireEvents() {
+    $('clock-project').addEventListener('change', () =>
+      renderPresetChips('clock-project', 'clock-presets', 'clock-activity'),
+    );
+    $('qe-project').addEventListener('change', () =>
+      renderPresetChips('qe-project', 'entry-presets', 'qe-activity', 'qe-billable'),
+    );
+
+    $('qe-start').addEventListener('input', updateRangePreview);
+    $('qe-end').addEventListener('input', updateRangePreview);
+    $('qe-break').addEventListener('input', updateRangePreview);
+
+    document.addEventListener(LANG_EVENT, () => {
+      renderClock();
+      renderWeek();
+      renderPeriods();
+      renderSummary();
+      updateRangePreview();
+    });
+
+    $('btn-clock-start').addEventListener('click', async () => {
+      if (!company) return;
+      const projectId = Number($<HTMLSelectElement>('clock-project').value);
+      if (!projectId) return showBanner(t('Velg et prosjekt først.', 'Select a project first.'), 'err');
+      const activity = $<HTMLInputElement>('clock-activity').value.trim() || t('Arbeid', 'Work');
+      const kind = $<HTMLSelectElement>('clock-kind').value as EntryKind;
+      try {
+        activeClock = await api.startMyClock(company.id, {
+          project_id: projectId,
+          activity,
+          entry_kind: kind,
+        });
+        clockFetchedAt = Date.now();
+        renderClock();
+        showBanner(t('Stempling startet.', 'Timer started.'));
+      } catch (err) {
+        showBanner(
+          err instanceof Error ? err.message : t('Kunne ikke starte stempling.', 'Could not start timer.'),
+          'err',
+        );
+      }
+    });
+
+    $('btn-clock-pause').addEventListener('click', async () => {
+      if (!company) return;
+      try {
+        activeClock = await api.pauseMyClock(company.id);
+        clockFetchedAt = Date.now();
+        renderClock();
+      } catch (err) {
+        showBanner(
+          err instanceof Error ? err.message : t('Kunne ikke pause.', 'Could not pause timer.'),
+          'err',
+        );
+      }
+    });
+
+    $('btn-clock-resume').addEventListener('click', async () => {
+      if (!company) return;
+      try {
+        activeClock = await api.resumeMyClock(company.id);
+        clockFetchedAt = Date.now();
+        renderClock();
+      } catch (err) {
+        showBanner(
+          err instanceof Error ? err.message : t('Kunne ikke gjenoppta.', 'Could not resume timer.'),
+          'err',
+        );
+      }
+    });
+
+    $('btn-clock-stop').addEventListener('click', async () => {
+      if (!company) return;
+      const brk = Math.max(0, Number($<HTMLInputElement>('clock-stop-break').value || '0'));
+      try {
+        const entry = await api.stopMyClock(company.id, { break_minutes: brk });
+        activeClock = null;
+        renderClock();
+        showBanner(
+          t(
+            `Stempling lagret: ${fmtHoursUnit(entry.hours)} på ${entry.project_name}.`,
+            `Timer saved: ${fmtHoursUnit(entry.hours)} on ${entry.project_name}.`,
+          ),
+        );
+        await refreshWeek();
+      } catch (err) {
+        showBanner(
+          err instanceof Error ? err.message : t('Kunne ikke stoppe stempling.', 'Could not stop timer.'),
+          'err',
+        );
+      }
+    });
+
+    $('btn-prev-week').addEventListener('click', () => {
+      currentDateIso = addDaysIso(currentDateIso, -7);
+      refreshWeek();
+    });
+    $('btn-next-week').addEventListener('click', () => {
+      currentDateIso = addDaysIso(currentDateIso, 7);
+      refreshWeek();
+    });
+    $('btn-today-week').addEventListener('click', () => {
+      currentDateIso = isoDate(new Date());
+      refreshWeek();
+    });
+
+    $('btn-copy-prev').addEventListener('click', async () => {
+      if (!company || !weekly) return;
+      try {
+        const res = await api.copyPreviousWeek(company.id, weekly.week_start);
+        showBanner(
+          t(
+            `Kopierte ${res.copied_count} registreringer fra forrige uke.`,
+            `Copied ${res.copied_count} ${res.copied_count === 1 ? 'entry' : 'entries'} from the previous week.`,
+          ),
+        );
+        await refreshWeek();
+      } catch (err) {
+        showBanner(
+          err instanceof Error
+            ? err.message
+            : t('Kunne ikke kopiere forrige uke.', 'Could not copy the previous week.'),
+          'err',
+        );
+      }
+    });
+
+    $('btn-submit-week').addEventListener('click', async () => {
+      if (!company || !weekly) return;
+      try {
+        await api.submitMyPeriod(company.id, weekly.week_start, weekly.week_end);
+        showBanner(
+          t(
+            `Uke ${weekly.iso_week} er sendt inn til godkjenning.`,
+            `Week ${weekly.iso_week} has been submitted for approval.`,
+          ),
+        );
+        await refreshWeek();
+      } catch (err) {
+        showBanner(
+          err instanceof Error ? err.message : t('Kunne ikke sende inn uken.', 'Could not submit the week.'),
+          'err',
+        );
+      }
+    });
+
+    $('btn-add-row').addEventListener('click', () => {
+      const pid = Number($<HTMLSelectElement>('grid-add-project').value);
+      const proj = projects.find((p) => p.id === pid);
+      if (!proj) return;
+      const activity = $<HTMLInputElement>('grid-add-activity').value.trim() || t('Arbeid', 'Work');
+      const entry_kind = $<HTMLSelectElement>('grid-add-kind').value as EntryKind;
+      const key = `${proj.id}|${activity}|${entry_kind}|true`;
+      if (!draftRows.some((r) => r.key === key)) {
+        draftRows.push({
+          key,
+          project_id: proj.id,
+          project_code: proj.code,
+          project_name: proj.name,
+          activity,
+          entry_kind,
+          billable: true,
+          byDate: {},
+        });
+      }
+      $<HTMLInputElement>('grid-add-activity').value = '';
+      renderWeek();
+    });
+
+    $('quick-entry-form').addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      if (!company) return;
+      const project_id = Number($<HTMLSelectElement>('qe-project').value);
+      const worked_on = $<HTMLInputElement>('qe-date').value;
+      const activity = $<HTMLInputElement>('qe-activity').value.trim() || t('Arbeid', 'Work');
+      const entry_kind = $<HTMLSelectElement>('qe-kind').value as EntryKind;
+      const rawHours = $<HTMLInputElement>('qe-hours').value.trim();
+      const startTime = $<HTMLInputElement>('qe-start').value;
+      const endTime = $<HTMLInputElement>('qe-end').value;
+      const break_minutes = Math.max(0, Number($<HTMLInputElement>('qe-break').value || '0'));
+      const description = $<HTMLInputElement>('qe-desc').value.trim();
+      const billable = $<HTMLInputElement>('qe-billable').checked;
+
+      let hours: string | null = null;
+      let started_at: string | null = null;
+      let ended_at: string | null = null;
+
+      if (rawHours) {
+        hours = parseHoursInput(rawHours);
+        if (!hours || Number(hours) <= 0) {
+          return showBanner(
+            t('Oppgi gyldig antall timer (0,01–24,00).', 'Enter a valid number of hours (0.01–24.00).'),
+            'err',
+          );
+        }
+      } else if (startTime && endTime) {
+        started_at = `${worked_on}T${startTime}:00`;
+        ended_at = `${worked_on}T${endTime}:00`;
+      } else {
+        return showBanner(
+          t(
+            'Oppgi enten antall timer eller både fra- og til-klokkeslett.',
+            'Enter either a number of hours or both start and end times.',
+          ),
+          'err',
+        );
+      }
+
+      try {
+        await api.createMyEntry(company.id, {
+          project_id,
+          worked_on,
+          hours,
+          started_at,
+          ended_at,
+          break_minutes,
+          activity,
+          description,
+          billable,
+          entry_kind,
+        });
+        $<HTMLInputElement>('qe-hours').value = '';
+        $<HTMLInputElement>('qe-desc').value = '';
+        showBanner(t('Timeregistrering lagret.', 'Time entry saved.'));
+        currentDateIso = worked_on;
+        await refreshWeek();
+      } catch (err) {
+        showBanner(
+          err instanceof Error
+            ? err.message
+            : t('Kunne ikke lagre registreringen.', 'Could not save the entry.'),
+          'err',
+        );
+      }
+    });
+
+    $('btn-load-summary').addEventListener('click', loadSummary);
+    $('btn-export-csv').addEventListener('click', async () => {
+      if (!company) return;
+      const fra = $<HTMLInputElement>('sum-from').value;
+      const til = $<HTMLInputElement>('sum-to').value;
+      try {
+        const blob = await api.downloadMySummaryCsv(company.id, fra, til);
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${t('mine-timer', 'my-hours')}-${fra}-${til}.csv`;
+        a.click();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      } catch (err) {
+        showBanner(
+          err instanceof Error ? err.message : t('Kunne ikke eksportere CSV.', 'Could not export CSV.'),
+          'err',
+        );
+      }
+    });
+  }
+
+  async function init() {
+    try {
+      const ctx = await requirePortalContext();
+      if (!ctx) return;
+      company = ctx.company;
+      if (!company) {
+        $('no-company').hidden = false;
+        return;
+      }
+
+      const params = new URLSearchParams(window.location.search);
+      const ukeParam = params.get('uke');
+      if (ukeParam && /^\d{4}-\d{2}-\d{2}$/.test(ukeParam)) {
+        currentDateIso = ukeParam;
+      }
+
+      $('workspace').hidden = false;
+      $<HTMLInputElement>('qe-date').value = currentDateIso;
+      const now = new Date();
+      const firstOfMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`;
+      $<HTMLInputElement>('sum-from').value = firstOfMonth;
+      $<HTMLInputElement>('sum-to').value = isoDate(now);
+
+      wireEvents();
+      projects = await api.listMyProjects(company.id);
+      populateProjectSelects();
+      await Promise.all([refreshWeek(), refreshClock(), loadSummary()]);
+    } catch (err) {
+      if (!(err instanceof ApiError && err.isUnauthenticated)) {
+        showBanner(
+          err instanceof Error ? err.message : t('Kunne ikke laste timelister.', 'Could not load timesheets.'),
+          'err',
+        );
+      }
+    }
+  }
+
+  init();
+</script>
+
+<style>
+  .clock-card {
+    background: linear-gradient(135deg, var(--surface) 0%, var(--surface-2) 100%);
+    border-color: var(--accent-line);
+    margin-bottom: 1rem;
+  }
+  .clock-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+  }
+  .clock-label {
+    font-size: 0.78rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--accent);
+  }
+  .clock-time {
+    font-size: 1.9rem;
+    font-weight: 800;
+    color: var(--fg-strong);
+    line-height: 1.15;
+  }
+  .clock-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    flex: 1;
+    justify-content: flex-end;
+  }
+  .clock-controls .input {
+    max-width: 210px;
+  }
+
+  .week-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    margin: 1rem 0;
+  }
+  .week-nav,
+  .week-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem;
+  }
+  .week-heading {
+    font-size: 1rem;
+    color: var(--fg-strong);
+    margin: 0 0.25rem;
+  }
+
+  .grid-add-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    align-items: center;
+  }
+  .week-grid :global(.day-col) {
+    text-align: center;
+    min-width: 78px;
+  }
+  .week-grid :global(.day-sub) {
+    font-size: 0.72rem;
+    font-weight: 500;
+    opacity: 0.85;
+  }
+  .week-grid :global(.is-holiday) {
+    background: var(--danger-bg);
+    color: var(--danger);
+  }
+  .week-grid :global(.day-cell) {
+    padding: 0.35rem 0.3rem;
+    text-align: center;
+  }
+  .week-grid :global(.grid-cell-input) {
+    width: 68px;
+    text-align: center;
+    padding: 0.38rem 0.3rem;
+    border-radius: 7px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--fg-strong);
+    font-size: 0.88rem;
+  }
+  .week-grid :global(.grid-cell-input:focus) {
+    outline: 2px solid var(--accent);
+    border-color: var(--accent);
+  }
+  .week-grid :global(.grid-cell-input:disabled) {
+    background: var(--surface-2);
+    color: var(--muted);
+  }
+  .week-grid :global(.row-proj) {
+    font-weight: 600;
+    color: var(--fg-strong);
+  }
+  .week-grid :global(.row-meta) {
+    font-size: 0.78rem;
+    color: var(--muted);
+  }
+
+  .entry-form {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(155px, 1fr));
+    gap: 0.75rem;
+  }
+  .entry-desc {
+    grid-column: 1 / -1;
+  }
+  .entry-submit-row {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+  }
+  .checkbox-inline {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    font-size: 0.88rem;
+    font-weight: 600;
+    color: var(--fg);
+  }
+
+  .two-col {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+    gap: 1rem;
+    margin-top: 1rem;
+  }
+  .two-col .card + .card {
+    margin-top: 0;
+  }
+  .summary-filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    align-items: center;
+  }
+  .summary-filters .input {
+    max-width: 165px;
+  }
+</style>

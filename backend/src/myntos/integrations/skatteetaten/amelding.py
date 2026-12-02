@@ -19,9 +19,10 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
@@ -132,12 +133,17 @@ def _dec(value: Any) -> Decimal:
     if value is None or isinstance(value, bool):
         return ZERO
     try:
-        return Decimal(str(value).strip().replace(",", ".")).quantize(Decimal("0.01"))
+        dec = Decimal(str(value).strip().replace(",", "."))
+        if not dec.is_finite() or abs(dec.adjusted()) > 15:
+            return ZERO
+        return dec.quantize(Decimal("0.01"))
     except (InvalidOperation, ValueError):
         return ZERO
 
 
 def _parse_date(value: Any) -> date | None:
+    if isinstance(value, datetime):
+        return value.date()
     if isinstance(value, date):
         return value
     if not isinstance(value, str):
@@ -182,7 +188,10 @@ async def submit_amelding(
     settings: Settings | None = None,
 ) -> AmeldingSubmitReceipt:
     """POST ``/innsending/{periode}/{opplysningspliktig}`` with canonical A02 XML."""
-    url = f"{base_url(settings)}/innsending/{periode}/{opplysningspliktig}"
+    url = (
+        f"{base_url(settings)}/innsending/"
+        f"{quote(periode, safe='')}/{quote(opplysningspliktig, safe='')}"
+    )
     headers = {
         "Authorization": f"Bearer {token}",
         "idempotencyKey": idempotency_key,
@@ -238,7 +247,7 @@ async def fetch_a03_feedback(
     settings: Settings | None = None,
 ) -> A03Feedback:
     """GET ``/forsendelser/{forsendelses_id}`` and parse A03 status and payment info."""
-    url = f"{base_url(settings)}/forsendelser/{forsendelses_id}"
+    url = f"{base_url(settings)}/forsendelser/{quote(forsendelses_id, safe='')}"
     headers = {
         "Authorization": f"Bearer {token}",
         "Accept": "application/json",
@@ -341,7 +350,7 @@ async def fetch_a07_reconciliation(
     settings: Settings | None = None,
 ) -> A07Report:
     """GET ``/avstemming/{opplysningspliktig}`` for official A07 reconciliation totals."""
-    url = f"{base_url(settings)}/avstemming/{opplysningspliktig}"
+    url = f"{base_url(settings)}/avstemming/{quote(opplysningspliktig, safe='')}"
     headers = {
         "Authorization": f"Bearer {token}",
         "Accept": "application/json",

@@ -9,7 +9,7 @@ leaked key can change a status and nothing else.
 from __future__ import annotations
 
 from collections.abc import Iterator
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -55,6 +55,7 @@ from tests.test_server_errors import NAME, _in_database, _store_pending
 FEEDBACK = "/api/v1/drift/tilbakemeldinger"
 ERRORS = "/api/v1/drift/feil"
 STATS = "/api/v1/drift/statistikk"
+KI_QUESTIONS = "/api/v1/drift/ki-sporsmal"
 
 
 @pytest.fixture
@@ -82,7 +83,7 @@ def _send_feedback(client: TestClient, text: str) -> str:
 
 
 def test_the_page_does_not_exist_until_a_key_is_set(client: TestClient) -> None:
-    for url in (FEEDBACK, ERRORS, STATS):
+    for url in (FEEDBACK, ERRORS, STATS, KI_QUESTIONS):
         refused = client.get(url, headers=_as("myntos_op_anything"))
 
         assert refused.status_code == 404, url
@@ -105,6 +106,7 @@ def test_a_signed_in_person_is_not_the_operator(client: TestClient, operator_key
     assert client.get(FEEDBACK).status_code == 401
     assert client.get(ERRORS).status_code == 401
     assert client.get(STATS).status_code == 401
+    assert client.get(KI_QUESTIONS).status_code == 401
 
 
 def test_an_agent_key_is_not_the_operator(client: TestClient, operator_key: str) -> None:
@@ -170,6 +172,7 @@ def test_a_leaked_key_can_change_a_status_and_nothing_else(client: TestClient) -
         ("GET", ERRORS),
         ("PUT", ERRORS + "/{number}/status"),
         ("GET", STATS),
+        ("GET", KI_QUESTIONS),
     }
 
 
@@ -178,7 +181,17 @@ def test_a_leaked_key_can_change_a_status_and_nothing_else(client: TestClient) -
 
 def test_the_operator_reads_every_item_newest_first(client: TestClient, operator_key: str) -> None:
     _send_feedback(client, "Den første tilbakemeldingen, om bilag.")
-    _send_feedback(client, "Den andre tilbakemeldingen, om faktura.")
+    sent_with_contact = write(
+        client,
+        "POST",
+        "/api/v1/tilbakemeldinger",
+        json={
+            "kind": "improvement",
+            "text": "Den andre tilbakemeldingen, om faktura.",
+            "contact_email": "ola@example.no",
+        },
+    )
+    assert sent_with_contact.status_code == 201, sent_with_contact.text
 
     items = client.get(FEEDBACK, headers=_as(operator_key))
 
@@ -187,6 +200,7 @@ def test_the_operator_reads_every_item_newest_first(client: TestClient, operator
         "Den andre tilbakemeldingen, om faktura.",
         "Den første tilbakemeldingen, om bilag.",
     ]
+    assert [item["contact_email"] for item in items.json()] == ["ola@example.no", None]
     assert {item["status"] for item in items.json()} == {"new"}
 
 
@@ -303,11 +317,13 @@ def test_operator_stats_on_empty_deployment(client: TestClient, operator_key: st
         "closed": 0,
         "users": 0,
     }
+    assert body["companies_over_time"] == []
     assert body["tiers"] == [
         {"code": "free", "name": "Gratis", "companies": 0, "canceling": 0},
         {"code": "start", "name": "KI Start", "companies": 0, "canceling": 0},
         {"code": "pluss", "name": "KI Pluss", "companies": 0, "canceling": 0},
         {"code": "pro", "name": "KI Pro", "companies": 0, "canceling": 0},
+        {"code": "ekspert", "name": "KI Ekspert", "companies": 0, "canceling": 0},
     ]
     assert body["invoices"] == {
         "issued": 0,
@@ -890,11 +906,17 @@ def test_operator_stats_counts_companies_tiers_invoices_ehf_and_activity(
         "closed": 1,
         "users": 1,
     }
+    assert len(body["companies_over_time"]) >= 1
+    assert body["companies_over_time"][-1]["active"] == 4
+    assert body["companies_over_time"][-1]["verified"] == 1
+    assert sum(p["created"] for p in body["companies_over_time"]) == 5
+    assert sum(p["closed"] for p in body["companies_over_time"]) == 1
     assert body["tiers"] == [
         {"code": "free", "name": "Gratis", "companies": 1, "canceling": 0},
         {"code": "start", "name": "KI Start", "companies": 1, "canceling": 0},
         {"code": "pluss", "name": "KI Pluss", "companies": 1, "canceling": 0},
         {"code": "pro", "name": "KI Pro", "companies": 1, "canceling": 1},
+        {"code": "ekspert", "name": "KI Ekspert", "companies": 0, "canceling": 0},
     ]
     assert sum(t["companies"] for t in body["tiers"]) == body["companies"]["active"]
     assert body["invoices"] == {
@@ -960,4 +982,78 @@ def test_operator_stats_counts_companies_tiers_invoices_ehf_and_activity(
         "HEMMELIG_PROSA_DELTA",
         "HEMMELIG_REVISOR",
     ):
+        assert secret not in response.text
+
+
+def test_operator_stats_companies_over_time_tracks_growth_verification_and_closure(
+    client: TestClient, database_url: str, operator_key: str
+) -> None:
+    """Daily company series tracks active, verified, created and closed by Europe/Oslo day."""
+    from myntos.domain.operator import stats as operator_stats
+
+    session = register(client, "growth-test@example.no", full_name="Growth Tester")
+    org_id: int = session["memberships"][0]["organization_id"]
+
+    co_a = _make_company(client, org_id, "910000004", "Dag En AS")
+    co_b = _make_company(client, org_id, "910000012", "Midnatt Oslo AS")
+    co_c = _make_company(client, org_id, "915933149", "Stengt Etter Bekreftelse AS")
+    co_d = _make_company(client, org_id, "910000020", "Samme Dag Stengt AS")
+
+    async def seed(db: AsyncSession) -> None:
+        rows = {
+            c.id: c
+            for c in (
+                await db.scalars(select(Company).where(Company.id.in_([co_a, co_b, co_c, co_d])))
+            )
+        }
+        # Co A: created Nov 26, verified Nov 28, stays open.
+        rows[co_a].created_at = datetime(2026, 11, 26, 10, 0, tzinfo=UTC)
+        rows[co_a].verified_at = datetime(2026, 11, 28, 9, 0, tzinfo=UTC)
+
+        # Co B: created Nov 26 23:30 UTC == Nov 27 00:30 CET (Europe/Oslo), unverified, stays open.
+        rows[co_b].created_at = datetime(2026, 11, 26, 23, 30, tzinfo=UTC)
+
+        # Co C: created Nov 27, verified Nov 27, closed Nov 29 (drops from both active & verified).
+        rows[co_c].created_at = datetime(2026, 11, 27, 12, 0, tzinfo=UTC)
+        rows[co_c].verified_at = datetime(2026, 11, 27, 15, 0, tzinfo=UTC)
+        rows[co_c].closed_at = datetime(2026, 11, 29, 11, 0, tzinfo=UTC)
+        rows[co_c].retain_until = date(2031, 12, 31)
+
+        # Co D: created, verified and closed on Nov 28 (net 0 active & 0 verified at end of day).
+        rows[co_d].created_at = datetime(2026, 11, 28, 8, 0, tzinfo=UTC)
+        rows[co_d].verified_at = datetime(2026, 11, 28, 9, 0, tzinfo=UTC)
+        rows[co_d].closed_at = datetime(2026, 11, 28, 16, 0, tzinfo=UTC)
+        rows[co_d].retain_until = date(2031, 12, 31)
+
+    _in_database(database_url, seed)
+
+    fixed_now = datetime(2026, 11, 30, 12, 0, tzinfo=UTC)
+    collected: list[operator_stats.CompanyHistoryPoint] = []
+
+    async def read_stats(db: AsyncSession) -> None:
+        summary = await operator_stats.collect_stats(db, now=fixed_now)
+        collected.extend(summary.companies_over_time)
+        assert summary.companies.active == 2
+        assert summary.companies.verified == 1
+        assert summary.companies.closed == 2
+
+    _in_database(database_url, read_stats)
+
+    assert [(p.day.isoformat(), p.active, p.verified, p.created, p.closed) for p in collected] == [
+        ("2026-11-26", 1, 0, 1, 0),
+        ("2026-11-27", 3, 1, 2, 0),
+        ("2026-11-28", 3, 2, 1, 1),
+        ("2026-11-29", 2, 1, 0, 1),
+        ("2026-11-30", 2, 1, 0, 0),
+    ]
+
+    # Also verify the HTTP route returns the series without leaking company names.
+    response = client.get(STATS, headers=_as(operator_key))
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    series = payload["companies_over_time"]
+    assert series[0]["date"] == "2026-11-26"
+    assert series[-1]["active"] == payload["companies"]["active"] == 2
+    assert series[-1]["verified"] == payload["companies"]["verified"] == 1
+    for secret in ("Dag En AS", "Midnatt Oslo AS", "Stengt Etter Bekreftelse AS"):
         assert secret not in response.text

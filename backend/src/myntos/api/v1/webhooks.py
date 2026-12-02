@@ -14,7 +14,7 @@ import httpx
 from fastapi import APIRouter, Depends, Query, status
 from pydantic import BaseModel, Field
 
-from myntos.api.deps import CurrentCompany, CurrentUser, DbSession
+from myntos.api.deps import NO_KEY_NEEDED, CurrentCompany, CurrentUser, DbSession
 from myntos.core.clock import as_utc
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.webhooks import service as webhook_service
@@ -132,6 +132,59 @@ def _delivery_response(delivery: WebhookDelivery) -> WebhookDeliveryResponse:
     )
 
 
+class WebhookEventInfoResponse(BaseModel):
+    event_type: str
+    resource_type: str
+    description: str
+    fetch_path: str
+    example_payload: dict[str, object]
+
+
+class WebhookEventsCatalogResponse(BaseModel):
+    signature_header: str
+    timestamp_header: str
+    event_header: str
+    delivery_header: str
+    signature_algorithm: str
+    events: list[WebhookEventInfoResponse]
+
+
+@router.get("/webhooks/events", openapi_extra=NO_KEY_NEEDED)
+async def list_webhook_events() -> WebhookEventsCatalogResponse:
+    """Public machine-readable catalog of every outbound webhook event and signing header.
+
+    No credentials required. Lists every subscribable ``event_type``, its
+    ``resource_type``, the authenticated API path to fetch the full resource
+    after receiving a non-PII ping, an ``example_payload``, and the exact
+    HMAC-SHA256 verification headers (``X-Myntos-Signature`` over
+    ``"{X-Myntos-Timestamp}.{raw_body}"``).
+    """
+    return WebhookEventsCatalogResponse(
+        signature_header="X-Myntos-Signature",
+        timestamp_header="X-Myntos-Timestamp",
+        event_header="X-Myntos-Event",
+        delivery_header="X-Myntos-Delivery",
+        signature_algorithm="HMAC-SHA256 hex prefixed with 'sha256=' over '{timestamp}.{raw_body}'",
+        events=[
+            WebhookEventInfoResponse(
+                event_type=spec.event_type,
+                resource_type=spec.resource_type,
+                description=spec.description,
+                fetch_path=spec.fetch_path,
+                example_payload={
+                    "company_id": 1,
+                    "event_id": "550e8400-e29b-41d4-a716-446655440000",
+                    "event_type": spec.event_type,
+                    "occurred_at": "2026-11-29T12:00:00+00:00",
+                    "resource_id": "2026-11" if spec.resource_type == "period_lock" else "42",
+                    "resource_type": spec.resource_type,
+                },
+            )
+            for spec in webhook_service.WEBHOOK_EVENT_CATALOG
+        ],
+    )
+
+
 @router.get("/companies/{company_id}/webhooks")
 async def list_webhooks(
     context: CurrentCompany,
@@ -172,10 +225,13 @@ async def create_webhook(
     (including cloud metadata ``169.254.169.254``), CGNAT, and IPv6 ULA/local
     addresses are rejected to prevent SSRF.
 
-    ``events`` must be a non-empty subset of ``faktura.utstedt``,
-    ``faktura.betalt``, ``bilag.bokfort``, ``innkommende.mottatt``, and
-    ``periodelas.endret``. Outbound payloads contain only non-PII event
-    metadata signed with ``X-Myntos-Signature: sha256=<HMAC-SHA256>`` over
+    ``events`` must be a non-empty subset of the subscribable events listed by
+    ``GET /api/v1/webhooks/events`` (``faktura.utstedt``, ``faktura.betalt``,
+    ``faktura.kreditert``, ``faktura.sendt``, ``bilag.bokfort``,
+    ``leverandorfaktura.bokfort``, ``leverandorfaktura.betalt``,
+    ``innkommende.mottatt``, and ``periodelas.endret``). Outbound payloads
+    contain only non-PII event metadata signed with
+    ``X-Myntos-Signature: sha256=<HMAC-SHA256>`` over
     ``"{X-Myntos-Timestamp}.{body}"``.
 
     The raw ``signing_secret`` (``whsec_...``) is shown once here and stored
@@ -330,3 +386,32 @@ async def list_webhook_deliveries(
         db, company=context.company, webhook_id=webhook_id, limit=limit
     )
     return [_delivery_response(item) for item in deliveries]
+
+
+@router.post("/companies/{company_id}/webhooks/{webhook_id}/leveringer/{delivery_id}/send-pa-nytt")
+async def retry_webhook_delivery(
+    webhook_id: int,
+    delivery_id: int,
+    context: CurrentCompany,
+    db: DbSession,
+    transport: WebhookTransport,
+) -> WebhookDeliveryResponse:
+    """Re-send a previously recorded webhook delivery with a fresh timestamp and HMAC signature.
+
+    Useful when a receiver was temporarily down or misconfigured during the
+    initial event dispatch. Re-validates the endpoint URL and DNS against SSRF
+    rules before sending, increments ``attempts``, and updates delivery status.
+
+    Refusals: 403 ``permission_denied``; 404 ``webhook_not_found``; 503
+    ``webhook_not_available``. Requires ``organization:manage``; closed to all
+    agent and integration keys.
+    """
+    require_permission(context.membership.role, Permission.ORGANIZATION_MANAGE)
+    delivery = await webhook_service.retry_delivery(
+        db,
+        company=context.company,
+        webhook_id=webhook_id,
+        delivery_id=delivery_id,
+        transport=transport,
+    )
+    return _delivery_response(delivery)
