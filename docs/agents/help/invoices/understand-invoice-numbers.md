@@ -1,6 +1,6 @@
 ---
 title: How invoice numbers work
-description: How Myntos numbers invoices and credit notes, when the number is given, why a draft has none, why the series cannot have gaps, and why the starting number cannot be chosen. Use when someone asks why their invoice has no number, how to choose the next invoice number, or why the numbering starts at 1.
+description: How Myntos numbers invoices and credit notes, when the number is given, why a draft has none, why the series cannot have gaps, and how to continue an existing invoice number series from another program. Use when someone asks why their invoice has no number, how to choose the next invoice number, or why the numbering starts at 1.
 pages: /faktura/
 skill: myntos-faktura
 ---
@@ -42,7 +42,7 @@ leaves no gap.
 | What they see | Why | What to do |
 | --- | --- | --- |
 | The number is one higher than expected | Someone else issued an invoice or credit note first | Nothing; the preview is not a reservation |
-| They want to start at another number | The series always starts at 1 and cannot be set by hand | It cannot be changed in Myntos. If the business continues from another program, ask an accountant how to keep the two series apart |
+| They want to continue a higher number series from a previous program | The series starts at 1 by default | Open `/avvikling/` (under «Mer» → «Avvikling og migrering»), find «Startnummer for fakturaserien», enter «Neste fakturanummer», and press «Oppdater startnummer». The series can only move forward, never backwards |
 
 ## Good to know
 

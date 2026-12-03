@@ -1,6 +1,9 @@
 ---
+import ClaimedDialog from '../components/ClaimedDialog.astro';
 import KiInput from '../components/KiInput.astro';
+import KronelLogo from '../components/KronelLogo.astro';
 import Loader from '../components/Loader.astro';
+import Logo from '../components/Logo.astro';
 import Mascot from '../components/Mascot.astro';
 import VerifyEmailNotice from '../components/VerifyEmailNotice.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
@@ -38,9 +41,9 @@ const TYPE_WIDTHS = ['9rem', '3rem', '6rem'];
   det bare navnet i fanen igjen (`mountDashboard`). Navnet står først av samme
   grunn som i h1-en, Googles merkevaregjennomgang.
 */
-const TITLE = 'Myntos: gratis regnskapsprogram for AS og små bedrifter';
+const TITLE = 'Myntos: gratis regnskapsprogram for AS, ENK og små bedrifter';
 const DESCRIPTION =
-  'Gratis norsk regnskapsprogram for aksjeselskap og små bedrifter: bilag, faktura med EHF, mva-melding, skattemelding og SAF-T. 0 kr for alltid, med offentlig kildekode.';
+  'Gratis norsk regnskapsprogram for AS og ENK: bilag, EHF-faktura, lønn og a-melding, mva, skattemelding, RF-1086, årsregnskap og SAF-T. 0 kr for alltid.';
 
 /*
   Det Myntos gjør, kort, med lenke til avsnittet på /funksjoner/ som sier det
@@ -57,25 +60,25 @@ const features = [
   {
     href: '/funksjoner/#faktura',
     title: 'Faktura med EHF',
-    text: 'Kontrollert mot bokføringsforskriften § 5-1 før utstedelse, med KID og e-faktura (EHF) i ett trykk.',
+    text: 'Kontrollert mot bokføringsforskriften § 5-1, med KID samt sending og mottak av e-faktura (EHF) over Peppol.',
     icon: 'M6 3h9l4 4v14H6V3Zm8 1v4h4M9 12h6M9 16h4',
   },
   {
-    href: '/funksjoner/#mva',
-    title: 'Merverdiavgift',
-    text: 'Datostyrte mva-koder og mva-melding for hver termin, kontrollert hos Skatteetaten før du sender.',
-    icon: 'M19 5 5 19M8 7a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Zm8 7a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Z',
+    href: '/funksjoner/#lonn',
+    title: 'Lønn, timer og HR',
+    text: 'Kjør lønn etter norske 2026-regler med elektronisk skattekort, lønnsslipper, feriepenger, timelister og a-melding.',
+    icon: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2m12-12a4 4 0 1 1-8 0 4 4 0 0 1 8 0Zm6 12v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75',
   },
   {
     href: '/funksjoner/#skattemelding',
-    title: 'Skattemelding og årsoppgjør',
-    text: 'Næringsspesifikasjon og skattemelding for AS og ENK rett til Altinn, pluss RF-1086 og årsregnskap for AS.',
+    title: 'Mva, skatt og årsoppgjør',
+    text: 'Mva-melding, næringsspesifikasjon og skattemelding for AS og ENK, pluss RF-1086 og årsregnskap (RR-0002) rett til Altinn.',
     icon: 'M4 20h16M6 20V10m4 10V10m4 10V10m4 10V10M3 10l9-6 9 6',
   },
   {
     href: '/funksjoner/#bank',
     title: 'Bankavstemming',
-    text: 'Les inn kontoutskriften fra banken. Hver bevegelse kobles til bilaget sitt, og resten fører du rett derfra.',
+    text: 'Les inn kontoutskriften (camt.053) og eksporter betalingsfiler (pain.001). Hver bevegelse kobles til bilaget sitt.',
     icon: 'M3 7h18v11H3V7Zm0 4h18M7 15h3',
   },
   {
@@ -135,7 +138,7 @@ const trustHighlights = [
 const questions = [
   {
     q: 'Er Myntos virkelig gratis?',
-    a: 'Ja, og det skal det alltid være. Regnskapsprogrammet koster 0 kr, uten betalte nivåer, uten prøveperiode og uten grense for antall bilag, og KI-en som leser bilagene er med. Å levere mva-meldingen og skattemeldingen koster heller ikke noe. Det eneste du kan betale for, er større KI-modeller, og det er et valg.',
+    a: 'Ja, og det skal det alltid være. Regnskapsprogrammet koster 0 kr, uten betalte nivåer, uten prøveperiode og uten grense for antall bilag, og KI-en som leser bilagene er med. Å levere mva-melding, a-melding, skattemelding, RF-1086 og årsregnskap koster heller ikke noe. Det eneste du kan betale for, er større KI-modeller, og det er et valg.',
     href: '/priser/',
     link: 'Les mer om prisen',
   },
@@ -152,7 +155,7 @@ const questions = [
     link: 'Om tilgang og roller',
   },
   {
-    q: 'Kan jeg levere skattemelding for AS gratis i Myntos?',
+    q: 'Kan jeg levere skattemelding og årsregnskap gratis i Myntos?',
     a: 'Ja, for både aksjeselskap (AS) og enkeltpersonforetak (ENK). Myntos bygger skattemeldingen og næringsspesifikasjonen fra et avsluttet regnskapsår, Skatteetaten kontrollerer dem, og du sender dem gjennom Altinn etter å ha logget inn med ID-porten. Innsendingen koster ingenting, som resten av programmet. For AS sendes også aksjonærregisteroppgaven (RF-1086) og årsregnskapet til Regnskapsregisteret (RR-0002) rett fra Myntos.',
     href: '/funksjoner/#skattemelding',
     link: 'Mer om skattemeldingen',
@@ -180,6 +183,12 @@ const questions = [
     a: 'Bare når selskapet har KI på, for eksempel når du laster opp et bilag, ber om forslag til fakturalinjer, åpner «Analyse» eller spør i KI-chat. All innebygd KI kjører innenfor Norge og EU/EØS, uten lagring hos KI-leverandørene og uten modelltrening. Beløpene på bilag leser Myntos selv, ingenting føres før du har bekreftet det, og KI kan slås helt av for hele selskapet.',
     href: '/ki/about/',
     link: 'Slik brukes KI i Myntos',
+  },
+  {
+    q: 'Hva er forskjellen på Myntos og Kronel?',
+    a: 'Begge er 100 % gratis norske regnskapsprogrammer fra de samme utviklerne. Myntos har innebygd KI som leser bilag og hjelper med regnskapet, pluss åpent API for egne integrasjoner og agenter. Kronel er søsterprogrammet for deg som vil ha et helt manuelt regnskapsprogram, 100 % uten KI. Du kan flytte regnskapet fritt mellom dem med en regnskapsdump (ZIP) inkludert alle bilagsbilder og PDF-er.',
+    href: '/#kronel',
+    link: 'Sammenlign Myntos og Kronel',
   },
 ];
 ---
@@ -299,7 +308,7 @@ const questions = [
         </ol>
 
         <p class="steps-note">
-          Kommer du fra Fiken, Tripletex, PowerOffice Go eller Conta?
+          Kommer du fra Kronel, Fiken, Tripletex, PowerOffice Go eller Conta?
           <a href="/kom-i-gang/">Se flytteguidene våre →</a>
         </p>
       </div>
@@ -307,6 +316,78 @@ const questions = [
         <Mascot pose="flytting" width={168} />
       </div>
     </div>
+
+    <section class="home-section sibling-section" id="kronel">
+      <div class="sibling-card card">
+        <div class="sibling-head">
+          <p class="eyebrow">To søsken fra samme gjeng</p>
+          <h2>Vil du heller ha regnskap helt uten KI?</h2>
+          <p class="sibling-lead">
+            Myntos er laget av de samme menneskene som står bak{' '}
+            <a
+              class="sibling-kronel-link"
+              href="https://kronel.no"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Kronel.no
+            </a>
+            . Velg den arbeidsmåten som passer best for deg, og flytt fritt mellom dem med
+            regnskapsdump når du vil.
+          </p>
+        </div>
+
+        <div class="sibling-grid">
+          <div class="brand-pane brand-pane-myntos">
+            <div class="pane-top">
+              <div class="pane-identity">
+                <Logo class="pane-logo" />
+                <div>
+                  <h3 class="pane-name">Myntos</h3>
+                  <p class="pane-sub">Gratis regnskap med KI og åpent API</p>
+                </div>
+              </div>
+              <span class="pane-tag pane-tag-myntos">Du er her</span>
+            </div>
+            <ul class="pane-list">
+              <li>Innebygd KI i Norge/EU som leser bilag og foreslår føring</li>
+              <li>Åpent REST-API og nøkler for egne integrasjoner og agenter</li>
+              <li>Full innlevering til Altinn, lønn, EHF og bankavstemming</li>
+              <li>Eksporter regnskapsdump og flytt rett til Kronel når som helst</li>
+            </ul>
+          </div>
+
+          <div class="brand-pane brand-pane-kronel">
+            <div class="pane-top">
+              <div class="pane-identity">
+                <KronelLogo class="pane-logo" />
+                <div>
+                  <h3 class="pane-name">Kronel</h3>
+                  <p class="pane-sub">Rolig, manuelt og 100 % uten KI</p>
+                </div>
+              </div>
+              <span class="pane-tag pane-tag-kronel">Også gratis</span>
+            </div>
+            <ul class="pane-list">
+              <li>100 % uten kunstig intelligens og uten åpent API</li>
+              <li>Gratis norsk regnskap med bilag, faktura, mva og årsoppgjør</li>
+              <li>Laget for deg som vil føre manuelt i ro og mak uten mas</li>
+              <li>Leser Myntos-dumpen rett inn med alle PDF-er og bilder</li>
+            </ul>
+            <div class="pane-cta">
+              <a
+                class="btn sibling-kronel-btn"
+                href="https://kronel.no"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Se Kronel.no ↗
+              </a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
 
     <section class="home-section">
       <div class="faq-head">
@@ -519,6 +600,7 @@ const questions = [
                 Lukk
               </button>
             </div>
+            <div class="ki-home-answer-thinking" id="ki-home-answer-thinking" hidden></div>
             <div class="ki-home-answer-body" id="ki-home-answer-body"></div>
             <ul class="ki-home-answer-notices" id="ki-home-answer-notices" hidden></ul>
             <div class="ki-home-answer-actions" id="ki-home-answer-actions"></div>
@@ -544,6 +626,34 @@ const questions = [
           </div>
         </div>
         <a class="btn btn-primary" id="start-import-link" href="/tidligere-program/">Hent regnskapet</a>
+      </div>
+
+      {/* Påminnelse til eksisterende selskaper som mangler mottak av e-faktura (EHF)
+          før 2027-kravet. Vises bare til eier/administrator for ekte selskaper når
+          installasjonen har tilgangspunkt, og kan lukkes i 14 dager per selskap. */}
+      <div class="card ehf-nudge" id="ehf-nudge" hidden>
+        <div class="ehf-nudge-copy">
+          <h2 class="card-title" id="ehf-nudge-title">
+            Gjør selskapet klart for e-faktura (EHF) i 2027
+          </h2>
+          <p class="card-hint" id="ehf-nudge-text"></p>
+          <p class="ehf-nudge-conflict" id="ehf-nudge-conflict" hidden></p>
+          <p class="status" id="ehf-nudge-status" role="status" hidden></p>
+        </div>
+        <div class="ehf-nudge-actions">
+          <button type="button" class="btn btn-primary" id="ehf-nudge-activate">
+            Aktiver sending og mottak av e-faktura
+          </button>
+          <button type="button" class="btn btn-ghost" id="ehf-nudge-send-only" hidden>
+            Aktiver kun sending av e-faktura
+          </button>
+          <a class="btn btn-ghost" id="ehf-nudge-address" href="/organisasjon/#selskap" hidden>
+            Oppdater selskapsadresse
+          </a>
+          <button type="button" class="btn btn-ghost btn-small" id="ehf-nudge-dismiss">
+            Ikke nå
+          </button>
+        </div>
       </div>
 
       {/* Når bøkene har stått stille forbi en mva-frist. En bonde som hadde
@@ -724,6 +834,7 @@ const questions = [
         eller trykk <kbd>⌘K</kbd> / <kbd>Ctrl+K</kbd> for hurtighopp.
       </p>
     </div>
+    <ClaimedDialog />
   </template>
 
   {/*
@@ -1127,6 +1238,137 @@ const questions = [
     color: var(--muted);
     font-size: 0.94rem;
   }
+  .sibling-section {
+    scroll-margin-top: 5.5rem;
+  }
+  .sibling-card {
+    padding: clamp(1.4rem, 1rem + 1.4vw, 2.25rem);
+    background: linear-gradient(150deg, var(--kronel-soft) 0%, var(--surface) 48%, var(--accent-soft) 100%);
+    border-color: var(--kronel-line);
+  }
+  .sibling-head h2 {
+    margin-top: 0;
+  }
+  .sibling-lead {
+    max-width: 46rem;
+    color: var(--muted);
+    margin: 0.35rem 0 0;
+  }
+  .sibling-kronel-link {
+    color: var(--kronel-ink);
+    font-weight: 600;
+  }
+  .sibling-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1.1rem;
+    margin-top: 1.4rem;
+  }
+  @media (width < 48rem) {
+    .sibling-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+  .brand-pane {
+    display: flex;
+    flex-direction: column;
+    gap: 0.9rem;
+    padding: 1.25rem;
+    border-radius: var(--radius-small);
+    border: 1px solid var(--border);
+    background: var(--surface);
+  }
+  .brand-pane-myntos {
+    border-color: var(--accent-line);
+  }
+  .brand-pane-kronel {
+    border-color: var(--kronel-line);
+  }
+  .pane-top {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.75rem;
+  }
+  .pane-identity {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+  }
+  .pane-logo {
+    width: 2.5rem;
+    height: 2.5rem;
+    flex-shrink: 0;
+  }
+  .pane-name {
+    margin: 0;
+    font-size: 1.12rem;
+  }
+  .pane-sub {
+    margin: 0.12rem 0 0;
+    font-size: 0.86rem;
+    color: var(--muted);
+  }
+  .pane-tag {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.18rem 0.6rem;
+    border-radius: var(--radius-pill);
+    font-size: 0.74rem;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+  .pane-tag-myntos {
+    background: var(--accent-soft);
+    color: var(--accent);
+    border: 1px solid var(--accent-line);
+  }
+  .pane-tag-kronel {
+    background: var(--kronel-soft);
+    color: var(--kronel-ink);
+    border: 1px solid var(--kronel-line);
+  }
+  .pane-list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: grid;
+    gap: 0.5rem;
+    font-size: 0.91rem;
+    color: var(--fg);
+  }
+  .pane-list li {
+    position: relative;
+    padding-left: 1.35rem;
+  }
+  .pane-list li::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 0.48em;
+    width: 0.58rem;
+    height: 0.32rem;
+    border-left: 2px solid var(--accent);
+    border-bottom: 2px solid var(--accent);
+    transform: rotate(-45deg);
+  }
+  .brand-pane-kronel .pane-list li::before {
+    border-color: var(--kronel-indigo);
+  }
+  .pane-cta {
+    margin-top: auto;
+    padding-top: 0.35rem;
+  }
+  .sibling-kronel-btn {
+    background: var(--kronel-indigo);
+    color: var(--kronel-fg);
+    border-color: var(--kronel-indigo);
+  }
+  .sibling-kronel-btn:hover {
+    background: var(--kronel-indigo-hover);
+    border-color: var(--kronel-indigo-hover);
+    color: var(--kronel-fg);
+  }
   .cta {
     background: linear-gradient(140deg, var(--accent-soft), var(--surface) 60%);
     border-color: var(--accent-line);
@@ -1276,10 +1518,30 @@ const questions = [
     color: var(--fg-strong);
     background: var(--surface-alt, var(--bg));
   }
+  .ki-home-answer-thinking[hidden],
+  .ki-home-answer-body[hidden] {
+    display: none;
+  }
   .ki-home-answer-body {
     font-size: 0.96rem;
     line-height: 1.55;
     color: var(--fg);
+  }
+  .ki-home-answer-body.ki-home-streaming::after {
+    content: '▍';
+    margin-left: 0.12rem;
+    color: var(--accent);
+    animation: ki-home-blink 1s steps(2, start) infinite;
+  }
+  @keyframes ki-home-blink {
+    to {
+      visibility: hidden;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .ki-home-answer-body.ki-home-streaming::after {
+      animation: none;
+    }
   }
   .ki-home-answer-body :global(p) {
     margin: 0 0 0.55rem;
@@ -1524,6 +1786,42 @@ const questions = [
   .start-import > div {
     max-width: 44rem;
   }
+  .ehf-nudge {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem 1.5rem;
+    margin-bottom: 1rem;
+    border-color: var(--accent-line);
+    background: var(--surface);
+  }
+  .ehf-nudge-copy {
+    flex: 1 1 24rem;
+    max-width: 44rem;
+    display: grid;
+    gap: 0.35rem;
+  }
+  .ehf-nudge-copy .card-hint,
+  .ehf-nudge-copy .status {
+    margin: 0;
+  }
+  .ehf-nudge-conflict {
+    margin: 0.25rem 0 0;
+    padding: 0.6rem 0.75rem;
+    border: 1px solid var(--gold-line);
+    border-radius: var(--radius-small);
+    background: var(--gold-soft);
+    color: var(--gold-ink);
+    font-size: 0.85rem;
+    line-height: 1.45;
+  }
+  .ehf-nudge-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+  }
   .books-stop {
     display: flex;
     flex-wrap: wrap;
@@ -1600,18 +1898,21 @@ const questions = [
   import { reportUnexpectedError } from '../lib/clienterrors';
   import {
     ApiError,
+    createKiChatThread,
     getCashForecast,
     getFrister,
+    getPeppol,
     getSummary,
     listCashFlow,
     listSaftImports,
-    routeKiIntent,
+    streamRouteKiIntent,
     type CashFlowEntry,
     type CashForecast,
     type Company,
     type Frister,
     type KiLevel,
     type KiRouteDecision,
+    type PeppolStanding,
     type Session,
     type Summary,
   } from '../lib/api';
@@ -1619,21 +1920,45 @@ const questions = [
   import { currentCompany, loadCompanies } from '../lib/company';
   import { foldCorrections, foldNote } from '../lib/corrections';
   import { el, setStatus, show } from '../lib/dom';
+  import {
+    activateCompanyEhf,
+    checkCompanyExternalReceiving,
+    completeConfirmAndActivateEhf,
+    startConfirmAndActivateEhf,
+  } from '../lib/ehf-setup';
   import { isoDate, kroner, orgnummer } from '../lib/format';
   import { distance, nextUp } from '../lib/frister';
   import { t } from '../lib/i18n';
   import { renderMarkdown } from '../lib/kichat';
   import { KI_LEVEL_NAMES, mountKiInputs, type KiInputs } from '../lib/kiinput';
   import {
-    buildContinueInChatHandoff,
     buildKiHandoff,
+    buildOpenChatThreadHandoff,
     safeRouteHref,
     storeKiHandoff,
   } from '../lib/kirouter';
+  import { createLiveThinkingBlock, createSavedThinkingBlock } from '../lib/kithinking';
   import { formatSignedKroner, isNegativeAmount, summariseForecastStatus } from '../lib/likviditet';
+  import {
+    ACTIVATE_BOTH_LABEL,
+    ACTIVATE_SEND_ONLY_LABEL,
+    CONFIRM_AND_ACTIVATE_LABEL,
+    CONFIRM_AND_ENABLE_RECEIVING_LABEL,
+    ENABLE_RECEIVING_LABEL,
+    clearPendingEhfSetup,
+    dismissEhfNudge,
+    externalReceivingConflictHint,
+    isEhfNudgeDismissed,
+    needsReceivingNudge,
+    setupOutcomeSentence,
+    takePendingEhfSetup,
+    type EhfSetupMode,
+    type ExternalReceivingState,
+  } from '../lib/peppol';
+  import { callbackErrorMessage } from '../lib/providers';
   import { booksBehind, type BooksBehind } from '../lib/regnskap';
   import { currentImport, isWorking } from '../lib/saftimport';
-  import { can, canInCompany, loadSession, setActiveCompany } from '../lib/session';
+  import { can, canInCompany, isSandboxOrgnr, loadSession, setActiveCompany } from '../lib/session';
 
   const RECENT_LIMIT = 6;
   const DEADLINE_LIMIT = 3;
@@ -1663,21 +1988,172 @@ const questions = [
   let kiHomeAnswer!: HTMLDivElement;
   let kiHomeAnswerLevel!: HTMLSpanElement;
   let kiHomeAnswerClose!: HTMLButtonElement;
+  let kiHomeAnswerThinking!: HTMLDivElement;
   let kiHomeAnswerBody!: HTMLDivElement;
   let kiHomeAnswerNotices!: HTMLUListElement;
   let kiHomeAnswerActions!: HTMLDivElement;
   let kiInputs: KiInputs | null = null;
   let activeCompanyRecord: Company | null = null;
   let routing = false;
+  let activeRouteController: AbortController | null = null;
+  let movingToChat = false;
+  let movedThreadId: number | null = null;
   let status!: HTMLParagraphElement;
   let loading!: HTMLDivElement;
   let empty!: HTMLDivElement;
   let overview!: HTMLDivElement;
   let controls!: HTMLDivElement;
+  let dashPeppol: PeppolStanding | null = null;
+  let dashExternalReceiving: ExternalReceivingState = 'unknown';
+
+  function drawEhfNudge(company: Company): void {
+    const card = el('#ehf-nudge');
+    const visible =
+      needsReceivingNudge(dashPeppol, {
+        isSandbox: isSandboxOrgnr(company.orgnr),
+        canManage: canInCompany(company, 'organization:manage'),
+      }) && !isEhfNudgeDismissed(company.id);
+    show(card, visible);
+    if (!visible || dashPeppol === null) return;
+
+    const taken = dashExternalReceiving === 'taken';
+    const confirmed = dashPeppol.company_confirmed;
+    const canSend = dashPeppol.can_send;
+
+    el('#ehf-nudge-title').textContent = canSend
+      ? 'Slå på mottak av e-faktura (EHF)'
+      : 'Gjør selskapet klart for e-faktura (EHF) i 2027';
+    el('#ehf-nudge-text').textContent = canSend
+      ? 'Sending av e-faktura er på, men mottak er fortsatt av. Slå på mottak nå, så kommer leverandørfakturaer rett inn under Mottatt.'
+      : 'Fra 1. januar 2027 skal fakturaer til andre bedrifter sendes som e-faktura (EHF). Slå på både sending og mottak nå, så kommer leverandørfakturaer rett inn i Myntos.';
+    el('#ehf-nudge-conflict').textContent = taken ? externalReceivingConflictHint() : '';
+    show(el('#ehf-nudge-conflict'), taken);
+
+    const activateBtn = el<HTMLButtonElement>('#ehf-nudge-activate');
+    if (!confirmed) {
+      activateBtn.textContent = canSend
+        ? CONFIRM_AND_ENABLE_RECEIVING_LABEL
+        : CONFIRM_AND_ACTIVATE_LABEL;
+    } else {
+      activateBtn.textContent = canSend ? ENABLE_RECEIVING_LABEL : ACTIVATE_BOTH_LABEL;
+    }
+    const sendOnlyBtn = el<HTMLButtonElement>('#ehf-nudge-send-only');
+    sendOnlyBtn.textContent = ACTIVATE_SEND_ONLY_LABEL;
+    show(sendOnlyBtn, !canSend && taken);
+  }
+
+  function wireEhfNudge(): void {
+    const activateBtn = el<HTMLButtonElement>('#ehf-nudge-activate');
+    const sendOnlyBtn = el<HTMLButtonElement>('#ehf-nudge-send-only');
+    const dismissBtn = el<HTMLButtonElement>('#ehf-nudge-dismiss');
+    const nudgeStatus = el<HTMLParagraphElement>('#ehf-nudge-status');
+    const addressLink = el<HTMLAnchorElement>('#ehf-nudge-address');
+
+    const runAction = (button: HTMLButtonElement, mode: EhfSetupMode): void => {
+      const company = activeCompanyRecord;
+      if (company === null || dashPeppol === null) return;
+      const needsConfirm = !dashPeppol.company_confirmed;
+      const fallbackToSendOnly = mode === 'send_and_receive' && !dashPeppol.can_send;
+      button.disabled = true;
+      show(addressLink, false);
+      setStatus(
+        nudgeStatus,
+        needsConfirm
+          ? 'Bekrefter selskapet i Altinn og aktiverer e-faktura …'
+          : 'Aktiverer e-faktura …',
+        'ok',
+      );
+      const execute = async (): Promise<void> => {
+        if (needsConfirm) {
+          const result = await startConfirmAndActivateEhf(company, mode, '/', {
+            fallbackToSendOnly,
+            onCompanyConfirmed: (saved) => {
+              activeCompanyRecord = saved;
+              companies = companies.map((item) => (item.id === saved.id ? saved : item));
+              setActiveCompany(saved);
+              if (dashPeppol !== null) dashPeppol = { ...dashPeppol, company_confirmed: true };
+            },
+          });
+          if (result.status === 'redirecting') return;
+          if (result.status === 'cancelled') {
+            setStatus(
+              nudgeStatus,
+              'Eierskapet ble ikke bekreftet. Du kan prøve igjen eller bekrefte under «Innstillinger for selskapet».',
+            );
+            return;
+          }
+          const activation = result.activation!;
+          dashPeppol = activation.standing;
+          if (activation.receivingConflictFallback) dashExternalReceiving = 'taken';
+          drawEhfNudge(activeCompanyRecord ?? company);
+          setStatus(
+            status,
+            setupOutcomeSentence({
+              canReceive: activation.standing.can_receive,
+              receivingConflictFallback: activation.receivingConflictFallback,
+              confirmedNow: true,
+            }),
+            'ok',
+          );
+          return;
+        }
+        const activation = await activateCompanyEhf(company.id, mode, { fallbackToSendOnly });
+        dashPeppol = activation.standing;
+        if (activation.receivingConflictFallback) dashExternalReceiving = 'taken';
+        drawEhfNudge(company);
+        setStatus(
+          status,
+          setupOutcomeSentence({
+            canReceive: activation.standing.can_receive,
+            receivingConflictFallback: activation.receivingConflictFallback,
+            confirmedNow: false,
+          }),
+          'ok',
+        );
+      };
+      void execute()
+        .catch((error: unknown) => {
+          if (error instanceof ApiError && error.code === 'company_address_missing') {
+            show(addressLink, true);
+          }
+          drawEhfNudge(activeCompanyRecord ?? company);
+          setStatus(
+            nudgeStatus,
+            error instanceof ApiError
+              ? error.message
+              : 'Fikk ikke aktivert e-faktura akkurat nå. Prøv igjen.',
+          );
+        })
+        .finally(() => {
+          button.disabled = false;
+        });
+    };
+
+    activateBtn.addEventListener('click', () => runAction(activateBtn, 'send_and_receive'));
+    sendOnlyBtn.addEventListener('click', () => runAction(sendOnlyBtn, 'send_only'));
+    dismissBtn.addEventListener('click', () => {
+      if (activeCompanyRecord !== null) dismissEhfNudge(activeCompanyRecord.id);
+      show(el('#ehf-nudge'), false);
+    });
+  }
+
+  function abortActiveRoute(): void {
+    if (activeRouteController !== null) {
+      activeRouteController.abort();
+      activeRouteController = null;
+    }
+  }
 
   function clearInlineAnswer(): void {
+    abortActiveRoute();
+    movedThreadId = null;
+    movingToChat = false;
     show(kiHomeAnswer, false);
+    kiHomeAnswerThinking.replaceChildren();
+    show(kiHomeAnswerThinking, false);
+    kiHomeAnswerBody.classList.remove('ki-home-streaming');
     kiHomeAnswerBody.replaceChildren();
+    show(kiHomeAnswerBody, true);
     kiHomeAnswerNotices.replaceChildren();
     show(kiHomeAnswerNotices, false);
     kiHomeAnswerActions.replaceChildren();
@@ -1688,6 +2164,11 @@ const questions = [
     decision: KiRouteDecision,
     promptText: string,
     chosenLevel: KiLevel,
+    options?: {
+      thinkingOpen?: boolean;
+      thinkingLabel?: string;
+      fallbackThinking?: string;
+    },
   ): void {
     const answerText = decision.answer?.trim() ?? '';
     if (answerText === '') {
@@ -1702,7 +2183,22 @@ const questions = [
       show(kiHomeAnswerLevel, false);
     }
 
+    const thinkingText = (decision.thinking ?? options?.fallbackThinking ?? '').trim() || null;
+    kiHomeAnswerThinking.replaceChildren();
+    const savedThinking = createSavedThinkingBlock(thinkingText, {
+      open: options?.thinkingOpen,
+      label: options?.thinkingLabel,
+    });
+    if (savedThinking !== null) {
+      kiHomeAnswerThinking.append(savedThinking);
+      show(kiHomeAnswerThinking, true);
+    } else {
+      show(kiHomeAnswerThinking, false);
+    }
+
+    kiHomeAnswerBody.classList.remove('ki-home-streaming');
     kiHomeAnswerBody.replaceChildren(renderMarkdown(answerText));
+    show(kiHomeAnswerBody, true);
 
     kiHomeAnswerNotices.replaceChildren();
     if (decision.notices.length > 0) {
@@ -1732,11 +2228,48 @@ const questions = [
       const continueBtn = document.createElement('button');
       continueBtn.type = 'button';
       continueBtn.className = 'btn btn-ghost btn-small';
+      continueBtn.dataset.continueChat = 'true';
       continueBtn.textContent = t('Fortsett i KI-chat →', 'Continue in AI chat →');
-      continueBtn.addEventListener('click', () => {
-        const handoff = buildContinueInChatHandoff(companyId, promptText, chosenLevel);
-        storeKiHandoff(handoff);
-        window.location.href = '/ki/';
+      continueBtn.addEventListener('click', async () => {
+        if (movingToChat) return;
+        movingToChat = true;
+        continueBtn.disabled = true;
+        const originalLabel = continueBtn.textContent ?? '';
+        continueBtn.textContent = t('Åpner KI-chat …', 'Opening AI chat …');
+        setStatus(kiHomeStatus, '');
+        try {
+          let threadId = movedThreadId;
+          if (threadId === null) {
+            const created = await createKiChatThread(companyId, {
+              initial_turn: {
+                user_content: promptText,
+                assistant_content: answerText,
+                level: decision.ki_level ?? null,
+                requested_level: chosenLevel,
+                thinking: thinkingText,
+                notices: decision.notices ?? [],
+              },
+            });
+            threadId = created.id;
+            movedThreadId = threadId;
+          }
+          const handoff = buildOpenChatThreadHandoff(companyId, threadId, chosenLevel);
+          storeKiHandoff(handoff);
+          window.location.href = '/ki/';
+        } catch (error: unknown) {
+          movingToChat = false;
+          continueBtn.disabled = false;
+          continueBtn.textContent = originalLabel;
+          setStatus(
+            kiHomeStatus,
+            error instanceof ApiError
+              ? error.message
+              : t(
+                  'Fikk ikke åpnet samtalen i KI-chat. Prøv igjen.',
+                  'Could not open the conversation in AI chat. Please try again.',
+                ),
+          );
+        }
       });
       kiHomeAnswerActions.append(continueBtn);
     }
@@ -1754,33 +2287,85 @@ const questions = [
     }
     routing = true;
     kiHomeSend.disabled = true;
-    kiHomeSend.textContent = 'Tenker …';
     kiHomeInput.disabled = true;
     setStatus(kiHomeStatus, '');
     clearInlineAnswer();
 
     const chosenLevel = kiInputs?.level('forside-ki') ?? 'free';
+    const controller = new AbortController();
+    activeRouteController = controller;
+
+    const liveThink = createLiveThinkingBlock({
+      initialPhase: 'tenker',
+      loaderSize: 30,
+    });
+    kiHomeAnswerThinking.replaceChildren(liveThink.element);
+    show(kiHomeAnswerThinking, true);
+    show(kiHomeAnswerBody, false);
+    kiHomeAnswerBody.classList.add('ki-home-streaming');
+    show(kiHomeAnswer, true);
+
+    let streamedText = '';
     try {
-      const decision = await routeKiIntent(activeCompanyRecord.id, text, chosenLevel);
+      const decision = await streamRouteKiIntent(
+        activeCompanyRecord.id,
+        text,
+        chosenLevel,
+        {
+          onStatus: (statusEvent) => {
+            if (controller.signal.aborted) return;
+            liveThink.setPhase(statusEvent.fase);
+          },
+          onThinking: (piece) => {
+            if (controller.signal.aborted) return;
+            liveThink.appendThinking(piece);
+          },
+          onDelta: (piece) => {
+            if (controller.signal.aborted) return;
+            if (streamedText === '') {
+              liveThink.finish();
+              show(kiHomeAnswerBody, true);
+            }
+            streamedText += piece;
+            kiHomeAnswerBody.replaceChildren(renderMarkdown(streamedText));
+          },
+        },
+        controller.signal,
+      );
+      if (controller.signal.aborted) return;
+      if (activeRouteController === controller) activeRouteController = null;
+      const thought = liveThink.finish();
       if (decision.kind === 'inline_answer' && decision.answer && decision.answer.trim() !== '') {
         routing = false;
         kiHomeSend.disabled = false;
-        kiHomeSend.textContent = 'Send';
+        kiHomeSend.textContent = t('Send', 'Send');
         kiHomeInput.disabled = false;
         setStatus(kiHomeStatus, '');
-        renderInlineAnswer(decision, decision.prompt ?? text, chosenLevel);
+        renderInlineAnswer(decision, decision.prompt ?? text, chosenLevel, {
+          thinkingOpen: thought.wasOpen,
+          thinkingLabel: thought.label,
+          fallbackThinking: thought.thinking,
+        });
         kiInputs?.answered(chosenLevel, decision.ki_level);
         return;
       }
+      clearInlineAnswer();
       const handoff = buildKiHandoff(activeCompanyRecord.id, decision, chosenLevel);
       storeKiHandoff(handoff);
       setStatus(kiHomeStatus, decision.summary, 'ok');
       window.location.href = safeRouteHref(decision.href);
     } catch (error: unknown) {
+      if (activeRouteController === controller) activeRouteController = null;
       routing = false;
       kiHomeSend.disabled = false;
-      kiHomeSend.textContent = 'Send';
+      kiHomeSend.textContent = t('Send', 'Send');
       kiHomeInput.disabled = false;
+      if (error instanceof DOMException && error.name === 'AbortError') return;
+      liveThink.finish();
+      kiHomeAnswerBody.classList.remove('ki-home-streaming');
+      if (streamedText === '') {
+        clearInlineAnswer();
+      }
       setStatus(
         kiHomeStatus,
         error instanceof ApiError ? error.message : 'Vi fikk ikke tolket forespørselen. Prøv igjen.',
@@ -1818,6 +2403,7 @@ const questions = [
     kiHomeAnswer = el<HTMLDivElement>('#ki-home-answer');
     kiHomeAnswerLevel = el<HTMLSpanElement>('#ki-home-answer-level');
     kiHomeAnswerClose = el<HTMLButtonElement>('#ki-home-answer-close');
+    kiHomeAnswerThinking = el<HTMLDivElement>('#ki-home-answer-thinking');
     kiHomeAnswerBody = el<HTMLDivElement>('#ki-home-answer-body');
     kiHomeAnswerNotices = el<HTMLUListElement>('#ki-home-answer-notices');
     kiHomeAnswerActions = el<HTMLDivElement>('#ki-home-answer-actions');
@@ -1826,6 +2412,7 @@ const questions = [
     empty = el('#no-company');
     overview = el('#overview');
     controls = el('#company-controls');
+    wireEhfNudge();
 
     kiHomeAnswerClose.addEventListener('click', () => {
       clearInlineAnswer();
@@ -1846,13 +2433,22 @@ const questions = [
       kiHomeInput.style.height = 'auto';
       kiHomeInput.style.height = `${Math.min(kiHomeInput.scrollHeight, 192)}px`;
     });
-    // Tilbake-knappen kan gjenopprette siden fra bfcache med knappen låst på «Tenker …».
+    // Tilbake-knappen kan gjenopprette siden fra bfcache med knapper låst under navigering.
     window.addEventListener('pageshow', (event) => {
-      if (event.persisted || routing) {
+      if (event.persisted || routing || movingToChat) {
+        abortActiveRoute();
         routing = false;
+        movingToChat = false;
         kiHomeSend.disabled = false;
-        kiHomeSend.textContent = 'Send';
+        kiHomeSend.textContent = t('Send', 'Send');
         kiHomeInput.disabled = false;
+        const continueBtn = kiHomeAnswerActions.querySelector<HTMLButtonElement>(
+          '[data-continue-chat]',
+        );
+        if (continueBtn !== null) {
+          continueBtn.disabled = false;
+          continueBtn.textContent = t('Fortsett i KI-chat →', 'Continue in AI chat →');
+        }
         setStatus(kiHomeStatus, '');
       }
     });
@@ -2108,8 +2704,92 @@ const questions = [
     const orgnr = el('#company-orgnr');
     orgnr.textContent = orgnummer(company.orgnr);
     orgnr.hidden = false;
-    const isSandbox = /^999\d{6}$/.test(company.orgnr.replace(/\s+/g, ''));
+    const isSandbox = isSandboxOrgnr(company.orgnr);
     show(el('#sandbox-banner'), isSandbox);
+    dashPeppol = null;
+    dashExternalReceiving = 'unknown';
+    show(el('#ehf-nudge'), false);
+    const callbackErrorMarker = new URLSearchParams(window.location.search).get('error');
+    if (callbackErrorMarker !== null) {
+      clearPendingEhfSetup();
+      setStatus(
+        status,
+        callbackErrorMessage(callbackErrorMarker) ?? 'Innloggingen feilet. Prøv en gang til.',
+      );
+      const cleanUrl = new URL(window.location.href);
+      cleanUrl.searchParams.delete('error');
+      window.history.replaceState(null, '', `${cleanUrl.pathname}${cleanUrl.search}${cleanUrl.hash}`);
+    }
+    if (!isSandbox && canInCompany(company, 'organization:manage')) {
+      const targetCompanyId = company.id;
+      const pendingEhf =
+        callbackErrorMarker === null ? takePendingEhfSetup('/', targetCompanyId) : null;
+      void getPeppol(targetCompanyId)
+        .then(async (standing) => {
+          if (activeCompanyRecord?.id !== targetCompanyId) return;
+          dashPeppol = standing;
+          if (pendingEhf !== null && standing.available && !standing.can_receive) {
+            try {
+              const result = await completeConfirmAndActivateEhf(
+                activeCompanyRecord,
+                pendingEhf.mode,
+                {
+                  fallbackToSendOnly:
+                    pendingEhf.mode === 'send_and_receive' && !standing.can_send,
+                  onCompanyConfirmed: (saved) => {
+                    activeCompanyRecord = saved;
+                    companies = companies.map((item) => (item.id === saved.id ? saved : item));
+                    setActiveCompany(saved);
+                    if (dashPeppol !== null) {
+                      dashPeppol = { ...dashPeppol, company_confirmed: true };
+                    }
+                  },
+                },
+              );
+              if (result.status === 'done' && result.activation !== undefined) {
+                dashPeppol = result.activation.standing;
+                if (result.activation.receivingConflictFallback) dashExternalReceiving = 'taken';
+                setStatus(
+                  status,
+                  setupOutcomeSentence({
+                    canReceive: result.activation.standing.can_receive,
+                    receivingConflictFallback: result.activation.receivingConflictFallback,
+                    confirmedNow: !company.verified,
+                  }),
+                  'ok',
+                );
+              } else if (result.status === 'cancelled') {
+                setStatus(
+                  status,
+                  'Eierskapet ble ikke bekreftet. Du kan prøve igjen når du vil aktivere e-faktura.',
+                );
+              }
+            } catch (ehfError: unknown) {
+              if (activeCompanyRecord?.verified && dashPeppol !== null) {
+                dashPeppol = { ...dashPeppol, company_confirmed: true };
+              }
+              setStatus(
+                status,
+                ehfError instanceof ApiError
+                  ? ehfError.message
+                  : 'Fikk ikke aktivert e-faktura. Prøv igjen.',
+              );
+            }
+          }
+          drawEhfNudge(activeCompanyRecord ?? company);
+          if (
+            needsReceivingNudge(dashPeppol, { isSandbox: false, canManage: true }) &&
+            !isEhfNudgeDismissed(targetCompanyId)
+          ) {
+            void checkCompanyExternalReceiving(targetCompanyId, company.orgnr).then((detected) => {
+              if (activeCompanyRecord?.id !== targetCompanyId) return;
+              dashExternalReceiving = detected;
+              drawEhfNudge(activeCompanyRecord);
+            });
+          }
+        })
+        .catch(() => undefined);
+    }
     // Together, not one after the other. Neither answer depends on the other,
     // and asked in single file the second request could not even leave the
     // browser until the first had crossed the country and come back.

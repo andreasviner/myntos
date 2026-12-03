@@ -63,7 +63,17 @@ attachments to imported vouchers, and unmatched files are archived safely.
    the move guides under «Kom i gang», or the link «Hent regnskapet fra et
    annet program» in the note at the bottom of «Oversikt». A move guide's
    «Hent regnskapet» opens it with that program chosen.
-2. Optionally, choose the program under «Programmet du kommer fra» (18 named
+2. **Moving from Kronel or importing a Myntos dump (without SAF-T):** At the
+   top of the page, two dedicated cards handle portable regnskapsdump ZIPs:
+   - **«Flytt fra Kronel»**: pick `kronel-dump-….zip` and press «Les inn fra
+     Kronel».
+   - **«Importer Myntos-dump»**: pick `myntos-dump-….zip` and press «Les inn
+     Myntos-dump».
+   Both read the entire accounting archive without SAF-T, attach every bilag
+   PDF and image straight onto its imported voucher automatically, restore
+   products, and archive invoices and remaining documents. Skip directly to
+   step 5 below after pressing the button.
+3. For other programs, optionally choose the program under «Programmet du kommer fra» (20 named
    programs plus «Annet program»). It adds a link to the move guide for finding
    the export files in that program, says what becomes of the documents behind
    the vouchers, for «Tripletex» shows the card for its printout further down

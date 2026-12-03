@@ -180,6 +180,33 @@ describe('the documents in an old program’s export', () => {
     expect(postedSummary(alone)).toBe('Tok vare på 3 dokumenter fra eksporten.');
   });
 
+  it('summarizes voucher attachments and products for portable regnskap-dumps', () => {
+    const dumpArchive = archive({
+      file_name: 'kronel-dump-999888777.zip',
+      documents: 3,
+      bytes: 2 * 1024 * 1024,
+      dump_source: 'kronel',
+      voucher_attachments: 12,
+      products_count: 4,
+    });
+    expect(archiveLine(dumpArchive)).toContain('12 bilagsvedlegg');
+    expect(archiveLine(dumpArchive)).toContain('3 andre dokumenter');
+    expect(archiveLine(dumpArchive)).toContain('4 produkter');
+    expect(
+      keptSummary([
+        archive({
+          file_name: 'kronel-dump-999888777.zip',
+          dump_source: 'kronel',
+          attached: 12,
+          already_attached: 0,
+          products_added: 4,
+          kept: 3,
+          already_kept: 0,
+        }),
+      ]),
+    ).toBe('La 12 vedlegg rett på bilagene. La til 4 produkter. Tok vare på 3 dokumenter fra eksporten.');
+  });
+
   it('are being kept once the books are posted, and only then has the bar a count', () => {
     expect(keepingDocuments(job(1, { status: 'posting' }))).toBe(false);
     expect(keepingDocuments(job(1, { status: 'posting', posted_at: '2026-10-27T10:00:00Z' }))).toBe(true);

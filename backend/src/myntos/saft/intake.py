@@ -384,6 +384,8 @@ async def _keep_saft(
     name = upload.filename or "saft.xml"
     head = await asyncio.to_thread(_head, upload.file)
     if head != _ZIP:
+        if format_override in {"kronel_dump", "myntos_dump"}:
+            raise InvalidSaftFileError(f"«{name}» er ikke en gyldig regnskapsdump (.zip)")
         if head == b"%PDF":
             # Printouts go to «Vedlegg fra Tripletex» with printout_not_saft.
             await asyncio.to_thread(reader.refuse_unless_saft, upload.file, f"«{name}»")
@@ -419,6 +421,54 @@ async def _keep_saft(
         ) from error
 
     try:
+        # 0. Portable Kronel or Myntos regnskap-dump v1.0 ZIP (no SAF-T needed).
+        # Checked before SAF-T so explicit format overrides fail fast with a clear
+        # message and the lightweight JSON tables go to FileKind.READ while the
+        # full ZIP (with PDFs/images) streams untouched to FileKind.EXPORT.
+        if format_override != "saft":
+            dump_meta = await asyncio.to_thread(formats.inspect_regnskap_dump_zip, archive)
+            if dump_meta is not None or format_override in {"kronel_dump", "myntos_dump"}:
+                if dump_meta is None:
+                    raise InvalidSaftFileError(
+                        f"«{name}» er ikke en gyldig regnskapsdump (mangler manifest.json "
+                        "eller data/bilag.json)"
+                    )
+                if format_override == "kronel_dump" and dump_meta.source_program != "kronel":
+                    raise InvalidSaftFileError(
+                        f"«{name}» er en Myntos-dump, ikke en Kronel-dump. "
+                        "Bruk «Importer Myntos-dump» i stedet"
+                    )
+                if format_override == "myntos_dump" and dump_meta.source_program != "myntos":
+                    raise InvalidSaftFileError(
+                        f"«{name}» er en Kronel-dump, ikke en Myntos-dump. "
+                        "Bruk «Flytt fra Kronel» i stedet"
+                    )
+                _check_count(purpose, _read(kept) + 1)
+                bundle = await asyncio.to_thread(formats.extract_ledger_bundle, archive)
+                eff_fmt = "kronel_dump" if dump_meta.source_program == "kronel" else "myntos_dump"
+                prefix = _meta_header(eff_fmt, dump_meta.source_program_name)
+                stored, size = await _gzipped_into(store, io.BytesIO(bundle), name, prefix=prefix)
+                kept.append(KeptFile(filename=name, key=stored.key, size=size))
+                if purpose is ImportPurpose.IMPORT:
+                    await asyncio.to_thread(upload.file.seek, 0)
+                    exp_stored = await store.save(
+                        _pieces(
+                            upload.file,
+                            max_bytes=MAX_UPLOAD_BYTES,
+                            error_cls=InvalidSaftFileError,
+                            name=name,
+                        )
+                    )
+                    kept.append(
+                        KeptFile(
+                            filename=name,
+                            key=exp_stored.key,
+                            size=exp_stored.size,
+                            kind=FileKind.EXPORT,
+                        )
+                    )
+                return
+
         # 1. Standard SAF-T XML(s) directly inside the ZIP (Tripletex, Fiken, etc.)
         members = await asyncio.to_thread(reader.saft_members, archive)
         if members:

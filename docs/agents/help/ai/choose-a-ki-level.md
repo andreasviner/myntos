@@ -18,10 +18,10 @@ choice also sits where KI is used without a text box: on «Analyse»
 
 | Level | What it is | Needs |
 | --- | --- | --- |
-| «Lite» | Løynd's own model, on Løynd's machines in Norway. Chosen until someone picks another | Nothing. Every company has it, with no limit |
+| «Lite» | Løynd's own model, on Løynd's machines in Norway. Default when the company has no KI plan or has spent its weekly quota | Nothing. Every company has it, with no limit |
 | «Medium» | A larger model, which gets more out of a messy bilag or a long e-mail | Any KI plan |
-| «Smart» | The largest Løynd model. It thinks before it answers, so it is slower, but strong at what is hard to decide | Any KI plan |
-| «Ultra» | Frontier Google Gemini model on Google Cloud Vertex AI in the EU (no model training, RAM-only ephemeral cache) | **KI Pro** or **KI Ekspert** |
+| «Smart» | The largest Løynd model. It thinks before it answers, so it is slower, but strong at what is hard to decide. Default on KI Start and KI Pluss | Any KI plan |
+| «Ultra» | Frontier Google Gemini model on Google Cloud Vertex AI in the EU (no model training, RAM-only ephemeral cache). Default on KI Pro and KI Ekspert | **KI Pro** or **KI Ekspert** |
 
 The same text is sent at every level. Only the model that reads it changes, and
 only «Medium», «Smart» and «Ultra» count against the plan's weekly quota.
@@ -63,9 +63,11 @@ only «Medium», «Smart» and «Ultra» count against the plan's weekly quota.
      with the link «Bytt plan» (`/planer/`, for owners) or «Om KI-nivåene»
      (`/ki/about/#nivaer`), when the weekly quota is spent.
 4. Press the page's button («Fyll ut fakturaen», «Foreslå linjer», or, on
-   «Betaling», pick the files). The choice is remembered in this browser for
-   every KI box in Myntos, and the boxes show «Lite» whenever the company
-   cannot use it.
+   «Betaling», pick the files). Before anyone picks a specific level, Myntos
+   defaults to the highest level the company's current plan supports («Ultra» on
+   KI Pro/Ekspert, «Smart» on KI Start/Pluss, or «Lite» without a plan/quota).
+   Any explicit choice is remembered in this browser for every KI box in Myntos,
+   and falls back to the highest available level whenever a company cannot use it.
 
 ### Add a picture to the box
 

@@ -15,8 +15,8 @@ import { PROGRAMS, programBySlug, programFromSoftware, type Program } from './pr
 export type UploadKind =
   /** XML whose document element is AuditFile, and who made it if the header says so early. */
   | { kind: 'saft'; software: string | null; softwareId?: string | null }
-  /** A ZIP: a zipped SAF-T file, a complete export, Tripletex CSV dump, or bilag archive. */
-  | { kind: 'zip'; fikenExport: boolean; tripletexDump?: boolean }
+  /** A ZIP: a zipped SAF-T file, a regnskapsdump, a complete export, Tripletex CSV dump, or bilag archive. */
+  | { kind: 'zip'; fikenExport: boolean; tripletexDump?: boolean; kronelDump?: boolean; myntosDump?: boolean }
   /** A PDF: Tripletex printout of vouchers with attachments. */
   | { kind: 'printout' }
   /** Nordic SIE4 accounting file (.se / .si starting with #FLAGGA). */
@@ -44,6 +44,8 @@ export interface Placement {
 /** Explicit export format override choices for «Flere valg» on /tidligere-program/. */
 export const LEDGER_FORMAT_OPTIONS: readonly { value: LedgerFormatOverride; label: string }[] = [
   { value: 'auto', label: 'Automatisk gjenkjenning (anbefalt)' },
+  { value: 'kronel_dump', label: 'Kronel regnskapsdump (ZIP)' },
+  { value: 'myntos_dump', label: 'Myntos regnskapsdump (ZIP)' },
   { value: 'saft', label: 'SAF-T Financial (XML / ZIP)' },
   { value: 'tripletex_csv', label: 'Tripletex Årsregnskap (CSV / ZIP)' },
   { value: 'sie4', label: 'Nordisk SIE4 (.se / .si)' },
@@ -88,10 +90,14 @@ export function classifyHead(name: string, head: Uint8Array): UploadKind {
   if (startsWith(head, [0x25, 0x50, 0x44, 0x46])) return { kind: 'printout' };
   if (startsWith(head, [0x50, 0x4b, 0x03, 0x04])) {
     if (/\.(xlsx|xlsm|ods)$/i.test(name)) return { kind: 'spreadsheet' };
+    const kronelDump = /^kronel[-_]dump/i.test(name);
+    const myntosDump = /^myntos[-_]dump/i.test(name);
     return {
       kind: 'zip',
       fikenExport: /^fiken-komplett/i.test(name),
       tripletexDump: /[åa]rsregnskap.*20\d{2}/i.test(name),
+      ...(kronelDump ? { kronelDump: true } : {}),
+      ...(myntosDump ? { myntosDump: true } : {}),
     };
   }
   const text = decode(head);
@@ -146,7 +152,9 @@ export function place(
       } else if (kind.kind === 'sie4') {
         program = programFromSoftware(kind.software);
       } else if (kind.kind === 'zip') {
-        if (kind.fikenExport) program = programBySlug('fiken');
+        if (kind.kronelDump) program = programBySlug('kronel');
+        else if (kind.myntosDump) program = programBySlug('myntos-dump');
+        else if (kind.fikenExport) program = programBySlug('fiken');
         else if (kind.tripletexDump) program = programBySlug('tripletex');
       } else if (kind.kind === 'csv' && kind.tripletexCsv) {
         program = programBySlug('tripletex');

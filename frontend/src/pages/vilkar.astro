@@ -1,4 +1,5 @@
 ---
+import KronelBanner from '../components/KronelBanner.astro';
 import Mascot from '../components/Mascot.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 
@@ -111,9 +112,9 @@ const toc = [
   <h2 id="tjenesten">3. Hva tjenesten er</h2>
   <p>
     Myntos er et regnskapsprogram for norske forhold: føring med dobbel bokføring, bilagsarkiv,
-    faktura, merverdiavgift, SAF-T-eksport og innlevering via Altinn. Hva tjenesten omfatter, står
-    på <a href="/funksjoner/">funksjonssiden</a>, og det som står der under «Det Myntos ikke gjør
-    ennå», er ikke en del av det du får nå.
+    faktura, lønn med a-melding, merverdiavgift, SAF-T-eksport og innlevering via Altinn. Hva
+    tjenesten omfatter, står på <a href="/funksjoner/">funksjonssiden</a>, og det som står der under
+    «Det Myntos ikke gjør ennå», er ikke en del av det du får nå.
   </p>
   <p>
     Vi lover ingen oppetid, responstid eller support. Det finnes ingen SLA, og tjenesten kan være
@@ -231,9 +232,10 @@ const toc = [
   <h2 id="innlevering">7. Innlevering til myndighetene</h2>
   <p>
     Programvaren forbereder meldinger, men <strong>innsendingen og innholdet er ditt</strong>.
-    Innlevering krever din egen pålogging med ID-porten, og du må kontrollere hver innlevering før
-    den sendes. Du er alene ansvarlig for frister, for at det du sender er riktig og fullstendig, og
-    for eventuelle konsekvenser av at det ikke er det.
+    Innlevering krever din egen pålogging med ID-porten eller selskapets godkjente
+    Altinn-systembruker, og du må kontrollere hver innlevering før den sendes. Du er alene ansvarlig
+    for frister, for at det du sender er riktig og fullstendig, og for eventuelle konsekvenser av at
+    det ikke er det.
   </p>
 
   <h2 id="endringer-tjenesten">8. Endringer i tjenesten</h2>
@@ -304,6 +306,8 @@ const toc = [
     <a href="mailto:kontakt@myntos.no">kontakt@myntos.no</a>. Det er også adressen for innsyn,
     sletting og alt annet som står i <a href="/personvern/">personvernerklæringen</a>.
   </p>
+
+  <KronelBanner />
     </div>
   </div>
 </BaseLayout>

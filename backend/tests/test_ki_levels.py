@@ -62,6 +62,7 @@ DEFAULT_LOYND_NOK_MODELS: list[dict[str, Any]] = [
 def _answer(
     content: str,
     *,
+    reasoning: str | None = None,
     prompt_tokens: int = 0,
     completion_tokens: int = 0,
     headers: dict[str, str] | None = None,
@@ -70,19 +71,30 @@ def _answer(
         usage = {"prompt_tokens": prompt_tokens, "completion_tokens": completion_tokens}
         extra = headers or {}
         if body.get("stream"):
-            frames = [
-                f"data: {json.dumps({'choices': [{'delta': {'content': content}}]})}",
-                f"data: {json.dumps({'choices': [], 'usage': usage})}",
-                "data: [DONE]",
-            ]
+            frames: list[str] = []
+            if reasoning:
+                reasoning_payload = json.dumps(
+                    {"choices": [{"delta": {"reasoning_content": reasoning}}]}
+                )
+                frames.append(f"data: {reasoning_payload}")
+            frames.extend(
+                [
+                    f"data: {json.dumps({'choices': [{'delta': {'content': content}}]})}",
+                    f"data: {json.dumps({'choices': [], 'usage': usage})}",
+                    "data: [DONE]",
+                ]
+            )
             return httpx.Response(
                 200,
                 text="\n\n".join(frames) + "\n\n",
                 headers={"content-type": "text/event-stream", **extra},
             )
+        msg: dict[str, Any] = {"content": content}
+        if reasoning:
+            msg["reasoning_content"] = reasoning
         return httpx.Response(
             200,
-            json={"choices": [{"message": {"content": content}}], "usage": usage},
+            json={"choices": [{"message": msg}], "usage": usage},
             headers=extra,
         )
 

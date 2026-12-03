@@ -76,11 +76,15 @@ it never changes what has been entered.
   through the bank account, and is dated from 14 days before to 7 days after
   the bank's date. «Trolig» is still a guess: two equal payments close
   together look the same, so the person decides.
-- Matching is one bank line to one voucher. A single transfer that paid
-  several invoices cannot be matched yet: register each invoice's share on
-  «Faktura» and leave the line unreconciled.
-- The page does not yet compare the statement's closing balance with the
-  books' bank balance.
+- One bank line can be matched to a single voucher, to several already-posted
+  vouchers («Koble til flere bilag»), to several open customer or supplier
+  invoices in one settlement («Koble til flere fakturaer»), or split directly
+  into a composite voucher («Del opp i sammensatt bilag»). One voucher can also
+  be split across multiple bank lines under «Betalinger og remittering»
+  (`/betalinger/`).
+- Closing balances on each bank account can be compared directly against that
+  account's mapped general-ledger account (such as `1920`, `1921`, or `2390`)
+  under «Betalinger og remittering» (`/betalinger/`).
 
 ## Related
 

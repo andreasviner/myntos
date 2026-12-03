@@ -598,14 +598,25 @@ export function initHelpDrawer(): void {
     return kiInitPromise;
   }
 
-  async function createChatMessageEl(msg: KiChatMessage): Promise<HTMLElement> {
-    const [{ renderMarkdown }, { KI_LEVEL_NAMES }] = await Promise.all([
-      import('./kichat'),
-      import('./kiinput'),
-    ]);
+  async function createChatMessageEl(
+    msg: KiChatMessage,
+    options?: { thinkingOpen?: boolean; thinkingLabel?: string },
+  ): Promise<HTMLElement> {
+    const [{ renderMarkdown }, { KI_LEVEL_NAMES }, { createSavedThinkingBlock }] =
+      await Promise.all([import('./kichat'), import('./kiinput'), import('./kithinking')]);
 
     const wrap = document.createElement('article');
     wrap.className = `hjelp-ki-msg hjelp-ki-msg--${msg.role}`;
+
+    if (msg.role !== 'user') {
+      const savedThinking = createSavedThinkingBlock(msg.thinking, {
+        open: options?.thinkingOpen,
+        label: options?.thinkingLabel,
+      });
+      if (savedThinking !== null) {
+        wrap.append(savedThinking);
+      }
+    }
 
     const bubble = document.createElement('div');
     bubble.className = 'hjelp-ki-boble';
@@ -694,9 +705,9 @@ export function initHelpDrawer(): void {
     questionInput!.value = '';
     questionInput!.style.height = '';
 
-    const [{ renderMarkdown }, { createLoaderElement }] = await Promise.all([
+    const [{ renderMarkdown }, { createLiveThinkingBlock }] = await Promise.all([
       import('./kichat'),
-      import('./mascot'),
+      import('./kithinking'),
     ]);
 
     const userEl = await createChatMessageEl({
@@ -712,20 +723,17 @@ export function initHelpDrawer(): void {
 
     const assistantWrap = document.createElement('article');
     assistantWrap.className = 'hjelp-ki-msg hjelp-ki-msg--assistant';
+    const liveThink = createLiveThinkingBlock({
+      initialPhase: 'tenker',
+      loaderSize: 26,
+    });
     const liveBubble = document.createElement('div');
     liveBubble.className = 'hjelp-ki-boble';
-    liveBubble.append(
-      createLoaderElement({
-        variant: 'inline',
-        size: 26,
-        shadow: false,
-        label: 'Tenker og sjekker regnskapet …',
-      }),
-    );
+    liveBubble.hidden = true;
     const liveCharts = document.createElement('div');
     liveCharts.className = 'hjelp-ki-charts';
     liveCharts.hidden = true;
-    assistantWrap.append(liveBubble, liveCharts);
+    assistantWrap.append(liveThink.element, liveBubble, liveCharts);
     chatMessages!.append(userEl, assistantWrap);
     scrollArea!.scrollTop = scrollArea!.scrollHeight;
 
@@ -744,8 +752,21 @@ export function initHelpDrawer(): void {
         {
           currentPage: route,
           surface: 'help',
+          onStatus: (statusEvent) => {
+            if (controller.signal.aborted) return;
+            liveThink.setPhase(statusEvent.fase);
+            scrollArea!.scrollTop = scrollArea!.scrollHeight;
+          },
+          onThinking: (piece) => {
+            if (controller.signal.aborted) return;
+            liveThink.appendThinking(piece);
+            scrollArea!.scrollTop = scrollArea!.scrollHeight;
+          },
           onDelta: (piece) => {
             if (controller.signal.aborted) return;
+            if (streamedText === '') {
+              liveThink.finish();
+            }
             streamedText += piece;
             show(liveBubble, true);
             liveBubble.replaceChildren(renderMarkdown(streamedText));
@@ -753,6 +774,9 @@ export function initHelpDrawer(): void {
           },
           onChart: (chart) => {
             if (controller.signal.aborted) return;
+            if (streamedText === '' && streamedCharts === 0) {
+              liveThink.finish();
+            }
             streamedCharts += 1;
             if (streamedText === '') show(liveBubble, false);
             show(liveCharts, true);
@@ -766,11 +790,22 @@ export function initHelpDrawer(): void {
         controller.signal,
       );
       if (controller.signal.aborted) return;
-      assistantWrap.replaceWith(await createChatMessageEl(turn.assistant_message));
+      const thought = liveThink.finish();
+      const finalMsg =
+        turn.assistant_message.thinking || !thought.hasThinking
+          ? turn.assistant_message
+          : { ...turn.assistant_message, thinking: thought.thinking };
+      assistantWrap.replaceWith(
+        await createChatMessageEl(finalMsg, {
+          thinkingOpen: thought.wasOpen,
+          thinkingLabel: thought.label,
+        }),
+      );
       kiInputs?.answered(requestedLevel, turn.ki_level);
       scrollArea!.scrollTop = scrollArea!.scrollHeight;
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') return;
+      liveThink.finish();
       if (streamedText === '' && streamedCharts === 0) {
         assistantWrap.remove();
       }

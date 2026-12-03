@@ -915,8 +915,9 @@ const EXACT: Record<string, string> = {
   'Sending og valgfritt mottak av EHF i EØS': 'Sending and optional receiving of EHF in the EEA',
   'Når et selskap registreres for e-faktura, sender vi selskapets navn, organisasjonsnummer og forretningsadresse til tilgangspunktet':
     'When a company registers for e-invoicing, we send the company\'s name, organisation number, and business address to the access point',
-  ', som frakter fakturaene over Peppol-nettverket. Vi sender ingen e-postadresse eller telefonnummer. Registreringen er bare for sending; mottak av leverandørfakturaer slås bare på når en administrator velger det selv, og da publiseres selskapets organisasjonsnummer i Peppol-nettverket (ELMA/SMP).':
-    ', which transports invoices over the Peppol network. We send no email address or phone number. Registration covers sending only; receiving supplier invoices is enabled only when an administrator opts in, at which point the company\'s organisation number is published in the Peppol network (ELMA/SMP).',
+  ', som frakter fakturaene over Peppol-nettverket. Vi sender ingen e-postadresse eller telefonnummer. Ved oppsett av nytt selskap og aktivering av e-faktura er både sending og mottak av leverandørfakturaer valgt som standard (dersom organisasjonsnummeret ikke allerede mottar e-faktura i et annet regnskapsprogram), og da publiseres selskapets organisasjonsnummer i Peppol-nettverket (ELMA/SMP). En administrator kan velge bort mottak ved oppsett eller slå det av og på når som helst under':
+    ', which transports invoices over the Peppol network. We send no email address or phone number. When setting up a new company and activating e-invoicing, both sending and receiving supplier invoices are enabled by default (provided the organisation number does not already receive e-invoices in another accounting program), at which point the company\'s organisation number is published in the Peppol network (ELMA/SMP). An administrator can opt out of receiving during setup or toggle it on and off at any time under',
+  'Innstillinger for selskapet → E-faktura': 'Company settings → E-invoicing',
   'Før en faktura til en kunde med organisasjonsnummer utstedes, gjør Myntos et offentlig oppslag i Peppol-nettverket (SML/SMP) med bare kundens organisasjonsnummer for å se om kunden kan ta imot EHF. Når en faktura sendes, går EHF-filen til Ademico og derfra til tilgangspunktet kunden har valgt. Den inneholder det fakturaen inneholder: kundens navn, organisasjonsnummer og adresse, linjene og beløpene, og en referanse hvis du har skrevet inn en. Når mottak er slått på, henter Myntos innkommende leverandørfakturaer fra Ademico og lagrer den opprinnelige EHF-filen sammen med regnskapet i henhold til bokføringsloven § 13. Fakturaer sendes aldri på e-post.':
     'Before issuing an invoice to a customer with an organisation number, Myntos performs a public lookup in the Peppol network (SML/SMP) using only the customer\'s organisation number to check whether they can receive EHF. When an invoice is sent, the EHF file goes to Ademico and onward to the access point chosen by the customer. It contains the contents of the invoice: the customer\'s name, organisation number and address, line items and amounts, and any reference you entered. When receiving is enabled, Myntos fetches incoming supplier invoices from Ademico and stores the original EHF file alongside the books in accordance with the Norwegian Bookkeeping Act (bokføringsloven) § 13. Invoices are never sent by email.',
   '3f3. Mottak av fakturaer og bilag på e-post (@myntos.no)':
@@ -1388,8 +1389,8 @@ const EXACT: Record<string, string> = {
     'If you invite others into your organisation, you are responsible for the roles they are assigned and for what they do with that access.',
   'Kontoer er personlige. Ikke del samme pålogging mellom flere personer. Inviter dem i stedet; det koster ingenting.':
     'Accounts are personal. Do not share a single login among multiple people. Invite them instead—it costs nothing.',
-  'Myntos er et regnskapsprogram for norske forhold: føring med dobbel bokføring, bilagsarkiv, faktura, merverdiavgift, SAF-T-eksport og innlevering via Altinn. Hva tjenesten omfatter, står på':
-    'Myntos is an accounting program built for Norwegian requirements: double-entry bookkeeping, voucher archive, invoicing, VAT, SAF-T export, and filing via Altinn. What the service covers is listed on',
+  'Myntos er et regnskapsprogram for norske forhold: føring med dobbel bokføring, bilagsarkiv, faktura, lønn med a-melding, merverdiavgift, SAF-T-eksport og innlevering via Altinn. Hva tjenesten omfatter, står på':
+    'Myntos is an accounting program built for Norwegian requirements: double-entry bookkeeping, voucher archive, invoicing, payroll with A-melding, VAT, SAF-T export, and filing via Altinn. What the service covers is listed on',
   ', og det som står der under «Det Myntos ikke gjør ennå», er ikke en del av det du får nå.':
     ', and what is listed there under "What Myntos does not do yet" is not part of what you receive today.',
   'Vi lover ingen oppetid, responstid eller support. Det finnes ingen SLA, og tjenesten kan være utilgjengelig uten forvarsel.':
@@ -1452,8 +1453,8 @@ const EXACT: Record<string, string> = {
     '. Good-faith reports, made without exfiltrating other users\' data, are welcome.',
   'Programvaren forbereder meldinger, men': 'The software prepares filings, but',
   'innsendingen og innholdet er ditt': 'the submission and its contents are yours',
-  '. Innlevering krever din egen pålogging med ID-porten, og du må kontrollere hver innlevering før den sendes. Du er alene ansvarlig for frister, for at det du sender er riktig og fullstendig, og for eventuelle konsekvenser av at det ikke er det.':
-    '. Filing requires your own ID-porten login, and you must review every filing before submitting it. You are solely responsible for deadlines, for ensuring what you submit is accurate and complete, and for any consequences if it is not.',
+  '. Innlevering krever din egen pålogging med ID-porten eller selskapets godkjente Altinn-systembruker, og du må kontrollere hver innlevering før den sendes. Du er alene ansvarlig for frister, for at det du sender er riktig og fullstendig, og for eventuelle konsekvenser av at det ikke er det.':
+    '. Filing requires your own ID-porten login or the company’s approved Altinn system user, and you must review every filing before submitting it. You are solely responsible for deadlines, for ensuring what you submit is accurate and complete, and for any consequences if it is not.',
   'Vi utvikler Myntos fortløpende og kan endre, legge til eller fjerne funksjoner. Fjerner vi noe du er avhengig av, forsøker vi å varsle registrerte brukere i rimelig tid på forhånd. Eksportmulighetene er det siste vi ville fjerne. De er det som gjør at du kan gå.':
     'We develop Myntos continuously and may change, add, or remove features. If we remove something you depend on, we will try to notify registered users reasonably in advance. Export capabilities are the last thing we would ever remove—they are what make it possible for you to leave.',
   'Du kan slutte når som helst: last ned SAF-T-filene, slett selskapet, og slett kontoen. Det er ingen bindingstid og ingenting å si opp skriftlig. Et selskap med noe ført i oppbevares låst til oppbevaringstiden etter bokføringsloven er ute, og slettes for godt etterpå (se':
@@ -1483,6 +1484,48 @@ const EXACT: Record<string, string> = {
     '. We try to resolve disagreements by email first; if that does not succeed, the agreed venue is Oslo District Court (Oslo tingrett), unless mandatory law entitles you to another venue.',
   '. Det er også adressen for innsyn, sletting og alt annet som står i':
     '. That is also the address for access requests, erasure, and everything else set out in the',
+
+  // /kom-i-gang/ & /kom-i-gang/kronel/ — Moving from Kronel
+  'Regnskapsdump (Kronel / Myntos ZIP)': 'Accounting dump (Kronel / Myntos ZIP)',
+  'SAF-T (XML / ZIP)': 'SAF-T (XML / ZIP)',
+  'SIE4 (.se / .si)': 'SIE4 (.se / .si)',
+  'CSV / Excel (.xlsx)': 'CSV / Excel (.xlsx)',
+  'Komplett regnskapsdump (ZIP) med bilag, PDF-er, bilder og fakturaer.':
+    'Complete accounting dump (ZIP) with vouchers, PDFs, images, and invoices.',
+  'Flytte fra Kronel til Myntos': 'Move from Kronel to Myntos',
+  'Kronel og Myntos bruker samme åpne regnskapsdump-format. Du trenger ikke SAF-T for å flytte mellom dem: last ned regnskapsdumpen som en ZIP-fil i Kronel, så henter Myntos inn både regnskapstallene, produktene og alle bilagsvedlegg rett på hvert bilag.':
+    'Kronel and Myntos share the same open accounting dump format. You do not need SAF-T to move between them: download the accounting dump as a ZIP file in Kronel, and Myntos imports the figures, products, and every voucher attachment directly onto each voucher.',
+  'Har du regnskapsdumpen fra Kronel?': 'Do you have your accounting dump from Kronel?',
+  'Last den opp under «Flytt fra Kronel», så får du med bilag, PDF-er og bilder.':
+    'Upload it under "Move from Kronel" to bring over vouchers, PDFs, and images.',
+  'Hent dataene ut av Kronel': 'Export your data from Kronel',
+  'Åpne Eksport og SAF-T i Kronel': 'Open Export and SAF-T in Kronel',
+  'Logg inn i Kronel og gå til eksportsiden i sidemenyen. Øverst på siden ligger kortet for regnskapsdump.':
+    'Sign in to Kronel and open the export page in the sidebar. The accounting dump card is at the top of the page.',
+  'Eksport og SAF-T → Regnskapsdump (PDF, bilder og data)':
+    'Export and SAF-T → Accounting dump (PDF, images, and data)',
+  'Last ned full regnskapsdump (ZIP)': 'Download full accounting dump (ZIP)',
+  'Trykk «Last ned full regnskapsdump (ZIP)» for å få med alle regnskapsår, kontoplan, kunder, leverandører, produkter, bilag, kvitteringsbilder, faktura-PDF-er og CSV-rapporter i en samlet ZIP-fil.':
+    'Click "Download full accounting dump (ZIP)" to include every financial year, chart of accounts, customers, suppliers, products, vouchers, receipt images, invoice PDFs, and CSV reports in a single ZIP file.',
+  'Last opp i Myntos under «Flytt fra Kronel»': 'Upload in Myntos under "Move from Kronel"',
+  'Gå til «Hent regnskapet fra et annet program» i Myntos og bruk kortet «Flytt fra Kronel». Du ser en full oversikt over kontoer, parter, bilag og vedlegg før noe bokføres.':
+    'Open "Import your books from another program" in Myntos and use the "Move from Kronel" card. You will see a full overview of accounts, parties, vouchers, and attachments before anything is posted.',
+  'Bilagsbilder og PDF-er fra Kronel kobles automatisk rett på riktig bilag i Myntos, uten at du trenger å laste dem opp på nytt.':
+    'Receipt images and PDFs from Kronel are automatically linked directly onto the matching voucher in Myntos, without re-uploading them.',
+  'Vil du flytte tilbake til Kronel senere, kan du når som helst ta ut en regnskapsdump fra Myntos under SAF-T og laste den rett inn i Kronel under «Flytt fra Myntos».':
+    'If you want to move back to Kronel later, you can export an accounting dump from Myntos under SAF-T at any time and import it directly into Kronel under "Move from Myntos".',
+  'Fødselsnumre på ansatte eksporteres aldri i klartekst i regnskapsdumpen (kun maskert). Har du ansatte og skal kjøre lønn videre, kontroller ansattopplysningene etter flytting.':
+    'Employee national ID numbers are never exported in plaintext in the accounting dump (masked only). If you have employees and will continue running payroll, review employee details after moving.',
+  'Full regnskapsdump (kronel-dump-….zip) med alle år, PDF-er og bilder':
+    'Full accounting dump (kronel-dump-….zip) with all years, PDFs, and images',
+  'Eventuelle SAF-T-filer hvis revisor eller Skatteetaten har bedt om det separat':
+    'Any SAF-T files if an auditor or Skatteetaten has requested them separately',
+  'Menyveiene over er hentet fra Kronel sine egne hjelpesider, kontrollert 13. august 2026. Stemmer ikke veien lenger, er kilden nærmere sannheten enn vi er.':
+    'The menu paths above were verified against Kronel on 13 August 2026. If a path has changed, Kronel itself is closer to the truth than we are.',
+  'Kronel.no (søsterprogrammet vårt uten KI)': 'Kronel.no (our AI-free sister program)',
+  'Hent regnskapet fra Kronel': 'Import your books from Kronel',
+  'Last opp regnskapsdumpen (ZIP) fra Kronel under «Flytt fra Kronel». Myntos viser alt før noe føres, og kobler PDF-er og kvitteringsbilder rett på bilagene.':
+    'Upload the accounting dump (ZIP) from Kronel under "Move from Kronel". Myntos previews everything before posting and binds PDFs and receipt images straight onto each voucher.',
 };
 
 const bundle: TranslationBundle = {

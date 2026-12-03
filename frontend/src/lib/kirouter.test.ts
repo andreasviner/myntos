@@ -4,6 +4,7 @@ import type { KiRouteDecision } from './api';
 import {
   buildContinueInChatHandoff,
   buildKiHandoff,
+  buildOpenChatThreadHandoff,
   consumeKiHandoff,
   safeRouteHref,
   storeKiHandoff,
@@ -181,5 +182,40 @@ describe('KI handoff storage and company isolation', () => {
       level: 'medium',
       createdAt: t0,
     });
+  });
+
+  it('hands off ki_chat_thread once for the matching company so /ki/ opens the moved thread', () => {
+    const store = makeStore();
+    const t0 = 1_700_000_000_000;
+    expect(buildOpenChatThreadHandoff(0, 42, 'medium', t0)).toBeNull();
+    expect(buildOpenChatThreadHandoff(7, 0, 'medium', t0)).toBeNull();
+
+    const handoff = buildOpenChatThreadHandoff(7, 42, 'thinking', t0);
+    expect(handoff).toEqual({
+      kind: 'ki_chat_thread',
+      companyId: 7,
+      threadId: 42,
+      level: 'thinking',
+      createdAt: t0,
+    });
+
+    storeKiHandoff(handoff, store);
+    // Reading as plain ki_chat leaves ki_chat_thread intact.
+    expect(consumeKiHandoff('ki_chat', 7, t0 + 1_000, store)).toBeNull();
+    // Consuming for the matching company returns the thread once and clears it.
+    expect(consumeKiHandoff('ki_chat_thread', 7, t0 + 2_000, store)).toEqual(handoff);
+    expect(consumeKiHandoff('ki_chat_thread', 7, t0 + 2_500, store)).toBeNull();
+
+    // Wrong company clears the handoff rather than delivering it.
+    storeKiHandoff(handoff, store);
+    expect(consumeKiHandoff('ki_chat_thread', 99, t0 + 3_000, store)).toBeNull();
+    expect(consumeKiHandoff('ki_chat_thread', 7, t0 + 3_500, store)).toBeNull();
+
+    // Malformed threadId is rejected.
+    store.setItem(
+      'myntos.ki.handoff',
+      JSON.stringify({ kind: 'ki_chat_thread', companyId: 7, threadId: 'bad', createdAt: t0 }),
+    );
+    expect(consumeKiHandoff('ki_chat_thread', 7, t0 + 4_000, store)).toBeNull();
   });
 });

@@ -15,8 +15,10 @@
  *
  * The chosen level is remembered in this browser (`myntos.ki-niva`). It is a
  * preference about how to ask, not a fact about any company's books, so it is
- * not cleared with the company record; a level the company cannot use now is
- * shown as «Lite» instead, and the remembered choice comes back once it can.
+ * not cleared with the company record; when nothing was chosen (or the
+ * remembered choice is unavailable for the active company), each box defaults
+ * to the highest level the company's current membership supports («Ultra» on
+ * KI Pro/Ekspert, «Smart» on KI Start/Pluss, or «Lite» without a plan/quota).
  */
 
 import { ApiError, getKiStatus, readKiFile, type KiLevel, type KiStatus } from './api';
@@ -72,13 +74,23 @@ export function isAvailable(level: KiLevel, status: KiStatus | null): boolean {
   return level === 'free';
 }
 
-/** The level a box should show: the wanted one if the company can use it now, otherwise Smart (from Ultra) or free. */
+/** Highest KI level the company currently supports, or `'free'` when status is unknown. */
+export function highestAvailableLevel(status: KiStatus | null): KiLevel {
+  if (status === null) return 'free';
+  for (let i = KI_LEVELS.length - 1; i >= 0; i -= 1) {
+    const candidate = KI_LEVELS[i];
+    if (candidate !== undefined && isAvailable(candidate, status)) return candidate;
+  }
+  return 'free';
+}
+
+/**
+ * The level a box should show: the person's remembered choice if the company
+ * can use it now, otherwise the highest level the current membership supports.
+ */
 export function pickLevel(wanted: KiLevel | null, status: KiStatus | null): KiLevel {
   if (wanted !== null && isAvailable(wanted, status)) return wanted;
-  if (wanted === 'ultra' && isAvailable('thinking', status)) return 'thinking';
-  if (isAvailable('free', status)) return 'free';
-  const firstAvailable = status?.levels.find((row) => row.available)?.level;
-  return firstAvailable ?? 'free';
+  return highestAvailableLevel(status);
 }
 
 /**
@@ -656,7 +668,7 @@ export function mountKiInputs(companyId: () => number, scope: ParentNode = docum
       const group = root?.querySelector<HTMLElement>('[data-ki-levels]');
       // A hidden choice is no choice: «Lite», whatever was remembered.
       if (group?.hidden === true) return 'free';
-      return isKiLevel(checked?.value) ? checked.value : 'free';
+      return isKiLevel(checked?.value) ? checked.value : highestAvailableLevel(status);
     },
     answered(asked: KiLevel, answeredAt: KiLevel | null | undefined): void {
       if (asked !== 'free') {

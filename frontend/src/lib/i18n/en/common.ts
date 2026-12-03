@@ -118,6 +118,11 @@ const PATTERNS: readonly PatternRule[] = [
     pattern: /^(\d+) hjelpeartikler$/,
     replace: '$1 help articles',
   },
+  // KI thinking duration
+  {
+    pattern: /^Tenkte i (\d+) s$/,
+    replace: 'Thought for $1 s',
+  },
   {
     pattern: /^Vis alle (\d+) hjelpeartikler$/,
     replace: 'Show all $1 help articles',
@@ -233,11 +238,12 @@ const EXACT: Record<string, string> = {
   'Faktura og EHF': 'Invoicing & EHF',
   '§ 5-1, KID og e-faktura': '§ 5-1, KID & e-invoicing',
   Merverdiavgift: 'Value-added tax (VAT)',
-  'Satser og mva-melding': 'Rates & VAT returns',
-  'Skatt og årsoppgjør': 'Tax & year-end',
-  'AS, ENK, RF-1086 og RR-0002': 'AS, ENK, RF-1086 & RR-0002',
+  'Lønn, timer og HR': 'Payroll, time & HR',
+  'Skattekort, a-melding og ferie': 'Tax cards, A-melding & leave',
+  'Mva, skatt og årsoppgjør': 'VAT, tax & year-end',
+  'Mva, AS/ENK, RF-1086 og RR-0002': 'VAT, AS/ENK, RF-1086 & RR-0002',
   'Bank og SAF-T': 'Bank & SAF-T',
-  'Avstemming og eksport': 'Reconciliation & export',
+  'Avstemming, pain.001 og eksport': 'Reconciliation, pain.001 & export',
   'Analyse og KI-revisor': 'Analysis & AI auditor',
   'Tall over tid og kontroll': 'Trends & anomaly checks',
   'KI i Myntos': 'AI in Myntos',
@@ -436,8 +442,45 @@ const EXACT: Record<string, string> = {
   'Bekreft e-postadressen din': 'Confirm your email address',
   'Send ny bekreftelseslenke': 'Resend confirmation link',
   'Er du sikker på at du vil fortsette?': 'Are you sure you want to continue?',
+  'Selskapet er allerede registrert': 'Company is already registered',
+  'er allerede registrert og bekreftet i et annet regnskap i Myntos. Er du sikker på at du vil fortsette?':
+    'is already registered and verified in another set of books in Myntos. Are you sure you want to continue?',
+  'Da blir også dette regnskapet bekreftet, og begge kan sende mva-meldingen og skattemeldingen for selskapet. Vil du heller føre i det som finnes, ber du en administrator der om tilgang.':
+    'These books will also be marked as verified, and both sets of books will be able to submit VAT and tax returns for the company. If you would rather work in the existing books, ask an administrator there for access.',
   Ja: 'Yes',
   Nei: 'No',
+
+  // --- Shared EHF (e-invoice) setup strings ---
+  'Aktiver sending og mottak av e-faktura': 'Activate sending and receiving of e-invoices',
+  'Aktiver kun sending av e-faktura': 'Activate sending of e-invoices only',
+  'Bekreft med ID-porten og aktiver e-faktura': 'Verify with ID-porten and activate e-invoicing',
+  'Bekreft med ID-porten og slå på mottak': 'Verify with ID-porten and enable receiving',
+  'Aktiver også mottak av leverandørfakturaer som e-faktura (EHF)':
+    'Also enable receiving supplier invoices as e-invoices (EHF)',
+  'Oppdater selskapsadresse': 'Update company address',
+  'Aktiverer e-faktura …': 'Activating e-invoicing …',
+  'Bekrefter selskapet i Altinn og aktiverer e-faktura …':
+    'Verifying the company in Altinn and activating e-invoicing …',
+  'Organisasjonsnummeret er allerede registrert for mottak av e-faktura i et annet regnskapsprogram. Slå av mottak der først for å flytte leverandørfakturaene til Myntos. Sending kan aktiveres med en gang.':
+    'This organisation number is already registered to receive e-invoices in another accounting program. Turn off receiving there first to move supplier invoices to Myntos. Sending can be activated right away.',
+  'E-faktura (EHF) er aktivert for både sending og mottak. Leverandørfakturaer kommer nå rett inn under Mottatt.':
+    'E-invoicing (EHF) is activated for both sending and receiving. Supplier invoices will now arrive straight in Received.',
+  'Eierskapet er bekreftet i Altinn, og e-faktura (EHF) er aktivert for både sending og mottak. Leverandørfakturaer kommer nå rett inn under Mottatt.':
+    'Ownership is verified in Altinn, and e-invoicing (EHF) is activated for both sending and receiving. Supplier invoices will now arrive straight in Received.',
+  'Sending av e-faktura (EHF) er aktivert. Mottak kunne ikke slås på ennå fordi organisasjonsnummeret allerede mottar e-faktura i et annet regnskapsprogram. Slå av mottak der først, og slå det på under Innstillinger for selskapet → E-faktura.':
+    'Sending of e-invoices (EHF) is activated. Receiving could not be turned on yet because this organisation number already receives e-invoices in another accounting program. Turn off receiving there first, then enable it under Company settings → E-invoicing.',
+  'Eierskapet er bekreftet i Altinn, og sending av e-faktura (EHF) er aktivert. Mottak kunne ikke slås på ennå fordi organisasjonsnummeret allerede mottar e-faktura i et annet regnskapsprogram. Slå av mottak der først, og slå det på under Innstillinger for selskapet → E-faktura.':
+    'Ownership is verified in Altinn, and sending of e-invoices (EHF) is activated. Receiving could not be turned on yet because this organisation number already receives e-invoices in another accounting program. Turn off receiving there first, then enable it under Company settings → E-invoicing.',
+  'Sending av e-faktura (EHF) er aktivert. Fakturaer til bedrifter som kan ta imot e-faktura, sendes nå automatisk som EHF når de utstedes.':
+    'Sending of e-invoices (EHF) is activated. Invoices to businesses that can receive e-invoices are now sent automatically as EHF when issued.',
+  'Eierskapet er bekreftet i Altinn, og sending av e-faktura (EHF) er aktivert. Fakturaer til bedrifter som kan ta imot e-faktura, sendes nå automatisk som EHF når de utstedes.':
+    'Ownership is verified in Altinn, and sending of e-invoices (EHF) is activated. Invoices to businesses that can receive e-invoices are now sent automatically as EHF when issued.',
+  'Eierskapet ble ikke bekreftet. Du kan prøve igjen eller bekrefte under «Innstillinger for selskapet».':
+    'Ownership was not verified. You can try again or verify later under "Company settings".',
+  'Eierskapet ble ikke bekreftet. Du kan gjøre det nå eller senere under «Innstillinger for selskapet».':
+    'Ownership was not verified. You can do it now or later under "Company settings".',
+  'Innlogging med ID-porten er ikke slått på i denne installasjonen av Myntos.':
+    'ID-porten sign-in is not enabled in this Myntos installation.',
 
   // --- Common buttons, actions & form labels ---
   Lagre: 'Save',
@@ -904,6 +947,37 @@ const EXACT: Record<string, string> = {
   'Språk i Myntos': 'Language in Myntos',
   'Velg hvilket språk Myntos skal bruke i grensesnittet, e-poster, feilmeldinger og KI-chat. Valget lagres på kontoen din og følger deg på tvers av enheter og portaler.':
     'Choose which language Myntos uses for the interface, emails, error messages, and AI chat. Your choice is saved to your account and follows you across devices and portals.',
+
+  // --- Shared KI mascot loader & collapsible thinking dropdown ---
+  'Leser regnskapet …': 'Reading the accounts …',
+  'Tenker …': 'Thinking …',
+  Tankeprosess: 'Thought process',
+  'Henter resultatregnskap, balanse, fakturaer, frister og relevante bilag …':
+    'Fetching income statement, balance sheet, invoices, deadlines, and relevant vouchers …',
+  'Leste regnskapet.': 'Read the accounts.',
+  'Leste regnskapet. Vurderer svaret …': 'Read the accounts. Working out the answer …',
+  'Vurderer spørsmålet …': 'Working out the answer …',
+  'Leste regnskapet og svarte direkte.': 'Read the accounts and answered directly.',
+  'Svarte direkte uten egen tankeprosess.': 'Answered directly without a separate thought trace.',
+  'Åpner KI-chat …': 'Opening AI chat …',
+  'Fikk ikke åpnet samtalen i KI-chat. Prøv igjen.':
+    'Could not open the conversation in AI chat. Please try again.',
+
+  // --- Shared Kronel sister-program links & banners ---
+  Kronel: 'Kronel',
+  'Kronel.no': 'Kronel.no',
+  'Kronel.no ↗': 'Kronel.no ↗',
+  'Kronel.no (uten KI) ↗': 'Kronel.no (no AI) ↗',
+  'Se Kronel.no ↗': 'Visit Kronel.no ↗',
+  'Flytte fra Kronel': 'Move from Kronel',
+  '. Søsterprogram uten KI:': '. Sister program without AI:',
+  'Søsterprogrammet vårt,': 'Our sister program,',
+  'Tips om søsterprogrammet Kronel': 'About our sister program Kronel',
+  'Vil du ha regnskap helt uten KI?': 'Want accounting completely without AI?',
+  'Prøv søsterprogrammet vårt, Kronel.no (100 % gratis og manuelt)':
+    'Try our sister program, Kronel.no (100% free and manual)',
+  'Vil du heller ha et regnskapsprogram helt uten KI?':
+    'Would you rather use an accounting program completely without AI?',
 };
 
 export const EN_COMMON: TranslationBundle = {

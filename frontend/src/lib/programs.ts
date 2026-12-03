@@ -26,6 +26,8 @@ export interface Program {
    * it is (backend `saft/intake.py`).
    */
   completeExport?: string;
+  /** Whether the complete export is a portable regnskap-dump ZIP whose bilag PDFs/images attach straight onto vouchers. */
+  isDump?: boolean;
   /**
    * Lower case tokens matched against SAF-T SoftwareCompanyName / SIE #PROGRAM
    * when the vendor name alone identifies the product. Left out where the
@@ -107,12 +109,34 @@ export const PROGRAMS: readonly Program[] = [
     exportSummary: 'Nordisk SIE4 (.se/.si), hovedbok/saldobalanse (CSV/Excel) og bilagsarkiv (ZIP).',
   },
   {
+    slug: 'kronel',
+    name: 'Kronel',
+    guide: 'kronel',
+    printout: false,
+    completeExport: 'kronel-dump-….zip',
+    isDump: true,
+    software: 'kronel',
+    softwareId: ['kronel'],
+    exportSummary: 'Regnskapsdump (ZIP med PDF-er, bilder, fakturaer og regnskapsdata) eller SAF-T (ZIP/XML).',
+  },
+  {
     slug: 'luca-regnskap',
     name: 'Luca Regnskap',
     guide: OTHER,
     printout: false,
     software: 'luca',
     exportSummary: 'SAF-T (ZIP/XML), Excel-eksport (hovedbok/saldobalanse), lister og bilagsarkiv (ZIP).',
+  },
+  {
+    slug: 'myntos-dump',
+    name: 'Myntos (regnskapsdump)',
+    guide: OTHER,
+    printout: false,
+    completeExport: 'myntos-dump-….zip',
+    isDump: true,
+    software: 'myntos',
+    softwareId: ['myntos'],
+    exportSummary: 'Myntos regnskapsdump (ZIP med PDF-er, bilder, fakturaer, produkter og regnskapsdata).',
   },
   {
     slug: 'poweroffice-go',
@@ -271,6 +295,13 @@ export function switchedNote(program: Program): string {
  */
 export function exportNote(program: Program | null): string | null {
   if (program?.completeExport === undefined) return null;
+  if (program.isDump) {
+    return (
+      `Fra ${program.name} kan du laste opp regnskapsdumpen (${program.completeExport}) slik den er, ` +
+      'helt uten SAF-T. Myntos leser kontoplan, parter, produkter og bilag, legger bilagsbilder og ' +
+      'PDF-er rett på hvert bilag, og tar vare på fakturaer og resten av arkivet.'
+    );
+  }
   return (
     `Fra ${program.name} kan du laste opp den komplette eksporten (${program.completeExport}) ` +
     'slik den er. Myntos tar ut SAF-T-filen for hvert år, og når du fører, tar Myntos vare på ' +
@@ -304,6 +335,13 @@ export function documentsNote(program: Program): string {
       'Myntos leser både SAF-T og Tripletex Årsregnskap (ZIP/CSV). ' +
       'Kvitteringene og fakturaene bak bilagene henter du fra utskriften av bilagene i ' +
       `${program.name}, i kortet «Vedlegg fra ${program.name}» under, eller som bilags-ZIP.`
+    );
+  }
+  if (program.isDump) {
+    return (
+      `Regnskapsdumpen fra ${program.name} inneholder både bilag, kontoplan, parter, produkter og ` +
+      'alle PDF-er og bilder. Myntos kobler bilagsvedleggene rett på hvert bilag automatisk og ' +
+      'tar vare på resten av arkivet.'
     );
   }
   if (program.completeExport !== undefined) {

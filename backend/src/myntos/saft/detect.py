@@ -52,6 +52,8 @@ ExportType = Literal[
     "saft_xml",
     "saft_zip",
     "complete_export_zip",
+    "kronel_dump",
+    "myntos_dump",
     "tripletex_csv_dump",
     "tripletex_printout_pdf",
     "sie4",
@@ -88,6 +90,8 @@ _EXPORT_LABELS: dict[ExportType, str] = {
     "saft_xml": "SAF-T Financial (XML)",
     "saft_zip": "SAF-T Financial (ZIP)",
     "complete_export_zip": "Komplett eksport (SAF-T og bilag)",
+    "kronel_dump": "Kronel regnskapsdump (ZIP med bilag og PDF-er)",
+    "myntos_dump": "Myntos regnskapsdump (ZIP med bilag og PDF-er)",
     "tripletex_csv_dump": "Tripletex Årsregnskap (CSV-eksport)",
     "tripletex_printout_pdf": "Bilagsutskrift med vedlegg (PDF fra Tripletex)",
     "sie4": "SIE4 regnskapsfil (.se / .si)",
@@ -738,6 +742,47 @@ def _detect_zip(filename: str, stream: BinaryIO, size: int, company_orgnr: str) 
         if "xl/workbook.xml" in lower_names:
             return _detect_xlsx(filename, stream, size)
 
+        # 0. Portable Kronel or Myntos regnskap-dump v1.0 ZIP (no SAF-T needed)
+        dump_meta = formats.inspect_regnskap_dump_zip(archive)
+        if dump_meta is not None:
+            is_kronel = dump_meta.source_program == "kronel"
+            dump_type: ExportType = "kronel_dump" if is_kronel else "myntos_dump"
+            prog_slug = "kronel" if is_kronel else "myntos-dump"
+            prog_name = "Kronel" if is_kronel else "Myntos (regnskapsdump)"
+            org_ok, warn = _orgnr_warning(dump_meta.company_orgnr or None, company_orgnr)
+            years_list = list(dump_meta.fiscal_years)
+            att_note = (
+                f" og {dump_meta.attachment_count} bilagsvedlegg (PDF/bilder) "
+                "som legges rett på bilagene"
+                if dump_meta.attachment_count
+                else ""
+            )
+            return DetectedFile(
+                filename=filename,
+                size=size,
+                export_type=dump_type,
+                export_type_label=_EXPORT_LABELS[dump_type],
+                target_route="ledger_import",
+                ledger_format=dump_type,
+                confidence="high",
+                program_slug=prog_slug,
+                program_name=prog_name,
+                years=years_list,
+                orgnr=dump_meta.company_orgnr or None,
+                orgnr_matches=org_ok,
+                summary=(
+                    f"Regnskapsdump fra {dump_meta.source_program_name}{_years_label(years_list)} "
+                    f"med {dump_meta.voucher_count} bilag{att_note}.{warn}"
+                ),
+                details={
+                    "source_program": dump_meta.source_program,
+                    "vouchers": dump_meta.voucher_count,
+                    "attachments": dump_meta.attachment_count,
+                    "invoices": dump_meta.invoice_count,
+                    "products": dump_meta.product_count,
+                },
+            )
+
         # 1. SAF-T XML members directly inside ZIP or one level nested inside inner ZIPs
         try:
             direct = reader.saft_members(archive)
@@ -1258,12 +1303,37 @@ def supported_programs_catalogue() -> dict[str, Any]:
                     p.supported_formats[0] if p.supported_formats else "saft_zip"
                 ),
                 "supported_formats": list(p.supported_formats),
-                "has_complete_export": "complete_export_zip" in p.supported_formats,
+                "has_complete_export": any(
+                    fmt in p.supported_formats
+                    for fmt in ("complete_export_zip", "kronel_dump", "myntos_dump")
+                ),
                 "export_guide": p.export_hint,
             }
             for p in PROGRAMS
         ],
         "formats": [
+            {
+                "code": "kronel_dump",
+                "label": "Kronel regnskapsdump (ZIP med PDF-er og bilder)",
+                "extensions": [".zip"],
+                "target_route": "ledger_import",
+                "description": (
+                    "Komplett regnskapsdump fra Kronel (kronel-dump-*.zip) uten SAF-T: "
+                    "kontoplan, parter, produkter, bilag med mva og originale bilagsvedlegg "
+                    "(PDF/bilder) lagt rett på hvert bilag."
+                ),
+            },
+            {
+                "code": "myntos_dump",
+                "label": "Myntos regnskapsdump (ZIP med PDF-er og bilder)",
+                "extensions": [".zip"],
+                "target_route": "ledger_import",
+                "description": (
+                    "Komplett regnskapsdump fra Myntos (myntos-dump-*.zip) uten SAF-T: "
+                    "kontoplan, parter, produkter, bilag med mva og originale bilagsvedlegg "
+                    "(PDF/bilder) lagt rett på hvert bilag."
+                ),
+            },
             {
                 "code": "saft",
                 "label": "SAF-T Financial (XML / ZIP / Komplett eksport)",

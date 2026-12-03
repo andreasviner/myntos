@@ -1274,6 +1274,9 @@ async def credit_note(
     else:
         if not lines:
             raise InvalidLineError("kreditnotaen må ha minst en linje")
+        for item in lines:
+            if not item.description.strip():
+                raise InvalidLineError("linjebeskrivelsen kan ikke være tom")
         priced_on = original.delivery_date or original.issue_date or issue_date
         credit_lines = await _build_lines(db, company, lines, priced_on=priced_on)
         credit_doc_rate, credit_doc_amount = _validate_document_discount(

@@ -1,5 +1,6 @@
 ---
 import ClaimedDialog from '../components/ClaimedDialog.astro';
+import KronelBanner from '../components/KronelBanner.astro';
 import Loader from '../components/Loader.astro';
 import Mascot from '../components/Mascot.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
@@ -943,6 +944,8 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
             <a class="btn btn-ghost btn-small" href="/ki/about/">Om KI i Myntos</a>
           </div>
         </div>
+
+        <KronelBanner variant="compact" />
 
         <div class="card">
           <p class="card-hint" id="ki-om">

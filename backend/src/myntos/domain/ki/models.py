@@ -320,6 +320,10 @@ class KiChatMessage(Base):
     company_id: Mapped[int] = mapped_column(ForeignKey("company.id", ondelete="CASCADE"))
     role: Mapped[str] = mapped_column(String(16))
     content: Mapped[str] = mapped_column(Text)
+    #: Optional reasoning/thinking monologue emitted by a reasoning model before
+    #: its visible answer. Shown in a collapsible disclosure and never fed back
+    #: into prompt history.
+    thinking: Mapped[str | None] = mapped_column(Text, default=None)
     level: Mapped[str | None] = mapped_column(String(16))
     requested_level: Mapped[str | None] = mapped_column(String(16))
     # Internal telemetry / cost auditing only; never returned to clients.

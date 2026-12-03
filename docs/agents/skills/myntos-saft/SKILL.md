@@ -1,6 +1,6 @@
 ---
 name: myntos-saft
-description: Check and download the SAF-T Financial XML for a financial year, download a complete repatriation ZIP of the company's entire accounting archive (SAF-T, bilag, issued invoices, bank statements, filings, imported documents), or generate the bokføringsforskriften § 7-5 EEA storage notification letter to Skatteetaten. Use when Skatteetaten asks for SAF-T, when an auditor wants the books, when leaving Myntos or archiving five-year records, or when notifying Skatteetaten about EEA storage.
+description: Check and download the SAF-T Financial XML for a financial year, download a portable non-SAF-T regnskapsdump ZIP (PDFs, images, invoices, CSV reports, and JSON for Kronel or Myntos), download a complete repatriation ZIP of the company's entire accounting archive, or generate the bokføringsforskriften § 7-5 EEA storage notification letter to Skatteetaten. Use when Skatteetaten asks for SAF-T, when moving to Kronel or exporting a full portable backup with PDFs and images, when an auditor wants the books, or when notifying Skatteetaten about EEA storage.
 ---
 
 # SAF-T, complete export, and § 7-5 notification letter
@@ -11,8 +11,15 @@ financial year: the chart of accounts with opening and closing balances,
 customers and suppliers, VAT codes, and every voucher line. Every Norwegian
 accounting program can produce it and most can read it.
 
-Beside single-year SAF-T, this area provides two more read-only downloads:
+Beside single-year SAF-T, this area provides three more read-only downloads:
 
+- **Regnskapsdump (ZIP, non-SAF-T)**: a complete portable accounting dump
+  (`myntos-dump-<orgnr>-<yyyymmdd>.zip`) with all vouchers, accounts, parties,
+  products, bilag PDFs and receipt images, issued invoice PDFs and EHF XMLs,
+  CSV reports, and machine-readable JSON (`regnskap-dump` v1.0). Works without
+  SAF-T eligibility checks and imports directly into **Kronel** («Flytt fra
+  Myntos») or **Myntos** («Importer Myntos-dump») with attachments bound back
+  onto their vouchers.
 - **Complete export (ZIP)**: every year's SAF-T XML together with all archived
   bilag (receipts and PDFs), issued sales invoices (PDF and frozen EHF XML),
   bank statements, statutory filings and receipts (MVA, skattemelding, RF-1086,
@@ -41,7 +48,7 @@ What you must get right:
   only to whoever asked for them, and never paste their contents into the
   conversation.
 
-All four calls only read. They need `read` and no approval, and any role,
+All five calls only read. They need `read` and no approval, and any role,
 «Leser» included: the person most likely to need these files is an auditor or
 owner with read access.
 
@@ -93,6 +100,27 @@ one financial year.
    - For another accounting program: import it there. The file carries the
      ledger and the balances, not the PDFs of the receipts and invoices
      (bilag), which are kept in Myntos.
+
+### Portable regnskapsdump (non-SAF-T ZIP with PDFs, images, and JSON)
+
+- `GET /api/v1/companies/{company_id}/eksport/dump`: returns `application/zip`
+  named `myntos-dump-<orgnr>-<yyyymmdd>.zip` (or
+  `myntos-dump-<orgnr>-<year>-<yyyymmdd>.zip` when optional query parameter
+  `aar` is given). Does not depend on SAF-T validation or 2025+ version rules.
+  Needs only `read`. Contains:
+  - `manifest.json` (`format: "regnskap-dump"`, `format_version: "1.0"`,
+    `source_program: "myntos"`, `includes_saft: false`, SHA-256 file inventory)
+  - `README.txt` (bokmål summary of the dump)
+  - `data/*.json` (company metadata, chart of accounts, dimensions, parties,
+    products, vouchers with exact decimal lines/VAT/attachments, invoices,
+    supplier invoices, fixed assets, bank accounts/rules/statements, incoming
+    documents, payroll with masked FNR only — never plaintext or ciphertext FNR —
+    and statutory filings)
+  - `bilag/`, `fakturaer/`, `bank/`, `mottatt/`, `lonn/`, `innleveringer/`,
+    `importerte-dokumenter/`, `selskap/` (actual PDFs, images, XMLs, and logo)
+  - `rapporter/` (UTF-8-BOM `;`-delimited Norwegian CSV reports: kontoplan,
+    kunder, leverandører, produkter, fakturaer, leverandørfakturaer, plus
+    per-year saldobalanse, bilagsjournal, and hovedbok)
 
 ### Complete export (all SAF-T years + all bilag and documents in one ZIP)
 

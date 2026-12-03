@@ -47,6 +47,13 @@ _MILLION = Decimal(1_000_000)
 _EU_LOCATION_RE = re.compile(r"^(?:eu|europe-[a-z]+\d+)$")
 _PROJECT_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{2,62}$")
 _REASONING_EFFORTS = frozenset({"none", "minimal", "low", "medium", "high", "xhigh"})
+_THINKING_LEVELS: dict[str, str] = {
+    "minimal": "MINIMAL",
+    "low": "LOW",
+    "medium": "MEDIUM",
+    "high": "HIGH",
+    "xhigh": "HIGH",
+}
 
 
 def is_eu_location(location: str) -> bool:
@@ -135,9 +142,15 @@ def build_payload(
     messages: Sequence[dict[str, str]],
     max_tokens: int,
     stream: bool,
+    include_thoughts: bool = False,
     settings: Settings | None = None,
 ) -> dict[str, Any]:
-    """Build a stateless OpenAI-compatible payload with no search or grounding."""
+    """Build a stateless OpenAI-compatible payload with no search or grounding.
+
+    When ``include_thoughts`` is True and reasoning is enabled (``effort != "none"``),
+    requests Gemini thought summaries via Vertex AI's ``extra_body.google.thinking_config``
+    (omitting ``reasoning_effort`` because Vertex AI rejects specifying both).
+    """
     cfg = settings or get_settings()
     payload: dict[str, Any] = {
         "model": model_name(cfg),
@@ -147,7 +160,18 @@ def build_payload(
         "stream": stream,
     }
     effort = cfg.vertex_ai_reasoning_effort.strip().lower()
-    if effort in _REASONING_EFFORTS:
+    if include_thoughts and effort != "none":
+        thinking_config: dict[str, Any] = {"include_thoughts": True}
+        level = _THINKING_LEVELS.get(effort)
+        if level is not None:
+            thinking_config["thinking_level"] = level
+        payload["extra_body"] = {
+            "google": {
+                "thinking_config": thinking_config,
+                "thought_tag_marker": "think",
+            }
+        }
+    elif effort in _REASONING_EFFORTS:
         payload["reasoning_effort"] = effort
     if stream:
         payload["stream_options"] = {"include_usage": True}

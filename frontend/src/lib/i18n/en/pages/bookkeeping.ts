@@ -974,6 +974,14 @@ const PATTERNS: readonly PatternRule[] = [
     replace: (_m, n) =>
       `Archived ${n} ${n.trim() === '1' ? 'document' : 'documents'} from the export.`,
   },
+  {
+    pattern: /^La ([\d\s\u00a0]+) vedlegg rett på bilagene\.$/,
+    replace: (_m, n) => `Attached ${n} ${n.trim() === '1' ? 'file' : 'files'} straight onto vouchers.`,
+  },
+  {
+    pattern: /^Laster opp … (.+) av (.+)\. Hold siden åpen til filen er oppe\.$/,
+    replace: 'Uploading … $1 of $2. Keep this page open until the file finishes uploading.',
+  },
 ];
 
 const EXACT: Record<string, string> = {
@@ -2179,6 +2187,44 @@ const EXACT: Record<string, string> = {
   'programmets mva-oppgjør er krysset av.': 'program\'s VAT settlement are ticked.',
   'regnskapsåret.': 'the financial year.',
   'årene under Årsavslutning, eldste først.': 'the years under Year-end closing, oldest first.',
+
+  // /tidligere-program/ — Portable regnskapsdump (Kronel & Myntos)
+  'Myntos (regnskapsdump)': 'Myntos (accounting dump)',
+  'Fra søsterprogrammet uten KI': 'From our AI-free sister program',
+  'Flytt fra Kronel': 'Move from Kronel',
+  'Last opp en regnskapsdump (': 'Upload an accounting dump (',
+  ') fra Kronel. Kontoplan, parter, produkter, bilag og alle bilagsbilder og PDF-er hentes inn samlet, helt uten SAF-T.':
+    ') from Kronel. Chart of accounts, parties, products, vouchers, and all receipt images and PDFs are imported together, completely without SAF-T.',
+  'Kronel regnskapsdump (.zip)': 'Kronel accounting dump (.zip)',
+  'Les inn fra Kronel': 'Import from Kronel',
+  'Gjenopprett eller flytt mellom selskaper': 'Restore or move between companies',
+  'Importer Myntos-dump': 'Import Myntos dump',
+  ') eksportert fra Myntos under SAF-T. Alle bilag, vedlegg (PDF og bilder), produkter og fakturaer leses inn og vises før noe føres.':
+    ') exported from Myntos under SAF-T. All vouchers, attachments (PDFs and images), products, and invoices are read and previewed before anything is posted.',
+  'Myntos regnskapsdump (.zip)': 'Myntos accounting dump (.zip)',
+  'Les inn Myntos-dump': 'Import Myntos dump',
+  'Kronel regnskapsdump (ZIP)': 'Kronel accounting dump (ZIP)',
+  'Myntos regnskapsdump (ZIP)': 'Myntos accounting dump (ZIP)',
+  'Støttede programmer og eksportformater (20 regnskapsprogrammer)':
+    'Supported programs and export formats (20 accounting programs)',
+  'Regnskapsdump (ZIP med PDF-er, bilder, fakturaer og regnskapsdata) eller SAF-T (ZIP/XML).':
+    'Accounting dump (ZIP with PDFs, images, invoices, and ledger data) or SAF-T (ZIP/XML).',
+  'Myntos regnskapsdump (ZIP med PDF-er, bilder, fakturaer, produkter og regnskapsdata).':
+    'Myntos accounting dump (ZIP with PDFs, images, invoices, products, and ledger data).',
+  'Velg en Kronel regnskapsdump (.zip) først.': 'Choose a Kronel accounting dump (.zip) first.',
+  'Velg en Myntos regnskapsdump (.zip) først.': 'Choose a Myntos accounting dump (.zip) first.',
+  'Velg en regnskapsdump som ZIP-fil (.zip).': 'Choose an accounting dump as a ZIP file (.zip).',
+  'Lastet opp. Myntos leser regnskapsdumpen nå.':
+    'Uploaded. Myntos is reading the accounting dump now.',
+  'Vi fikk ikke lastet opp regnskapsdumpen.': 'Could not upload the accounting dump.',
+  'bilagsvedlegg legges rett på bilagene': 'voucher attachments will be bound directly onto vouchers',
+  'produkter i dumpen': 'products in the dump',
+  'PDF-er og kvitteringsbilder': 'PDFs and receipt images',
+  'Kobles automatisk til hvert bilag': 'Automatically attached to each voucher',
+  Produktregister: 'Product register',
+  'Nye produkter legges til automatisk': 'New products are added automatically',
+  'Bilagsvedleggene (PDF og bilder) kobles automatisk rett på hvert bilag i bilagsarkivet. Øvrige dokumenter som fakturaer, rapporter og vedlegg tas vare på under «Dokumenter fra eksporten» på denne siden.':
+    'Voucher attachments (PDFs and images) are automatically bound directly onto each voucher in the voucher archive. Other documents such as invoices, reports, and files are preserved under "Documents from the export" on this page.',
 };
 
 const bundle: TranslationBundle = {

@@ -157,10 +157,30 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               </span>
             </label>
           </div>
+          {/* E-faktura (EHF) er på som standard for nye selskaper så de er klare til
+              2027-kravet og mottar leverandørfakturaer rett i Myntos. Brukeren kan
+              velge bort mottak (eller hele EHF-oppsettet), og når oppslaget ser at
+              organisasjonsnummeret allerede mottar e-faktura i et annet program,
+              slår vi av mottaksvalget og varsler før noe prøves. */}
+          <fieldset class="oppsett-ehf" id="ehf-oppsett" hidden>
+            <legend>E-faktura (EHF)</legend>
+            <p class="card-hint">
+              Fra 1. januar 2027 skal fakturaer til andre bedrifter sendes som e-faktura (EHF). Med
+              mottak slått på kommer også leverandørfakturaer rett inn under Mottatt i Myntos.
+            </p>
+            <p class="oppsett-ehf-varsel" id="ehf-oppsett-konflikt" hidden></p>
+            <label class="oppsett-sjekk">
+              <input type="checkbox" id="ehf-aktiver-send" checked />
+              <span>Aktiver e-faktura (EHF) for selskapet</span>
+            </label>
+            <label class="oppsett-sjekk oppsett-sjekk-under" id="ehf-aktiver-mottak-rad">
+              <input type="checkbox" id="ehf-aktiver-mottak" checked />
+              <span>Ta også imot leverandørfakturaer som e-faktura (EHF) i Myntos</span>
+            </label>
+            <p class="field-hint" id="ehf-oppsett-merknad" hidden></p>
+          </fieldset>
           {/* «Hopp over» setter opp regnskapet med det som står forhåndsvalgt:
-              dette året og ingen kontonummer. Begge spørsmålene har et svar
-              man kan leve med, og den som bare vil i gang skal ikke måtte
-              lure på om et tomt felt stopper dem. */}
+              dette året, ingen kontonummer og standardvalget for e-faktura. */}
           <div class="oppsett-knapper">
             <button class="btn btn-primary" type="submit" id="opprett">Sett opp regnskapet</button>
             <button type="button" class="btn btn-ghost" id="hopp-over">Hopp over</button>
@@ -198,6 +218,33 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           <h2 id="ferdig-tittel">Regnskapet er satt opp</h2>
           <p class="card-hint" id="ferdig-tekst"></p>
           <p class="status" id="ferdig-status" hidden></p>
+        </div>
+      </div>
+
+      {/* Når selskapet ikke ble hentet fra Altinn i steg 1, eller mottak
+          ventet på at forrige regnskapsprogram skulle slås av, kan brukeren
+          bekrefte med ID-porten og aktivere e-faktura rett her i steg 3. */}
+      <div class="card oppsett-ehf-kort" id="ferdig-ehf-kort" hidden>
+        <h2 id="ferdig-ehf-tittel">Bekreft selskapet og aktiver e-faktura (EHF)</h2>
+        <p class="card-hint" id="ferdig-ehf-tekst"></p>
+        <p class="oppsett-ehf-varsel" id="ferdig-ehf-konflikt" hidden></p>
+        <label class="oppsett-sjekk" id="ferdig-ehf-mottak-rad" hidden>
+          <input type="checkbox" id="ferdig-ehf-mottak" checked />
+          <span>Aktiver også mottak av leverandørfakturaer som e-faktura (EHF)</span>
+        </label>
+        <p class="status" id="ferdig-ehf-status" role="status" hidden></p>
+        <div class="oppsett-knapper">
+          <button type="button" class="btn btn-primary" id="ferdig-ehf-knapp">
+            Bekreft med ID-porten og aktiver e-faktura
+          </button>
+          <a
+            class="btn btn-ghost"
+            id="ferdig-ehf-adresse"
+            href="/organisasjon/#selskap"
+            hidden
+          >
+            Oppdater selskapsadresse
+          </a>
         </div>
       </div>
 
@@ -354,6 +401,63 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
   .oppsett-avslutt {
     margin-top: 0.4rem;
+  }
+
+  /* --- E-faktura i oppsettet ---------------------------------------------- */
+
+  .oppsett-ehf {
+    margin: 0;
+    padding: 0.95rem 1rem 1rem;
+    border: 1px solid var(--accent-line);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+    display: grid;
+    gap: 0.55rem;
+  }
+  .oppsett-ehf legend {
+    padding: 0 0.35rem;
+    font-size: 0.92rem;
+    font-weight: 650;
+    color: var(--fg-strong);
+  }
+  .oppsett-ehf .card-hint,
+  .oppsett-ehf .field-hint {
+    margin: 0;
+  }
+  .oppsett-sjekk {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.55rem;
+    font-size: 0.92rem;
+    color: var(--fg);
+    cursor: pointer;
+  }
+  .oppsett-sjekk input[type='checkbox'] {
+    margin-top: 0.2rem;
+    flex: none;
+    accent-color: var(--accent);
+  }
+  .oppsett-sjekk-under {
+    margin-left: 1.45rem;
+  }
+  .oppsett-ehf-varsel {
+    margin: 0;
+    padding: 0.65rem 0.8rem;
+    border: 1px solid var(--gold-line);
+    border-radius: var(--radius-small);
+    background: var(--gold-soft);
+    color: var(--gold-ink);
+    font-size: 0.86rem;
+    line-height: 1.45;
+  }
+  .oppsett-ehf-kort {
+    display: grid;
+    gap: 0.75rem;
+    border-color: var(--accent-line);
+  }
+  .oppsett-ehf-kort .card-hint,
+  .oppsett-ehf-kort .status {
+    margin: 0;
   }
 
   /* --- Altinn-listen ------------------------------------------------------ */
@@ -557,6 +661,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     ApiError,
     createCompany,
     getGovernmentLoginStatus,
+    getPeppolAvailability,
     governmentLoginStartUrl,
     inviteMember,
     listAuthorizedParties,
@@ -569,14 +674,39 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   } from '../lib/api';
   import { loadCompanies, mountChromeCompanyMenu } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
+  import {
+    activateCompanyEhf,
+    checkCompanyExternalReceiving,
+    completeConfirmAndActivateEhf,
+    startConfirmAndActivateEhf,
+  } from '../lib/ehf-setup';
   import { orgnummer } from '../lib/format';
   import { askClaimedAnyway, confirmOwnership, formatPartyAccess } from '../lib/ownership';
+  import {
+    ACTIVATE_BOTH_LABEL,
+    ACTIVATE_SEND_ONLY_LABEL,
+    CONFIRM_AND_ACTIVATE_LABEL,
+    ENABLE_RECEIVING_LABEL,
+    clearPendingEhfSetup,
+    defaultSetupMode,
+    externalReceivingConflictHint,
+    externalReceivingState,
+    setupOutcomeSentence,
+    takePendingEhfSetup,
+    type EhfSetupMode,
+    type ExternalReceivingState,
+  } from '../lib/peppol';
   import { deletedYear, standing } from '../lib/register';
   // The backend never reflects ID-porten's own error text, since it would be
   // attacker-influenced content rendered in our page: the callback sends a fixed
   // keyword and CALLBACK_ERRORS owns the wording.
   import { callbackErrorMessage } from '../lib/providers';
-  import { loadSession, redirectToLogin, setActiveCompany } from '../lib/session';
+  import {
+    isSandboxOrgnr,
+    loadSession,
+    redirectToLogin,
+    setActiveCompany,
+  } from '../lib/session';
 
   const sideStatus = el<HTMLParagraphElement>('#side-status');
   const digitsOf = (value: string): string => value.replace(/[^0-9]+/g, '');
@@ -917,6 +1047,102 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   });
 
   /** Show the company chosen in step 1, as the confirmation step 2 opens with. */
+  const ehfBlock = el<HTMLFieldSetElement>('#ehf-oppsett');
+  const ehfSendCheck = el<HTMLInputElement>('#ehf-aktiver-send');
+  const ehfReceiveCheck = el<HTMLInputElement>('#ehf-aktiver-mottak');
+  const ehfReceiveRow = el<HTMLLabelElement>('#ehf-aktiver-mottak-rad');
+  const ehfConflict = el<HTMLParagraphElement>('#ehf-oppsett-konflikt');
+  const ehfNote = el<HTMLParagraphElement>('#ehf-oppsett-merknad');
+
+  let peppolAvailable = false;
+  let step2CheckedOrgnr: string | null = null;
+  let step2ElmaTicket = 0;
+  let step2ElmaState: ExternalReceivingState = 'unknown';
+  let step2ReceivingTouched = false;
+
+  /** Oppdater EHF-valgene i steg 2 etter live-oppslag og brukerens valg. */
+  function drawStep2Ehf(orgnr: string, deleted: boolean): void {
+    const offer = peppolAvailable && orgnr.length === 9 && !isSandboxOrgnr(orgnr) && !deleted;
+    show(ehfBlock, offer);
+    if (!offer) return;
+
+    const taken = step2ElmaState === 'taken';
+    if (taken) {
+      ehfConflict.textContent = externalReceivingConflictHint();
+    }
+    show(ehfConflict, taken);
+
+    if (!ehfSendCheck.checked) {
+      ehfReceiveCheck.checked = false;
+      ehfReceiveCheck.disabled = true;
+      show(ehfReceiveRow, false);
+      ehfNote.textContent =
+        'Du kan aktivere e-faktura senere under Innstillinger for selskapet → E-faktura.';
+      show(ehfNote, true);
+      return;
+    }
+
+    ehfReceiveCheck.disabled = false;
+    show(ehfReceiveRow, true);
+    if (!step2ReceivingTouched) {
+      ehfReceiveCheck.checked = defaultSetupMode(step2ElmaState) === 'send_and_receive';
+    }
+
+    if (fromAltinn === orgnr) {
+      ehfNote.textContent =
+        'Selskapet bekreftes i Altinn og e-faktura aktiveres med en gang. Du kan slå av mottak ' +
+        'når som helst under Innstillinger for selskapet → E-faktura.';
+    } else {
+      ehfNote.textContent =
+        'Du bekrefter eierskapet med ID-porten i neste steg, så aktiveres e-faktura automatisk.';
+    }
+    show(ehfNote, true);
+  }
+
+  function checkStep2Ehf(orgnr: string, deleted: boolean): void {
+    if (!peppolAvailable || orgnr.length !== 9 || isSandboxOrgnr(orgnr) || deleted) {
+      drawStep2Ehf(orgnr, deleted);
+      return;
+    }
+    if (step2CheckedOrgnr === orgnr) {
+      drawStep2Ehf(orgnr, deleted);
+      return;
+    }
+    step2CheckedOrgnr = orgnr;
+    step2ElmaState = 'unknown';
+    step2ReceivingTouched = false;
+    ehfSendCheck.checked = true;
+    ehfReceiveCheck.checked = true;
+    drawStep2Ehf(orgnr, deleted);
+
+    const ticket = ++step2ElmaTicket;
+    void getPeppolAvailability(orgnr)
+      .then((res) => {
+        if (ticket !== step2ElmaTicket) return;
+        peppolAvailable = res.available;
+        step2ElmaState = externalReceivingState(res.already_receiving_on_peppol);
+        const currentUnit = registered();
+        const stillDeleted = currentUnit?.orgnr === orgnr && deletedYear(currentUnit) !== null;
+        drawStep2Ehf(orgnr, stillDeleted);
+      })
+      .catch(() => undefined);
+  }
+
+  ehfSendCheck.addEventListener('change', () => {
+    const data = new FormData(selskapForm);
+    const orgnr = digitsOf(String(data.get('orgnr') ?? ''));
+    const unit = registered();
+    const deleted = unit?.orgnr === orgnr && deletedYear(unit) !== null;
+    if (ehfSendCheck.checked && !step2ReceivingTouched) {
+      ehfReceiveCheck.checked = defaultSetupMode(step2ElmaState) === 'send_and_receive';
+    }
+    drawStep2Ehf(orgnr, deleted);
+  });
+
+  ehfReceiveCheck.addEventListener('change', () => {
+    step2ReceivingTouched = true;
+  });
+
   function visValgt(): void {
     const data = new FormData(selskapForm);
     const orgnr = digitsOf(String(data.get('orgnr') ?? ''));
@@ -933,6 +1159,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         Math.min(gone, thisYear),
       );
     }
+    checkStep2Ehf(orgnr, gone !== null);
   }
 
   selskapForm.addEventListener('submit', (event) => {
@@ -984,6 +1211,205 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   // that nobody is waiting on it.
   const MINSTE_VISNING_MS = 700;
 
+  const ferdigEhfCard = el<HTMLDivElement>('#ferdig-ehf-kort');
+  const ferdigEhfTitle = el<HTMLHeadingElement>('#ferdig-ehf-tittel');
+  const ferdigEhfText = el<HTMLParagraphElement>('#ferdig-ehf-tekst');
+  const ferdigEhfConflict = el<HTMLParagraphElement>('#ferdig-ehf-konflikt');
+  const ferdigEhfReceiveRow = el<HTMLLabelElement>('#ferdig-ehf-mottak-rad');
+  const ferdigEhfReceiveCheck = el<HTMLInputElement>('#ferdig-ehf-mottak');
+  const ferdigEhfStatus = el<HTMLParagraphElement>('#ferdig-ehf-status');
+  const ferdigEhfBtn = el<HTMLButtonElement>('#ferdig-ehf-knapp');
+  const ferdigEhfAddressLink = el<HTMLAnchorElement>('#ferdig-ehf-adresse');
+
+  type Step3EhfKind = 'hidden' | 'confirm_and_activate' | 'activate' | 'enable_receiving';
+  let createdCompany: Company | null = null;
+  let step3EhfKind: Step3EhfKind = 'hidden';
+  let step3ElmaState: ExternalReceivingState = 'unknown';
+  let step3ReceivingTouched = false;
+
+  function syncStep3ButtonLabel(): void {
+    if (step3EhfKind === 'enable_receiving') {
+      ferdigEhfBtn.textContent = ENABLE_RECEIVING_LABEL;
+      return;
+    }
+    if (step3EhfKind === 'confirm_and_activate') {
+      ferdigEhfBtn.textContent = CONFIRM_AND_ACTIVATE_LABEL;
+      return;
+    }
+    ferdigEhfBtn.textContent = ferdigEhfReceiveCheck.checked
+      ? ACTIVATE_BOTH_LABEL
+      : ACTIVATE_SEND_ONLY_LABEL;
+  }
+
+  function showStep3EhfCard(
+    kind: Step3EhfKind,
+    options: {
+      elma?: ExternalReceivingState;
+      wantReceiving?: boolean;
+      statusMessage?: string;
+      showAddressLink?: boolean;
+    } = {},
+  ): void {
+    step3EhfKind = kind;
+    if (options.elma !== undefined) step3ElmaState = options.elma;
+    show(ferdigEhfCard, kind !== 'hidden');
+    if (kind === 'hidden') return;
+
+    const taken = step3ElmaState === 'taken';
+    if (taken) ferdigEhfConflict.textContent = externalReceivingConflictHint();
+    show(ferdigEhfConflict, taken);
+    show(ferdigEhfAddressLink, options.showAddressLink === true);
+    setStatus(ferdigEhfStatus, options.statusMessage ?? '');
+
+    if (kind === 'enable_receiving') {
+      ferdigEhfTitle.textContent = 'Slå på mottak av e-faktura (EHF)';
+      ferdigEhfText.textContent =
+        'Sending av e-faktura er allerede aktivert. Når mottak er slått av i det forrige ' +
+        'regnskapsprogrammet, trykker du her for å motta leverandørfakturaer rett i Myntos.';
+      show(ferdigEhfReceiveRow, false);
+    } else if (kind === 'confirm_and_activate') {
+      ferdigEhfTitle.textContent = 'Bekreft selskapet og aktiver e-faktura (EHF)';
+      ferdigEhfText.textContent =
+        'Bekreft eierskapet med ID-porten, så aktiverer vi e-faktura (EHF) i samme steg. Fra ' +
+        '1. januar 2027 skal fakturaer til andre bedrifter sendes som e-faktura, og med mottak ' +
+        'på kommer leverandørfakturaer rett inn under Mottatt.';
+      if (options.wantReceiving !== undefined) {
+        ferdigEhfReceiveCheck.checked = options.wantReceiving;
+      } else if (!step3ReceivingTouched) {
+        ferdigEhfReceiveCheck.checked = defaultSetupMode(step3ElmaState) === 'send_and_receive';
+      }
+      show(ferdigEhfReceiveRow, true);
+    } else {
+      ferdigEhfTitle.textContent = 'Aktiver e-faktura (EHF)';
+      ferdigEhfText.textContent =
+        'Selskapet er bekreftet i Altinn. Trykk under for å aktivere e-faktura (EHF) nå.';
+      if (options.wantReceiving !== undefined) {
+        ferdigEhfReceiveCheck.checked = options.wantReceiving;
+      } else if (!step3ReceivingTouched) {
+        ferdigEhfReceiveCheck.checked = defaultSetupMode(step3ElmaState) === 'send_and_receive';
+      }
+      show(ferdigEhfReceiveRow, true);
+    }
+    syncStep3ButtonLabel();
+  }
+
+  ferdigEhfReceiveCheck.addEventListener('change', () => {
+    step3ReceivingTouched = true;
+    syncStep3ButtonLabel();
+  });
+
+  function applyConfirmedCompany(saved: Company): void {
+    createdCompany = saved;
+    companies = companies.map((item) => (item.id === saved.id ? saved : item));
+    setActiveCompany(saved);
+    mountChromeCompanyMenu(companies, saved);
+  }
+
+  ferdigEhfBtn.addEventListener('click', () => {
+    const company = createdCompany;
+    if (company === null) return;
+
+    const mode: EhfSetupMode =
+      step3EhfKind === 'enable_receiving'
+        ? 'send_and_receive'
+        : ferdigEhfReceiveCheck.checked
+          ? 'send_and_receive'
+          : 'send_only';
+    const wasUnconfirmed = !company.verified;
+
+    ferdigEhfBtn.disabled = true;
+    show(ferdigEhfAddressLink, false);
+    setStatus(
+      ferdigEhfStatus,
+      wasUnconfirmed
+        ? 'Bekrefter selskapet i Altinn og aktiverer e-faktura …'
+        : 'Aktiverer e-faktura …',
+      'ok',
+    );
+
+    const run = async (): Promise<void> => {
+      if (wasUnconfirmed) {
+        const result = await startConfirmAndActivateEhf(company, mode, '/nytt-selskap/', {
+          fallbackToSendOnly: true,
+          onCompanyConfirmed: applyConfirmedCompany,
+        });
+        if (result.status === 'redirecting') return;
+        if (result.status === 'cancelled') {
+          setStatus(
+            ferdigEhfStatus,
+            'Eierskapet ble ikke bekreftet. Du kan gjøre det nå eller senere under «Innstillinger for selskapet».',
+          );
+          return;
+        }
+        const activation = result.activation!;
+        setStatus(
+          el('#ferdig-status'),
+          setupOutcomeSentence({
+            canReceive: activation.standing.can_receive,
+            receivingConflictFallback: activation.receivingConflictFallback,
+            confirmedNow: true,
+          }),
+          'ok',
+        );
+        if (activation.standing.can_receive) {
+          showStep3EhfCard('hidden');
+        } else if (activation.receivingConflictFallback || step3ElmaState === 'taken') {
+          showStep3EhfCard('enable_receiving', { elma: 'taken' });
+        } else {
+          showStep3EhfCard('hidden');
+        }
+        return;
+      }
+
+      const fallbackToSendOnly = step3EhfKind !== 'enable_receiving';
+      const activation = await activateCompanyEhf(company.id, mode, { fallbackToSendOnly });
+      setStatus(
+        el('#ferdig-status'),
+        setupOutcomeSentence({
+          canReceive: activation.standing.can_receive,
+          receivingConflictFallback: activation.receivingConflictFallback,
+          confirmedNow: false,
+        }),
+        'ok',
+      );
+      if (activation.standing.can_receive) {
+        showStep3EhfCard('hidden');
+      } else if (activation.receivingConflictFallback) {
+        showStep3EhfCard('enable_receiving', { elma: 'taken' });
+      } else {
+        showStep3EhfCard('hidden');
+      }
+    };
+
+    void run()
+      .catch((error: unknown) => {
+        if (error instanceof ApiError && error.code === 'company_address_missing') {
+          show(ferdigEhfAddressLink, true);
+        }
+        if (createdCompany?.verified && step3EhfKind === 'confirm_and_activate') {
+          showStep3EhfCard('activate', {
+            wantReceiving: ferdigEhfReceiveCheck.checked,
+            showAddressLink: error instanceof ApiError && error.code === 'company_address_missing',
+            statusMessage:
+              error instanceof ApiError
+                ? error.message
+                : 'Vi fikk ikke aktivert e-faktura akkurat nå. Prøv igjen.',
+          });
+          setStatus(el('#ferdig-status'), 'Eierskapet er bekreftet i Altinn.', 'ok');
+          return;
+        }
+        setStatus(
+          ferdigEhfStatus,
+          error instanceof ApiError
+            ? error.message
+            : 'Vi fikk ikke fullført oppsettet for e-faktura. Prøv igjen.',
+        );
+      })
+      .finally(() => {
+        ferdigEhfBtn.disabled = false;
+      });
+  });
+
   /**
    * Create the books, from the form or from «Hopp over».
    *
@@ -994,6 +1420,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const selskap = new FormData(selskapForm);
     const orgnr = digitsOf(String(selskap.get('orgnr') ?? ''));
     const name = String(selskap.get('name') ?? '').trim();
+    const wantEhf = !ehfBlock.hidden && ehfSendCheck.checked;
+    const chosenMode: EhfSetupMode = ehfReceiveCheck.checked ? 'send_and_receive' : 'send_only';
+    const knownElma = step2ElmaState;
     setStatus(regnskapStatus, '');
     arbeider(true, name);
     const pause = new Promise((resolve) => setTimeout(resolve, MINSTE_VISNING_MS));
@@ -1030,6 +1459,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       .then(async ([company]) => {
         const isFirstCompany = companies.length === 0;
         companies = [...companies, company];
+        createdCompany = company;
+        step3ElmaState = knownElma;
+        step3ReceivingTouched = false;
         // The new books are what the rest of the site should open on, and what
         // the header should say from here on. One call for both: this is where
         // the two used to come apart, storing the new company's id beside the
@@ -1051,11 +1483,37 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
         el('#ferdig-tittel').textContent = `Regnskapet for ${company.name} er satt opp`;
         el('#ferdig-tekst').textContent =
-          'Kontoplanen, mva-kodene og regnskapsåret er på plass. Du kan begynne å føre med én gang.';
+          'Kontoplanen, mva-kodene og regnskapsåret er på plass. Du kan begynne å føre med en gang.';
+        showStep3EhfCard('hidden');
         visSteg('ferdig');
-        el<HTMLInputElement>('#invitasjon-form input[name="email"]').focus();
 
-        if (!provenInAltinn) return;
+        if (!provenInAltinn) {
+          if (wantEhf) {
+            showStep3EhfCard('confirm_and_activate', {
+              elma: knownElma,
+              wantReceiving: chosenMode === 'send_and_receive',
+            });
+            if (knownElma === 'unknown') {
+              void checkCompanyExternalReceiving(company.id, company.orgnr).then((detected) => {
+                if (createdCompany?.id !== company.id || step3EhfKind !== 'confirm_and_activate') {
+                  return;
+                }
+                step3ElmaState = detected;
+                if (detected === 'taken') {
+                  ferdigEhfConflict.textContent = externalReceivingConflictHint();
+                  show(ferdigEhfConflict, true);
+                  if (!step3ReceivingTouched) {
+                    ferdigEhfReceiveCheck.checked = false;
+                    syncStep3ButtonLabel();
+                  }
+                }
+              });
+            }
+          } else {
+            el<HTMLInputElement>('#invitasjon-form input[name="email"]').focus();
+          }
+          return;
+        }
         // Picked out of the Altinn list, so the proof is already in hand: this
         // person is logged in with ID-porten and Altinn just said they may act
         // for it. Confirming here saves a second trip through BankID. Somebody
@@ -1068,15 +1526,61 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               el('#ferdig-status'),
               'Eierskapet er ikke bekreftet. Det kan gjøres senere under «Innstillinger for selskapet».',
             );
+            if (wantEhf) {
+              showStep3EhfCard('confirm_and_activate', {
+                elma: knownElma,
+                wantReceiving: chosenMode === 'send_and_receive',
+              });
+            }
             return;
           }
-          companies = companies.map((item) => (item.id === saved.id ? saved : item));
-          // Same company, now confirmed: the stored record carries the mark, so
-          // the next page load does not open with a red dot that is no longer
-          // true.
-          setActiveCompany(saved);
-          mountChromeCompanyMenu(companies, saved);
-          setStatus(el('#ferdig-status'), 'Eierskapet er bekreftet i Altinn.', 'ok');
+          applyConfirmedCompany(saved);
+
+          if (!wantEhf) {
+            setStatus(el('#ferdig-status'), 'Eierskapet er bekreftet i Altinn.', 'ok');
+            el<HTMLInputElement>('#invitasjon-form input[name="email"]').focus();
+            return;
+          }
+
+          setStatus(
+            el('#ferdig-status'),
+            'Eierskapet er bekreftet i Altinn. Aktiverer e-faktura …',
+            'ok',
+          );
+          try {
+            const activation = await activateCompanyEhf(saved.id, chosenMode, {
+              fallbackToSendOnly: true,
+            });
+            setStatus(
+              el('#ferdig-status'),
+              setupOutcomeSentence({
+                canReceive: activation.standing.can_receive,
+                receivingConflictFallback: activation.receivingConflictFallback,
+                confirmedNow: true,
+              }),
+              'ok',
+            );
+            if (
+              !activation.standing.can_receive &&
+              (activation.receivingConflictFallback || knownElma === 'taken')
+            ) {
+              showStep3EhfCard('enable_receiving', { elma: 'taken' });
+            } else {
+              el<HTMLInputElement>('#invitasjon-form input[name="email"]').focus();
+            }
+          } catch (ehfError: unknown) {
+            setStatus(el('#ferdig-status'), 'Eierskapet er bekreftet i Altinn.', 'ok');
+            showStep3EhfCard('activate', {
+              elma: knownElma,
+              wantReceiving: chosenMode === 'send_and_receive',
+              showAddressLink:
+                ehfError instanceof ApiError && ehfError.code === 'company_address_missing',
+              statusMessage:
+                ehfError instanceof ApiError
+                  ? ehfError.message
+                  : 'E-faktura ble ikke aktivert automatisk. Du kan prøve igjen under.',
+            });
+          }
         } catch (error: unknown) {
           // The books exist and work either way, so this is a note and not a
           // failure. Everything that can go wrong here is answerable from
@@ -1087,6 +1591,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               error instanceof ApiError ? error.message : 'vi fikk ikke kontakt med Altinn.'
             }`,
           );
+          if (wantEhf) {
+            showStep3EhfCard('confirm_and_activate', {
+              elma: knownElma,
+              wantReceiving: chosenMode === 'send_and_receive',
+            });
+          }
         }
       })
       .catch((error: unknown) => {
@@ -1219,9 +1729,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
    * The marker is then dropped from the URL: it describes one arrival, and
    * leaving it there would make a reload re-announce a failure from minutes ago.
    */
-  function meldFraOmInnlogging(): void {
+  function meldFraOmInnlogging(): boolean {
     const marker = new URLSearchParams(window.location.search).get('error');
-    if (marker === null) return;
+    if (marker === null) return false;
+    clearPendingEhfSetup();
     setStatus(
       sideStatus,
       callbackErrorMessage(marker) ?? 'Innloggingen feilet. Prøv en gang til.',
@@ -1229,9 +1740,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const url = new URL(window.location.href);
     url.searchParams.delete('error');
     window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+    return true;
   }
 
-  meldFraOmInnlogging();
+  const returnedWithLoginError = meldFraOmInnlogging();
 
   void loadSession().then(async (session) => {
     if (session === null) {
@@ -1266,6 +1778,94 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       // stepping over: it is the difference between a helpful list and a
       // slightly less helpful one, not between a working page and a broken one.
       companies = [];
+    }
+
+    // Sjekk om installasjonen har e-faktura påslått i bakgrunnen så steg 2
+    // slipper å vente når brukeren går videre.
+    void getPeppolAvailability()
+      .then((res) => {
+        peppolAvailable = res.available;
+        if (!el('#steg-regnskap').hidden) visValgt();
+      })
+      .catch(() => undefined);
+
+    // Kom brukeren nettopp tilbake fra ID-porten for å bekrefte selskapet og
+    // aktivere e-faktura i steg 3? Da fullfører vi steget med en gang.
+    const pendingEhf = returnedWithLoginError ? null : takePendingEhfSetup('/nytt-selskap/');
+    if (pendingEhf !== null) {
+      const target = companies.find((item) => item.id === pendingEhf.companyId);
+      if (target !== undefined) {
+        createdCompany = target;
+        setActiveCompany(target);
+        mountChromeCompanyMenu(companies, target);
+        el('#laster').hidden = true;
+        el('#ferdig-tittel').textContent = `Regnskapet for ${target.name} er satt opp`;
+        el('#ferdig-tekst').textContent =
+          'Kontoplanen, mva-kodene og regnskapsåret er på plass. Du kan begynne å føre med en gang.';
+        visSteg('ferdig');
+        setStatus(
+          el('#ferdig-status'),
+          'Bekrefter selskapet i Altinn og aktiverer e-faktura …',
+          'ok',
+        );
+        try {
+          const result = await completeConfirmAndActivateEhf(target, pendingEhf.mode, {
+            fallbackToSendOnly: true,
+            onCompanyConfirmed: applyConfirmedCompany,
+          });
+          if (result.status === 'cancelled') {
+            setStatus(
+              el('#ferdig-status'),
+              'Eierskapet er ikke bekreftet. Det kan gjøres her eller senere under «Innstillinger for selskapet».',
+            );
+            showStep3EhfCard('confirm_and_activate', {
+              wantReceiving: pendingEhf.mode === 'send_and_receive',
+            });
+          } else if (result.activation !== undefined) {
+            setStatus(
+              el('#ferdig-status'),
+              setupOutcomeSentence({
+                canReceive: result.activation.standing.can_receive,
+                receivingConflictFallback: result.activation.receivingConflictFallback,
+                confirmedNow: !target.verified,
+              }),
+              'ok',
+            );
+            if (
+              !result.activation.standing.can_receive &&
+              result.activation.receivingConflictFallback
+            ) {
+              showStep3EhfCard('enable_receiving', { elma: 'taken' });
+            } else {
+              showStep3EhfCard('hidden');
+            }
+          }
+        } catch (error: unknown) {
+          const confirmedNow = createdCompany?.verified === true;
+          if (confirmedNow) {
+            setStatus(el('#ferdig-status'), 'Eierskapet er bekreftet i Altinn.', 'ok');
+            showStep3EhfCard('activate', {
+              wantReceiving: pendingEhf.mode === 'send_and_receive',
+              showAddressLink: error instanceof ApiError && error.code === 'company_address_missing',
+              statusMessage:
+                error instanceof ApiError
+                  ? error.message
+                  : 'E-faktura ble ikke aktivert automatisk. Prøv igjen under.',
+            });
+          } else {
+            setStatus(
+              el('#ferdig-status'),
+              `Eierskapet ble ikke bekreftet: ${
+                error instanceof ApiError ? error.message : 'vi fikk ikke kontakt med Altinn.'
+              }`,
+            );
+            showStep3EhfCard('confirm_and_activate', {
+              wantReceiving: pendingEhf.mode === 'send_and_receive',
+            });
+          }
+        }
+        return;
+      }
     }
 
     el('#laster').hidden = true;

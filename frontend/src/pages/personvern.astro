@@ -1,4 +1,5 @@
 ---
+import KronelBanner from '../components/KronelBanner.astro';
 import Mascot from '../components/Mascot.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 
@@ -845,10 +846,12 @@ const toc = [
   <p>
     Når et selskap registreres for e-faktura, sender vi selskapets navn, organisasjonsnummer og
     forretningsadresse til tilgangspunktet <strong>Ademico Software</strong>, som frakter
-    fakturaene over Peppol-nettverket. Vi sender ingen e-postadresse eller telefonnummer.
-    Registreringen er bare for sending; mottak av leverandørfakturaer slås bare på når en
-    administrator velger det selv, og da publiseres selskapets organisasjonsnummer i
-    Peppol-nettverket (ELMA/SMP).
+    fakturaene over Peppol-nettverket. Vi sender ingen e-postadresse eller telefonnummer. Ved
+    oppsett av nytt selskap og aktivering av e-faktura er både sending og mottak av
+    leverandørfakturaer valgt som standard (dersom organisasjonsnummeret ikke allerede mottar
+    e-faktura i et annet regnskapsprogram), og da publiseres selskapets organisasjonsnummer i
+    Peppol-nettverket (ELMA/SMP). En administrator kan velge bort mottak ved oppsett eller slå det
+    av og på når som helst under <strong>Innstillinger for selskapet → E-faktura</strong>.
   </p>
   <p>
     Før en faktura til en kunde med organisasjonsnummer utstedes, gjør Myntos et offentlig oppslag
@@ -1134,6 +1137,8 @@ const toc = [
     Se også <a href="/vilkar/">bruksvilkårene</a> og
     <a href="/ansvar/">ansvarsfraskrivelsen</a>. Programmet leveres uten garanti.
   </p>
+
+  <KronelBanner />
     </div>
   </div>
 </BaseLayout>

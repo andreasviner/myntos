@@ -733,6 +733,11 @@ export function createMascotElement(
   return parseSvgElement(renderMascotSvg(pose, options));
 }
 
+/** Build a live `<svg>` DOM node for the animated «Kjerne» mascot loader mark. */
+export function createLoaderMarkSvg(options: RenderLoaderOptions = {}): SVGSVGElement {
+  return parseSvgElement(renderLoaderSvg(options));
+}
+
 export interface LoaderElementOptions {
   /** Visual layout: bare mark, horizontal inline row, or centered screen block. */
   variant?: 'mark' | 'inline' | 'screen';

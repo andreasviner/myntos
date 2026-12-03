@@ -1,0 +1,184 @@
+---
+import KronelLogo from './KronelLogo.astro';
+
+interface Props {
+  /**
+   * `compact`: liten og rolig henvisning rett over KI-av-bryteren på /organisasjon/#ki.
+   * `export`: på /saft/, forklarer at regnskapsdumpen kan tas rett inn i Kronel.
+   * `default`: speilbilde av Kronels myntos_notice.html på offentlige informasjonssider.
+   */
+  variant?: 'default' | 'compact' | 'export';
+  class?: string;
+}
+
+const { variant = 'default', class: className } = Astro.props;
+---
+
+<aside
+  class:list={['kronel-banner', `kronel-banner--${variant}`, className]}
+  aria-label="Tips om søsterprogrammet Kronel"
+>
+  <div class="kronel-banner-left">
+    <KronelLogo class="kronel-banner-logo" />
+    <div class="kronel-banner-copy">
+      <p class="kronel-banner-title">
+        {
+          variant === 'export'
+            ? 'Skal du flytte til et regnskapsprogram helt uten KI?'
+            : 'Vil du heller ha et regnskapsprogram helt uten KI?'
+        }
+      </p>
+      <p class="kronel-banner-text">
+        {
+          variant === 'compact' ? (
+            <>
+              Søsterprogrammet vårt,{' '}
+              <a
+                class="kronel-inline-link"
+                href="https://kronel.no"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Kronel.no
+              </a>
+              , er 100 % gratis, manuelt og laget helt uten kunstig intelligens. Ta ut en
+              regnskapsdump og flytt rett over når du vil.
+            </>
+          ) : variant === 'export' ? (
+            <>
+              Søsterprogrammet vårt,{' '}
+              <a
+                class="kronel-inline-link"
+                href="https://kronel.no"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Kronel.no
+              </a>
+              , er 100 % gratis, manuelt og helt uten kunstig intelligens. Regnskapsdumpen over
+              leses rett inn i Kronel under «Flytt fra Myntos» med alle bilagsbilder og PDF-er.
+            </>
+          ) : (
+            <>
+              Myntos bruker KI der det sparer deg tid, men det passer ikke for alle. Ønsker du et
+              rolig og 100 % gratis regnskapsprogram som er helt manuelt og uten kunstig
+              intelligens, kan du prøve søsterprogrammet vårt,{' '}
+              <a
+                class="kronel-inline-link"
+                href="https://kronel.no"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Kronel.no
+              </a>
+              .
+            </>
+          )
+        }
+      </p>
+    </div>
+  </div>
+  <div class="kronel-banner-actions">
+    {
+      variant === 'compact' && (
+        <a class="btn btn-ghost btn-small" href="/saft/#regnskapsdump">
+          Ta ut regnskapsdump
+        </a>
+      )
+    }
+    <a
+      class="btn kronel-btn btn-small"
+      href="https://kronel.no"
+      target="_blank"
+      rel="noopener noreferrer"
+    >
+      Se Kronel.no ↗
+    </a>
+  </div>
+</aside>
+
+<style>
+  .kronel-banner {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem 1.25rem;
+    padding: 1rem 1.25rem;
+    border-radius: var(--radius);
+    border: 1px solid var(--kronel-line);
+    background: linear-gradient(145deg, var(--kronel-soft), var(--surface) 62%);
+    margin: 1.25rem 0;
+  }
+
+  .kronel-banner--compact {
+    padding: 0.85rem 1.05rem;
+    margin: 0 0 1rem;
+  }
+
+  .kronel-banner--export {
+    margin: 1rem 0 0;
+  }
+
+  .kronel-banner-left {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.9rem;
+    flex: 1 1 20rem;
+    min-width: 0;
+  }
+
+  .kronel-banner-logo {
+    width: 2.5rem;
+    height: 2.5rem;
+    flex-shrink: 0;
+    margin-top: 0.1rem;
+  }
+
+  .kronel-banner--compact .kronel-banner-logo {
+    width: 2.15rem;
+    height: 2.15rem;
+  }
+
+  .kronel-banner-title {
+    margin: 0 0 0.25rem;
+    font-weight: 700;
+    font-size: 0.98rem;
+    color: var(--fg-strong);
+    line-height: 1.3;
+  }
+
+  .kronel-banner-text {
+    margin: 0;
+    font-size: 0.9rem;
+    color: var(--muted);
+    line-height: 1.5;
+    max-width: 56ch;
+  }
+
+  .kronel-inline-link {
+    color: var(--kronel-ink);
+    font-weight: 600;
+  }
+
+  .kronel-banner-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    flex-shrink: 0;
+  }
+
+  .kronel-btn {
+    background: var(--kronel-indigo);
+    color: var(--kronel-fg);
+    border-color: var(--kronel-indigo);
+    white-space: nowrap;
+  }
+
+  .kronel-btn:hover {
+    background: var(--kronel-indigo-hover);
+    border-color: var(--kronel-indigo-hover);
+    color: var(--kronel-fg);
+  }
+</style>

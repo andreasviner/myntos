@@ -7,13 +7,17 @@ skill: myntos-faktura
 
 # Register for e-invoicing
 
-Before Myntos can send a company's invoices as EHF over Peppol, an
-«Administrator» or «Eier» registers the company once under «E-faktura» on the
-company page. Registering enables **sending only**, so any inbox where the
-company currently receives supplier e-invoices is untouched. On the same card,
-an administrator can also explicitly switch **receiving** on or off in
-Peppol (ELMA) so supplier e-invoices arrive directly under «Innkommende
-e-faktura».
+When a new company is set up on «Sett opp regnskapet» (`/nytt-selskap/`),
+Myntos activates **both sending and receiving** of e-invoices (EHF over Peppol)
+by default once ownership is confirmed with ID-porten (unless the organisation
+number already receives EHF in another accounting program, or the user opts
+out). Existing companies without receiving can also activate sending and
+receiving in one click from the overview banner on `/`, on «Faktura»
+(`/faktura/`), or directly inside «Mottatt» (`/innkommende/`).
+
+On the company page under «E-faktura» (`/organisasjon/#efaktura`), an
+«Administrator» or «Eier» can also register sending separately or switch
+**receiving** on or off at any time.
 
 ## They might ask
 

@@ -59,8 +59,10 @@ type for each, so the books show what the farm received for what.
   describes.
 - An investment grant from Innovasjon Norge is not income here: it reduces
   what the thing it paid for cost.
-- Subsidies count in the basis for the jordbruksfradrag, which the tax
-  return works out; Myntos does not file the tax return yet.
+- Subsidies count in the basis for the jordbruksfradrag, which you can set up
+  for an ENK farm under `/buskap/#skattekort` and include in the tax return on
+  `/skattemelding/`:
+  [Set up jordbrukskonto, tømmerkonto and jordbruksfradrag](https://myntos.no/llms/help/farming/set-up-jordbrukskonto-and-tommerkonto.md).
 
 ## Related
 

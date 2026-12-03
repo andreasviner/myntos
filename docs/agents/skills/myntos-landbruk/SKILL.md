@@ -151,21 +151,23 @@ settlement line its driftsgren in `dimension_value_ids` (myntos-kontantstrom),
 and read the result per driftsgren from
 `GET /api/v1/companies/{company_id}/dimensjoner/{dimension_id}/resultat`.
 
-## What is not built yet
+## What is built elsewhere, and what is not built yet
 
-Say so plainly rather than inventing a way round it:
-
-- Importing settlements automatically from Landbrukets Dataflyt. Each
-  settlement is booked from its PDF.
-- Dividing the input VAT on a cost both the farm and its other business use
-  between the two VAT returns. Two returns are built (myntos-mva, «Two
-  meldinger»), and a line goes in the return of its account, but how a shared
-  cost is split is not settled, so Myntos splits nothing: ask the person which
-  return the cost belongs to, or how they and their accountant divide it.
-- Livestock and feed counts at year end, jordbrukskonto, tømmerkonto, the
-  jordbruksfradrag and the skattemelding itself. The year-end accountant does
-  these outside Myntos for now.
-- Fixed assets and depreciation (tractors, buildings).
+- **Already built in sibling skills:** livestock and feed counts, private
+  uttak, `jordbrukskonto`, `tømmerkonto` and `jordbruksfradrag`
+  (`myntos-landbruk-arsoppgjor`); fixed assets and tax depreciation including
+  6 % husdyrbygg and investeringstilskudd (`myntos-anlegg`); ENK and AS
+  skattemelding (`myntos-skattemelding`); two VAT returns (`myntos-mva`); and
+  physical line quantities per driftsgren (`myntos-utvidet`).
+- **Not built yet** — say so plainly rather than inventing a way round it:
+  - Importing settlements automatically from Landbrukets Dataflyt. Each
+    settlement is booked from its PDF.
+  - Automatically dividing the input VAT on a single cost used by both the
+    farm's primærnæring return and a separate alminnelig return. Two returns
+    are built (`myntos-mva`, «Two meldinger»), and each line goes in the
+    return of its account: ask the person which return the cost belongs to, or
+    split it into two lines in the proportion they and their accountant agree
+    on.
 
 ## Refusals, and what to do about each
 

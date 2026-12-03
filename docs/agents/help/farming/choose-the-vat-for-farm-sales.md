@@ -58,8 +58,9 @@ something else.
   «Meldingstype» on the Mva-melding page:
   [Change the VAT period or category](https://myntos.no/llms/help/vat/change-the-vat-period-or-category.md).
 - Other business up to 30 000 kr a year (ex. VAT) can go in the same yearly
-  return. Above that it needs a return of its own, which Myntos cannot file
-  beside the primærnæring one yet.
+  return. Above that it needs a return of its own beside the primærnæring one,
+  which you set up under «Den andre meldingen» on «Mva-melding»:
+  [File two VAT returns](https://myntos.no/llms/help/vat/file-two-vat-returns.md).
 
 ## Related
 

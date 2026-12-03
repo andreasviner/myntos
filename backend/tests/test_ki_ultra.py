@@ -8,7 +8,7 @@ invoicing, and graceful fallback on Vertex AI refusals.
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from decimal import Decimal
 from typing import Any
 
@@ -41,11 +41,14 @@ class VertexAndLoyndWire:
         self.vertex_requests: list[tuple[httpx.Request, dict[str, Any]]] = []
         self.vertex_response: httpx.Response | None = None
         self.vertex_stream_frames: list[str] | None = None
+        self.vertex_stream_handler: Callable[[dict[str, Any]], httpx.Response] | None = None
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         if "aiplatform" in (request.url.host or ""):
             body = json.loads(request.content)
             self.vertex_requests.append((request, body))
+            if body.get("stream") and self.vertex_stream_handler is not None:
+                return self.vertex_stream_handler(body)
             if body.get("stream") and self.vertex_stream_frames is not None:
                 return httpx.Response(
                     200,
@@ -309,3 +312,64 @@ def test_ultra_is_blocked_on_pluss_and_unlocked_on_pro_and_ekspert(
     assert [row["available"] for row in ki_ek["levels"]] == [True, True, True, True]
     # 10.981 NOK used out of 375.00 NOK weekly budget -> 97 % remaining.
     assert ki_ek["weekly"]["remaining_percent"] == 97
+
+
+async def test_ultra_stream_events_requests_include_thoughts_and_separates_thinking(
+    dual_wire: VertexAndLoyndWire, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _enable_vertex(monkeypatch)
+    frame1 = json.dumps({"choices": [{"delta": {"content": "<think>Vurderer RF-1086."}}]})
+    frame2 = json.dumps({"choices": [{"delta": {"content": "</think>\nFristen er 31. januar."}}]})
+    dual_wire.vertex_stream_frames = [
+        f"data: {frame1}",
+        f"data: {frame2}",
+        "data: [DONE]",
+    ]
+    model = loynd.Model(loynd.Level.ULTRA)
+    chunks = [chunk async for chunk in model.stream_events(system="s", prompt="p")]
+
+    assert "".join(c.text for c in chunks if c.kind == "reasoning") == "Vurderer RF-1086."
+    assert "".join(c.text for c in chunks if c.kind == "content") == "Fristen er 31. januar."
+    assert len(dual_wire.vertex_requests) == 1
+    sent_payload = dual_wire.vertex_requests[0][1]
+    assert "reasoning_effort" not in sent_payload
+    assert sent_payload["extra_body"] == {
+        "google": {
+            "thinking_config": {
+                "include_thoughts": True,
+                "thinking_level": "LOW",
+            },
+            "thought_tag_marker": "think",
+        }
+    }
+
+
+async def test_ultra_stream_events_retries_with_reasoning_effort_if_vertex_rejects_extra_body(
+    dual_wire: VertexAndLoyndWire, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _enable_vertex(monkeypatch)
+
+    def respond(body: dict[str, Any]) -> httpx.Response:
+        if "extra_body" in body:
+            return httpx.Response(400, json={"error": {"message": "Unknown name extra_body"}})
+        frames = [
+            f"data: {json.dumps({'choices': [{'delta': {'content': 'Svar uten tanker'}}]})}",
+            "data: [DONE]",
+        ]
+        return httpx.Response(
+            200,
+            text="\n\n".join(frames) + "\n\n",
+            headers={"content-type": "text/event-stream"},
+        )
+
+    dual_wire.vertex_stream_handler = respond
+    model = loynd.Model(loynd.Level.ULTRA)
+    chunks = [chunk async for chunk in model.stream_events(system="s", prompt="p")]
+
+    assert "".join(c.text for c in chunks if c.kind == "content") == "Svar uten tanker"
+    assert not model.fell_back
+    assert model.level is loynd.Level.ULTRA
+    assert len(dual_wire.vertex_requests) == 2
+    assert "extra_body" in dual_wire.vertex_requests[0][1]
+    assert "extra_body" not in dual_wire.vertex_requests[1][1]
+    assert dual_wire.vertex_requests[1][1]["reasoning_effort"] == "low"

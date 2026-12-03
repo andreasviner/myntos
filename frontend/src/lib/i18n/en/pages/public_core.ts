@@ -93,8 +93,8 @@ const EXACT: Record<string, string> = {
   ': 0 kr, for alltid': ': NOK 0, forever',
 
   // --- / (landing page & signed-in dashboard) ---
-  'Myntos: gratis regnskapsprogram for AS og små bedrifter':
-    'Myntos: free Norwegian bookkeeping software for AS and small businesses',
+  'Myntos: gratis regnskapsprogram for AS, ENK og små bedrifter':
+    'Myntos: free Norwegian bookkeeping software for AS, ENK, and small businesses',
   'Hei, jeg er Myntos.': "Hi, I'm Myntos.",
   'La meg ta regnskapet,': 'Let me handle the books,',
   'så kan du drive bedriften.': 'so you can run your business.',
@@ -115,15 +115,14 @@ const EXACT: Record<string, string> = {
   'Last opp kvitteringen eller fakturaen, så fyller Myntos ut beløp, mva og konto. Du bekrefter, og alt føres med dobbel bokføring.':
     'Upload a receipt or invoice and Myntos fills in the amount, VAT, and account. You confirm, and everything is posted using double-entry bookkeeping.',
   'Faktura med EHF': 'Invoicing with EHF',
-  'Kontrollert mot bokføringsforskriften § 5-1 før utstedelse, med KID og e-faktura (EHF) i ett trykk.':
-    'Checked against the Bookkeeping Regulation § 5-1 before issue, with KID reference and e-invoicing (EHF) in one click.',
-  'Datostyrte mva-koder og mva-melding for hver termin, kontrollert hos Skatteetaten før du sender.':
-    'Date-controlled VAT codes and a VAT return for each period, validated with Skatteetaten before you submit.',
-  'Skattemelding og årsoppgjør': 'Tax returns and year-end',
-  'Næringsspesifikasjon og skattemelding for AS og ENK rett til Altinn, pluss RF-1086 og årsregnskap for AS.':
-    'Business specification and tax returns for AS and ENK straight to Altinn, plus RF-1086 and annual accounts for AS.',
-  'Les inn kontoutskriften fra banken. Hver bevegelse kobles til bilaget sitt, og resten fører du rett derfra.':
-    'Import your bank statement. Each transaction is matched to its voucher, and the rest can be posted straight from there.',
+  'Kontrollert mot bokføringsforskriften § 5-1, med KID samt sending og mottak av e-faktura (EHF) over Peppol.':
+    'Checked against the Bookkeeping Regulation § 5-1, with KID reference plus sending and receiving e-invoices (EHF) over Peppol.',
+  'Kjør lønn etter norske 2026-regler med elektronisk skattekort, lønnsslipper, feriepenger, timelister og a-melding.':
+    'Run payroll under Norwegian 2026 rules with electronic tax cards, payslips, holiday pay, timesheets, and A-melding.',
+  'Mva-melding, næringsspesifikasjon og skattemelding for AS og ENK, pluss RF-1086 og årsregnskap (RR-0002) rett til Altinn.':
+    'VAT returns, business specification, and tax returns for AS and ENK, plus RF-1086 and annual accounts (RR-0002) straight to Altinn.',
+  'Les inn kontoutskriften (camt.053) og eksporter betalingsfiler (pain.001). Hver bevegelse kobles til bilaget sitt.':
+    'Import your bank statement (camt.053) and export payment files (pain.001). Each transaction is matched to its voucher.',
   'SAF-T inn og ut': 'SAF-T in and out',
   'Hent hele regnskapet fra Fiken, Tripletex, PowerOffice Go eller Conta, og ta det ut igjen når du vil.':
     'Import your entire set of books from Fiken, Tripletex, PowerOffice Go, or Conta, and export everything again whenever you want.',
@@ -155,8 +154,8 @@ const EXACT: Record<string, string> = {
   'Spørsmål og svar': 'Questions & answers',
   'Vanlige spørsmål': 'Frequently asked questions',
   'Er Myntos virkelig gratis?': 'Is Myntos really free?',
-  'Ja, og det skal det alltid være. Regnskapsprogrammet koster 0 kr, uten betalte nivåer, uten prøveperiode og uten grense for antall bilag, og KI-en som leser bilagene er med. Å levere mva-meldingen og skattemeldingen koster heller ikke noe. Det eneste du kan betale for, er større KI-modeller, og det er et valg.':
-    'Yes, and it always will be. The accounting software costs NOK 0 — with no paid tiers, no trial period, and no voucher limit — and the AI that reads receipts is included. Filing your VAT return and tax return costs nothing either. The only thing you can pay for is larger AI models, and that is optional.',
+  'Ja, og det skal det alltid være. Regnskapsprogrammet koster 0 kr, uten betalte nivåer, uten prøveperiode og uten grense for antall bilag, og KI-en som leser bilagene er med. Å levere mva-melding, a-melding, skattemelding, RF-1086 og årsregnskap koster heller ikke noe. Det eneste du kan betale for, er større KI-modeller, og det er et valg.':
+    'Yes, and it always will be. The accounting software costs NOK 0 — with no paid tiers, no trial period, and no voucher limit — and the AI that reads receipts is included. Filing your VAT return, A-melding, tax return, RF-1086, and annual accounts costs nothing either. The only thing you can pay for is larger AI models, and that is optional.',
   'Les mer om prisen →': 'Read more about pricing →',
   'Passer Myntos for et aksjeselskap?': 'Is Myntos suitable for a limited company (AS)?',
   'Ja, det er laget for små aksjeselskaper og enkeltpersonforetak. Du fører bilag, sender og mottar faktura med EHF, kjører lønn med skattekort, lønnsslipper og a-melding, fører timelister og reiseregninger, avslutter året, og leverer mva-melding og skattemelding med næringsspesifikasjon for både AS og ENK gratis, rett fra regnskapet. For AS fører du også aksjeeierbok og leverer aksjonærregisteroppgave (RF-1086) og årsregnskap til Regnskapsregisteret.':
@@ -167,8 +166,8 @@ const EXACT: Record<string, string> = {
   'Ja. Du kan ha så mange selskaper du vil på samme konto, og du bytter mellom dem fra hvilken som helst side. Hver kunde er et eget regnskap: inviterer du kunden eller en kollega inn, får de tilgang til det ene regnskapet, med en rolle, og ser ingenting av de andre. Har du rettigheter for selskapene i Altinn, kan du hente dem derfra i stedet for å skrive inn organisasjonsnumrene.':
     'Yes. You can hold as many companies as you want on one account and switch between them from any page. Each client has its own separate set of books: when you invite a client or colleague, they get role-based access to that company only and see nothing of the others. If you have access rights for those companies in Altinn, you can import them directly instead of entering organisation numbers.',
   'Om tilgang og roller →': 'About access and roles →',
-  'Kan jeg levere skattemelding for AS gratis i Myntos?':
-    'Can I file an AS tax return for free in Myntos?',
+  'Kan jeg levere skattemelding og årsregnskap gratis i Myntos?':
+    'Can I file tax returns and annual accounts for free in Myntos?',
   'Ja, for både aksjeselskap (AS) og enkeltpersonforetak (ENK). Myntos bygger skattemeldingen og næringsspesifikasjonen fra et avsluttet regnskapsår, Skatteetaten kontrollerer dem, og du sender dem gjennom Altinn etter å ha logget inn med ID-porten. Innsendingen koster ingenting, som resten av programmet. For AS sendes også aksjonærregisteroppgaven (RF-1086) og årsregnskapet til Regnskapsregisteret (RR-0002) rett fra Myntos.':
     'Yes, for both limited companies (AS) and sole proprietorships (ENK). Myntos builds the tax return and business specification from a closed financial year, Skatteetaten validates them, and you submit through Altinn after signing in with ID-porten. Filing costs nothing, just like the rest of the software. For AS, the shareholder register return (RF-1086) and annual accounts to Regnskapsregisteret (RR-0002) are also filed straight from Myntos.',
   'Mer om skattemeldingen →': 'More about tax returns →',
@@ -222,6 +221,19 @@ const EXACT: Record<string, string> = {
   'Kommer du fra et annet regnskapsprogram?': 'Switching from another accounting program?',
   'Last opp SAF-T-filene fra Tripletex, Fiken, PowerOffice eller et annet program. Myntos henter kontoene, kundene og leverandørene, inngående balanse og bilagene, også for tidligere år, og gjør jobben på serveren mens du gjør noe annet.':
     'Upload your SAF-T files from Tripletex, Fiken, PowerOffice, or another program. Myntos imports accounts, customers and suppliers, opening balances, and vouchers — including prior years — in the background on the server while you get on with other work.',
+  'Gjør selskapet klart for e-faktura (EHF) i 2027':
+    'Get your company ready for e-invoicing (EHF) in 2027',
+  'Slå på mottak av e-faktura (EHF)': 'Turn on receiving e-invoices (EHF)',
+  'Sending av e-faktura er på, men mottak er fortsatt av. Slå på mottak nå, så kommer leverandørfakturaer rett inn under Mottatt.':
+    'E-invoice sending is on, but receiving is still off. Turn on receiving now so supplier invoices arrive straight in Received.',
+  'Fra 1. januar 2027 skal fakturaer til andre bedrifter sendes som e-faktura (EHF). Slå på både sending og mottak nå, så kommer leverandørfakturaer rett inn i Myntos.':
+    'From 1 January 2027, invoices to other businesses must be sent as e-invoices (EHF). Turn on both sending and receiving now so supplier invoices arrive straight in Myntos.',
+  'Ikke nå': 'Not now',
+  'Eierskapet ble ikke bekreftet. Du kan prøve igjen når du vil aktivere e-faktura.':
+    'Ownership was not verified. You can try again whenever you want to activate e-invoicing.',
+  'Fikk ikke aktivert e-faktura. Prøv igjen.': 'Could not activate e-invoicing. Please try again.',
+  'Fikk ikke aktivert e-faktura akkurat nå. Prøv igjen.':
+    'Could not activate e-invoicing right now. Please try again.',
   'Se regnskapet år for år': 'View year-by-year reports',
   'Hent fra det gamle programmet': 'Import from your previous program',
   'Inn i år': 'In this year',
@@ -1201,8 +1213,8 @@ const EXACT: Record<string, string> = {
   'Regnskapsprogrammet koster 0 kr, for alltid. Ikke som kampanje, ikke som prøveperiode og ikke opp til et visst antall bilag. Det eneste du kan betale for, er større KI-modeller, med en KI-plan fra 49 kr i måneden eks. mva. Den er et valg: KI-en på nivået «Lite» er med for alle.':
     'The accounting program costs NOK 0, forever. Not as a promotion, not as a trial, and not up to a voucher cap. The only thing you can pay for is larger AI models, with an AI plan starting at NOK 49 per month excl. VAT. That is optional: the "Lite" AI level is included for everyone.',
   'Kommer det en pris på regnskapet senere?': 'Will accounting start costing money later?',
-  'Nei. Føring, faktura, mva-melding, skattemelding og resten av regnskapsprogrammet er gratis, og det skal det alltid være. Et regnskapsprogram som blir dyrt når du først har flyttet inn, er nettopp det Myntos er laget som et svar på. Du kan dessuten alltid ta med deg hele regnskapet ut samme dag: SAF-T-eksport og PDF-arkiv er lovkrav, ikke en funksjon vi kan låse.':
-    'No. Bookkeeping, invoicing, VAT returns, tax returns, and the rest of the accounting program are free and will stay free. Accounting software that gets expensive once you are locked in is precisely what Myntos was built in response to. Besides, you can always take your entire set of books out the same day: SAF-T export and PDF archives are legal requirements, not features we could lock away.',
+  'Nei. Føring, faktura, lønn og a-melding, mva-melding, skattemelding, RF-1086, årsregnskap og resten av regnskapsprogrammet er gratis, og det skal det alltid være. Et regnskapsprogram som blir dyrt når du først har flyttet inn, er nettopp det Myntos er laget som et svar på. Du kan dessuten alltid ta med deg hele regnskapet ut samme dag: SAF-T-eksport og PDF-arkiv er lovkrav, ikke en funksjon vi kan låse.':
+    'No. Bookkeeping, invoicing, payroll and A-melding, VAT returns, tax returns, RF-1086, annual accounts, and the rest of the accounting program are free and will stay free. Accounting software that gets expensive once you are locked in is precisely what Myntos was built in response to. Besides, you can always take your entire set of books out the same day: SAF-T export and PDF archives are legal requirements, not features we could lock away.',
   'Blir noe av det jeg bruker plutselig en betalt funksjon?':
     'Will something I use suddenly become a paid feature?',
   'Nei. Det som er gratis i dag, forblir gratis, også KI-en på nivået «Lite», og det gjelder det som kommer senere i regnskapsprogrammet også. KI-planene låser aldri opp nye funksjoner; de gir sterkere KI-modeller og større ukekvote for løpende driftskostnader. Du kan også selvhoste egne KI-modeller gratis.':
@@ -1286,6 +1298,42 @@ const EXACT: Record<string, string> = {
   Lest: 'Read',
   Ferdig: 'Done',
   'Blir ikke gjort': 'Declined',
+
+  // --- Kronel sibling section & banners on /, /funksjoner/, /ki/about/ ---
+  'Kommer du fra Kronel, Fiken, Tripletex, PowerOffice Go eller Conta?':
+    'Moving from Kronel, Fiken, Tripletex, PowerOffice Go, or Conta?',
+  'To søsken fra samme gjeng': 'Two siblings from the same team',
+  'Vil du heller ha regnskap helt uten KI?': 'Would you rather keep books completely without AI?',
+  'Myntos er laget av de samme menneskene som står bak':
+    'Myntos is made by the same people behind',
+  '. Velg den arbeidsmåten som passer best for deg, og flytt fritt mellom dem med regnskapsdump når du vil.':
+    '. Choose the way of working that suits you best, and move freely between them with an accounting dump whenever you like.',
+  'Gratis regnskap med KI og åpent API': 'Free accounting with AI and an open API',
+  'Du er her': 'You are here',
+  'Innebygd KI i Norge/EU som leser bilag og foreslår føring':
+    'Built-in AI in Norway/EU that reads receipts and suggests entries',
+  'Åpent REST-API og nøkler for egne integrasjoner og agenter':
+    'Open REST API and keys for your own integrations and agents',
+  'Full innlevering til Altinn, lønn, EHF og bankavstemming':
+    'Full Altinn filing, payroll, EHF invoicing, and bank reconciliation',
+  'Eksporter regnskapsdump og flytt rett til Kronel når som helst':
+    'Export an accounting dump and move straight to Kronel at any time',
+  'Rolig, manuelt og 100 % uten KI': 'Calm, manual, and 100% without AI',
+  'Også gratis': 'Also free',
+  '100 % uten kunstig intelligens og uten åpent API':
+    '100% without artificial intelligence and without an open API',
+  'Gratis norsk regnskap med bilag, faktura, mva og årsoppgjør':
+    'Free Norwegian accounting with vouchers, invoicing, VAT, and year-end',
+  'Laget for deg som vil føre manuelt i ro og mak uten mas':
+    'Built for anyone who prefers calm manual bookkeeping without clutter',
+  'Leser Myntos-dumpen rett inn med alle PDF-er og bilder':
+    'Imports the Myntos dump directly with every PDF and receipt image',
+  'Hva er forskjellen på Myntos og Kronel?': 'What is the difference between Myntos and Kronel?',
+  'Begge er 100 % gratis norske regnskapsprogrammer fra de samme utviklerne. Myntos har innebygd KI som leser bilag og hjelper med regnskapet, pluss åpent API for egne integrasjoner og agenter. Kronel er søsterprogrammet for deg som vil ha et helt manuelt regnskapsprogram, 100 % uten KI. Du kan flytte regnskapet fritt mellom dem med en regnskapsdump (ZIP) inkludert alle bilagsbilder og PDF-er.':
+    'Both are 100% free Norwegian accounting programs from the same developers. Myntos includes built-in AI that reads receipts and assists with bookkeeping, plus an open API for custom integrations and agents. Kronel is our sister program for anyone who wants completely manual bookkeeping, 100% without AI. You can move freely between them with an accounting dump (ZIP) containing every receipt image and PDF.',
+  'Sammenlign Myntos og Kronel →': 'Compare Myntos and Kronel →',
+  'Myntos bruker KI der det sparer deg tid, men det passer ikke for alle. Ønsker du et rolig og 100 % gratis regnskapsprogram som er helt manuelt og uten kunstig intelligens, kan du prøve søsterprogrammet vårt,':
+    'Myntos uses AI where it saves you time, but that is not for everyone. If you want a calm, 100% free accounting program that is completely manual and free of artificial intelligence, try our sister program,',
 };
 
 const PATTERNS: readonly PatternRule[] = [

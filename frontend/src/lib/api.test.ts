@@ -538,4 +538,98 @@ describe('KI chat SSE streaming with charts', () => {
       surface: 'help',
     });
   });
+
+  it('dispatches status and tenker frames on streamKiChatMessage and streamRouteKiIntent', async () => {
+    const sse = [
+      `event: status\ndata: ${JSON.stringify({ fase: 'tenker', leser_regnskapet: false })}\n\n`,
+      `event: tenker\ndata: ${JSON.stringify({ tekst: 'Sjekker frist for RF-1086.' })}\n\n`,
+      `event: delta\ndata: ${JSON.stringify({ tekst: 'Fristen er 31. januar.' })}\n\n`,
+      `event: ferdig\ndata: ${JSON.stringify({
+        kind: 'inline_answer',
+        href: '/frister/',
+        label: 'Frister',
+        summary: 'Svar klart.',
+        ki_used: true,
+        prompt: 'når er aksjonær oppgave fristen?',
+        answer: 'Fristen er 31. januar.',
+        thinking: 'Sjekker frist for RF-1086.',
+        reads_books: false,
+        links: [],
+        ki_level: 'thinking',
+        notices: [],
+        tilbud: null,
+        kontantstrom: null,
+        manuelt_bilag: null,
+      })}\n\n`,
+    ].join('');
+
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(sse, {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' },
+        }),
+    );
+    vi.stubGlobal('window', { localStorage: fakeStorage(storedCompany(12)) });
+    vi.stubGlobal('fetch', fetchMock);
+    vi.resetModules();
+    const api = await import('./api');
+
+    const phases: string[] = [];
+    const thoughts: string[] = [];
+    const deltas: string[] = [];
+    const decision = await api.streamRouteKiIntent(12, 'når er aksjonær oppgave fristen?', 'thinking', {
+      onStatus: (s) => phases.push(s.fase),
+      onThinking: (piece) => thoughts.push(piece),
+      onDelta: (piece) => deltas.push(piece),
+    });
+
+    expect(phases).toEqual(['tenker']);
+    expect(thoughts).toEqual(['Sjekker frist for RF-1086.']);
+    expect(deltas).toEqual(['Fristen er 31. januar.']);
+    expect(decision.reads_books).toBe(false);
+    expect(decision.thinking).toBe('Sjekker frist for RF-1086.');
+    expect(decision.answer).toBe('Fristen er 31. januar.');
+
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url.endsWith('/api/v1/companies/12/ki/ruter/strom')).toBe(true);
+    expect(JSON.parse(String(init.body))).toEqual({
+      text: 'når er aksjonær oppgave fristen?',
+      level: 'thinking',
+    });
+  });
+
+  it('sends initial_turn payload when createKiChatThread moves an existing front-page Q&A', async () => {
+    const { api, fetchMock } = await load(storedCompany(12), {
+      id: 77,
+      title: 'når er aksjonær oppgave fristen?',
+      created_at: '2026-12-02T10:00:00Z',
+      updated_at: '2026-12-02T10:00:00Z',
+      messages: [],
+    });
+
+    const created = await api.createKiChatThread(12, {
+      initial_turn: {
+        user_content: 'når er aksjonær oppgave fristen?',
+        assistant_content: 'Fristen er 31. januar.',
+        level: 'free',
+        requested_level: 'free',
+        thinking: 'RF-1086 har frist 31. januar.',
+        notices: [],
+      },
+    });
+    expect(created.id).toBe(77);
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url.endsWith('/api/v1/companies/12/ki/samtaler')).toBe(true);
+    expect(JSON.parse(String(init.body))).toEqual({
+      initial_turn: {
+        user_content: 'når er aksjonær oppgave fristen?',
+        assistant_content: 'Fristen er 31. januar.',
+        level: 'free',
+        requested_level: 'free',
+        thinking: 'RF-1086 har frist 31. januar.',
+        notices: [],
+      },
+    });
+  });
 });

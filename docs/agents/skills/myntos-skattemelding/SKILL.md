@@ -141,9 +141,10 @@ January). The answer:
   cash, and for AS bank accounts) and `debt`. For an ENK without
   regnskapsplikt, bank accounts (`1920`) and bank loans (`2220`) are prefilled
   on the owner's personal return by the banks and are not transferred here.
-  Real estate and shares are left out, because their value for formue is not
-  their book value; `findings` names them, and the person adds them on
-  skatteetaten.no after filing.
+  Real estate and shares use tax-wealth values registered under
+  `/verdipapirer/` (`myntos-verdipapirer`); if unregistered, their book value
+  is left out, `findings` names them, and the person either registers the tax
+  formue value in Myntos or adds them on skatteetaten.no after filing.
 - `has_auditor`, `auditor_name`: whether Enhetsregisteret names a revisor.
   `null` means Myntos has no answer from the register for the company.
 - `findings`: what stops the check (`severity` `feil`, and then `blocked` is
@@ -175,12 +176,12 @@ business, the formue, and every finding, in their words.
 | `post_negativ` | A post Skatteetaten refuses with a minus sign | Look at the entries behind it with the person |
 | `balansen_gar_ikke_opp` | Assets and debt plus equity differ | An account without a post, or a result not moved to equity: read the balance (myntos-regnskap) |
 | `avskrivning_ikke_fort` | The year's depreciation is not posted | Post it (myntos-anlegg), which needs the year reopened if it is closed |
-| `anlegg_ikke_stottet` | A time-limited right or a non-depreciable asset; Myntos sends saldo groups a to j only | Tell the person; they add it on skatteetaten.no |
 | `revisor_ukjent` | Myntos does not know whether the company has a revisor | Fetch the company from Enhetsregisteret (myntos-selskap). It decides whether the revisor must confirm the næringsspesifikasjon |
 | `organisasjonsform_ikke_stottet` | Another organisation form (ANS, DA, SA, …) | Not filed from Myntos (AS and ENK only) |
 
 The merknader worth saying out loud: `formue_eiendom_utelatt` and
-`formue_aksjer_utelatt` (added on skatteetaten.no after filing),
+`formue_aksjer_utelatt` (register tax formue values via `myntos-verdipapirer`
+or add on skatteetaten.no after filing),
 `formue_fra_regnskapet` (the formue is the book values), `revisor_bekrefter`
 (the revisor confirms after the person sends), `annen_endring_i_egenkapital`
 (a capital increase, dividend or private movement not booked separately),

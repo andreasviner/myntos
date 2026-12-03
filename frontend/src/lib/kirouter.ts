@@ -27,6 +27,13 @@ const HANDOFF_TTL_MS = 60_000;
 
 export type KiHandoff =
   | { kind: 'ki_chat'; companyId: number; prompt: string; level: KiLevel; createdAt: number }
+  | {
+      kind: 'ki_chat_thread';
+      companyId: number;
+      threadId: number;
+      level: KiLevel;
+      createdAt: number;
+    }
   | { kind: 'faktura_fyll'; companyId: number; text: string; level: KiLevel; createdAt: number }
   | { kind: 'tilbud_fyll'; companyId: number; tilbud: TilbudPrefill; createdAt: number }
   | {
@@ -124,7 +131,7 @@ export function buildKiHandoff(
   return null;
 }
 
-/** Build a `ki_chat` handoff so the user can continue an inline front-page answer in `/ki/`. */
+/** Build a `ki_chat` handoff so the user can send a routed prompt in `/ki/`. */
 export function buildContinueInChatHandoff(
   companyId: number,
   prompt: string,
@@ -139,6 +146,28 @@ export function buildContinueInChatHandoff(
     kind: 'ki_chat',
     companyId,
     prompt: trimmed,
+    level,
+    createdAt: now,
+  };
+}
+
+/**
+ * Build a `ki_chat_thread` handoff so «Fortsett i KI-chat →» opens the already
+ * created conversation thread on `/ki/` instead of re-asking the question.
+ */
+export function buildOpenChatThreadHandoff(
+  companyId: number,
+  threadId: number,
+  chosenLevel: KiLevel,
+  now: number = Date.now(),
+): KiHandoff | null {
+  if (!Number.isInteger(companyId) || companyId <= 0) return null;
+  if (!Number.isInteger(threadId) || threadId <= 0) return null;
+  const level: KiLevel = isKiLevel(chosenLevel) ? chosenLevel : 'free';
+  return {
+    kind: 'ki_chat_thread',
+    companyId,
+    threadId,
     level,
     createdAt: now,
   };
@@ -216,5 +245,11 @@ export function consumeKiHandoff<K extends KiHandoffKind>(
     }
   }
   if (expired || wrongCompany || !matchedKind) return null;
+  if (expectedKind === 'ki_chat_thread') {
+    const threadId = rec.threadId;
+    if (typeof threadId !== 'number' || !Number.isInteger(threadId) || threadId <= 0) {
+      return null;
+    }
+  }
   return parsed as Extract<KiHandoff, { kind: K }>;
 }

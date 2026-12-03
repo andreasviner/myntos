@@ -75,11 +75,18 @@ client the same way, and each company's books are separate.
    - «Kontonummer» (optional): the account customers pay invoices to, eleven
      digits. No invoice can be issued until one is there. Further accounts
      are added later on the company's settings page.
+   - «E-faktura (EHF)» (shown when e-invoicing is enabled on this Myntos):
+     «Aktiver e-faktura (EHF) for selskapet» and «Ta også imot
+     leverandørfakturaer som e-faktura (EHF) i Myntos» are ticked by default
+     ahead of the 1 January 2027 B2B e-invoicing requirement. Myntos checks
+     automatically whether the organisation number already receives e-invoices
+     in another accounting program; if it does, receiving is unticked with a
+     warning so sending can still be activated right away. Untick receiving (or
+     both) to opt out.
 
-   Press «Sett opp regnskapet». «Hopp over» sets the books up without
-   answering: the first financial year becomes this year and no account
-   number is saved, whatever is typed in the fields. («Tilbake» goes to
-   step 1.)
+   Press «Sett opp regnskapet». «Hopp over» sets the books up with the
+   defaults (this year, no account number, and the default e-faktura setting).
+   («Tilbake» goes to step 1.)
 
    Either button replaces the form with «Setter opp regnskapet for … …»
    and a spinner for a few seconds while the chart of accounts and VAT
@@ -87,9 +94,18 @@ client the same way, and each company's books are separate.
    above it and what was typed still in place.
 
 4. **Step 3, «Ferdig».** «Regnskapet for … er satt opp», and «Kontoplanen,
-   mva-kodene og regnskapsåret er på plass. Du kan begynne å føre med én
-   gang.» If the company came from the Altinn list, the page also says
-   «Eierskapet er bekreftet i Altinn.» What to do from here:
+   mva-kodene og regnskapsåret er på plass. Du kan begynne å føre med en
+   gang.»
+   - If the company came from the Altinn list, ownership is confirmed
+     automatically and e-faktura (sending and receiving, unless opted out or
+     held by another program) is activated right away.
+   - If the organisation number was typed by hand and e-faktura was kept on,
+     the card «Bekreft selskapet og aktiver e-faktura (EHF)» appears: press
+     «Bekreft med ID-porten og aktiver e-faktura» to confirm ownership with
+     ID-porten and activate e-faktura in the same flow (untick «Aktiver også
+     mottak av leverandørfakturaer som e-faktura (EHF)» to activate sending
+     only).
+   What to do from here:
    [After setting up the books](https://myntos.no/llms/help/getting-started/what-to-do-after-setup.md).
 
 ## If something stops them

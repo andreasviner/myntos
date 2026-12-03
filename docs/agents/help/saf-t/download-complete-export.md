@@ -32,9 +32,15 @@ archive into one ZIP file with a `README.txt` manifest and SHA-256 checksums.
    under «Største poster i år»). If they are about to delete the company, the
    same button is also shown at the top of `https://myntos.no/slett-selskap/`
    under «1. Last ned regnskapet først».
-2. Scroll to the «Komplett eksport» card.
-3. Press «Last ned alt (ZIP)».
-4. The browser downloads `myntos-eksport-<organisasjonsnummer>-<yyyymmdd>.zip`.
+2. To download a portable **non-SAF-T regnskapsdump** (best for moving to
+   Kronel or re-importing into Myntos with all bilag images and PDFs intact),
+   go to the «Regnskapsdump (PDF, bilder og data)» card and press «Last ned
+   regnskapsdump (ZIP)» (or «Last ned dump for <år> (ZIP)» for a single year).
+3. For the SAF-T-based repatriation archive, scroll to the «Komplett eksport»
+   card and press «Last ned alt (ZIP)».
+4. The browser downloads `myntos-dump-<organisasjonsnummer>-<yyyymmdd>.zip`
+   (for regnskapsdump) or `myntos-eksport-<organisasjonsnummer>-<yyyymmdd>.zip`
+   (for komplett eksport).
 
 ## What is inside the ZIP
 

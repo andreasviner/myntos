@@ -1,6 +1,6 @@
 ---
 title: What the tax return from Myntos leaves out
-description: What Myntos does not put in the tax return (skattemelding) yet and what the person adds on skatteetaten.no - personal items on an ENK return, real estate and shares in the formue, farm special accounts (jordbrukskonto, tømmerkonto), assets outside saldo groups a to j, and other special cards. Use when someone asks whether Myntos can file the skattemelding for an ENK or AS, or what they still have to fill in themselves.
+description: What Myntos puts in the tax return (skattemelding) for AS and ENK and what the person still finishes or reviews on skatteetaten.no - personal items on an ENK return, unregistered real estate and shares tax valuations, and special corporate cards. Use when someone asks whether Myntos can file the skattemelding for an ENK or AS, or what they still have to fill in themselves.
 pages: /skattemelding/
 skill: myntos-skattemelding
 ---
@@ -9,9 +9,14 @@ skill: myntos-skattemelding
 
 Myntos builds the næringsspesifikasjon and skattemelding for both
 **aksjeselskap (AS)** and **enkeltpersonforetak (ENK)** from the closed year's
-books. Some parts of a tax return do not live in the books, and Myntos leaves
-them alone rather than guessing. The page lists each one that applies as a
-merknad under «Inntektsåret …».
+books, including fixed assets (saldo groups `a`–`j` plus `c2`, linear and
+non-depreciable assets), owned securities and tax formue valuations entered on
+«Verdipapirer og formue» (`/verdipapirer/`), and ENK farm tax cards
+(`jordbrukskonto`, `tømmerkonto`, `jordbruksfradrag`) configured on
+`/buskap/#skattekort`. Some parts of a tax return still live outside the books
+or on Skatteetaten's own personal return, and Myntos leaves them alone rather
+than guessing. The page lists each one that applies as a merknad under
+«Inntektsåret …».
 
 ## They might ask
 
@@ -29,26 +34,28 @@ merknad under «Inntektsåret …».
   «Send inn næringsdelen og fullfør på skatteetaten.no (anbefalt)», so the
   owner opens skatteetaten.no afterwards to review personal items and press
   «Lever».
-- **Real estate and shares in the formue.** Their value for formue is set by
-  Skatteetaten's own rules, not by the books. Add them on skatteetaten.no
-  after sending, under the skattemelding's real estate and shares.
-- **Time-limited rights and assets that are not depreciated.** Myntos sends
-  saldo groups a to j only, and the page says so for any other asset.
-- **Special farming tax cards (jordbrukskonto and tømmerkonto).** Livestock
-  and stock counts from `/buskap/` are included in the ENK varelager
-  specification, while jordbrukskonto (§ 14-82) and skog- og tømmerkonto
-  (§ 14-81) are added on skatteetaten.no if the farm uses them.
-- **The skattemelding's other special cards** (konsernbidrag, SkatteFUNN,
-  restructuring and the like): Myntos leaves Skatteetaten's draft as it is,
-  and the person completes it on skatteetaten.no after sending, if it applies.
+- **Unregistered real estate and shares tax formue values.** Because their
+  tax-wealth value differs from book value, Myntos excludes their book value
+  unless you register their official tax formue value under
+  [Verdipapirer og formue](https://myntos.no/llms/help/tax-return/manage-securities-and-formue.md)
+  (`/verdipapirer/`). If left unregistered, the page shows a merknad and you
+  can add them on skatteetaten.no after sending.
+- **Other special cards** (such as restructuring and special schedules not
+  transmitted in the standard SBS XML): Myntos leaves Skatteetaten's draft as
+  it is, and the person completes it on skatteetaten.no after sending, if it
+  applies. (Calculation schedules for SkatteFUNN, konsernbidrag and
+  rentebegrensning can be prepared under `/konsern/`.)
 
 ## Good to know
 
 - Any other organisation form than AS and ENK (ANS, DA, SA, …) is not filed
-  from Myntos.
+  directly through Altinn from Myntos (DA/ANS deltakerfastsetting schedules can
+  still be prepared under `/konsern/`).
 
 ## Related
 
 - [See what the tax return will say](https://myntos.no/llms/help/tax-return/see-the-tax-return.md)
+- [Manage owned securities and tax formue values](https://myntos.no/llms/help/tax-return/manage-securities-and-formue.md)
+- [Set up jordbrukskonto, tømmerkonto and jordbruksfradrag](https://myntos.no/llms/help/farming/set-up-jordbrukskonto-and-tommerkonto.md)
 - [Check the tax return with Skatteetaten](https://myntos.no/llms/help/tax-return/check-the-tax-return-with-skatteetaten.md)
 - [myntos-skattemelding](https://myntos.no/llms/skills/myntos-skattemelding.md)

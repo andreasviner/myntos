@@ -30,11 +30,14 @@ called back.
 
 - An issued invoice: [Issue an invoice](https://myntos.no/llms/help/invoices/issue-an-invoice.md).
 - For EHF: the company set up for e-invoicing, once, by an
-  «Administrator» or «Eier». Before the first business invoice, the «Faktura»
-  page prompts them to set up e-faktura right on the page («Aktiver e-faktura
-  (EHF)» once confirmed with ID-porten, or «Bekreft selskapet med ID-porten»
-  first), and it can also be managed under «Innstillinger for selskapet» →
-  «E-faktura»:
+  «Administrator» or «Eier». New companies default to activating sending and
+  receiving during setup (`/nytt-selskap/`). Before the first business invoice
+  on «Faktura», an unactivated company sees «Sett opp e-faktura (EHF) før
+  første faktura» right on the page — pressing «Aktiver sending og mottak av
+  e-faktura» (or «Bekreft med ID-porten og aktiver e-faktura» if unconfirmed)
+  activates both sending and receiving by default, with a checkbox to opt out
+  of receiving («Aktiver kun sending av e-faktura»). It can also be managed
+  under «Innstillinger for selskapet» → «E-faktura»:
   [Register for e-invoicing](https://myntos.no/llms/help/company-and-access/register-for-e-invoicing.md).
 - For EHF: the customer's organisation number on the invoice. A customer
   without one gets the PDF.
@@ -85,7 +88,7 @@ by itself when «Krediter» is confirmed:
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| «Sett opp e-faktura (EHF) før første faktura» on «Faktura», or the review stops with «selskapet må være satt opp for e-faktura (EHF) før du kan utstede faktura til en bedrift …» | E-invoicing is the default in Myntos and required before issuing business invoices | Confirm the company with ID-porten if prompted, then press «Aktiver e-faktura (EHF)» (or ask an «Administrator» / «Eier»): [Register for e-invoicing](https://myntos.no/llms/help/company-and-access/register-for-e-invoicing.md). For a private customer, click «Skriv faktura uten e-faktura» |
+| «Sett opp e-faktura (EHF) før første faktura» on «Faktura», or the review stops with «selskapet må være satt opp for e-faktura (EHF) før du kan utstede faktura til en bedrift …» | E-invoicing is the default in Myntos and required before issuing business invoices | Press «Aktiver sending og mottak av e-faktura» (or «Bekreft med ID-porten og aktiver e-faktura» if unconfirmed; untick receiving for «Aktiver kun sending av e-faktura»), or ask an «Administrator» / «Eier»: [Register for e-invoicing](https://myntos.no/llms/help/company-and-access/register-for-e-invoicing.md). For a private customer, click «Skriv faktura uten e-faktura» |
 | The review says «Utsted fakturaen», with «… kan ikke ta imot EHF over Peppol, så fakturaen sendes ikke herfra.» | The customer is not on Peppol for this kind of document | Issue it and send the PDF |
 | Neither «Utsted og send som EHF» nor «Send som EHF» anywhere, and «Om e-faktura» at the bottom says «Denne installasjonen av Myntos har ikke et tilgangspunkt for Peppol» | This Myntos cannot send EHF | Send the PDF |
 | No «Send som EHF» on one invoice | It is a draft, the customer has no organisation number, or it has already been sent | Issue it first; send the PDF to a customer without an organisation number; a sent one is not sent again |
@@ -110,9 +113,11 @@ by itself when «Krediter» is confirmed:
 - Issuing and sending are two steps under one button. If the send fails, the
   invoice is still issued and in the books, and the card says what went
   wrong.
-- Setting up e-invoicing for sending does not change where supplier invoices
-  arrive. Receiving incoming supplier EHF invoices in Myntos is a separate
-  opt-in under «Innstillinger for selskapet» → «E-faktura»:
+- Activating e-invoicing in setup or on «Faktura» enables both sending and
+  receiving by default (unless the organisation number already receives EHF in
+  another accounting program or the user unticks receiving). Receiving can be
+  switched on or off at any time under «Innstillinger for selskapet» →
+  «E-faktura»:
   [Receive and book an e-invoice](https://myntos.no/llms/help/invoices/receive-and-book-an-e-invoice.md).
 
 ## Related

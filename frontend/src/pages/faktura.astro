@@ -1,4 +1,5 @@
 ---
+import ClaimedDialog from '../components/ClaimedDialog.astro';
 import KiInput from '../components/KiInput.astro';
 import Loader from '../components/Loader.astro';
 import Mascot from '../components/Mascot.astro';
@@ -145,8 +146,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     {/* Fra 1. januar 2027 er e-faktura (EHF over Peppol) lovpålagt ved salg til
         andre bokføringspliktige, og e-faktura er standard i Myntos. Når
         installasjonen har tilgangspunkt og selskapet ikke har aktivert sending
-        ennå, møter brukeren dette oppsettet før første faktura — med ett klikk
-        rett på siden straks selskapet er bekreftet i Altinn. Privatkunder
+        ennå, møter brukeren dette oppsettet før første faktura — med sending og
+        mottak slått på som standard (brukeren kan velge bort mottak). Privatkunder
         (B2C) er unntatt fra kravet og kan faktureres uten EHF via lenken under. */}
     <div class="card efaktura-setup" id="efaktura-setup-card" hidden>
       <h2 class="card-title">Sett opp e-faktura (EHF) før første faktura</h2>
@@ -155,23 +156,22 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         e-faktura (EHF), og e-faktura er standard i Myntos. Når du utsteder en faktura til en
         bedrift som kan ta imot e-faktura, sendes den automatisk som EHF.
       </p>
-      <p class="card-hint">
-        Oppsettet gjelder bare <strong>sending</strong> og endrer ikke hvor selskapet mottar
-        leverandørfakturaer.
-      </p>
+      <p class="efaktura-setup-conflict" id="efaktura-setup-conflict" hidden></p>
+      <label class="efaktura-setup-check" id="efaktura-setup-receive-row" hidden>
+        <input type="checkbox" id="efaktura-setup-receive" checked />
+        <span>
+          Ta også imot leverandørfakturaer som e-faktura (EHF) i Myntos (kan slås av når som helst
+          under Selskap → E-faktura)
+        </span>
+      </label>
       <p class="card-hint" id="efaktura-setup-step"></p>
       <p class="status" id="efaktura-setup-status" hidden></p>
       <div class="form-actions">
-        <a
-          class="btn btn-primary"
-          id="efaktura-setup-confirm"
-          href="/organisasjon/#eierskap"
-          hidden
-        >
-          Bekreft selskapet med ID-porten
-        </a>
+        <button type="button" class="btn btn-primary" id="efaktura-setup-confirm" hidden>
+          Bekreft med ID-porten og aktiver e-faktura
+        </button>
         <button type="button" class="btn btn-primary" id="efaktura-setup-activate" hidden>
-          Aktiver e-faktura (EHF)
+          Aktiver sending og mottak av e-faktura
         </button>
         <a class="btn btn-ghost" id="efaktura-setup-settings" href="/organisasjon/#selskap" hidden>
           Oppdater selskapsadresse
@@ -544,18 +544,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           </div>
 
           <div class="review-efaktura" id="review-efaktura" hidden>
+            <p class="efaktura-setup-conflict" id="review-efaktura-conflict" hidden></p>
+            <label class="efaktura-setup-check" id="review-efaktura-receive-row" hidden>
+              <input type="checkbox" id="review-efaktura-receive" checked />
+              <span>Aktiver også mottak av leverandørfakturaer som e-faktura (EHF)</span>
+            </label>
             <p class="status" id="review-efaktura-status" hidden></p>
             <div class="form-actions">
-              <a
-                class="btn btn-primary"
-                id="review-efaktura-confirm"
-                href="/organisasjon/#eierskap"
-                hidden
-              >
-                Bekreft selskapet med ID-porten
-              </a>
+              <button type="button" class="btn btn-primary" id="review-efaktura-confirm" hidden>
+                Bekreft med ID-porten og aktiver e-faktura
+              </button>
               <button type="button" class="btn btn-primary" id="review-efaktura-activate" hidden>
-                Aktiver e-faktura (EHF)
+                Aktiver sending og mottak av e-faktura
               </button>
             </div>
           </div>
@@ -1163,6 +1163,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       </div>
     </section>
   </div>
+  <ClaimedDialog />
 </BaseLayout>
 
 <style>
@@ -1731,6 +1732,30 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   .efaktura-setup .form-actions {
     margin-top: 1rem;
   }
+  .efaktura-setup-check {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.55rem;
+    margin: 0.65rem 0;
+    font-size: 0.92rem;
+    color: var(--fg);
+    cursor: pointer;
+  }
+  .efaktura-setup-check input[type='checkbox'] {
+    margin-top: 0.2rem;
+    flex: none;
+    accent-color: var(--accent);
+  }
+  .efaktura-setup-conflict {
+    margin: 0.65rem 0;
+    padding: 0.65rem 0.8rem;
+    border: 1px solid var(--gold-line);
+    border-radius: var(--radius-small);
+    background: var(--gold-soft);
+    color: var(--gold-ink);
+    font-size: 0.86rem;
+    line-height: 1.45;
+  }
   .efaktura-setup .form-actions .btn {
     flex: 0 1 auto;
   }
@@ -1940,7 +1965,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     previewInvoiceReminder,
     registerCreditNoteRefund,
     registerInvoicePayment,
-    registerPeppol,
     reminderPdfUrl,
     reverseCashFlow,
     sendFaktura,
@@ -1972,12 +1996,20 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     INTERVAL_LABELS,
     LANGUAGE_LABELS,
     formatDocumentDiscount,
+    parseInvoiceLines,
     productToInvoiceLine,
+    type RawInvoiceLine,
   } from '../lib/produkter';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { isVatActiveOn } from '../lib/oppgjor';
   import { normaliseAmount } from '../lib/amount';
   import { el, setStatus, show } from '../lib/dom';
+  import {
+    activateCompanyEhf,
+    checkCompanyExternalReceiving,
+    completeConfirmAndActivateEhf,
+    startConfirmAndActivateEhf,
+  } from '../lib/ehf-setup';
   import { isoDate, kontonummer, kroner, todayIso } from '../lib/format';
   import { mountKiInputs } from '../lib/kiinput';
   import { consumeKiHandoff } from '../lib/kirouter';
@@ -1990,19 +2022,29 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type FormState,
   } from '../lib/invoice-proposal';
   import {
-    ACTIVATE_LABEL,
+    ACTIVATE_BOTH_LABEL,
+    ACTIVATE_SEND_ONLY_LABEL,
+    CONFIRM_AND_ACTIVATE_LABEL,
     ISSUE_AND_SEND_LABEL,
     ISSUE_ONLY_LABEL,
     SEND_AGAIN_LABEL,
     SEND_LABEL,
+    clearPendingEhfSetup,
+    defaultSetupMode,
     delivery,
     deliverySentence,
+    externalReceivingConflictHint,
     needsSetupGate,
     sendable,
     sendingLabel,
     sendingSentence,
+    setupOutcomeSentence,
+    takePendingEhfSetup,
     type Delivery,
+    type EhfSetupMode,
+    type ExternalReceivingState,
   } from '../lib/peppol';
+  import { callbackErrorMessage } from '../lib/providers';
   import { standing } from '../lib/register';
   import {
     canOfferWriteOff,
@@ -2014,7 +2056,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     reminderSubmitLabel,
     summarizeReminderPosting,
   } from '../lib/purring';
-  import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
+  import { canInCompany, loadSession, redirectToLogin, setActiveCompany } from '../lib/session';
 
   const pageStatus = el<HTMLParagraphElement>('#page-status');
   const formStatus = el<HTMLParagraphElement>('#form-status');
@@ -2307,16 +2349,21 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     });
   }
 
-  function readLines(): LinePayload[] {
+  function rawLinesFromDom(): RawInvoiceLine[] {
     return [...linesBox.querySelectorAll<HTMLDivElement>('.line')].map((row) => ({
       description: value(row, 'description'),
-      quantity: value(row, 'quantity') || '1',
-      unit_price: value(row, 'unit_price') || '0',
+      quantity: value(row, 'quantity'),
+      unit_price: value(row, 'unit_price'),
       tax_code: value(row, 'tax_code'),
       unit_code: value(row, 'unit_code'),
-      discount_percent: value(row, 'discount_percent') || '0',
+      discount_percent: value(row, 'discount_percent'),
       income_account_number: row.dataset.incomeAccount || null,
     }));
+  }
+
+  function focusLineField(root: ParentNode, selector: string, index: number, name: string): void {
+    const row = root.querySelectorAll(selector)[index];
+    row?.querySelector<HTMLInputElement>(`[name="${name}"]`)?.focus();
   }
 
   function value(root: ParentNode, name: string): string {
@@ -2341,8 +2388,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   function parsedExchangeRate(): number {
-    const raw = value(form, 'exchange_rate').replace(/\s+/g, '').replace(',', '.');
-    const num = Number(raw);
+    const raw = value(form, 'exchange_rate');
+    if (raw === '') return 0;
+    const normalised = normaliseAmount(raw, 8);
+    if (normalised === null) return 0;
+    const num = Number(normalised);
     return Number.isFinite(num) && num > 0 ? num : 0;
   }
 
@@ -2361,24 +2411,40 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     syncDocumentDiscountUI();
   }
 
-  function fxPayload(): {
-    currency_code: string;
-    exchange_rate?: string;
-    exchange_rate_date?: string | null;
-  } {
+  function fxPayload():
+    | {
+        ok: true;
+        value: {
+          currency_code: string;
+          exchange_rate?: string;
+          exchange_rate_date?: string | null;
+        };
+      }
+    | { ok: false; message: string; focusName: string } {
     const currency = selectedCurrency();
     if (currency === 'NOK') {
-      return { currency_code: 'NOK' };
+      return { ok: true, value: { currency_code: 'NOK' } };
     }
-    const rawRate = value(form, 'exchange_rate').replace(/\s+/g, '').replace(',', '.');
+    const rawRate = value(form, 'exchange_rate');
     const rateDate = blank('exchange_rate_date');
     if (rawRate === '') {
-      return { currency_code: currency };
+      return { ok: true, value: { currency_code: currency } };
+    }
+    const normalised = normaliseAmount(rawRate, 8);
+    if (normalised === null) {
+      return {
+        ok: false,
+        message: 'Valutakurs må være et gyldig tall.',
+        focusName: 'exchange_rate',
+      };
     }
     return {
-      currency_code: currency,
-      exchange_rate: rawRate,
-      exchange_rate_date: rateDate,
+      ok: true,
+      value: {
+        currency_code: currency,
+        exchange_rate: normalised,
+        exchange_rate_date: rateDate,
+      },
     };
   }
 
@@ -2421,19 +2487,49 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     recalculate();
   }
 
-  function documentDiscountPayload(): {
-    document_discount_percent: string;
-    document_discount_amount: string;
-  } {
+  function documentDiscountPayload():
+    | {
+        ok: true;
+        value: {
+          document_discount_percent: string;
+          document_discount_amount: string;
+        };
+      }
+    | { ok: false; message: string; focusName: string } {
     const mode = value(form, 'document_discount_mode') || 'none';
-    const raw = value(form, 'document_discount_value').replace(',', '.');
+    const raw = value(form, 'document_discount_value');
     if (mode === 'percent' && raw !== '') {
-      return { document_discount_percent: raw, document_discount_amount: '0.00' };
+      const normalised = normaliseAmount(raw, 4);
+      if (normalised === null) {
+        return {
+          ok: false,
+          message: 'Fakturarabatt må være et gyldig tall.',
+          focusName: 'document_discount_value',
+        };
+      }
+      return {
+        ok: true,
+        value: { document_discount_percent: normalised, document_discount_amount: '0.00' },
+      };
     }
     if (mode === 'amount' && raw !== '') {
-      return { document_discount_percent: '0', document_discount_amount: raw };
+      const normalised = normaliseAmount(raw, 2);
+      if (normalised === null) {
+        return {
+          ok: false,
+          message: 'Fakturarabatt må være et gyldig tall.',
+          focusName: 'document_discount_value',
+        };
+      }
+      return {
+        ok: true,
+        value: { document_discount_percent: '0', document_discount_amount: normalised },
+      };
     }
-    return { document_discount_percent: '0', document_discount_amount: '0.00' };
+    return {
+      ok: true,
+      value: { document_discount_percent: '0', document_discount_amount: '0.00' },
+    };
   }
 
   /**
@@ -2449,9 +2545,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     let lineSum = 0;
     const buckets = new Map<number, number>();
     for (const row of linesBox.querySelectorAll<HTMLDivElement>('.line')) {
-      const quantity = Number(value(row, 'quantity').replace(',', '.')) || 0;
-      const price = Number(value(row, 'unit_price').replace(',', '.')) || 0;
-      const discount = Number(value(row, 'discount_percent').replace(',', '.')) || 0;
+      const quantity = Number(normaliseAmount(value(row, 'quantity'), 6) ?? '0') || 0;
+      const price = Number(normaliseAmount(value(row, 'unit_price'), 4) ?? '0') || 0;
+      const discount = Number(normaliseAmount(value(row, 'discount_percent'), 4) ?? '0') || 0;
       const rate = rateFor(value(row, 'tax_code'));
       const lineNet = quantity * price * (1 - discount / 100);
       lineSum += lineNet;
@@ -2461,7 +2557,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     }
 
     const mode = value(form, 'document_discount_mode') || 'none';
-    const discVal = Number(value(form, 'document_discount_value').replace(',', '.')) || 0;
+    const discVal =
+      Number(
+        normaliseAmount(value(form, 'document_discount_value'), mode === 'percent' ? 4 : 2) ?? '0',
+      ) || 0;
     let allowance = 0;
     let vat = 0;
     if (mode === 'percent' && discVal > 0 && lineSum > 0) {
@@ -2516,34 +2615,63 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     return text === '' ? null : text;
   }
 
-  function payload() {
+  function buildPayload() {
+    const parsedLines = parseInvoiceLines(rawLinesFromDom());
+    if (!parsedLines.ok) {
+      return {
+        ok: false as const,
+        message: parsedLines.error.message,
+        focus: () =>
+          focusLineField(linesBox, '.line', parsedLines.error.index, parsedLines.error.field),
+      };
+    }
+    const fx = fxPayload();
+    if (!fx.ok) {
+      return {
+        ok: false as const,
+        message: fx.message,
+        focus: () => form.querySelector<HTMLInputElement>(`[name="${fx.focusName}"]`)?.focus(),
+      };
+    }
+    const discount = documentDiscountPayload();
+    if (!discount.ok) {
+      return {
+        ok: false as const,
+        message: discount.message,
+        focus: () =>
+          form.querySelector<HTMLInputElement>(`[name="${discount.focusName}"]`)?.focus(),
+      };
+    }
     const partyId = partySelect.value === '' ? null : Number(partySelect.value);
     const language = (value(form, 'language') === 'en' ? 'en' : 'nb') as InvoiceLanguage;
     return {
-      party_id: partyId,
-      // Only sent when no registered customer was chosen: the backend takes the
-      // party's own details in that case, and sending both would invite them to
-      // disagree.
-      buyer_name: partyId === null ? blank('buyer_name') : null,
-      buyer_orgnr: partyId === null ? blank('buyer_orgnr') : null,
-      buyer_address_line: partyId === null ? blank('buyer_address_line') : null,
-      buyer_postal_code: partyId === null ? blank('buyer_postal_code') : null,
-      buyer_city: partyId === null ? blank('buyer_city') : null,
-      buyer_is_business:
-        form.querySelector<HTMLInputElement>('[name="buyer_is_business"]')?.checked ?? true,
-      delivery_date: blank('delivery_date'),
-      delivery_place: blank('delivery_place'),
-      due_date: blank('due_date'),
-      buyer_reference: blank('buyer_reference'),
-      ...kontoPayload(),
-      ...kidPayload(),
-      ...fxPayload(),
-      ...documentDiscountPayload(),
-      language,
-      note: blank('note'),
-      reverse_charge:
-        form.querySelector<HTMLInputElement>('[name="reverse_charge"]')?.checked ?? false,
-      lines: readLines(),
+      ok: true as const,
+      body: {
+        party_id: partyId,
+        // Only sent when no registered customer was chosen: the backend takes the
+        // party's own details in that case, and sending both would invite them to
+        // disagree.
+        buyer_name: partyId === null ? blank('buyer_name') : null,
+        buyer_orgnr: partyId === null ? blank('buyer_orgnr') : null,
+        buyer_address_line: partyId === null ? blank('buyer_address_line') : null,
+        buyer_postal_code: partyId === null ? blank('buyer_postal_code') : null,
+        buyer_city: partyId === null ? blank('buyer_city') : null,
+        buyer_is_business:
+          form.querySelector<HTMLInputElement>('[name="buyer_is_business"]')?.checked ?? true,
+        delivery_date: blank('delivery_date'),
+        delivery_place: blank('delivery_place'),
+        due_date: blank('due_date'),
+        buyer_reference: blank('buyer_reference'),
+        ...kontoPayload(),
+        ...kidPayload(),
+        ...fx.value,
+        ...discount.value,
+        language,
+        note: blank('note'),
+        reverse_charge:
+          form.querySelector<HTMLInputElement>('[name="reverse_charge"]')?.checked ?? false,
+        lines: parsedLines.lines,
+      },
     };
   }
 
@@ -3134,28 +3262,65 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     el('#form-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
+  let externalReceiving: ExternalReceivingState = 'unknown';
+  let setupReceivingTouched = false;
+
+  function selectedSetupMode(receiveInputId: string): EhfSetupMode {
+    return el<HTMLInputElement>(receiveInputId).checked ? 'send_and_receive' : 'send_only';
+  }
+
+  function syncSetupLabels(): void {
+    const setupReceive = el<HTMLInputElement>('#efaktura-setup-receive');
+    const reviewReceive = el<HTMLInputElement>('#review-efaktura-receive');
+    el<HTMLButtonElement>('#efaktura-setup-activate').textContent = setupReceive.checked
+      ? ACTIVATE_BOTH_LABEL
+      : ACTIVATE_SEND_ONLY_LABEL;
+    el<HTMLButtonElement>('#review-efaktura-activate').textContent = reviewReceive.checked
+      ? ACTIVATE_BOTH_LABEL
+      : ACTIVATE_SEND_ONLY_LABEL;
+    el<HTMLButtonElement>('#efaktura-setup-confirm').textContent = CONFIRM_AND_ACTIVATE_LABEL;
+    el<HTMLButtonElement>('#review-efaktura-confirm').textContent = CONFIRM_AND_ACTIVATE_LABEL;
+  }
+
   function renderSetupCard(): void {
     el('#efaktura-setup-date').textContent = isoDate(catalogue.e_invoice_mandatory_from);
-    el<HTMLButtonElement>('#efaktura-setup-activate').textContent = ACTIVATE_LABEL;
-    el<HTMLButtonElement>('#review-efaktura-activate').textContent = ACTIVATE_LABEL;
     const confirmed = peppol?.company_confirmed === true;
+    const taken = externalReceiving === 'taken';
+    const setupReceive = el<HTMLInputElement>('#efaktura-setup-receive');
+    const reviewReceive = el<HTMLInputElement>('#review-efaktura-receive');
+    if (!setupReceivingTouched) {
+      const wantReceive = defaultSetupMode(externalReceiving) === 'send_and_receive';
+      setupReceive.checked = wantReceive;
+      reviewReceive.checked = wantReceive;
+    }
+    const conflictText = taken ? externalReceivingConflictHint() : '';
+    el('#efaktura-setup-conflict').textContent = conflictText;
+    el('#review-efaktura-conflict').textContent = conflictText;
+    show(el('#efaktura-setup-conflict'), taken);
+    show(el('#review-efaktura-conflict'), taken);
+    show(el('#efaktura-setup-receive-row'), mayRegister);
+    show(el('#review-efaktura-receive-row'), mayRegister);
+
     const step = el('#efaktura-setup-step');
-    if (!confirmed) {
+    if (!confirmed && mayRegister) {
       step.textContent =
-        'Steg 1: Bekreft selskapet med ID-porten så bare de som kan handle for selskapet kan ' +
-        'sende fakturaer i dets navn. Steg 2: Kom tilbake hit og aktiver e-faktura med ett klikk.';
+        'Bekreft selskapet med ID-porten, så aktiverer vi e-faktura (EHF) automatisk i samme steg.';
+    } else if (!confirmed) {
+      step.textContent =
+        'En eier eller administrator må bekrefte selskapet med ID-porten og aktivere e-faktura ' +
+        'under Organisasjon → E-faktura før selskapet kan utstede fakturaer til andre bedrifter.';
     } else if (mayRegister) {
       step.textContent =
-        'Selskapet er bekreftet i Altinn. Trykk på knappen under for å aktivere e-faktura ' +
-        'med en gang.';
+        'Selskapet er bekreftet i Altinn. Trykk på knappen under for å aktivere e-faktura med en gang.';
     } else {
       step.textContent =
-        'En eier eller administrator må aktivere e-faktura én gang under Organisasjon → ' +
-        'E-faktura før selskapet kan utstede fakturaer til andre bedrifter.';
+        'En eier eller administrator må aktivere e-faktura under Organisasjon → E-faktura før ' +
+        'selskapet kan utstede fakturaer til andre bedrifter.';
     }
-    show(el('#efaktura-setup-confirm'), !confirmed);
+    show(el('#efaktura-setup-confirm'), !confirmed && mayRegister);
     show(el('#efaktura-setup-activate'), confirmed && mayRegister);
     show(el('#efaktura-setup-settings'), false);
+    syncSetupLabels();
   }
 
   function updateEfakturaNote(): void {
@@ -3292,8 +3457,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     issueOnlyButton.disabled = waiting;
     show(issueOnlyButton, sends && !blocked && !setupBlocked);
     const confirmed = peppol?.company_confirmed === true;
-    show(el('#review-efaktura'), setupBlocked && (!confirmed || mayRegister));
-    show(el('#review-efaktura-confirm'), setupBlocked && !confirmed);
+    show(el('#review-efaktura'), setupBlocked && mayRegister);
+    show(el('#review-efaktura-confirm'), setupBlocked && !confirmed && mayRegister);
     show(el('#review-efaktura-activate'), setupBlocked && confirmed && mayRegister);
     if (!setupBlocked) setStatus(el('#review-efaktura-status'), '');
     const where = deliverySentence(how, saved, catalogue.e_invoice_mandatory_from);
@@ -3393,7 +3558,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       [
         'Linjer',
         `${saved.lines.length} ${saved.lines.length === 1 ? 'linje' : 'linjer'}` +
-          (saved.lines.length > 0 ? `: ${saved.lines[0]?.description ?? ''}` : ''),
+          ((saved.lines[0]?.description.trim() ?? '') !== ''
+            ? `: ${saved.lines[0]?.description.trim()}`
+            : ''),
       ],
       ['Sum eks. mva', formatMoney(saved.net_total, saved.currency_code)],
       ['Merverdiavgift', formatMoney(saved.vat_total, saved.currency_code)],
@@ -3772,13 +3939,25 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     }
   }
 
-  async function save(): Promise<Faktura> {
+  async function save(body: Parameters<typeof createFaktura>[1]): Promise<Faktura> {
     await registerBuyer();
-    const body = payload();
+    const partyId = partySelect.value === '' ? null : Number(partySelect.value);
+    const finalBody =
+      partyId !== null && body.party_id === null
+        ? {
+            ...body,
+            party_id: partyId,
+            buyer_name: null,
+            buyer_orgnr: null,
+            buyer_address_line: null,
+            buyer_postal_code: null,
+            buyer_city: null,
+          }
+        : body;
     const saved =
       editing === null
-        ? await createFaktura(company.id, body)
-        : await updateFaktura(company.id, editing.id, body);
+        ? await createFaktura(company.id, finalBody)
+        : await updateFaktura(company.id, editing.id, finalBody);
     editing = saved;
     await refresh();
     return saved;
@@ -4940,25 +5119,27 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     creditLinesBody.append(tr);
   }
 
-  function readCreditLines(): LinePayload[] {
-    return [...creditLinesBody.querySelectorAll<HTMLTableRowElement>('tr')].map((tr) => ({
-      description: value(tr, 'description'),
-      quantity: value(tr, 'quantity').replace(',', '.') || '1',
-      unit_price: value(tr, 'unit_price').replace(',', '.') || '0',
-      tax_code: tr.dataset.taxCode ?? defaultTaxCode(),
-      unit_code: tr.dataset.unitCode ?? catalogue.default_unit,
-      discount_percent: value(tr, 'discount_percent').replace(',', '.') || '0',
-      income_account_number: tr.dataset.incomeAccount || null,
-    }));
+  function readCreditLines() {
+    return parseInvoiceLines(
+      [...creditLinesBody.querySelectorAll<HTMLTableRowElement>('tr')].map((tr) => ({
+        description: value(tr, 'description'),
+        quantity: value(tr, 'quantity'),
+        unit_price: value(tr, 'unit_price'),
+        tax_code: tr.dataset.taxCode ?? defaultTaxCode(),
+        unit_code: tr.dataset.unitCode ?? catalogue.default_unit,
+        discount_percent: value(tr, 'discount_percent'),
+        income_account_number: tr.dataset.incomeAccount || null,
+      })),
+    );
   }
 
   function updateCreditPartialPreview(): void {
     if (crediting === null) return;
     let gross = 0;
     for (const row of creditLinesBody.querySelectorAll<HTMLTableRowElement>('tr')) {
-      const q = Number(value(row, 'quantity').replace(',', '.')) || 0;
-      const p = Number(value(row, 'unit_price').replace(',', '.')) || 0;
-      const d = Number(value(row, 'discount_percent').replace(',', '.')) || 0;
+      const q = Number(normaliseAmount(value(row, 'quantity'), 6) ?? '0') || 0;
+      const p = Number(normaliseAmount(value(row, 'unit_price'), 4) ?? '0') || 0;
+      const d = Number(normaliseAmount(value(row, 'discount_percent'), 4) ?? '0') || 0;
       const rate = crediting.reverse_charge ? 0 : rateFor(row.dataset.taxCode ?? '');
       const lineNet = q * p * (1 - d / 100);
       gross += lineNet * (1 + rate);
@@ -5030,10 +5211,19 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const item = crediting;
     const isPartial = creditModePartial.checked;
     const noteText = creditNoteInput.value.trim() || null;
-    const linesPayload = isPartial ? readCreditLines() : null;
-    if (isPartial && (linesPayload === null || linesPayload.length === 0)) {
-      setStatus(creditStatus, 'Delkreditnotaen må ha minst en linje.');
-      return;
+    let linesPayload: LinePayload[] | null = null;
+    if (isPartial) {
+      const parsed = readCreditLines();
+      if (!parsed.ok) {
+        setStatus(creditStatus, parsed.error.message);
+        focusLineField(creditLinesBody, 'tr', parsed.error.index, parsed.error.field);
+        return;
+      }
+      if (parsed.lines.length === 0) {
+        setStatus(creditStatus, 'Delkreditnotaen må ha minst en linje.');
+        return;
+      }
+      linesPayload = parsed.lines;
     }
 
     creditSubmit.disabled = true;
@@ -5305,16 +5495,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     recurringLinesBody.append(tr);
   }
 
-  function readRecurringLines(): LinePayload[] {
-    return [...recurringLinesBody.querySelectorAll<HTMLTableRowElement>('tr')].map((tr) => ({
-      description: value(tr, 'description'),
-      quantity: value(tr, 'quantity').replace(',', '.') || '1',
-      unit_code: value(tr, 'unit_code') || catalogue.default_unit,
-      unit_price: value(tr, 'unit_price').replace(',', '.') || '0',
-      tax_code: value(tr, 'tax_code') || defaultTaxCode(),
-      discount_percent: value(tr, 'discount_percent').replace(',', '.') || '0',
-      income_account_number: tr.dataset.incomeAccount || null,
-    }));
+  function readRecurringLines() {
+    return parseInvoiceLines(
+      [...recurringLinesBody.querySelectorAll<HTMLTableRowElement>('tr')].map((tr) => ({
+        description: value(tr, 'description'),
+        quantity: value(tr, 'quantity'),
+        unit_code: value(tr, 'unit_code') || catalogue.default_unit,
+        unit_price: value(tr, 'unit_price'),
+        tax_code: value(tr, 'tax_code') || defaultTaxCode(),
+        discount_percent: value(tr, 'discount_percent'),
+        income_account_number: tr.dataset.incomeAccount || null,
+      })),
+    );
   }
 
   function resetRecurringForm(): void {
@@ -5523,7 +5715,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const deliveryPlace = value(recurringForm, 'delivery_place') || null;
     const buyerRef = value(recurringForm, 'buyer_reference') || null;
     const noteText = value(recurringForm, 'note') || null;
-    const recLines = readRecurringLines();
+    const parsedRecLines = readRecurringLines();
+    if (!parsedRecLines.ok) {
+      setStatus(recurringFormStatus, parsedRecLines.error.message);
+      focusLineField(
+        recurringLinesBody,
+        'tr',
+        parsedRecLines.error.index,
+        parsedRecLines.error.field,
+      );
+      return;
+    }
+    const recLines = parsedRecLines.lines;
     if (!title || !nextDate || recLines.length === 0) {
       setStatus(recurringFormStatus, 'Fyll inn tittel, neste fakturadato og minst en linje.');
       return;
@@ -5689,9 +5892,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   // document. Nothing is issued and nothing is numbered.
   form.addEventListener('submit', (event) => {
     event.preventDefault();
-    reviewButton.disabled = true;
     setStatus(formStatus, '');
-    void save()
+    const built = buildPayload();
+    if (!built.ok) {
+      setStatus(formStatus, built.message);
+      built.focus();
+      return;
+    }
+    reviewButton.disabled = true;
+    void save(built.body)
       .then((saved) => {
         renderReview(saved, saved.violations);
       })
@@ -5777,24 +5986,82 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   issueButton.addEventListener('click', () => issue(reviewDelivery === 'ehf'));
   issueOnlyButton.addEventListener('click', () => issue(false));
 
+  el<HTMLInputElement>('#efaktura-setup-receive').addEventListener('change', (event) => {
+    setupReceivingTouched = true;
+    el<HTMLInputElement>('#review-efaktura-receive').checked = (
+      event.currentTarget as HTMLInputElement
+    ).checked;
+    syncSetupLabels();
+  });
+
+  el<HTMLInputElement>('#review-efaktura-receive').addEventListener('change', (event) => {
+    setupReceivingTouched = true;
+    el<HTMLInputElement>('#efaktura-setup-receive').checked = (
+      event.currentTarget as HTMLInputElement
+    ).checked;
+    syncSetupLabels();
+  });
+
   async function activateEhfInline(
     button: HTMLButtonElement,
     status: HTMLElement,
-    onActivated: () => Promise<void>,
+    mode: EhfSetupMode,
+    confirmFirst: boolean,
+    onActivated: (message: string) => Promise<void>,
   ): Promise<void> {
     button.disabled = true;
-    setStatus(status, 'Aktiverer e-faktura …', 'ok');
+    setStatus(
+      status,
+      confirmFirst
+        ? 'Bekrefter selskapet i Altinn og aktiverer e-faktura …'
+        : 'Aktiverer e-faktura …',
+      'ok',
+    );
     try {
-      peppol = await registerPeppol(company.id);
+      let activation;
+      let confirmedNow = false;
+      if (confirmFirst) {
+        const result = await startConfirmAndActivateEhf(company, mode, '/faktura/', {
+          fallbackToSendOnly: true,
+          onCompanyConfirmed: (saved) => {
+            company = saved;
+            setActiveCompany(saved);
+            if (peppol !== null) peppol = { ...peppol, company_confirmed: true };
+          },
+        });
+        if (result.status === 'redirecting') return;
+        if (result.status === 'cancelled') {
+          setStatus(
+            status,
+            'Eierskapet ble ikke bekreftet. Du kan prøve igjen eller bekrefte under «Innstillinger for selskapet».',
+          );
+          return;
+        }
+        activation = result.activation!;
+        confirmedNow = true;
+      } else {
+        activation = await activateCompanyEhf(company.id, mode, { fallbackToSendOnly: true });
+      }
+      peppol = activation.standing;
       consumerOnly = false;
       updateEfakturaNote();
       renderSetupCard();
       setStatus(status, '');
-      await onActivated();
+      await onActivated(
+        setupOutcomeSentence({
+          canReceive: activation.standing.can_receive,
+          receivingConflictFallback: activation.receivingConflictFallback,
+          confirmedNow,
+        }),
+      );
     } catch (error: unknown) {
       if (error instanceof ApiError && error.code === 'company_address_missing') {
         show(el('#efaktura-setup-settings'), true);
       }
+      if (company.verified && peppol !== null && !peppol.company_confirmed) {
+        peppol = { ...peppol, company_confirmed: true };
+      }
+      renderSetupCard();
       setStatus(
         status,
         error instanceof ApiError
@@ -5806,16 +6073,32 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     }
   }
 
+  el<HTMLButtonElement>('#efaktura-setup-confirm').addEventListener('click', (event) => {
+    const button = event.currentTarget as HTMLButtonElement;
+    void activateEhfInline(
+      button,
+      el('#efaktura-setup-status'),
+      selectedSetupMode('#efaktura-setup-receive'),
+      true,
+      async (message) => {
+        resetForm();
+        setStatus(pageStatus, message, 'ok');
+      },
+    );
+  });
+
   el<HTMLButtonElement>('#efaktura-setup-activate').addEventListener('click', (event) => {
     const button = event.currentTarget as HTMLButtonElement;
-    void activateEhfInline(button, el('#efaktura-setup-status'), async () => {
-      resetForm();
-      setStatus(
-        pageStatus,
-        'E-faktura (EHF) er aktivert. Fakturaer til bedrifter som kan ta imot e-faktura, sendes nå automatisk som EHF når du utsteder.',
-        'ok',
-      );
-    });
+    void activateEhfInline(
+      button,
+      el('#efaktura-setup-status'),
+      selectedSetupMode('#efaktura-setup-receive'),
+      false,
+      async (message) => {
+        resetForm();
+        setStatus(pageStatus, message, 'ok');
+      },
+    );
   });
 
   el<HTMLButtonElement>('#efaktura-setup-consumer').addEventListener('click', () => {
@@ -5824,19 +6107,38 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     setChecked('buyer_is_business', false);
   });
 
+  el<HTMLButtonElement>('#review-efaktura-confirm').addEventListener('click', (event) => {
+    const button = event.currentTarget as HTMLButtonElement;
+    const draft = editing;
+    if (draft === null) return;
+    void activateEhfInline(
+      button,
+      el('#review-efaktura-status'),
+      selectedSetupMode('#review-efaktura-receive'),
+      true,
+      async (message) => {
+        const freshViolations = await checkFaktura(company.id, draft.id);
+        renderReview(draft, freshViolations);
+        setStatus(el('#review-status'), message, 'ok');
+      },
+    );
+  });
+
   el<HTMLButtonElement>('#review-efaktura-activate').addEventListener('click', (event) => {
     const button = event.currentTarget as HTMLButtonElement;
     const draft = editing;
     if (draft === null) return;
-    void activateEhfInline(button, el('#review-efaktura-status'), async () => {
-      const freshViolations = await checkFaktura(company.id, draft.id);
-      renderReview(draft, freshViolations);
-      setStatus(
-        el('#review-status'),
-        'E-faktura (EHF) er aktivert. Du kan nå utstede og sende fakturaen som EHF.',
-        'ok',
-      );
-    });
+    void activateEhfInline(
+      button,
+      el('#review-efaktura-status'),
+      selectedSetupMode('#review-efaktura-receive'),
+      false,
+      async (message) => {
+        const freshViolations = await checkFaktura(company.id, draft.id);
+        renderReview(draft, freshViolations);
+        setStatus(el('#review-status'), message, 'ok');
+      },
+    );
   });
 
   el('#done-send').addEventListener('click', () => {
@@ -5898,6 +6200,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   // --- Boot ---------------------------------------------------------------------------
 
+  const callbackErrorMarker = new URLSearchParams(window.location.search).get('error');
+  if (callbackErrorMarker !== null) {
+    clearPendingEhfSetup();
+    setStatus(
+      pageStatus,
+      callbackErrorMessage(callbackErrorMarker) ?? 'Innloggingen feilet. Prøv en gang til.',
+    );
+    const cleanUrl = new URL(window.location.href);
+    cleanUrl.searchParams.delete('error');
+    window.history.replaceState(null, '', `${cleanUrl.pathname}${cleanUrl.search}${cleanUrl.hash}`);
+  }
+
   void loadSession().then(async (session) => {
     if (session === null) {
       redirectToLogin();
@@ -5925,15 +6239,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       el<HTMLTextAreaElement>('#ki-text').maxLength = catalogue.ai_max_chars;
       el<HTMLTextAreaElement>('#fill-text').maxLength = catalogue.ai_max_chars;
 
-      try {
-        peppol = await getPeppol(company.id);
-      } catch {
-        // Without the answer nothing is offered, and the page works as it did
-        // before there was an access point: the PDF is how the invoice goes.
-        peppol = null;
-      }
-      updateEfakturaNote();
-
       // Spurt om selskapet, ikke om kontoen som eier det. Tilgang er en rad per
       // person per selskap, så en kollega invitert til bare dette selskapet har
       // ingen rolle i kontoen, og fikk «Du har lesetilgang» som «Eier»
@@ -5941,7 +6246,69 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       mayWrite = canInCompany(company, 'ledger:write');
       mayRegister = canInCompany(company, 'organization:manage');
       show(el('#readonly'), !mayWrite);
+
+      try {
+        peppol = await getPeppol(company.id);
+      } catch {
+        // Without the answer nothing is offered, and the page works as it did
+        // before there was an access point: the PDF is how the invoice goes.
+        peppol = null;
+      }
+
+      // Fullfør bekreftelse og e-fakturaoppsett hvis brukeren nettopp kom
+      // tilbake fra ID-porten.
+      const pendingEhf =
+        callbackErrorMarker === null && mayRegister
+          ? takePendingEhfSetup('/faktura/', company.id)
+          : null;
+      if (pendingEhf !== null && peppol !== null && peppol.available && !peppol.can_send) {
+        try {
+          const result = await completeConfirmAndActivateEhf(company, pendingEhf.mode, {
+            fallbackToSendOnly: true,
+            onCompanyConfirmed: (saved) => {
+              company = saved;
+              setActiveCompany(saved);
+            },
+          });
+          if (result.status === 'done' && result.activation !== undefined) {
+            peppol = result.activation.standing;
+            setStatus(
+              pageStatus,
+              setupOutcomeSentence({
+                canReceive: result.activation.standing.can_receive,
+                receivingConflictFallback: result.activation.receivingConflictFallback,
+                confirmedNow: !current.verified,
+              }),
+              'ok',
+            );
+          } else if (result.status === 'cancelled') {
+            setStatus(
+              pageStatus,
+              'Eierskapet ble ikke bekreftet. Du kan prøve igjen når du vil aktivere e-faktura.',
+            );
+          }
+        } catch (ehfError: unknown) {
+          if (company.verified && peppol !== null) {
+            peppol = { ...peppol, company_confirmed: true };
+          }
+          setStatus(
+            pageStatus,
+            ehfError instanceof ApiError
+              ? ehfError.message
+              : 'Vi fikk ikke fullført oppsettet for e-faktura. Prøv igjen.',
+          );
+        }
+      }
+
+      updateEfakturaNote();
       renderSetupCard();
+
+      if (needsSetupGate(peppol) && mayRegister) {
+        void checkCompanyExternalReceiving(company.id, company.orgnr).then((detected) => {
+          externalReceiving = detected;
+          renderSetupCard();
+        });
+      }
 
       // Both notices are only worth showing to someone who can act on them, and
       // both name the place they are acted on. The VAT one is no longer only a

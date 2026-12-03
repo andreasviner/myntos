@@ -182,6 +182,8 @@ describe('the list', () => {
     for (const slug of [
       'tripletex',
       'fiken',
+      'kronel',
+      'myntos-dump',
       'poweroffice-go',
       'conta',
       'visma-eaccounting',
@@ -237,6 +239,9 @@ describe('complete exports', () => {
     expect(exportNote(programBySlug('fiken'))).toContain('den komplette eksporten (fiken-komplett-….zip)');
     expect(exportNote(programBySlug('fiken'))).toContain('tar Myntos vare på');
     expect(exportNote(programBySlug('visma-eaccounting'))).toContain('Eksport av firma og regnskapsdata');
+    expect(exportNote(programBySlug('kronel'))).toContain('kronel-dump-….zip');
+    expect(exportNote(programBySlug('kronel'))).toContain('uten SAF-T');
+    expect(exportNote(programBySlug('myntos-dump'))).toContain('myntos-dump-….zip');
     expect(exportNote(programBySlug('tripletex'))).toBeNull();
     expect(exportNote(null)).toBeNull();
   });

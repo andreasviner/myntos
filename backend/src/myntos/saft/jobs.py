@@ -282,8 +282,11 @@ def is_running(job: SaftImport) -> bool:
 
 
 def documents_in(review: dict[str, Any] | None) -> int:
-    """How many files the review says the export's documents will keep."""
-    return sum(int(item.get("documents") or 0) for item in (review or {}).get("archives") or [])
+    """How many files the review says the export's documents (and bilag attachments) will keep."""
+    return sum(
+        int(item.get("documents") or 0) + int(item.get("voucher_attachments") or 0)
+        for item in (review or {}).get("archives") or []
+    )
 
 
 def postable(review: dict[str, Any] | None) -> bool:
@@ -564,8 +567,15 @@ def _read_stored(
         try:
             head = stream.read(64)
             if head.startswith(intake.META_PREFIX):
-                rest_line = stream.readline()
-                meta_raw = head[len(intake.META_PREFIX) :] + rest_line
+                after_prefix = head[len(intake.META_PREFIX) :]
+                nl = after_prefix.find(b"\n")
+                if nl != -1:
+                    meta_raw = after_prefix[:nl]
+                    tail_head = after_prefix[nl + 1 :]
+                else:
+                    rest_line = stream.readline()
+                    meta_raw = after_prefix + rest_line
+                    tail_head = b""
                 try:
                     meta = json.loads(meta_raw.decode("utf-8"))
                 except (UnicodeDecodeError, json.JSONDecodeError) as error:
@@ -573,7 +583,9 @@ def _read_stored(
                     raise InvalidSaftFileError(
                         "kopien av filen hos Myntos kan ikke leses. Last den opp på nytt"
                     ) from error
-                payload = _read_bounded(stream, reader.MAX_UPLOAD_BYTES, filename)
+                payload = tail_head + _read_bounded(
+                    stream, max(0, reader.MAX_UPLOAD_BYTES - len(tail_head)), filename
+                )
                 return formats.parse_non_saft_ledger(
                     payload,
                     filename=filename,
@@ -759,7 +771,13 @@ async def _archives(
         if key is None:
             raise InvalidSaftFileError(_gone())
         try:
-            found.append(await run_in_threadpool(archive.read_review, working, key, filename))
+            dump_review = await run_in_threadpool(
+                formats.review_dump_archive, working, key, filename
+            )
+            if dump_review is not None:
+                found.append(dump_review)
+            else:
+                found.append(await run_in_threadpool(archive.read_review, working, key, filename))
         except ObjectNotFoundError as error:
             raise InvalidSaftFileError(_gone()) from error
     return found
@@ -897,20 +915,35 @@ async def _keep_documents(
                     total,
                 )
 
-            kept.append(
-                await archive.keep(
-                    sessions,
-                    storage,
-                    working,
-                    key=key,
-                    file_name=filename,
-                    company_id=job.company_id,
-                    import_pk=import_pk,
-                    software=software,
-                    user_id=job.posted_by_user_id,
-                    progress=progress,
-                )
+            dump_kept = await formats.restore_dump_artifacts(
+                sessions,
+                storage,
+                working,
+                key=key,
+                file_name=filename,
+                company_id=job.company_id,
+                import_pk=import_pk,
+                software=software,
+                user_id=job.posted_by_user_id,
+                progress=progress,
             )
+            if dump_kept is not None:
+                kept.append(dump_kept)
+            else:
+                kept.append(
+                    await archive.keep(
+                        sessions,
+                        storage,
+                        working,
+                        key=key,
+                        file_name=filename,
+                        company_id=job.company_id,
+                        import_pk=import_pk,
+                        software=software,
+                        user_id=job.posted_by_user_id,
+                        progress=progress,
+                    )
+                )
     except StorageError as error:
         logger.exception(
             "Dokumentene i eksporten til innlesing %s ble ikke tatt vare på (lagerfeil)",

@@ -5,6 +5,7 @@
  * and invoice-line conversion can be unit-tested directly under Vitest.
  */
 
+import { normaliseAmount } from './amount';
 import type { InvoiceLanguage, LinePayload, Product, RecurringInterval } from './api';
 
 export interface ProductUnitOption {
@@ -143,4 +144,91 @@ export function formatDocumentDiscount(
     return `${formatted} kr fakturarabatt (eks. mva)`;
   }
   return null;
+}
+
+export interface RawInvoiceLine {
+  description: string;
+  quantity: string;
+  unit_price: string;
+  tax_code: string;
+  unit_code: string;
+  discount_percent: string;
+  income_account_number: string | null;
+}
+
+export interface InvoiceLineParseError {
+  index: number;
+  field: 'quantity' | 'unit_price' | 'discount_percent';
+  message: string;
+}
+
+export type ParsedInvoiceLines =
+  | { ok: true; lines: LinePayload[] }
+  | { ok: false; error: InvoiceLineParseError };
+
+/**
+ * Normalise user-typed Norwegian decimal strings on invoice lines before
+ * sending them to the API.
+ *
+ * Blank descriptions are preserved so draft creation reaches the backend's
+ * § 5-1 compliance review instead of failing Pydantic validation, while
+ * unparseable numbers («abc», «1,2,3») are refused here with a clear message
+ * instead of triggering an English RequestValidationError on /drift/.
+ */
+export function parseInvoiceLines(rows: readonly RawInvoiceLine[]): ParsedInvoiceLines {
+  const lines: LinePayload[] = [];
+  for (let index = 0; index < rows.length; index += 1) {
+    const row = rows[index]!;
+    const lineNo = index + 1;
+
+    const rawQuantity = row.quantity.trim();
+    const quantity = rawQuantity === '' ? '1' : normaliseAmount(rawQuantity, 6);
+    if (quantity === null) {
+      return {
+        ok: false,
+        error: {
+          index,
+          field: 'quantity',
+          message: `Linje ${lineNo}: antall må være et gyldig tall.`,
+        },
+      };
+    }
+
+    const rawPrice = row.unit_price.trim();
+    const unitPrice = rawPrice === '' ? '0' : normaliseAmount(rawPrice, 4);
+    if (unitPrice === null) {
+      return {
+        ok: false,
+        error: {
+          index,
+          field: 'unit_price',
+          message: `Linje ${lineNo}: pris må være et gyldig tall.`,
+        },
+      };
+    }
+
+    const rawDiscount = row.discount_percent.trim();
+    const discountPercent = rawDiscount === '' ? '0' : normaliseAmount(rawDiscount, 4);
+    if (discountPercent === null) {
+      return {
+        ok: false,
+        error: {
+          index,
+          field: 'discount_percent',
+          message: `Linje ${lineNo}: rabatt må være et gyldig tall.`,
+        },
+      };
+    }
+
+    lines.push({
+      description: row.description.trim(),
+      quantity,
+      unit_price: unitPrice,
+      tax_code: row.tax_code,
+      unit_code: row.unit_code,
+      discount_percent: discountPercent,
+      income_account_number: row.income_account_number,
+    });
+  }
+  return { ok: true, lines };
 }

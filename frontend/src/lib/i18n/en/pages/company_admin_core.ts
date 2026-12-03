@@ -1480,6 +1480,40 @@ const EXACT: Record<string, string> = {
     'You cannot post entries dated before this year, and the VAT rates we set up apply from this year onwards.',
   'Kontoen fakturaene skal betales til. Kan fylles ut senere, men en faktura kan ikke utstedes før den er på plass. Har selskapet flere kontoer, legges resten inn under Organisasjon → Selskapet.':
     'The bank account invoices should be paid into. Can be added later, but no invoice can be issued until one is set. If the company has multiple accounts, add the rest under Company settings → The company.',
+  'E-faktura (EHF)': 'E-invoicing (EHF)',
+  'Fra 1. januar 2027 skal fakturaer til andre bedrifter sendes som e-faktura (EHF). Med mottak slått på kommer også leverandørfakturaer rett inn under Mottatt i Myntos.':
+    'From 1 January 2027, invoices to other businesses must be sent as e-invoices (EHF). With receiving turned on, supplier invoices also arrive straight in Received in Myntos.',
+  'Aktiver e-faktura (EHF) for selskapet': 'Activate e-invoicing (EHF) for the company',
+  'Ta også imot leverandørfakturaer som e-faktura (EHF) i Myntos':
+    'Also receive supplier invoices as e-invoices (EHF) in Myntos',
+  'Du kan aktivere e-faktura senere under Innstillinger for selskapet → E-faktura.':
+    'You can activate e-invoicing later under Company settings → E-invoicing.',
+  'Selskapet bekreftes i Altinn og e-faktura aktiveres med en gang. Du kan slå av mottak når som helst under Innstillinger for selskapet → E-faktura.':
+    'The company will be verified in Altinn and e-invoicing activated right away. You can turn off receiving at any time under Company settings → E-invoicing.',
+  'Du bekrefter eierskapet med ID-porten i neste steg, så aktiveres e-faktura automatisk.':
+    'You will verify ownership with ID-porten in the next step, and e-invoicing will be activated automatically.',
+  'Bekreft selskapet og aktiver e-faktura (EHF)': 'Verify the company and activate e-invoicing (EHF)',
+  'Slå på mottak av e-faktura (EHF)': 'Turn on receiving e-invoices (EHF)',
+  'Sending av e-faktura er allerede aktivert. Når mottak er slått av i det forrige regnskapsprogrammet, trykker du her for å motta leverandørfakturaer rett i Myntos.':
+    'E-invoice sending is already active. Once receiving is switched off in your previous accounting program, press here to receive supplier invoices directly in Myntos.',
+  'Bekreft eierskapet med ID-porten, så aktiverer vi e-faktura (EHF) i samme steg. Fra 1. januar 2027 skal fakturaer til andre bedrifter sendes som e-faktura, og med mottak på kommer leverandørfakturaer rett inn under Mottatt.':
+    'Verify ownership with ID-porten and we will activate e-invoicing (EHF) in the same step. From 1 January 2027, invoices to other businesses must be sent as e-invoices, and with receiving on, supplier invoices arrive straight in Received.',
+  'Selskapet er bekreftet i Altinn. Trykk under for å aktivere e-faktura (EHF) nå.':
+    'The company is verified in Altinn. Press below to activate e-invoicing (EHF) now.',
+  'Eierskapet er bekreftet i Altinn. Aktiverer e-faktura …':
+    'Ownership is verified in Altinn. Activating e-invoicing …',
+  'Kontoplanen, mva-kodene og regnskapsåret er på plass. Du kan begynne å føre med en gang.':
+    'The chart of accounts, VAT codes, and financial year are in place. You can start bookkeeping right away.',
+  'Eierskapet er ikke bekreftet. Det kan gjøres her eller senere under «Innstillinger for selskapet».':
+    'Ownership has not been verified. You can do it here or later under "Company settings".',
+  'E-faktura ble ikke aktivert automatisk. Du kan prøve igjen under.':
+    'E-invoicing could not be activated automatically. You can try again below.',
+  'E-faktura ble ikke aktivert automatisk. Prøv igjen under.':
+    'E-invoicing could not be activated automatically. Please try again below.',
+  'Vi fikk ikke aktivert e-faktura akkurat nå. Prøv igjen.':
+    'Could not activate e-invoicing right now. Please try again.',
+  'Vi fikk ikke fullført oppsettet for e-faktura. Prøv igjen.':
+    'Could not complete e-invoicing setup. Please try again.',
   'Setter opp regnskapet …': 'Setting up your books …',
   'Kontoplanen, mva-kodene og regnskapsåret legges inn. Det tar noen sekunder.':
     'Setting up the chart of accounts, VAT codes, and financial year. This takes a few seconds.',
@@ -2285,6 +2319,11 @@ const EXACT: Record<string, string> = {
     'The URL cannot contain a username or password.',
   'Bruk et offentlig domenenavn (ikke localhost eller interne adresser).':
     'Use a public domain name (not localhost or internal addresses).',
+
+  // /organisasjon/#ki — Compact Kronel banner above AI-off switch
+  ', er 100 % gratis, manuelt og laget helt uten kunstig intelligens. Ta ut en regnskapsdump og flytt rett over når du vil.':
+    ', is 100% free, manual, and built completely without artificial intelligence. Export an accounting dump and move straight over whenever you like.',
+  'Ta ut regnskapsdump': 'Export accounting dump',
 };
 
 const bundle: TranslationBundle = {

@@ -68,11 +68,15 @@ const schema = [
     citation: guide.kilder.map((kilde) => kilde.href),
   },
 ];
+const isKronel = guide.slug === 'kronel';
+const description = isKronel
+  ? 'Slik flytter du regnskapet fra Kronel til Myntos med regnskapsdump (ZIP), inkludert bilagsbilder, PDF-er, fakturaer og kontoplan.'
+  : `Slik henter du regnskapet ut av ${guide.navn}: menyveien til SAF-T-eksporten, hva du bør laste ned i tillegg, og hvordan du begynner i Myntos.`;
 ---
 
 <BaseLayout
   title={`${guide.menyTittel} til Myntos`}
-  description={`Slik henter du regnskapet ut av ${guide.navn}: menyveien til SAF-T-eksporten, hva du bør laste ned i tillegg, og hvordan du begynner i Myntos.`}
+  description={description}
   width="wide"
   schema={schema}
 >
@@ -96,8 +100,19 @@ const schema = [
       inn for filene står øverst, ikke bare etter stegene de kanskje har gjort. */}
   <div class="quick" data-auth-only="inn">
     <p>
-      <strong>Har du SAF-T-filene fra {guide.navn}?</strong> Last dem opp, så henter Myntos
-      regnskapet, også tidligere år.
+      {
+        isKronel ? (
+          <>
+            <strong>Har du regnskapsdumpen fra Kronel?</strong> Last den opp under «Flytt fra
+            Kronel», så får du med bilag, PDF-er og bilder.
+          </>
+        ) : (
+          <>
+            <strong>Har du SAF-T-filene fra {guide.navn}?</strong> Last dem opp, så henter Myntos
+            regnskapet, også tidligere år.
+          </>
+        )
+      }
     </p>
     <a class="btn btn-primary" href={hent}>Hent regnskapet</a>
   </div>
@@ -220,8 +235,11 @@ const schema = [
       <div class="cta-banner-copy">
         <h2 class="cta-title">Hent regnskapet fra {guide.navn}</h2>
         <p class="card-hint">
-          Last opp SAF-T-filene, en per år. Myntos leser dem på serveren, viser hva som blir ført, og
-          fører alt på en gang når du sier ja. Du kan lukke siden mens filene leses.
+          {
+            isKronel
+              ? 'Last opp regnskapsdumpen (ZIP) fra Kronel under «Flytt fra Kronel». Myntos viser alt før noe føres, og kobler PDF-er og kvitteringsbilder rett på bilagene.'
+              : 'Last opp SAF-T-filene, en per år. Myntos leser dem på serveren, viser hva som blir ført, og fører alt på en gang når du sier ja. Du kan lukke siden mens filene leses.'
+          }
         </p>
       </div>
     </div>

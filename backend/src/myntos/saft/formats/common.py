@@ -95,6 +95,44 @@ class AccountingProgram:
 #: match before broad vendor tokens ("visma", "unimicro").
 PROGRAMS: tuple[AccountingProgram, ...] = (
     AccountingProgram(
+        slug="kronel",
+        name="Kronel",
+        region="NO",
+        supported_formats=(
+            "kronel_dump",
+            "saft_zip",
+            "saft_xml",
+            "bilag_zip",
+            "journal_csv",
+            "saldobalanse_csv",
+            "parties_csv",
+            "products_csv",
+        ),
+        software_tokens=("kronel",),
+        filename_tokens=("kronel-dump", "kronel_arkiv", "kronel-"),
+        export_hint=(
+            "Eksport og SAF-T → Last ned full regnskapsdump (kronel-dump-*.zip) med alle bilag, "
+            "PDF-er, bilder, fakturaer og hovedbok."
+        ),
+    ),
+    AccountingProgram(
+        slug="myntos-dump",
+        name="Myntos (regnskapsdump)",
+        region="NO",
+        supported_formats=(
+            "myntos_dump",
+            "complete_export_zip",
+            "saft_zip",
+            "saft_xml",
+        ),
+        software_tokens=("myntos",),
+        filename_tokens=("myntos-dump", "myntos-eksport"),
+        export_hint=(
+            "SAF-T og eksport → Last ned regnskapsdump (myntos-dump-*.zip) med alle bilag, "
+            "PDF-er, bilder, fakturaer og hovedbok."
+        ),
+    ),
+    AccountingProgram(
         slug="tripletex",
         name="Tripletex",
         region="NO",

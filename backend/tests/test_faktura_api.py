@@ -19,6 +19,7 @@ from fastapi.testclient import TestClient
 
 from myntos.core.clock import utc_now
 from myntos.domain.faktura import kid
+from myntos.domain.server_errors.recorder import RECORDER
 from myntos.integrations import brreg, loynd
 from tests.conftest import join_company, register, write
 from tests.test_faktura_drafting import CUSTOMER_EMAIL, CUSTOMER_EMAIL_REPLY
@@ -207,6 +208,207 @@ def test_an_input_vat_code_is_refused_on_a_sales_line(client: TestClient) -> Non
         ),
     )
     assert response.status_code == 422
+
+
+def test_blank_line_description_saves_draft_with_compliance_finding_and_no_error_log(
+    client: TestClient,
+) -> None:
+    """Submitting a half-written draft names § 5-1-1 nr. 3 in review rather than failing 422."""
+    company = signed_in_company(client)
+    RECORDER.take()
+
+    created = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/faktura",
+        json=draft_payload(
+            lines=[
+                {
+                    "description": "",
+                    "quantity": "1",
+                    "unit_price": "1500.00",
+                    "tax_code": "3",
+                }
+            ]
+        ),
+    )
+    assert created.status_code == 201, created.text
+    draft = created.json()
+    blocking = {v["field"]: v for v in draft["violations"] if v["severity"] == "blokkerende"}
+    assert "lines[1].description" in blocking
+    assert blocking["lines[1].description"]["rule"] == "bokføringsforskriften § 5-1-1 nr. 3"
+
+    # Draft PDF renders cleanly even with an empty line description.
+    pdf_resp = client.get(f"/api/v1/companies/{company['id']}/faktura/{draft['id']}/pdf")
+    assert pdf_resp.status_code == 200
+    assert pdf_resp.content.startswith(b"%PDF-")
+
+    # Updating a draft with a blank description also keeps it saveable and blocked on issue.
+    updated = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{company['id']}/faktura/{draft['id']}",
+        json={
+            "lines": [
+                {
+                    "description": "   ",
+                    "quantity": "2",
+                    "unit_price": "500.00",
+                    "tax_code": "3",
+                }
+            ]
+        },
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["lines"][0]["description"] == ""
+
+    refused_issue = issue(client, company["id"], draft["id"])
+    assert refused_issue.status_code == 422
+    assert refused_issue.json()["code"] == "invoice_not_compliant"
+
+    assert RECORDER.take() == []
+
+
+def test_invalid_line_discount_rate_credit_and_recurring_return_domain_422_without_error_log(
+    client: TestClient,
+) -> None:
+    """User-input line/discount/rate refusals answer with domain 422s, never /drift/ errors."""
+    company = signed_in_company(client)
+    issued = issue(client, company["id"], create_draft(client, company["id"])["id"]).json()
+    party = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/parties",
+        json={"party_type": "kunde", "name": "Fastkunde AS"},
+    ).json()
+    RECORDER.take()
+
+    neg_price = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/faktura",
+        json=draft_payload(
+            lines=[
+                {"description": "Feil pris", "quantity": "1", "unit_price": "-10", "tax_code": "3"}
+            ]
+        ),
+    )
+    assert neg_price.status_code == 422
+    assert neg_price.json()["code"] == "invalid_line"
+    assert neg_price.json()["detail"] == "prisen kan ikke være negativ"
+
+    neg_price_en = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/faktura",
+        json=draft_payload(
+            lines=[
+                {"description": "Feil pris", "quantity": "1", "unit_price": "-10", "tax_code": "3"}
+            ]
+        ),
+        headers={"Accept-Language": "en"},
+    )
+    assert neg_price_en.status_code == 422
+    assert neg_price_en.json()["code"] == "invalid_line"
+    assert neg_price_en.json()["detail"] == "Unit price cannot be negative."
+
+    bad_discount = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/faktura",
+        json=draft_payload(
+            lines=[
+                {
+                    "description": "Rabatt",
+                    "quantity": "1",
+                    "unit_price": "100",
+                    "tax_code": "3",
+                    "discount_percent": "120",
+                }
+            ]
+        ),
+    )
+    assert bad_discount.status_code == 422
+    assert bad_discount.json()["code"] == "invalid_line"
+
+    bad_tax = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/faktura",
+        json=draft_payload(
+            lines=[{"description": "Mva", "quantity": "1", "unit_price": "100", "tax_code": ""}]
+        ),
+    )
+    assert bad_tax.status_code == 422
+    assert bad_tax.json()["code"] == "unknown_tax_code"
+
+    bad_rate = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/faktura",
+        json=draft_payload(currency_code="EUR", exchange_rate="0"),
+    )
+    assert bad_rate.status_code == 422
+    assert bad_rate.json()["code"] == "invalid_exchange_rate"
+
+    bad_doc_discount = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/faktura",
+        json=draft_payload(document_discount_amount="-50"),
+    )
+    assert bad_doc_discount.status_code == 422
+    assert bad_doc_discount.json()["code"] == "invalid_discount"
+
+    # Partial credit notes issue immediately, so blank line descriptions are refused.
+    blank_credit = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/faktura/{issued['id']}/kreditnota",
+        json={
+            "lines": [{"description": "", "quantity": "1", "unit_price": "100.00", "tax_code": "3"}]
+        },
+    )
+    assert blank_credit.status_code == 422
+    assert blank_credit.json()["code"] == "invalid_line"
+    assert blank_credit.json()["detail"] == "linjebeskrivelsen kan ikke være tom"
+
+    # Recurring templates refuse blank line descriptions and blank titles with domain 422s.
+    blank_recurring = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/faste-fakturaer",
+        json={
+            "party_id": party["id"],
+            "title": "Månedlig",
+            "interval": "maanedlig",
+            "next_issue_date": DELIVERED.isoformat(),
+            "lines": [
+                {"description": "", "quantity": "1", "unit_price": "100.00", "tax_code": "3"}
+            ],
+        },
+    )
+    assert blank_recurring.status_code == 422
+    assert blank_recurring.json()["code"] == "invalid_line"
+
+    blank_recurring_title = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/faste-fakturaer",
+        json={
+            "party_id": party["id"],
+            "title": "   ",
+            "interval": "maanedlig",
+            "next_issue_date": DELIVERED.isoformat(),
+            "lines": [
+                {"description": "Lisens", "quantity": "1", "unit_price": "100.00", "tax_code": "3"}
+            ],
+        },
+    )
+    assert blank_recurring_title.status_code == 422
+    assert blank_recurring_title.json()["code"] == "invalid_recurring_invoice"
+
+    assert RECORDER.take() == []
 
 
 # --- Issuing ---------------------------------------------------------------------------

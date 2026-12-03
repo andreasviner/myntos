@@ -523,6 +523,7 @@ const accountClasses = [
   import { clearStatus, el, setStatus, show } from '../lib/dom';
   import { chartPeriodLabel, renderMarkdown } from '../lib/kichat';
   import { KI_LEVEL_NAMES, mountKiInputs, type KiInputs } from '../lib/kiinput';
+  import { createLiveThinkingBlock, createSavedThinkingBlock } from '../lib/kithinking';
   import {
     OFFLINE_GLOSSARY,
     appPathLabel,
@@ -1088,9 +1089,22 @@ const accountClasses = [
     return card;
   }
 
-  function createAmaMessageEl(msg: KiChatMessage): HTMLElement {
+  function createAmaMessageEl(
+    msg: KiChatMessage,
+    options?: { thinkingOpen?: boolean; thinkingLabel?: string },
+  ): HTMLElement {
     const wrap = document.createElement('article');
     wrap.className = `kh-ama-msg kh-ama-msg--${msg.role}`;
+
+    if (msg.role !== 'user') {
+      const savedThinking = createSavedThinkingBlock(msg.thinking, {
+        open: options?.thinkingOpen,
+        label: options?.thinkingLabel,
+      });
+      if (savedThinking !== null) {
+        wrap.append(savedThinking);
+      }
+    }
 
     const bubble = document.createElement('div');
     bubble.className = 'kh-ama-bubble';
@@ -1191,20 +1205,17 @@ const accountClasses = [
 
     const assistantWrap = document.createElement('article');
     assistantWrap.className = 'kh-ama-msg kh-ama-msg--assistant';
+    const liveThink = createLiveThinkingBlock({
+      initialPhase: 'tenker',
+      loaderSize: 28,
+    });
     const liveBubble = document.createElement('div');
     liveBubble.className = 'kh-ama-bubble';
-    liveBubble.append(
-      createLoaderElement({
-        variant: 'inline',
-        size: 28,
-        shadow: false,
-        label: 'Tenker og sjekker regnskapet …',
-      }),
-    );
+    liveBubble.hidden = true;
     const liveCharts = document.createElement('div');
     liveCharts.className = 'kh-ama-charts';
     liveCharts.hidden = true;
-    assistantWrap.append(liveBubble, liveCharts);
+    assistantWrap.append(liveThink.element, liveBubble, liveCharts);
     amaMessages.append(userEl, assistantWrap);
     amaZone.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 
@@ -1216,22 +1227,45 @@ const accountClasses = [
       const turn = await streamKiChatMessage(activeCompany.id, targetThreadId, text, level, {
         currentPage: '/kontohjelp/',
         surface: 'help',
+        onStatus: (statusEvent) => {
+          liveThink.setPhase(statusEvent.fase);
+        },
+        onThinking: (piece) => {
+          liveThink.appendThinking(piece);
+        },
         onDelta: (piece) => {
+          if (streamedText === '') {
+            liveThink.finish();
+          }
           streamedText += piece;
           show(liveBubble, true);
           liveBubble.classList.add('kh-streaming');
           liveBubble.replaceChildren(renderMarkdown(streamedText));
         },
         onChart: (chart) => {
+          if (streamedText === '' && streamedCharts === 0) {
+            liveThink.finish();
+          }
           streamedCharts += 1;
           if (streamedText === '') show(liveBubble, false);
           show(liveCharts, true);
           liveCharts.append(renderChartCard(chart));
         },
       });
-      assistantWrap.replaceWith(createAmaMessageEl(turn.assistant_message));
+      const thought = liveThink.finish();
+      const finalMsg =
+        turn.assistant_message.thinking || !thought.hasThinking
+          ? turn.assistant_message
+          : { ...turn.assistant_message, thinking: thought.thinking };
+      assistantWrap.replaceWith(
+        createAmaMessageEl(finalMsg, {
+          thinkingOpen: thought.wasOpen,
+          thinkingLabel: thought.label,
+        }),
+      );
       void kiInputs?.refresh();
     } catch (error) {
+      liveThink.finish();
       liveBubble.classList.remove('kh-streaming');
       if (streamedText === '' && streamedCharts === 0) {
         assistantWrap.remove();

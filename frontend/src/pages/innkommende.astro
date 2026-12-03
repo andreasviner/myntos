@@ -1,4 +1,5 @@
 ---
+import ClaimedDialog from '../components/ClaimedDialog.astro';
 import KiLevelPicker from '../components/KiLevelPicker.astro';
 import Loader from '../components/Loader.astro';
 import Mascot from '../components/Mascot.astro';
@@ -53,6 +54,34 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   </div>
 
   <section id="inbox-body" hidden>
+    {/* Handlingskort for å slå på mottak av e-faktura (EHF) rett i innboksen
+        når selskapet mangler det, med live-sjekk mot andre programmer og
+        ID-porten-bekreftelse i samme flyt. */}
+    <div class="card ehf-receiving-card" id="ehf-receiving-card" hidden>
+      <div class="ehf-receiving-copy">
+        <h2 id="ehf-receiving-title">Slå på mottak av e-faktura (EHF)</h2>
+        <p class="card-hint" id="ehf-receiving-text"></p>
+        <p class="ehf-receiving-conflict" id="ehf-receiving-conflict" hidden></p>
+        <p class="status" id="ehf-receiving-status" role="status" hidden></p>
+      </div>
+      <div class="ehf-receiving-actions">
+        <button type="button" class="btn btn-primary" id="ehf-receiving-enable">
+          Slå på mottak av e-faktura
+        </button>
+        <button type="button" class="btn btn-ghost" id="ehf-receiving-send-only" hidden>
+          Aktiver kun sending av e-faktura
+        </button>
+        <a
+          class="btn btn-ghost"
+          id="ehf-receiving-address"
+          href="/organisasjon/#selskap"
+          hidden
+        >
+          Oppdater selskapsadresse
+        </a>
+      </div>
+    </div>
+
     <div class="mail-bar" id="mail-bar">
       <div class="mail-bar-row">
         <div class="mail-bar-main">
@@ -658,9 +687,49 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       </aside>
     </div>
   </section>
+  <ClaimedDialog />
 </BaseLayout>
 
 <style>
+  .ehf-receiving-card {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-bottom: 1rem;
+    border-color: var(--accent-line);
+    background: var(--surface);
+  }
+  .ehf-receiving-copy {
+    flex: 1 1 22rem;
+    display: grid;
+    gap: 0.35rem;
+  }
+  .ehf-receiving-copy h2 {
+    margin: 0;
+    font-size: 1.02rem;
+  }
+  .ehf-receiving-copy .card-hint,
+  .ehf-receiving-copy .status {
+    margin: 0;
+  }
+  .ehf-receiving-conflict {
+    margin: 0.25rem 0 0;
+    padding: 0.6rem 0.75rem;
+    border: 1px solid var(--gold-line);
+    border-radius: var(--radius-small);
+    background: var(--gold-soft);
+    color: var(--gold-ink);
+    font-size: 0.85rem;
+    line-height: 1.45;
+  }
+  .ehf-receiving-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    align-items: center;
+  }
   :global(html.mottatt-detail-open main.page) {
     padding-block: 0.85rem 2.5rem;
   }
@@ -1540,6 +1609,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   } from '../lib/api';
   import { currentCompany, loadCompanies, showIncomingCount } from '../lib/company';
   import { clearStatus, el, setStatus, show } from '../lib/dom';
+  import {
+    activateCompanyEhf,
+    checkCompanyExternalReceiving,
+    completeConfirmAndActivateEhf,
+    startConfirmAndActivateEhf,
+  } from '../lib/ehf-setup';
   import { isoDate, kontonummer, kroner, orgnummer, todayIso } from '../lib/format';
   import { mountKiInputs } from '../lib/kiinput';
   import {
@@ -1557,8 +1632,28 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type SourceFilter,
     type UnifiedInboxItem,
   } from '../lib/mottak';
-  import { incomingStatusLabel } from '../lib/peppol';
-  import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
+  import {
+    ACTIVATE_BOTH_LABEL,
+    ACTIVATE_SEND_ONLY_LABEL,
+    CONFIRM_AND_ENABLE_RECEIVING_LABEL,
+    ENABLE_RECEIVING_LABEL,
+    clearPendingEhfSetup,
+    externalReceivingConflictHint,
+    incomingStatusLabel,
+    needsReceivingNudge,
+    setupOutcomeSentence,
+    takePendingEhfSetup,
+    type EhfSetupMode,
+    type ExternalReceivingState,
+  } from '../lib/peppol';
+  import { callbackErrorMessage } from '../lib/providers';
+  import {
+    canInCompany,
+    isSandboxOrgnr,
+    loadSession,
+    redirectToLogin,
+    setActiveCompany,
+  } from '../lib/session';
   import { fillTaxSelect, narrowTaxSelect } from '../lib/taxcodes';
 
   const pageStatus = el<HTMLParagraphElement>('#page-status');
@@ -1584,6 +1679,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   let catalogue: CompanyCatalogue | null = null;
   let suppliers: Party[] = [];
   let peppolStanding: PeppolStanding | null = null;
+  let externalReceiving: ExternalReceivingState = 'unknown';
   let emailSettings: InboundEmailSettings | null = null;
   let draftAllowlist: string[] = [];
 
@@ -1802,12 +1898,41 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const company = activeCompany();
     const mayManage = canInCompany(company, 'organization:manage');
 
-    // --- E-faktura status in header button + subtle footnote only when off ---
+    // --- E-faktura status in header button + actionable receiving card when off ---
     const ehfBadge = el('#ehf-status-badge');
     const ehfLink = el<HTMLAnchorElement>('#ehf-settings-link');
     const ehfFootnote = el('#ehf-footnote');
     const ehfFootnoteText = el('#ehf-footnote-text');
     const ehfFootnoteLink = el('#ehf-footnote-link');
+    const receivingCard = el('#ehf-receiving-card');
+    const showReceivingCard = needsReceivingNudge(peppolStanding, {
+      isSandbox: isSandboxOrgnr(company.orgnr),
+      canManage: mayManage,
+    });
+    show(receivingCard, showReceivingCard);
+
+    if (showReceivingCard && peppolStanding !== null) {
+      const taken = externalReceiving === 'taken';
+      const confirmed = peppolStanding.company_confirmed;
+      const canSend = peppolStanding.can_send;
+      el('#ehf-receiving-title').textContent = canSend
+        ? 'Slå på mottak av e-faktura (EHF)'
+        : 'Aktiver sending og mottak av e-faktura (EHF)';
+      el('#ehf-receiving-text').textContent = canSend
+        ? 'Sending av e-faktura er allerede aktivt. Slå på mottak for å få leverandørfakturaer rett inn her under Mottatt — klart for 2027.'
+        : 'Fra 1. januar 2027 skal fakturaer til andre bedrifter sendes som e-faktura (EHF). Slå på både sending og mottak nå, så kommer leverandørfakturaer rett inn her.';
+      el('#ehf-receiving-conflict').textContent = taken ? externalReceivingConflictHint() : '';
+      show(el('#ehf-receiving-conflict'), taken);
+      const enableBtn = el<HTMLButtonElement>('#ehf-receiving-enable');
+      if (!confirmed) {
+        enableBtn.textContent = CONFIRM_AND_ENABLE_RECEIVING_LABEL;
+      } else {
+        enableBtn.textContent = canSend ? ENABLE_RECEIVING_LABEL : ACTIVATE_BOTH_LABEL;
+      }
+      const sendOnlyBtn = el<HTMLButtonElement>('#ehf-receiving-send-only');
+      sendOnlyBtn.textContent = ACTIVATE_SEND_ONLY_LABEL;
+      show(sendOnlyBtn, !canSend && taken);
+    }
 
     if (!peppolStanding || !peppolStanding.available) {
       ehfBadge.textContent = 'Av';
@@ -1830,7 +1955,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       ehfLink.title = 'Sending av e-faktura er på, mottak er av.';
       ehfFootnoteText.textContent = 'Mottak av e-faktura er slått av (kun sending er aktivert).';
       show(ehfFootnoteLink, true);
-      show(ehfFootnote, true);
+      show(ehfFootnote, !showReceivingCard);
     } else {
       ehfBadge.textContent = 'Av';
       ehfBadge.dataset.tone = 'muted';
@@ -1838,7 +1963,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       ehfLink.title = 'Mottak av e-faktura er ikke slått på ennå.';
       ehfFootnoteText.textContent = 'Mottak av e-faktura er ikke slått på ennå.';
       show(ehfFootnoteLink, true);
-      show(ehfFootnote, true);
+      show(ehfFootnote, !showReceivingCard);
     }
 
     // --- Compact email bar ---
@@ -2917,6 +3042,98 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         });
     });
 
+    const ehfReceivingEnableBtn = el<HTMLButtonElement>('#ehf-receiving-enable');
+    const ehfReceivingSendOnlyBtn = el<HTMLButtonElement>('#ehf-receiving-send-only');
+    const ehfReceivingStatus = el<HTMLParagraphElement>('#ehf-receiving-status');
+    const ehfReceivingAddress = el<HTMLAnchorElement>('#ehf-receiving-address');
+
+    const runReceivingActivation = (button: HTMLButtonElement, mode: EhfSetupMode): void => {
+      const company = activeCompany();
+      const needsConfirm = peppolStanding?.company_confirmed !== true;
+      button.disabled = true;
+      show(ehfReceivingAddress, false);
+      setStatus(
+        ehfReceivingStatus,
+        needsConfirm
+          ? 'Bekrefter selskapet i Altinn og aktiverer e-faktura …'
+          : 'Aktiverer e-faktura …',
+        'ok',
+      );
+      const execute = async (): Promise<void> => {
+        const fallbackToSendOnly = mode === 'send_and_receive' && peppolStanding?.can_send !== true;
+        if (needsConfirm) {
+          const result = await startConfirmAndActivateEhf(company, mode, '/innkommende/', {
+            fallbackToSendOnly,
+            onCompanyConfirmed: (saved) => {
+              selskap = saved;
+              setActiveCompany(saved);
+              if (peppolStanding !== null) {
+                peppolStanding = { ...peppolStanding, company_confirmed: true };
+              }
+            },
+          });
+          if (result.status === 'redirecting') return;
+          if (result.status === 'cancelled') {
+            setStatus(
+              ehfReceivingStatus,
+              'Eierskapet ble ikke bekreftet. Du kan prøve igjen eller bekrefte under «Innstillinger for selskapet».',
+            );
+            return;
+          }
+          const activation = result.activation!;
+          peppolStanding = activation.standing;
+          if (activation.receivingConflictFallback) externalReceiving = 'taken';
+          drawChannelCards();
+          setStatus(
+            pageStatus,
+            setupOutcomeSentence({
+              canReceive: activation.standing.can_receive,
+              receivingConflictFallback: activation.receivingConflictFallback,
+              confirmedNow: true,
+            }),
+            'ok',
+          );
+          return;
+        }
+        const activation = await activateCompanyEhf(company.id, mode, { fallbackToSendOnly });
+        peppolStanding = activation.standing;
+        if (activation.receivingConflictFallback) externalReceiving = 'taken';
+        drawChannelCards();
+        setStatus(
+          pageStatus,
+          setupOutcomeSentence({
+            canReceive: activation.standing.can_receive,
+            receivingConflictFallback: activation.receivingConflictFallback,
+            confirmedNow: false,
+          }),
+          'ok',
+        );
+      };
+      void execute()
+        .catch((error: unknown) => {
+          if (error instanceof ApiError && error.code === 'company_address_missing') {
+            show(ehfReceivingAddress, true);
+          }
+          drawChannelCards();
+          setStatus(
+            ehfReceivingStatus,
+            error instanceof ApiError
+              ? error.message
+              : 'Fikk ikke aktivert mottak av e-faktura akkurat nå. Prøv igjen.',
+          );
+        })
+        .finally(() => {
+          button.disabled = false;
+        });
+    };
+
+    ehfReceivingEnableBtn.addEventListener('click', () => {
+      runReceivingActivation(ehfReceivingEnableBtn, 'send_and_receive');
+    });
+    ehfReceivingSendOnlyBtn.addEventListener('click', () => {
+      runReceivingActivation(ehfReceivingSendOnlyBtn, 'send_only');
+    });
+
     const mailReopenBtn = el<HTMLButtonElement>('#mail-reopen-btn');
     mailReopenBtn.addEventListener('click', () => {
       if (selectedMail === null) return;
@@ -2944,6 +3161,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   async function init(): Promise<void> {
+    const callbackErrorMarker = new URLSearchParams(window.location.search).get('error');
+    if (callbackErrorMarker !== null) {
+      clearPendingEhfSetup();
+      setStatus(
+        pageStatus,
+        callbackErrorMessage(callbackErrorMarker) ?? 'Innloggingen feilet. Prøv en gang til.',
+      );
+      const cleanUrl = new URL(window.location.href);
+      cleanUrl.searchParams.delete('error');
+      window.history.replaceState(null, '', `${cleanUrl.pathname}${cleanUrl.search}${cleanUrl.hash}`);
+    }
+
     const session = await loadSession();
     if (session === null) {
       redirectToLogin();
@@ -2971,8 +3200,68 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       catalogue = cat;
       suppliers = parties.filter((party) => party.party_type === 'leverandor');
 
+      const mayManage = canInCompany(company, 'organization:manage');
+      const pendingEhf =
+        callbackErrorMarker === null && mayManage
+          ? takePendingEhfSetup('/innkommende/', company.id)
+          : null;
+      if (pendingEhf !== null && peppolStanding.available && !peppolStanding.can_receive) {
+        try {
+          const result = await completeConfirmAndActivateEhf(company, pendingEhf.mode, {
+            fallbackToSendOnly:
+              pendingEhf.mode === 'send_and_receive' && !peppolStanding.can_send,
+            onCompanyConfirmed: (saved) => {
+              selskap = saved;
+              setActiveCompany(saved);
+              if (peppolStanding !== null) {
+                peppolStanding = { ...peppolStanding, company_confirmed: true };
+              }
+            },
+          });
+          if (result.status === 'done' && result.activation !== undefined) {
+            peppolStanding = result.activation.standing;
+            if (result.activation.receivingConflictFallback) externalReceiving = 'taken';
+            setStatus(
+              pageStatus,
+              setupOutcomeSentence({
+                canReceive: result.activation.standing.can_receive,
+                receivingConflictFallback: result.activation.receivingConflictFallback,
+                confirmedNow: !company.verified,
+              }),
+              'ok',
+            );
+          } else if (result.status === 'cancelled') {
+            setStatus(
+              pageStatus,
+              'Eierskapet ble ikke bekreftet. Du kan prøve igjen når du vil slå på mottak av e-faktura.',
+            );
+          }
+        } catch (ehfError: unknown) {
+          if (selskap?.verified && peppolStanding !== null) {
+            peppolStanding = { ...peppolStanding, company_confirmed: true };
+          }
+          setStatus(
+            pageStatus,
+            ehfError instanceof ApiError
+              ? ehfError.message
+              : 'Fikk ikke aktivert mottak av e-faktura. Prøv igjen.',
+          );
+        }
+      }
+
       drawChannelCards();
       wireControls();
+      if (
+        needsReceivingNudge(peppolStanding, {
+          isSandbox: isSandboxOrgnr(company.orgnr),
+          canManage: mayManage,
+        })
+      ) {
+        void checkCompanyExternalReceiving(company.id, company.orgnr).then((detected) => {
+          externalReceiving = detected;
+          drawChannelCards();
+        });
+      }
       await refreshList();
       show(el('#loading'), false);
 

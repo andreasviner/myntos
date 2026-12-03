@@ -28,10 +28,12 @@ Code:
 - Migrations: `8d7b599c0754` (initial send tables) and `c7e3b91a4f20` (Ademico receiving fields + `peppol_incoming_document`)
 
 Frontend:
-- «Utsted og send som EHF», «Send som EHF» and delivery status on `/faktura/`
+- Default-on EHF sending + receiving setup (opt-out, with live public SMP/ELMA conflict pre-check and inline ID-porten confirmation) on `/nytt-selskap/`
+- «Sett opp e-faktura (EHF) før første faktura» (default sending + receiving with opt-out), «Utsted og send som EHF», «Send som EHF» and delivery status on `/faktura/`
+- «Slå på mottak av e-faktura (EHF)» actionable setup card + «Innkommende e-faktura» inbox and booking page on `/innkommende/`
+- Dismissible 2027 EHF readiness banner for existing companies without receiving on `/` (overview)
 - «E-faktura» card (sending registration + explicit «Mottak av e-faktura» opt-in/out) on `/organisasjon/`
-- «Innkommende e-faktura» inbox and booking page on `/innkommende/`
-- Shared labels and copy helpers in `frontend/src/lib/peppol.ts`
+- Shared labels, setup defaults, resume helpers and copy in `frontend/src/lib/peppol.ts` and `frontend/src/lib/ehf-setup.ts`
 
 Tests: `backend/tests/test_peppol.py`, against an Ademico stand-in modeled directly from live Ademico TEST recordings (2026-11-09 / 2026-11-25).
 
@@ -50,43 +52,64 @@ message telling the user to send the PDF themselves.
 unchanged as `multipart/form-data`. Ademico validates XSD/Schematron and queues
 the AS4 delivery. Nothing is regenerated from JSON.
 
-### Send-only by default; required before first business invoice
+### Default-on sending + receiving in setup (opt-out); required before first business invoice
 
-E-invoicing is the default in Myntos, and from 1 January 2027 it is mandatory
-for B2B sales to other bokføringspliktige. Whenever this deployment has Ademico
-configured (`available: true`), a company must activate EHF sending before
-issuing its first business invoice (`buyer_is_business: true`):
+E-invoicing is the default in Myntos, and ahead of the 1 January 2027 mandatory
+B2B e-invoicing law, Myntos guides both new and existing companies to activate
+**sending and receiving** by default (with explicit opt-out and automatic live
+ELMA/SMP conflict protection):
 
-- On `/faktura/`, companies with `can_send: false` see the «Sett opp e-faktura
-  (EHF) før første faktura» card ahead of the form, with one-click inline
-  activation («Aktiver e-faktura (EHF)») once confirmed through Altinn, or a
-  direct link to ID-porten confirmation. Private-consumer (B2C) invoicing stays
+- **Pre-setup availability & ELMA lookup (`GET /api/v1/peppol/status?orgnr=…`)**:
+  authenticated read-only endpoint used during new-company setup (`/nytt-selskap/`)
+  before the company row exists. Checks whether Ademico is configured and
+  whether `0192:<orgnr>` is already published in public Peppol SML/SMP (ELMA)
+  to receive EHF in another accounting system (degrading gracefully to `null`
+  on transient DNS/SMP failures).
+- **New-company setup (`/nytt-selskap/`)**: Step 2 defaults both «Aktiver
+  e-faktura (EHF) for selskapet» and «Ta også imot leverandørfakturaer som
+  e-faktura (EHF) i Myntos» to **checked** whenever the orgnr is not already
+  registered to receive elsewhere (and automatically unchecks receiving with a
+  clear notice when ELMA shows another program holds the inbox, leaving sending
+  checked). Companies picked via Altinn confirm ownership and activate EHF
+  automatically on Step 3; manually entered companies get an inline «Bekreft
+  med ID-porten og aktiver e-faktura» step that confirms ownership and activates
+  EHF across the ID-porten redirect.
+- **Invoicing gate (`/faktura/`)**: whenever `available: true`, a company must
+  activate EHF before issuing its first business invoice (`buyer_is_business:
+  true`). The «Sett opp e-faktura (EHF) før første faktura» card defaults to
+  activating **sending and receiving** (with an opt-out checkbox and live ELMA
+  conflict check + graceful send-only fallback so invoicing is never blocked by
+  another program holding receiving). Private-consumer (B2C) invoicing stays
   reachable through «Skriv faktura uten e-faktura».
-- In the API (`GET …/kontroll` and `POST …/faktura/{id}/utsted`), business
+- **Mottatt inbox (`/innkommende/`) and overview (`/`)**: admins of existing
+  non-sandbox companies with `can_receive: false` see an inline card/banner
+  with live ELMA pre-check and one-click activation (including inline ID-porten
+  confirmation when unconfirmed). The overview banner can be dismissed per
+  company for 14 days.
+- **In the API (`GET …/kontroll` and `POST …/faktura/{id}/utsted`)**: business
   drafts carry a blocking violation (`field: "peppol_registration"`) until
   `can_send` is true. Private-consumer drafts (`buyer_is_business: false`) are
   not blocked.
 
-Registering a company (`POST …/peppol`) creates (or adopts) the legal entity at
-Ademico with `peppolRegistration: false` and `publishInPeppolDirectory: false`.
-That enables **sending** immediately without touching ELMA or taking over any
-inbox the company currently receives supplier invoices in.
-
-Enabling **receiving** (`PUT …/peppol/mottak` with `{"enabled": true}`) is a
-separate, explicit admin action with an on-screen confirmation warning:
-1. It checks that no other active Myntos company already holds receiving for
-   that `orgnr` (`uq_peppol_registration_receiving_orgnr`, 409
-   `receiving_already_claimed`).
-2. It updates the Ademico registration to `peppolRegistration: true` and
-   `publishInPeppolDirectory: true`, publishing `0192:<orgnr>` in SML/SMP
-   (ELMA) for `PEPPOL_BIS_BILLING_UBL_INVOICE_V3` and
-   `PEPPOL_BIS_BILLING_UBL_CREDIT_NOTE_V3`.
-3. If the orgnr is already registered to receive at another access point (e.g.
-   Fiken or Tripletex), Ademico returns `PARTICIPANT_ERROR`, which Myntos
-   translates into 409 `receiving_conflict` telling the admin to switch off
-   receiving in the previous program first.
-4. Turning receiving off (`{"enabled": false}`) sets `peppolRegistration: false`
-   at Ademico, freeing the orgnr in SML/SMP while keeping sending active.
+At the API level, the two registration endpoints remain distinct and explicit:
+- `POST …/peppol` creates (or adopts) the legal entity at Ademico with
+  `peppolRegistration: false` and `publishInPeppolDirectory: false` (**sending
+  only**), leaving any existing ELMA inbox untouched.
+- `PUT …/peppol/mottak` with `{"enabled": true}` creates/adopts the legal
+  entity (enabling sending) **and** enables receiving in one request:
+  1. Checks that no other active Myntos company already holds receiving for
+     that `orgnr` (`uq_peppol_registration_receiving_orgnr`, 409
+     `receiving_already_claimed`).
+  2. Updates the Ademico registration to `peppolRegistration: true` and
+     `publishInPeppolDirectory: true`, publishing `0192:<orgnr>` in SML/SMP
+     (ELMA) for `PEPPOL_BIS_BILLING_UBL_INVOICE_V3` and
+     `PEPPOL_BIS_BILLING_UBL_CREDIT_NOTE_V3`.
+  3. If the orgnr is already registered to receive at another access point (e.g.
+     Fiken or Tripletex), Ademico returns `PARTICIPANT_ERROR`, which Myntos
+     translates into 409 `receiving_conflict` telling the admin to switch off
+     receiving in the previous program first.
+  4. Turning receiving off (`{"enabled": false}`) sets `peppolRegistration: false`
+     at Ademico, freeing the orgnr in SML/SMP while keeping sending active.
 
 ### Who may act as the company
 

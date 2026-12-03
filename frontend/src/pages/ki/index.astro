@@ -812,7 +812,7 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
   import { chartPeriodLabel, formatThreadTime, renderMarkdown } from '../../lib/kichat';
   import { KI_LEVEL_NAMES, mountKiInputs, type KiInputs } from '../../lib/kiinput';
   import { consumeKiHandoff } from '../../lib/kirouter';
-  import { createLoaderElement } from '../../lib/mascot';
+  import { createLiveThinkingBlock, createSavedThinkingBlock } from '../../lib/kithinking';
   import { canInCompany, loadSession, redirectToLogin, safeNext } from '../../lib/session';
 
   const pageStatus = el<HTMLParagraphElement>('#chat-page-status');
@@ -1062,9 +1062,22 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
     return card;
   }
 
-  function createMessageElement(msg: KiChatMessage): HTMLElement {
+  function createMessageElement(
+    msg: KiChatMessage,
+    options?: { thinkingOpen?: boolean; thinkingLabel?: string },
+  ): HTMLElement {
     const wrap = document.createElement('article');
     wrap.className = `chat-msg chat-msg--${msg.role === 'user' ? 'user' : 'assistant'}`;
+
+    if (msg.role !== 'user') {
+      const savedThinking = createSavedThinkingBlock(msg.thinking, {
+        open: options?.thinkingOpen,
+        label: options?.thinkingLabel,
+      });
+      if (savedThinking !== null) {
+        wrap.append(savedThinking);
+      }
+    }
 
     const charts = msg.charts ?? [];
     const actions = (msg as KiChatMessageWithActions).proposed_actions ?? [];
@@ -1254,20 +1267,17 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
     });
     const assistantWrap = document.createElement('article');
     assistantWrap.className = 'chat-msg chat-msg--assistant';
+    const liveThink = createLiveThinkingBlock({
+      initialPhase: 'tenker',
+      loaderSize: 30,
+    });
     const liveBubble = document.createElement('div');
     liveBubble.className = 'chat-bubble chat-streaming-cursor';
-    liveBubble.append(
-      createLoaderElement({
-        variant: 'inline',
-        size: 28,
-        shadow: false,
-        label: 'Leser regnskapet …',
-      }),
-    );
+    liveBubble.hidden = true;
     const liveCharts = document.createElement('div');
     liveCharts.className = 'chat-charts';
     liveCharts.hidden = true;
-    assistantWrap.append(liveBubble, liveCharts);
+    assistantWrap.append(liveThink.element, liveBubble, liveCharts);
     messageList.append(userEl, assistantWrap);
     scrollToBottom();
 
@@ -1294,8 +1304,21 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
               updated_at: info.user_message.created_at,
             });
           },
+          onStatus: (status) => {
+            if (controller.signal.aborted) return;
+            liveThink.setPhase(status.fase);
+            scrollToBottom();
+          },
+          onThinking: (piece) => {
+            if (controller.signal.aborted) return;
+            liveThink.appendThinking(piece);
+            scrollToBottom();
+          },
           onDelta: (piece) => {
             if (controller.signal.aborted) return;
+            if (streamedText === '') {
+              liveThink.finish();
+            }
             streamedText += piece;
             show(liveBubble, true);
             liveBubble.replaceChildren(renderMarkdown(streamedText));
@@ -1303,6 +1326,9 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
           },
           onChart: (chart) => {
             if (controller.signal.aborted) return;
+            if (streamedText === '' && streamedCharts === 0) {
+              liveThink.finish();
+            }
             streamedCharts += 1;
             if (streamedText === '') show(liveBubble, false);
             show(liveCharts, true);
@@ -1313,13 +1339,24 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
         controller.signal,
       );
       if (controller.signal.aborted) return;
-      assistantWrap.replaceWith(createMessageElement(turn.assistant_message));
+      const thought = liveThink.finish();
+      const finalMsg =
+        turn.assistant_message.thinking || !thought.hasThinking
+          ? turn.assistant_message
+          : { ...turn.assistant_message, thinking: thought.thinking };
+      assistantWrap.replaceWith(
+        createMessageElement(finalMsg, {
+          thinkingOpen: thought.wasOpen,
+          thinkingLabel: thought.label,
+        }),
+      );
       upsertThreadSummary(turn.thread);
       scrollToBottom();
       // Refresh weekly quota percentage and available levels right after a turn.
       void kiInputs?.refresh();
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') return;
+      liveThink.finish();
       liveBubble.classList.remove('chat-streaming-cursor');
       if (streamedText === '' && streamedCharts === 0) {
         assistantWrap.remove();
@@ -1413,17 +1450,35 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
     show(shell, true);
     setBusy(false);
 
-    try {
-      threads = await listKiChatThreads(company.id);
-      renderThreads();
-    } catch (error) {
-      // Leave sidebar empty rather than blocking chat.
-      reportUnexpectedError(error);
-    }
-
     const companyId = company.id;
     kiInputs = mountKiInputs(() => companyId);
-    void kiInputs.refresh();
+    await Promise.all([
+      listKiChatThreads(companyId)
+        .then((list) => {
+          threads = list;
+          renderThreads();
+        })
+        .catch((error: unknown) => {
+          // Leave sidebar empty rather than blocking chat.
+          reportUnexpectedError(error);
+        }),
+      kiInputs.refresh(),
+    ]);
+
+    const threadHandoff = consumeKiHandoff('ki_chat_thread', company.id);
+    if (threadHandoff !== null) {
+      await openThread(threadHandoff.threadId);
+      if (!threads.some((item) => item.id === threadHandoff.threadId)) {
+        try {
+          threads = await listKiChatThreads(company.id);
+          renderThreads();
+        } catch (error) {
+          reportUnexpectedError(error);
+        }
+      }
+      chatInput.focus();
+      return;
+    }
 
     const handoff = consumeKiHandoff('ki_chat', company.id);
     if (handoff !== null && kiOn && canInCompany(company, 'ledger:write')) {

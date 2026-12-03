@@ -90,7 +90,7 @@ function buildSvg([ring, coin]) {
     <tspan x="${left}" y="356">Norsk regnskapsprogram</tspan>
     <tspan x="${left}" y="432" fill="${C.accent}">med offentlig kildekode</tspan>
   </text>
-  <text x="${left}" y="526" font-family="${FONT}" font-size="34" fill="${C.muted}">Bilag, faktura, mva og SAF-T. 0 kr.  ·  myntos.no</text>
+  <text x="${left}" y="526" font-family="${FONT}" font-size="34" fill="${C.muted}">Bilag, faktura, lønn, mva, skatt og årsregnskap · 0 kr</text>
 </svg>
 `;
 }

@@ -36,7 +36,7 @@ from myntos.api.deps import KEY_READ, CurrentCompany, CurrentUser, DbSession, St
 from myntos.api.files import FILE_SECURITY_HEADERS, content_disposition, file_response
 from myntos.core.clock import utc_now
 from myntos.domain.identity.access import Permission, require_permission
-from myntos.saft import export, repatriation, service, xlsx_export
+from myntos.saft import dump_export, export, repatriation, service, xlsx_export
 from myntos.saft.check import Finding, Severity
 from myntos.saft.errors import UnsupportedSaftVersionError
 
@@ -284,6 +284,84 @@ async def download_complete_export(
     headers = dict(FILE_SECURITY_HEADERS)
     headers["Content-Disposition"] = content_disposition(
         "attachment", built.filename, fallback="myntos-eksport.zip"
+    )
+    return StreamingResponse(
+        _chunks(),
+        media_type="application/zip",
+        headers=headers,
+    )
+
+
+@router.get(
+    "/companies/{company_id}/eksport/dump",
+    response_model=None,
+    openapi_extra=KEY_READ,
+)
+async def download_regnskap_dump(
+    context: CurrentCompany,
+    db: DbSession,
+    storage: Storage,
+    aar: Annotated[int | None, Query(ge=2000, le=2100)] = None,
+) -> Response:
+    """Download a portable regnskap dump (ZIP with PDFs, images, CSVs, and JSON; no SAF-T).
+
+    Unlike ``GET /eksport/komplett`` and ``GET /saft/fil``, this endpoint does
+    not generate or require SAF-T Financial XML and never blocks on SAF-T
+    grouping codes or pre-2025 fiscal years. It streams a single ZIP archive
+    named ``myntos-dump-<orgnr>-<yyyymmdd>.zip`` (or
+    ``myntos-dump-<orgnr>-<aar>-<yyyymmdd>.zip`` when ``aar`` is specified)
+    following the portable ``regnskap-dump`` v1.0 specification shared with
+    sister program Kronel:
+
+    - ``manifest.json`` and ``README.txt``: source metadata
+      (``source_program: "myntos"``), fiscal years, counts, and SHA-256
+      checksums for every file in the archive.
+    - ``bilag/``: every uploaded voucher attachment (PDFs and images) plus
+      § 5-12 manual voucher explanations (``bilag/begrunnelser.txt``).
+    - ``fakturaer/``: rendered PDFs, frozen EHF XMLs, extra attachments, and
+      payment-reminder PDFs for every issued sales invoice and credit note.
+    - ``rapporter/``: Norwegian Excel-friendly CSV reports (chart of accounts,
+      customers, suppliers, products, invoices, supplier invoices, and per-year
+      saldobalanse, bilagsjournal, and hovedbok).
+    - ``bank/``, ``mottatt/``, ``lonn/``, ``innleveringer/``, ``selskap/``, and
+      ``importerte-dokumenter/``: archived bank statements, incoming EHF and
+      emailed bilag, payslip PDFs (with masked national IDs only), statutory
+      filing XMLs and receipts, company logo, and previously imported files.
+    - ``data/``: exact-Decimal JSON tables for lossless import back into Myntos
+      («Importer Myntos-dump») or directly into Kronel («Flytt fra Myntos»),
+      binding every bilag PDF and image to its voucher.
+
+    Pass optional ``aar`` (2000 to 2100) to limit vouchers, invoices, and reports
+    to one financial year; omit it to export the entire company archive.
+    Strictly scoped to ``company_id``; requires ``ledger:read`` (any role,
+    including ``Leser``) and ``read`` scope for agent keys.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_READ)
+    built = await dump_export.build_regnskap_dump(
+        db,
+        storage,
+        company=context.company,
+        year=aar,
+        exported_at=utc_now(),
+    )
+    await db.commit()
+    await db.close()
+
+    def _chunks() -> Iterator[bytes]:
+        try:
+            while chunk := built.spool.read(_STREAM_CHUNK_BYTES):
+                yield chunk
+        except Exception:
+            logging.getLogger(__name__).exception(
+                "Could not stream regnskap dump archive for company %s", context.company.id
+            )
+            raise
+        finally:
+            built.spool.close()
+
+    headers = dict(FILE_SECURITY_HEADERS)
+    headers["Content-Disposition"] = content_disposition(
+        "attachment", built.filename, fallback="myntos-dump.zip"
     )
     return StreamingResponse(
         _chunks(),

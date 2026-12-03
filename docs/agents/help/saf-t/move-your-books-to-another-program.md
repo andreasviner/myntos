@@ -29,16 +29,21 @@ alongside every year's SAF-T file.
 
 1. Open `https://myntos.no/saft/` (from «Oversikt», the link «SAF-T» in the
    note under «Største poster i år»).
-2. For everything at once (all SAF-T years, bilag, issued invoices, bank
-   statements, and archived filings), scroll to «Komplett eksport» and press
-   «Last ned alt (ZIP)».
-3. Or, to download one SAF-T XML per year directly, pick a year with «‹» and
+2. If they are moving to **Kronel** (our AI-free sister program) or want a
+   portable non-SAF-T archive with all bilag PDFs, images, invoice PDFs, CSV
+   reports, and JSON, go to «Regnskapsdump (PDF, bilder og data)» and press
+   «Last ned regnskapsdump (ZIP)». Kronel reads this ZIP directly under «Flytt
+   fra Myntos», and Myntos reads it back under «Importer Myntos-dump».
+3. For everything with SAF-T included (all SAF-T years, bilag, issued invoices,
+   bank statements, and archived filings), scroll to «Komplett eksport» and
+   press «Last ned alt (ZIP)».
+4. Or, to download one SAF-T XML per year directly, pick a year with «‹» and
    «›» and press «Last ned SAF-T-filen». Repeat for each year needed.
-4. If the download button for a year is missing, fix what the check reports
+5. If the download button for a year is missing, fix what the check reports
    first:
    [Check a SAF-T file](https://myntos.no/llms/help/saf-t/check-a-saf-t-file.md).
-5. Import the SAF-T files in the new program, using its own instructions for
-   importing SAF-T, or give the complete ZIP archive to the new accountant.
+6. Import the SAF-T files or regnskapsdump in the new program, or give the
+   complete ZIP archive to the new accountant.
 
 ## If something stops them
 

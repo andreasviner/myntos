@@ -31,6 +31,7 @@ __all__ = [
     "DEFAULT_TITLE",
     "MAX_HISTORY_CHARS",
     "MAX_HISTORY_TURNS",
+    "MAX_THINKING_CHARS",
     "MAX_TITLE_CHARS",
     "ThreadSummary",
     "add_assistant_message",
@@ -43,12 +44,14 @@ __all__ = [
     "list_threads",
     "load_actions_for_messages",
     "save_proposed_actions",
+    "seed_initial_turn",
     "title_from_question",
 ]
 
 DEFAULT_TITLE = "Ny samtale"
 DEFAULT_TITLE_EN = "New conversation"
 MAX_TITLE_CHARS = 90
+MAX_THINKING_CHARS = 24_000
 #: Maximum prior user/assistant turns sent as chat history to keep prompts well
 #: inside Løynd's 32k context window alongside the full books snapshot.
 MAX_HISTORY_TURNS = 10
@@ -246,17 +249,28 @@ async def delete_thread(
     await db.flush()
 
 
+def _clean_thinking(raw: str | None) -> str | None:
+    if not raw:
+        return None
+    cleaned = raw.strip()
+    if not cleaned:
+        return None
+    if len(cleaned) > MAX_THINKING_CHARS:
+        return cleaned[: MAX_THINKING_CHARS - 1].rstrip() + "…"
+    return cleaned
+
+
 async def add_user_message(
     db: AsyncSession,
     *,
     thread: KiChatThread,
     content: str,
-    requested_level: str,
+    requested_level: str | None,
     user_id: int | None,
 ) -> KiChatMessage:
     """Store a user message and auto-title the thread if it still has its default title."""
     now = utc_now()
-    if thread.title == DEFAULT_TITLE:
+    if thread.title in (DEFAULT_TITLE, DEFAULT_TITLE_EN):
         thread.title = title_from_question(content)
     thread.updated_at = now
     msg = KiChatMessage(
@@ -264,6 +278,7 @@ async def add_user_message(
         company_id=thread.company_id,
         role="user",
         content=content.strip(),
+        thinking=None,
         level=None,
         requested_level=requested_level,
         tokens_used=0,
@@ -282,14 +297,15 @@ async def add_assistant_message(
     *,
     thread: KiChatThread,
     content: str,
-    level: str,
-    requested_level: str,
+    level: str | None,
+    requested_level: str | None,
     tokens_used: int,
     cost_nok: Decimal = Decimal("0.000000"),
-    notices: Sequence[str],
+    notices: Sequence[str] = (),
     charts: Sequence[dict[str, Any]] = (),
+    thinking: str | None = None,
 ) -> KiChatMessage:
-    """Store an assistant reply along with the level, internal cost, notices, and charts."""
+    """Store an assistant reply along with its level, thinking trace, cost, notices, and charts."""
     now = utc_now()
     thread.updated_at = now
     msg = KiChatMessage(
@@ -297,6 +313,7 @@ async def add_assistant_message(
         company_id=thread.company_id,
         role="assistant",
         content=content.strip(),
+        thinking=_clean_thinking(thinking),
         level=level,
         requested_level=requested_level,
         tokens_used=max(0, tokens_used),
@@ -309,6 +326,45 @@ async def add_assistant_message(
     db.add(msg)
     await db.flush()
     return msg
+
+
+async def seed_initial_turn(
+    db: AsyncSession,
+    *,
+    thread: KiChatThread,
+    user_content: str,
+    assistant_content: str,
+    user_id: int | None,
+    level: str | None = None,
+    requested_level: str | None = None,
+    thinking: str | None = None,
+    notices: Sequence[str] = (),
+) -> tuple[KiChatMessage, KiChatMessage]:
+    """Persist an already-answered front-page exchange as the opening turn of ``thread``.
+
+    Used when the user clicks «Fortsett i KI-chat» from the front-page box so
+    the conversation moves cleanly into ``/ki/`` without re-asking the model or
+    spending weekly quota a second time.
+    """
+    user_msg = await add_user_message(
+        db,
+        thread=thread,
+        content=user_content,
+        requested_level=requested_level,
+        user_id=user_id,
+    )
+    assistant_msg = await add_assistant_message(
+        db,
+        thread=thread,
+        content=assistant_content,
+        level=level,
+        requested_level=requested_level,
+        tokens_used=0,
+        cost_nok=Decimal("0.000000"),
+        notices=notices,
+        thinking=thinking,
+    )
+    return user_msg, assistant_msg
 
 
 def history_pairs(

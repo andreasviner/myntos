@@ -140,13 +140,21 @@ class FakturaCatalogueResponse(BaseModel):
 
 
 class LinePayload(BaseModel):
-    description: str = Field(min_length=1, max_length=500)
+    # Bounds keep payload sizes sane without triggering a Pydantic
+    # RequestValidationError (which answers in English and logs at ERROR to
+    # /drift/) on ordinary form input. Blank descriptions are allowed on drafts
+    # so the review step can cite bokføringsforskriften § 5-1-1 nr. 3
+    # (compliance._check_lines); credit notes and recurring templates refuse
+    # blank descriptions with a domain 422 (invalid_line), and
+    # service._build_lines validates price, discount, quantity and tax code
+    # with domain 422s too.
+    description: str = Field(max_length=500)
     quantity: Decimal
-    unit_price: Decimal = Field(ge=0)
-    tax_code: str = Field(min_length=1, max_length=32)
+    unit_price: Decimal
+    tax_code: str = Field(max_length=32)
     unit_code: str = Field(default=DEFAULT_UNIT_CODE, max_length=8)
     # A percentage on the wire (0..100), a fraction in the ledger.
-    discount_percent: Decimal = Field(default=Decimal(0), ge=0, le=100)
+    discount_percent: Decimal = Field(default=Decimal(0))
     # Optional custom revenue account (e.g. from the products register).
     income_account_number: str | None = Field(default=None, max_length=32)
 
@@ -351,8 +359,8 @@ class CreateFakturaRequest(BaseModel):
     delivery_date: date | None = None
     delivery_place: str | None = Field(default=None, max_length=255)
     due_date: date | None = None
-    currency_code: str = Field(default="NOK", min_length=3, max_length=3)
-    exchange_rate: Decimal | None = Field(default=None, gt=0)
+    currency_code: str = Field(default="NOK", max_length=16)
+    exchange_rate: Decimal | None = None
     exchange_rate_date: date | None = None
     buyer_reference: str | None = Field(default=None, max_length=128)
     order_reference: str | None = Field(default=None, max_length=128)
@@ -366,8 +374,8 @@ class CreateFakturaRequest(BaseModel):
     bank_account_id: int | None = None
     note: str | None = Field(default=None, max_length=1000)
     reverse_charge: bool = False
-    document_discount_percent: Decimal = Field(default=Decimal(0), ge=0, le=100)
-    document_discount_amount: Decimal = Field(default=Decimal(0), ge=0)
+    document_discount_percent: Decimal = Field(default=Decimal(0))
+    document_discount_amount: Decimal = Field(default=Decimal(0))
     language: str | None = Field(default=None, max_length=8)
     lines: list[LinePayload] = Field(default_factory=list)
 
@@ -389,8 +397,8 @@ class UpdateFakturaRequest(BaseModel):
     delivery_date: date | None = None
     delivery_place: str | None = Field(default=None, max_length=255)
     due_date: date | None = None
-    currency_code: str | None = Field(default=None, min_length=3, max_length=3)
-    exchange_rate: Decimal | None = Field(default=None, gt=0)
+    currency_code: str | None = Field(default=None, max_length=16)
+    exchange_rate: Decimal | None = None
     exchange_rate_date: date | None = None
     buyer_reference: str | None = Field(default=None, max_length=128)
     order_reference: str | None = Field(default=None, max_length=128)
@@ -400,8 +408,8 @@ class UpdateFakturaRequest(BaseModel):
     bank_account_id: int | None = None
     note: str | None = Field(default=None, max_length=1000)
     reverse_charge: bool | None = None
-    document_discount_percent: Decimal | None = Field(default=None, ge=0, le=100)
-    document_discount_amount: Decimal | None = Field(default=None, ge=0)
+    document_discount_percent: Decimal | None = None
+    document_discount_amount: Decimal | None = None
     language: str | None = Field(default=None, max_length=8)
     lines: list[LinePayload] | None = None
 
@@ -411,8 +419,8 @@ class CreditNoteRequest(BaseModel):
     # Omit ``lines`` for a 1-click full credit note mirroring the invoice.
     # Supply ``lines`` to issue a partial credit note (bounded by remaining creditable gross).
     lines: list[LinePayload] | None = None
-    document_discount_percent: Decimal | None = Field(default=None, ge=0, le=100)
-    document_discount_amount: Decimal | None = Field(default=None, ge=0)
+    document_discount_percent: Decimal | None = None
+    document_discount_amount: Decimal | None = None
 
 
 class LogoResponse(BaseModel):
@@ -447,37 +455,37 @@ class RecurringInvoiceResponse(BaseModel):
 
 class CreateRecurringInvoiceRequest(BaseModel):
     party_id: int
-    title: str = Field(min_length=1, max_length=255)
+    title: str = Field(max_length=255)
     interval: RecurringInterval
     next_issue_date: date
     end_date: date | None = None
-    payment_terms_days: int = Field(default=DEFAULT_PAYMENT_TERM_DAYS, ge=0, le=365)
+    payment_terms_days: int = DEFAULT_PAYMENT_TERM_DAYS
     language: str | None = Field(default=None, max_length=8)
     delivery_place: str | None = Field(default=None, max_length=255)
     buyer_reference: str | None = Field(default=None, max_length=128)
     order_reference: str | None = Field(default=None, max_length=128)
     note: str | None = Field(default=None, max_length=1000)
-    document_discount_percent: Decimal = Field(default=Decimal(0), ge=0, le=100)
-    document_discount_amount: Decimal = Field(default=Decimal(0), ge=0)
-    lines: list[LinePayload] = Field(min_length=1)
+    document_discount_percent: Decimal = Field(default=Decimal(0))
+    document_discount_amount: Decimal = Field(default=Decimal(0))
+    lines: list[LinePayload] = Field(default_factory=list)
     active: bool = True
 
 
 class UpdateRecurringInvoiceRequest(BaseModel):
     party_id: int | None = None
-    title: str | None = Field(default=None, min_length=1, max_length=255)
+    title: str | None = Field(default=None, max_length=255)
     interval: RecurringInterval | None = None
     next_issue_date: date | None = None
     end_date: date | None = None
-    payment_terms_days: int | None = Field(default=None, ge=0, le=365)
+    payment_terms_days: int | None = None
     language: str | None = Field(default=None, max_length=8)
     delivery_place: str | None = Field(default=None, max_length=255)
     buyer_reference: str | None = Field(default=None, max_length=128)
     order_reference: str | None = Field(default=None, max_length=128)
     note: str | None = Field(default=None, max_length=1000)
-    document_discount_percent: Decimal | None = Field(default=None, ge=0, le=100)
-    document_discount_amount: Decimal | None = Field(default=None, ge=0)
-    lines: list[LinePayload] | None = Field(default=None, min_length=1)
+    document_discount_percent: Decimal | None = None
+    document_discount_amount: Decimal | None = None
+    lines: list[LinePayload] | None = None
     active: bool | None = None
 
 

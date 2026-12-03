@@ -1,0 +1,85 @@
+---
+interface Props {
+  class?: string;
+}
+
+const { class: className } = Astro.props;
+
+// Unike mask-ID-er per forekomst slik at merket kan brukes flere steder på samme side
+// (for eksempel i Mer-menyen og i et banner eller importkort) uten ID-kollisjon i DOM.
+const uid = Math.random().toString(36).slice(2, 9);
+const innerId = `kr_${uid}_inner`;
+const stemId = `kr_${uid}_stem`;
+const rightId = `kr_${uid}_right`;
+const invLegId = `kr_${uid}_invleg`;
+const legId = `kr_${uid}_leg`;
+---
+
+<svg
+  xmlns="http://www.w3.org/2000/svg"
+  viewBox="403 99 586 586"
+  class={className}
+  aria-hidden="true"
+  focusable="false"
+>
+  <defs>
+    <mask id={innerId} maskUnits="userSpaceOnUse" x="371" y="68" width="650" height="650">
+      <rect x="371" y="68" width="650" height="650" fill="black" />
+      <circle cx="706" cy="392.5" r="215" fill="white" />
+    </mask>
+    <mask id={stemId} maskUnits="userSpaceOnUse" x="371" y="68" width="650" height="650">
+      <rect x="371" y="68" width="650" height="650" fill="black" />
+      <circle cx="731" cy="392.5" r="213" fill="white" />
+    </mask>
+    <mask id={rightId} maskUnits="userSpaceOnUse" x="371" y="68" width="650" height="650">
+      <rect x="371" y="68" width="650" height="650" fill="black" />
+      <circle cx="700" cy="392.5" r="275" fill="white" />
+      <rect x="371" y="68" width="365.5" height="650" fill="black" />
+      <circle cx="703" cy="392.5" r="225.2" fill="none" stroke="black" stroke-width="22.4" />
+      <polygon
+        points="670,396 848,216 934,216 670,468"
+        fill="black"
+        stroke="black"
+        stroke-width="46"
+        stroke-linejoin="miter"
+      />
+      <g mask={`url(#${innerId})`}>
+        <polygon
+          points="742,379.3 796,327.7 918,630 842,630"
+          fill="black"
+          stroke="black"
+          stroke-width="46"
+          stroke-linejoin="miter"
+        />
+      </g>
+    </mask>
+    <mask id={invLegId} maskUnits="userSpaceOnUse" x="371" y="68" width="650" height="650">
+      <rect x="371" y="68" width="650" height="650" fill="white" />
+      <circle cx="706" cy="392.5" r="214" fill="black" />
+    </mask>
+    <mask id={legId} maskUnits="userSpaceOnUse" x="371" y="68" width="650" height="650">
+      <rect x="371" y="68" width="650" height="650" fill="black" />
+      <polygon points="742,379.3 796,327.7 918,630 842,630" fill="white" />
+      <path d="M 371 68 H 1021 V 718 H 371 Z" fill="black" mask={`url(#${invLegId})`} />
+      <polygon
+        points="670,396 848,216 934,216 670,468"
+        fill="black"
+        stroke="black"
+        stroke-width="42"
+        stroke-linejoin="miter"
+      />
+    </mask>
+  </defs>
+  <path
+    d="M710.58 118.2C710.58 131.18 710.58 144.15 710.58 157.13C688.55 159.85 670.37 161.46 649.21 169.35C593.22 190.21 549.82 237.55 527.2 292.16C485.51 392.82 510.42 515.74 596.59 584.95C612.08 597.39 629.64 607.83 648.24 614.9C668.18 622.48 688.51 625.95 709.74 627.1C711.47 630.65 710.67 635.4 710.68 639.44C710.7 647.74 712.09 659.1 710.27 666.97C702.46 668.17 693.9 667.16 685.96 667.18C656.77 667.23 628.05 662.61 600.38 653.38C480.36 613.34 402.47 482.15 419.15 357.76C434.97 239.71 522.56 139.68 642.32 120.85C659.26 118.19 676.4 116.93 693.56 117.46C699.16 117.64 705.12 117.1 710.58 118.2ZM586.27 157.17C552.34 173.84 521.95 195.46 497.75 224.78C490.24 233.89 482.14 243.42 476.71 253.97C482.72 256.3 494.87 254.99 501.77 254.91C504.48 252 506.05 248.07 508.05 244.6C510.91 239.63 513.93 234.72 517.13 229.95C527.34 214.76 538.61 200.44 551.52 187.42C559.12 179.74 567.33 172.81 575.81 166.13C579.1 163.54 584.73 160.89 586.27 157.17ZM464.74 275.1C452.91 293.46 444.22 326.45 440.36 347.95C438.35 359.13 436.08 371.17 436.82 382.54C447.4 382.54 457.97 382.54 468.54 382.54C470.17 377.69 469.73 372.09 470.14 366.95C470.92 357.17 472.21 347.3 474.09 337.66C476.52 325.18 479.4 312.69 483.4 300.6C486.24 292.04 490.21 283.71 492.72 275.1C483.4 275.1 474.07 275.1 464.74 275.1ZM469.08 402.69C458.29 402.69 447.51 402.69 436.73 402.69C435.94 413.7 438.27 425.48 440.33 436.3C445.09 461.22 452.26 487.7 465.69 509.5C474.68 509.5 483.66 509.5 492.65 509.5C492.01 504.27 489.09 499.05 487.26 494.01C484.35 485.95 481.8 477.71 479.53 469.46C473.46 447.47 471.28 425.28 469.08 402.69ZM502.72 529.74C494.25 529.74 485.78 529.74 477.31 529.74C481.26 539.98 490.87 550.81 497.85 559.36C519.38 585.75 555.21 614.9 587.22 626.98C585.39 623.15 578.54 619.81 574.94 617.08C566 610.33 557.48 602.89 549.69 594.85C537.12 581.87 525.86 567.69 516.07 552.5C511.71 545.73 507.26 535.54 502.72 529.74Z"
+    fill="var(--logo-ring)"
+  />
+  <rect x="371" y="68" width="650" height="650" fill="var(--kronel-indigo, #4645bd)" mask={`url(#${rightId})`} />
+  <rect x="371" y="68" width="650" height="650" fill="var(--logo-ring)" mask={`url(#${legId})`} />
+  <g fill="var(--logo-ring)">
+    <g mask={`url(#${stemId})`}>
+      <rect x="612" y="170" width="62" height="460" />
+    </g>
+    <polygon points="670,396 848,216 934,216 670,468" />
+  </g>
+</svg>

@@ -116,23 +116,31 @@ writes (`POST`/`DELETE` under `…/ki/samtaler`) need `write`.
      newest activity first.
    - `POST /api/v1/companies/{company_id}/ki/samtaler` creates a new thread
      (optional JSON `{"title": "..."}`; otherwise auto-titled from the first
-     question).
+     question). Accepts an optional `initial_turn` (`user_content`,
+     `assistant_content`, optional `level`, `requested_level`, `thinking`,
+     `notices`) to seed a thread with an already-answered front-page exchange
+     without re-asking the model or spending quota again.
    - `GET /api/v1/companies/{company_id}/ki/samtaler/{thread_id}` reads one
-     thread and all its messages (assistant messages include `charts`, hydrated
-     live from the Analyse dataset registry; datasets requiring KI tags are
-     omitted if KI is turned off).
+     thread and all its messages (assistant messages include optional `thinking`
+     reasoning trace and `charts`, hydrated live from the Analyse dataset
+     registry; datasets requiring KI tags are omitted if KI is turned off).
    - `POST /api/v1/companies/{company_id}/ki/samtaler/{thread_id}/meldinger`
      sends `{"content": "...", "level": "free"|"medium"|"thinking"|"ultra"}` (with
      optional `current_page`, e.g. `"/faktura/"`, and `surface`: `"help"` or
      `"chat"` so the hidden system prompt knows when the person is asking from
      the in-app help window and which page they are viewing) and returns the
      saved turn (`thread`, `user_message`, `assistant_message` with optional
-     `charts` and `proposed_actions`, `ki_level`, `notices`).
+     `thinking`, `charts`, and `proposed_actions`, `ki_level`, `notices`).
+     General Norwegian accounting/rule and statutory-deadline questions skip
+     ledger reads; questions about the company's own books load the live books
+     snapshot and up to 25 relevant vouchers.
    - `POST /api/v1/companies/{company_id}/ki/samtaler/{thread_id}/meldinger/strom`
      takes the same body and streams the reply as Server-Sent Events
-     (`start`, `delta`, zero or more `diagram` frames carrying validated
-     `Chart` specs, zero or more `forslag` frames carrying confirm-before-creating
-     action proposals, `ferdig`, or `feil`).
+     (`start` with `reads_books`, `status` phase updates — `leser_regnskapet`
+     strictly while reading the ledger, then `tenker` — optional `tenker` frames
+     streaming live reasoning text, `delta`, zero or more `diagram` frames
+     carrying validated `Chart` specs, zero or more `forslag` frames carrying
+     confirm-before-creating action proposals, `ferdig`, or `feil`).
    - `POST /api/v1/companies/{company_id}/ki/samtaler/{thread_id}/utfor-forslag`
      confirms and executes one structured action proposal (`{"action_id": ...}`
      from `assistant_message.proposed_actions`, or inline `{"action_type":
@@ -156,19 +164,30 @@ writes (`POST`/`DELETE` under `…/ki/samtaler`) need `write`.
    multipart, one file in `file` (PDF, PNG, JPEG, WebP, GIF or HEIC, at most
    25 MB). Always runs on Løynd's free vision model in Norway, stores nothing,
    and counts against no weekly quota.
-7. **Answer or route a front-page request.** `POST /api/v1/companies/{company_id}/ki/ruter`
-   takes `{"text": "...", "level": "free"|"medium"|"thinking"|"ultra"}` (with
-   `read` scope; `KEY_PREVIEW`) and returns a structured decision: `kind`
-   (`inline_answer`, `ki_chat`, `faktura_fyll`, `tilbud_fyll`,
-   `kontantstrom_fyll`, `manuelt_bilag_fyll`, or `navigate`), validated relative
-   `href`, `label`, `summary`, `ki_used`, optional `prompt`, and:
-   - for `inline_answer`: concise grounded markdown `answer` (using live ledger
-     figures and deadlines with MVA filing/payment status), verified page `links`
-     (`[{href, label, description}]`), `ki_level`, and `notices` (answered at the
-     requested `level`, with the usual graceful fallback if quota is spent; falls
-     back to a deterministic deadlines summary when no model responds).
-   - for prefill kinds: the matching optional prefill object (`tilbud`,
-     `kontantstrom`, or `manuelt_bilag`).
+7. **Answer or route a front-page request.**
+   - `POST /api/v1/companies/{company_id}/ki/ruter` takes
+     `{"text": "...", "level": "free"|"medium"|"thinking"|"ultra"}` (with
+     `read` scope; `KEY_PREVIEW`) and returns a structured decision: `kind`
+     (`inline_answer`, `ki_chat`, `faktura_fyll`, `tilbud_fyll`,
+     `kontantstrom_fyll`, `manuelt_bilag_fyll`, or `navigate`), validated relative
+     `href`, `label`, `summary`, `ki_used`, `reads_books`, optional `prompt`, and:
+     - for `inline_answer`: concise grounded markdown `answer` (using live ledger
+       figures and deadlines with MVA filing/payment status when `reads_books` is
+       true, or general statutory rules/deadlines without reading the ledger when
+       `reads_books` is false), optional `thinking` reasoning trace, verified page
+       `links` (`[{href, label, description}]`), `ki_level`, and `notices`
+       (answered at the requested `level`, with the usual graceful fallback if
+       quota is spent; falls back to a deterministic deadlines summary when no
+       model responds).
+     - for prefill kinds: the matching optional prefill object (`tilbud`,
+       `kontantstrom`, or `manuelt_bilag`).
+   - `POST /api/v1/companies/{company_id}/ki/ruter/strom` takes the same body
+     (with `read` scope; `KEY_PREVIEW`) and streams the same decision as
+     Server-Sent Events: `status` phase updates (`leser_regnskapet` strictly while
+     reading the books, `tenker` while thinking/routing), optional `tenker`
+     reasoning chunks (`{"tekst": ...}`), `delta` markdown chunks for inline
+     answers, and a final `ferdig` frame carrying the complete route decision (or
+     `feil` on error).
    Intent classification itself runs on `free` (zero paid weekly quota), while
    answering a direct question inline uses the requested `level`. Never creates,
    posts, or issues anything. Returns `409 ki_turned_off` when KI is disabled for

@@ -36,17 +36,24 @@ and tables) drawn directly from the books using the same chart backend as
 ## Steps
 
 1. Ask directly in the «Hva kan jeg hjelpe med?» box at the top of «Oversikt»
-   (`https://myntos.no/`) — direct questions (such as upcoming deadlines or
-   unpaid invoices) are answered right below the box with links to the relevant
-   page and a «Fortsett i KI-chat →» button, while requests for graphs or deeper
-   analysis open KI chat and send the question straight away — or click **KI**
-   in the top menu (`https://myntos.no/ki/`).
+   (`https://myntos.no/`) — direct questions (such as upcoming deadlines,
+   statutory rules, or unpaid invoices) stream right below the box with the
+   animated mascot loader («Leser regnskapet …» only when reading your books,
+   «Tenker …» otherwise, with a clickable dropdown to inspect the thought
+   process), links to the relevant page, and a «Fortsett i KI-chat →» button
+   that moves the existing question and answer straight into a saved KI chat
+   thread without re-asking, while requests for graphs or deeper analysis open
+   KI chat and send the question straight away — or click **KI** in the top menu
+   (`https://myntos.no/ki/`).
 2. Click one of the suggested questions or type your own question in the box
    («Spør om kostnader, fakturaer, bilag, mva eller frister …»).
 3. Under the box, choose the level at «KI-nivå»: «Lite» (always unlimited),
-   «Medium» or «Smart» (requires a KI plan with weekly quota left).
-4. Press **Send** (or Enter; Shift+Enter adds a new line). The answer streams
-   directly in the conversation.
+   «Medium», «Smart», or «Ultra» (requires a KI plan with weekly quota left).
+4. Press **Send** (or Enter; Shift+Enter adds a new line). While working, the
+   mascot indicator shows «Leser regnskapet …» only when actually reading your
+   books and «Tenker …» while thinking; click the dropdown to view the live
+   thought process as it streams, and the answer streams directly in the
+   conversation.
 5. Use **+ Ny samtale** in the left sidebar to start a fresh thread, click any
    saved thread to continue it, or press **×** beside a thread to delete it.
 

@@ -1,5 +1,7 @@
 ---
+import KronelLogo from '../components/KronelLogo.astro';
 import Loader from '../components/Loader.astro';
+import Logo from '../components/Logo.astro';
 import Mascot from '../components/Mascot.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 import { PROGRAMS } from '../lib/programs';
@@ -63,6 +65,71 @@ import { LEDGER_FORMAT_OPTIONS } from '../lib/uploadkind';
   <p class="status" id="page-status" hidden></p>
   <div class="loading-box" id="loading">
     <Loader variant="screen" label="Henter innlesing …" />
+  </div>
+
+  {/* Egne kort for portabel regnskapsdump (uten SAF-T): tydelig skilt mellom
+      å flytte fra søsterprogrammet Kronel og å lese inn en Myntos-dump. */}
+  <div class="dump-grid" id="dump-cards" hidden>
+    <section class="card dump-card dump-card-kronel" id="kronel-dump-card" aria-labelledby="kronel-dump-tittel">
+      <div class="dump-card-head">
+        <KronelLogo class="dump-logo" />
+        <div>
+          <p class="dump-eyebrow">Fra søsterprogrammet uten KI</p>
+          <h2 class="card-title" id="kronel-dump-tittel">Flytt fra Kronel</h2>
+        </div>
+      </div>
+      <p class="card-hint">
+        Last opp en regnskapsdump (<code>kronel-dump-….zip</code>) fra Kronel. Kontoplan, parter,
+        produkter, bilag og alle bilagsbilder og PDF-er hentes inn samlet, helt uten SAF-T.
+      </p>
+      <form id="kronel-dump-form" class="dump-form" novalidate>
+        <label class="field">
+          <span>Kronel regnskapsdump (.zip)</span>
+          <input type="file" id="kronel-dump-file" accept=".zip,application/zip" />
+        </label>
+        <div class="actions">
+          <button type="submit" class="btn kronel-btn" id="kronel-dump-button">
+            Les inn fra Kronel
+          </button>
+        </div>
+        <div class="progress" id="kronel-dump-progress" hidden>
+          <div class="bar"><span id="kronel-dump-bar"></span></div>
+          <p class="card-hint" id="kronel-dump-progress-text"></p>
+        </div>
+        <p class="status" id="kronel-dump-status" hidden></p>
+      </form>
+    </section>
+
+    <section class="card dump-card dump-card-myntos" id="myntos-dump-card" aria-labelledby="myntos-dump-tittel">
+      <div class="dump-card-head">
+        <Logo class="dump-logo" />
+        <div>
+          <p class="dump-eyebrow">Gjenopprett eller flytt mellom selskaper</p>
+          <h2 class="card-title" id="myntos-dump-tittel">Importer Myntos-dump</h2>
+        </div>
+      </div>
+      <p class="card-hint">
+        Last opp en regnskapsdump (<code>myntos-dump-….zip</code>) eksportert fra Myntos under
+        SAF-T. Alle bilag, vedlegg (PDF og bilder), produkter og fakturaer leses inn og vises før
+        noe føres.
+      </p>
+      <form id="myntos-dump-form" class="dump-form" novalidate>
+        <label class="field">
+          <span>Myntos regnskapsdump (.zip)</span>
+          <input type="file" id="myntos-dump-file" accept=".zip,application/zip" />
+        </label>
+        <div class="actions">
+          <button type="submit" class="btn btn-primary" id="myntos-dump-button">
+            Les inn Myntos-dump
+          </button>
+        </div>
+        <div class="progress" id="myntos-dump-progress" hidden>
+          <div class="bar"><span id="myntos-dump-bar"></span></div>
+          <p class="card-hint" id="myntos-dump-progress-text"></p>
+        </div>
+        <p class="status" id="myntos-dump-status" hidden></p>
+      </form>
+    </section>
   </div>
 
   {/* Opplastingen. Filene gjenkjennes automatisk og sendes en gang; regnskapsimporten skjer på serveren. */}
@@ -801,6 +868,76 @@ import { LEDGER_FORMAT_OPTIONS } from '../lib/uploadkind';
     color: var(--faint);
     font-variant-numeric: tabular-nums;
   }
+
+  /* --- Regnskapsdump-kort (Kronel + Myntos) ------------------------------- */
+  .dump-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1rem;
+    margin-bottom: 1rem;
+  }
+  @media (width < 52rem) {
+    .dump-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+  .dump-card {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    margin: 0;
+  }
+  .dump-card-kronel {
+    border-color: var(--kronel-line);
+    background: linear-gradient(155deg, var(--kronel-soft), var(--surface) 58%);
+  }
+  .dump-card-myntos {
+    border-color: var(--accent-line);
+    background: linear-gradient(155deg, var(--accent-soft), var(--surface) 58%);
+  }
+  .dump-card-head {
+    display: flex;
+    align-items: center;
+    gap: 0.8rem;
+  }
+  .dump-card-head .card-title {
+    margin: 0;
+  }
+  .dump-eyebrow {
+    margin: 0 0 0.15rem;
+    font-size: 0.74rem;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  .dump-logo {
+    width: 2.35rem;
+    height: 2.35rem;
+    flex-shrink: 0;
+  }
+  .dump-form {
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+    margin-top: auto;
+  }
+  .dump-form .field {
+    margin: 0;
+  }
+  .dump-form .actions {
+    margin-top: 0.15rem;
+  }
+  .kronel-btn {
+    background: var(--kronel-indigo);
+    color: var(--kronel-fg);
+    border-color: var(--kronel-indigo);
+  }
+  .kronel-btn:hover {
+    background: var(--kronel-indigo-hover);
+    border-color: var(--kronel-indigo-hover);
+    color: var(--kronel-fg);
+  }
 </style>
 
 <script>
@@ -1229,9 +1366,20 @@ import { LEDGER_FORMAT_OPTIONS } from '../lib/uploadkind';
   function archivesSection(archives: SaftArchive[]): HTMLElement[] {
     if (archives.length === 0) return [];
     const parts: HTMLElement[] = [node('h3', 'Dokumentene i eksporten')];
+    const hasDump = archives.some((a) => Boolean(a.dump_source));
     for (const archive of archives) {
       parts.push(node('p', archiveLine(archive)));
       const tiles = [
+        addTile(
+          archive.voucher_attachments ?? 0,
+          'bilagsvedlegg legges rett på bilagene',
+          [['PDF-er og kvitteringsbilder', 'Kobles automatisk til hvert bilag']],
+        ),
+        addTile(
+          archive.products_count ?? 0,
+          'produkter i dumpen',
+          [['Produktregister', 'Nye produkter legges til automatisk']],
+        ),
         addTile(
           archive.documents,
           'dokumenter tas vare på',
@@ -1255,9 +1403,12 @@ import { LEDGER_FORMAT_OPTIONS } from '../lib/uploadkind';
     parts.push(
       node(
         'p',
-        'Dokumentene legges ikke på bilagene, fordi eksporten ikke sier hvilket bilag hvert av dem ' +
-          'hører til. De tas vare på med mappen de lå i, og du finner dem under «Dokumenter fra ' +
-          'eksporten» på denne siden.',
+        hasDump
+          ? 'Bilagsvedleggene (PDF og bilder) kobles automatisk rett på hvert bilag i bilagsarkivet. ' +
+            'Øvrige dokumenter som fakturaer, rapporter og vedlegg tas vare på under «Dokumenter fra eksporten» på denne siden.'
+          : 'Dokumentene legges ikke på bilagene, fordi eksporten ikke sier hvilket bilag hvert av dem ' +
+            'hører til. De tas vare på med mappen de lå i, og du finner dem under «Dokumenter fra ' +
+            'eksporten» på denne siden.',
         'card-hint',
       ),
     );
@@ -1468,7 +1619,9 @@ import { LEDGER_FORMAT_OPTIONS } from '../lib/uploadkind';
     // under arbeid: før den første, etter en som er ført (neste år, en ny fil)
     // og etter en som ikke kunne leses.
     const settled = job === null || job.status === 'posted' || job.status === 'failed';
-    show(el('#upload-card'), canInCompany(company, 'ledger:write') && settled);
+    const mayUpload = canInCompany(company, 'ledger:write') && settled;
+    show(el('#dump-cards'), mayUpload);
+    show(el('#upload-card'), mayUpload);
     show(el('#import-card'), job !== null);
     if (job === null) {
       stepper('upload');
@@ -2314,6 +2467,109 @@ import { LEDGER_FORMAT_OPTIONS } from '../lib/uploadkind';
         show(progress, false);
         el<HTMLSpanElement>('#upload-bar').style.width = '0';
       });
+  });
+
+  // --- Egne regnskapsdump-skjemaer (Kronel og Myntos) -------------------------
+
+  function wireDumpForm(options: {
+    formId: string;
+    fileId: string;
+    buttonId: string;
+    progressId: string;
+    barId: string;
+    progressTextId: string;
+    statusId: string;
+    format: 'kronel_dump' | 'myntos_dump';
+    programSlug: 'kronel' | 'myntos-dump';
+    missingMessage: string;
+  }): void {
+    const form = el<HTMLFormElement>(options.formId);
+    const input = el<HTMLInputElement>(options.fileId);
+    const submit = el<HTMLButtonElement>(options.buttonId);
+    const progress = el(options.progressId);
+    const bar = el<HTMLSpanElement>(options.barId);
+    const progressText = el(options.progressTextId);
+    const status = el<HTMLParagraphElement>(options.statusId);
+
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const file = input.files?.[0];
+      if (file === undefined) {
+        setStatus(status, options.missingMessage);
+        return;
+      }
+      if (!/\.zip$/i.test(file.name)) {
+        setStatus(status, 'Velg en regnskapsdump som ZIP-fil (.zip).');
+        return;
+      }
+      submit.disabled = true;
+      setStatus(status, '');
+      show(progress, true);
+      progressText.textContent = 'Laster opp …';
+      const targetProgram = programBySlug(options.programSlug);
+      if (targetProgram !== null) choose(targetProgram);
+      uploadSaftFiles(
+        company.id,
+        [file],
+        {
+          til: null,
+          format: options.format,
+          program: options.programSlug,
+        },
+        (sent, total) => {
+          bar.style.width = `${Math.round((sent / total) * 100)}%`;
+          progressText.textContent =
+            sent < total
+              ? `Laster opp … ${fileSize(sent)} av ${fileSize(total)}. Hold siden åpen til filen er oppe.`
+              : 'Lastet opp. Myntos leser regnskapsdumpen nå.';
+        },
+      )
+        .then((job) => {
+          input.value = '';
+          importJob = job;
+          history = [job, ...history];
+          renderImport();
+          schedule();
+          el('#import-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+        })
+        .catch((error: unknown) => {
+          setStatus(
+            status,
+            error instanceof ApiError ? error.message : 'Vi fikk ikke lastet opp regnskapsdumpen.',
+          );
+        })
+        .finally(() => {
+          submit.disabled = false;
+          show(progress, false);
+          bar.style.width = '0';
+        });
+    });
+  }
+
+  wireDumpForm({
+    formId: '#kronel-dump-form',
+    fileId: '#kronel-dump-file',
+    buttonId: '#kronel-dump-button',
+    progressId: '#kronel-dump-progress',
+    barId: '#kronel-dump-bar',
+    progressTextId: '#kronel-dump-progress-text',
+    statusId: '#kronel-dump-status',
+    format: 'kronel_dump',
+    programSlug: 'kronel',
+    missingMessage: 'Velg en Kronel regnskapsdump (.zip) først.',
+  });
+
+  wireDumpForm({
+    formId: '#myntos-dump-form',
+    fileId: '#myntos-dump-file',
+    buttonId: '#myntos-dump-button',
+    progressId: '#myntos-dump-progress',
+    barId: '#myntos-dump-bar',
+    progressTextId: '#myntos-dump-progress-text',
+    statusId: '#myntos-dump-status',
+    format: 'myntos_dump',
+    programSlug: 'myntos-dump',
+    missingMessage: 'Velg en Myntos regnskapsdump (.zip) først.',
   });
 
   // --- Opplasting av utskriftene ----------------------------------------------

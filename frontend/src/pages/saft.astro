@@ -1,4 +1,5 @@
 ---
+import KronelBanner from '../components/KronelBanner.astro';
 import Loader from '../components/Loader.astro';
 import Mascot from '../components/Mascot.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
@@ -29,8 +30,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   </header>
 
   <p class="lead">
-    Kontroller og last ned SAF-T Financial (XML) og komplett dokumentarkiv til bokettersyn eller
-    flytting.
+    Kontroller og last ned SAF-T Financial (XML), portabel regnskapsdump med PDF-er og bilder, eller
+    komplett dokumentarkiv til bokettersyn eller flytting.
   </p>
   <details class="page-guide">
     <summary>Når trenger jeg SAF-T?</summary>
@@ -79,6 +80,32 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       </p>
     </div>
   </section>
+
+  {/* Portabel regnskapsdump uten SAF-T: ZIP med bilag, PDF-er, bilder,
+      fakturaer, CSV-rapporter og maskinlesbare JSON-filer som kan leses rett
+      inn igjen i både Myntos og Kronel. */}
+  <section class="card extra-card dump-card" id="regnskapsdump" aria-labelledby="dump-tittel" hidden>
+    <h2 class="card-title" id="dump-tittel">Regnskapsdump (PDF, bilder og data)</h2>
+    <p>
+      Last ned hele regnskapet som en portabel ZIP-pakke uten SAF-T: alle bilag med tilhørende
+      PDF-er og kvitteringsbilder, utstedte fakturaer og kreditnotaer (PDF og EHF), produkter,
+      parter, kontoplan, CSV-rapporter (saldobalanse, hovedbok og bilagsjournal) og maskinlesbare
+      JSON-filer. Pakken kan leses rett inn i <strong>Kronel</strong> («Flytt fra Myntos») eller
+      tilbake i <strong>Myntos</strong> («Importer Myntos-dump»).
+    </p>
+    <div class="actions action-row">
+      <a class="btn btn-primary" id="download-dump-all" href="#">Last ned regnskapsdump (ZIP)</a>
+      <a class="btn btn-ghost" id="download-dump-year" href="#">Last ned dump for valgt år (ZIP)</a>
+    </div>
+    <p class="card-hint">
+      Fungerer uavhengig av SAF-T-kontroll og inkluderer alle bilagsbilder og PDF-er. Fødselsnumre
+      eksporteres aldri i klartekst (kun maskert).
+    </p>
+  </section>
+
+  <div id="kronel-export-wrap" hidden>
+    <KronelBanner variant="export" />
+  </div>
 
   {/* Komplett eksport: alt selskapet må ta vare på etter bokføringsloven § 13
       samlet i en ZIP-fil, ikke bare hovedboken i SAF-T. */}
@@ -214,12 +241,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   .extra-card {
     margin-top: 1rem;
   }
+  .dump-card {
+    border-color: var(--accent-line);
+    background: linear-gradient(150deg, var(--accent-soft), var(--surface) 55%);
+  }
 </style>
 
 <script>
   import {
     ApiError,
     checkSaft,
+    dumpExportUrl,
     excelExportUrl,
     fullExportUrl,
     saftFileUrl,
@@ -237,6 +269,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const versionSelect = el<HTMLSelectElement>('#version');
   const download = el<HTMLAnchorElement>('#download');
   const downloadExcel = el<HTMLAnchorElement>('#download-excel');
+  const downloadDumpAll = el<HTMLAnchorElement>('#download-dump-all');
+  const downloadDumpYear = el<HTMLAnchorElement>('#download-dump-year');
   const downloadKomplett = el<HTMLAnchorElement>('#download-komplett');
   const download75Pdf = el<HTMLAnchorElement>('#download-7-5-pdf');
   const download75Txt = el<HTMLAnchorElement>('#download-7-5-txt');
@@ -296,6 +330,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   async function refresh(): Promise<void> {
     el('#year').textContent = String(year);
+    if (canInCompany(company, 'ledger:read')) {
+      downloadDumpYear.href = dumpExportUrl(company.id, year);
+      downloadDumpYear.textContent = `Last ned dump for ${year} (ZIP)`;
+    }
     setStatus(pageStatus, '');
     try {
       render(await checkSaft(company.id, year, chosen));
@@ -342,10 +380,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       // hvilket år som er valgt over, og trenger bare lesetilgang.
       const mayRead = canInCompany(company, 'ledger:read');
       if (mayRead) {
+        downloadDumpAll.href = dumpExportUrl(company.id);
+        downloadDumpYear.href = dumpExportUrl(company.id, year);
+        downloadDumpYear.textContent = `Last ned dump for ${year} (ZIP)`;
         downloadKomplett.href = fullExportUrl(company.id);
         download75Pdf.href = section75Url(company.id, 'pdf');
         download75Txt.href = section75Url(company.id, 'txt');
       }
+      show(el('#regnskapsdump'), mayRead);
+      show(el('#kronel-export-wrap'), mayRead);
       show(el('#komplett-eksport'), mayRead);
       show(el('#paragraf-7-5'), mayRead);
       await refresh();

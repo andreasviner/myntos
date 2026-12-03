@@ -10,7 +10,13 @@ from __future__ import annotations
 
 import pytest
 
-from myntos.integrations.loynd import LoyndUnavailableError, _delta
+from myntos.integrations.loynd import (
+    LoyndUnavailableError,
+    StreamChunk,
+    _delta,
+    _delta_events,
+    _ThinkTagFilter,
+)
 
 
 def test_a_content_delta_is_the_text_in_it() -> None:
@@ -62,3 +68,49 @@ def test_a_failure_after_the_first_byte_is_raised() -> None:
     """
     with pytest.raises(LoyndUnavailableError):
         _delta('data: {"error":{"message":"capacity","type":"overloaded_error"}}')
+
+
+def test_delta_events_separates_reasoning_formats_from_content() -> None:
+    assert _delta_events('data: {"choices":[{"delta":{"reasoning_content":"Steg 1"}}]}') == [
+        StreamChunk("reasoning", "Steg 1")
+    ]
+    assert _delta_events('data: {"choices":[{"delta":{"reasoning":"Alternativt felt"}}]}') == [
+        StreamChunk("reasoning", "Alternativt felt")
+    ]
+    vertex_thought = (
+        'data: {"choices":[{"delta":{"content":"Vurderer fristen",'
+        '"extra_content":{"google":{"thought":true}}}}]}'
+    )
+    assert _delta_events(vertex_thought) == [StreamChunk("reasoning", "Vurderer fristen")]
+    assert _delta(vertex_thought) == []
+
+    mixed = 'data: {"choices":[{"delta":{"reasoning_content":"Tenker...","content":"Svar."}}]}'
+    assert _delta_events(mixed) == [
+        StreamChunk("reasoning", "Tenker..."),
+        StreamChunk("content", "Svar."),
+    ]
+    assert _delta(mixed) == ["Svar."]
+
+
+def test_think_tag_filter_splits_leading_think_block_across_chunks() -> None:
+    filt = _ThinkTagFilter()
+    out: list[StreamChunk] = []
+    for piece in ["<thi", "nk>Sjekker ", "RF-1086</th", "ink>\n\nFristen er 31. januar."]:
+        out.extend(filt.feed(StreamChunk("content", piece)))
+    out.extend(filt.finish())
+    reasoning = "".join(c.text for c in out if c.kind == "reasoning")
+    content = "".join(c.text for c in out if c.kind == "content")
+    assert reasoning == "Sjekker RF-1086"
+    assert content == "Fristen er 31. januar."
+
+
+def test_think_tag_filter_also_splits_google_thought_tags_across_chunks() -> None:
+    filt = _ThinkTagFilter()
+    out: list[StreamChunk] = []
+    for piece in ["<thou", "ght>Vurderer ", "RF-1086</thou", "ght>\nFristen er 31. januar."]:
+        out.extend(filt.feed(StreamChunk("content", piece)))
+    out.extend(filt.finish())
+    reasoning = "".join(c.text for c in out if c.kind == "reasoning")
+    content = "".join(c.text for c in out if c.kind == "content")
+    assert reasoning == "Vurderer RF-1086"
+    assert content == "Fristen er 31. januar."

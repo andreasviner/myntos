@@ -189,6 +189,14 @@ class ArchiveResponse(BaseModel):
     #: were there already from an earlier upload of the same export.
     kept: int | None = None
     already_kept: int | None = None
+    #: Present when the export is a portable regnskap-dump (``kronel`` or ``myntos``):
+    #: bilag PDFs/images are attached directly onto their imported vouchers.
+    dump_source: str | None = None
+    voucher_attachments: int | None = None
+    attached: int | None = None
+    already_attached: int | None = None
+    products_count: int | None = None
+    products_added: int | None = None
 
 
 class MoveReviewResponse(BaseModel):
@@ -331,6 +339,8 @@ class _UploadFields(BaseModel):
     format: Literal[
         "auto",
         "saft",
+        "kronel_dump",
+        "myntos_dump",
         "tripletex_csv",
         "sie4",
         "gbat10",
@@ -353,10 +363,12 @@ _UPLOAD_BODY: dict[str, Any] = {
                     "files": {
                         "type": "array",
                         "items": {"type": "string", "format": "binary"},
-                        "description": "Accounting ledger export files: SAF-T Financial XML/ZIP "
-                        "(including Fiken or Visma eAccounting complete exports), Tripletex "
-                        "Årsregnskap CSV dump ZIP or CSVs, Nordic SIE4 (.se/.si), Norwegian "
-                        "GBAT10, or Hovedbok / General Ledger CSV or Excel (.xlsx).",
+                        "description": "Accounting ledger export files: portable Kronel or Myntos "
+                        "regnskap dump ZIPs (kronel-dump-*.zip / myntos-dump-*.zip with PDFs and "
+                        "images), SAF-T Financial XML/ZIP (including Fiken or Visma eAccounting "
+                        "complete exports), Tripletex Årsregnskap CSV dump ZIP or CSVs, Nordic "
+                        "SIE4 (.se/.si), Norwegian GBAT10, or Hovedbok / General Ledger CSV or "
+                        "Excel (.xlsx).",
                     },
                     "til": {
                         "type": "string",
@@ -374,6 +386,8 @@ _UPLOAD_BODY: dict[str, Any] = {
                         "enum": [
                             "auto",
                             "saft",
+                            "kronel_dump",
+                            "myntos_dump",
                             "tripletex_csv",
                             "sie4",
                             "gbat10",
@@ -427,7 +441,10 @@ async def upload_files(
     """Upload accounting exports from the previous program, to be read on the server. Posts nothing.
 
     Automatically detects and imports full-ledger exports from Norwegian and
-    international accounting programs: **SAF-T Financial** XML/ZIP (Tripletex,
+    international accounting programs: **Kronel regnskapsdump**
+    (``kronel-dump-*.zip``) and **Myntos regnskapsdump**
+    (``myntos-dump-*.zip``, attaching every bilag PDF and image directly to its
+    voucher without requiring SAF-T), **SAF-T Financial** XML/ZIP (Tripletex,
     Fiken including «Komplett eksport» ``fiken-komplett-<firma>.zip``,
     PowerOffice Go, Conta, Visma eAccounting/Spiris including nested SAF-T
     ZIPs, Visma Business/Global/.net/Mamut, DNB Regnskap, SpareBank 1 Regnskap,
@@ -439,15 +456,17 @@ async def upload_files(
 
     Send files as ``multipart/form-data`` in ``files`` (up to 2 GB in all and
     ten years). Optionally pass ``format`` (``auto`` default, or ``saft``,
-    ``tripletex_csv``, ``sie4``, ``gbat10``, ``journal_csv``, ``journal_xlsx``)
-    and ``program`` (optional source program slug/name hint). When a ZIP
-    contains documents alongside SAF-T or ledger files (such as Fiken's
-    «Komplett eksport» or Visma eAccounting's complete export), those documents
-    are archived on posting (``archives`` in the review; list them afterwards
-    with ``GET …/saft/dokumenter``). Answers **202** with the import at once;
-    poll ``GET …/saft/innlesing/{import_id}`` until ``status`` is ``ready`` or
-    ``failed``. One SAF-T file is read up to 1 GB of XML and 300 000 voucher
-    lines.
+    ``kronel_dump``, ``myntos_dump``, ``tripletex_csv``, ``sie4``, ``gbat10``,
+    ``journal_csv``, ``journal_xlsx``) and ``program`` (optional source program
+    slug/name hint). When a ZIP contains documents alongside SAF-T or ledger
+    files (such as Fiken's «Komplett eksport» or Visma eAccounting's complete
+    export), those documents are archived on posting (``archives`` in the
+    review; list them afterwards with ``GET …/saft/dokumenter``); for Kronel
+    and Myntos regnskap dumps, bilag PDFs and images are attached directly onto
+    their vouchers in the bilag archive. Answers **202** with the import at
+    once; poll ``GET …/saft/innlesing/{import_id}`` until ``status`` is
+    ``ready`` or ``failed``. One SAF-T file is read up to 1 GB of XML and
+    300 000 voucher lines.
 
     **To bring the books over** (the default): one file per year, from
     1 January, the years in a row, all but the last one whole. The earliest

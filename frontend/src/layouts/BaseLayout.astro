@@ -1,5 +1,6 @@
 ---
 import KiLevelPicker from '../components/KiLevelPicker.astro';
+import KronelLogo from '../components/KronelLogo.astro';
 import Loader from '../components/Loader.astro';
 import Logo from '../components/Logo.astro';
 import Mascot from '../components/Mascot.astro';
@@ -136,17 +137,17 @@ const structuredData = {
       // an assistant that tells somebody Myntos runs their payroll is repeating
       // our words, and they would be wrong. The same list closes /funksjoner/.
       description:
-        `Myntos is free bookkeeping software for Norwegian companies, and will stay free, with public source code. Its built-in AI runs inside the EEA with zero model training and no retention, reading receipts and drafting invoices for every company at no cost; optional monthly AI plans from ${(KI_PLANS[0]?.priceExclVat ?? '0').replace(/\.00$/, '')} NOK excluding VAT add larger models in the EU, including closed-weights «Ultra» on KI Pro and KI Ekspert. It records payments with their receipts, issues invoices and sends and receives EHF e-invoices over Peppol, runs fixed-salary payroll with electronic tax cards, payslips and A-melding (A02/A03/A07), calculates value-added tax and makes the VAT return for each period, files tax returns (skattemelding with næringsspesifikasjon) for both aksjeselskap (AS) and enkeltpersonforetak (ENK), shareholder register returns (RF-1086), and annual accounts (årsregnskap, RR-0002) through Altinn, reconciles bank statements and exports SAF-T Financial. Not built yet: a direct bank connection.`,
+        `Myntos is free bookkeeping software for Norwegian companies, and will stay free, with public source code. Its built-in AI runs inside the EEA with zero model training and no retention, reading receipts and drafting invoices for every company at no cost; optional monthly AI plans from ${(KI_PLANS[0]?.priceExclVat ?? '0').replace(/\.00$/, '')} NOK excluding VAT add larger models in the EU, including closed-weights «Ultra» on KI Pro and KI Ekspert. It records payments with their receipts, issues invoices and sends and receives EHF e-invoices over Peppol, runs payroll with electronic tax cards, variable pay, benefits in kind, timesheets, payslips and A-melding (A02/A03/A07), calculates value-added tax and makes the VAT return for each period, files tax returns (skattemelding with næringsspesifikasjon) for both aksjeselskap (AS) and enkeltpersonforetak (ENK), shareholder register returns (RF-1086), and annual accounts (årsregnskap, RR-0002) through Altinn, reconciles bank statements (camt.053), exports payment batches (pain.001) and exports SAF-T Financial. Not built yet: a direct bank connection.`,
       featureList: [
         'Double-entry bookkeeping with a receipt archive',
         'Sales invoices checked against bokføringsforskriften § 5-1, with EHF sending and receiving over Peppol and customer payment tracking',
-        'Fixed-salary payroll (lønn) with 2026 skattekort, AGA zones, feriepenger, payslip PDFs, and A-melding (A02/A03/A07) to Skatteetaten',
+        'Payroll (lønn) with 2026 skattekort, AGA zones, feriepenger, variable lines, benefits in kind, timesheets, HR, payslip PDFs, and A-melding (A02/A03/A07) to Skatteetaten',
         'VAT codes with date-dependent rates and the MVA-melding per period',
         'Tax return (skattemelding with næringsspesifikasjon) for aksjeselskap (AS) and enkeltpersonforetak (ENK), checked by Skatteetaten and filed through Altinn',
         'Shareholder register (aksjeeierbok) and RF-1086 return filed via Altinn 3 systembruker',
         'Annual accounts (årsregnskap, RR-0002) with mandatory small-company notes and Altinn 3 filing to Regnskapsregisteret',
         'SAF-T Financial export (v1.30 and v1.40)',
-        'Bank statement import (camt.053) and reconciliation',
+        'Bank statement import (camt.053), payment batches (pain.001) and reconciliation',
         'Opening balance, year-end closing and fixed-asset register',
         'Import of earlier years from Fiken, Tripletex, PowerOffice Go, Conta and other programs via SAF-T',
         'Several users per company, with roles',
@@ -196,21 +197,21 @@ const features = [
     icon: 'M6 3h9l4 4v14H6V3Zm8 1v4h4M9 12h6M9 16h4',
   },
   {
-    href: '/funksjoner/#mva',
-    title: 'Merverdiavgift',
-    blurb: 'Satser og mva-melding',
-    icon: 'M19 5 5 19M8 7a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Zm8 7a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Z',
+    href: '/funksjoner/#lonn',
+    title: 'Lønn, timer og HR',
+    blurb: 'Skattekort, a-melding og ferie',
+    icon: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2m12-12a4 4 0 1 1-8 0 4 4 0 0 1 8 0Zm6 12v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75',
   },
   {
     href: '/funksjoner/#skattemelding',
-    title: 'Skatt og årsoppgjør',
-    blurb: 'AS, ENK, RF-1086 og RR-0002',
+    title: 'Mva, skatt og årsoppgjør',
+    blurb: 'Mva, AS/ENK, RF-1086 og RR-0002',
     icon: 'M4 20h16M6 20V10m4 10V10m4 10V10m4 10V10M3 10l9-6 9 6',
   },
   {
     href: '/funksjoner/#bank',
     title: 'Bank og SAF-T',
-    blurb: 'Avstemming og eksport',
+    blurb: 'Avstemming, pain.001 og eksport',
     icon: 'M3 7h18v11H3V7Zm0 4h18M7 15h3',
   },
   {
@@ -596,6 +597,7 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
                 noe ved Myntos, og en fane i toppen sier at den er like viktig
                 som Priser. Den nås fra /priser/ og fra bunnteksten. */}
             <a class="nav-link" href="/priser/" aria-current={navCurrent('/priser/')}>Priser</a>
+            <a class="nav-link" href="/#kronel">Kronel</a>
             {/* Ingen KI-fane: hvor KI-en kjører og hva den koster står under
                 «KI i Myntos» i Funksjoner-menyen, der folk ser etter hva
                 programmet gjør (se `features`). Og ingen Analyse-fane: uten
@@ -755,6 +757,19 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
                   }
                 </div>
                 <p class="nav-menu-tom" data-mer-empty hidden>Ingen sider passer med søket.</p>
+                <a
+                  class="nav-mer-kronel"
+                  href="https://kronel.no"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  <KronelLogo class="nav-mer-kronel-logo" />
+                  <span class="nav-mer-kronel-copy">
+                    <strong>Vil du ha regnskap helt uten KI?</strong>
+                    <span>Prøv søsterprogrammet vårt, Kronel.no (100 % gratis og manuelt)</span>
+                  </span>
+                  <span class="nav-mer-kronel-arrow" aria-hidden="true">↗</span>
+                </a>
               </div>
             </div>
           </div>
@@ -1037,10 +1052,19 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
               <a href="/planer/">KI-planer</a>
               <a href="/ki/about/">Om KI i Myntos</a>
               <a href="/api/">API og utviklere</a>
+              <a
+                href="https://kronel.no"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="footer-kronel-link"
+              >
+                Kronel.no (uten KI) ↗
+              </a>
             </nav>
             <nav class="footer-col" aria-label="Kom i gang">
               <h2>Kom i gang</h2>
               <a href="/kom-i-gang/">Flytt regnskapet hit</a>
+              <a href="/kom-i-gang/kronel/">Flytte fra Kronel</a>
               <a href="/kom-i-gang/fiken/">Flytte fra Fiken</a>
               <a href="/kom-i-gang/tripletex/">Flytte fra Tripletex</a>
               <a href="/sammenlign/">Sammenlign programmene</a>
@@ -1076,6 +1100,8 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
           <p class="meta">
             Myntos er en tjeneste fra Lindeman Technologies. © 2026.
             <a href="https://github.com/andreasviner/myntos" rel="noopener">Kildekoden er offentlig</a>.
+            Søsterprogram uten KI:
+            <a href="https://kronel.no" target="_blank" rel="noopener noreferrer">Kronel.no ↗</a>.
           </p>
           {/* Her sto «Myntos er i beta og leveres uten garanti» på hver side til
               2026-10-22. Ansvarsfraskrivelsen står under Juridisk over, og der
@@ -1589,6 +1615,15 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
     --violet-line: #d4c6fa;
     --violet-ink: #472c9e;
 
+    /* Søsterprogrammet Kronel (Nordisk Indigo) — kun brukt til Kronel-merker,
+       bannere og «Flytt fra Kronel»-kortet. */
+    --kronel-indigo: #4645bd;
+    --kronel-indigo-hover: #3837a3;
+    --kronel-fg: #ffffff;
+    --kronel-soft: #eef0ff;
+    --kronel-line: #c9cef5;
+    --kronel-ink: #34339a;
+
     /* The logo mark has its own two tokens rather than borrowing --accent.
        The ring sits at almost the text colour and only the coin carries
        colour, which keeps the accent reserved for things that are actually
@@ -1693,6 +1728,13 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
     --violet-soft: #211a3b;
     --violet-line: #3f3173;
     --violet-ink: #cabdff;
+
+    --kronel-indigo: #7c7bf0;
+    --kronel-indigo-hover: #9695f6;
+    --kronel-fg: #0b0b22;
+    --kronel-soft: #1a1b36;
+    --kronel-line: #34366e;
+    --kronel-ink: #b9b8ff;
 
     --logo-ring: #eceeed;
     --logo-coin: #5ee0b4;
@@ -2570,6 +2612,63 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
   .nav-menu-gruppe-liste {
     display: grid;
     gap: 0.05rem;
+  }
+
+  .nav-mer-kronel {
+    display: flex;
+    align-items: center;
+    gap: 0.7rem;
+    margin-top: 0.75rem;
+    padding: 0.65rem 0.8rem;
+    border-radius: var(--radius-small);
+    border: 1px solid var(--kronel-line);
+    background: var(--kronel-soft);
+    color: var(--fg);
+    text-decoration: none;
+    transition:
+      border-color 120ms ease,
+      background-color 120ms ease;
+  }
+
+  .nav-mer-kronel:hover {
+    border-color: var(--kronel-indigo);
+    color: var(--fg-strong);
+  }
+
+  .nav-mer-kronel-logo {
+    width: 1.75rem;
+    height: 1.75rem;
+    flex-shrink: 0;
+  }
+
+  .nav-mer-kronel-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 0.08rem;
+    font-size: 0.82rem;
+    line-height: 1.3;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .nav-mer-kronel-copy strong {
+    color: var(--fg-strong);
+    font-weight: 650;
+  }
+
+  .nav-mer-kronel-copy span {
+    color: var(--muted);
+  }
+
+  .nav-mer-kronel-arrow {
+    color: var(--kronel-ink);
+    font-weight: 700;
+    flex-shrink: 0;
+  }
+
+  .footer-kronel-link {
+    color: var(--kronel-ink);
+    font-weight: 600;
   }
 
   /* Hele raden er knappen, og den fyller menyens bredde: et treffområde man
@@ -5862,6 +5961,145 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
     .myntos-loader-bar-fill {
       animation: none;
     }
+    .ki-think-chevron {
+      transition: none;
+    }
+  }
+
+  /* -----------------------------------------------------------------------
+     KI-tenkeboks med Kjerne-maskot og foldbar tankeprosess (lib/kithinking.ts)
+     Brukes dynamisk på /ki/, forsiden (/), hjelpeskuffen og Kontohjelp.
+     ----------------------------------------------------------------------- */
+
+  .ki-think {
+    display: block;
+    width: fit-content;
+    max-width: 100%;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+    color: var(--fg);
+  }
+
+  .ki-think[open] {
+    width: 100%;
+  }
+
+  .ki-think[hidden] {
+    display: none;
+  }
+
+  .ki-think-summary {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.55rem;
+    width: 100%;
+    padding: 0.42rem 0.72rem 0.42rem 0.55rem;
+    list-style: none;
+    cursor: pointer;
+    user-select: none;
+    border-radius: var(--radius-small);
+    color: var(--fg-strong);
+    font-size: 0.86rem;
+    font-weight: 600;
+    line-height: 1.3;
+    transition: background-color 140ms ease, color 140ms ease;
+  }
+
+  .ki-think-summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .ki-think-summary:hover {
+    background: var(--surface-3);
+  }
+
+  .ki-think-summary:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  .ki-think[data-active='false'] .ki-think-summary {
+    color: var(--muted);
+    font-weight: 560;
+    padding: 0.36rem 0.68rem;
+  }
+
+  .ki-think[data-active='false'] .ki-think-summary:hover {
+    color: var(--fg-strong);
+  }
+
+  .ki-think-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    color: var(--accent);
+  }
+
+  .ki-think-static-icon {
+    display: block;
+    width: 1.05rem;
+    height: 1.05rem;
+  }
+
+  .ki-think-label {
+    flex: 1 1 auto;
+    min-width: 0;
+    text-align: left;
+  }
+
+  .ki-think-chevron {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    color: var(--muted);
+    transition: transform 150ms ease;
+  }
+
+  .ki-think[open] .ki-think-chevron {
+    transform: rotate(180deg);
+  }
+
+  .ki-think-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+    padding: 0.1rem 0.85rem 0.72rem;
+    border-top: 1px solid var(--border);
+  }
+
+  .ki-think-step {
+    margin: 0.45rem 0 0;
+    font-size: 0.82rem;
+    line-height: 1.45;
+    color: var(--muted);
+  }
+
+  .ki-think-step[hidden] {
+    display: none;
+  }
+
+  .ki-think-content {
+    margin-top: 0.45rem;
+    padding-left: 0.75rem;
+    border-left: 2px solid var(--accent-line);
+    font-size: 0.83rem;
+    line-height: 1.5;
+    color: var(--muted);
+    white-space: pre-wrap;
+    word-break: break-word;
+    max-height: 15rem;
+    overflow-y: auto;
+  }
+
+  .ki-think-step:not([hidden]) + .ki-think-content {
+    margin-top: 0;
+  }
+
+  .ki-think-content[hidden] {
+    display: none;
   }
 
   /* --------------------------------------------------------------------------

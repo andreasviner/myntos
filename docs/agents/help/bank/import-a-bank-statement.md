@@ -55,7 +55,7 @@ books' documentation, like a receipt.
 | «filen er ikke en ISO 20022-kontoutskrift (camt.053). Velg «camt.053» eller «ISO 20022 XML» når du laster ned fra nettbanken» | The file is a PDF, CSV, Excel or another XML file | Download the statement again in camt.053 format |
 | «filen er camt.052, ikke camt.053: …» (or camt.054) | An intraday report or a payment notification, not the statement | Download the account statement (camt.053) instead |
 | «Kontoutskrift 1 går ikke opp: …» or «… Filen er trolig ufullstendig» | The file does not add up against its own balances: it is cut short or edited | Download the whole period again, untouched |
-| «… er i EUR. Myntos importerer bare kontoutskrifter i norske kroner ennå …» | A foreign-currency account or entry | Not possible yet; enter those payments under «Betaling» |
+| «… er i …, som ikke er en støttet kontoutskriftsvaluta» or missing Norges Bank exchange rate | An unsupported currency or a missing daily rate | Use a supported ISO 4217 currency or supply a manual exchange rate |
 | «bankreferansen … er allerede importert med …, men denne filen sier …» | A movement already imported now has another amount or date: the bank changed it, or two files are mixed up | Nothing was imported. Ask the bank whether the statement was corrected |
 | «filen er større enn 25 MB» | Too large | Download a shorter period |
 
@@ -67,7 +67,9 @@ books' documentation, like a receipt.
   that partly repeats the last one.
 - «… som banken ikke har bokført ennå, ble utelatt.» means some movements
   were still pending at the bank. They come with a later statement.
-- Only booked movements, Norwegian accounts and Norwegian kroner are imported.
+- Only booked movements on accounts registered on the company are imported
+  (both NOK and supported foreign currencies, converted to NOK using Norges
+  Bank's rate or a manual rate).
 - If an AI with a key imports for the person, the import may wait for their
   approval under «Godkjenning» first:
   [Approve what an AI asks](https://myntos.no/llms/help/ai/approve-what-an-ai-asks.md).

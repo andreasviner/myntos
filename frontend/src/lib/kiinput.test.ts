@@ -4,6 +4,7 @@ import type { KiPeriod, KiStatus } from './api';
 import {
   formatPercent,
   forwardFilesToInput,
+  highestAvailableLevel,
   isAvailable,
   isKiLevel,
   KI_LEVEL_CHOICES,
@@ -69,12 +70,31 @@ function status(overrides: Partial<KiStatus> = {}): KiStatus {
 }
 
 describe('the level a box shows', () => {
-  it('is free when nothing was chosen', () => {
-    expect(pickLevel(null, status({ current: period() }))).toBe('free');
+  it('defaults to the highest level the current membership supports when nothing was chosen', () => {
+    expect(pickLevel(null, status())).toBe('free');
+    expect(pickLevel(null, status({ current: period({ plan: 'start', plan_name: 'KI Start' }) }))).toBe(
+      'thinking',
+    );
+    expect(pickLevel(null, status({ current: period({ plan: 'pluss', plan_name: 'KI Pluss' }) }))).toBe(
+      'thinking',
+    );
+    expect(pickLevel(null, status({ current: period({ plan: 'pro', plan_name: 'KI Pro' }) }))).toBe(
+      'ultra',
+    );
+    expect(
+      pickLevel(null, status({ current: period({ plan: 'ekspert', plan_name: 'KI Ekspert' }) })),
+    ).toBe('ultra');
+    expect(
+      pickLevel(null, status({ current: period({ plan: 'pro', remaining_percent: 0, used_percent: 100 }) })),
+    ).toBe('free');
+    expect(highestAvailableLevel(null)).toBe('free');
   });
 
-  it('is the chosen paid level while the company has quota left', () => {
+  it('respects an explicit user choice (including lower tiers) while available', () => {
+    const pro = status({ current: period({ plan: 'pro', plan_name: 'KI Pro' }) });
     expect(pickLevel('thinking', status({ current: period() }))).toBe('thinking');
+    expect(pickLevel('medium', pro)).toBe('medium');
+    expect(pickLevel('free', pro)).toBe('free');
   });
 
   it('falls to free without a plan, so the box never claims a level it will not get', () => {
@@ -503,8 +523,9 @@ describe('custom AI backend hints and level selection', () => {
       text: 'Bruker egen KI-backend for Medium og Smart.',
       link: { href: '/utvikler/#ki-backend', label: 'Utviklerinnstillinger' },
     });
-    expect(pickLevel(null, selfHosted)).toBe('medium');
-    expect(pickLevel('free', selfHosted)).toBe('medium');
+    expect(pickLevel(null, selfHosted)).toBe('thinking');
+    expect(pickLevel('free', selfHosted)).toBe('thinking');
+    expect(pickLevel('medium', selfHosted)).toBe('medium');
     expect(pickLevel('thinking', selfHosted)).toBe('thinking');
   });
 });

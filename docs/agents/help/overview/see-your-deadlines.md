@@ -89,9 +89,11 @@ it is registered for VAT, both on the company page.
 - You can subscribe to your company's deadlines in Apple Calendar, Google
   Calendar, or Outlook from the «Abonner i kalender (.ics)» card below the
   table.
-- Not in the list: the a-melding (the 5th of every month for a company that
-  pays wages). Company-specific extensions from Skatteetaten appear once you
-  press «Hent frister fra Skatteetaten» with an approved Altinn systembruker.
+- For companies with employees or payroll in Myntos, monthly a-melding
+  deadlines (the 5th of the following month) and the annual
+  sammenstillingsoppgave deadline (1 February) appear automatically in the list.
+  Company-specific extensions from Skatteetaten appear once you press «Hent
+  frister fra Skatteetaten» with an approved Altinn systembruker.
 - The year in a row is the year the duty is about: «Skattemeldingen for
   2026» is due 31 May 2027.
 - An ENK's skattemelding and forskuddsskatt belong to the owner personally.

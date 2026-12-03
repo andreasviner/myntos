@@ -72,6 +72,20 @@ _EXACT_EN: dict[str, str] = {
         "Account classes 1 to 8 may be used; class 9 is for internal use and does not "
         "belong in the general ledger."
     ),
+    "linjebeskrivelsen kan ikke være tom": "Line description cannot be empty.",
+    "antallet må være større enn null": "Quantity must be greater than zero.",
+    "prisen kan ikke være negativ": "Unit price cannot be negative.",
+    "rabatten må være mellom 0 og 100 prosent": "Discount must be between 0 and 100 percent.",
+    "valutakurs må være større enn null": "Exchange rate must be greater than zero.",
+    "fakturarabatt i prosent må være mellom 0 og 100": (
+        "Invoice discount percentage must be between 0 and 100."
+    ),
+    "fakturarabatt i kroner kan ikke være negativ": ("Invoice discount amount cannot be negative."),
+    "tittel kan ikke være tom": "Title cannot be empty.",
+    "en fast faktura må ha minst en linje": "A recurring invoice must have at least one line.",
+    "betalingsfrist må være mellom 0 og 365 dager": (
+        "Payment terms must be between 0 and 365 days."
+    ),
 }
 
 # Pattern-based translations that preserve dynamic values (numbers, emails, scopes, dates).

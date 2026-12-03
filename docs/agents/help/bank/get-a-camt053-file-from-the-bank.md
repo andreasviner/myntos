@@ -48,7 +48,9 @@ picture of the same information and cannot be imported.
 
 ## Good to know
 
-- Only Norwegian accounts in Norwegian kroner can be imported for now.
+- Both NOK and foreign-currency (`EUR`, `USD`, `GBP`, `SEK`, `DKK`, …) camt.053
+  statements on a registered Norwegian bank account can be imported; foreign
+  currencies are converted to NOK at Norges Bank's rate (or a manual rate).
 - The file must be for an account registered on the company in Myntos.
 - Myntos does not fetch statements from the bank by itself yet; the file is
   downloaded and uploaded by hand.

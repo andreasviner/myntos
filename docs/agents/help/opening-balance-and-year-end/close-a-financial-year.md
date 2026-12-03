@@ -15,9 +15,12 @@ whether the company is an aksjeselskap (AS) or an enkeltpersonforetak (ENK),
 and Myntos reads that from Enhetsregisteret. **After closing, nothing can be
 posted in that year by anyone in the company** until an owner or administrator
 reopens it with a written reason. Closing does **not** send the annual accounts
-(årsregnskap) or the tax return (skattemelding) anywhere; for an aksjeselskap
+(årsregnskap) or the tax return (skattemelding) anywhere; for both AS and ENK
 the skattemelding is built from the closed year on «Skattemelding»
-([See what the tax return will say](https://myntos.no/llms/help/tax-return/see-the-tax-return.md)).
+([See what the tax return will say](https://myntos.no/llms/help/tax-return/see-the-tax-return.md)),
+and for an AS the annual accounts (RR-0002) are built and signed on
+«Årsregnskap»
+([Prepare and file annual accounts](https://myntos.no/llms/help/annual-accounts/prepare-and-file-annual-accounts.md)).
 
 ## They might ask
 

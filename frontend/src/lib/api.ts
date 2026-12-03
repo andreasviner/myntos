@@ -3845,6 +3845,19 @@ export interface PeppolRegistration extends PeppolStanding {
   verification_url: string | null;
 }
 
+export interface PeppolAvailability {
+  available: boolean;
+  orgnr: string | null;
+  /** Whether `0192:<orgnr>` is already published on Peppol/ELMA to receive EHF, or null if unknown. */
+  already_receiving_on_peppol: boolean | null;
+}
+
+/** Whether this Myntos has a Peppol access point, and optionally whether `orgnr` already receives EHF. */
+export const getPeppolAvailability = (orgnr?: string): Promise<PeppolAvailability> => {
+  const query = orgnr ? `?${new URLSearchParams({ orgnr })}` : '';
+  return request<PeppolAvailability>(`/api/v1/peppol/status${query}`);
+};
+
 export const getPeppol = (companyId: number): Promise<PeppolStanding> =>
   request<PeppolStanding>(`/api/v1/companies/${companyId}/peppol`);
 
@@ -5156,6 +5169,14 @@ export const fullExportUrl = (companyId: number): string =>
   `${API_BASE_URL}/api/v1/companies/${companyId}/eksport/komplett`;
 
 /**
+ * Portable non-SAF-T Regnskapsdump ZIP (all vouchers, bilag PDFs/images,
+ * invoice PDFs/EHF, CSV reports, and machine-readable JSON) readable directly
+ * by Kronel («Flytt fra Myntos») and Myntos («Importer Myntos-dump»).
+ */
+export const dumpExportUrl = (companyId: number, year?: number): string =>
+  `${API_BASE_URL}/api/v1/companies/${companyId}/eksport/dump${year === undefined ? '' : `?aar=${year}`}`;
+
+/**
  * Single-workbook Excel (.xlsx) export of one financial year (Oversikt,
  * Saldobalanse, Resultatregnskap, Balanse, Hovedbok, Kunder, Leverandoerer).
  */
@@ -6191,6 +6212,14 @@ export interface SaftArchive {
   /** Null until the documents are kept. */
   kept: number | null;
   already_kept: number | null;
+  /** Present for portable regnskap-dump ZIPs (`"kronel"` or `"myntos"`). */
+  dump_source?: string | null;
+  /** Bilag PDFs/images in a regnskap-dump that bind directly onto their vouchers. */
+  voucher_attachments?: number | null;
+  attached?: number | null;
+  already_attached?: number | null;
+  products_count?: number | null;
+  products_added?: number | null;
 }
 
 export type SaftComparisonReview = Omit<SaftComparison, 'company_id' | 'findings'> & {
@@ -6225,6 +6254,8 @@ export interface SaftImport {
 export type LedgerFormatOverride =
   | 'auto'
   | 'saft'
+  | 'kronel_dump'
+  | 'myntos_dump'
   | 'tripletex_csv'
   | 'sie4'
   | 'gbat10'
@@ -6234,6 +6265,8 @@ export type LedgerFormatOverride =
 export type ExportType =
   | 'saft_xml'
   | 'saft_zip'
+  | 'kronel_dump'
+  | 'myntos_dump'
   | 'complete_export_zip'
   | 'tripletex_csv_dump'
   | 'tripletex_printout_pdf'
@@ -8491,6 +8524,13 @@ export interface ManueltBilagPrefill {
   lines: ManueltBilagPrefillLine[];
 }
 
+export type KiStatusPhase = 'leser_regnskapet' | 'tenker';
+
+export interface KiStatusEvent {
+  fase: KiStatusPhase;
+  leser_regnskapet: boolean;
+}
+
 export interface KiRouteDecision {
   kind: KiRouteActionKind;
   href: string;
@@ -8499,12 +8539,20 @@ export interface KiRouteDecision {
   ki_used: boolean;
   prompt: string | null;
   answer: string | null;
+  thinking?: string | null;
+  reads_books?: boolean;
   links: KiSuggestedLink[];
   ki_level: KiLevel | null;
   notices: string[];
   tilbud: TilbudPrefill | null;
   kontantstrom: KontantstromPrefill | null;
   manuelt_bilag: ManueltBilagPrefill | null;
+}
+
+export interface KiRouteStreamHandlers {
+  onStatus?: (status: KiStatusEvent) => void;
+  onThinking?: (text: string) => void;
+  onDelta?: (text: string) => void;
 }
 
 /**
@@ -8517,6 +8565,137 @@ export const routeKiIntent = (
   level: KiLevel = 'free',
 ): Promise<KiRouteDecision> =>
   json<KiRouteDecision>(`/api/v1/companies/${companyId}/ki/ruter`, 'POST', { text, level });
+
+/**
+ * Stream a front-page KI intent decision over Server-Sent Events (`status`,
+ * optional `tenker` thinking tokens, `delta` answer markdown, and final
+ * `ferdig` `KiRouteDecision`).
+ */
+export const streamRouteKiIntent = async (
+  companyId: number,
+  text: string,
+  level: KiLevel = 'free',
+  handlers: KiRouteStreamHandlers = {},
+  signal?: AbortSignal,
+): Promise<KiRouteDecision> => {
+  const path = `/api/v1/companies/${companyId}/ki/ruter/strom`;
+  const scope = companyInPath(path);
+  const active = activeCompanyId();
+  if (scope !== null && active !== null && scope !== active) {
+    const err = new WrongCompanyError(
+      'Vi stoppet en forespørsel som gjaldt et annet selskap enn det du ser på. Last siden på nytt.',
+      active,
+      scope,
+    );
+    reportClientError('wrong_company', err);
+    throw err;
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}${path}`, {
+      method: 'POST',
+      credentials: 'include',
+      ...withLanguageInit({
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text, level }),
+        signal,
+      }),
+    });
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') throw error;
+    throw new ApiError(
+      0,
+      t('Fikk ikke kontakt med serveren.', 'Could not reach the server.'),
+      'network',
+    );
+  }
+
+  if (!response.ok) {
+    const bodyText = await response.text();
+    let body: unknown = null;
+    try {
+      body = bodyText ? JSON.parse(bodyText) : null;
+    } catch {
+      body = null;
+    }
+    const code =
+      typeof body === 'object' && body !== null && typeof (body as { code?: unknown }).code === 'string'
+        ? (body as { code: string }).code
+        : null;
+    const err = new ApiError(response.status, messageFrom(response.status, body), code);
+    if (response.status >= 500 && body === null) {
+      reportClientError('api_unexpected_5xx', err);
+    }
+    throw err;
+  }
+  if (response.body === null) {
+    throw new ApiError(0, 'Fikk ikke lest svaret fra serveren.', 'network');
+  }
+
+  const state: { decision: KiRouteDecision | null; failure: string | null } = {
+    decision: null,
+    failure: null,
+  };
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+
+  const handle = (frame: string): void => {
+    let name = '';
+    const data: string[] = [];
+    for (const line of frame.split('\n')) {
+      if (line.startsWith('event: ')) name = line.slice('event: '.length);
+      else if (line.startsWith('data: ')) data.push(line.slice('data: '.length));
+    }
+    if (data.length === 0) return;
+    let payload: unknown;
+    try {
+      payload = JSON.parse(data.join('\n'));
+    } catch (error) {
+      reportClientError('sse_corrupt_frame', error);
+      return;
+    }
+    if (name === 'status') handlers.onStatus?.(payload as KiStatusEvent);
+    else if (name === 'tenker') handlers.onThinking?.((payload as { tekst: string }).tekst);
+    else if (name === 'delta') handlers.onDelta?.((payload as { tekst: string }).tekst);
+    else if (name === 'ferdig') state.decision = payload as KiRouteDecision;
+    else if (name === 'feil') state.failure = (payload as { melding: string }).melding;
+  };
+
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      buffer += decoder.decode(value, { stream: !done });
+      buffer = buffer.replace(/\r\n/g, '\n');
+      let sep = buffer.indexOf('\n\n');
+      while (sep !== -1) {
+        handle(buffer.slice(0, sep));
+        buffer = buffer.slice(sep + 2);
+        sep = buffer.indexOf('\n\n');
+      }
+      if (done) break;
+    }
+    if (buffer.trim() !== '') handle(buffer);
+  } finally {
+    reader.releaseLock();
+  }
+
+  if (state.failure !== null) {
+    throw new ApiError(502, state.failure, 'ki_stream_failed');
+  }
+  if (state.decision === null) {
+    throw new ApiError(
+      502,
+      'Svaret ble avbrutt før det ble ferdig. Prøv igjen.',
+      'ki_stream_incomplete',
+    );
+  }
+  if (scope !== null) {
+    assertCompanyScope(scope, state.decision);
+  }
+  return state.decision;
+};
 
 // --- KI Chat -----------------------------------------------------------------------
 
@@ -8533,6 +8712,7 @@ export interface KiChatMessage {
   id: number;
   role: 'user' | 'assistant' | string;
   content: string;
+  thinking?: string | null;
   level: KiLevel | null;
   requested_level: KiLevel | null;
   notices: string[];
@@ -8561,6 +8741,7 @@ export interface KiChatStreamStart {
   thread_title: string;
   user_message: KiChatMessage;
   ki_level: KiLevel;
+  reads_books?: boolean;
 }
 
 export type KiChatSurface = 'chat' | 'help';
@@ -8574,8 +8755,24 @@ export interface KiChatContextOptions {
 
 export interface KiChatStreamHandlers extends KiChatContextOptions {
   onStart?: (info: KiChatStreamStart) => void;
+  onStatus?: (status: KiStatusEvent) => void;
+  onThinking?: (text: string) => void;
   onDelta?: (text: string) => void;
   onChart?: (chart: Chart) => void;
+}
+
+export interface KiChatInitialTurn {
+  user_content: string;
+  assistant_content: string;
+  level?: KiLevel | null;
+  requested_level?: KiLevel | null;
+  thinking?: string | null;
+  notices?: string[];
+}
+
+export interface CreateKiChatThreadOptions {
+  title?: string;
+  initial_turn?: KiChatInitialTurn;
 }
 
 export const listKiChatThreads = (companyId: number): Promise<KiChatThreadSummary[]> =>
@@ -8583,13 +8780,12 @@ export const listKiChatThreads = (companyId: number): Promise<KiChatThreadSummar
 
 export const createKiChatThread = (
   companyId: number,
-  title?: string,
-): Promise<KiChatThreadDetail> =>
-  json<KiChatThreadDetail>(
-    `/api/v1/companies/${companyId}/ki/samtaler`,
-    'POST',
-    title !== undefined ? { title } : {},
-  );
+  options?: string | CreateKiChatThreadOptions,
+): Promise<KiChatThreadDetail> => {
+  const payload =
+    typeof options === 'string' ? { title: options } : options !== undefined ? options : {};
+  return json<KiChatThreadDetail>(`/api/v1/companies/${companyId}/ki/samtaler`, 'POST', payload);
+};
 
 export const getKiChatThread = (
   companyId: number,
@@ -8720,6 +8916,8 @@ export const streamKiChatMessage = async (
       return;
     }
     if (name === 'start') handlers.onStart?.(payload as KiChatStreamStart);
+    else if (name === 'status') handlers.onStatus?.(payload as KiStatusEvent);
+    else if (name === 'tenker') handlers.onThinking?.((payload as { tekst: string }).tekst);
     else if (name === 'delta') handlers.onDelta?.((payload as { tekst: string }).tekst);
     else if (name === 'diagram') handlers.onChart?.(payload as Chart);
     else if (name === 'ferdig') state.doneTurn = payload as KiChatTurn;

@@ -36,7 +36,7 @@ from collections.abc import AsyncIterator, Callable, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 
@@ -177,6 +177,133 @@ def _build_custom_headers(cfg: CustomEndpointConfig) -> dict[str, str]:
     for name, value in cfg.extra_headers.items():
         headers[name] = value
     return headers
+
+
+@dataclass(frozen=True)
+class StreamChunk:
+    """One streamed piece from a model completion: visible answer text or reasoning."""
+
+    kind: Literal["content", "reasoning"]
+    text: str
+
+
+_THINK_TAG_PAIRS: tuple[tuple[str, str], ...] = (
+    ("<think>", "</think>"),
+    ("<thought>", "</thought>"),
+)
+
+
+class _ThinkTagFilter:
+    """Split a leading ``<think>…</think>`` or ``<thought>…</thought>`` block into reasoning.
+
+    Most reasoning servers (Løynd, vLLM with reasoning parser, DeepSeek, Vertex)
+    emit thinking in a separate ``reasoning_content`` delta field. Self-hosted
+    OpenAI-compatible servers and Vertex AI's OpenAI compatibility layer can
+    instead wrap thoughts in a leading ``<think>…</think>`` or
+    ``<thought>…</thought>`` tag inside ``content``; this filter routes that
+    block to ``reasoning`` with zero latency on normal answers.
+    """
+
+    def __init__(self) -> None:
+        self._state: Literal["start", "thinking", "content"] = "start"
+        self._close_tag: str = "</think>"
+        self._buf: str = ""
+
+    def feed(self, chunk: StreamChunk) -> list[StreamChunk]:
+        if chunk.kind == "reasoning":
+            return [chunk]
+        if self._state == "content":
+            return [chunk]
+        self._buf += chunk.text
+        out: list[StreamChunk] = []
+        if self._state == "start":
+            stripped = self._buf.lstrip()
+            if not stripped:
+                return []
+            matched_pair = next(
+                (pair for pair in _THINK_TAG_PAIRS if stripped.startswith(pair[0])),
+                None,
+            )
+            if matched_pair is not None:
+                open_tag, close_tag = matched_pair
+                after = stripped[len(open_tag) :].lstrip("\r\n")
+                self._close_tag = close_tag
+                self._buf = after
+                self._state = "thinking"
+            elif any(open_tag.startswith(stripped) for open_tag, _ in _THINK_TAG_PAIRS):
+                return []
+            else:
+                text = self._buf
+                self._buf = ""
+                self._state = "content"
+                return [StreamChunk("content", text)] if text else []
+        if self._state == "thinking":
+            close_idx = self._buf.find(self._close_tag)
+            if close_idx != -1:
+                thought = self._buf[:close_idx]
+                rest = self._buf[close_idx + len(self._close_tag) :].lstrip("\r\n")
+                self._buf = ""
+                self._state = "content"
+                if thought:
+                    out.append(StreamChunk("reasoning", thought))
+                if rest:
+                    out.append(StreamChunk("content", rest))
+                return out
+            # Keep the tail that could be a partial closing marker.
+            hold = len(self._close_tag) - 1
+            if len(self._buf) > hold:
+                emit = self._buf[:-hold]
+                self._buf = self._buf[-hold:]
+                if emit:
+                    out.append(StreamChunk("reasoning", emit))
+            return out
+        return out
+
+    def finish(self) -> list[StreamChunk]:
+        if not self._buf:
+            return []
+        tail = self._buf
+        self._buf = ""
+        if self._state == "thinking":
+            return [StreamChunk("reasoning", tail)]
+        return [StreamChunk("content", tail)]
+
+
+def _split_leading_think_tag(text: str) -> tuple[str, str | None]:
+    """Strip a leading ``<think>…</think>`` or ``<thought>…</thought>`` block."""
+    stripped = text.lstrip()
+    for open_tag, close_tag in _THINK_TAG_PAIRS:
+        if not stripped.startswith(open_tag):
+            continue
+        close_idx = stripped.find(close_tag, len(open_tag))
+        if close_idx == -1:
+            return text.strip(), None
+        thought = stripped[len(open_tag) : close_idx].strip() or None
+        rest = stripped[close_idx + len(close_tag) :].strip()
+        return rest, thought
+    return text.strip(), None
+
+
+def _extract_message_thinking(body: dict[str, Any]) -> str | None:
+    """Read optional reasoning/thinking text from a non-streaming completion body."""
+    try:
+        message = body["choices"][0]["message"]
+    except (KeyError, IndexError, TypeError):
+        return None
+    if not isinstance(message, dict):
+        return None
+    for key in ("reasoning_content", "reasoning"):
+        val = message.get(key)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    extra = message.get("extra_content")
+    if isinstance(extra, dict):
+        google_extra = extra.get("google")
+        if isinstance(google_extra, dict):
+            thought = google_extra.get("thought")
+            if isinstance(thought, str) and thought.strip():
+                return thought.strip()
+    return None
 
 
 def _extract_message_text(body: dict[str, Any]) -> str | None:
@@ -483,6 +610,15 @@ class Model:
     #: True when a company's custom backend failed and the request fell back to
     #: Myntos's built-in free model (distinct from ``fell_back`` for Løynd plans).
     custom_fell_back: bool = False
+    #: Reasoning/thinking trace returned by the last completion on this handle,
+    #: when the model emitted ``reasoning_content`` / ``<think>…</think>``.
+    last_thinking: str | None = None
+
+    def _record_thinking(self, text: str | None) -> None:
+        cleaned = text.strip() if isinstance(text, str) and text.strip() else None
+        asking = _ON_BEHALF.get()
+        for handle in (self,) if asking is None or asking is self else (self, asking):
+            handle.last_thinking = cleaned
 
     def _refused(self) -> None:
         self.level = Level.FREE
@@ -579,6 +715,7 @@ class Model:
         it is called, so the free path is the one it always was, and whatever
         stands in for it (a test's fake model) stands in for this too.
         """
+        self._record_thinking(None)
         if self.custom is not None:
             try:
                 return await self._complete_custom(
@@ -690,6 +827,80 @@ class Model:
         finally:
             _ON_BEHALF.reset(token)
 
+    async def stream_events(
+        self,
+        *,
+        system: str,
+        prompt: str,
+        max_tokens: int = 16,
+        history: Sequence[tuple[str, str]] = (),
+    ) -> AsyncIterator[StreamChunk]:
+        """Stream both reasoning/thinking chunks and visible answer chunks.
+
+        Mirrors :meth:`stream` and its refusal fallback semantics, while also
+        surfacing ``reasoning_content`` / ``reasoning`` / ``<think>…</think>``
+        chunks so interactive chat and front-page surfaces can display a live
+        collapsible thinking view without leaking thoughts into ledger fields.
+        """
+        self._record_thinking(None)
+        if self.custom is not None:
+            started = False
+            try:
+                async for chunk in self._stream_custom_events(
+                    self.custom,
+                    system=system,
+                    prompt=prompt,
+                    max_tokens=max_tokens,
+                    history=history,
+                ):
+                    started = True
+                    yield chunk
+                return
+            except _CustomBackendFailedError:
+                if started or not self._can_fallback_to_builtin_free():
+                    raise
+                self._custom_refused()
+        elif self.level is Level.ULTRA:
+            started = False
+            try:
+                async for chunk in self._stream_vertex_events(
+                    system=system, prompt=prompt, max_tokens=max_tokens, history=history
+                ):
+                    started = True
+                    yield chunk
+                return
+            except LoyndPaidLevelRefusedError:
+                if started:
+                    raise
+                self._refused()
+        elif self.level.is_paid:
+            started = False
+            try:
+                async for chunk in self._stream_events(
+                    system=system, prompt=prompt, max_tokens=max_tokens, history=history
+                ):
+                    started = True
+                    yield chunk
+                return
+            except LoyndPaidLevelRefusedError:
+                if started:
+                    raise
+                self._refused()
+        token = _ON_BEHALF.set(self)
+        try:
+            if history:
+                async for chunk in stream_events(
+                    system=system, prompt=prompt, max_tokens=max_tokens, history=history
+                ):
+                    yield chunk
+            else:
+                async for chunk in stream_events(
+                    system=system, prompt=prompt, max_tokens=max_tokens
+                ):
+                    yield chunk
+        finally:
+            _ON_BEHALF.reset(token)
+
     def _count(self, reported: object) -> None:
         if self.level.is_paid:
             self.usage.add(reported)
@@ -788,32 +999,19 @@ class Model:
                 self.level.value,
             )
             raise _logged(LoyndUnavailableError("uventet svarformat fra Løynd"))
-        return content.strip()
+        cleaned, inline_thought = _split_leading_think_tag(content)
+        self._record_thinking(_extract_message_thinking(body) or inline_thought)
+        return cleaned
 
-    async def _stream(
+    async def _stream_events(
         self,
         *,
         system: str,
         prompt: str,
         max_tokens: int = 16,
         history: Sequence[tuple[str, str]] = (),
-    ) -> AsyncIterator[str]:
-        """The same completion as :meth:`complete`, in pieces, as they are produced.
-
-        Yields the text of each delta. Nothing else about the answer changes:
-        ``temperature=0``, the same model, the same prompt, so a caller that
-        concatenates every piece has exactly what :meth:`complete` would have
-        returned. That equivalence is the point: the streaming path exists so the
-        user can watch a sentence being written instead of watching a spinner,
-        and it must not become a second, subtly different way of asking.
-
-        A failure after the first byte arrives as a frame rather than a status
-        code, because the status line has already been sent. Those are raised as
-        :class:`LoyndUnavailableError` like any other, which leaves the caller
-        with a partial answer and a decision to make (see the callers in
-        :mod:`myntos.api.v1.cashflow`, which keep what arrived and stop asking
-        for more).
-        """
+    ) -> AsyncIterator[StreamChunk]:
+        """Stream reasoning and content chunks from Løynd's chat completions endpoint."""
         key = _key()
         if key is None:
             raise LoyndNotConfiguredError("Løynd er ikke konfigurert")
@@ -826,6 +1024,7 @@ class Model:
             "stream": True,
             **_NEVER_SEARCH,
         }
+        think_filter = _ThinkTagFilter()
         try:
             async with (
                 httpx.AsyncClient(timeout=_stream_timeout(self.level)) as client,
@@ -843,8 +1042,11 @@ class Model:
                 response.raise_for_status()
                 self._heard(response)
                 async for line in response.aiter_lines():
-                    for piece in _delta(line, count=self._count):
-                        yield piece
+                    for event in _delta_events(line, count=self._count):
+                        for filtered in think_filter.feed(event):
+                            yield filtered
+                for filtered in think_filter.finish():
+                    yield filtered
         except (httpx.HTTPError, ValueError) as error:
             logger.error(
                 "Løynd stream did not finish for %s (%s): %s",
@@ -854,6 +1056,27 @@ class Model:
                 exc_info=error,
             )
             raise _logged(LoyndUnavailableError("fikk ikke svar fra Løynd")) from error
+
+    async def _stream(
+        self,
+        *,
+        system: str,
+        prompt: str,
+        max_tokens: int = 16,
+        history: Sequence[tuple[str, str]] = (),
+    ) -> AsyncIterator[str]:
+        """The same completion as :meth:`complete`, in pieces, as they are produced.
+
+        Yields the text of each content delta (omitting reasoning). Nothing else
+        about the answer changes: ``temperature=0``, the same model, the same
+        prompt, so a caller that concatenates every piece has exactly what
+        :meth:`complete` would have returned.
+        """
+        async for chunk in self._stream_events(
+            system=system, prompt=prompt, max_tokens=max_tokens, history=history
+        ):
+            if chunk.kind == "content":
+                yield chunk.text
 
     async def _complete_custom(
         self,
@@ -960,9 +1183,11 @@ class Model:
                 "Custom KI backend returned unexpected chat response (%s)", self.level.value
             )
             raise _logged(_CustomBackendFailedError("uventet svarformat fra den egne KI-modellen"))
-        return content
+        cleaned, inline_thought = _split_leading_think_tag(content)
+        self._record_thinking(_extract_message_thinking(body) or inline_thought)
+        return cleaned
 
-    async def _stream_custom(
+    async def _stream_custom_events(
         self,
         cfg: CustomEndpointConfig,
         *,
@@ -970,8 +1195,8 @@ class Model:
         prompt: str,
         max_tokens: int = 16,
         history: Sequence[tuple[str, str]] = (),
-    ) -> AsyncIterator[str]:
-        """Streaming completion against a company-configured OpenAI-compatible endpoint."""
+    ) -> AsyncIterator[StreamChunk]:
+        """Stream reasoning and content chunks from a company-configured OpenAI endpoint."""
         try:
             validate_webhook_url(cfg.chat_url, allow_insecure=cfg.allow_insecure_urls)
             if cfg.resolver is not None and cfg.transport is not None:
@@ -1011,6 +1236,7 @@ class Model:
         )
         max_stream_bytes = 4 * 1024 * 1024
         max_line_bytes = 256 * 1024
+        think_filter = _ThinkTagFilter()
 
         try:
             async with (
@@ -1056,21 +1282,25 @@ class Model:
                         del buf[: nl + 1]
                         if len(raw_line) > max_line_bytes:
                             raise ValueError("custom stream line exceeded byte limit")
-                        for piece in _delta(
+                        for event in _delta_events(
                             raw_line.decode("utf-8", errors="replace"),
                             count=self._count_custom,
                             provider="custom",
                         ):
-                            yield piece
+                            for filtered in think_filter.feed(event):
+                                yield filtered
                 if buf:
                     if len(buf) > max_line_bytes:
                         raise ValueError("custom stream line exceeded byte limit")
-                    for piece in _delta(
+                    for event in _delta_events(
                         bytes(buf).rstrip(b"\r").decode("utf-8", errors="replace"),
                         count=self._count_custom,
                         provider="custom",
                     ):
-                        yield piece
+                        for filtered in think_filter.feed(event):
+                            yield filtered
+                for filtered in think_filter.finish():
+                    yield filtered
         except InvalidWebhookUrlError as error:
             logger.warning("Blocked custom KI backend stream (%s): ssrf_blocked", self.level.value)
             raise _logged(
@@ -1079,7 +1309,7 @@ class Model:
         except _CustomBackendFailedError:
             raise
         except LoyndUnavailableError:
-            # Propagated from _delta when the stream emits an error frame.
+            # Propagated from _delta_events when the stream emits an error frame.
             raise
         except (httpx.HTTPError, ValueError) as error:
             logger.warning(
@@ -1090,6 +1320,22 @@ class Model:
             raise _logged(
                 _CustomBackendFailedError("fikk ikke svar fra den egne KI-modellen")
             ) from error
+
+    async def _stream_custom(
+        self,
+        cfg: CustomEndpointConfig,
+        *,
+        system: str,
+        prompt: str,
+        max_tokens: int = 16,
+        history: Sequence[tuple[str, str]] = (),
+    ) -> AsyncIterator[str]:
+        """Streaming completion against a company-configured OpenAI-compatible endpoint."""
+        async for chunk in self._stream_custom_events(
+            cfg, system=system, prompt=prompt, max_tokens=max_tokens, history=history
+        ):
+            if chunk.kind == "content":
+                yield chunk.text
 
     async def _complete_vertex(
         self,
@@ -1151,17 +1397,19 @@ class Model:
                 vertex.model_name(),
             )
             raise _logged(LoyndUnavailableError("uventet svarformat fra Ultra-modellen"))
-        return content
+        cleaned, inline_thought = _split_leading_think_tag(content)
+        self._record_thinking(_extract_message_thinking(body) or inline_thought)
+        return cleaned
 
-    async def _stream_vertex(
+    async def _stream_vertex_events(
         self,
         *,
         system: str,
         prompt: str,
         max_tokens: int = 16,
         history: Sequence[tuple[str, str]] = (),
-    ) -> AsyncIterator[str]:
-        """Streaming completion against Google Cloud Vertex AI in the EU (``Level.ULTRA``)."""
+    ) -> AsyncIterator[StreamChunk]:
+        """Stream reasoning and content chunks from Google Cloud Vertex AI in the EU."""
         if not vertex.is_configured():
             logger.error(
                 "Ultra (Vertex AI EU) completion requested but Vertex AI EU is not configured"
@@ -1176,12 +1424,16 @@ class Model:
                 LoyndPaidLevelRefusedError("Ultra (Vertex AI EU) er feilkonfigurert")
             ) from error
 
+        messages = _messages(system=system, prompt=prompt, history=history)
+        budget = max_tokens + _REASONING_ROOM[Level.ULTRA]
         payload = vertex.build_payload(
-            messages=_messages(system=system, prompt=prompt, history=history),
-            max_tokens=max_tokens + _REASONING_ROOM[Level.ULTRA],
+            messages=messages,
+            max_tokens=budget,
             stream=True,
+            include_thoughts=True,
         )
         latest_usage: object = None
+        think_filter = _ThinkTagFilter()
 
         def _capture_usage(reported: object) -> None:
             nonlocal latest_usage
@@ -1189,16 +1441,44 @@ class Model:
                 latest_usage = reported
 
         try:
-            async with (
-                httpx.AsyncClient(timeout=_stream_timeout(Level.ULTRA)) as client,
-                client.stream("POST", url, json=payload, headers=headers) as response,
-            ):
-                _refuse_vertex_level(response)
-                response.raise_for_status()
-                self._heard_vertex()
-                async for line in response.aiter_lines():
-                    for piece in _delta(line, count=_capture_usage, provider="vertex"):
-                        yield piece
+            async with httpx.AsyncClient(timeout=_stream_timeout(Level.ULTRA)) as client:
+                attempts = [payload]
+                if "extra_body" in payload:
+                    attempts.append(
+                        vertex.build_payload(
+                            messages=messages,
+                            max_tokens=budget,
+                            stream=True,
+                            include_thoughts=False,
+                        )
+                    )
+                for idx, attempt_payload in enumerate(attempts):
+                    async with client.stream(
+                        "POST", url, json=attempt_payload, headers=headers
+                    ) as response:
+                        if (
+                            response.status_code == httpx.codes.BAD_REQUEST
+                            and idx == 0
+                            and len(attempts) > 1
+                        ):
+                            logger.warning(
+                                "Vertex AI EU rejected include_thoughts on %s with HTTP 400; "
+                                "retrying with standard reasoning_effort payload",
+                                vertex.model_name(),
+                            )
+                            continue
+                        _refuse_vertex_level(response)
+                        response.raise_for_status()
+                        self._heard_vertex()
+                        async for line in response.aiter_lines():
+                            for event in _delta_events(
+                                line, count=_capture_usage, provider="vertex"
+                            ):
+                                for filtered in think_filter.feed(event):
+                                    yield filtered
+                        for filtered in think_filter.finish():
+                            yield filtered
+                        break
         except LoyndPaidLevelRefusedError:
             raise
         except LoyndUnavailableError:
@@ -1214,6 +1494,21 @@ class Model:
         finally:
             if latest_usage is not None:
                 self._count_vertex(latest_usage)
+
+    async def _stream_vertex(
+        self,
+        *,
+        system: str,
+        prompt: str,
+        max_tokens: int = 16,
+        history: Sequence[tuple[str, str]] = (),
+    ) -> AsyncIterator[str]:
+        """Streaming completion against Google Cloud Vertex AI in the EU (``Level.ULTRA``)."""
+        async for chunk in self._stream_vertex_events(
+            system=system, prompt=prompt, max_tokens=max_tokens, history=history
+        ):
+            if chunk.kind == "content":
+                yield chunk.text
 
 
 _VERTEX_REFUSALS = frozenset({401, 402, 403, 404, 429})
@@ -1395,19 +1690,32 @@ async def stream(
         yield piece
 
 
-def _delta(
+async def stream_events(
+    *,
+    system: str,
+    prompt: str,
+    max_tokens: int = 16,
+    history: Sequence[tuple[str, str]] = (),
+) -> AsyncIterator[StreamChunk]:
+    """:meth:`Model.stream_events` at the free level."""
+    async for chunk in Model()._stream_events(
+        system=system, prompt=prompt, max_tokens=max_tokens, history=history
+    ):
+        yield chunk
+
+
+def _delta_events(
     line: str,
     *,
     count: Callable[[object], None] | None = None,
     provider: str = "loynd",
-) -> list[str]:
-    """The text in one server-sent line, or nothing.
+) -> list[StreamChunk]:
+    """Extract reasoning and visible answer chunks from one SSE line.
 
-    Everything that is not a content delta is silently nothing: the opening
-    frame carrying only a role, the closing one carrying only a finish reason,
-    ``[DONE]``, blank separators, and ``reasoning_content``, which is a model's
-    monologue and not its answer. The usage frame is nothing too, as text, but
-    its counts go to ``count`` when the caller is counting.
+    Reads ``reasoning_content`` (Løynd, vLLM, DeepSeek, Vertex MaaS),
+    ``reasoning`` (Ollama, llama.cpp), and ``extra_content.google.thought``
+    (Vertex Gemini thought summaries) into ``StreamChunk("reasoning", ...)``
+    while keeping visible answer deltas in ``StreamChunk("content", ...)``.
     """
     if not line.startswith("data:"):
         return []
@@ -1449,8 +1757,50 @@ def _delta(
     delta = first.get("delta")
     if not isinstance(delta, dict):
         return []
+
+    events: list[StreamChunk] = []
+    for key in ("reasoning_content", "reasoning"):
+        piece = delta.get(key)
+        if isinstance(piece, str) and piece:
+            events.append(StreamChunk("reasoning", piece))
+            break
+
+    content_is_thought = False
+    extra = delta.get("extra_content")
+    if isinstance(extra, dict):
+        google_extra = extra.get("google")
+        if isinstance(google_extra, dict):
+            thought_val = google_extra.get("thought")
+            if thought_val is True:
+                content_is_thought = True
+            elif isinstance(thought_val, str) and thought_val:
+                events.append(StreamChunk("reasoning", thought_val))
+
     content = delta.get("content")
-    return [content] if isinstance(content, str) and content else []
+    if isinstance(content, str) and content:
+        events.append(StreamChunk("reasoning" if content_is_thought else "content", content))
+    return events
+
+
+def _delta(
+    line: str,
+    *,
+    count: Callable[[object], None] | None = None,
+    provider: str = "loynd",
+) -> list[str]:
+    """The visible answer text in one server-sent line, or nothing.
+
+    Everything that is not a content delta is silently nothing: the opening
+    frame carrying only a role, the closing one carrying only a finish reason,
+    ``[DONE]``, blank separators, and ``reasoning_content``, which is a model's
+    monologue and not its answer. The usage frame is nothing too, as text, but
+    its counts go to ``count`` when the caller is counting.
+    """
+    return [
+        chunk.text
+        for chunk in _delta_events(line, count=count, provider=provider)
+        if chunk.kind == "content"
+    ]
 
 
 # --- Reading a document, rather than reasoning about one ---------------------------

@@ -76,6 +76,18 @@ describe('classifyHead', () => {
       fikenExport: false,
       tripletexDump: true,
     });
+    expect(classifyHead('kronel-dump-999888777-20260401.zip', ZIP)).toEqual({
+      kind: 'zip',
+      fikenExport: false,
+      tripletexDump: false,
+      kronelDump: true,
+    });
+    expect(classifyHead('myntos-dump-999888777-20260401.zip', ZIP)).toEqual({
+      kind: 'zip',
+      fikenExport: false,
+      tripletexDump: false,
+      myntosDump: true,
+    });
     expect(classifyHead('fiken-regnskap-gard-2025.xlsx', ZIP)).toEqual({ kind: 'spreadsheet' });
     expect(classifyHead('fortnox.se', SIE4)).toEqual({ kind: 'sie4', software: 'Fortnox' });
     expect(classifyHead('mamut.gbat', GBAT10)).toEqual({ kind: 'gbat10' });
@@ -138,6 +150,24 @@ describe('place', () => {
 
     const xlsx = place('hovedbok.xlsx', { kind: 'spreadsheet' }, 'saft', null);
     expect(xlsx.box).toBe('saft');
+
+    const kronel = place(
+      'kronel-dump-999888777-20260401.zip',
+      { kind: 'zip', fikenExport: false, tripletexDump: false, kronelDump: true },
+      'saft',
+      null,
+    );
+    expect(kronel.box).toBe('saft');
+    expect(kronel.program?.slug).toBe('kronel');
+
+    const myntos = place(
+      'myntos-dump-999888777-20260401.zip',
+      { kind: 'zip', fikenExport: false, tripletexDump: false, myntosDump: true },
+      'saft',
+      null,
+    );
+    expect(myntos.box).toBe('saft');
+    expect(myntos.program?.slug).toBe('myntos-dump');
   });
 
   it('moves a ledger file dropped on the printout to the ledger upload', () => {

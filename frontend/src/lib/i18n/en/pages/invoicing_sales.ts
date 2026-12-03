@@ -283,6 +283,30 @@ const EXACT: Record<string, string> = {
   'Sett opp e-faktura (EHF) før første faktura': 'Set up e-invoicing (EHF) before your first invoice',
   'skal fakturaer til andre bedrifter sendes som e-faktura (EHF), og e-faktura er standard i Myntos. Når du utsteder en faktura til en bedrift som kan ta imot e-faktura, sendes den automatisk som EHF.':
     'invoices to other businesses must be sent as e-invoices (EHF), and e-invoicing is the default in Myntos. When you issue an invoice to a business that can receive e-invoices, it is sent automatically as EHF.',
+  'Ta også imot leverandørfakturaer som e-faktura (EHF) i Myntos (kan slås av når som helst under Selskap → E-faktura)':
+    'Also receive supplier invoices as e-invoices (EHF) in Myntos (can be turned off at any time under Company settings → E-invoicing)',
+  'Bekreft selskapet med ID-porten, så aktiverer vi e-faktura (EHF) automatisk i samme steg.':
+    'Verify the company with ID-porten and we will activate e-invoicing (EHF) automatically in the same step.',
+  'En eier eller administrator må bekrefte selskapet med ID-porten og aktivere e-faktura under Organisasjon → E-faktura før selskapet kan utstede fakturaer til andre bedrifter.':
+    'An owner or administrator must verify the company with ID-porten and activate e-invoicing under Company settings → E-invoicing before the company can issue invoices to other businesses.',
+  'En eier eller administrator må aktivere e-faktura under Organisasjon → E-faktura før selskapet kan utstede fakturaer til andre bedrifter.':
+    'An owner or administrator must activate e-invoicing under Company settings → E-invoicing before the company can issue invoices to other businesses.',
+  'Slå på mottak av e-faktura (EHF)': 'Turn on receiving e-invoices (EHF)',
+  'Aktiver sending og mottak av e-faktura (EHF)': 'Activate sending and receiving of e-invoices (EHF)',
+  'Sending av e-faktura er allerede aktivt. Slå på mottak for å få leverandørfakturaer rett inn her under Mottatt — klart for 2027.':
+    'E-invoice sending is already active. Turn on receiving so supplier invoices arrive straight here in Received — ready for 2027.',
+  'Fra 1. januar 2027 skal fakturaer til andre bedrifter sendes som e-faktura (EHF). Slå på både sending og mottak nå, så kommer leverandørfakturaer rett inn her.':
+    'From 1 January 2027, invoices to other businesses must be sent as e-invoices (EHF). Turn on both sending and receiving now so supplier invoices arrive straight here.',
+  'Eierskapet ble ikke bekreftet. Du kan prøve igjen når du vil aktivere e-faktura.':
+    'Ownership was not verified. You can try again whenever you want to activate e-invoicing.',
+  'Eierskapet ble ikke bekreftet. Du kan prøve igjen når du vil slå på mottak av e-faktura.':
+    'Ownership was not verified. You can try again whenever you want to enable e-invoice receiving.',
+  'Vi fikk ikke fullført oppsettet for e-faktura. Prøv igjen.':
+    'Could not complete e-invoicing setup. Please try again.',
+  'Fikk ikke aktivert mottak av e-faktura akkurat nå. Prøv igjen.':
+    'Could not enable e-invoice receiving right now. Please try again.',
+  'Fikk ikke aktivert mottak av e-faktura. Prøv igjen.':
+    'Could not enable e-invoice receiving. Please try again.',
   'Oppsettet gjelder bare': 'This setup applies only to',
   sending: 'sending',
   'og endrer ikke hvor selskapet mottar leverandørfakturaer.':
@@ -852,6 +876,8 @@ const EXACT: Record<string, string> = {
     'An owner or administrator must activate e-invoicing once under Organisation → E-invoicing before the company can issue invoices to other businesses.',
   'Fakturaen lagres likevel med kjøperen slik du skrev den.':
     'The invoice will still be saved with the buyer as you entered it.',
+  'Fakturarabatt må være et gyldig tall.': 'Invoice discount must be a valid number.',
+  'Valutakurs må være et gyldig tall.': 'Exchange rate must be a valid number.',
   'Fakturaer til bedrifter som kan ta imot e-faktura, sendes som EHF når de utstedes, rett inn i kundens regnskapssystem, adressert til kundens organisasjonsnummer. Kunder som ikke kan ta imot EHF, får PDF-en fra deg.':
     'Invoices to businesses that can receive e-invoices are sent as EHF upon issue, straight into the customer\'s accounting system, addressed to their organisation number. Customers that cannot receive EHF receive the PDF from you.',
   'Fikk ikke aktivert e-faktura akkurat nå. Prøv igjen.':
@@ -1942,6 +1968,13 @@ const PATTERNS: readonly PatternRule[] = [
   {
     pattern: /^Sjekk linje (\d+): fyll inn beskrivelse, gyldig antall over 0, pris og rabatt\.$/,
     replace: 'Check line $1: enter a description, valid quantity above 0, price, and discount.',
+  },
+  {
+    pattern: /^Linje (\d+): (antall|pris|rabatt) må være et gyldig tall\.$/,
+    replace: (_m, n, field) => {
+      const label = field === 'antall' ? 'quantity' : field === 'pris' ? 'price' : 'discount';
+      return `Line ${n}: ${label} must be a valid number.`;
+    },
   },
 
   // --- /vis-dokument/ dynamic patterns ---

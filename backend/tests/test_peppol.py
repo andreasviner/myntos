@@ -1664,6 +1664,59 @@ def test_without_an_access_point_nobody_is_looked_up(
     assert refused.status_code == 503
     assert refused.json()["code"] == "peppol_not_available"
 
+    availability = client.get("/api/v1/peppol/status", params={"orgnr": CUSTOMER_ORGNR})
+    assert availability.status_code == 200
+    assert availability.json() == {
+        "available": False,
+        "orgnr": CUSTOMER_ORGNR,
+        "already_receiving_on_peppol": None,
+    }
+
+
+def test_peppol_setup_availability_checks_smp_and_degrades_gracefully(
+    client: TestClient, database: sa.Engine, stand_in: AdemicoStandIn, smp: SmpStub
+) -> None:
+    assert client.get("/api/v1/peppol/status").status_code == 401
+
+    books(client, database)
+    smp.register(CUSTOMER_ORGNR, invoice=True, credit_note=False)
+
+    bare = client.get("/api/v1/peppol/status")
+    assert bare.status_code == 200
+    assert bare.json() == {
+        "available": True,
+        "orgnr": None,
+        "already_receiving_on_peppol": None,
+    }
+
+    taken = client.get("/api/v1/peppol/status", params={"orgnr": CUSTOMER_ORGNR})
+    assert taken.status_code == 200
+    assert taken.json() == {
+        "available": True,
+        "orgnr": CUSTOMER_ORGNR,
+        "already_receiving_on_peppol": True,
+    }
+
+    free = client.get("/api/v1/peppol/status", params={"orgnr": ORGNR})
+    assert free.status_code == 200
+    assert free.json() == {
+        "available": True,
+        "orgnr": ORGNR,
+        "already_receiving_on_peppol": False,
+    }
+
+    assert client.get("/api/v1/peppol/status", params={"orgnr": "12345"}).status_code == 422
+
+    # Transient DNS/SMP failures degrade to null instead of failing company setup.
+    smp.fail_dns = True
+    degraded = client.get("/api/v1/peppol/status", params={"orgnr": CUSTOMER_ORGNR})
+    assert degraded.status_code == 200
+    assert degraded.json() == {
+        "available": True,
+        "orgnr": CUSTOMER_ORGNR,
+        "already_receiving_on_peppol": None,
+    }
+
 
 def test_an_issued_invoice_goes_once_and_its_delivery_is_followed(
     client: TestClient, database: sa.Engine, stand_in: AdemicoStandIn

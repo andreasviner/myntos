@@ -35,7 +35,7 @@ import json
 import logging
 import re
 import unicodedata
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
@@ -753,12 +753,25 @@ class RouteDecision(BaseModel):
     ki_used: bool
     prompt: str | None = None
     answer: str | None = None
+    thinking: str | None = None
+    reads_books: bool = False
     links: list[SuggestedLink] = Field(default_factory=list)
     ki_level: loynd.Level | None = None
     notices: list[str] = Field(default_factory=list)
     tilbud: TilbudPrefill | None = None
     kontantstrom: KontantstromPrefill | None = None
     manuelt_bilag: ManueltBilagPrefill | None = None
+
+
+@dataclass(frozen=True)
+class RouteStreamEvent:
+    """One streamed event yielded by :func:`stream_route_user_intent`."""
+
+    kind: Literal["status", "thinking", "delta", "decision"]
+    phase: Literal["leser_regnskapet", "tenker"] | None = None
+    reads_books: bool = False
+    text: str = ""
+    decision: RouteDecision | None = None
 
 
 # --- Company context helpers --------------------------------------------------------
@@ -1544,19 +1557,22 @@ async def _answer_inline_question(
     answer_model: loynd.Model | None,
     language: Language = "nb",
     primary_route_id: str | None = None,
+    party_names: Sequence[str] = (),
 ) -> RouteDecision:
     """Answer a front-page question directly and attach verified Myntos page link(s).
 
     Uses ``answer_model`` when configured, grounded in the company's live books
-    snapshot (including deadlines with MVA payment status) and Kontohjelp rules.
-    Falls back cleanly to a deterministic deadlines summary for deadline
-    questions when no model responds, or to ``ki_chat`` for other open questions.
+    snapshot only when :func:`chat_context.question_needs_books` is True (otherwise
+    pure statutory rules and Kontohjelp). Falls back cleanly to a deterministic
+    deadlines summary for deadline questions when no model responds, or to
+    ``ki_chat`` for other open questions.
     """
     lang = _effective_language(text, language)
     candidate_routes = _suggested_routes_for_question(text, primary_route_id=primary_route_id)
     prompt_routes = candidate_routes or [
         APP_ROUTES_BY_ID[rid] for rid in _COMMON_QUESTION_ROUTE_IDS if rid in APP_ROUTES_BY_ID
     ]
+    reads_books = chat_context.question_needs_books(text, party_names=party_names)
 
     if answer_model is not None:
         system_prompt = await chat_context.build_quick_answer_prompt(
@@ -1566,6 +1582,8 @@ async def _answer_inline_question(
             today=today,
             language=lang,
             suggested_pages=[(r.href, r.label, r.description) for r in prompt_routes],
+            include_books=reads_books,
+            party_names=party_names,
         )
         try:
             raw_answer = await answer_model.complete(
@@ -1589,6 +1607,8 @@ async def _answer_inline_question(
                     ki_used=True,
                     prompt=text,
                     answer=cleaned_answer,
+                    thinking=answer_model.last_thinking,
+                    reads_books=reads_books,
                     links=links,
                 )
         except loynd.LoyndError as error:
@@ -1613,53 +1633,160 @@ async def _answer_inline_question(
             ki_used=False,
             prompt=text,
             answer=det_answer,
+            reads_books=reads_books,
             links=[_to_suggested_link(frister_route)],
         )
 
     return _ki_chat_decision(text, ki_used=False)
 
 
-async def route_user_intent(
+async def _stream_inline_question(
     db: AsyncSession,
     *,
     company: Company,
     text: str,
     today: date,
-    model: loynd.Model | None,
-    answer_model: loynd.Model | None = None,
+    answer_model: loynd.Model | None,
     language: Language = "nb",
-) -> RouteDecision:
-    """Classify a front-page prompt and either answer directly or prepare navigation/prefill."""
-    cleaned = text.strip()[:MAX_ROUTER_TEXT_CHARS]
-    effective_answer_model = answer_model if answer_model is not None else model
+    primary_route_id: str | None = None,
+    party_names: Sequence[str] = (),
+) -> AsyncIterator[RouteStreamEvent]:
+    """Stream status phases, thinking traces, and answer deltas for a front-page question."""
+    lang = _effective_language(text, language)
+    candidate_routes = _suggested_routes_for_question(text, primary_route_id=primary_route_id)
+    prompt_routes = candidate_routes or [
+        APP_ROUTES_BY_ID[rid] for rid in _COMMON_QUESTION_ROUTE_IDS if rid in APP_ROUTES_BY_ID
+    ]
+    reads_books = chat_context.question_needs_books(text, party_names=party_names)
 
-    # Fast path for direct questions («Er det noen frister som kommer?»,
-    # «Har jeg ubetalte fakturaer?», «Hva skylder jeg i mva?»): skip the extra
-    # JSON classification round-trip and answer directly with verified page links.
-    if is_direct_question(cleaned):
-        return await _answer_inline_question(
+    if answer_model is not None:
+        if reads_books:
+            yield RouteStreamEvent(kind="status", phase="leser_regnskapet", reads_books=True)
+        system_prompt = await chat_context.build_quick_answer_prompt(
             db,
             company=company,
-            text=cleaned,
+            question=text,
             today=today,
-            answer_model=effective_answer_model,
-            language=language,
+            language=lang,
+            suggested_pages=[(r.href, r.label, r.description) for r in prompt_routes],
+            include_books=reads_books,
+            party_names=party_names,
         )
+        yield RouteStreamEvent(kind="status", phase="tenker", reads_books=False)
+        answer_parts: list[str] = []
+        thinking_parts: list[str] = []
+        thinking_len = 0
+        max_thinking_chars = 24_000
+        try:
+            async for chunk in answer_model.stream_events(
+                system=system_prompt,
+                prompt=text,
+                max_tokens=_INLINE_ANSWER_MAX_TOKENS,
+            ):
+                if chunk.kind == "reasoning":
+                    if thinking_len < max_thinking_chars:
+                        piece = chunk.text[: max_thinking_chars - thinking_len]
+                        thinking_parts.append(piece)
+                        thinking_len += len(piece)
+                    yield RouteStreamEvent(kind="thinking", text=chunk.text)
+                else:
+                    answer_parts.append(chunk.text)
+                    yield RouteStreamEvent(kind="delta", text=chunk.text)
+            cleaned_answer = chat_charts.clean_markdown("".join(answer_parts))
+            if cleaned_answer:
+                final_routes = _suggested_routes_for_question(
+                    text, primary_route_id=primary_route_id, answer=cleaned_answer
+                )
+                links = [_to_suggested_link(route) for route in final_routes]
+                primary_href = links[0].href if links else "/ki/"
+                primary_label = links[0].label if links else "KI-chat"
+                thinking_text = "".join(thinking_parts).strip() or None
+                yield RouteStreamEvent(
+                    kind="decision",
+                    decision=RouteDecision(
+                        kind="inline_answer",
+                        href=primary_href,
+                        label=primary_label,
+                        summary="Answer ready." if lang == "en" else "Svar klart.",
+                        ki_used=True,
+                        prompt=text,
+                        answer=cleaned_answer,
+                        thinking=thinking_text,
+                        reads_books=reads_books,
+                        links=links,
+                    ),
+                )
+                return
+        except loynd.LoyndError as error:
+            if not error.logged and not isinstance(error, loynd.LoyndNotConfiguredError):
+                logger.error(
+                    "KI router streamed inline answer failed (%s); falling back",
+                    type(error).__name__,
+                )
+            if answer_parts:
+                # Stream broke after partial answer text already reached the browser.
+                raise
 
+    if _DEADLINE_QUESTION_RE.search(text):
+        if reads_books:
+            yield RouteStreamEvent(kind="status", phase="leser_regnskapet", reads_books=True)
+        entries = await chat_context.load_deadlines_with_status(db, company, today)
+        det_answer = chat_context.format_deterministic_deadlines_answer(
+            entries, today, language=lang
+        )
+        frister_route = APP_ROUTES_BY_ID["frister"]
+        yield RouteStreamEvent(
+            kind="decision",
+            decision=RouteDecision(
+                kind="inline_answer",
+                href=frister_route.href,
+                label=frister_route.label,
+                summary="Answer ready." if lang == "en" else "Svar klart.",
+                ki_used=False,
+                prompt=text,
+                answer=det_answer,
+                reads_books=reads_books,
+                links=[_to_suggested_link(frister_route)],
+            ),
+        )
+        return
+
+    yield RouteStreamEvent(kind="decision", decision=_ki_chat_decision(text, ki_used=False))
+
+
+async def _classify_non_direct_intent(
+    db: AsyncSession,
+    *,
+    company: Company,
+    cleaned: str,
+    today: date,
+    model: loynd.Model | None,
+) -> tuple[RouteDecision | None, str | None, list[str]]:
+    """Classify a non-direct prompt; returns ``(decision, primary_route_id, party_names)``.
+
+    When ``decision`` is ``None``, the classifier chose ``inline_answer`` and the
+    caller should answer the question (either non-streaming or streaming) with
+    ``primary_route_id`` as the preferred page hint.
+    """
     cashflow_types, vat_registered = await _company_cashflow_types(db, company, today)
     active_accounts = await _active_account_numbers(db, company)
     parties = await list_parties(db, company=company)
+    party_names = [p.name for p in parties]
     raw_allowed = vatstatus.allowed_tax_codes(vat_registered)
     allowed_tax_codes = set(TAX_CODES_BY_CODE) if raw_allowed is None else set(raw_allowed)
 
     if model is None:
-        return classify_deterministically(
-            cleaned,
-            today=today,
-            active_accounts=active_accounts,
-            parties=parties,
-            cashflow_types=cashflow_types,
-            vat_registered=vat_registered,
+        return (
+            classify_deterministically(
+                cleaned,
+                today=today,
+                active_accounts=active_accounts,
+                parties=parties,
+                cashflow_types=cashflow_types,
+                vat_registered=vat_registered,
+            ),
+            None,
+            party_names,
         )
 
     system_prompt = build_router_system_prompt(today=today, cashflow_types=cashflow_types)
@@ -1678,24 +1805,32 @@ async def route_user_intent(
             )
         else:
             logger.info("KI router model unavailable; falling back to deterministic routing")
-        return classify_deterministically(
-            cleaned,
-            today=today,
-            active_accounts=active_accounts,
-            parties=parties,
-            cashflow_types=cashflow_types,
-            vat_registered=vat_registered,
+        return (
+            classify_deterministically(
+                cleaned,
+                today=today,
+                active_accounts=active_accounts,
+                parties=parties,
+                cashflow_types=cashflow_types,
+                vat_registered=vat_registered,
+            ),
+            None,
+            party_names,
         )
 
     parsed = parse_llm_json(raw_reply)
     if parsed is None:
-        return classify_deterministically(
-            cleaned,
-            today=today,
-            active_accounts=active_accounts,
-            parties=parties,
-            cashflow_types=cashflow_types,
-            vat_registered=vat_registered,
+        return (
+            classify_deterministically(
+                cleaned,
+                today=today,
+                active_accounts=active_accounts,
+                parties=parties,
+                cashflow_types=cashflow_types,
+                vat_registered=vat_registered,
+            ),
+            None,
+            party_names,
         )
 
     kind = parsed.get("kind")
@@ -1703,27 +1838,23 @@ async def route_user_intent(
     if kind == "inline_answer":
         raw_route_id = parsed.get("route_id")
         primary_id = raw_route_id if isinstance(raw_route_id, str) else None
-        return await _answer_inline_question(
-            db,
-            company=company,
-            text=cleaned,
-            today=today,
-            answer_model=effective_answer_model,
-            language=language,
-            primary_route_id=primary_id,
-        )
+        return None, primary_id, party_names
 
     if kind == "ki_chat":
-        return _ki_chat_decision(cleaned, ki_used=True)
+        return _ki_chat_decision(cleaned, ki_used=True), None, party_names
 
     if kind == "faktura_fyll":
-        return RouteDecision(
-            kind="faktura_fyll",
-            href="/faktura/",
-            label="Faktura",
-            summary="Åpner Faktura og fyller ut utkastet …",
-            ki_used=True,
-            prompt=cleaned,
+        return (
+            RouteDecision(
+                kind="faktura_fyll",
+                href="/faktura/",
+                label="Faktura",
+                summary="Åpner Faktura og fyller ut utkastet …",
+                ki_used=True,
+                prompt=cleaned,
+            ),
+            None,
+            party_names,
         )
 
     if kind == "tilbud_fyll":
@@ -1750,14 +1881,18 @@ async def route_user_intent(
                     exc_info=error,
                 )
             tilbud_prefill = TilbudPrefill(quote_kind=quote_kind)
-        return RouteDecision(
-            kind="tilbud_fyll",
-            href="/tilbud/",
-            label="Tilbud og ordre",
-            summary="Åpner Tilbud og fyller ut utkastet …",
-            ki_used=True,
-            prompt=cleaned,
-            tilbud=tilbud_prefill,
+        return (
+            RouteDecision(
+                kind="tilbud_fyll",
+                href="/tilbud/",
+                label="Tilbud og ordre",
+                summary="Åpner Tilbud og fyller ut utkastet …",
+                ki_used=True,
+                prompt=cleaned,
+                tilbud=tilbud_prefill,
+            ),
+            None,
+            party_names,
         )
 
     if kind == "kontantstrom_fyll":
@@ -1778,20 +1913,36 @@ async def route_user_intent(
                 )
             )
             if has_any:
-                return RouteDecision(
-                    kind="kontantstrom_fyll",
-                    href="/kontantstrom/",
-                    label="Betaling og bilag",
-                    summary="Åpner Kontantstrøm og fyller ut betalingen …",
-                    ki_used=True,
-                    prompt=cleaned,
-                    kontantstrom=prefill,
+                return (
+                    RouteDecision(
+                        kind="kontantstrom_fyll",
+                        href="/kontantstrom/",
+                        label="Betaling og bilag",
+                        summary="Åpner Kontantstrøm og fyller ut betalingen …",
+                        ki_used=True,
+                        prompt=cleaned,
+                        kontantstrom=prefill,
+                    ),
+                    None,
+                    party_names,
                 )
             if prefill.direction == "inn":
-                return _navigate_decision(APP_ROUTES_BY_ID["kontantstrom_inn"], ki_used=True)
+                return (
+                    _navigate_decision(APP_ROUTES_BY_ID["kontantstrom_inn"], ki_used=True),
+                    None,
+                    party_names,
+                )
             if prefill.direction == "ut":
-                return _navigate_decision(APP_ROUTES_BY_ID["kontantstrom_ut"], ki_used=True)
-        return _navigate_decision(APP_ROUTES_BY_ID["kontantstrom"], ki_used=True)
+                return (
+                    _navigate_decision(APP_ROUTES_BY_ID["kontantstrom_ut"], ki_used=True),
+                    None,
+                    party_names,
+                )
+        return (
+            _navigate_decision(APP_ROUTES_BY_ID["kontantstrom"], ki_used=True),
+            None,
+            party_names,
+        )
 
     if kind == "manuelt_bilag_fyll":
         raw_mb = parsed.get("manuelt_bilag")
@@ -1803,27 +1954,134 @@ async def route_user_intent(
                 allowed_tax_codes=allowed_tax_codes,
             )
             if mb_prefill is not None:
-                return RouteDecision(
-                    kind="manuelt_bilag_fyll",
-                    href="/manuelt-bilag/",
-                    label="Manuelt bilag",
-                    summary="Åpner Manuelt bilag og fyller ut linjene …",
-                    ki_used=True,
-                    prompt=cleaned,
-                    manuelt_bilag=mb_prefill,
+                return (
+                    RouteDecision(
+                        kind="manuelt_bilag_fyll",
+                        href="/manuelt-bilag/",
+                        label="Manuelt bilag",
+                        summary="Åpner Manuelt bilag og fyller ut linjene …",
+                        ki_used=True,
+                        prompt=cleaned,
+                        manuelt_bilag=mb_prefill,
+                    ),
+                    None,
+                    party_names,
                 )
-        return _navigate_decision(APP_ROUTES_BY_ID["manuelt_bilag"], ki_used=True)
+        return (
+            _navigate_decision(APP_ROUTES_BY_ID["manuelt_bilag"], ki_used=True),
+            None,
+            party_names,
+        )
 
     if kind == "navigate":
         route_id = parsed.get("route_id")
         if isinstance(route_id, str) and route_id in APP_ROUTES_BY_ID:
-            return _navigate_decision(APP_ROUTES_BY_ID[route_id], ki_used=True)
+            return _navigate_decision(APP_ROUTES_BY_ID[route_id], ki_used=True), None, party_names
 
-    return classify_deterministically(
-        cleaned,
-        today=today,
-        active_accounts=active_accounts,
-        parties=parties,
-        cashflow_types=cashflow_types,
-        vat_registered=vat_registered,
+    return (
+        classify_deterministically(
+            cleaned,
+            today=today,
+            active_accounts=active_accounts,
+            parties=parties,
+            cashflow_types=cashflow_types,
+            vat_registered=vat_registered,
+        ),
+        None,
+        party_names,
     )
+
+
+async def route_user_intent(
+    db: AsyncSession,
+    *,
+    company: Company,
+    text: str,
+    today: date,
+    model: loynd.Model | None,
+    answer_model: loynd.Model | None = None,
+    language: Language = "nb",
+    party_names: Sequence[str] = (),
+) -> RouteDecision:
+    """Classify a front-page prompt and either answer directly or prepare navigation/prefill."""
+    cleaned = text.strip()[:MAX_ROUTER_TEXT_CHARS]
+    effective_answer_model = answer_model if answer_model is not None else model
+
+    # Fast path for direct questions («Er det noen frister som kommer?»,
+    # «Har jeg ubetalte fakturaer?», «Hva skylder jeg i mva?»): skip the extra
+    # JSON classification round-trip and answer directly with verified page links.
+    if is_direct_question(cleaned):
+        return await _answer_inline_question(
+            db,
+            company=company,
+            text=cleaned,
+            today=today,
+            answer_model=effective_answer_model,
+            language=language,
+            party_names=party_names,
+        )
+
+    decision, primary_id, loaded_parties = await _classify_non_direct_intent(
+        db, company=company, cleaned=cleaned, today=today, model=model
+    )
+    if decision is not None:
+        return decision
+    return await _answer_inline_question(
+        db,
+        company=company,
+        text=cleaned,
+        today=today,
+        answer_model=effective_answer_model,
+        language=language,
+        primary_route_id=primary_id,
+        party_names=party_names or loaded_parties,
+    )
+
+
+async def stream_route_user_intent(
+    db: AsyncSession,
+    *,
+    company: Company,
+    text: str,
+    today: date,
+    model: loynd.Model | None,
+    answer_model: loynd.Model | None = None,
+    language: Language = "nb",
+    party_names: Sequence[str] = (),
+) -> AsyncIterator[RouteStreamEvent]:
+    """Streaming counterpart of :func:`route_user_intent` for ``POST …/ki/ruter/strom``."""
+    cleaned = text.strip()[:MAX_ROUTER_TEXT_CHARS]
+    effective_answer_model = answer_model if answer_model is not None else model
+
+    if is_direct_question(cleaned):
+        async for event in _stream_inline_question(
+            db,
+            company=company,
+            text=cleaned,
+            today=today,
+            answer_model=effective_answer_model,
+            language=language,
+            party_names=party_names,
+        ):
+            yield event
+        return
+
+    yield RouteStreamEvent(kind="status", phase="tenker", reads_books=False)
+    decision, primary_id, loaded_parties = await _classify_non_direct_intent(
+        db, company=company, cleaned=cleaned, today=today, model=model
+    )
+    if decision is not None:
+        yield RouteStreamEvent(kind="decision", decision=decision)
+        return
+
+    async for event in _stream_inline_question(
+        db,
+        company=company,
+        text=cleaned,
+        today=today,
+        answer_model=effective_answer_model,
+        language=language,
+        primary_route_id=primary_id,
+        party_names=party_names or loaded_parties,
+    ):
+        yield event

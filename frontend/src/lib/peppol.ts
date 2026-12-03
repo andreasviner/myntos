@@ -27,9 +27,190 @@ export const ISSUE_ONLY_LABEL = 'Utsted uten å sende';
 export const REGISTER_LABEL = 'Registrer for e-faktura';
 /** The invoice page's one-click button to activate EHF sending before the first invoice. */
 export const ACTIVATE_LABEL = 'Aktiver e-faktura (EHF)';
+/** One-click button that activates both sending and receiving of EHF. */
+export const ACTIVATE_BOTH_LABEL = 'Aktiver sending og mottak av e-faktura';
+/** Fallback button when the user opts out of receiving or another system holds the inbox. */
+export const ACTIVATE_SEND_ONLY_LABEL = 'Aktiver kun sending av e-faktura';
+/** Confirm ownership through ID-porten and activate EHF in the same flow. */
+export const CONFIRM_AND_ACTIVATE_LABEL = 'Bekreft med ID-porten og aktiver e-faktura';
+/** Confirm ownership through ID-porten and turn on receiving right away. */
+export const CONFIRM_AND_ENABLE_RECEIVING_LABEL = 'Bekreft med ID-porten og slå på mottak';
 /** The company page's buttons to turn Peppol receiving (ELMA/SMP) on or off. */
 export const ENABLE_RECEIVING_LABEL = 'Slå på mottak av e-faktura';
 export const DISABLE_RECEIVING_LABEL = 'Slå av mottak av e-faktura';
+
+export type EhfSetupMode = 'send_and_receive' | 'send_only';
+export type ExternalReceivingState = 'unknown' | 'free' | 'taken';
+
+export interface PendingEhfSetup {
+  companyId: number;
+  mode: EhfSetupMode;
+  /** Site-relative pathname where the flow started so another page never hijacks it. */
+  page: string;
+}
+
+const PENDING_EHF_KEY = 'myntos.ehf-oppsett';
+const NUDGE_DISMISSED_KEY = 'myntos.ehf-nudge-skjult';
+const NUDGE_DISMISS_MS = 14 * 24 * 60 * 60 * 1000;
+
+/** Map a public network lookup answer (`can_receive`) into a three-state setup hint. */
+export function externalReceivingState(canReceiveOnNetwork: boolean | null): ExternalReceivingState {
+  if (canReceiveOnNetwork === true) return 'taken';
+  if (canReceiveOnNetwork === false) return 'free';
+  return 'unknown';
+}
+
+/**
+ * Default EHF setup mode ahead of the 2027 e-invoicing requirement.
+ *
+ * Receiving is on by default (opt-out) whenever the orgnr is not already
+ * registered to receive in another accounting system. When another system
+ * already holds receiving, fall back to send-only by default so setup never
+ * fails on an avoidable conflict while still preparing outgoing EHF.
+ */
+export function defaultSetupMode(external: ExternalReceivingState): EhfSetupMode {
+  return external === 'taken' ? 'send_only' : 'send_and_receive';
+}
+
+/** Whether a company should be nudged to activate EHF receiving on overview or inbox pages. */
+export function needsReceivingNudge(
+  standing: PeppolStanding | null,
+  options: { isSandbox: boolean; canManage: boolean },
+): boolean {
+  return (
+    standing !== null &&
+    standing.available &&
+    !standing.can_receive &&
+    !options.isSandbox &&
+    options.canManage
+  );
+}
+
+/** Whether an API error code means another accounting system (or company) already holds EHF receiving. */
+export function isReceivingConflictCode(code: string | null | undefined): boolean {
+  return code === 'receiving_conflict' || code === 'receiving_already_claimed';
+}
+
+/** Plain-Norwegian notice shown when live lookup detects receiving in another accounting program. */
+export function externalReceivingConflictHint(): string {
+  return (
+    'Organisasjonsnummeret er allerede registrert for mottak av e-faktura i et annet ' +
+    'regnskapsprogram. Slå av mottak der først for å flytte leverandørfakturaene til Myntos. ' +
+    'Sending kan aktiveres med en gang.'
+  );
+}
+
+/** One clear receipt sentence describing what EHF setup just activated. */
+export function setupOutcomeSentence(outcome: {
+  canReceive: boolean;
+  receivingConflictFallback: boolean;
+  confirmedNow?: boolean;
+}): string {
+  const prefix = outcome.confirmedNow === true ? 'Eierskapet er bekreftet i Altinn, og ' : '';
+  if (outcome.canReceive) {
+    return (
+      `${prefix}${prefix ? 'e' : 'E'}-faktura (EHF) er aktivert for både sending og mottak. ` +
+      'Leverandørfakturaer kommer nå rett inn under Mottatt.'
+    );
+  }
+  if (outcome.receivingConflictFallback) {
+    return (
+      `${prefix}${prefix ? 's' : 'S'}ending av e-faktura (EHF) er aktivert. ` +
+      'Mottak kunne ikke slås på ennå fordi organisasjonsnummeret allerede mottar e-faktura i ' +
+      'et annet regnskapsprogram. Slå av mottak der først, og slå det på under Innstillinger ' +
+      'for selskapet → E-faktura.'
+    );
+  }
+  return (
+    `${prefix}${prefix ? 's' : 'S'}ending av e-faktura (EHF) er aktivert. ` +
+    'Fakturaer til bedrifter som kan ta imot e-faktura, sendes nå automatisk som EHF når de utstedes.'
+  );
+}
+
+/** Remember a confirm-and-activate EHF flow across an ID-porten redirect (tab-scoped). */
+export function rememberPendingEhfSetup(pending: PendingEhfSetup): void {
+  try {
+    window.sessionStorage.setItem(PENDING_EHF_KEY, JSON.stringify(pending));
+  } catch {
+    // Private-mode Safari can throw on storage access; the button still works on the next press.
+  }
+}
+
+/** Read and clear a pending EHF setup if it belongs to `page` (and `companyId`, when supplied). */
+export function takePendingEhfSetup(page: string, companyId?: number): PendingEhfSetup | null {
+  try {
+    const raw = window.sessionStorage.getItem(PENDING_EHF_KEY);
+    if (raw === null) return null;
+    const parsed = JSON.parse(raw) as Partial<PendingEhfSetup> | null;
+    if (
+      parsed === null ||
+      typeof parsed !== 'object' ||
+      typeof parsed.companyId !== 'number' ||
+      !Number.isFinite(parsed.companyId) ||
+      (parsed.mode !== 'send_and_receive' && parsed.mode !== 'send_only') ||
+      typeof parsed.page !== 'string'
+    ) {
+      window.sessionStorage.removeItem(PENDING_EHF_KEY);
+      return null;
+    }
+    if (parsed.page !== page) return null;
+    if (companyId !== undefined && parsed.companyId !== companyId) return null;
+    window.sessionStorage.removeItem(PENDING_EHF_KEY);
+    return {
+      companyId: parsed.companyId,
+      mode: parsed.mode,
+      page: parsed.page,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Clear any pending EHF setup (for example after an aborted ID-porten login). */
+export function clearPendingEhfSetup(): void {
+  try {
+    window.sessionStorage.removeItem(PENDING_EHF_KEY);
+  } catch {
+    // Ignore storage access errors.
+  }
+}
+
+function readDismissedMap(): Record<string, number> {
+  try {
+    const raw = window.localStorage.getItem(NUDGE_DISMISSED_KEY);
+    if (raw === null) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const out: Record<string, number> = {};
+    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof value === 'number' && Number.isFinite(value)) out[key] = value;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+/** Whether the user dismissed the dashboard EHF nudge for `companyId` within the cooldown window. */
+export function isEhfNudgeDismissed(companyId: number, nowMs: number = Date.now()): boolean {
+  const expiresAt = readDismissedMap()[String(companyId)];
+  return typeof expiresAt === 'number' && expiresAt > nowMs;
+}
+
+/** Dismiss the dashboard EHF nudge for `companyId` for 14 days (keyed by company id). */
+export function dismissEhfNudge(companyId: number, nowMs: number = Date.now()): void {
+  const map = readDismissedMap();
+  const next: Record<string, number> = {};
+  for (const [key, value] of Object.entries(map)) {
+    if (value > nowMs) next[key] = value;
+  }
+  next[String(companyId)] = nowMs + NUDGE_DISMISS_MS;
+  try {
+    window.localStorage.setItem(NUDGE_DISMISSED_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage errors.
+  }
+}
 
 /** The status column's word for a sent invoice. */
 export function sendingLabel(sending: EhfSending | null): string | null {

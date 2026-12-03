@@ -2,20 +2,31 @@
  * Sending and receiving EHF over Peppol, as the invoice, company and inbox pages say it.
  */
 
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 
 import type { EhfSending, PeppolStanding } from './api';
 import {
+  clearPendingEhfSetup,
+  defaultSetupMode,
   delivery,
   deliverySentence,
+  dismissEhfNudge,
   ehfQuotaSentence,
+  externalReceivingConflictHint,
+  externalReceivingState,
   incomingStatusLabel,
+  isEhfNudgeDismissed,
+  isReceivingConflictCode,
+  needsReceivingNudge,
   needsSetupGate,
   receivingSentence,
+  rememberPendingEhfSetup,
   sendable,
   sendingLabel,
   sendingSentence,
+  setupOutcomeSentence,
   standingSentence,
+  takePendingEhfSetup,
 } from './peppol';
 
 const READY: PeppolStanding = {
@@ -201,11 +212,101 @@ describe('standingSentence and receivingSentence', () => {
       standingSentence(READY),
       receivingSentence(READY),
       receivingSentence({ ...READY, can_receive: true }),
+      externalReceivingConflictHint(),
+      setupOutcomeSentence({ canReceive: true, receivingConflictFallback: false }),
+      setupOutcomeSentence({
+        canReceive: true,
+        receivingConflictFallback: false,
+        confirmedNow: true,
+      }),
+      setupOutcomeSentence({ canReceive: false, receivingConflictFallback: true }),
+      setupOutcomeSentence({ canReceive: false, receivingConflictFallback: false }),
     ].filter((s): s is string => s !== null);
 
     for (const sentence of sentences) {
       expect(sentence).not.toMatch(/peppol|elma/i);
     }
+  });
+});
+
+describe('EHF setup defaults, nudges and resume helpers', () => {
+  const memSession = new Map<string, string>();
+  const memLocal = new Map<string, string>();
+
+  beforeEach(() => {
+    memSession.clear();
+    memLocal.clear();
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        sessionStorage: {
+          getItem: (k: string) => memSession.get(k) ?? null,
+          setItem: (k: string, v: string) => void memSession.set(k, v),
+          removeItem: (k: string) => void memSession.delete(k),
+        },
+        localStorage: {
+          getItem: (k: string) => memLocal.get(k) ?? null,
+          setItem: (k: string, v: string) => void memLocal.set(k, v),
+          removeItem: (k: string) => void memLocal.delete(k),
+        },
+      },
+    });
+  });
+
+  it('defaults to send + receive when free or unknown, and send-only when already taken elsewhere', () => {
+    expect(externalReceivingState(false)).toBe('free');
+    expect(externalReceivingState(true)).toBe('taken');
+    expect(externalReceivingState(null)).toBe('unknown');
+
+    expect(defaultSetupMode('free')).toBe('send_and_receive');
+    expect(defaultSetupMode('unknown')).toBe('send_and_receive');
+    expect(defaultSetupMode('taken')).toBe('send_only');
+  });
+
+  it('nudges only admins of non-sandbox companies without receiving enabled', () => {
+    expect(needsReceivingNudge(READY, { isSandbox: false, canManage: true })).toBe(true);
+    expect(
+      needsReceivingNudge({ ...READY, can_receive: true }, { isSandbox: false, canManage: true }),
+    ).toBe(false);
+    expect(
+      needsReceivingNudge({ ...READY, available: false }, { isSandbox: false, canManage: true }),
+    ).toBe(false);
+    expect(needsReceivingNudge(READY, { isSandbox: true, canManage: true })).toBe(false);
+    expect(needsReceivingNudge(READY, { isSandbox: false, canManage: false })).toBe(false);
+    expect(needsReceivingNudge(null, { isSandbox: false, canManage: true })).toBe(false);
+  });
+
+  it('recognises both remote ELMA and local Myntos receiving conflicts', () => {
+    expect(isReceivingConflictCode('receiving_conflict')).toBe(true);
+    expect(isReceivingConflictCode('receiving_already_claimed')).toBe(true);
+    expect(isReceivingConflictCode('company_address_missing')).toBe(false);
+    expect(isReceivingConflictCode(null)).toBe(false);
+  });
+
+  it('scopes pending EHF setup resume by page and company id and consumes once', () => {
+    rememberPendingEhfSetup({ companyId: 42, mode: 'send_and_receive', page: '/nytt-selskap/' });
+    expect(takePendingEhfSetup('/faktura/', 42)).toBeNull();
+    expect(takePendingEhfSetup('/nytt-selskap/', 99)).toBeNull();
+
+    expect(takePendingEhfSetup('/nytt-selskap/', 42)).toEqual({
+      companyId: 42,
+      mode: 'send_and_receive',
+      page: '/nytt-selskap/',
+    });
+    expect(takePendingEhfSetup('/nytt-selskap/', 42)).toBeNull();
+
+    rememberPendingEhfSetup({ companyId: 7, mode: 'send_only', page: '/faktura/' });
+    clearPendingEhfSetup();
+    expect(takePendingEhfSetup('/faktura/', 7)).toBeNull();
+  });
+
+  it('tracks dashboard nudge dismissal per company id with expiry', () => {
+    const t0 = 1_700_000_000_000;
+    expect(isEhfNudgeDismissed(11, t0)).toBe(false);
+    dismissEhfNudge(11, t0);
+    expect(isEhfNudgeDismissed(11, t0 + 1000)).toBe(true);
+    expect(isEhfNudgeDismissed(12, t0 + 1000)).toBe(false);
+    expect(isEhfNudgeDismissed(11, t0 + 15 * 24 * 60 * 60 * 1000)).toBe(false);
   });
 });
 

@@ -393,6 +393,10 @@ All paths are on `https://api.myntos.no`.
 
     For receiving supplier EHF invoices over Peppol, see
     [myntos-innkommende-efaktura](https://myntos.no/llms/skills/myntos-innkommende-efaktura.md).
+    Before a company is created, `GET /api/v1/peppol/status` (with optional
+    `?orgnr=<9-digit-orgnr>`) reports whether this Myntos deployment has an
+    access point (`available`) and whether `orgnr` is already registered to
+    receive EHF elsewhere (`already_receiving_on_peppol`).
 
     Whether this customer can receive it:
     `GET /api/v1/companies/{company_id}/peppol/mottaker?orgnr=<buyer_orgnr>`,

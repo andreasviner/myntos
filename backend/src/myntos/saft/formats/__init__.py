@@ -25,6 +25,15 @@ from myntos.saft.formats.journal_tabular import (
     parse_tabular_journal,
     pick_journal_sheet,
 )
+from myntos.saft.formats.regnskap_dump import (
+    DumpManifest,
+    extract_ledger_bundle,
+    inspect_regnskap_dump_zip,
+    is_regnskap_dump_zip,
+    parse_regnskap_dump_zip,
+    restore_dump_artifacts,
+    review_dump_archive,
+)
 from myntos.saft.formats.sie4 import is_sie4, parse_sie4, sniff_sie4_metadata
 from myntos.saft.formats.tripletex_csv import (
     is_tripletex_dump_zip,
@@ -39,7 +48,17 @@ _ZIP_MAGIC = b"PK\x03\x04"
 
 #: Format codes accepted as explicit overrides on ``POST .../saft/innlesing``.
 LEDGER_FORMAT_OVERRIDES = frozenset(
-    {"auto", "saft", "tripletex_csv", "sie4", "gbat10", "journal_csv", "journal_xlsx"}
+    {
+        "auto",
+        "saft",
+        "kronel_dump",
+        "myntos_dump",
+        "tripletex_csv",
+        "sie4",
+        "gbat10",
+        "journal_csv",
+        "journal_xlsx",
+    }
 )
 
 
@@ -54,6 +73,20 @@ def parse_non_saft_ledger(
 ) -> list[SaftEntries]:
     """Parse any non-SAF-T ledger export into one :class:`SaftEntries` per financial year."""
     hint = (format_hint or "auto").strip().lower()
+    if hint == "kronel_dump":
+        return parse_regnskap_dump_zip(
+            raw,
+            company_orgnr=company_orgnr,
+            company_name=company_name,
+            expected_source="kronel",
+        )
+    if hint == "myntos_dump":
+        return parse_regnskap_dump_zip(
+            raw,
+            company_orgnr=company_orgnr,
+            company_name=company_name,
+            expected_source="myntos",
+        )
     if hint == "tripletex_csv":
         if raw.startswith(_ZIP_MAGIC):
             return parse_tripletex_zip(raw, company_orgnr=company_orgnr, company_name=company_name)
@@ -88,6 +121,10 @@ def parse_non_saft_ledger(
             )
         try:
             with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+                if is_regnskap_dump_zip(archive):
+                    return parse_regnskap_dump_zip(
+                        raw, company_orgnr=company_orgnr, company_name=company_name
+                    )
                 if is_tripletex_dump_zip(archive):
                     return parse_tripletex_zip(
                         raw, company_orgnr=company_orgnr, company_name=company_name
@@ -132,6 +169,9 @@ def can_parse_as_ledger(raw: bytes) -> str | None:
             return "journal_xlsx" if pick_journal_sheet(sheets) is not None else None
         try:
             with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+                dump_meta = inspect_regnskap_dump_zip(archive)
+                if dump_meta is not None:
+                    return "kronel_dump" if dump_meta.source_program == "kronel" else "myntos_dump"
                 if is_tripletex_dump_zip(archive):
                     return "tripletex_csv"
         except zipfile.BadZipFile:
@@ -159,20 +199,27 @@ __all__ = [
     "PROGRAMS",
     "PROGRAMS_BY_SLUG",
     "AccountingProgram",
+    "DumpManifest",
     "can_parse_as_ledger",
     "detect_journal_columns",
+    "extract_ledger_bundle",
     "identify_program",
+    "inspect_regnskap_dump_zip",
     "is_gbat10",
+    "is_regnskap_dump_zip",
     "is_sie4",
     "is_tripletex_dump_zip",
     "is_tripletex_ledger_csv",
     "parse_gbat10",
     "parse_non_saft_ledger",
+    "parse_regnskap_dump_zip",
     "parse_sie4",
     "parse_tabular_journal",
     "parse_tripletex_dump",
     "parse_tripletex_zip",
     "pick_journal_sheet",
+    "restore_dump_artifacts",
+    "review_dump_archive",
     "sniff_gbat10_years",
     "sniff_sie4_metadata",
 ]

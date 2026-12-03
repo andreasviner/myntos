@@ -101,6 +101,17 @@ class EhfMonthlyUsageResponse(BaseModel):
     resets_at: datetime
 
 
+class PeppolAvailabilityResponse(BaseModel):
+    # Whether this deployment has an access point configured at all.
+    available: bool
+    # The nine-digit Norwegian orgnr asked about, when supplied.
+    orgnr: str | None = None
+    # Whether ``0192:<orgnr>`` is already published in public Peppol SML/SMP
+    # (ELMA) to receive BIS Billing 3.0 invoices. None when no orgnr was
+    # supplied, Peppol is unavailable, or the public lookup failed transiently.
+    already_receiving_on_peppol: bool | None = None
+
+
 class PeppolStandingResponse(BaseModel):
     # The deployment has Ademico configured at all. False means nothing can be
     # sent or received from this Myntos, whatever the company does.
@@ -415,6 +426,38 @@ def _monthly_usage_response(quota: peppol_service.EhfMonthlyQuota) -> EhfMonthly
         limit=quota.limit,
         remaining=quota.remaining,
         resets_at=quota.resets_at,
+    )
+
+
+@router.get("/peppol/status", openapi_extra=KEY_READ)
+async def peppol_availability(
+    _user: CurrentUser,
+    orgnr: Annotated[str | None, Query(pattern=r"^\d{9}$")] = None,
+) -> PeppolAvailabilityResponse:
+    """Whether Peppol is available, and optionally whether an orgnr already receives EHF.
+
+    Used during new-company setup before a company row exists, so the form can
+    default to activating both sending and receiving of EHF and detect up front
+    when an organisasjonsnummer is already registered for receiving in another
+    accounting program. Requires authentication so Myntos is never an anonymous
+    proxy for public Peppol SML/SMP lookups. Transient DNS/SMP failures return
+    ``already_receiving_on_peppol: null`` instead of blocking company setup.
+    """
+    available = ademico.is_configured()
+    if not available or orgnr is None:
+        return PeppolAvailabilityResponse(
+            available=available,
+            orgnr=orgnr,
+            already_receiving_on_peppol=None,
+        )
+    try:
+        receives = await peppol_smp.can_receive(orgnr, credit_note=False)
+    except peppol_smp.SmpLookupError:
+        receives = None
+    return PeppolAvailabilityResponse(
+        available=True,
+        orgnr=orgnr,
+        already_receiving_on_peppol=receives,
     )
 
 

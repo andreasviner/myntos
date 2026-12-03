@@ -1,6 +1,6 @@
 ---
 name: myntos-tidligere-program
-description: Auto-detect export formats and bring a Norwegian company's books over from its previous accounting program (Tripletex, Fiken, PowerOffice Go, Conta, Visma, DNB, SpareBank 1, Uni Economy, 24SevenOffice, Duett, Xledger, Luca, Systima, Xero, QuickBooks, and generic exports) via SAF-T (XML/ZIP and complete exports), Tripletex Årsregnskap CSV dumps, SIE4, GBAT10, or general ledger CSV/Excel, read and posted on the server; keep documents from Fiken/Visma complete exports and Tripletex PDF printouts; and compare books in a parallel run. Use when the person moves to Myntos, uploads any export file or Tripletex printout, asks which programs or formats are supported, searches kept documents, or compares Myntos with their old program.
+description: Auto-detect export formats and bring a Norwegian company's books over from its previous accounting program (Kronel, Myntos regnskapsdump, Tripletex, Fiken, PowerOffice Go, Conta, Visma, DNB, SpareBank 1, Uni Economy, 24SevenOffice, Duett, Xledger, Luca, Systima, Xero, QuickBooks, and generic exports) via portable regnskapsdump (ZIP with PDFs/images), SAF-T (XML/ZIP and complete exports), Tripletex Årsregnskap CSV dumps, SIE4, GBAT10, or general ledger CSV/Excel, read and posted on the server; restore voucher PDFs/images from dumps, keep documents from Fiken/Visma complete exports and Tripletex PDF printouts; and compare books in a parallel run. Use when the person moves from Kronel or another program to Myntos, imports a Myntos dump, uploads any export file or Tripletex printout, asks which programs or formats are supported, searches kept documents, or compares Myntos with their old program.
 ---
 
 # The previous program: the books brought over, and the two compared
@@ -9,6 +9,13 @@ A company moving to Myntos can bring its books over from **any normal
 Norwegian or Nordic/international accounting export** — Myntos automatically
 detects both the export format and the source program:
 
+- **Portable Regnskapsdump** (`kronel-dump-….zip` from Kronel or
+  `myntos-dump-….zip` from Myntos, `regnskap-dump` v1.0): full non-SAF-T
+  accounting archive with accounts, parties, products, vouchers, bilag PDFs and
+  receipt images, invoice PDFs/EHF, CSV reports, and JSON. Bilag PDFs and
+  images are attached **directly onto their imported vouchers** automatically
+  when posted, products are added idempotently, and remaining archive files are
+  kept in the document store.
 - **SAF-T Financial** (`.xml` or `.zip`, v1.20/v1.30/v1.40): supported by
   every Norwegian accounting program (Tripletex, Fiken, PowerOffice Go, Conta,
   Visma eAccounting, Visma Business/Global/Net, DNB Regnskap, SpareBank 1
@@ -112,11 +119,12 @@ covering a shorter period. One year is read up to 1 GB of XML and 300 000
 voucher lines. Optional form fields on `…/saft/innlesing`:
 
 - `til`: `YYYY-MM-DD`, stops the last year early.
-- `format`: `auto` (default), `saft`, `tripletex_csv`, `sie4`, `gbat10`,
-  `journal_csv`, or `journal_xlsx` to override auto-detection if needed.
-- `program`: optional source program slug (e.g. `tripletex`, `fiken`,
-  `poweroffice-go`, `visma-eaccounting`) to hint metadata when a tabular file
-  does not declare its own software header.
+- `format`: `auto` (default), `kronel_dump`, `myntos_dump`, `saft`,
+  `tripletex_csv`, `sie4`, `gbat10`, `journal_csv`, or `journal_xlsx` to
+  override auto-detection (or strictly enforce Kronel vs Myntos dump source).
+- `program`: optional source program slug (e.g. `kronel`, `myntos-dump`,
+  `tripletex`, `fiken`, `poweroffice-go`, `visma-eaccounting`) to hint metadata
+  when a tabular file does not declare its own software header.
 
 Unrecognized files are refused at once, before anything is kept, and `detail`
 says what the file is (a bank statement, an EHF invoice, a PDF, a ZIP of
@@ -138,8 +146,8 @@ choosing a route — nothing is stored or posted:
    approval wait). It inspects file headers, ZIP central directories, Excel
    sheets, CSV columns, SIE4/GBAT10 headers, and PDF cover pages and returns
    per-file detections:
-   - `export_type` and `export_type_label` (e.g. `saft_xml`, `saft_zip`,
-     `fiken_complete_zip`, `visma_complete_zip`, `tripletex_csv_dump`,
+   - `export_type` and `export_type_label` (e.g. `kronel_dump`, `myntos_dump`,
+     `saft_xml`, `saft_zip`, `fiken_complete_zip`, `visma_complete_zip`, `tripletex_csv_dump`,
      `tripletex_csv_file`, `tripletex_printout_pdf`, `sie4`, `gbat10`,
      `journal_csv`, `journal_xlsx`, `saldobalanse_csv`, `saldobalanse_xlsx`,
      `parties_csv`, `parties_xlsx`, `products_csv`, `products_xlsx`,
@@ -181,12 +189,13 @@ choosing a route — nothing is stored or posted:
      adds to the kontoplan, the customers and suppliers, and the avdelinger and
      products.
    - `findings`, each with its `year`, and `postable`.
-   - `archives`: one for each old program's complete export in the upload,
-     with `file_name`, `documents` (files that will be kept), `bytes`,
-     `folders` (the export's folders by how many files each holds) and
-     `skipped` with `skipped_count` (files that will not be: `encrypted`,
-     `too_large` over 100 MB, `too_many`; `broken` is found while copying).
-     Empty for SAF-T files alone.
+   - `archives`: one for each old program's complete export or portable
+     regnskapsdump in the upload, with `file_name`, `documents` (files that
+     will be kept in the document store), `bytes`, `folders`, `skipped` with
+     `skipped_count`, and for regnskapsdumps also `dump_source` (`"kronel"` or
+     `"myntos"`), `voucher_attachments` (bilag PDFs/images that bind straight
+     onto their vouchers), `attached`, `already_attached`, `products_count`,
+     and `products_added`. Empty for SAF-T files alone.
    Wait for a yes.
 4. `POST /api/v1/companies/{company_id}/saft/innlesing/{import_id}/foring`.
    Answers 202; poll as in step 2 until `posted`. It adds what is missing,

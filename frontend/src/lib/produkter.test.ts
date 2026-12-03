@@ -4,6 +4,7 @@ import type { Product } from './api';
 import {
   filterProducts,
   formatDocumentDiscount,
+  parseInvoiceLines,
   productMargin,
   productToInvoiceLine,
   unitCodeForProductUnit,
@@ -118,5 +119,112 @@ describe('formatDocumentDiscount', () => {
   it('formats percentage and fixed NOK discounts', () => {
     expect(formatDocumentDiscount('12.5', '0.00')).toBe('12,5 % fakturarabatt');
     expect(formatDocumentDiscount('0', '250.00')).toContain('250,00 kr fakturarabatt (eks. mva)');
+  });
+});
+
+describe('parseInvoiceLines', () => {
+  it('normalises Norwegian decimal commas and spaces while keeping blank descriptions', () => {
+    const parsed = parseInvoiceLines([
+      {
+        description: '',
+        quantity: '7,5',
+        unit_price: '1 500,50',
+        tax_code: '3',
+        unit_code: 'HUR',
+        discount_percent: '12,5',
+        income_account_number: null,
+      },
+      {
+        description: '  Rådgivning  ',
+        quantity: '',
+        unit_price: '',
+        tax_code: '3',
+        unit_code: 'EA',
+        discount_percent: '',
+        income_account_number: '3000',
+      },
+    ]);
+    expect(parsed).toEqual({
+      ok: true,
+      lines: [
+        {
+          description: '',
+          quantity: '7.5',
+          unit_price: '1500.50',
+          tax_code: '3',
+          unit_code: 'HUR',
+          discount_percent: '12.5',
+          income_account_number: null,
+        },
+        {
+          description: 'Rådgivning',
+          quantity: '1',
+          unit_price: '0',
+          tax_code: '3',
+          unit_code: 'EA',
+          discount_percent: '0',
+          income_account_number: '3000',
+        },
+      ],
+    });
+  });
+
+  it('returns a clear error identifying line number and field for unparseable numbers', () => {
+    const badQty = parseInvoiceLines([
+      {
+        description: 'Timer',
+        quantity: 'ti',
+        unit_price: '1000',
+        tax_code: '3',
+        unit_code: 'HUR',
+        discount_percent: '0',
+        income_account_number: null,
+      },
+    ]);
+    expect(badQty).toEqual({
+      ok: false,
+      error: { index: 0, field: 'quantity', message: 'Linje 1: antall må være et gyldig tall.' },
+    });
+
+    const badPrice = parseInvoiceLines([
+      {
+        description: 'OK',
+        quantity: '1',
+        unit_price: '100',
+        tax_code: '3',
+        unit_code: 'EA',
+        discount_percent: '0',
+        income_account_number: null,
+      },
+      {
+        description: 'Feil pris',
+        quantity: '1',
+        unit_price: '1,2,3',
+        tax_code: '3',
+        unit_code: 'EA',
+        discount_percent: '0',
+        income_account_number: null,
+      },
+    ]);
+    expect(badPrice).toEqual({
+      ok: false,
+      error: { index: 1, field: 'unit_price', message: 'Linje 2: pris må være et gyldig tall.' },
+    });
+
+    const badDiscount = parseInvoiceLines([
+      {
+        description: 'Rabatt',
+        quantity: '1',
+        unit_price: '100',
+        tax_code: '3',
+        unit_code: 'EA',
+        discount_percent: 'fem%',
+        income_account_number: null,
+      },
+    ]);
+    expect(badDiscount).toEqual({
+      ok: false,
+      error: { index: 0, field: 'discount_percent', message: 'Linje 1: rabatt må være et gyldig tall.' },
+    });
   });
 });

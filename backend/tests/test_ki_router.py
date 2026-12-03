@@ -475,3 +475,112 @@ def test_router_answers_invoice_question_inline_with_faktura_link(
     assert body["ki_used"] is True
     assert body["href"] == "/faktura/"
     assert any(link["href"] == "/faktura/" for link in body["links"])
+
+
+def _parse_sse(raw: str) -> list[tuple[str, dict[str, Any]]]:
+    events: list[tuple[str, dict[str, Any]]] = []
+    for block in raw.replace("\r\n", "\n").split("\n\n"):
+        if not block.strip():
+            continue
+        name = ""
+        data_lines: list[str] = []
+        for line in block.splitlines():
+            if line.startswith("event: "):
+                name = line[len("event: ") :]
+            elif line.startswith("data: "):
+                data_lines.append(line[len("data: ") :])
+        if name and data_lines:
+            events.append((name, json.loads("\n".join(data_lines))))
+    return events
+
+
+def test_router_stream_general_deadline_skips_books_and_streams_thinking(
+    client: TestClient, loynd_wire: Wire
+) -> None:
+    session = register(client)
+    org_id = session["memberships"][0]["organization_id"]
+    company = create_company(client, org_id, orgnr="910000004", name="Frist Strøm AS")
+
+    loynd_wire.answers[FREE_MODEL] = _answer(
+        "Fristen for aksjonærregisteroppgaven (RF-1086) er 31. januar. "
+        "Se mer på [Frister](/frister/).",
+        reasoning="Generelt spørsmål om RF-1086-fristen: 31. januar.",
+    )
+    res = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/ki/ruter/strom",
+        json={"text": "når er aksjonær oppgave fristen?", "level": "free"},
+    )
+    assert res.status_code == 200, res.text
+    events = _parse_sse(res.text)
+    phases = [data["fase"] for name, data in events if name == "status"]
+    assert phases == ["tenker"]
+    assert "leser_regnskapet" not in phases
+
+    thinking_text = "".join(data["tekst"] for name, data in events if name == "tenker")
+    assert thinking_text == "Generelt spørsmål om RF-1086-fristen: 31. januar."
+    delta_text = "".join(data["tekst"] for name, data in events if name == "delta")
+    assert "31. januar" in delta_text
+
+    done = next(data for name, data in events if name == "ferdig")
+    assert done["kind"] == "inline_answer"
+    assert done["reads_books"] is False
+    assert done["thinking"] == "Generelt spørsmål om RF-1086-fristen: 31. januar."
+    assert "31. januar" in done["answer"]
+
+    system_msg = loynd_wire.sent[0]["messages"][0]["content"]
+    assert "<regnskapsdata>" not in system_msg
+    assert "<lovpalagte_frister>" in system_msg
+
+
+def test_router_stream_books_question_emits_leser_regnskapet_then_tenker(
+    client: TestClient, loynd_wire: Wire, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(chat_context, "today_oslo", lambda: date(2026, 4, 2))
+    session = register(client)
+    org_id = session["memberships"][0]["organization_id"]
+    company = create_company(client, org_id, orgnr="910000004", name="Regnskap Strøm AS")
+
+    loynd_wire.answers[FREE_MODEL] = _answer(
+        "Neste frist er mva for termin 1 den 10. april. Se mer på [Frister](/frister/).",
+        reasoning="Leser selskapets frister for april 2026.",
+    )
+    res = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/ki/ruter/strom",
+        json={"text": "Er det noen frister som kommer?", "level": "free"},
+    )
+    assert res.status_code == 200, res.text
+    events = _parse_sse(res.text)
+    phases = [data["fase"] for name, data in events if name == "status"]
+    assert phases == ["leser_regnskapet", "tenker"]
+    done = next(data for name, data in events if name == "ferdig")
+    assert done["kind"] == "inline_answer"
+    assert done["reads_books"] is True
+    assert done["thinking"] == "Leser selskapets frister for april 2026."
+    system_msg = loynd_wire.sent[0]["messages"][0]["content"]
+    assert "<regnskapsdata>" in system_msg
+
+
+def test_router_stream_non_inline_navigation_emits_ferdig(
+    client: TestClient, loynd_wire: Wire
+) -> None:
+    session = register(client)
+    org_id = session["memberships"][0]["organization_id"]
+    company = create_company(client, org_id, orgnr="910000004", name="Navigasjon Strøm AS")
+
+    loynd_wire.answers[FREE_MODEL] = _answer(json.dumps({"kind": "navigate", "route": "mva"}))
+    res = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/ki/ruter/strom",
+        json={"text": "Åpne mva-meldingen", "level": "free"},
+    )
+    assert res.status_code == 200, res.text
+    events = _parse_sse(res.text)
+    done = next(data for name, data in events if name == "ferdig")
+    assert done["kind"] == "navigate"
+    assert done["href"] == "/mva/"
+    assert done["reads_books"] is False

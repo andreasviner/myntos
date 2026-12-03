@@ -92,6 +92,8 @@ logger = logging.getLogger(__name__)
 
 _CHAT_MAX_TOKENS = 1800
 _SSE_START = "start"
+_SSE_STATUS = "status"
+_SSE_THINKING = "tenker"
 _SSE_DELTA = "delta"
 _SSE_CHART = "diagram"
 _SSE_ACTION = "forslag"
@@ -1058,44 +1060,27 @@ class RouteIntentRequest(BaseModel):
     )
 
 
-@router.post("/companies/{company_id}/ki/ruter", openapi_extra=KEY_PREVIEW)
-async def route_ki_intent(
-    payload: RouteIntentRequest,
+@dataclass
+class _RouteIntentSetup:
+    """Validated models and logging metadata shared by sync and SSE front-page routing."""
+
+    req_language: Any
+    party_names: list[str]
+    question_meta: KiQuestionMeta
+    fast_inline: bool
+    router_req: KiRequest | None
+    answer_req: KiRequest | None
+    router_model: loynd.Model | None
+    answer_model: loynd.Model | None
+
+
+async def _prepare_route_intent(
+    *,
+    db: AsyncSession,
     context: CurrentCompany,
     user: CurrentUser,
-    db: DbSession,
-) -> ki_router.RouteDecision:
-    """Answer a front-page question inline or return the Myntos destination and prefill data.
-
-    Powers the «Hva kan jeg hjelpe med?» input on the signed-in front page (`/`).
-    Returns one of seven structured actions:
-
-    - ``inline_answer``: answers a direct question (for example upcoming deadlines
-      including live MVA filing/payment status, unpaid invoices, VAT/bank balance,
-      or accounting rules) directly on the front page in ``answer``, together with
-      verified internal page ``links`` (such as ``/frister/``) so the user gets
-      the answer immediately and can still click through to the relevant page or
-      continue in ``/ki/``. Sets ``ki_level`` and ``notices`` when answered by KI.
-    - ``ki_chat`` (`/ki/`): for graphs/charts, deeper comparisons, or multi-step
-      analysis best explored in the full chat view.
-    - ``faktura_fyll`` (`/faktura/`): when the user asks to create or send a sales
-      invoice with details (customer, amount, hours, or pasted email), passing the
-      text straight into `/faktura/`'s AI auto-fill box.
-    - ``tilbud_fyll`` (`/tilbud/`): when the user asks for a quote or order
-      confirmation with details, returning a grounded prefill (`tilbud`).
-    - ``kontantstrom_fyll`` (`/kontantstrom/`): when the user describes a concrete
-      payment, receipt, expense or income, returning validated fields (`kontantstrom`).
-    - ``manuelt_bilag_fyll`` (`/manuelt-bilag/`): when the user describes a manual
-      journal entry or account reallocation, returning validated lines (`manuelt_bilag`).
-    - ``navigate``: when the user wants to open a specific Myntos page from the
-      curated route allowlist.
-
-    Never posts, issues, or sends anything (only logs the anonymized, PII-redacted
-    prompt text for 30-day product improvement). Falls back cleanly to deterministic
-    deadlines answers and Norwegian intent matching when no model is configured or
-    Løynd is unreachable (`ki_used: false`). Needs ``ledger:read``; refuses 409
-    ``ki_turned_off`` when KI is switched off for the company.
-    """
+    payload: RouteIntentRequest,
+) -> _RouteIntentSetup:
     require_permission(context.membership.role, Permission.LEDGER_READ)
     if not context.company.ki_enabled:
         raise KiTurnedOffError("KI er slått av for dette selskapet.")
@@ -1143,18 +1128,29 @@ async def route_ki_intent(
             else:
                 answer_model = router_model
 
-    decision = await ki_router.route_user_intent(
-        db,
-        company=context.company,
-        text=payload.text,
-        today=chat_context.today_oslo(),
-        model=router_model if not fast_inline else answer_model,
+    return _RouteIntentSetup(
+        req_language=req_language,
+        party_names=party_names,
+        question_meta=question_meta,
+        fast_inline=fast_inline,
+        router_req=router_req,
+        answer_req=answer_req,
+        router_model=router_model,
         answer_model=answer_model,
-        language=req_language,
     )
 
-    if fast_inline and answer_req is not None:
-        notices = await answer_req.finish(
+
+async def _finalize_route_intent(
+    *,
+    db: AsyncSession,
+    context: CurrentCompany,
+    user: CurrentUser,
+    payload: RouteIntentRequest,
+    setup: _RouteIntentSetup,
+    decision: ki_router.RouteDecision,
+) -> ki_router.RouteDecision:
+    if setup.fast_inline and setup.answer_req is not None:
+        notices = await setup.answer_req.finish(
             db,
             outcome=decision.kind,
             route_href=decision.href,
@@ -1162,13 +1158,13 @@ async def route_ki_intent(
         )
         if decision.kind == "inline_answer" and decision.ki_used:
             decision = decision.model_copy(
-                update={"ki_level": answer_req.level, "notices": notices}
+                update={"ki_level": setup.answer_req.level, "notices": notices}
             )
-    elif router_req is not None:
-        if decision.kind == "inline_answer" and answer_req is not None:
-            await router_req.finish(db)
-            answer_req.question = question_meta
-            notices = await answer_req.finish(
+    elif setup.router_req is not None:
+        if decision.kind == "inline_answer" and setup.answer_req is not None:
+            await setup.router_req.finish(db)
+            setup.answer_req.question = setup.question_meta
+            notices = await setup.answer_req.finish(
                 db,
                 outcome=decision.kind,
                 route_href=decision.href,
@@ -1176,11 +1172,11 @@ async def route_ki_intent(
             )
             if decision.ki_used:
                 decision = decision.model_copy(
-                    update={"ki_level": answer_req.level, "notices": notices}
+                    update={"ki_level": setup.answer_req.level, "notices": notices}
                 )
         else:
-            router_req.question = question_meta
-            notices = await router_req.finish(
+            setup.router_req.question = setup.question_meta
+            notices = await setup.router_req.finish(
                 db,
                 outcome=decision.kind,
                 route_href=decision.href,
@@ -1188,7 +1184,7 @@ async def route_ki_intent(
             )
             if decision.kind == "inline_answer" and decision.ki_used:
                 decision = decision.model_copy(
-                    update={"ki_level": router_req.level, "notices": notices}
+                    update={"ki_level": setup.router_req.level, "notices": notices}
                 )
     else:
         await ki_question_log.record(
@@ -1199,13 +1195,188 @@ async def route_ki_intent(
             route_href=decision.href,
             ki_level=None,
             ki_used=decision.ki_used,
-            language=req_language,
+            language=setup.req_language,
             company_name=context.company.name,
             user_name=user.full_name,
-            party_names=party_names,
+            party_names=setup.party_names,
         )
-
     return decision
+
+
+@router.post("/companies/{company_id}/ki/ruter", openapi_extra=KEY_PREVIEW)
+async def route_ki_intent(
+    payload: RouteIntentRequest,
+    context: CurrentCompany,
+    user: CurrentUser,
+    db: DbSession,
+) -> ki_router.RouteDecision:
+    """Answer a front-page question inline or return the Myntos destination and prefill data.
+
+    Powers the «Hva kan jeg hjelpe med?» input on the signed-in front page (`/`).
+    Returns one of seven structured actions:
+
+    - ``inline_answer``: answers a direct question (for example upcoming deadlines
+      including live MVA filing/payment status, unpaid invoices, VAT/bank balance,
+      or accounting rules) directly on the front page in ``answer`` (with optional
+      model ``thinking`` trace and ``reads_books`` flag), together with verified
+      internal page ``links`` (such as ``/frister/``) so the user gets the answer
+      immediately and can still click through to the relevant page or move the
+      conversation into ``/ki/``. Sets ``ki_level`` and ``notices`` when answered
+      by KI.
+    - ``ki_chat`` (`/ki/`): for graphs/charts, deeper comparisons, or multi-step
+      analysis best explored in the full chat view.
+    - ``faktura_fyll`` (`/faktura/`): when the user asks to create or send a sales
+      invoice with details (customer, amount, hours, or pasted email), passing the
+      text straight into `/faktura/`'s AI auto-fill box.
+    - ``tilbud_fyll`` (`/tilbud/`): when the user asks for a quote or order
+      confirmation with details, returning a grounded prefill (`tilbud`).
+    - ``kontantstrom_fyll`` (`/kontantstrom/`): when the user describes a concrete
+      payment, receipt, expense or income, returning validated fields (`kontantstrom`).
+    - ``manuelt_bilag_fyll`` (`/manuelt-bilag/`): when the user describes a manual
+      journal entry or account reallocation, returning validated lines (`manuelt_bilag`).
+    - ``navigate``: when the user wants to open a specific Myntos page from the
+      curated route allowlist.
+
+    Never posts, issues, or sends anything (only logs the anonymized, PII-redacted
+    prompt text for 30-day product improvement). Falls back cleanly to deterministic
+    deadlines answers and Norwegian intent matching when no model is configured or
+    Løynd is unreachable (`ki_used: false`). Needs ``ledger:read``; refuses 409
+    ``ki_turned_off`` when KI is switched off for the company.
+    """
+    setup = await _prepare_route_intent(db=db, context=context, user=user, payload=payload)
+    decision = await ki_router.route_user_intent(
+        db,
+        company=context.company,
+        text=payload.text,
+        today=chat_context.today_oslo(),
+        model=setup.router_model if not setup.fast_inline else setup.answer_model,
+        answer_model=setup.answer_model,
+        language=setup.req_language,
+        party_names=setup.party_names,
+    )
+    return await _finalize_route_intent(
+        db=db, context=context, user=user, payload=payload, setup=setup, decision=decision
+    )
+
+
+@router.post("/companies/{company_id}/ki/ruter/strom", openapi_extra=KEY_PREVIEW)
+async def stream_route_ki_intent(
+    payload: RouteIntentRequest,
+    request: Request,
+    context: CurrentCompany,
+    user: CurrentUser,
+    db: DbSession,
+) -> StreamingResponse:
+    """Stream front-page AI status phases, thinking traces, and inline answers over SSE.
+
+    Streaming counterpart of ``POST /api/v1/companies/{company_id}/ki/ruter``
+    used by the signed-in front page («Hva kan jeg hjelpe med?»). Emits
+    Server-Sent Events:
+
+    - ``status``: ``{"fase": "leser_regnskapet" | "tenker", "leser_regnskapet": bool}``
+      — ``leser_regnskapet`` is emitted strictly when the question reads the
+      company's books; general statutory or rule questions jump straight to
+      ``tenker``.
+    - ``tenker``: repeated ``{"tekst": "..."}`` frames carrying live reasoning
+      text when the chosen model emits thinking tokens.
+    - ``delta``: repeated ``{"tekst": "..."}`` frames carrying streamed markdown
+      answer text for ``inline_answer`` responses.
+    - ``ferdig``: the finalized ``RouteDecision`` JSON (with ``answer``,
+      ``thinking``, ``reads_books``, ``links``, ``ki_level``, ``notices``, or
+      navigation/prefill payload).
+    - ``feil``: ``{"melding": "..."}`` if the stream stops unexpectedly mid-reply.
+
+    Never posts, issues, or sends anything. Needs ``ledger:read``; refuses 409
+    ``ki_turned_off`` before opening the stream when KI is switched off.
+    """
+    setup = await _prepare_route_intent(db=db, context=context, user=user, payload=payload)
+    active_paid_req = (
+        setup.answer_req
+        if setup.answer_req is not None and setup.answer_req.level.is_paid
+        else (
+            setup.router_req
+            if setup.router_req is not None and setup.router_req.level.is_paid
+            else None
+        )
+    )
+
+    async def frames() -> AsyncIterator[str]:
+        sem = paid_stream_gate(context.company.id) if active_paid_req is not None else None
+        acquired = False
+        try:
+            if sem is not None:
+                await sem.acquire()
+                acquired = True
+            final_decision: ki_router.RouteDecision | None = None
+            async for event in ki_router.stream_route_user_intent(
+                db,
+                company=context.company,
+                text=payload.text,
+                today=chat_context.today_oslo(),
+                model=setup.router_model if not setup.fast_inline else setup.answer_model,
+                answer_model=setup.answer_model,
+                language=setup.req_language,
+                party_names=setup.party_names,
+            ):
+                if event.kind == "status" and event.phase is not None:
+                    yield _sse_frame(
+                        _SSE_STATUS,
+                        {"fase": event.phase, "leser_regnskapet": event.reads_books},
+                    )
+                elif event.kind == "thinking" and event.text:
+                    yield _sse_frame(_SSE_THINKING, {"tekst": event.text})
+                elif event.kind == "delta" and event.text:
+                    yield _sse_frame(_SSE_DELTA, {"tekst": event.text})
+                elif event.kind == "decision" and event.decision is not None:
+                    final_decision = event.decision
+
+            if final_decision is None:
+                yield _sse_frame(
+                    _SSE_ERROR,
+                    {"melding": "KI svarte ikke akkurat nå. Prøv igjen om litt."},
+                )
+                return
+
+            finalized = await _finalize_route_intent(
+                db=db,
+                context=context,
+                user=user,
+                payload=payload,
+                setup=setup,
+                decision=final_decision,
+            )
+            await db.commit()
+            yield _sse_frame(_SSE_DONE, finalized)
+        except loynd.LoyndError as error:
+            await db.rollback()
+            if not error.logged and not isinstance(error, loynd.LoyndNotConfiguredError):
+                logger.error("KI router stream failed (%s)", type(error).__name__)
+            yield _sse_frame(
+                _SSE_ERROR,
+                {"melding": "KI svarte ikke akkurat nå. Prøv igjen om litt."},
+            )
+        except Exception:
+            logger.exception("KI router stream failed mid-response")
+            await db.rollback()
+            yield _sse_frame(
+                _SSE_ERROR,
+                {"melding": "Noe gikk galt under svaret. Prøv igjen om litt."},
+            )
+        finally:
+            if sem is not None and acquired:
+                sem.release()
+            for req in (setup.answer_req, setup.router_req):
+                if req is not None and not req.finished:
+                    await asyncio.shield(req.finish_best_effort(request))
+
+    return StreamingResponse(
+        frames(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-store",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 # --- KI Chat over the company's books -----------------------------------------------
@@ -1224,6 +1395,13 @@ class ChatMessageResponse(BaseModel):
     id: int
     role: str = Field(description="`user` or `assistant`.")
     content: str
+    thinking: str | None = Field(
+        default=None,
+        description=(
+            "Optional model reasoning/thinking trace captured while answering an assistant "
+            "message, shown in a collapsible disclosure."
+        ),
+    )
     level: loynd.Level | None = Field(
         description=(
             "The KI level that answered (`free`, `medium`, `thinking`, `ultra`), on assistant "
@@ -1297,8 +1475,49 @@ class ChatThreadDetailResponse(BaseModel):
     messages: list[ChatMessageResponse]
 
 
+class InitialChatTurnRequest(BaseModel):
+    """Optional opening user/assistant exchange carried over from the front page."""
+
+    user_content: str = Field(
+        min_length=1,
+        max_length=4000,
+        description="The question the user already asked on the front page.",
+    )
+    assistant_content: str = Field(
+        min_length=1,
+        max_length=16000,
+        description="The answer already shown to the user, preserved verbatim without re-asking.",
+    )
+    level: loynd.Level | None = Field(
+        default=None,
+        description="The KI level that answered (`free`, `medium`, `thinking`, `ultra`), or null.",
+    )
+    requested_level: loynd.Level | None = Field(
+        default=None,
+        description="The KI level originally requested by the user, if any.",
+    )
+    thinking: str | None = Field(
+        default=None,
+        max_length=ki_chat.MAX_THINKING_CHARS,
+        description="Optional thinking/reasoning trace from the original answer.",
+    )
+    notices: list[Annotated[str, Field(max_length=500)]] = Field(
+        default_factory=list,
+        max_length=10,
+        description="Optional quota/fallback notices from the original answer.",
+    )
+
+
 class CreateChatThreadRequest(BaseModel):
     title: str | None = Field(default=None, max_length=160)
+    initial_turn: InitialChatTurnRequest | None = Field(
+        default=None,
+        description=(
+            "Optional opening question and answer to move into the new saved thread "
+            "(for example when clicking «Fortsett i KI-chat» from the front page) "
+            "without re-asking the model or spending weekly quota again."
+        ),
+    )
 
 
 class SendChatMessageRequest(BaseModel):
@@ -1354,6 +1573,7 @@ def _message_response(
         id=msg.id,
         role=msg.role,
         content=msg.content,
+        thinking=msg.thinking,
         level=loynd.Level(msg.level) if msg.level else None,
         requested_level=loynd.Level(msg.requested_level) if msg.requested_level else None,
         notices=[str(item) for item in (msg.notices or [])],
@@ -1413,6 +1633,11 @@ async def create_chat_thread(
 ) -> ChatThreadDetailResponse:
     """Create a new saved KI chat thread for this company.
 
+    Optionally accepts ``initial_turn`` to seed the new thread with an already-
+    answered front-page question and reply (carrying over its thinking trace,
+    level, and notices) so continuing in ``/ki/`` preserves the conversation
+    without re-asking the model.
+
     Refuses 409 ``ki_turned_off`` when KI is switched off for the company.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
@@ -1427,12 +1652,29 @@ async def create_chat_thread(
         title=payload.title if payload is not None else None,
         language=current_language(),
     )
+    seeded_messages: list[ChatMessageResponse] = []
+    if payload is not None and payload.initial_turn is not None:
+        turn = payload.initial_turn
+        user_msg, assistant_msg = await ki_chat.seed_initial_turn(
+            db,
+            thread=thread,
+            user_content=turn.user_content,
+            assistant_content=turn.assistant_content,
+            user_id=user.id,
+            level=turn.level.value if turn.level is not None else None,
+            requested_level=(
+                turn.requested_level.value if turn.requested_level is not None else None
+            ),
+            thinking=turn.thinking,
+            notices=turn.notices,
+        )
+        seeded_messages = [_message_response(user_msg), _message_response(assistant_msg)]
     return ChatThreadDetailResponse(
         id=thread.id,
         title=thread.title,
         created_at=as_utc(thread.created_at),
         updated_at=as_utc(thread.updated_at),
-        messages=[],
+        messages=seeded_messages,
     )
 
 
@@ -1493,15 +1735,29 @@ async def delete_chat_thread(thread_id: int, context: CurrentCompany, db: DbSess
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-async def _prepare_chat_turn(
+@dataclass
+class _ChatTurnSetup:
+    """Validated thread, history, model request, and books-need flag for one chat turn."""
+
+    thread: KiChatThread
+    prior: list[KiChatMessage]
+    req: KiRequest
+    history: list[tuple[str, str]]
+    recent_questions: list[str]
+    party_names: list[str]
+    req_language: Any
+    reads_books: bool
+
+
+async def _prepare_chat_setup(
     *,
     db: AsyncSession,
     context: CurrentCompany,
     user: CurrentUser,
     thread_id: int,
     payload: SendChatMessageRequest,
-) -> tuple[KiChatThread, list[KiChatMessage], KiRequest, str, list[tuple[str, str]]]:
-    """Validate KI state, load thread + history, resolve level, and assemble books prompt."""
+) -> _ChatTurnSetup:
+    """Validate KI state, load thread + history, resolve level, and decide if books are needed."""
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     if not context.company.ki_enabled:
         raise KiTurnedOffError("KI er slått av for dette selskapet.")
@@ -1539,17 +1795,20 @@ async def _prepare_chat_turn(
         )
 
     recent_questions = [m.content for m in prior if m.role == "user"]
-    system_prompt = await chat_context.build_system_prompt(
-        db,
-        company=context.company,
-        question=payload.content,
-        recent_questions=recent_questions,
-        current_page=payload.current_page,
-        surface=payload.surface,
-        language=req_language,
+    reads_books = chat_context.question_needs_books(
+        payload.content, recent_questions=recent_questions, party_names=party_names
     )
     history = ki_chat.history_pairs(prior, actions_by_message=actions_by_msg)
-    return thread, prior, req, system_prompt, history
+    return _ChatTurnSetup(
+        thread=thread,
+        prior=prior,
+        req=req,
+        history=history,
+        recent_questions=recent_questions,
+        party_names=party_names,
+        req_language=req_language,
+        reads_books=reads_books,
+    )
 
 
 @router.post(
@@ -1566,20 +1825,34 @@ async def send_chat_message(
     """Ask a question about this company's books in a saved KI chat thread.
 
     Reads a fresh structured snapshot of the company's ledger, invoices,
-    deadlines, and relevant vouchers, then answers at the requested KI level
-    (falling back to ``free`` with a notice when the company has no active plan
-    or has reached its weekly quota). Paid answers count against the company's
-    weekly quota. When the assistant requests charts from the Analyse dataset
-    registry or proposes a confirm-before-creating action (``utkast_faktura``,
-    ``utkast_tilbud``, ``utkast_manuelt_bilag``, ``utkast_kontantstrom``), the
-    backend validates each item server-side and returns them in
-    ``assistant_message.charts`` and ``assistant_message.proposed_actions``.
+    deadlines, and relevant vouchers whenever the question concerns the
+    company's books (general statutory/rule questions skip ledger reads), then
+    answers at the requested KI level (falling back to ``free`` with a notice
+    when the company has no active plan or has reached its weekly quota). Paid
+    answers count against the company's weekly quota. When the assistant
+    requests charts from the Analyse dataset registry or proposes a
+    confirm-before-creating action (``utkast_faktura``, ``utkast_tilbud``,
+    ``utkast_manuelt_bilag``, ``utkast_kontantstrom``), the backend validates
+    each item server-side and returns them in ``assistant_message.charts`` and
+    ``assistant_message.proposed_actions``.
 
     Refuses 404 ``ki_chat_thread_not_found``, 409 ``ki_turned_off``, or 502
     ``ki_model_unavailable``.
     """
-    thread, prior, req, system_prompt, history = await _prepare_chat_turn(
+    setup = await _prepare_chat_setup(
         db=db, context=context, user=user, thread_id=thread_id, payload=payload
+    )
+    thread, prior, req, history = setup.thread, setup.prior, setup.req, setup.history
+    system_prompt = await chat_context.build_system_prompt(
+        db,
+        company=context.company,
+        question=payload.content,
+        recent_questions=setup.recent_questions,
+        current_page=payload.current_page,
+        surface=payload.surface,
+        language=setup.req_language,
+        include_books=setup.reads_books,
+        party_names=setup.party_names,
     )
     try:
         answer = await req.model.complete(
@@ -1627,6 +1900,7 @@ async def send_chat_message(
         cost_nok=req.cost_nok,
         notices=notices,
         charts=stored_specs,
+        thinking=req.model.last_thinking,
     )
     saved_actions = await ki_chat.save_proposed_actions(
         db,
@@ -1672,19 +1946,24 @@ async def stream_chat_message(
     Same grounding, level resolution, Analyse-backed charts, confirm-before-creating
     action proposals, and weekly quota counting as
     ``POST …/ki/samtaler/{thread_id}/meldinger``, delivered as Server-Sent Events:
-    ``start`` (saved user message and resolved level), repeated ``delta`` frames
-    (``{"tekst": ...}``), zero or more ``diagram`` frames (validated ``Chart``
-    objects), zero or more ``forslag`` frames (validated action proposals), and
-    ``ferdig`` (saved turn with final ``assistant_message.charts`` and
-    ``assistant_message.proposed_actions``, final level, and notices), or ``feil``
-    if the model stops answering mid-stream.
+    ``start`` (saved user message, resolved level, and ``reads_books`` flag),
+    ``status`` phase updates (``leser_regnskapet`` strictly while reading the
+    ledger, then ``tenker`` while the model reasons), optional ``tenker`` frames
+    (``{"tekst": ...}``) streaming live reasoning traces, repeated ``delta``
+    frames (``{"tekst": ...}``), zero or more ``diagram`` frames (validated
+    ``Chart`` objects), zero or more ``forslag`` frames (validated action
+    proposals), and ``ferdig`` (saved turn with final ``assistant_message``,
+    including persisted ``thinking``, ``charts``, and ``proposed_actions``,
+    final level, and notices), or ``feil`` if the model stops answering
+    mid-stream.
 
     Refusals (404 ``ki_chat_thread_not_found``, 409 ``ki_turned_off``, 502
     ``ki_model_unavailable``) happen before the stream opens.
     """
-    thread, prior, req, system_prompt, history = await _prepare_chat_turn(
+    setup = await _prepare_chat_setup(
         db=db, context=context, user=user, thread_id=thread_id, payload=payload
     )
+    thread, prior, req, history = setup.thread, setup.prior, setup.req, setup.history
     user_msg = await ki_chat.add_user_message(
         db,
         thread=thread,
@@ -1701,6 +1980,8 @@ async def stream_chat_message(
         chart_filter = chat_charts.ChartStreamFilter()
         action_filter = chat_actions.ActionStreamFilter()
         text_chunks: list[str] = []
+        thinking_chunks: list[str] = []
+        thinking_len = 0
         live_pairs: list[tuple[chat_charts.ChatChartRequest, Chart]] = []
         live_actions: list[chat_actions.ChatActionProposal] = []
         seen_keys: set[tuple[object, ...]] = set()
@@ -1760,16 +2041,41 @@ async def stream_chat_message(
                     "thread_title": thread.title,
                     "user_message": _message_response(user_msg).model_dump(mode="json"),
                     "ki_level": req.level.value,
+                    "reads_books": setup.reads_books,
                 },
             )
-            async for piece in req.model.stream(
+            if setup.reads_books:
+                yield _sse_frame(
+                    _SSE_STATUS, {"fase": "leser_regnskapet", "leser_regnskapet": True}
+                )
+            system_prompt = await chat_context.build_system_prompt(
+                db,
+                company=context.company,
+                question=payload.content,
+                recent_questions=setup.recent_questions,
+                current_page=payload.current_page,
+                surface=payload.surface,
+                today=today,
+                language=setup.req_language,
+                include_books=setup.reads_books,
+                party_names=setup.party_names,
+            )
+            yield _sse_frame(_SSE_STATUS, {"fase": "tenker", "leser_regnskapet": False})
+            async for chunk in req.model.stream_events(
                 system=system_prompt,
                 prompt=prompt_text,
                 max_tokens=_CHAT_MAX_TOKENS,
                 history=history,
             ):
-                async for frame in handle_chart_step(chart_filter.feed(piece)):
-                    yield frame
+                if chunk.kind == "reasoning":
+                    if thinking_len < ki_chat.MAX_THINKING_CHARS:
+                        piece = chunk.text[: ki_chat.MAX_THINKING_CHARS - thinking_len]
+                        thinking_chunks.append(piece)
+                        thinking_len += len(piece)
+                    yield _sse_frame(_SSE_THINKING, {"tekst": chunk.text})
+                else:
+                    async for frame in handle_chart_step(chart_filter.feed(chunk.text)):
+                        yield frame
             async for frame in handle_chart_step(chart_filter.finish()):
                 yield frame
             async for frame in handle_action_step(action_filter.finish()):
@@ -1788,6 +2094,7 @@ async def stream_chat_message(
                 "action_proposal" if live_actions else ("chart" if stored_specs else "answered")
             )
             notices = await req.finish(db, outcome=stream_outcome)
+            thinking_text = "".join(thinking_chunks).strip() or None
             assistant_msg = await ki_chat.add_assistant_message(
                 db,
                 thread=thread,
@@ -1798,6 +2105,7 @@ async def stream_chat_message(
                 cost_nok=req.cost_nok,
                 notices=notices,
                 charts=stored_specs,
+                thinking=thinking_text,
             )
             saved_actions = await ki_chat.save_proposed_actions(
                 db,

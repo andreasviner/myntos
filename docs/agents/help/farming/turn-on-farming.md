@@ -65,12 +65,16 @@ avgjøre» hands the decision back to the company's næringskode.
   sold at 25 % VAT, not 15 %, because they are not food until processed. The
   farm types use the right rate:
   [Choose the VAT for farm sales](https://myntos.no/llms/help/farming/choose-the-vat-for-farm-sales.md).
+- Year-end livestock and feed counts (`/buskap/`), private withdrawals
+  (`/private-uttak/`), ENK farm tax cards (`jordbrukskonto`, `tømmerkonto`,
+  `jordbruksfradrag` on `/buskap/#skattekort`), fixed assets (`/anlegg/`), two
+  VAT returns (`/mva/`), and the ENK tax return (`/skattemelding/`) are all
+  built.
 - What is not in Myntos yet: settlements fetched automatically from
-  Landbrukets Dataflyt, an automatic split of VAT on costs shared by the farm
-  and another business (two VAT returns themselves are built:
-  [File two VAT returns](https://myntos.no/llms/help/vat/file-two-vat-returns.md)),
-  livestock counts, jordbrukskonto and the tax return. Each
-  settlement is registered from its PDF.
+  Landbrukets Dataflyt (each settlement is registered from its PDF), and an
+  automatic split of input VAT on costs shared between the farm's primærnæring
+  return and a separate alminnelig return (the two returns themselves are
+  built: [File two VAT returns](https://myntos.no/llms/help/vat/file-two-vat-returns.md)).
 
 ## Related
 

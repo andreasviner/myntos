@@ -13,7 +13,7 @@ from sqlalchemy import select, update
 
 from myntos.api.v1.saft_innlesing import get_import_sessions
 from myntos.core.config import get_settings
-from myntos.domain.ki import chat_charts
+from myntos.domain.ki import chat_charts, chat_context
 from myntos.domain.ki.models import KiChatMessage, KiWeeklyUsage
 from myntos.domain.ledger.models import Company
 from myntos.integrations import loynd
@@ -597,7 +597,7 @@ def test_chat_help_window_injects_hidden_page_context_without_polluting_user_mes
     assert user_msg == "Hvordan krediterer jeg denne?"
     assert "<aktiv_side>" in system_msg
     assert "hjelpevinduet" in system_msg
-    assert "9. Hjelpevindu (sidehjelp):" in system_msg
+    assert "Hjelpevindu (sidehjelp):" in system_msg
     assert "«Faktura» (/faktura/)" in system_msg
     assert "Lag kreditnota" in system_msg
 
@@ -636,7 +636,7 @@ def test_chat_help_window_injects_hidden_page_context_without_polluting_user_mes
     assert "PWNED" not in injected_system
     assert "hjelpevinduet" in injected_system
 
-    # 4. Standard /ki/ chat without current_page or surface omits <aktiv_side> and rule 9.
+    # 4. Standard /ki/ chat without current_page or surface omits <aktiv_side> and Hjelpevindu rule.
     res_plain = write(
         client,
         "POST",
@@ -646,4 +646,159 @@ def test_chat_help_window_injects_hidden_page_context_without_polluting_user_mes
     assert res_plain.status_code == 200, res_plain.text
     plain_system = loynd_wire.sent[3]["messages"][0]["content"]
     assert "<aktiv_side>" not in plain_system
-    assert "9. Hjelpevindu" not in plain_system
+    assert "Hjelpevindu (sidehjelp)" not in plain_system
+
+
+def test_question_needs_books_distinguishes_general_deadlines_from_books_queries() -> None:
+    assert chat_context.question_needs_books("når er aksjonær oppgave fristen?") is False
+    assert (
+        chat_context.question_needs_books("Når er fristen for aksjonærregisteroppgaven?") is False
+    )
+    assert chat_context.question_needs_books("Hvordan fører jeg representasjon?") is False
+    assert chat_context.question_needs_books("Hva er mva-satsen på mat?") is False
+    assert chat_context.question_needs_books("Hei") is False
+
+    assert chat_context.question_needs_books("Hva er de største kostnadene våre i år?") is True
+    assert chat_context.question_needs_books("Er det noen frister som kommer?") is True
+    assert chat_context.question_needs_books("Har vi levert aksjonærregisteroppgaven?") is True
+    assert (
+        chat_context.question_needs_books("Hva skylder Nordlys AS?", party_names=["Nordlys AS"])
+        is True
+    )
+    assert (
+        chat_context.question_needs_books(
+            "Hva med tvangsmulkt?",
+            recent_questions=["når er aksjonær oppgave fristen?"],
+        )
+        is False
+    )
+    assert (
+        chat_context.question_needs_books(
+            "Og hva med april?",
+            recent_questions=["Hva er de største kostnadene våre i år?"],
+        )
+        is True
+    )
+
+
+def test_stream_chat_emits_truthful_status_and_persists_thinking(
+    client: TestClient, loynd_wire: Wire
+) -> None:
+    session = register(client)
+    org_id = session["memberships"][0]["organization_id"]
+    company = create_company(client, org_id, name="Tenkeboks Test AS")
+    created = write(client, "POST", f"/api/v1/companies/{company['id']}/ki/samtaler", json={})
+    assert created.status_code == 201, created.text
+    thread_id = created.json()["id"]
+
+    # 1. General statutory deadline question skips ledger reading and streams thinking.
+    loynd_wire.answers[FREE_MODEL] = _answer(
+        "Fristen for aksjonærregisteroppgaven (RF-1086) er 31. januar.",
+        reasoning="Brukeren spør om generell lovpålagt frist for RF-1086: 31. januar.",
+    )
+    res_general = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/ki/samtaler/{thread_id}/meldinger/strom",
+        json={"content": "når er aksjonær oppgave fristen?", "level": "free"},
+    )
+    assert res_general.status_code == 200, res_general.text
+    events = _parse_sse(res_general.text)
+    start_evt = next(data for name, data in events if name == "start")
+    assert start_evt["reads_books"] is False
+
+    status_phases = [data["fase"] for name, data in events if name == "status"]
+    assert status_phases == ["tenker"]
+    thinking_pieces = [data["tekst"] for name, data in events if name == "tenker"]
+    assert "".join(thinking_pieces) == (
+        "Brukeren spør om generell lovpålagt frist for RF-1086: 31. januar."
+    )
+    done_evt = next(data for name, data in events if name == "ferdig")
+    assert done_evt["assistant_message"]["thinking"] == (
+        "Brukeren spør om generell lovpålagt frist for RF-1086: 31. januar."
+    )
+    general_system = loynd_wire.sent[0]["messages"][0]["content"]
+    assert "<regnskapsdata>" not in general_system
+    assert "<lovpalagte_frister>" in general_system
+
+    # Reloading the thread preserves the assistant's thinking trace.
+    reloaded = client.get(f"/api/v1/companies/{company['id']}/ki/samtaler/{thread_id}")
+    assert reloaded.status_code == 200, reloaded.text
+    assert reloaded.json()["messages"][1]["thinking"] == (
+        "Brukeren spør om generell lovpålagt frist for RF-1086: 31. januar."
+    )
+
+    # 2. Books question emits leser_regnskapet before tenker and loads <regnskapsdata>.
+    loynd_wire.answers[FREE_MODEL] = _answer("Ingen kostnader ført ennå.")
+    res_books = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/ki/samtaler/{thread_id}/meldinger/strom",
+        json={"content": "Hva er de største kostnadene våre i år?", "level": "free"},
+    )
+    assert res_books.status_code == 200, res_books.text
+    books_events = _parse_sse(res_books.text)
+    books_start = next(data for name, data in books_events if name == "start")
+    assert books_start["reads_books"] is True
+    books_phases = [data["fase"] for name, data in books_events if name == "status"]
+    assert books_phases == ["leser_regnskapet", "tenker"]
+    books_system = loynd_wire.sent[1]["messages"][0]["content"]
+    assert "<regnskapsdata>" in books_system
+
+
+def test_create_chat_thread_with_initial_turn_moves_front_page_conversation(
+    client: TestClient, loynd_wire: Wire
+) -> None:
+    session = register(client)
+    org_id = session["memberships"][0]["organization_id"]
+    company = create_company(client, org_id, name="Flytt Samtale AS")
+
+    created = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/ki/samtaler",
+        json={
+            "initial_turn": {
+                "user_content": "når er aksjonær oppgave fristen?",
+                "assistant_content": (
+                    "Fristen for aksjonærregisteroppgaven (RF-1086) er 31. januar."
+                ),
+                "level": "free",
+                "requested_level": "free",
+                "thinking": "RF-1086 har ordinær frist 31. januar hvert år.",
+                "notices": [],
+            }
+        },
+    )
+    assert created.status_code == 201, created.text
+    body = created.json()
+    thread_id = body["id"]
+    # Moving the conversation never calls the LLM again.
+    assert loynd_wire.sent == []
+    assert body["title"] == "når er aksjonær oppgave fristen?"
+    assert len(body["messages"]) == 2
+    assert body["messages"][0]["role"] == "user"
+    assert body["messages"][0]["content"] == "når er aksjonær oppgave fristen?"
+    assert body["messages"][1]["role"] == "assistant"
+    assert (
+        body["messages"][1]["content"]
+        == "Fristen for aksjonærregisteroppgaven (RF-1086) er 31. januar."
+    )
+    assert body["messages"][1]["thinking"] == "RF-1086 har ordinær frist 31. januar hvert år."
+
+    # A follow-up in the moved thread carries the previous Q&A in model history without thinking.
+    loynd_wire.answers[FREE_MODEL] = _answer("Tvangsmulkt løper per dag etter fristen.")
+    followup = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/ki/samtaler/{thread_id}/meldinger",
+        json={"content": "Hva skjer hvis vi leverer for sent?", "level": "free"},
+    )
+    assert followup.status_code == 200, followup.text
+    sent_msgs = loynd_wire.sent[0]["messages"]
+    assert [m["role"] for m in sent_msgs] == ["system", "user", "assistant", "user"]
+    assert sent_msgs[1]["content"] == "når er aksjonær oppgave fristen?"
+    assert sent_msgs[2]["content"] == (
+        "Fristen for aksjonærregisteroppgaven (RF-1086) er 31. januar."
+    )
+    assert "ordinær frist" not in sent_msgs[2]["content"]

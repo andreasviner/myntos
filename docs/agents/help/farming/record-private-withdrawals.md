@@ -61,9 +61,9 @@ the privatkonto 2060. A posted list cannot be edited, only replaced.
   free (merverdiavgiftsloven § 6-20). On a two-monthly or alminnelig return the
   uttak is taxed as a sale: 15 % for food, 25 % for raw milk, firewood and a
   horse's hay.
-- Kår (føderåd) to the previous owner is not here; it goes through the
-  a-melding. Gifts of produce are not private use either; they are booked on
-  «Mva-justeringer».
+- Kår (føderåd) to the previous owner is not here; it is run through «Lønn»
+  (`/lonn/`) and reported via «A-melding» (`/amelding/`). Gifts of produce are
+  not private use either; they are booked on «Mva-justeringer».
 
 ## Related
 

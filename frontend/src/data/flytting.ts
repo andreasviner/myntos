@@ -47,6 +47,47 @@ export interface Guide {
 
 export const guider: Guide[] = [
   {
+    slug: 'kronel',
+    navn: 'Kronel',
+    menyTittel: 'Flytte fra Kronel',
+    menyTekst: 'Komplett regnskapsdump (ZIP) med bilag, PDF-er, bilder og fakturaer.',
+    ingress:
+      'Kronel og Myntos bruker samme åpne regnskapsdump-format. Du trenger ikke SAF-T for å flytte mellom dem: last ned regnskapsdumpen som en ZIP-fil i Kronel, så henter Myntos inn både regnskapstallene, produktene og alle bilagsvedlegg rett på hvert bilag.',
+    steg: [
+      {
+        tittel: 'Åpne Eksport og SAF-T i Kronel',
+        tekst:
+          'Logg inn i Kronel og gå til eksportsiden i sidemenyen. Øverst på siden ligger kortet for regnskapsdump.',
+        vei: 'Eksport og SAF-T → Regnskapsdump (PDF, bilder og data)',
+      },
+      {
+        tittel: 'Last ned full regnskapsdump (ZIP)',
+        tekst:
+          'Trykk «Last ned full regnskapsdump (ZIP)» for å få med alle regnskapsår, kontoplan, kunder, leverandører, produkter, bilag, kvitteringsbilder, faktura-PDF-er og CSV-rapporter i en samlet ZIP-fil.',
+      },
+      {
+        tittel: 'Last opp i Myntos under «Flytt fra Kronel»',
+        tekst:
+          'Gå til «Hent regnskapet fra et annet program» i Myntos og bruk kortet «Flytt fra Kronel». Du ser en full oversikt over kontoer, parter, bilag og vedlegg før noe bokføres.',
+      },
+    ],
+    taVarePa: [
+      'Full regnskapsdump (kronel-dump-….zip) med alle år, PDF-er og bilder',
+      'Eventuelle SAF-T-filer hvis revisor eller Skatteetaten har bedt om det separat',
+    ],
+    verdtAVite: [
+      'Bilagsbilder og PDF-er fra Kronel kobles automatisk rett på riktig bilag i Myntos, uten at du trenger å laste dem opp på nytt.',
+      'Vil du flytte tilbake til Kronel senere, kan du når som helst ta ut en regnskapsdump fra Myntos under SAF-T og laste den rett inn i Kronel under «Flytt fra Myntos».',
+      'Fødselsnumre på ansatte eksporteres aldri i klartekst i regnskapsdumpen (kun maskert). Har du ansatte og skal kjøre lønn videre, kontroller ansattopplysningene etter flytting.',
+    ],
+    kilder: [
+      {
+        tekst: 'Kronel.no (søsterprogrammet vårt uten KI)',
+        href: 'https://kronel.no',
+      },
+    ],
+  },
+  {
     slug: 'fiken',
     navn: 'Fiken',
     menyTittel: 'Flytte fra Fiken',
@@ -382,6 +423,7 @@ export const importStatus = {
   tekst:
     'Slipp eksportfilene under «Hent regnskapet fra et annet program» — Myntos gjenkjenner formatet automatisk og henter kontoer, parter, inngående balanse og bilag for hvert år. Tripletex-utskrifter (PDF) og bilagsarkiv (ZIP) kobles rett på bilagene etterpå.',
   formater: [
+    'Regnskapsdump (Kronel / Myntos ZIP)',
     'SAF-T (XML / ZIP)',
     'Fiken & Visma komplett ZIP',
     'Tripletex Årsregnskap (ZIP / CSV)',

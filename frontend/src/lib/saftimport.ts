@@ -42,9 +42,12 @@ export function keepingDocuments(job: SaftImport): boolean {
   return job.status === 'posting' && job.posted_at !== null;
 }
 
-/** How many documents the review's exports hold, kept on the yes. */
+/** How many documents (including voucher attachments in a dump) the review's exports hold, kept on the yes. */
 export function documentsIn(review: SaftMoveReview): number {
-  return review.archives.reduce((sum, archive) => sum + archive.documents, 0);
+  return review.archives.reduce(
+    (sum, archive) => sum + archive.documents + (archive.voucher_attachments ?? 0),
+    0,
+  );
 }
 
 /** «2025», «2024–2026». */
@@ -95,6 +98,17 @@ export function summary(review: SaftMoveReview): string {
 
 /** One export in the review: «fiken-komplett-gard.zip»: 1 204 dokumenter, 512.0 MB. */
 export function archiveLine(archive: SaftArchive): string {
+  const attached = archive.voucher_attachments ?? 0;
+  if (archive.dump_source && attached > 0) {
+    const bits = [`${plural(attached, 'bilagsvedlegg', 'bilagsvedlegg')} som legges rett på bilagene`];
+    if (archive.documents > 0) {
+      bits.push(`${plural(archive.documents, 'annet dokument', 'andre dokumenter')} til dokumentarkivet`);
+    }
+    if ((archive.products_count ?? 0) > 0) {
+      bits.push(plural(archive.products_count ?? 0, 'produkt', 'produkter'));
+    }
+    return `«${archive.file_name}» (${fileSize(archive.bytes)}) har ${bits.join(' og ')}.`;
+  }
   return (
     `«${archive.file_name}» har ${plural(archive.documents, 'dokument', 'dokumenter')} ` +
     `(${fileSize(archive.bytes)}) som tas vare på i Myntos.`
@@ -117,11 +131,38 @@ export function skipReason(reason: SaftArchive['skipped'][number]['reason']): st
 
 /** What was kept of the exports' documents, once they are; null before or without any. */
 export function keptSummary(archives: SaftArchive[]): string | null {
-  if (archives.length === 0 || archives.every((archive) => archive.kept === null)) return null;
-  const sum = (pick: (archive: SaftArchive) => number | null): number =>
+  if (
+    archives.length === 0 ||
+    archives.every(
+      (archive) =>
+        archive.kept === null &&
+        (archive.attached === null || archive.attached === undefined),
+    )
+  ) {
+    return null;
+  }
+  const sum = (pick: (archive: SaftArchive) => number | null | undefined): number =>
     archives.reduce((total, archive) => total + (pick(archive) ?? 0), 0);
-  const parts = [`Tok vare på ${plural(sum((a) => a.kept), 'dokument', 'dokumenter')} fra eksporten.`];
+  const parts: string[] = [];
+  const attached = sum((a) => a.attached);
+  const alreadyAttached = sum((a) => a.already_attached);
+  const productsAdded = sum((a) => a.products_added);
+  const kept = sum((a) => a.kept);
   const already = sum((a) => a.already_kept);
+  const hasDump = archives.some((a) => Boolean(a.dump_source));
+
+  if (attached > 0) {
+    parts.push(`La ${plural(attached, 'vedlegg', 'vedlegg')} rett på bilagene.`);
+  }
+  if (alreadyAttached > 0) {
+    parts.push(`${plural(alreadyAttached, 'bilagsvedlegg var', 'bilagsvedlegg var')} lagt på fra før.`);
+  }
+  if (productsAdded > 0) {
+    parts.push(`La til ${plural(productsAdded, 'produkt', 'produkter')}.`);
+  }
+  if (!hasDump || kept > 0 || parts.length === 0) {
+    parts.push(`Tok vare på ${plural(kept, 'dokument', 'dokumenter')} fra eksporten.`);
+  }
   if (already > 0) parts.push(`${plural(already, 'dokument', 'dokumenter')} var tatt vare på fra før.`);
   const skipped = sum((a) => a.skipped_count);
   if (skipped > 0) parts.push(`${plural(skipped, 'fil', 'filer')} i eksporten ble ikke tatt vare på.`);
